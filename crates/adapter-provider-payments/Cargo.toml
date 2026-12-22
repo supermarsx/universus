@@ -6,6 +6,33 @@ edition = "2021"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Local fake servers, one per gateway, for tests of this crate and its callers.
+# Never enable it in a service that is deployed.
+fakes = ["dep:axum"]
+
 [dependencies]
+async-trait = "0.1"
+axum = { workspace = true, optional = true }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+crc32fast = "1"
+hex = "0.4"
+hmac = "0.12"
+platform-auth = { path = "../platform-auth" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+ring = "0.17"
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { workspace = true, features = ["net"] }
+url = "2"
+x509-parser = "0.17"
+zeroize = "1.8"
+
+[dev-dependencies]
+# The crate's own fakes, so that plain `cargo test` runs every gateway test.
+adapter-provider-payments = { path = ".", features = ["fakes"] }
+log = "0.4"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
