@@ -384,6 +384,37 @@ impl Database {
         })
     }
 
+    /// Whether it touches the limits of the MCP servers themselves or of the
+    /// requests that everybody may make. No token changes those.
+    pub(super) async fn setting_limits_assistants(
+        &self,
+        setting: SettingOf<'_>,
+    ) -> Result<bool, StaffError> {
+        let (key, category, change) = match setting {
+            SettingOf::Key(key) => (Some(key), None, None),
+            SettingOf::Category(category) => (None, Some(category), None),
+            SettingOf::Change(change) => (None, None, Some(change)),
+        };
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT EXISTS (
+                    SELECT 1 FROM config_parameters AS setting
+                    JOIN config_categories AS category USING (category_id)
+                    WHERE (setting.is_secret OR setting.parameter_key ~ '^(mcp|limits)[.]')
+                      AND ($1::TEXT IS NULL OR setting.parameter_key = $1)
+                      AND ($2::TEXT IS NULL OR category.category_name = $2)
+                      AND ($3::BIGINT IS NULL OR setting.parameter_id = (
+                            SELECT parameter_id FROM config_change_history WHERE change_id = $3))
+                 ) AS found",
+                &[&key, &category, &change],
+            )
+            .await?
+            .get("found"))
+    }
+
     /// Open incidents first, then the latest resolved ones.
     pub async fn incidents(&self, limit: i64) -> Result<Vec<IncidentRow>, StaffError> {
         let client = self.pool.get().await?;

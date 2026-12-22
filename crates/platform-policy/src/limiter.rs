@@ -39,9 +39,45 @@ end
 return {1, 0}
 ";
 
+/// The same for amounts. A member begins with its amount.
+const SPEND: &str = r"
+local time = redis.call('TIME')
+local now = time[1] * 1000 + math.floor(time[2] / 1000)
+local window = tonumber(ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+local entries = redis.call('ZRANGE', KEYS[1], 0, -1, 'WITHSCORES')
+local over = tonumber(ARGV[3]) - tonumber(ARGV[2])
+for i = 1, #entries, 2 do
+    over = over + tonumber(string.match(entries[i], '^%d+'))
+end
+if over > 0 then
+    for i = 1, #entries, 2 do
+        over = over - tonumber(string.match(entries[i], '^%d+'))
+        if over <= 0 then
+            return {0, entries[i + 1] + window - now}
+        end
+    end
+    return {0, window}
+end
+if ARGV[4] ~= '' then
+    redis.call('ZADD', KEYS[1], now, ARGV[4])
+    redis.call('PEXPIRE', KEYS[1], window)
+end
+return {1, 0}
+";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limit {
     pub calls: u32,
+    pub seconds: u32,
+}
+
+/// An amount to count against the most that is allowed in a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spending {
+    pub key: String,
+    pub amount: u64,
+    pub most: u64,
     pub seconds: u32,
 }
 
@@ -73,6 +109,7 @@ pub struct RateLimiter {
 struct RedisCounter {
     client: redis::Client,
     take: Script,
+    spend: Script,
     link: tokio::sync::Mutex<Link>,
 }
 
@@ -90,8 +127,9 @@ struct LocalCounter {
 
 struct LocalCalls {
     window: Duration,
-    /// Oldest first.
-    entries: VecDeque<(Instant, String)>,
+    /// Oldest first, each with what it counts for.
+    entries: VecDeque<(Instant, String, u64)>,
+    used: u64,
 }
 
 impl RateLimiter {
@@ -120,6 +158,7 @@ impl RateLimiter {
             redis: Some(Arc::new(RedisCounter {
                 client,
                 take: Script::new(TAKE),
+                spend: Script::new(SPEND),
                 link: tokio::sync::Mutex::default(),
             })),
             ..Self::local()
@@ -150,7 +189,7 @@ impl RateLimiter {
             self.instance,
             self.next.fetch_add(1, Ordering::Relaxed)
         );
-        if let Err(retry_after) = self.locally().take(key, limit, Some(&id)) {
+        if let Err(retry_after) = self.locally().take(key, limit.into(), Some((&id, 1))) {
             return Taken::Refused { retry_after };
         }
         if let Some(Err(retry_after)) = self.ask_redis(key, limit, &id).await {
@@ -181,7 +220,7 @@ impl RateLimiter {
     /// What [`take_all`](Self::take_all) would answer, without counting.
     pub async fn would_refuse(&self, wanted: &[(String, Limit)]) -> Option<u64> {
         for (key, limit) in wanted {
-            if let Err(retry_after) = self.locally().take(key, *limit, None) {
+            if let Err(retry_after) = self.locally().take(key, (*limit).into(), None) {
                 return Some(retry_after);
             }
             if let Some(Err(retry_after)) = self.ask_redis(key, *limit, "").await {
@@ -189,6 +228,39 @@ impl RateLimiter {
             }
         }
         None
+    }
+
+    /// Counts an amount. More than `most` at once never passes.
+    pub async fn spend(&self, spending: &Spending) -> Taken {
+        let Spending { key, amount, .. } = spending;
+        let id = format!(
+            "{amount}:{}-{}",
+            self.instance,
+            self.next.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Err(retry_after) = self
+            .locally()
+            .take(key, spending.into(), Some((&id, *amount)))
+        {
+            return Taken::Refused { retry_after };
+        }
+        if let Some(Err(retry_after)) = self.ask_redis_to_spend(spending, &id).await {
+            self.locally().give_back(key, &id);
+            return Taken::Refused { retry_after };
+        }
+        Taken::Granted(Receipt {
+            key: key.clone(),
+            id,
+        })
+    }
+
+    /// What [`spend`](Self::spend) would answer, without counting.
+    pub async fn would_refuse_to_spend(&self, spending: &Spending) -> Option<u64> {
+        let locally = self.locally().take(&spending.key, spending.into(), None);
+        if let Err(retry_after) = locally {
+            return Some(retry_after);
+        }
+        self.ask_redis_to_spend(spending, "").await?.err()
     }
 
     pub async fn give_back(&self, receipts: impl IntoIterator<Item = Receipt>) {
@@ -218,11 +290,57 @@ impl RateLimiter {
         let (granted, wait): (i64, i64) = redis
             .run(|mut link| async move { call.invoke_async(&mut link).await })
             .await?;
-        Some(if granted == 1 {
-            Ok(())
-        } else {
-            Err(u64::try_from(wait).unwrap_or(0).div_ceil(1_000).max(1))
-        })
+        Some(told(granted, wait))
+    }
+
+    async fn ask_redis_to_spend(&self, spending: &Spending, id: &str) -> Option<Result<(), u64>> {
+        let redis = self.redis.as_ref()?;
+        let mut call = redis.spend.key(format!("{PREFIX}{}", spending.key));
+        call.arg(u64::from(spending.seconds) * 1_000)
+            .arg(spending.most)
+            .arg(spending.amount)
+            .arg(id);
+        let (granted, wait): (i64, i64) = redis
+            .run(|mut link| async move { call.invoke_async(&mut link).await })
+            .await?;
+        Some(told(granted, wait))
+    }
+}
+
+/// The answer of a script.
+fn told(granted: i64, wait: i64) -> Result<(), u64> {
+    if granted == 1 {
+        Ok(())
+    } else {
+        Err(u64::try_from(wait).unwrap_or(0).div_ceil(1_000).max(1))
+    }
+}
+
+/// What the count in this process needs to know.
+#[derive(Clone, Copy)]
+struct Room {
+    amount: u64,
+    most: u64,
+    window: Duration,
+}
+
+impl From<Limit> for Room {
+    fn from(limit: Limit) -> Self {
+        Self {
+            amount: 1,
+            most: limit.calls.into(),
+            window: Duration::from_secs(limit.seconds.into()),
+        }
+    }
+}
+
+impl From<&Spending> for Room {
+    fn from(spending: &Spending) -> Self {
+        Self {
+            amount: spending.amount,
+            most: spending.most,
+            window: Duration::from_secs(spending.seconds.into()),
+        }
     }
 }
 
@@ -281,9 +399,13 @@ impl RedisCounter {
 }
 
 impl LocalCounter {
-    fn take(&mut self, key: &str, limit: Limit, id: Option<&str>) -> Result<(), u64> {
+    fn take(&mut self, key: &str, room: Room, id: Option<(&str, u64)>) -> Result<(), u64> {
         let now = Instant::now();
-        let window = Duration::from_secs(limit.seconds.into());
+        let Room {
+            amount,
+            most,
+            window,
+        } = room;
         if self.calls.len() > self.sweep_at.max(SWEEP_ABOVE) {
             self.calls.retain(|_, calls| {
                 calls.forget_old(now);
@@ -291,45 +413,60 @@ impl LocalCounter {
             });
             self.sweep_at = self.calls.len() * 2;
         }
+        let mut over = i128::from(amount) - i128::from(most);
         if let Some(calls) = self.calls.get_mut(key) {
             calls.window = window;
             calls.forget_old(now);
-            let (used, limit) = (calls.entries.len(), limit.calls as usize);
-            if used >= limit {
-                let wait = calls
-                    .entries
-                    .get(used - limit)
-                    .map_or(window, |(taken, _)| (*taken + window).duration_since(now));
-                return Err(wait.as_millis().div_ceil(1_000).max(1) as u64);
-            }
+            over += i128::from(calls.used);
         }
-        if let Some(id) = id {
-            self.calls
+        if over > 0 {
+            // Until enough of the oldest entries are forgotten.
+            let entries = self.calls.get(key).map(|calls| calls.entries.iter());
+            let wait = entries
+                .into_iter()
+                .flatten()
+                .find(|(_, _, counted)| {
+                    over -= i128::from(*counted);
+                    over <= 0
+                })
+                .map_or(window, |(taken, ..)| (*taken + window).duration_since(now));
+            return Err(wait.as_millis().div_ceil(1_000).max(1) as u64);
+        }
+        if let Some((id, counted)) = id {
+            let calls = self
+                .calls
                 .entry(key.to_string())
                 .or_insert_with(|| LocalCalls {
                     window,
                     entries: VecDeque::new(),
-                })
-                .entries
-                .push_back((now, id.to_string()));
+                    used: 0,
+                });
+            calls.entries.push_back((now, id.to_string(), counted));
+            calls.used += counted;
         }
         Ok(())
     }
 
     fn give_back(&mut self, key: &str, id: &str) {
         if let Some(calls) = self.calls.get_mut(key) {
-            calls.entries.retain(|(_, taken)| taken != id);
+            let used = &mut calls.used;
+            calls.entries.retain(|(_, taken, counted)| {
+                if taken == id {
+                    *used -= counted;
+                }
+                taken != id
+            });
         }
     }
 }
 
 impl LocalCalls {
     fn forget_old(&mut self, now: Instant) {
-        while self
-            .entries
-            .front()
-            .is_some_and(|(taken, _)| now.duration_since(*taken) >= self.window)
-        {
+        while let Some((taken, _, counted)) = self.entries.front() {
+            if now.duration_since(*taken) < self.window {
+                break;
+            }
+            self.used -= counted;
             self.entries.pop_front();
         }
     }
@@ -369,6 +506,31 @@ mod tests {
         assert_eq!(limiter.would_refuse(&wanted).await, Some(1));
         tokio::time::sleep(Duration::from_millis(1_050)).await;
         assert!(matches!(limiter.take("a", TWO).await, Taken::Granted(_)));
+    }
+
+    #[tokio::test]
+    async fn amounts_count_together() {
+        let limiter = RateLimiter::local();
+        let of = |amount| Spending {
+            key: "a".to_string(),
+            amount,
+            most: 100,
+            seconds: 1,
+        };
+        assert_eq!(limiter.would_refuse_to_spend(&of(101)).await, Some(1));
+        let first = granted(limiter.spend(&of(60)).await);
+        assert_eq!(limiter.would_refuse_to_spend(&of(40)).await, None);
+        assert_eq!(limiter.would_refuse_to_spend(&of(41)).await, Some(1));
+        assert!(matches!(
+            limiter.spend(&of(41)).await,
+            Taken::Refused { retry_after: 1 }
+        ));
+        let _rest = granted(limiter.spend(&of(40)).await);
+        limiter.give_back([first]).await;
+        assert_eq!(limiter.would_refuse_to_spend(&of(60)).await, None);
+        assert_eq!(limiter.would_refuse_to_spend(&of(61)).await, Some(1));
+        tokio::time::sleep(Duration::from_millis(1_050)).await;
+        assert_eq!(limiter.would_refuse_to_spend(&of(100)).await, None);
     }
 
     #[tokio::test]

@@ -55,13 +55,18 @@ async fn the_official_client_uses_both_servers_as_shipped() {
     );
     assert!(client.peer_info().is_some());
     let tools = client.list_all_tools().await.unwrap();
+    // As shipped, no tool that changes something is there, though the token has
+    // every scope.
     assert_eq!(
         tools.len(),
-        platform_mcp::tools_of(platform_policy::Server::Player).count()
+        platform_mcp::tools_of(platform_policy::Server::Player)
+            .filter(|tool| !tool.writes)
+            .count()
     );
     for tool in &tools {
         let hints = tool.annotations.as_ref().unwrap();
         assert_eq!(hints.read_only_hint, Some(tool.name != "read_message"));
+        assert_eq!(hints.destructive_hint, Some(false));
     }
     let planets = data(&client, "list_planets", json!({})).await;
     let planet = planets["planets"]
@@ -86,7 +91,11 @@ async fn the_official_client_uses_both_servers_as_shipped() {
          SELECT jsonb_set(document, '{servers,staff}', 'true'), 'on' FROM mcp_policy_versions",
     )
     .await;
-    assert!(names(&staff).await.contains(&"list_cases".to_string()));
+    let offered = names(&staff).await;
+    assert!(offered.contains(&"list_cases".to_string()));
+    for tool in platform_mcp::tools_of(platform_policy::Server::Staff).filter(|tool| tool.writes) {
+        assert!(!offered.contains(&tool.name.to_string()), "{}", tool.name);
+    }
     data(&staff, "list_cases", json!({})).await;
 
     // Every call is on record, with the name of the client.
@@ -223,7 +232,7 @@ async fn a_denied_tool_is_neither_listed_nor_called() {
     assert!(!names(&client).await.contains(&"list_fleets".to_string()));
     assert!(is_refused(&client, "list_fleets").await);
     // A tool that does not exist, and one of the other server.
-    assert!(is_refused(&client, "send_fleet").await);
+    assert!(is_refused(&client, "no_such_tool").await);
     assert!(is_refused(&client, "list_cases").await);
 
     // Without a policy that can be read, nothing goes.
@@ -284,6 +293,11 @@ async fn the_test_tool_decides_as_the_server_does() {
         json!({"id": "ask", "effect": "needsApproval", "tools": ["get_*"]}),
         json!({"id": "no-mods", "effect": "deny", "roles": ["mod"], "tools": ["search_chat"]}),
         json!({"id": "clients", "effect": "deny", "clients": ["rmcp"], "tools": ["list_moons"]}),
+        json!({"id": "small", "effect": "deny", "tools": ["build_units"],
+               "arguments": [{"name": "total.ships", "min": 5}]}),
+        json!({"id": "never-attack", "effect": "deny", "tools": ["send_fleet"],
+               "arguments": [{"name": "mission", "oneOf": ["attack", "destroy"]}]}),
+        json!({"id": "ask-staff", "effect": "needsApproval", "servers": ["staff"]}),
         json!({"id": "past", "effect": "deny", "time": {"notAfterUnix": 1000}}),
     ];
     let mut documents = vec![
@@ -301,7 +315,50 @@ async fn the_test_tool_decides_as_the_server_does() {
     let mut document = everything();
     document["rules"][0]["rates"] = json!([{"calls": 2, "seconds": 600, "per": "person"}]);
     documents.push(document);
+    // And may order ten ships.
+    let mut document = everything();
+    document["rules"][0]["budgets"] =
+        json!([{"measure": "ships", "amount": 10, "seconds": 600, "per": "person"}]);
+    documents.push(document);
+    let planet: i32 = db
+        .client()
+        .await
+        .query_one(
+            "SELECT id FROM planets WHERE user_id = $1",
+            &[&moderator.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let ships = |quantity: i64| json!({"planetId": planet, "unitType": "small_cargo", "quantity": quantity});
+    let fleet = |mission: &str| {
+        json!({"mission": mission, "planetId": planet, "target": "planet", "galaxy": 1,
+               "system": 1, "position": 1, "ships": {"small_cargo": 1}})
+    };
     let calls = [
+        ("player", "build_units", ships(4)),
+        ("player", "build_units", ships(4)),
+        ("player", "build_units", ships(4)),
+        ("player", "build_units", ships(20)),
+        ("player", "send_fleet", fleet("attack")),
+        ("player", "send_fleet", fleet("transport")),
+        ("player", "send_fleet", json!({"mission": "attack"})),
+        (
+            "player",
+            "send_message",
+            json!({"to": "Boss", "subject": "a", "body": "b"}),
+        ),
+        ("staff", "add_case_note", json!({"caseId": 1, "note": "x"})),
+        (
+            "staff",
+            "warn_player",
+            json!({"userId": boss.id, "reason": "x"}),
+        ),
+        (
+            "staff",
+            "start_maintenance",
+            json!({"universeId": 1, "reason": "x"}),
+        ),
         ("player", "list_planets", json!({})),
         ("player", "list_moons", json!({})),
         ("player", "list_messages", json!({"limit": 10})),
@@ -314,9 +371,16 @@ async fn the_test_tool_decides_as_the_server_does() {
         ("staff", "no_such_tool", json!({})),
     ];
     let mut seen = std::collections::BTreeSet::new();
+    let mut commands = 0;
     for document in &documents {
         set_policy(&db, document).await;
         for (server, tool, arguments) in &calls {
+            let mut arguments = arguments.clone();
+            let writes = platform_mcp::all_tools().any(|known| known.name == *tool && known.writes);
+            if writes {
+                commands += 1;
+                arguments["commandId"] = json!(format!("command-{commands}"));
+            }
             let client: &Client = if *server == "player" { &player } else { &staff };
             let question = json!({
                 "server": server, "tool": tool, "arguments": arguments, "universeId": 1,

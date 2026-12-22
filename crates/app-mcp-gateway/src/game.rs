@@ -13,6 +13,7 @@ use axum::Router;
 use platform_auth::{Claims, LiveSession, TrustedProxies};
 use platform_db::{Database, McpPolicyVersion, StaffActor, StaffError};
 use platform_mcp::oauth::Endpoints;
+use platform_mcp::Wire;
 use platform_policy::{Policy, RateLimiter};
 use serde_json::Value;
 use tower::ServiceExt;
@@ -131,11 +132,17 @@ impl Game {
             .clone())
     }
 
-    /// Asks a GET route. The person goes along as extensions, which nothing but
-    /// this process can set.
-    pub(crate) async fn get(&self, person: &Person, target: &str) -> Result<Answer, String> {
-        let mut request = Request::get(target)
-            .body(Body::empty())
+    /// Sends a request to a route. The person goes along as extensions, which
+    /// nothing but this process can set.
+    pub(crate) async fn send(&self, person: &Person, wire: &Wire) -> Result<Answer, String> {
+        let mut request = Request::builder()
+            .method(wire.method)
+            .uri(&wire.target)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(match &wire.body {
+                Some(body) => Body::from(body.to_string()),
+                None => Body::empty(),
+            })
             .map_err(|error| error.to_string())?;
         let router = match person {
             Person::Player {

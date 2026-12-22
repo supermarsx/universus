@@ -20,7 +20,7 @@ use platform_policy::{Limit, Policy, Server, Taken};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::mcp::{refuse, universe_of};
+use super::mcp::{refuse, scope_json, universe_of};
 use super::messages::{body, caller, Body, Db, Handled};
 use crate::accounts::AccountRepository;
 use crate::auth_guard::{refusal, require_recent_proof, AuthUser, AuthenticatedClaims};
@@ -102,7 +102,7 @@ async fn check(
     let scopes: Vec<_> = platform_mcp::scopes(Server::Player)
         .iter()
         .filter(|(scope, _)| wanted.scopes.iter().any(|wanted| wanted == scope))
-        .map(|(scope, description)| json!({"scope": scope, "description": description}))
+        .map(|(scope, description)| scope_json(scope, description))
         .collect();
     let id = &asked.client.client_id;
     Ok(private(json!({

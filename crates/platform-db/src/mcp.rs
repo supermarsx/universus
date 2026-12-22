@@ -236,6 +236,8 @@ pub struct McpCallRow {
     pub result: Option<String>,
     pub http_status: Option<i32>,
     pub duration_ms: Option<i32>,
+    /// The request for approval that the call made.
+    pub approval_id: Option<i64>,
 }
 
 const TOKEN_COLUMNS: &str = "token.id, token.server, token.name, token.scopes,
@@ -523,7 +525,7 @@ impl Database {
                  INSERT INTO mcp_calls (server, universe_id, user_id, token_id, client, tool,
                     arguments, decision, reason, rule_id, policy_version, result)
                  VALUES ($1, $2, $3, $4, $5, left($6, 100), $7, $8, $9, $10, $11,
-                         CASE WHEN $8 <> 'allow' THEN 'refused' END)
+                         CASE WHEN $8 = 'deny' THEN 'refused' END)
                  RETURNING id",
                 &[
                     &call.server.as_str(),
@@ -566,6 +568,25 @@ impl Database {
         Ok(())
     }
 
+    /// The call asked for approval and did nothing else.
+    pub async fn mcp_call_waits(
+        &self,
+        call_id: i64,
+        approval_id: i64,
+        duration_ms: i32,
+    ) -> Result<(), StaffError> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "UPDATE mcp_calls SET result = 'waiting', approval_id = $2, duration_ms = $3
+                 WHERE id = $1",
+                &[&call_id, &approval_id, &duration_ms],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Newest first. A scope limited to universes hides everything else.
     pub async fn search_mcp_calls(
         &self,
@@ -588,7 +609,8 @@ impl Database {
                         call.server, call.universe_id, call.user_id,
                         users.username::TEXT AS username, call.token_id, call.client, call.tool,
                         call.arguments, call.decision, call.reason, call.rule_id,
-                        call.policy_version, call.result, call.http_status, call.duration_ms
+                        call.policy_version, call.result, call.http_status, call.duration_ms,
+                        call.approval_id
                  FROM mcp_calls AS call LEFT JOIN users ON users.id = call.user_id
                  WHERE ($1::BIGINT[] IS NULL OR call.universe_id = ANY ($1))
                    AND ($2::TEXT IS NULL OR call.server = $2)
@@ -634,6 +656,7 @@ impl Database {
                 result: row.get("result"),
                 http_status: row.get("http_status"),
                 duration_ms: row.get("duration_ms"),
+                approval_id: row.get("approval_id"),
             })
             .collect())
     }

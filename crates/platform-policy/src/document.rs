@@ -94,6 +94,9 @@ pub struct Rule {
     /// counts, with its rates.
     #[serde(default)]
     pub rates: Vec<Rate>,
+    /// Like the rates, but they count amounts instead of calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub budgets: Vec<Budget>,
 }
 
 /// Account numbers repeat between shards, so a person is both numbers.
@@ -157,6 +160,44 @@ pub struct Rate {
     pub per: RatePer,
 }
 
+/// The most that calls may move or spend in a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Budget {
+    pub measure: Measure,
+    pub amount: u64,
+    pub seconds: u32,
+    #[serde(default)]
+    pub per: RatePer,
+}
+
+/// What a call moves or orders. Rules know the same as arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Measure {
+    /// Ships, defence and missiles.
+    Ships,
+    /// Metal, crystal and deuterium together.
+    Resources,
+    /// Resources and the price of the ships together.
+    Value,
+}
+
+impl Measure {
+    pub const ALL: [Self; 3] = [Self::Ships, Self::Resources, Self::Value];
+
+    /// Its name among the arguments of a rule.
+    pub fn argument(self) -> &'static str {
+        match self {
+            Self::Ships => "total.ships",
+            Self::Resources => "total.resources",
+            Self::Value => "total.value",
+        }
+    }
+}
+
+const MAX_BUDGET: u64 = 1_000_000_000_000_000;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RatePer {
@@ -178,6 +219,19 @@ pub struct Problem {
     pub rule: String,
     pub field: &'static str,
     pub code: &'static str,
+}
+
+/// A tool as far as the check of names needs it.
+#[derive(Debug, Clone)]
+pub struct KnownTool {
+    pub server: Server,
+    pub name: &'static str,
+    /// Names that a rule can limit.
+    pub arguments: BTreeSet<String>,
+    /// What its arguments do not tell, so that no budget can count it.
+    pub unmeasured: Vec<Measure>,
+    /// Whether a person can be asked to approve a call.
+    pub approvable: bool,
 }
 
 impl Policy {
@@ -238,30 +292,61 @@ impl Policy {
 
     /// Names that match nothing, most likely misspelt. A misspelt deny rule
     /// would silently protect nothing, so a new version must not have any.
-    pub fn unknown_names(
-        &self,
-        tools: &[(Server, &str)],
-        roles: &BTreeSet<String>,
-    ) -> Vec<Problem> {
+    pub fn unknown_names(&self, tools: &[KnownTool], roles: &BTreeSet<String>) -> Vec<Problem> {
         let mut problems = Vec::new();
         for rule in &self.rules {
-            let mut unknown = |field| {
+            let mut found = |field, code| {
                 problems.push(Problem {
                     rule: rule.id.clone(),
                     field,
-                    code: "matches_nothing",
+                    code,
                 })
             };
+            let of_the_servers: Vec<_> = tools
+                .iter()
+                .filter(|tool| rule.servers.is_empty() || rule.servers.contains(&tool.server))
+                .collect();
             for pattern in &rule.tools {
-                if !tools.iter().any(|(server, name)| {
-                    (rule.servers.is_empty() || rule.servers.contains(server))
-                        && name_matches(pattern, name)
-                }) {
-                    unknown("tools");
+                if !of_the_servers
+                    .iter()
+                    .any(|tool| name_matches(pattern, tool.name))
+                {
+                    found("tools", "matches_nothing");
                 }
             }
             if rule.roles.iter().any(|role| !roles.contains(role)) {
-                unknown("roles");
+                found("roles", "matches_nothing");
+            }
+            let named: Vec<_> = of_the_servers
+                .iter()
+                .filter(|tool| {
+                    rule.tools.is_empty()
+                        || rule.tools.iter().any(|name| name_matches(name, tool.name))
+                })
+                .collect();
+            for limit in &rule.arguments {
+                if !named.is_empty()
+                    && !named
+                        .iter()
+                        .any(|tool| tool.arguments.contains(&limit.name))
+                {
+                    found("arguments", "matches_nothing");
+                }
+            }
+            for budget in &rule.budgets {
+                if named
+                    .iter()
+                    .any(|tool| tool.unmeasured.contains(&budget.measure))
+                {
+                    found("budgets", "cannot_be_measured");
+                }
+            }
+            if rule.effect == Effect::NeedsApproval
+                && !rule.tools.is_empty()
+                && !named.is_empty()
+                && !named.iter().any(|tool| tool.approvable)
+            {
+                found("effect", "approval_impossible");
             }
         }
         problems
@@ -298,6 +383,7 @@ impl Rule {
             ("universes", self.universes.len()),
             ("arguments", self.arguments.len()),
             ("rates", self.rates.len()),
+            ("budgets", self.budgets.len()),
         ] {
             check(count <= MAX_ENTRIES, field, "too_many");
         }
@@ -371,6 +457,18 @@ impl Rule {
                 (1..=10_000).contains(&rate.calls) && (1..=86_400).contains(&rate.seconds)
             }),
             "rates",
+            "out_of_range",
+        );
+        check(
+            self.budgets.is_empty() || self.effect == Effect::Allow,
+            "budgets",
+            "only_for_allow",
+        );
+        check(
+            self.budgets.iter().all(|budget| {
+                (1..=MAX_BUDGET).contains(&budget.amount) && (1..=86_400).contains(&budget.seconds)
+            }),
+            "budgets",
             "out_of_range",
         );
         problems

@@ -1,4 +1,4 @@
-  /** An app asks to read the player's game. See pages/assistant.rs. */
+  /** An app asks for access to the player's game. See pages/assistant.rs. */
   async function loadAssistant(root) {
     const { request } = root.dataset;
     const text = (key, values) => escapeHtml(t(key, values));
@@ -24,15 +24,19 @@
       return;
     }
     const { client, scopes, local } = asked;
-    const box = ({ scope, description }, index) => `<div class="field field-check"><input id="scope-${index}" type="checkbox" name="scope" value="${escapeHtml(scope)}" checked><label for="scope-${index}">${escapeHtml(description)}</label></div>`;
+    // What lets the app act is never ticked beforehand.
+    const box = ({ scope, description, writes }) => `<div class="field field-check"><input id="scope-${escapeHtml(scope)}" type="checkbox" name="scope" value="${escapeHtml(scope)}"${writes ? '' : ' checked'}><label for="scope-${escapeHtml(scope)}">${escapeHtml(description)}</label></div>`;
+    const reading = scopes.filter(({ writes }) => !writes);
+    const writing = scopes.filter(({ writes }) => writes);
     root.innerHTML = `<form class="panel stacked-form" novalidate>
       <h2>${text('assistant.ask', { name: client.name })}</h2>
       <p class="callout" role="note">${text('assistant.unverified')}${client.publishedBy ? ` ${text('assistant.published_by', { host: client.publishedBy })}` : ''}</p>
       <p>${text('assistant.returns_to')} <strong>${escapeHtml(returnsTo)}</strong></p>
       ${local ? `<p class="callout" role="note">${text('assistant.local')}</p>` : ''}
-      <fieldset><legend>${text('assistant.scopes')}</legend>${scopes.map(box).join('')}</fieldset>
+      <fieldset><legend>${text('assistant.scopes')}</legend>${reading.map(box).join('')}</fieldset>
+      ${writing.length ? `<fieldset><legend>${text('assistant.scopes_write')}</legend><p class="callout" role="note">${text('assistant.write_warning')}</p>${writing.map(box).join('')}</fieldset>` : ''}
       <p>${text('assistant.data_leaves')}</p>
-      <p>${text('assistant.read_only')} ${text('assistant.ends')}</p>
+      <p>${text('assistant.never')} ${text('assistant.ends')}</p>
       <div class="button-row"><button type="submit">${text('assistant.allow')}</button><button type="button" class="secondary" data-cancel>${text('assistant.refuse')}</button></div>
       <p class="form-feedback" role="status" aria-live="polite"></p></form>`;
     finish(root);

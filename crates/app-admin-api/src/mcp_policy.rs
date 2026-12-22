@@ -14,8 +14,10 @@ use platform_db::{
     McpCallFilter, McpPolicyChange, McpPolicyVersion, McpServerKind, McpTokenRequest, McpTokenRow,
     StaffError,
 };
-use platform_mcp::{all_tools, find_tool, scopes, test_call, tools_of, Caller, Verdict};
-use platform_policy::{Policy, Problem, Server};
+use platform_mcp::{
+    all_tools, find_tool, scope_writes, scopes, test_call, tools_of, Caller, Tool, Verdict,
+};
+use platform_policy::{Measure, Policy, Problem, Server};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -102,6 +104,10 @@ async fn current(State(state): State<AppState>) -> Response {
                     "server": tool.server,
                     "name": tool.name,
                     "description": tool.description,
+                    "writes": tool.writes,
+                    "needsApproval": tool.approval,
+                    "approvable": tool.approvable(),
+                    "measures": tool.measures().map(Measure::argument).collect::<Vec<_>>(),
                     "scope": tool.scope,
                     "permission": tool.permission.map(Permission::as_str),
                     "inputSchema": tool.input_schema(),
@@ -163,7 +169,7 @@ async fn problems(state: &AppState, document: &Value) -> Result<Option<Response>
             ]))))
         }
     };
-    let tools: Vec<_> = all_tools().map(|tool| (tool.server, tool.name)).collect();
+    let tools: Vec<_> = all_tools().map(Tool::known).collect();
     let mut problems: Vec<Problem> = policy.problems();
     problems.extend(policy.unknown_names(&tools, &role_names(state).await?));
     Ok((!problems.is_empty()).then(|| refuse(json!(problems))))
@@ -378,7 +384,18 @@ async fn test(State(state): State<AppState>, Json(body): Json<TestBody>) -> Resp
     let Some(tool) = find_tool(body.server, &body.tool) else {
         return decided("deny", "unknown_tool", None);
     };
-    let caller = match caller(&state, &body).await {
+    let question = CallerQuestion {
+        kind: match body.server {
+            Server::Player => McpServerKind::Player,
+            Server::Staff => McpServerKind::Staff,
+        },
+        universe_id: body.universe_id,
+        user_id: body.user_id,
+        token_id: body.token_id,
+        scopes: body.scopes,
+        client: body.client,
+    };
+    let caller = match caller(&state, &question).await {
         Ok(Some(caller)) => caller,
         Ok(None) => return decided("deny", "token_not_usable", None),
         Err(refused) => return staff_error(refused),
@@ -401,11 +418,25 @@ async fn test(State(state): State<AppState>, Json(body): Json<TestBody>) -> Resp
     decided(verdict.decision(), verdict.reason, Some(&verdict))
 }
 
+/// Whose call it is.
+pub(crate) struct CallerQuestion {
+    pub kind: McpServerKind,
+    pub universe_id: i64,
+    pub user_id: i32,
+    pub token_id: Option<i64>,
+    pub scopes: Option<Vec<String>>,
+    pub client: Option<String>,
+}
+
 /// `None` if a call would already fail at the token.
-async fn caller(state: &AppState, body: &TestBody) -> Result<Option<Caller>, StaffError> {
-    let kind = match body.server {
-        Server::Player => McpServerKind::Player,
-        Server::Staff => McpServerKind::Staff,
+pub(crate) async fn caller(
+    state: &AppState,
+    body: &CallerQuestion,
+) -> Result<Option<Caller>, StaffError> {
+    let kind = body.kind;
+    let server = match kind {
+        McpServerKind::Player => Server::Player,
+        McpServerKind::Staff => Server::Staff,
     };
     let held = match body.token_id {
         Some(id) => {
@@ -420,13 +451,13 @@ async fn caller(state: &AppState, body: &TestBody) -> Result<Option<Caller>, Sta
             }
         }
         None => body.scopes.clone().unwrap_or_else(|| {
-            scopes(body.server)
+            scopes(server)
                 .iter()
                 .map(|(scope, _)| scope.to_string())
                 .collect()
         }),
     };
-    let (roles, permissions) = match body.server {
+    let (roles, permissions) = match server {
         Server::Player => (vec!["player".to_string()], Vec::new()),
         Server::Staff => match state.database.staff_rights(body.user_id).await? {
             Some(rights) if rights.universe_id == body.universe_id && rights.is_staff() => {
@@ -501,6 +532,7 @@ async fn calls(
             "result": call.result,
             "httpStatus": call.http_status,
             "durationMs": call.duration_ms,
+            "approvalId": call.approval_id,
         })).collect::<Vec<_>>()})
     }))
 }
@@ -560,7 +592,9 @@ async fn own_tokens(State(state): State<AppState>, Extension(staff): Extension<S
                             .is_some_and(|permission| permission.granted_by(&held))
                 })
             })
-            .map(|(scope, description)| json!({"scope": scope, "description": description}))
+            .map(|(scope, description)| {
+                json!({"scope": scope, "description": description, "writes": scope_writes(scope)})
+            })
             .collect();
         Ok(json!({
             "tokens": tokens_json(&tokens),

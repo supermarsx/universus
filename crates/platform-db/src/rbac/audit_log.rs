@@ -145,7 +145,7 @@ pub(crate) async fn write_rule_entry(
 }
 
 /// Blanks every field whose name suggests a secret, at any depth.
-fn without_secrets(value: Value) -> Value {
+pub(crate) fn without_secrets(value: Value) -> Value {
     const SECRET_NAMES: &[&str] = &[
         "password",
         "secret",

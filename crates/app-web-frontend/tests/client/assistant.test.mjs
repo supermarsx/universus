@@ -78,6 +78,15 @@ test('only what is ticked is allowed', async () => {
   assert.deepEqual([none.sent, none.feedback], [[], 'assistant.choose']);
 });
 
+test('what lets the app act is asked apart and never ticked beforehand', async () => {
+  const both = { ...ASKED, scopes: [{ ...ASKED.scopes[0], writes: false }, { scope: 'fleet:write', description: 'Send fleets', writes: true }] };
+  const { html } = await open({ asked: both });
+  assert.match(html, /value="empire:read" checked>/);
+  assert.match(html, /value="fleet:write">/);
+  assert.ok(html.indexOf('assistant.write_warning') < html.indexOf('value="fleet:write"'));
+  assert.ok(!(await open()).html.includes('assistant.write_warning'), 'nothing to warn about');
+});
+
 test('refusing goes back without asking the API', async () => {
   const seen = await open();
   seen.refuse();

@@ -14,8 +14,8 @@ mod site_address;
 
 pub use access::*;
 pub use action::*;
-pub(crate) use audit_log::write_mcp_token_entry;
 pub use audit_log::*;
+pub(crate) use audit_log::{without_secrets, write_mcp_token_entry};
 pub(crate) use provider_roles::remove_provider_roles;
 pub use provider_roles::{ProviderRoles, PROVIDER_ROLE_HOURS};
 pub use roles::*;
