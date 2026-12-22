@@ -69,24 +69,32 @@
 
   const fightAgain = (at, kind) => `<a class="button secondary compact" href="/fleet?mission=attack&to=${placeKey(at)}&kind=${kind}">${icon('m-attack')}<span>${escapeHtml(missionName('attack'))}</span></a>`;
 
+  /** Everyone who fought on a side, the leader or owner first. An old report knows only one. */
+  function partiesOf(report, name) {
+    const parts = (report.participants || []).filter((part) => part.side === name);
+    return parts.length ? parts : [report[name] || {}];
+  }
+
   function showBattle(target, report, root) {
     const end = battleEnd(report);
     const mine = report.role;
-    const side = (name) => report[name] || {};
-    const nameOf = (name) => side(name).username ?? t('gameplay.reports.unknown_player');
+    const nameOf = (party) => party.username ?? t('gameplay.reports.unknown_player');
+    const names = (name) => markBots(listFormat.format(partiesOf(report, name).map(nameOf)));
+    const share = (report.participants || []).map((party) => party.ownLoot).find((loot) => sum(loot));
     const moon = report.moonCreation;
     const facts = [
       sum(report.loot) ? [t(mine === 'attacker' ? 'gameplay.battle.loot_won' : 'gameplay.battle.loot_lost'), costList(report.loot)] : null,
+      share && partiesOf(report, 'attacker').length > 1 ? [t('gameplay.battle.loot_share'), costList(share)] : null,
       sum(report.debris) ? [t('gameplay.battle.debris'), `${costList(report.debris)}<a href="/fleet?mission=harvest&to=${placeKey(report.target)}">${escapeHtml(missionName('harvest'))}</a>`] : null,
       report.moonDestruction ? [t('gameplay.battle.moon'), escapeHtml(t(report.moonDestruction.moonDestroyed ? 'gameplay.battle.moon_destroyed' : 'gameplay.battle.moon_survived', { percent: numeric(report.moonDestruction.destroyChancePercent) }))] : null,
       report.moonDestruction?.deathstarsLost ? [unitName('deathstar'), escapeHtml(t('gameplay.battle.deathstars_lost', { count: numeric(report.moonDestruction.deathstarsLost) }))] : null,
       moon && numeric(moon.chancePercent) > 0 ? [t('gameplay.battle.moon'), escapeHtml(moon.created ? t('gameplay.battle.moon_made') : t('gameplay.battle.moon_not_made', { percent: numeric(moon.chancePercent) }))] : null,
       sum(report.defensesRebuilt) ? [t('gameplay.battle.rebuilt'), escapeHtml(t('gameplay.battle.rebuilt_count', { count: sum(report.defensesRebuilt) }))] : null
     ].filter(Boolean);
-    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${markBots(nameOf('attacker'))}</span> ${icon('m-attack')} <span dir="auto">${markBots(nameOf('defender'))}</span></p></section>
+    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${names('attacker')}</span> ${icon('m-attack')} <span dir="auto">${names('defender')}</span></p></section>
       ${facts.length ? `<dl class="battle-facts">${facts.map(([label, value]) => `<div class="panel"><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
       ${report.rounds.length ? `<section class="panel replay" aria-labelledby="replay-title"><div class="panel-heading"><h2 id="replay-title">${escapeHtml(t('gameplay.battle.replay'))}</h2><div class="button-row"><button type="button" class="secondary compact-button" data-step="-1">${escapeHtml(t('gameplay.battle.previous'))}</button><button type="button" class="compact-button" data-play>${escapeHtml(t('gameplay.battle.play'))}</button><button type="button" class="secondary compact-button" data-step="1">${escapeHtml(t('gameplay.battle.next'))}</button></div></div><label class="sr-only" for="round-range">${escapeHtml(t('gameplay.battle.round_choice'))}</label><input type="range" id="round-range" min="1" max="${report.rounds.length + 1}" step="1" value="1"><div id="round" aria-live="polite"></div></section>` : ''}
-      <div class="columns">${['attacker', 'defender'].map((name) => `<section class="panel"><h2 dir="auto">${markBots(t(`gameplay.battle.${name}_named`, { name: nameOf(name) }))}</h2>${technologyLine(side(name).technology)}${lossTable(side(name), name === 'defender' ? report.defensesRebuilt : null)}</section>`).join('')}</div>`;
+      <div class="columns">${['attacker', 'defender'].map((name) => `<div class="battle-side">${partiesOf(report, name).map((party, index) => `<section class="panel"><h2 dir="auto">${markBots(t(`gameplay.battle.${name}_named`, { name: nameOf(party) }))}</h2>${technologyLine(party.technology)}${lossTable(party, name === 'defender' && !index ? report.defensesRebuilt : null)}</section>`).join('')}</div>`).join('')}</div>`;
     if (report.rounds.length) wireReplay(target, report, root);
   }
 
@@ -118,12 +126,12 @@
       presentUnits(forces).forEach(([key, count]) => { all[key] = (all[key] || 0) + count; });
       return all;
     }, {});
-    const survivors = (side) => {
-      const lost = new Map(presentUnits(side.losses));
-      return Object.fromEntries(presentUnits(side.forces).map(([key, count]) => [key, count - (lost.get(key) || 0)]));
-    };
+    const survivors = (name) => total({ forces: partiesOf(report, name).map((party) => {
+      const lost = new Map(presentUnits(party.losses));
+      return Object.fromEntries(presentUnits(party.forces).map(([key, count]) => [key, count - (lost.get(key) || 0)]));
+    }) });
     const firstOf = { attackers: total(report.rounds[0].attackers), defenders: total(report.rounds[0].defenders) };
-    const stateAt = (number, name) => (number <= report.rounds.length ? total(report.rounds[number - 1][name]) : survivors(report[name === 'attackers' ? 'attacker' : 'defender']));
+    const stateAt = (number, name) => (number <= report.rounds.length ? total(report.rounds[number - 1][name]) : survivors(name === 'attackers' ? 'attacker' : 'defender'));
 
     function bars(number, name) {
       const now = stateAt(number, name);

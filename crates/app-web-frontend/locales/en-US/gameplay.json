@@ -432,6 +432,7 @@
   "gameplay.battle.as_defender": "You were attacked at",
   "gameplay.battle.loot_won": "Loot",
   "gameplay.battle.loot_lost": "Stolen from you",
+  "gameplay.battle.loot_share": "Your share of the loot",
   "gameplay.battle.debris": "Debris",
   "gameplay.battle.moon": "Moon",
   "gameplay.battle.moon_made": "The debris formed a moon.",

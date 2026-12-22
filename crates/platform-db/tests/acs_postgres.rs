@@ -1732,6 +1732,48 @@ async fn an_attack_is_seen_coming_by_the_target_and_its_guests_only() {
     assert_eq!(seen(&world.defender).await, []);
 }
 
+/// The host learns that an ally holds at the planet; nobody else does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_is_told_of_ships_that_come_to_hold() {
+    let front = Front::create().await;
+    let world = &front.world;
+    let before = world.database.live_cursor().await.unwrap();
+    let fleet = front.guard(&[("cruiser", 1)], 3_600).await;
+    let (events, after) = world.database.read_live_events(&before).await.unwrap();
+    assert_eq!(hints(&events, &world.defender, "notification.created"), 1);
+    assert_eq!(hints(&events, &world.defender, "depot.changed"), 1);
+    for other in [&front.friend, &world.attacker, &front.second] {
+        assert_eq!(hints(&events, other, "depot.changed"), 0);
+    }
+    let notices = world
+        .client
+        .query(
+            "SELECT user_id, reference_id, metadata FROM notifications
+             WHERE metadata ->> 'event' = 'ally_holding'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].get::<_, i32>("user_id"), world.defender.user_id);
+    assert_eq!(
+        notices[0].get::<_, i32>("reference_id").to_string(),
+        fleet.id
+    );
+    let facts: serde_json::Value = notices[0].get("metadata");
+    assert_eq!(
+        facts["planetId"],
+        serde_json::json!(world.defender.planet_id)
+    );
+    assert!(facts["holdsUntil"].as_i64().unwrap() > 0);
+
+    // The end of the stay empties the page of the depot again.
+    front.phase_ends("holding").await;
+    assert_eq!(world.tick().await.failed, 0);
+    let (events, _) = world.database.read_live_events(&after).await.unwrap();
+    assert_eq!(hints(&events, &world.defender, "depot.changed"), 1);
+}
+
 async fn buy(world: &World, player: &Player, code: &str) {
     world
         .client

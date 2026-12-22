@@ -57,6 +57,7 @@ use crate::shard_route::route_to_shard;
 use crate::state::AppState;
 
 pub(crate) use auth::session_repository_error;
+pub(crate) use gameplay::camel_case;
 
 const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/health", ActorPolicy::Public),

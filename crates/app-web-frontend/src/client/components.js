@@ -108,6 +108,9 @@
         const panel = document.getElementById(item.getAttribute('aria-controls'));
         if (panel) panel.hidden = !chosen;
       });
+      // All tabs may share one panel, as the channels of the chat do.
+      const shown = document.getElementById(tab.getAttribute('aria-controls'));
+      if (shown) shown.hidden = false;
       if (focus) tab.focus();
       onChange(tab);
     };

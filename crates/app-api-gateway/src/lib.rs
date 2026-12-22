@@ -6,6 +6,7 @@ pub mod client_documents;
 pub mod helpers;
 pub mod providers;
 pub mod rate_limit;
+pub mod refusals;
 pub mod response;
 pub mod routes;
 pub mod shard_route;

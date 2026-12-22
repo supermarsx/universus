@@ -1343,6 +1343,17 @@ async fn defences_and_missiles_are_built_within_their_limits() {
         text(&client, "SELECT message FROM notifications").await,
         "3 x Rocket Launcher finished."
     );
+    let facts = "SELECT concat_ws(' ', notice.metadata ->> 'event', notice.metadata ->> 'item',
+                       notice.metadata ->> 'quantity',
+                       notice.metadata -> 'target' = jsonb_build_object('kind', 'planet',
+                           'galaxy', planet.galaxy, 'system', planet.system,
+                           'position', planet.position),
+                       (notice.metadata ->> 'planetId')::INTEGER = planet.id)
+                 FROM notifications AS notice JOIN planets AS planet USING (user_id)";
+    assert_eq!(
+        text(&client, facts).await,
+        "shipyard_complete rocket_launcher 3 t t"
+    );
 
     // One dome: the second is refused while the first is queued, and after.
     let refused = |result: Result<GameplayQueueRow, GameplayWriteError>| {

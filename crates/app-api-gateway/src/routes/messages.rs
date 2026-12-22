@@ -20,7 +20,9 @@ use serde_json::{json, Value};
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
+use crate::response::{
+    bad_request, conflict, not_found, refused, service_unavailable, success, Rejection,
+};
 
 const DEFAULT_PAGE: i64 = 25;
 
@@ -86,21 +88,13 @@ pub(super) fn refuse(error: MessagingError) -> Rejection {
         MessagingError::EmailUnverified => {
             crate::auth_guard::refusal(StatusCode::FORBIDDEN, "email_unverified", &message)
         }
-        MessagingError::Restricted => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "success": false, "error": message })),
-        )
-            .into_response(),
+        MessagingError::Restricted => refused(StatusCode::FORBIDDEN, &message),
         MessagingError::RateLimited {
             retry_after_seconds,
         } => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, retry_after_seconds.to_string())],
-            Json(json!({
-                "success": false,
-                "error": message,
-                "retryAfterSeconds": retry_after_seconds
-            })),
+            Json(crate::refusals::body(&message)),
         )
             .into_response(),
         MessagingError::Retryable(_) => {

@@ -346,7 +346,7 @@
           label(context, fit(slot.planetName), spot.x, spot.y + r + 15);
           context.font = mapFont(500, 10.5);
           context.fillStyle = slot.isOwn ? colour('sun') : colour('ice');
-          label(context, fit(slot.occupant || ''), spot.x, spot.y + r + 28);
+          label(context, fit((slot.occupant || '').replace(BOT_MARK, ` · ${t('shell.bot')}`)), spot.x, spot.y + r + 28);
         }
         spots.push({ ...spot, r: Math.max(16, r + 8), value: position });
       }

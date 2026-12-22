@@ -44,7 +44,7 @@
         const current = numeric(board.page);
         const pages = Math.max(1, numeric(board.pages));
         table.innerHTML = `${dataTable({
-          caption: t('social.rank.caption', { category: scoreName(category), total: numeric(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
+          caption: t('social.rank.caption', { category: scoreName(category), count: Number(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
           isOwn: (entry) => board.ownRank && entry.rank === board.ownRank,
           columns: [column, second, { label: t('social.points'), number: true, value: (entry) => formatNumber(entry.points) }, { label: t('social.rank.change'), number: true, html: rankChange }]
         })}<nav class="pager" aria-label="${escapeHtml(t('social.rank.pages'))}"><button type="button" class="secondary compact-button" data-page="${current - 1}"${current <= 1 ? ' disabled' : ''}>${escapeHtml(t('social.previous'))}</button><span>${escapeHtml(t('social.page_of', { page: current, pages }))}</span><button type="button" class="secondary compact-button" data-page="${current + 1}"${current >= pages ? ' disabled' : ''}>${escapeHtml(t('social.next'))}</button></nav>`;

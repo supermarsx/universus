@@ -19,7 +19,7 @@ use super::expedition::resolve_expedition;
 use super::harvest::resolve_harvest;
 use super::launch::{is_hostile_mission, lock_players, lock_target_moon, lock_target_planet};
 use super::notices::{
-    append_fleet_event, notify_fleet_owner, notify_player, Notice, NoticeSubject,
+    append_fleet_event, notify_fleet_owner, notify_player, try_notify_player, Notice, NoticeSubject,
 };
 use super::returns::restore_returning_fleet;
 use super::trade::{lock_delivery, resolve_delivery};
@@ -766,11 +766,35 @@ async fn resolve_fleet_arrival(
             })))
         }
         FleetMissionType::Espionage => resolve_espionage(transaction, mission, &target).await,
-        FleetMissionType::AcsDefend => Ok(ArrivalDisposition::Holding(serde_json::json!({
-            "mission": "acs_defend",
-            "holdSeconds": mission.hold_seconds,
-            "orbitEndsAt": mission.returns_at_unix - mission.duration_seconds
-        }))),
+        FleetMissionType::AcsDefend => {
+            let orbit_ends_at = mission.returns_at_unix - mission.duration_seconds;
+            if target.owner_id != mission.user_id {
+                // The host can supply the guests from an alliance depot.
+                try_notify_player(
+                    transaction,
+                    Notice {
+                        user_id: target.owner_id,
+                        kind: "fleet_arrived",
+                        title: "An ally holds at your position",
+                        message: "The fleet of an ally has arrived and defends you.",
+                        priority: 2,
+                        subject: NoticeSubject::Fleet(mission.id),
+                        metadata: serde_json::json!({
+                            "event": "ally_holding",
+                            "target": mission_target_json(mission),
+                            "planetId": mission.target_planet_id,
+                            "holdsUntil": orbit_ends_at
+                        }),
+                    },
+                )
+                .await?;
+            }
+            Ok(ArrivalDisposition::Holding(serde_json::json!({
+                "mission": "acs_defend",
+                "holdSeconds": mission.hold_seconds,
+                "orbitEndsAt": orbit_ends_at
+            })))
+        }
         FleetMissionType::Attack
         | FleetMissionType::AcsAttack
         | FleetMissionType::AcsJoin

@@ -57,6 +57,20 @@ test('a notice leads to its report, invitation or order', () => {
   assert.equal(address('something_new', null), '');
 });
 
+test('a notice of an order says what was finished and where', () => {
+  const names = { unitName: (key) => texts[`gameplay.unit.${key}`], buildingName: (key) => texts[`gameplay.building.${key}`], techName: (key) => texts[`gameplay.tech.${key}`], ruleKey: String, amountsText: (missing) => JSON.stringify(missing) };
+  const { noticeText, noticeAddress } = functions(['social/shared.js', 'social/notifications.js'], ['noticeText', 'noticeAddress'], names);
+  const target = { kind: 'planet', galaxy: 1, system: 2, position: 3 };
+  const told = (event, facts) => noticeText({ message: 'Server', title: 'Title', metadata: { event, target, ...facts } });
+  assert.equal(told('building_complete', { item: 'metal_mine', level: 4 }), 'Metal mine level 4 at [1:2:3]');
+  assert.equal(told('research_complete', { item: 'energy_technology', level: 2 }), `${texts['gameplay.tech.energy_technology']} level 2 at [1:2:3]`);
+  assert.equal(told('shipyard_complete', { item: 'cruiser', quantity: 5 }), '5 × Cruiser at [1:2:3]');
+  assert.match(told('order_not_started', { item: 'metal_mine', level: 5, missing: { metal: 7 } }), /\[1:2:3\]\. Missing: \{"metal":7\}/);
+  assert.equal(noticeText({ message: 'Server', title: 'Title', metadata: { event: 'building_complete' } }), 'Server');
+  assert.equal(noticeAddress({ type: 'fleet_arrived', metadata: { event: 'ally_holding', target } }), '/alliance/depot');
+  assert.equal(noticeAddress({ type: 'building_complete', metadata: { event: 'building_complete', moonId: 4 } }), '/moons');
+});
+
 test('the mark of a computer player becomes a chip, and names stay text', () => {
   const { playerName, markBots } = functions(['components.js'], ['playerName', 'markBots'], { $: () => null, $$: () => [], apiPrefix: '' });
   assert.match(playerName('Zed [BOT]'), /^<bdi>Zed<\/bdi> <span class="bot-chip"/);
@@ -124,4 +138,25 @@ test('mail of the game does not say "From" twice', () => {
   const { messageRow } = functions(['social/shared.js', 'social/messages.js'], ['messageRow'], { registerView: () => {}, moment: () => '', playerName: String, shortOf: () => '', shortTime: () => '' });
   const row = messageRow({ id: 1, kind: 'battle', subject: 'Battle', from: null, unread: false, createdAt: 1 }, 'inbox');
   assert.match(row, /<small>From the game<\/small>/);
+});
+
+test('a joint battle shows everyone who fought, and all that is left', () => {
+  const { partiesOf } = functions(['gameplay/reports.js'], ['partiesOf']);
+  const report = { attacker: { username: 'A' }, defender: { username: 'D' }, participants: [{ side: 'attacker', username: 'A' }, { side: 'defender', username: 'D' }, { side: 'attacker', username: 'B' }] };
+  assert.deepEqual(partiesOf(report, 'attacker').map((party) => party.username), ['A', 'B']);
+  assert.deepEqual(partiesOf({ ...report, participants: undefined }, 'attacker'), [report.attacker]);
+  assert.deepEqual(partiesOf({}, 'defender'), [{}]);
+});
+
+test('tabs that share one panel keep it in sight', () => {
+  const panel = { hidden: false };
+  const tab = (name) => {
+    const heard = {}; const attributes = { 'aria-controls': 'room', 'aria-selected': String(name === 'one') };
+    return { heard, getAttribute: (key) => attributes[key], setAttribute: (key, value) => { attributes[key] = value; }, addEventListener: (type, call) => { heard[type] = call; }, focus() {}, getBoundingClientRect: () => ({ right: 0 }) };
+  };
+  const tabs = [tab('one'), tab('two'), tab('three')];
+  const { wireTabs } = functions(['components.js'], ['wireTabs'], { document: { addEventListener() {}, getElementById: () => panel }, $$: () => tabs, $: () => null });
+  wireTabs({ scrollLeft: 0, getBoundingClientRect: () => ({ right: 0 }) });
+  tabs[1].heard.click();
+  assert.equal(panel.hidden, false);
 });

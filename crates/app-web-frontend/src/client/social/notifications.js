@@ -34,6 +34,8 @@
     });
   }
 
+  const ORDER_EVENTS = ['building_complete', 'research_complete', 'shipyard_complete', 'order_failed', 'order_not_started'];
+
   /** The page where the subject of a notice is. */
   function noticeAddress({ type, referenceType, referenceId, metadata }) {
     const facts = metadata || {};
@@ -47,6 +49,8 @@
     if (event === 'circular') return '/messages?kind=alliance';
     if (event === 'season_reward') return '/achievements?tab=seasons';
     if (event.startsWith('gift_')) return '/shop?tab=gifts';
+    if (event === 'ally_holding') return '/alliance/depot';
+    if (facts.moonId && ORDER_EVENTS.includes(event)) return '/moons';
     if (facts.orderId) return `/shop?order=${id(facts.orderId)}`;
     if (facts.listingId) return '/marketplace?tab=mine';
     if (type === 'private_message' && referenceType === 'message' && referenceId) return `/messages?message=${id(referenceId)}`;
@@ -67,7 +71,15 @@
   }
   /** Where it happened, if the notice says so; otherwise the text of the server. */
   function noticeText(notice) {
-    const { target, origin, event, item } = notice.metadata || {};
+    const { target, origin, event, item, level, quantity, missing } = notice.metadata || {};
+    if (ORDER_EVENTS.includes(event) && item) {
+      const name = quantity ? unitName(item) : event === 'research_complete' || texts[`gameplay.tech.${ruleKey(item)}`] ? techName(item) : buildingName(item);
+      const what = quantity ? t('social.notice_units', { name, count: numeric(quantity) }) : t('social.notice_level', { name, level: numeric(level) });
+      const where = target?.galaxy ? t('social.notice_at', { what, place: place(target) }) : what;
+      if (event === 'order_failed') return `${where}. ${t('social.notice_refunded')}`;
+      if (event === 'order_not_started') return `${where}. ${t('social.notice_unpaid', { missing: amountsText(missing) })}`;
+      return where;
+    }
     if (['gift_received', 'gift_accepted', 'gift_declined', 'gift_expired', 'shop_refund'].includes(event) && item) return premiumName({ code: item });
     if (texts[`social.notice.${event}`] && target?.galaxy) return origin?.galaxy ? t('social.notice_way', { from: place(origin), to: place(target) }) : place(target);
     return notice.message === notice.title ? '' : notice.message;

@@ -4,6 +4,8 @@ use axum::Json;
 use platform_errors::AppError;
 use serde::Serialize;
 
+use crate::refusals;
+
 #[derive(Serialize)]
 pub struct SuccessResponse<T> {
     success: bool,
@@ -92,12 +94,18 @@ fn app_error_response(error: AppError) -> Response {
         AppError::UnprocessableEntity(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
     };
 
-    (
-        status,
-        Json(ErrorResponse {
-            success: false,
-            error: message,
-        }),
-    )
-        .into_response()
+    refused(status, &message)
+}
+
+/// A refusal with the code and the facts of its text, if the text has any.
+pub fn refused(status: StatusCode, message: &str) -> Response {
+    let mut body = refusals::body(message);
+    if body.get("code").is_none() {
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            body["code"] = refusals::UNAVAILABLE.into();
+        } else if status == StatusCode::INTERNAL_SERVER_ERROR {
+            body["code"] = refusals::INTERNAL.into();
+        }
+    }
+    (status, Json(body)).into_response()
 }

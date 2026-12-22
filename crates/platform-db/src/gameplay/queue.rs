@@ -1138,8 +1138,10 @@ async fn pay_and_start_building(
     }
 }
 
-/// What a site lacks for a price, in words.
-fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<String> {
+/// What a site lacks for a price.
+type Missing = Vec<(i64, &'static str)>;
+
+fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Missing> {
     let missing = [
         (cost[0] - planet.metal, "metal"),
         (cost[1] - planet.crystal, "crystal"),
@@ -1148,9 +1150,8 @@ fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Str
     ]
     .into_iter()
     .filter(|(amount, _)| *amount > 0)
-    .map(|(amount, name)| format!("{amount} {name}"))
-    .collect::<Vec<_>>();
-    (!missing.is_empty()).then(|| missing.join(", "))
+    .collect::<Missing>();
+    (!missing.is_empty()).then_some(missing)
 }
 
 /// Remove a building that could not be paid, and the higher levels that wait
@@ -1158,8 +1159,17 @@ fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Str
 async fn drop_unpaid_building(
     transaction: &Transaction<'_>,
     order: &Order,
-    missing: &str,
+    missing: &Missing,
 ) -> Result<(), GameplayWriteError> {
+    let lacks = missing
+        .iter()
+        .map(|(amount, name)| (name.to_string(), (*amount).into()))
+        .collect::<serde_json::Map<_, _>>();
+    let missing = missing
+        .iter()
+        .map(|(amount, name)| format!("{amount} {name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     close_order(
         transaction,
         order,
@@ -1179,6 +1189,7 @@ async fn drop_unpaid_building(
         "order_failed",
         "Construction not started",
         &message,
+        serde_json::json!({ "event": "order_not_started", "missing": lacks }),
     )
     .await
 }
@@ -1343,7 +1354,40 @@ async fn notify_player(
             format!("{what} finished."),
         ),
     };
-    store_notice(transaction, order, notice_type, title, &message).await
+    let facts = serde_json::json!({ "event": notice_type });
+    store_notice(transaction, order, notice_type, title, &message, facts).await
+}
+
+/// What the order was and where, for a text in the player's language.
+async fn notice_facts(
+    transaction: &Transaction<'_>,
+    order: &Order,
+    mut facts: serde_json::Value,
+) -> Result<serde_json::Value, tokio_postgres::Error> {
+    let place = transaction
+        .query_opt(
+            "SELECT galaxy, system, position FROM planets WHERE id = $1",
+            &[&order.planet_id],
+        )
+        .await?;
+    facts["item"] = order.item.as_str().into();
+    facts["planetId"] = order.planet_id.into();
+    match order.level {
+        Some(level) => facts["level"] = level.into(),
+        None => facts["quantity"] = order.quantity.into(),
+    }
+    if let Some(moon_id) = order.site.moon_id() {
+        facts["moonId"] = moon_id.into();
+    }
+    if let Some(place) = place {
+        facts["target"] = serde_json::json!({
+            "kind": order.site.noun(),
+            "galaxy": place.get::<_, i32>("galaxy"),
+            "system": place.get::<_, i32>("system"),
+            "position": place.get::<_, i32>("position"),
+        });
+    }
+    Ok(facts)
 }
 
 /// A type the player has switched off is not stored. The notice must not decide
@@ -1357,6 +1401,7 @@ async fn store_notice(
     notice_type: &str,
     title: &str,
     message: &str,
+    facts: serde_json::Value,
 ) -> Result<(), GameplayWriteError> {
     let savepoint = |command: &'static str| async move {
         transaction
@@ -1365,13 +1410,18 @@ async fn store_notice(
             .map_err(map_write_db_error)
     };
     savepoint("SAVEPOINT order_notice").await?;
-    let stored = notify(
-        transaction,
-        &NotificationInput {
-            reference: Some((order.kind.table(), order.id)),
-            ..NotificationInput::new(order.user_id, notice_type, title, message)
-        },
-    )
+    let stored = async {
+        let facts = notice_facts(transaction, order, facts).await?;
+        notify(
+            transaction,
+            &NotificationInput {
+                reference: Some((order.kind.table(), order.id)),
+                metadata: Some(facts),
+                ..NotificationInput::new(order.user_id, notice_type, title, message)
+            },
+        )
+        .await
+    }
     .await;
     match stored {
         Ok(_) => savepoint("RELEASE SAVEPOINT order_notice").await,

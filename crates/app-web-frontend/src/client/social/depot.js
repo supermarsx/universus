@@ -22,12 +22,6 @@
         reload();
       }));
       startCountdowns(root, soon(reloadView));
-      // Nothing tells the owner of a depot that an ally has arrived.
-      window.clearTimeout(root._depotTimer);
-      const lookAgain = () => {
-        if (page.edited) root._depotTimer = window.setTimeout(lookAgain, 20000); else reloadView();
-      };
-      root._depotTimer = window.setTimeout(lookAgain, 20000);
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
