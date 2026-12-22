@@ -285,7 +285,7 @@ pub(crate) fn mutation_origin_allowed(
 
 /// A change may have been made although no answer came, so a timeout has a
 /// code of its own.
-fn upstream_failure(error: &reqwest::Error) -> Response {
+pub(crate) fn upstream_failure(error: &reqwest::Error) -> Response {
     if error.is_timeout() && !error.is_connect() {
         coded_error(
             StatusCode::GATEWAY_TIMEOUT,
@@ -306,7 +306,7 @@ fn coded_error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(body)).into_response()
 }
 
-fn proxy_error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn proxy_error(status: StatusCode, message: &str) -> Response {
     coded_error(status, "request_refused", message)
 }
 

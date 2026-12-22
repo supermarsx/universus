@@ -57,6 +57,39 @@ const DEFAULTS: &[(&str, u32)] = &[
     (SIGN_IN, 60),
 ];
 
+/// Routes with a limit of their own, on top of the general ones: the name of
+/// what is counted, requests and seconds. Routes with the same name count
+/// together, per player, or per address where nobody is signed in. Every
+/// request counts, also a refused one.
+#[rustfmt::skip]
+const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
+    // The gateways are asked for a page each time.
+    (&Method::POST, "/api/payments/orders", "checkout", 10, 60),
+    (&Method::POST, "/api/payments/orders/:id/checkout", "checkout", 10, 60),
+    (&Method::POST, "/api/payments/orders/:id/check", "payment-check", 30, 60),
+    (&Method::POST, "/api/shop/purchases", "purchases", 30, 60),
+    (&Method::POST, "/api/shop/gifts/:id", "purchases", 30, 60),
+    // Names can be guessed here.
+    (&Method::POST, "/api/acs/:group_id/invitations", "invitations", 30, 60),
+    // The holder of an appeal token has no session.
+    (&Method::POST, "/api/appeals", "appeals", 5, 3_600),
+    (&Method::POST, "/api/appeals/status", "appeal-status", 30, 60),
+    (&Method::POST, "/api/account/household", "household", 10, 3_600),
+    (&Method::DELETE, "/api/account/household", "household", 10, 3_600),
+    (&Method::GET, "/api/leaderboard", "rankings", 60, 60),
+    (&Method::GET, "/api/leaderboard/players", "rankings", 60, 60),
+    (&Method::GET, "/api/leaderboard/alliances", "rankings", 60, 60),
+    (&Method::GET, "/api/leaderboard/history", "rankings", 60, 60),
+    (&Method::GET, "/api/users/leaderboard", "rankings", 60, 60),
+    (&Method::GET, "/api/users/:user_id/profile", "rankings", 60, 60),
+    (&Method::PUT, "/api/achievements/badges/shown", "badges", 10, 60),
+];
+
+/// Payment gateways send their notices in bursts from few addresses. They have
+/// a count of their own, and always at least this many a minute.
+const NOTICES: &str = "/api/webhooks/payments/:provider";
+const NOTICES_PER_MINUTE: u32 = 600;
+
 type Values = Arc<HashMap<String, u32>>;
 /// By shard, because each has its own settings, and when they were read.
 type KnownValues = HashMap<Option<String>, (Instant, Values)>;
@@ -166,7 +199,8 @@ fn action_of(method: &Method, path: &str) -> Option<Action> {
         return None;
     }
     match path {
-        "/api/fleet/send" => Some(Action {
+        // Joining an attack launches a fleet like any other.
+        "/api/fleet/send" | "/api/acs/:group_id/join" => Some(Action {
             command: RepeatableCommand::FleetLaunch,
             setting: LAUNCHES,
             seconds: 3_600,
@@ -194,7 +228,29 @@ fn action_of(method: &Method, path: &str) -> Option<Action> {
     }
 }
 
+fn who_of(request: &Request<Body>) -> String {
+    match request.extensions().get::<Claims>() {
+        Some(claims) => person(claims),
+        None => request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map_or_else(|| "unknown".to_string(), |peer| network(&peer.0)),
+    }
+}
+
+fn route_limit(method: &Method, path: &str, who: &str) -> Option<(String, Limit)> {
+    let (_, _, name, calls, seconds) = ROUTES
+        .iter()
+        .find(|(of, route, ..)| *of == method && *route == path)?;
+    let limit = Limit {
+        calls: *calls,
+        seconds: *seconds,
+    };
+    Some((format!("{name}:{who}"), limit))
+}
+
 fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
+    let who = who_of(request);
     let changes = !matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
@@ -203,7 +259,6 @@ fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
         if claims.is_service_token() {
             return Vec::new();
         }
-        let who = person(claims);
         let mut counted = vec![Counted {
             key: format!("requests:{who}"),
             setting: REQUESTS,
@@ -218,19 +273,22 @@ fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
         }
         return counted;
     }
-    let address = request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or_else(|| "unknown".to_string(), |peer| network(&peer.0));
+    if path == NOTICES {
+        return vec![Counted {
+            key: format!("payment-notices:{who}"),
+            setting: PUBLIC,
+            seconds: 60,
+        }];
+    }
     let mut counted = vec![Counted {
-        key: format!("public:{address}"),
+        key: format!("public:{who}"),
         setting: PUBLIC,
         seconds: 60,
     }];
     // Every open page refreshes its session by itself.
     if changes && path.starts_with("/api/auth/") && path != "/api/auth/refresh" {
         counted.push(Counted {
-            key: format!("sign-in:{address}"),
+            key: format!("sign-in:{who}"),
             setting: SIGN_IN,
             seconds: 60,
         });
@@ -298,10 +356,16 @@ pub async fn enforce_rate_limits(mut request: Request<Body>, next: Next<Body>) -
             seconds,
         }
     };
-    let wanted: Vec<_> = counted
+    let mut wanted: Vec<_> = counted
         .into_iter()
         .map(|counted| (counted.key, limit(counted.setting, counted.seconds)))
         .collect();
+    if path == NOTICES {
+        for (_, limit) in &mut wanted {
+            limit.calls = limit.calls.max(NOTICES_PER_MINUTE);
+        }
+    }
+    wanted.extend(route_limit(request.method(), &path, &who_of(&request)));
     let mut receipts = match limits.limiter.take_all(&wanted).await {
         Ok(receipts) => receipts,
         Err(retry_after) => return too_many(retry_after),
@@ -420,4 +484,32 @@ pub(crate) fn too_many(retry_after: u64) -> Response {
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A route that was renamed would lose its limit without a word.
+    #[test]
+    fn every_limited_route_exists() {
+        let exists = |method: &str, path: &str| {
+            crate::routes::POLICY_GROUPS
+                .iter()
+                .flat_map(|group| group.iter())
+                .any(|rule| rule.method == method && rule.path == path)
+        };
+        for (method, path, ..) in ROUTES {
+            assert!(exists(method.as_str(), path), "{method} {path}");
+        }
+        for path in [
+            "/api/fleet/send",
+            "/api/acs/:group_id/join",
+            "/api/messages/send",
+            "/api/chat/channels/:channel_id/lines",
+            NOTICES,
+        ] {
+            assert!(exists("POST", path), "{path}");
+        }
+    }
 }

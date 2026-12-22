@@ -7,6 +7,28 @@ x-auth-verifier-environment: &auth-verifier-environment
   AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-https://auth.universus.internal}
   AUTH_JWT_VERIFICATION_KEYS: ${AUTH_JWT_VERIFICATION_KEYS:?AUTH_JWT_VERIFICATION_KEYS must contain kid:base64url-public-key entries}
 
+# Payment gateways, the same for every service that talks to them. Each one is off
+# until its settings are complete, and live credentials also need
+# PAYMENTS_LIVE_ENABLED=true.
+x-payments-environment: &payments-environment
+  PAYMENTS_LIVE_ENABLED: ${PAYMENTS_LIVE_ENABLED:-false}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRETS: ${STRIPE_WEBHOOK_SECRETS:-}
+  STRIPE_CHECKOUT_DOMAIN: ${STRIPE_CHECKOUT_DOMAIN:-}
+  PAYPAL_MODE: ${PAYPAL_MODE:-test}
+  PAYPAL_CLIENT_ID: ${PAYPAL_CLIENT_ID:-}
+  PAYPAL_CLIENT_SECRET: ${PAYPAL_CLIENT_SECRET:-}
+  PAYPAL_WEBHOOK_IDS: ${PAYPAL_WEBHOOK_IDS:-}
+  ADYEN_MODE: ${ADYEN_MODE:-test}
+  ADYEN_API_KEY: ${ADYEN_API_KEY:-}
+  ADYEN_REPORT_API_KEY: ${ADYEN_REPORT_API_KEY:-}
+  ADYEN_MERCHANT_ACCOUNT: ${ADYEN_MERCHANT_ACCOUNT:-}
+  ADYEN_HMAC_KEYS: ${ADYEN_HMAC_KEYS:-}
+  ADYEN_WEBHOOK_USERNAME: ${ADYEN_WEBHOOK_USERNAME:-}
+  ADYEN_WEBHOOK_PASSWORD: ${ADYEN_WEBHOOK_PASSWORD:-}
+  ADYEN_LIVE_URL_PREFIX: ${ADYEN_LIVE_URL_PREFIX:-}
+  MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+
 x-database-dependencies: &database-dependencies
   database:
     condition: service_healthy
@@ -106,7 +128,7 @@ services:
       rust-privacy-worker:
         condition: service_healthy
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *payments-environment]
       AUTH_EXPECTED_AUDIENCE: app-api-gateway
       AUTH_TOKEN_ISSUER: "true"
       AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker,app-admin-web
@@ -187,24 +209,6 @@ services:
       PRIVACY_EXPORT_ACTIVE_KEY_ID: ${PRIVACY_EXPORT_ACTIVE_KEY_ID:?PRIVACY_EXPORT_ACTIVE_KEY_ID must select a versioned v1 key}
       PRIVACY_EXPORT_KEYRING_JSON: ${PRIVACY_EXPORT_KEYRING_JSON:?PRIVACY_EXPORT_KEYRING_JSON must contain the active and retained 32-byte export keys}
       PRIVACY_WORKER_INTERNAL_URL: http://rust-privacy-worker:3010
-      # Payment gateways. Each one is off until its settings are complete, and
-      # live credentials also need PAYMENTS_LIVE_ENABLED=true.
-      PAYMENTS_LIVE_ENABLED: ${PAYMENTS_LIVE_ENABLED:-false}
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
-      STRIPE_WEBHOOK_SECRETS: ${STRIPE_WEBHOOK_SECRETS:-}
-      STRIPE_CHECKOUT_DOMAIN: ${STRIPE_CHECKOUT_DOMAIN:-}
-      PAYPAL_MODE: ${PAYPAL_MODE:-test}
-      PAYPAL_CLIENT_ID: ${PAYPAL_CLIENT_ID:-}
-      PAYPAL_CLIENT_SECRET: ${PAYPAL_CLIENT_SECRET:-}
-      PAYPAL_WEBHOOK_IDS: ${PAYPAL_WEBHOOK_IDS:-}
-      ADYEN_MODE: ${ADYEN_MODE:-test}
-      ADYEN_API_KEY: ${ADYEN_API_KEY:-}
-      ADYEN_MERCHANT_ACCOUNT: ${ADYEN_MERCHANT_ACCOUNT:-}
-      ADYEN_HMAC_KEYS: ${ADYEN_HMAC_KEYS:-}
-      ADYEN_WEBHOOK_USERNAME: ${ADYEN_WEBHOOK_USERNAME:-}
-      ADYEN_WEBHOOK_PASSWORD: ${ADYEN_WEBHOOK_PASSWORD:-}
-      ADYEN_LIVE_URL_PREFIX: ${ADYEN_LIVE_URL_PREFIX:-}
-      MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
     ports:
       - "${API_PORT:-3300}:3000"
     healthcheck:
@@ -231,6 +235,9 @@ services:
       PORT: 3005
       API_GATEWAY_URL: http://rust-api-gateway:3000
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
+      # The site passes /mcp and /.well-known/oauth-* on to the server for players,
+      # never to the one for staff.
+      MCP_GATEWAY_URL: http://rust-mcp-gateway:3020
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # Lets the forms load the third-party check, if there is one.
       CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
@@ -258,7 +265,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *payments-environment]
       AUTH_EXPECTED_AUDIENCE: app-admin-api
       TRUSTED_PROXIES: ${ADMIN_TRUSTED_PROXIES:-}
       RUST_LOG: info
@@ -266,6 +273,15 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REDIS_URL: redis://redis:6379
       MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
+      # Opinions of a language model on anti-cheat cases, off by default.
+      ANTICHEAT_LLM_PROVIDER: ${ANTICHEAT_LLM_PROVIDER:-off}
+      ANTICHEAT_LLM_API_KEY: ${ANTICHEAT_LLM_API_KEY:-}
+      ANTICHEAT_LLM_MODEL: ${ANTICHEAT_LLM_MODEL:-}
+      ANTICHEAT_LLM_ENDPOINT: ${ANTICHEAT_LLM_ENDPOINT:-}
+      ANTICHEAT_LLM_ALLOW_PRIVATE: ${ANTICHEAT_LLM_ALLOW_PRIVATE:-false}
+      ANTICHEAT_LLM_TIMEOUT_SECS: ${ANTICHEAT_LLM_TIMEOUT_SECS:-60}
+      ANTICHEAT_LLM_DAILY_LIMIT: ${ANTICHEAT_LLM_DAILY_LIMIT:-50}
+      ANTICHEAT_LLM_MAX_TOKENS: ${ANTICHEAT_LLM_MAX_TOKENS:-8000}
     ports:
       - "${ADMIN_PORT:-4302}:3001"
     healthcheck:
@@ -301,7 +317,7 @@ services:
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       MCP_STAFF_ALLOWED_HOSTS: ${MCP_STAFF_ALLOWED_HOSTS:-}
       MCP_STAFF_ALLOWED_ORIGINS: ${MCP_STAFF_ALLOWED_ORIGINS:-}
-      TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
+      TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-rust-web-frontend}
       # With these, apps can ask players for access instead of a pasted token.
       # The site asks the player, this service hands out the tokens.
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
@@ -610,7 +626,7 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *payments-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN:?SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
@@ -620,6 +636,10 @@ services:
       MOON_DESTROY_INTERVAL_SECS: 10
       SHARD_HEALTH_INTERVAL_SECS: 60
       STAFF_INTERVAL_SECS: ${STAFF_INTERVAL_SECS:-60}
+      PAYMENTS_INTERVAL_SECS: ${PAYMENTS_INTERVAL_SECS:-60}
+      ANTICHEAT_INTERVAL_SECS: ${ANTICHEAT_INTERVAL_SECS:-300}
+      ACHIEVEMENTS_INTERVAL_SECS: ${ACHIEVEMENTS_INTERVAL_SECS:-10}
+      RANKINGS_INTERVAL_SECS: ${RANKINGS_INTERVAL_SECS:-900}
       SCHED_TASK_LEASE_SECS: 30
       SCHED_TASK_RETRY_DELAY_SECS: 15
       SCHED_TASK_MAX_ATTEMPTS: 3

@@ -27,6 +27,7 @@ mod client;
 mod i18n;
 mod language;
 mod layout;
+mod mcp_relay;
 mod nav;
 mod pages;
 mod planet_images;
@@ -66,6 +67,8 @@ pub struct AppState {
     pub api_gateway_url: String,
     /// Fixed upstream of the WebSocket at `/ws`.
     pub realtime_gateway_url: String,
+    /// Fixed upstream of `/mcp`. Without it there is nothing at that address.
+    pub mcp_gateway_url: Option<String>,
     pub http_client: reqwest::Client,
     pub secure_cookies: bool,
     /// The optional third-party check is on, so the forms may load it.
@@ -106,6 +109,10 @@ impl AppState {
                 .unwrap_or_else(|_| "http://127.0.0.1:3004".to_string())
                 .trim_end_matches('/')
                 .to_string(),
+            mcp_gateway_url: std::env::var("MCP_GATEWAY_URL")
+                .ok()
+                .map(|url| url.trim().trim_end_matches('/').to_string())
+                .filter(|url| !url.is_empty()),
             http_client: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(5))
                 .redirect(reqwest::redirect::Policy::none())
@@ -258,6 +265,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route(planet_images::ROUTE, get(planet_images::planet_image))
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route(static_files::ROUTE, get(static_files::serve))
+        .merge(mcp_relay::routes())
         // Renews and asks like the admin pages do, which would differ otherwise.
         .fallback(get(pages::errors::unknown_page).layer(renew_session))
         .layer(Extension(shared))

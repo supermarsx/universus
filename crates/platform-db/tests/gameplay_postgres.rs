@@ -1407,17 +1407,50 @@ async fn waiting_orders_are_limited_and_follow_without_a_gap() {
     let client = db.client().await;
     let database = db.database();
     let player = rich_player(&db, &client, "Planner").await;
-    let mut last = None;
-    for _ in 0..11 {
-        last = Some(
-            player
-                .order(&database, Unit::RocketLauncher, 1, 100)
-                .await
-                .unwrap(),
+    // The answers count from the moment they are given, while the first order
+    // is already running. Everything is therefore measured with the clock of
+    // the database, from the end of the running order, in microseconds.
+    const RUNNING_ENDS: &str = "SELECT (EXTRACT(EPOCH FROM end_time) * 1000000)::BIGINT
+         FROM shipyard_queue WHERE status = 'queued'";
+    const CLOCK: &str = "SELECT (EXTRACT(EPOCH FROM clock_timestamp()::TIMESTAMP)
+         * 1000000)::BIGINT";
+    let micros = |query: &'static str| {
+        let client = &client;
+        async move { client.query_one(query, &[]).await.unwrap().get::<_, i64>(0) }
+    };
+    for _ in 0..10 {
+        player
+            .order(&database, Unit::RocketLauncher, 1, 100)
+            .await
+            .unwrap();
+    }
+    let first_ends = micros(RUNNING_ENDS).await;
+    let asked = micros(CLOCK).await;
+    let last = player
+        .order(&database, Unit::RocketLauncher, 1, 100)
+        .await
+        .unwrap();
+    let answered = micros(CLOCK).await;
+    let whole_seconds_from = |now: i64| (first_ends + 1_000_000_000 - now + 999_999) / 1_000_000;
+    let possible = whole_seconds_from(answered)..=whole_seconds_from(asked);
+    assert!(
+        possible.contains(&last.finishes_in_seconds),
+        "{} is not in {possible:?}",
+        last.finishes_in_seconds
+    );
+    // One reading has one clock: each order ends 100 seconds after the one
+    // before it, without a gap.
+    let queue = database
+        .gameplay_shipyard_queue_for_user(&player.user)
+        .await
+        .unwrap();
+    assert_eq!(queue.len(), 11);
+    for (place, order) in (0..).zip(&queue) {
+        assert_eq!(
+            order.finishes_in_seconds,
+            queue[0].finishes_in_seconds + 100 * place
         );
     }
-    let last = last.unwrap();
-    assert_eq!(last.finishes_in_seconds, 1_100);
     let before = player.planet(&database).await.metal;
     assert!(matches!(
         player.order(&database, Unit::RocketLauncher, 1, 100).await,
@@ -1478,7 +1511,11 @@ async fn waiting_orders_are_limited_and_follow_without_a_gap() {
         .await
         .unwrap();
     assert_eq!(queue.len(), 7);
-    assert!((45..=50).contains(&queue[0].finishes_in_seconds));
+    // The fourth runs since the moment the third was over.
+    assert_eq!(
+        micros(RUNNING_ENDS).await,
+        first_ends + (300 - 350) * 1_000_000
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
