@@ -225,8 +225,8 @@ async fn staff_configure_rules_with_versions_and_limits() {
         .map(|entry| (&entry["rule"]["strongEvidence"], &entry["canBeStrong"]))
         .map(|(is, can)| (is.as_bool().unwrap(), can.as_bool().unwrap()))
         .collect();
-    let (no, may, yes) = ((false, false), (false, true), (true, true));
-    assert_eq!(strength, [no, may, yes, may, no, no, no, no]);
+    let (no, yes) = ((false, false), (true, true));
+    assert_eq!(strength, [no, no, yes, no, no, no, no, no]);
 
     let mut pushing = shown["rules"][1]["rule"].clone();
     for field in ["key", "version"] {
@@ -234,7 +234,6 @@ async fn staff_configure_rules_with_versions_and_limits() {
     }
     pushing["expectedVersion"] = 0.into();
     pushing["params"]["share_percent"] = 80.into();
-    pushing["strongEvidence"] = true.into();
     let path = format!("PUT {RULES}/pushing");
     let set = |body: Value| {
         let (admin, boss, path) = (admin.clone(), boss.clone(), path.clone());
@@ -279,7 +278,7 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let versions = history["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[1]["rule"]["params"]["share_percent"], 80);
-    assert_eq!(versions[1]["rule"]["strongEvidence"], true);
+    assert_eq!(versions[1]["rule"]["strongEvidence"], false);
     assert_eq!(versions[0]["rule"]["strongEvidence"], false);
     assert_eq!(
         site.text(
@@ -287,6 +286,55 @@ async fn staff_configure_rules_with_versions_and_limits() {
         )
         .await,
         "antiabuse.rule_set,antiabuse.rule_reset"
+    );
+}
+
+/// ANT-005: what players give each other never bans before a person has confirmed
+/// it. The site refuses such a setting and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_setting_lets_gifts_loans_and_trades_ban_by_themselves() {
+    let site = Site::open().await;
+    let admin = site.admin(Review::Off);
+    let boss = site.staff("Boss", "superadmin").await;
+    let shown = read(&admin, RULES, &boss).await;
+    for key in ["pushing", "one_sided_trade", "alliance_treasury"] {
+        let mut rule = shown["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["rule"]["key"] == key)
+            .unwrap()["rule"]
+            .clone();
+        for field in ["key", "version"] {
+            rule.as_object_mut().unwrap().remove(field);
+        }
+        rule["expectedVersion"] = 0.into();
+        let path = format!("PUT {RULES}/{key}");
+        for (field, value, hours) in [
+            ("strongEvidence", json!(true), json!(null)),
+            ("action", json!("temporary_ban"), json!(24)),
+            ("action", json!("permanent_ban"), json!(null)),
+        ] {
+            let mut wrong = rule.clone();
+            wrong[field] = value;
+            wrong["banHours"] = hours;
+            let refused = call(&admin, &path, &boss, command(wrong)).await;
+            assert_eq!(refusal(&refused), (400, "needs_confirmation"), "{key}");
+            let reason = refused.1["message"].as_str().unwrap();
+            assert!(reason.contains("a person has to confirm"), "{reason}");
+        }
+        // Everything else about the rule can be set.
+        rule["severity"] = 5.into();
+        let (status, answer) = call(&admin, &path, &boss, command(rule)).await;
+        assert_eq!(status, 200, "{key}: {answer}");
+    }
+    assert_eq!(
+        site.text(
+            "SELECT COUNT(*) || ' ' || BOOL_OR(strong_evidence) || ' ' || MAX(action)
+             FROM antiabuse_rule_versions"
+        )
+        .await,
+        "3 false flag"
     );
 }
 

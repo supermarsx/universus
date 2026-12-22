@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use deadpool_postgres::Transaction;
 use game_antiabuse::{
-    alliance_treasury, automation, occasions, one_sided_trade, passages, pushing, shared_access,
-    Exchange, Finding, LedgerLine, Mode, Movement, Rule, RuleAction, RuleKey, SharedAccess, Sums,
-    Trades, Transfers,
+    alliance_treasury, automation, may_ban_unseen, occasions, one_sided_trade, passages, pushing,
+    shared_access, without_agents, Dealt, Exchange, Finding, LedgerLine, Mode, Movement, Rule,
+    RuleAction, RuleKey, SharedAccess, Sums, Trades, Transfers,
 };
 use game_marketplace::Resource;
 use serde_json::json;
@@ -32,6 +32,21 @@ const COVERED: &str = "(EXTRACT(EPOCH FROM GREATEST(
        AND COALESCE(earlier.other_id, 0) = COALESCE(about.other_id, 0)),
     (SELECT MAX(suspended_at) FROM account_suspensions AS ban
      WHERE ban.user_id = player.id))) * 1000000)::BIGINT";
+
+/// The same for the rhythm of `player`, for each level of what was found, in
+/// seconds. What was found before levels were written down has settled all.
+const DEALT: &str = "(SELECT
+    COALESCE(CEIL(EXTRACT(EPOCH FROM MAX(earlier.covers_until)
+        FILTER (WHERE earlier.evidence->>'level' = 'note'))), 0)::BIGINT AS note,
+    COALESCE(CEIL(EXTRACT(EPOCH FROM MAX(earlier.covers_until)
+        FILTER (WHERE earlier.evidence->>'level' = 'case'))), 0)::BIGINT AS case_until,
+    COALESCE(CEIL(EXTRACT(EPOCH FROM GREATEST(
+        MAX(earlier.covers_until)
+            FILTER (WHERE COALESCE(earlier.evidence->>'level', '') NOT IN ('note', 'case')),
+        (SELECT MAX(suspended_at) FROM account_suspensions AS ban
+         WHERE ban.user_id = player.id)))), 0)::BIGINT AS beyond_a_person
+    FROM antiabuse_findings AS earlier
+    WHERE earlier.rule_key = $1 AND earlier.user_id = player.id)";
 
 /// Largest sum that is passed on. Beyond it nothing changes any more.
 const MAX: i64 = i64::MAX / 1_000;
@@ -135,20 +150,26 @@ impl Look<'_> {
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
         let is_trial = rule.mode != Mode::Active;
-        // What the rule itself made less severe is for a person to judge.
-        let action = if finding.severity < rule.severity && rule.action.bans() {
+        let may_ban_unseen = may_ban_unseen(rule.key, &finding.evidence);
+        // What the rule itself made less severe, or what a person could have done,
+        // is for a person to judge.
+        let action = if rule.action.bans() && (finding.severity < rule.severity || !may_ban_unseen)
+        {
             RuleAction::Flag
         } else {
             rule.action
         };
         let repeated = self.rules.get(RuleKey::RepeatedNotes);
-        let mut is_strong = rule.strong_evidence;
+        let mut is_strong = rule.strong_evidence && may_ban_unseen;
         let mut finding = finding;
         if !is_trial && finding.adds_up(rule) {
             let earlier = self
                 .transaction
                 .query_one(
-                    "SELECT COUNT(*) AS notes FROM antiabuse_findings AS note
+                    "SELECT COUNT(*) AS notes,
+                            COALESCE(SUM((note.evidence->>'percentOfProduction')::BIGINT), 0)::BIGINT
+                                AS percent_given
+                     FROM antiabuse_findings AS note
                      LEFT JOIN moderation_cases AS dealt_with ON dealt_with.id = note.case_id
                      WHERE note.user_id = $1 AND note.rule_key = $2
                        AND COALESCE(note.other_id, 0) = COALESCE($3::INTEGER, 0)
@@ -165,9 +186,13 @@ impl Look<'_> {
                         &repeated.window_hours,
                     ],
                 )
-                .await?
-                .get("notes");
-            if let Some(raised) = finding.clone().raised(repeated, earlier) {
+                .await?;
+            let raised = finding.clone().raised(
+                repeated,
+                earlier.get("notes"),
+                earlier.get("percent_given"),
+            );
+            if let Some(raised) = raised {
                 finding = raised;
                 // Many weak signs are not a strong one: no ban without a person.
                 is_strong = false;
@@ -818,10 +843,11 @@ impl Look<'_> {
                                'epoch'::TIMESTAMPTZ + $4::BIGINT * INTERVAL '1 microsecond'
                                    - make_interval(hours => $5) AS since
                      ), watched AS (
-                        SELECT player.id, player.universe_id, {COVERED} AS covered
+                        SELECT player.id, player.universe_id, dealt.note, dealt.case_until,
+                               dealt.beyond_a_person
                         FROM users AS player
-                        CROSS JOIN (SELECT NULL::INTEGER AS other_id) AS about
                         CROSS JOIN bounds
+                        CROSS JOIN LATERAL {DEALT} AS dealt
                         WHERE player.id = ANY($2) AND {ACCUSABLE}
                           AND (EXISTS (SELECT 1 FROM fleets WHERE user_id = player.id
                                          AND departed_at > new_since AND departed_at <= until)
@@ -837,7 +863,8 @@ impl Look<'_> {
                                        WHERE moons.user_id = player.id
                                          AND ordered_at > new_since AND ordered_at <= until))
                      )
-                     SELECT watched.id AS user_id, watched.universe_id, actions.times
+                     SELECT watched.id AS user_id, watched.universe_id, watched.note,
+                            watched.case_until, watched.beyond_a_person, actions.times
                      FROM watched CROSS JOIN bounds
                      CROSS JOIN LATERAL (
                         SELECT array_agg(action.at ORDER BY action.at) AS times
@@ -863,7 +890,7 @@ impl Look<'_> {
                             WHERE moons.user_id = watched.id
                               AND ordered_at > since AND ordered_at <= until
                         ) AS action
-                        WHERE action.at > COALESCE(watched.covered / 1000000, 0)
+                        WHERE action.at > watched.beyond_a_person
                      ) AS actions
                      WHERE cardinality(actions.times) >= $6 ORDER BY watched.id"
                 ),
@@ -879,7 +906,17 @@ impl Look<'_> {
             .await?;
         for row in rows {
             let times: Vec<i64> = row.get("times");
-            if let Some(finding) = automation(rule, &times) {
+            let dealt = Dealt {
+                note: row.get("note"),
+                case: row.get("case_until"),
+                beyond_a_person: row.get("beyond_a_person"),
+            };
+            if automation(rule, &times, dealt).is_none() {
+                continue;
+            }
+            // Few players are left here, so only now it is worth asking.
+            let own = without_agents(&times, &self.agent_calls(row.get("user_id"), &times).await?);
+            if let Some(finding) = automation(rule, &own, dealt) {
                 let about = About {
                     universe_id: row.get("universe_id"),
                     user_id: row.get("user_id"),
@@ -890,6 +927,37 @@ impl Look<'_> {
             }
         }
         Ok(())
+    }
+
+    /// First and last second of the calls that agents of the player made and the
+    /// policy for MCP allowed (MCP-022). Reading orders nothing.
+    async fn agent_calls(
+        &self,
+        user_id: i32,
+        times: &[i64],
+    ) -> Result<Vec<(i64, i64)>, StaffError> {
+        let (Some(first), Some(last)) = (times.first(), times.last()) else {
+            return Ok(Vec::new());
+        };
+        let rows = self
+            .transaction
+            .query(
+                "SELECT FLOOR(EXTRACT(EPOCH FROM occurred_at))::BIGINT AS first,
+                        CEIL(EXTRACT(EPOCH FROM occurred_at)
+                             + COALESCE(duration_ms, 60000) / 1000.0)::BIGINT AS last
+                 FROM mcp_calls
+                 WHERE user_id = $1 AND server = 'player' AND decision = 'allow'
+                   AND tool !~ '^(get|list|search|read)_'
+                   AND occurred_at >= to_timestamp($2::BIGINT) - INTERVAL '1 minute'
+                   AND occurred_at <= to_timestamp($3::BIGINT) + INTERVAL '1 second'
+                 ORDER BY occurred_at, id",
+                &[&user_id, first, last],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| (row.get("first"), row.get("last")))
+            .collect())
     }
 }
 

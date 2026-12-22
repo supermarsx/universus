@@ -180,6 +180,7 @@ impl Database {
             "SELECT jsonb_build_object(
                 'banId', id, 'reason', reason, 'by', suspended_by, 'rule', rule_key,
                 'ruleVersion', rule_version, 'evidence', evidence, 'caseId', case_id,
+                'reviewAskedAtUnix', EXTRACT(EPOCH FROM review_asked_at)::BIGINT,
                 'startedAtUnix', EXTRACT(EPOCH FROM suspended_at)::BIGINT,
                 'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT,
                 'endedAtUnix', EXTRACT(EPOCH FROM lifted_at)::BIGINT,

@@ -81,6 +81,9 @@ impl Database {
                 'assignedTo', item.assigned_to, 'decision', item.decision,
                 'openedAtUnix', EXTRACT(EPOCH FROM item.opened_at)::BIGINT,
                 'lastFoundAtUnix', EXTRACT(EPOCH FROM item.last_reported_at)::BIGINT,
+                'reviewsBan', EXISTS (SELECT 1 FROM account_suspensions AS ban
+                    WHERE ban.case_id = item.id AND ban.review_asked_at IS NOT NULL
+                      AND ban.ended_by IS DISTINCT FROM 'staff'),
                 'findings', found.findings, 'highestSeverity', found.severity,
                 'rules', COALESCE(found.rules, ARRAY[]::TEXT[]),
                 'isBanned', COALESCE(accused.is_banned, FALSE)) AS item
@@ -272,6 +275,7 @@ impl Database {
                                 'id', id, 'reason', reason, 'rule', rule_key,
                                 'ruleVersion', rule_version, 'issuedBy', suspended_by,
                                 'caseId', case_id, 'endedBy', ended_by, 'liftReason', lift_reason,
+                                'reviewAskedAtUnix', EXTRACT(EPOCH FROM review_asked_at)::BIGINT,
                                 'startedAtUnix', EXTRACT(EPOCH FROM suspended_at)::BIGINT,
                                 'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT,
                                 'liftedAtUnix', EXTRACT(EPOCH FROM lifted_at)::BIGINT)
