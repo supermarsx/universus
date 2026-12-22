@@ -85,3 +85,27 @@ async fn account_resources_require_durable_gameplay_repository() {
     let body = response_json(response).await;
     assert_eq!(body["error"], "Gameplay repository is unavailable");
 }
+
+#[tokio::test]
+async fn vacation_needs_a_player_and_a_database() {
+    for (method, path) in [
+        ("GET", "/api/account/vacation"),
+        ("POST", "/api/account/vacation/start"),
+        ("POST", "/api/account/vacation/end"),
+    ] {
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(dev_token()), StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let mut request = Request::builder().uri(path).method(method);
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let response = build_router(TEST_SERVICE_NAME)
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+    }
+}

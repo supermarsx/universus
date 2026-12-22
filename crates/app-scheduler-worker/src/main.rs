@@ -1,7 +1,10 @@
+mod jobs;
+mod shards;
+
+use jobs::queues::{gameplay_completion_kind, gameplay_completion_payload};
+use jobs::{active_jobs, process_task, JobContext, JOBS};
 use platform_consensus::LeaseCoordinator;
-use platform_db::{
-    Database, GameplayCompletion, GameplayCompletionKind, GameplayProcessResult, ScheduledTaskRow,
-};
+use platform_db::{Database, GameplayCompletion, GameplayCompletionKind, ScheduledTaskRow};
 use platform_scheduler::{JobConfig, JobHandler, JobKind, Scheduler};
 use platform_sharding::{ShardConfig, ShardingCatalog};
 use platform_tenant_routing::{TenantRouteConfig, TenantRouter, TenantRoutingDecision};
@@ -9,23 +12,9 @@ use platform_worker_runtime::WorkerRuntime;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, sleep_until, Duration, Instant};
 
 const SERVICE_NAME: &str = "app-scheduler-worker";
-const GAMEPLAY_QUEUE_LIMIT_PER_KIND: usize = 100;
-const FLEET_PROCESS_LIMIT: usize = 100;
-const SCHEDULER_JOB_TYPES: [&str; 4] = [
-    "scheduler.game_loop",
-    "scheduler.fleet",
-    "scheduler.moon_destroy",
-    "scheduler.shard_health",
-];
-
-#[derive(Debug)]
-struct ProcessedTask {
-    result: serde_json::Value,
-    completions: Vec<GameplayCompletion>,
-}
 
 #[derive(Clone)]
 struct SchedulerProcessingConfig {
@@ -44,21 +33,13 @@ struct SchedulerRouteSettings {
     region: String,
 }
 
-#[derive(Clone, Copy)]
-struct SchedulerCadences {
-    game_loop_secs: u64,
-    fleet_secs: u64,
-    moon_secs: u64,
-    shard_health_secs: u64,
-}
-
 struct SchedulerBootstrapConfig {
     route: SchedulerRouteSettings,
     processing: SchedulerProcessingConfig,
-    cadences: SchedulerCadences,
+    jobs: Vec<SchedulerJobSpec>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct SchedulerJobSpec {
     task_type: &'static str,
     cadence_secs: u64,
@@ -75,10 +56,21 @@ async fn main() -> Result<(), String> {
     platform_observability::init(SERVICE_NAME);
 
     let run_once = bool_env("SCHEDULER_RUN_ONCE");
-    let game_loop_secs = bounded_env("GAME_LOOP_INTERVAL_SECS", 5_u64, 1)?;
-    let fleet_secs = bounded_env("FLEET_SCHEDULER_INTERVAL_SECS", 10_u64, 1)?;
-    let moon_secs = bounded_env("MOON_DESTROY_INTERVAL_SECS", 10_u64, 1)?;
-    let shard_health_secs = bounded_env("SHARD_HEALTH_INTERVAL_SECS", 60_u64, 1)?;
+    let job_specs = active_jobs()
+        .map(|job| {
+            bounded_env(job.interval_env, job.default_interval_seconds, 1).map(|cadence_secs| {
+                SchedulerJobSpec {
+                    task_type: job.task_type,
+                    cadence_secs,
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let jobs_without_work = JOBS
+        .iter()
+        .filter(|job| job.run.is_none())
+        .map(|job| job.task_type)
+        .collect::<Vec<_>>();
     let realtime_url = std::env::var("REALTIME_GATEWAY_URL")
         .ok()
         .filter(|value| !value.trim().is_empty());
@@ -128,10 +120,8 @@ async fn main() -> Result<(), String> {
     tracing::info!(
         service = SERVICE_NAME,
         run_once,
-        game_loop_secs,
-        fleet_secs,
-        moon_secs,
-        shard_health_secs,
+        jobs = ?job_specs,
+        ?jobs_without_work,
         has_realtime_url = realtime_url.is_some(),
         worker_id,
         lease_secs,
@@ -164,12 +154,7 @@ async fn main() -> Result<(), String> {
                 retry_delay_secs,
                 max_attempts,
             },
-            cadences: SchedulerCadences {
-                game_loop_secs,
-                fleet_secs,
-                moon_secs,
-                shard_health_secs,
-            },
+            jobs: job_specs.clone(),
         },
     )
     .await
@@ -183,7 +168,7 @@ async fn main() -> Result<(), String> {
 
     if run_once {
         let mut failures = Vec::new();
-        for job_id in SCHEDULER_JOB_TYPES {
+        for job_id in job_specs.iter().map(|job| job.task_type) {
             if let Err(error) = trigger_platform_job(&scheduler, job_id).await {
                 tracing::error!(service = SERVICE_NAME, job_id, %error, "run-once job failed");
                 failures.push(format!("{job_id}: {error}"));
@@ -191,7 +176,7 @@ async fn main() -> Result<(), String> {
             platform_observability::emit_consensus_snapshot(
                 SERVICE_NAME,
                 lease_coordinator.as_ref(),
-                SCHEDULER_JOB_TYPES.len(),
+                job_specs.len(),
             )
             .await;
         }
@@ -207,50 +192,27 @@ async fn main() -> Result<(), String> {
         };
     }
 
-    let mut game_tick = tokio::time::interval(Duration::from_secs(game_loop_secs));
-    let mut fleet_tick = tokio::time::interval(Duration::from_secs(fleet_secs));
-    let mut moon_tick = tokio::time::interval(Duration::from_secs(moon_secs));
-    let mut shard_tick = tokio::time::interval(Duration::from_secs(shard_health_secs));
-
+    // One job at a time, always the one that has been due the longest.
+    let job_count = job_specs.len();
+    let start = Instant::now();
+    let mut due = job_specs
+        .into_iter()
+        .map(|job| (start, job))
+        .collect::<Vec<_>>();
     loop {
-        tokio::select! {
-            _ = game_tick.tick() => {
-                trigger_recurring_platform_job(&scheduler, "scheduler.game_loop").await;
-                platform_observability::emit_consensus_snapshot(
-                    SERVICE_NAME,
-                    lease_coordinator.as_ref(),
-                    4,
-                )
-                .await;
-            }
-            _ = fleet_tick.tick() => {
-                trigger_recurring_platform_job(&scheduler, "scheduler.fleet").await;
-                platform_observability::emit_consensus_snapshot(
-                    SERVICE_NAME,
-                    lease_coordinator.as_ref(),
-                    4,
-                )
-                .await;
-            }
-            _ = moon_tick.tick() => {
-                trigger_recurring_platform_job(&scheduler, "scheduler.moon_destroy").await;
-                platform_observability::emit_consensus_snapshot(
-                    SERVICE_NAME,
-                    lease_coordinator.as_ref(),
-                    4,
-                )
-                .await;
-            }
-            _ = shard_tick.tick() => {
-                trigger_recurring_platform_job(&scheduler, "scheduler.shard_health").await;
-                platform_observability::emit_consensus_snapshot(
-                    SERVICE_NAME,
-                    lease_coordinator.as_ref(),
-                    4,
-                )
-                .await;
-            }
-        }
+        let Some((at, job)) = due.iter_mut().min_by_key(|(at, _)| *at) else {
+            return Err("the scheduler has no jobs".to_string());
+        };
+        sleep_until(*at).await;
+        trigger_recurring_platform_job(&scheduler, job.task_type).await;
+        // Runs that were missed while another job was busy are not made up for.
+        *at = (*at + Duration::from_secs(job.cadence_secs)).max(Instant::now());
+        platform_observability::emit_consensus_snapshot(
+            SERVICE_NAME,
+            lease_coordinator.as_ref(),
+            job_count,
+        )
+        .await;
     }
 }
 
@@ -280,7 +242,7 @@ async fn bootstrap_platform_scheduler(
     let SchedulerBootstrapConfig {
         route,
         processing,
-        cadences,
+        jobs,
     } = config;
     let tenant_router = Arc::new(TenantRouter::with_leases(Arc::clone(&lease_coordinator)));
     let catalog = Arc::new(ShardingCatalog::new());
@@ -306,7 +268,7 @@ async fn bootstrap_platform_scheduler(
         .await;
 
     let scheduler = Arc::new(Scheduler::new(tenant_router, catalog));
-    for job in scheduler_job_specs(cadences) {
+    for job in jobs {
         register_scheduler_job(
             Arc::clone(&scheduler),
             Arc::clone(&runtime),
@@ -318,27 +280,6 @@ async fn bootstrap_platform_scheduler(
     }
 
     Ok(scheduler)
-}
-
-fn scheduler_job_specs(cadences: SchedulerCadences) -> [SchedulerJobSpec; 4] {
-    [
-        SchedulerJobSpec {
-            task_type: SCHEDULER_JOB_TYPES[0],
-            cadence_secs: cadences.game_loop_secs,
-        },
-        SchedulerJobSpec {
-            task_type: SCHEDULER_JOB_TYPES[1],
-            cadence_secs: cadences.fleet_secs,
-        },
-        SchedulerJobSpec {
-            task_type: SCHEDULER_JOB_TYPES[2],
-            cadence_secs: cadences.moon_secs,
-        },
-        SchedulerJobSpec {
-            task_type: SCHEDULER_JOB_TYPES[3],
-            cadence_secs: cadences.shard_health_secs,
-        },
-    ]
 }
 
 async fn register_scheduler_job(
@@ -490,72 +431,6 @@ async fn enqueue_and_process_tick(
     }
 }
 
-async fn process_task(
-    database: &Database,
-    task_type: &str,
-    payload: &serde_json::Value,
-    fleet_worker_id: &str,
-    fleet_lease_seconds: i64,
-) -> Result<ProcessedTask, String> {
-    match task_type {
-        "scheduler.game_loop" => {
-            // The repository processor is global today: tenant routing guards
-            // this worker invocation, but the queue query itself is not scoped
-            // by tenant or universe. A scoped repository API remains follow-up
-            // work rather than being approximated in the scheduler.
-            let result = database
-                .process_due_gameplay_queues(GAMEPLAY_QUEUE_LIMIT_PER_KIND)
-                .await
-                .map_err(|error| format!("authoritative gameplay processing failed: {error}"))?;
-            Ok(ProcessedTask {
-                result: gameplay_process_payload(&result, payload),
-                completions: result.completions,
-            })
-        }
-        "scheduler.fleet" | "scheduler.moon_destroy" => {
-            // Moon-destruction missions are ordinary durable fleet missions.
-            // Both cadences may therefore wake the same exact-once resolver;
-            // row leases and phase CAS make concurrent ticks safe.
-            let result = database
-                .process_due_fleet_missions(
-                    fleet_worker_id,
-                    FLEET_PROCESS_LIMIT,
-                    fleet_lease_seconds,
-                )
-                .await
-                .map_err(|error| format!("authoritative fleet processing failed: {error}"))?;
-            Ok(ProcessedTask {
-                result: serde_json::json!({
-                    "kind": if task_type == "scheduler.fleet" {
-                        "fleet_tick"
-                    } else {
-                        "moon_destroy_tick"
-                    },
-                    "applied": true,
-                    "counts": {
-                        "arrivals": result.arrivals,
-                        "returns": result.returns,
-                        "skipped": result.skipped,
-                        "failed": result.failed
-                    },
-                    "fleetIds": result.fleet_ids,
-                    "payload": payload
-                }),
-                completions: Vec::new(),
-            })
-        }
-        "scheduler.shard_health" => Ok(ProcessedTask {
-            result: serde_json::json!({
-                "kind": "shard_health_tick",
-                "applied": true,
-                "payload": payload
-            }),
-            completions: Vec::new(),
-        }),
-        other => Err(format!("unsupported task type: {other}")),
-    }
-}
-
 async fn process_claimed_task(
     database: &Database,
     task: &ScheduledTaskRow,
@@ -565,15 +440,13 @@ async fn process_claimed_task(
     retry_delay_secs: i64,
     max_attempts: i32,
 ) -> Result<serde_json::Value, String> {
-    let processed = match process_task(
+    let context = JobContext {
         database,
-        &task.task_type,
-        &task.payload,
-        lease_owner,
-        fleet_lease_seconds,
-    )
-    .await
-    {
+        payload: &task.payload,
+        worker_id: lease_owner,
+        lease_seconds: fleet_lease_seconds,
+    };
+    let processed = match process_task(&task.task_type, context).await {
         Ok(processed) => processed,
         Err(process_error) => {
             let lifecycle_error = record_task_failure(
@@ -701,50 +574,6 @@ async fn record_task_failure(
     }
 }
 
-fn gameplay_process_payload(
-    result: &GameplayProcessResult,
-    scheduled_payload: &serde_json::Value,
-) -> serde_json::Value {
-    let completions = result
-        .completions
-        .iter()
-        .map(gameplay_completion_payload)
-        .collect::<Vec<_>>();
-    serde_json::json!({
-        "kind": "gameplay_queue_tick",
-        "counts": {
-            "buildings": result.buildings,
-            "research": result.research,
-            "ships": result.ships,
-            "failed": result.failed,
-            "completed": completions.len()
-        },
-        "completions": completions,
-        "scheduled": scheduled_payload
-    })
-}
-
-fn gameplay_completion_payload(completion: &GameplayCompletion) -> serde_json::Value {
-    serde_json::json!({
-        "kind": gameplay_completion_kind(completion.kind),
-        "queueId": completion.queue_id,
-        "userId": completion.user_id,
-        "planetId": completion.planet_id,
-        "itemType": completion.item_type,
-        "targetLevel": completion.target_level,
-        "quantity": completion.quantity,
-        "scoreDelta": completion.score_delta
-    })
-}
-
-fn gameplay_completion_kind(kind: GameplayCompletionKind) -> &'static str {
-    match kind {
-        GameplayCompletionKind::Building => "building",
-        GameplayCompletionKind::Research => "research",
-        GameplayCompletionKind::Shipyard => "shipyard",
-    }
-}
-
 fn completion_notification_event(
     completion: &GameplayCompletion,
 ) -> platform_events::EventEnvelope {
@@ -857,14 +686,31 @@ fn scheduler_task_key(task_type: &str, run_at_unix: i64, cadence_secs: u64) -> S
 #[cfg(test)]
 mod tests {
     use super::{
-        completion_notification_event, gameplay_process_payload, parse_bounded_value,
-        process_claimed_task, process_task, scheduler_job_specs, scheduler_task_key,
-        SchedulerCadences, SCHEDULER_JOB_TYPES,
+        active_jobs, completion_notification_event, parse_bounded_value, process_claimed_task,
+        scheduler_task_key, JobContext, JOBS,
     };
+    use crate::jobs::queues::gameplay_process_payload;
+    use crate::jobs::ProcessedTask;
     use platform_db::{
         AccountCreateInput, Database, GameplayCompletion, GameplayCompletionKind,
         GameplayProcessResult, GameplayQueueInput, ScheduledTaskCreateInput,
     };
+
+    async fn process_task(
+        database: &Database,
+        task_type: &str,
+        payload: &serde_json::Value,
+        worker_id: &str,
+        lease_seconds: i64,
+    ) -> Result<ProcessedTask, String> {
+        let context = JobContext {
+            database,
+            payload,
+            worker_id,
+            lease_seconds,
+        };
+        super::process_task(task_type, context).await
+    }
 
     fn disconnected_database() -> Database {
         Database::from_database_url(
@@ -916,19 +762,46 @@ mod tests {
     }
 
     #[test]
-    fn run_once_job_order_matches_every_registered_scheduler_job() {
-        let specs = scheduler_job_specs(SchedulerCadences {
-            game_loop_secs: 1,
-            fleet_secs: 2,
-            moon_secs: 3,
-            shard_health_secs: 4,
-        });
+    fn every_job_is_registered_once_and_only_jobs_with_work_run() {
+        let types = JOBS.map(|job| job.task_type);
         assert_eq!(
-            specs.map(|spec| spec.task_type),
-            SCHEDULER_JOB_TYPES,
-            "run-once and recurring registration must share one deterministic job order"
+            types,
+            [
+                "scheduler.game_loop",
+                "scheduler.fleet",
+                "scheduler.moon_destroy",
+                "scheduler.alliance_wars",
+                "scheduler.shard_health",
+                "scheduler.market",
+                "scheduler.rankings",
+                "scheduler.payments",
+                "scheduler.anticheat",
+            ]
         );
-        assert_eq!(specs.map(|spec| spec.cadence_secs), [1, 2, 3, 4]);
+        let intervals = JOBS
+            .iter()
+            .map(|job| job.interval_env)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(intervals.len(), JOBS.len());
+        assert!(JOBS.iter().all(|job| job.default_interval_seconds >= 1));
+        assert!(active_jobs().all(|job| job.run.is_some()));
+        assert!(active_jobs().count() >= 4);
+    }
+
+    #[tokio::test]
+    async fn a_job_without_work_does_not_report_success() {
+        for job in JOBS.iter().filter(|job| job.run.is_none()) {
+            let error = process_task(
+                &disconnected_database(),
+                job.task_type,
+                &serde_json::json!({}),
+                "scheduler-unit-worker",
+                30,
+            )
+            .await
+            .expect_err("nothing was done");
+            assert!(error.contains("unsupported task type"));
+        }
     }
 
     #[test]

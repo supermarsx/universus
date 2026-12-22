@@ -17,6 +17,13 @@ pub const MAX_TECHNOLOGY_LEVEL: i32 = 1_000;
 /// Largest accepted side. Keeps every total in the report inside an `i64`.
 pub const MAX_UNITS_PER_SIDE: i64 = 1_000_000_000_000;
 
+/// Highest accepted strength multiplier, in thousandths.
+pub const MAX_STRENGTH_MULTIPLIER_MILLI: u32 = 10_000;
+/// Highest accepted hold multiplier, in thousandths.
+pub const MAX_CARGO_MULTIPLIER_MILLI: u32 = 100_000;
+/// A multiplier that changes nothing.
+const NEUTRAL_MILLI: u32 = 1_000;
+
 /// All of something, in basis points (hundredths of a percent).
 const WHOLE: u32 = 10_000;
 
@@ -30,13 +37,32 @@ pub struct CombatTechnology {
 
 /// One participant: an attacking fleet, the planet with its garrison and
 /// defences, or an allied fleet holding there.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Combatant {
     pub technology: CombatTechnology,
     pub units: BTreeMap<Unit, i64>,
     /// Hold space already in use, which loot cannot fill. Ignored for
     /// defenders.
     pub cargo_loaded: i64,
+    /// Hold space of this fleet's ships in thousandths of the table value, as
+    /// it was when the fleet was launched.
+    #[serde(default = "neutral_milli")]
+    pub cargo_multiplier_milli: u32,
+}
+
+const fn neutral_milli() -> u32 {
+    NEUTRAL_MILLI
+}
+
+impl Default for Combatant {
+    fn default() -> Self {
+        Self {
+            technology: CombatTechnology::default(),
+            units: BTreeMap::new(),
+            cargo_loaded: 0,
+            cargo_multiplier_milli: NEUTRAL_MILLI,
+        }
+    }
 }
 
 impl Combatant {
@@ -60,6 +86,7 @@ impl Combatant {
             technology,
             units: counts,
             cargo_loaded,
+            ..Self::default()
         })
     }
 }
@@ -97,6 +124,12 @@ pub struct CombatRules {
     pub debris_crystal_share: u32,
     /// Chance of each destroyed defence to be rebuilt for free.
     pub defence_rebuild_chance: u32,
+    /// Weapon strength of every unit, in thousandths of its normal value.
+    pub weapon_multiplier_milli: u32,
+    /// Shield strength of every unit, in thousandths. 0 means no shields.
+    pub shield_multiplier_milli: u32,
+    /// Hull strength of every unit, in thousandths. At least 100.
+    pub hull_multiplier_milli: u32,
 }
 
 impl Default for CombatRules {
@@ -108,6 +141,9 @@ impl Default for CombatRules {
             debris_metal_share: 3_000,
             debris_crystal_share: 3_000,
             defence_rebuild_chance: 7_000,
+            weapon_multiplier_milli: NEUTRAL_MILLI,
+            shield_multiplier_milli: NEUTRAL_MILLI,
+            hull_multiplier_milli: NEUTRAL_MILLI,
         }
     }
 }
@@ -127,6 +163,16 @@ impl CombatRules {
                 return Err(CombatError::InvalidSetting(name));
             }
         }
+        for (name, multiplier, least) in [
+            ("weapon_multiplier", self.weapon_multiplier_milli, 0),
+            ("shield_multiplier", self.shield_multiplier_milli, 0),
+            // The weakest hull stays far above zero.
+            ("hull_multiplier", self.hull_multiplier_milli, 100),
+        ] {
+            if !(least..=MAX_STRENGTH_MULTIPLIER_MILLI).contains(&multiplier) {
+                return Err(CombatError::InvalidSetting(name));
+            }
+        }
         Ok(())
     }
 }
@@ -138,6 +184,31 @@ pub fn basis_points(fraction: f64) -> Result<u32, CombatError> {
     } else {
         Err(CombatError::InvalidSetting("fraction"))
     }
+}
+
+/// Convert a strength setting stored as a factor, such as `1.5`, to
+/// thousandths.
+pub fn strength_multiplier_milli(factor: f64) -> Result<u32, CombatError> {
+    let milli = factor * f64::from(NEUTRAL_MILLI);
+    if (0.0..=f64::from(MAX_STRENGTH_MULTIPLIER_MILLI)).contains(&milli) {
+        Ok(milli.round() as u32)
+    } else {
+        Err(CombatError::InvalidSetting("multiplier"))
+    }
+}
+
+/// Hold space of these ships, with the multiplier their fleet was launched
+/// with.
+pub fn hold_space(
+    ships: impl IntoIterator<Item = (Unit, i64)>,
+    cargo_multiplier_milli: u32,
+) -> i64 {
+    let table: i128 = ships
+        .into_iter()
+        .map(|(unit, count)| i128::from(unit.spec().cargo) * i128::from(count.max(0)))
+        .sum();
+    let space = table * i128::from(cargo_multiplier_milli) / i128::from(NEUTRAL_MILLI);
+    i64::try_from(space).unwrap_or(i64::MAX)
 }
 
 /// Why a battle was refused. Nothing is resolved in that case.
@@ -285,8 +356,8 @@ pub(crate) fn resolve_with_limits(
 
     let mut rng = BattleRng::from_seed(seed);
     let fight = engine::fight(
-        &attack.groups(&defence, rules.rapid_fire),
-        &defence.groups(&attack, rules.rapid_fire),
+        &attack.groups(&defence, rules),
+        &defence.groups(&attack, rules),
         rules.max_rounds,
         limits,
         &mut rng,
@@ -315,7 +386,7 @@ pub(crate) fn resolve_with_limits(
             report.loot = part;
         }
     }
-    let debris = debris(attackers.iter().chain(&defenders), rules);
+    let debris = debris(attackers.iter().chain(&defenders), &[], rules);
     let rounds = fight
         .rounds
         .iter()
@@ -358,6 +429,7 @@ const NO_LOOT: Loot = Loot {
 /// A side's combatants, broken into groups of identical units.
 struct Lineup {
     technologies: Vec<CombatTechnology>,
+    cargo_multipliers: Vec<u32>,
     /// Combatant index, unit and count, in firing order.
     entries: Vec<(usize, Unit, i64)>,
 }
@@ -375,6 +447,9 @@ impl Lineup {
             }
             if attacking && combatant.cargo_loaded < 0 {
                 return Err(CombatError::InvalidCargo(combatant.cargo_loaded));
+            }
+            if !(1..=MAX_CARGO_MULTIPLIER_MILLI).contains(&combatant.cargo_multiplier_milli) {
+                return Err(CombatError::InvalidSetting("cargo_multiplier"));
             }
             for (&unit, &count) in &combatant.units {
                 if count < 0 {
@@ -395,11 +470,15 @@ impl Lineup {
         }
         Ok(Self {
             technologies: combatants.iter().map(|c| c.technology).collect(),
+            cargo_multipliers: combatants
+                .iter()
+                .map(|c| c.cargo_multiplier_milli)
+                .collect(),
             entries,
         })
     }
 
-    fn groups(&self, enemies: &Lineup, rapid_fire: bool) -> Vec<Group> {
+    fn groups(&self, enemies: &Lineup, rules: &CombatRules) -> Vec<Group> {
         self.entries
             .iter()
             .map(|&(owner, unit, count)| {
@@ -407,13 +486,22 @@ impl Lineup {
                 let technology = &self.technologies[owner];
                 Group {
                     count: count as u64,
-                    weapon: strength(spec.weapon, technology.weapons),
-                    shield: strength(spec.shield, technology.shielding),
-                    hull: strength(spec.hull(), technology.armour),
+                    weapon: scaled(
+                        strength(spec.weapon, technology.weapons),
+                        rules.weapon_multiplier_milli,
+                    ),
+                    shield: scaled(
+                        strength(spec.shield, technology.shielding),
+                        rules.shield_multiplier_milli,
+                    ),
+                    hull: scaled(
+                        strength(spec.hull(), technology.armour),
+                        rules.hull_multiplier_milli,
+                    ),
                     rapid_fire: enemies
                         .entries
                         .iter()
-                        .map(|(_, target, _)| match rapid_fire {
+                        .map(|(_, target, _)| match rules.rapid_fire {
                             true => u64::from(spec.rapid_fire_against(*target)),
                             false => 1,
                         })
@@ -448,7 +536,6 @@ impl Lineup {
                 _ => 0,
             };
             let report = &mut reports[owner];
-            report.cargo_capacity += survived * unit.spec().cargo;
             report.units.insert(
                 unit,
                 UnitOutcome {
@@ -458,6 +545,13 @@ impl Lineup {
                     rebuilt,
                 },
             );
+        }
+        for (report, multiplier) in reports.iter_mut().zip(&self.cargo_multipliers) {
+            let ships = report
+                .units
+                .iter()
+                .map(|(unit, outcome)| (*unit, outcome.survived));
+            report.cargo_capacity = hold_space(ships, *multiplier);
         }
         reports
     }
@@ -490,6 +584,11 @@ fn points(thousandths: u128) -> i64 {
 pub(crate) fn strength(base: f64, level: i32) -> u64 {
     let hundredths = (base * 100.0).round() as u64;
     hundredths * (10 + level as u64)
+}
+
+/// Apply a multiplier. With the neutral one nothing changes.
+fn scaled(strength: u64, multiplier_milli: u32) -> u64 {
+    (u128::from(strength) * u128::from(multiplier_milli) / u128::from(NEUTRAL_MILLI)) as u64
 }
 
 /// Split what may be taken over the attackers, in proportion to their free
@@ -541,15 +640,34 @@ pub(crate) fn share_loot(stock: &PlanetStock, share: u32, free: &[i64]) -> Vec<L
         .collect()
 }
 
-fn debris<'a>(reports: impl Iterator<Item = &'a CombatantReport>, rules: &CombatRules) -> Debris {
-    let (metal, crystal) = reports
+impl BattleReport {
+    /// The debris field if these units, which count as lost, were salvaged
+    /// whole and did not break up.
+    pub fn debris_without(&self, saved: &[(Unit, i64)], rules: &CombatRules) -> Debris {
+        debris(self.attackers.iter().chain(&self.defenders), saved, rules)
+    }
+}
+
+fn debris<'a>(
+    reports: impl Iterator<Item = &'a CombatantReport>,
+    saved: &[(Unit, i64)],
+    rules: &CombatRules,
+) -> Debris {
+    let lost = reports
         .flat_map(|report| &report.units)
+        .map(|(unit, outcome)| (*unit, i128::from(outcome.lost)));
+    let (metal, crystal) = lost
+        .chain(
+            saved
+                .iter()
+                .map(|(unit, count)| (*unit, -i128::from(*count))),
+        )
         .filter(|(unit, _)| unit.spec().leaves_debris())
-        .fold((0_i128, 0_i128), |(metal, crystal), (unit, outcome)| {
+        .fold((0_i128, 0_i128), |(metal, crystal), (unit, count)| {
             let cost = unit.spec().cost;
             (
-                metal + i128::from(outcome.lost) * i128::from(cost.metal),
-                crystal + i128::from(outcome.lost) * i128::from(cost.crystal),
+                metal + count * i128::from(cost.metal),
+                crystal + count * i128::from(cost.crystal),
             )
         });
     // At most 2 * MAX_UNITS_PER_SIDE deathstars, so this can exceed an i64 only

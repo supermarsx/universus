@@ -1,18 +1,22 @@
 //! Fleet settings, as saved in the server configuration.
 
-use game_fleet::FleetPlanningConfig;
+use game_fleet::MovementSettings;
 use tokio_postgres::Transaction;
 
-use super::types::{map_fleet_db_error, FleetWriteError};
-use crate::load_balance_settings;
+use super::types::FleetWriteError;
+use crate::{load_balance_settings, universe_flight_settings, FleetSettings, UniverseFlightError};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FleetServerConfig {
-    pub(crate) planning: FleetPlanningConfig,
-    pub(crate) max_active_per_location: i64,
-    pub(crate) noob_protection_enabled: bool,
-    pub(crate) noob_protection_points: i64,
-    pub(crate) noob_protection_multiplier_milli: i64,
+    universe_speed: i32,
+    pub(crate) rules: FleetSettings,
+}
+
+impl FleetServerConfig {
+    pub(crate) fn movement(&self, speed_percent: i32, hold_seconds: i64) -> MovementSettings {
+        self.rules
+            .movement(self.universe_speed, speed_percent, hold_seconds)
+    }
 }
 
 /// A missing or malformed setting is a fault of the server, not of the order.
@@ -20,24 +24,23 @@ pub(crate) async fn load_fleet_server_config(
     transaction: &Transaction<'_>,
     universe_id: i64,
 ) -> Result<FleetServerConfig, FleetWriteError> {
-    let universe_speed = transaction
-        .query_opt(
-            "SELECT speed FROM universes WHERE id = $1 FOR SHARE",
-            &[&universe_id],
-        )
+    let universe = universe_flight_settings(transaction, universe_id)
         .await
-        .map_err(map_fleet_db_error)?
-        .ok_or(FleetWriteError::NotFound)?
-        .get::<_, i32>("speed");
-    let fleet = load_balance_settings(transaction)
+        .map_err(|error| match error {
+            UniverseFlightError::NotFound => FleetWriteError::NotFound,
+            UniverseFlightError::NotOnline(_) => {
+                FleetWriteError::Invalid("the universe is not online".to_string())
+            }
+            UniverseFlightError::Database(error) => FleetWriteError::Database(error),
+        })?;
+    let mut rules = load_balance_settings(transaction)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet;
+    rules.speed_multiplier_milli =
+        universe.combined_fleet_speed_milli(rules.speed_multiplier_milli);
     Ok(FleetServerConfig {
-        planning: fleet.movement(universe_speed, 100, 0).planning,
-        max_active_per_location: fleet.max_active_per_location,
-        noob_protection_enabled: fleet.noob_protection_enabled,
-        noob_protection_points: fleet.noob_protection_points,
-        noob_protection_multiplier_milli: fleet.noob_protection_multiplier_milli,
+        universe_speed: universe.speed,
+        rules,
     })
 }

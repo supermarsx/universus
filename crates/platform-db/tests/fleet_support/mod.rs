@@ -104,6 +104,51 @@ impl World {
         }
     }
 
+    /// Put a player's planet in the same system as the attacker, `slots` away.
+    pub async fn move_next_to_attacker(&mut self, slots: i32) {
+        let (galaxy, system, _) = self.attacker.coordinates;
+        self.client
+            .batch_execute(&format!(
+                "UPDATE planets SET galaxy = 8, system = 400, position = id % 15 + 1;
+                 UPDATE planets SET galaxy = {galaxy}, system = {system}, position = 5
+                 WHERE id = {};
+                 UPDATE planets SET galaxy = {galaxy}, system = {system}, position = 5 + {slots}
+                 WHERE id = {};",
+                self.attacker.planet_id, self.defender.planet_id
+            ))
+            .await
+            .unwrap();
+        self.attacker.coordinates = (galaxy, system, 5);
+        self.defender.coordinates = (galaxy, system, 5 + slots);
+    }
+
+    /// Save a rule setting without the administration interface.
+    pub async fn setting(&self, key: &str, value: &str) {
+        let updated = self
+            .client
+            .execute(
+                "UPDATE config_parameters SET current_value = $2 WHERE parameter_key = $1",
+                &[&key, &value],
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated, 1, "{key}");
+    }
+
+    pub async fn research(&self, player: &Player, levels: &str) {
+        self.client
+            .batch_execute(&format!(
+                "UPDATE research SET {levels} WHERE user_id = {}",
+                player.user_id
+            ))
+            .await
+            .unwrap();
+    }
+
+    pub async fn number(&self, sql: &str) -> i64 {
+        self.client.query_one(sql, &[]).await.unwrap().get(0)
+    }
+
     pub async fn stock(&self, planet_id: i32, units: &str) {
         self.client
             .batch_execute(&format!(

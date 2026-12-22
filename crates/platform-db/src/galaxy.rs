@@ -1,1 +1,264 @@
-//! Galaxy view. No code yet.
+//! What a player sees of the map: owners, alliance tags, planets, moons and
+//! debris of the own universe (UNI-003, DEB-005). Stocks, units, buildings and
+//! activity of others are never read here.
+
+use game_galaxy::GalaxyConfig;
+use tokio_postgres::Row;
+
+use crate::{Database, DbResult};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalaxySummaryRow {
+    pub galaxy: i32,
+    pub planets: i64,
+    pub players: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalaxyMoonRow {
+    pub name: String,
+    pub diameter: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalaxyPlanetRow {
+    pub name: String,
+    pub owner: String,
+    pub alliance_tag: Option<String>,
+    pub on_vacation: bool,
+    /// The planet belongs to the player who asks.
+    pub own: bool,
+    pub moon: Option<GalaxyMoonRow>,
+}
+
+/// A position with something on it. Others are not listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalaxySlotRow {
+    pub position: i32,
+    pub planet: Option<GalaxyPlanetRow>,
+    pub debris_metal: i64,
+    pub debris_crystal: i64,
+    pub debris_deuterium: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebrisFieldRow {
+    pub id: i32,
+    pub galaxy: i32,
+    pub system: i32,
+    pub position: i32,
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DebrisFilter {
+    pub id: Option<i32>,
+    pub galaxy: Option<i32>,
+    pub system: Option<i32>,
+    pub position: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebrisTotalsRow {
+    pub fields: i64,
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+}
+
+pub const MAX_DEBRIS_PAGE: i64 = 200;
+
+impl Database {
+    /// The size of the map, from the saved settings.
+    pub async fn galaxy_bounds(&self) -> DbResult<GalaxyConfig> {
+        let fleet = self
+            .balance_settings()
+            .await
+            .map_err(|error| error.to_string())?
+            .fleet;
+        Ok(GalaxyConfig {
+            max_galaxies: fleet.max_galaxies,
+            max_systems: fleet.max_systems,
+            max_positions: fleet.max_positions,
+        })
+    }
+
+    pub async fn galaxy_summary(
+        &self,
+        universe_id: i64,
+        max_galaxies: i32,
+    ) -> DbResult<Vec<GalaxySummaryRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(
+                "SELECT number AS galaxy, COUNT(planet.id) AS planets,
+                        COUNT(DISTINCT planet.user_id) AS players
+                 FROM generate_series(1, $2::INTEGER) AS number
+                 LEFT JOIN planets AS planet
+                   ON planet.universe_id = $1 AND planet.galaxy = number
+                 GROUP BY number
+                 ORDER BY number",
+                &[&universe_id, &max_galaxies],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(rows
+            .iter()
+            .map(|row| GalaxySummaryRow {
+                galaxy: row.get("galaxy"),
+                planets: row.get("planets"),
+                players: row.get("players"),
+            })
+            .collect())
+    }
+
+    /// The positions of one system that hold a planet or debris. The caller
+    /// passes the universe of the signed-in player, never one from the request.
+    pub async fn galaxy_system(
+        &self,
+        universe_id: i64,
+        viewer_id: i32,
+        galaxy: i32,
+        system: i32,
+    ) -> DbResult<Vec<GalaxySlotRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(
+                "WITH here AS (
+                     SELECT planet.id, planet.position, planet.name,
+                            planet.user_id = $2 AS own, owner.username AS owner,
+                            owner.vacation_mode, alliance.tag AS alliance_tag
+                     FROM planets AS planet
+                     JOIN users AS owner ON owner.id = planet.user_id
+                     LEFT JOIN alliances AS alliance ON alliance.id = owner.alliance_id
+                     WHERE planet.universe_id = $1
+                       AND planet.galaxy = $3 AND planet.system = $4
+                 ), debris AS (
+                     SELECT position, COALESCE(metal, 0) AS metal,
+                            COALESCE(crystal, 0) AS crystal, deuterium
+                     FROM debris_fields
+                     WHERE universe_id = $1 AND galaxy = $3 AND system = $4
+                       AND (metal > 0 OR crystal > 0 OR deuterium > 0)
+                 )
+                 SELECT COALESCE(here.position, debris.position) AS position,
+                        here.name, here.owner, here.own, here.vacation_mode,
+                        here.alliance_tag,
+                        moon.name::TEXT AS moon_name, moon.diameter AS moon_diameter,
+                        COALESCE(debris.metal, 0) AS debris_metal,
+                        COALESCE(debris.crystal, 0) AS debris_crystal,
+                        COALESCE(debris.deuterium, 0) AS debris_deuterium
+                 FROM here
+                 FULL JOIN debris ON debris.position = here.position
+                 LEFT JOIN moons AS moon
+                   ON moon.universe_id = $1 AND moon.planet_id = here.id
+                  AND moon.destroyed_at IS NULL
+                 ORDER BY 1",
+                &[&universe_id, &viewer_id, &galaxy, &system],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(rows.iter().map(map_slot).collect())
+    }
+
+    /// Debris fields of one universe in map order, after the coordinate given.
+    pub async fn debris_fields(
+        &self,
+        universe_id: i64,
+        filter: DebrisFilter,
+        after: Option<(i32, i32, i32)>,
+        limit: i64,
+    ) -> DbResult<Vec<DebrisFieldRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let (after_galaxy, after_system, after_position) = after.unwrap_or_default();
+        let rows = client
+            .query(
+                "SELECT id, galaxy, system, position, COALESCE(metal, 0) AS metal,
+                        COALESCE(crystal, 0) AS crystal, deuterium
+                 FROM debris_fields
+                 WHERE universe_id = $1
+                   AND (metal > 0 OR crystal > 0 OR deuterium > 0)
+                   AND ($2::INTEGER IS NULL OR id = $2)
+                   AND ($3::INTEGER IS NULL OR galaxy = $3)
+                   AND ($4::INTEGER IS NULL OR system = $4)
+                   AND ($5::INTEGER IS NULL OR position = $5)
+                   AND (galaxy, system, position) > ($6::INTEGER, $7::INTEGER, $8::INTEGER)
+                 ORDER BY galaxy, system, position
+                 LIMIT $9",
+                &[
+                    &universe_id,
+                    &filter.id,
+                    &filter.galaxy,
+                    &filter.system,
+                    &filter.position,
+                    &after_galaxy,
+                    &after_system,
+                    &after_position,
+                    &limit.clamp(1, MAX_DEBRIS_PAGE),
+                ],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(rows
+            .iter()
+            .map(|row| DebrisFieldRow {
+                id: row.get("id"),
+                galaxy: row.get("galaxy"),
+                system: row.get("system"),
+                position: row.get("position"),
+                metal: row.get("metal"),
+                crystal: row.get("crystal"),
+                deuterium: row.get("deuterium"),
+            })
+            .collect())
+    }
+
+    pub async fn debris_totals(&self, universe_id: i64) -> DbResult<DebrisTotalsRow> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let row = client
+            .query_one(
+                "SELECT COUNT(*) AS fields,
+                        COALESCE(SUM(metal), 0)::BIGINT AS metal,
+                        COALESCE(SUM(crystal), 0)::BIGINT AS crystal,
+                        COALESCE(SUM(deuterium), 0)::BIGINT AS deuterium
+                 FROM debris_fields
+                 WHERE universe_id = $1
+                   AND (metal > 0 OR crystal > 0 OR deuterium > 0)",
+                &[&universe_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(DebrisTotalsRow {
+            fields: row.get("fields"),
+            metal: row.get("metal"),
+            crystal: row.get("crystal"),
+            deuterium: row.get("deuterium"),
+        })
+    }
+}
+
+fn map_slot(row: &Row) -> GalaxySlotRow {
+    let planet = row
+        .get::<_, Option<String>>("name")
+        .map(|name| GalaxyPlanetRow {
+            name,
+            owner: row.get("owner"),
+            alliance_tag: row.get("alliance_tag"),
+            on_vacation: row.get("vacation_mode"),
+            own: row.get("own"),
+            moon: row
+                .get::<_, Option<String>>("moon_name")
+                .map(|name| GalaxyMoonRow {
+                    name,
+                    diameter: row.get("moon_diameter"),
+                }),
+        });
+    GalaxySlotRow {
+        position: row.get("position"),
+        planet,
+        debris_metal: row.get("debris_metal"),
+        debris_crystal: row.get("debris_crystal"),
+        debris_deuterium: row.get("debris_deuterium"),
+    }
+}

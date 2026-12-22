@@ -5,11 +5,22 @@ use tokio_postgres::Transaction;
 use game_economy::{Unit, UnitClass};
 
 use super::buildings::building_columns;
+use super::effects::{
+    current_production_bonuses, load_production_history, BonusSums, ProductionBonuses,
+    ProductionHistory, ProductionRate, TimedBonus,
+};
 use super::types::{
     map_write_db_error, parse_id, parse_optional_id, GameplayPlanetRow,
     GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError,
 };
-use crate::{Database, DbResult};
+use crate::{load_balance_settings, Database, DbResult, EconomySettings, SettingsError};
+
+/// Longest name a player can give a planet (PLN-008).
+const MAX_PLANET_NAME: usize = 32;
+
+/// Hourly income of a planet without mines, at universe speed 1 (PLN-004).
+pub const BASE_METAL_PER_HOUR: f64 = 30.0;
+pub const BASE_CRYSTAL_PER_HOUR: f64 = 15.0;
 
 impl Database {
     pub async fn gameplay_universe_speed(&self, universe_id: i64) -> DbResult<Option<i32>> {
@@ -154,12 +165,13 @@ impl Database {
             .transaction()
             .await
             .map_err(|error| error.to_string())?;
-        let materialized = match materialize_planet(&transaction, user_id, planet_id, None).await {
-            Ok((_, materialized)) => materialized,
-            Err(GameplayWriteError::NotFound) => return Ok(None),
-            Err(error) => return Err(read_materialization_error(error)),
-        };
-        let projection = resource_projection_row(materialized)?;
+        let (planet, materialized) =
+            match materialize_planet(&transaction, user_id, planet_id, None).await {
+                Ok(settled) => settled,
+                Err(GameplayWriteError::NotFound) => return Ok(None),
+                Err(error) => return Err(read_materialization_error(error)),
+            };
+        let projection = resource_projection_row(materialized, planet.on_vacation)?;
         transaction
             .commit()
             .await
@@ -176,10 +188,12 @@ impl Database {
         let user_id = parse_id(user_id)?;
         let planet_id = parse_id(planet_id)?;
         let new_name = new_name.trim();
-        if new_name.is_empty() || new_name.chars().count() > 100 {
-            return Err(GameplayWriteError::Invalid(
-                "planet name must contain 1-100 characters".to_string(),
-            ));
+        if !(1..=MAX_PLANET_NAME).contains(&new_name.chars().count())
+            || new_name.chars().any(char::is_control)
+        {
+            return Err(GameplayWriteError::Invalid(format!(
+                "planet name must contain 1-{MAX_PLANET_NAME} characters and no control characters"
+            )));
         }
         let client = self
             .pool
@@ -214,11 +228,48 @@ pub(crate) struct LockedPlanet {
     pub(crate) deuterium: i64,
     pub(crate) energy: i64,
     pub(crate) current_level: Option<i32>,
+    pub(crate) on_vacation: bool,
+    /// The settings this planet was brought up to date with.
+    pub(crate) economy: EconomySettings,
+}
+
+impl LockedPlanet {
+    /// VAC-004: a player in vacation cannot give orders.
+    pub(crate) fn refuse_vacation(&self) -> Result<(), GameplayWriteError> {
+        if self.on_vacation {
+            Err(GameplayWriteError::Conflict(ON_VACATION.to_string()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(crate) const ON_VACATION: &str = "This is not possible in vacation mode";
+
+/// What the settings make of production: the first applies to everything a
+/// planet earns, the others to the mine of one resource.
+#[derive(Debug, Clone, Copy)]
+struct ProductionSettings {
+    all: f64,
+    metal: f64,
+    crystal: f64,
+    deuterium: f64,
+}
+
+impl From<&EconomySettings> for ProductionSettings {
+    fn from(economy: &EconomySettings) -> Self {
+        Self {
+            all: economy.production_multiplier,
+            metal: economy.metal_multiplier,
+            crystal: economy.crystal_multiplier,
+            deuterium: economy.deuterium_multiplier,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct ResourceAccrualSnapshot {
-    elapsed_seconds: i64,
+    elapsed_seconds: f64,
     metal: i64,
     crystal: i64,
     deuterium: i64,
@@ -237,6 +288,8 @@ struct ResourceAccrualSnapshot {
     max_temperature: i32,
     energy_technology: i32,
     universe_speed: i32,
+    settings: ProductionSettings,
+    bonuses: ProductionBonuses,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -254,6 +307,8 @@ pub(crate) struct ResourceMaterialization {
     pub(crate) fusion_hours: f64,
     pub(crate) solar_only_hours: f64,
     pub(crate) production_factor: f64,
+    pub(crate) base_metal_per_hour: f64,
+    pub(crate) base_crystal_per_hour: f64,
     pub(crate) metal_per_hour: f64,
     pub(crate) crystal_per_hour: f64,
     pub(crate) deuterium_per_hour: f64,
@@ -267,10 +322,95 @@ pub(crate) struct ResourceMaterialization {
     pub(crate) deuterium_storage: i64,
 }
 
+impl ResourceAccrualSnapshot {
+    fn set_rate(&mut self, rate: ProductionRate, value: f64) {
+        match rate {
+            ProductionRate::UniverseSpeed => self.universe_speed = value as i32,
+            ProductionRate::All => self.settings.all = value,
+            ProductionRate::Metal => self.settings.metal = value,
+            ProductionRate::Crystal => self.settings.crystal = value,
+            ProductionRate::Deuterium => self.settings.deuterium = value,
+        }
+    }
+}
+
+impl ResourceAccrualSnapshot {
+    /// Move the stock to the end of the interval.
+    fn settle(&mut self) -> Result<(), String> {
+        let settled = calculate_resource_materialization(*self)?;
+        (self.metal, self.metal_remainder) = (settled.metal.units, settled.metal.remainder);
+        (self.crystal, self.crystal_remainder) = (settled.crystal.units, settled.crystal.remainder);
+        (self.deuterium, self.deuterium_remainder) =
+            (settled.deuterium.units, settled.deuterium.remainder);
+        Ok(())
+    }
+}
+
+enum Step<'a> {
+    Rate(ProductionRate, f64),
+    Start(&'a TimedBonus),
+    End(&'a TimedBonus),
+}
+
+/// Production over the whole interval, at the rates that were in force at each
+/// moment of it. It is settled in parts between the changes, so the stock does
+/// not depend on when the planet is read (ECO-008).
+///
+/// The snapshot holds the present rates. The rates in the result are present
+/// ones too, whatever part of a second was not settled.
+fn accrue(
+    mut snapshot: ResourceAccrualSnapshot,
+    history: &ProductionHistory,
+) -> Result<ResourceMaterialization, String> {
+    let elapsed = snapshot.elapsed_seconds;
+    // Going back in time leaves the values from before the first change.
+    for change in history.changes.iter().rev() {
+        snapshot.set_rate(change.rate, change.before);
+    }
+    let mut steps = history
+        .changes
+        .iter()
+        .map(|change| (change.at_seconds, Step::Rate(change.rate, change.after)))
+        .chain(history.bonuses.iter().flat_map(|bonus| {
+            [
+                (bonus.from_seconds, Step::Start(bonus)),
+                (bonus.to_seconds, Step::End(bonus)),
+            ]
+        }))
+        .collect::<Vec<_>>();
+    // Changes of the same moment keep their order.
+    steps.sort_by(|left, right| left.0.total_cmp(&right.0));
+
+    let mut sums = BonusSums::default();
+    let mut start = 0.0;
+    for (time, step) in steps {
+        let end = time.clamp(start, elapsed);
+        if end > start {
+            snapshot.elapsed_seconds = end - start;
+            snapshot.bonuses = sums.factors();
+            snapshot.settle()?;
+            start = end;
+        }
+        match step {
+            Step::Rate(rate, value) => snapshot.set_rate(rate, value),
+            Step::Start(bonus) => sums.add(bonus),
+            Step::End(bonus) => sums.remove(bonus),
+        }
+    }
+    if elapsed > start {
+        snapshot.elapsed_seconds = elapsed - start;
+        snapshot.bonuses = sums.factors();
+        snapshot.settle()?;
+    }
+    snapshot.elapsed_seconds = 0.0;
+    snapshot.bonuses = current_production_bonuses(&history.bonuses);
+    calculate_resource_materialization(snapshot)
+}
+
 fn calculate_resource_materialization(
     snapshot: ResourceAccrualSnapshot,
 ) -> Result<ResourceMaterialization, String> {
-    if snapshot.elapsed_seconds < 0 {
+    if !snapshot.elapsed_seconds.is_finite() || snapshot.elapsed_seconds < 0.0 {
         return Err("resource accrual elapsed time cannot be negative".to_string());
     }
     if snapshot.universe_speed <= 0 {
@@ -286,18 +426,34 @@ fn calculate_resource_materialization(
         }
     }
 
-    let elapsed_hours = snapshot.elapsed_seconds as f64 / 3600.0;
+    let elapsed_hours = snapshot.elapsed_seconds / 3600.0;
     let metal_start = exact_resource(snapshot.metal, snapshot.metal_remainder)?;
     let crystal_start = exact_resource(snapshot.crystal, snapshot.crystal_remainder)?;
     let deuterium_start = exact_resource(snapshot.deuterium, snapshot.deuterium_remainder)?;
 
+    let settings = snapshot.settings;
+    let bonuses = snapshot.bonuses;
+    // Base income needs no energy, so the production factor leaves it alone.
+    let base_multiplier = f64::from(snapshot.universe_speed) * settings.all;
+    let base_metal_rate =
+        finite_nonnegative("base metal income", BASE_METAL_PER_HOUR * base_multiplier)?;
+    let base_crystal_rate = finite_nonnegative(
+        "base crystal income",
+        BASE_CRYSTAL_PER_HOUR * base_multiplier,
+    )?;
     let metal_rate = finite_nonnegative(
         "metal production",
-        game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed),
+        game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed)
+            * settings.all
+            * settings.metal
+            * bonuses.metal,
     )?;
     let crystal_rate = finite_nonnegative(
         "crystal production",
-        game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed),
+        game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed)
+            * settings.all
+            * settings.crystal
+            * bonuses.crystal,
     )?;
     let deuterium_rate = finite_nonnegative(
         "deuterium production",
@@ -306,7 +462,10 @@ fn calculate_resource_materialization(
             snapshot.max_temperature,
             snapshot.universe_speed,
         )
-        .max(0.0),
+        .max(0.0)
+            * settings.all
+            * settings.deuterium
+            * bonuses.deuterium,
     )?;
 
     let solar_energy = finite_nonnegative(
@@ -316,11 +475,13 @@ fn calculate_resource_materialization(
                 snapshot.solar_satellites,
                 snapshot.max_temperature,
             ))
-        .max(0.0),
+        .max(0.0)
+            * bonuses.energy,
     )?;
     let fusion_energy = finite_nonnegative(
         "fusion energy",
-        game_economy::fusion_reactor_energy(snapshot.fusion_reactor, snapshot.energy_technology),
+        game_economy::fusion_reactor_energy(snapshot.fusion_reactor, snapshot.energy_technology)
+            * bonuses.energy,
     )?;
     let fusion_fuel_rate = finite_nonnegative(
         "fusion deuterium consumption",
@@ -337,26 +498,30 @@ fn calculate_resource_materialization(
     let solar_factor = production_factor(solar_energy, energy_demand);
     let fusion_factor = production_factor(solar_energy + fusion_energy, energy_demand);
 
-    // Fusion is intentionally piecewise. It runs at full configured output
-    // only while a positive stockpile exists. If its net burn drains the
-    // stock mid-interval, all remaining production is recalculated with the
-    // reactor offline; no negative fuel or post-depletion fusion output is
-    // possible. A synthesizer that starts with zero fuel can create stock for
-    // the next materialization but cannot bootstrap a reactor retroactively.
+    // The reactor runs at full output while there is deuterium. When its net
+    // burn has emptied the stock, it can only burn what the synthesizer makes:
+    // it runs for that share of the time and the stock stays at zero. This is
+    // what reading the planet at every moment would give, so the result does
+    // not depend on the readings.
     let fusion_net_deuterium_rate = deuterium_rate * fusion_factor - fusion_fuel_rate;
-    let fusion_hours = if elapsed_hours > 0.0
-        && deuterium_start > 0.0
-        && fusion_energy > 0.0
-        && fusion_fuel_rate > 0.0
-    {
-        if fusion_net_deuterium_rate < 0.0 {
-            elapsed_hours.min(deuterium_start / -fusion_net_deuterium_rate)
-        } else {
-            elapsed_hours
-        }
-    } else {
+    let has_reactor = fusion_energy > 0.0 && fusion_fuel_rate > 0.0;
+    let solar_deuterium_rate = deuterium_rate * solar_factor;
+    let empty_share = if !has_reactor || solar_deuterium_rate <= 0.0 {
         0.0
+    } else if fusion_net_deuterium_rate >= 0.0 {
+        1.0
+    } else {
+        solar_deuterium_rate / (solar_deuterium_rate - fusion_net_deuterium_rate)
     };
+    let stocked_hours = if !has_reactor || deuterium_start <= 0.0 {
+        0.0
+    } else if fusion_net_deuterium_rate < 0.0 {
+        elapsed_hours.min(deuterium_start / -fusion_net_deuterium_rate)
+    } else {
+        elapsed_hours
+    };
+    let empty_hours = elapsed_hours - stocked_hours;
+    let fusion_hours = stocked_hours + empty_share * empty_hours;
     let solar_only_hours = (elapsed_hours - fusion_hours).max(0.0);
 
     let metal_storage = game_economy::storage_capacity(snapshot.metal_storage);
@@ -366,34 +531,37 @@ fn calculate_resource_materialization(
     let weighted_production_hours = fusion_factor * fusion_hours + solar_factor * solar_only_hours;
     let metal = apply_capped_delta(
         metal_start,
-        metal_rate * weighted_production_hours,
+        base_metal_rate * elapsed_hours + metal_rate * weighted_production_hours,
         metal_storage,
     )?;
     let crystal = apply_capped_delta(
         crystal_start,
-        crystal_rate * weighted_production_hours,
+        base_crystal_rate * elapsed_hours + crystal_rate * weighted_production_hours,
         crystal_storage,
     )?;
 
-    let after_fusion = apply_capped_delta(
-        deuterium_start,
-        fusion_net_deuterium_rate * fusion_hours,
-        deuterium_storage,
-    )?;
-    let deuterium = apply_capped_delta(
-        after_fusion,
-        deuterium_rate * solar_factor * solar_only_hours,
-        deuterium_storage,
-    )?;
+    // The reactor empties the stock and keeps it empty.
+    let deuterium = if has_reactor && fusion_net_deuterium_rate < 0.0 && empty_hours > 0.0 {
+        0.0
+    } else {
+        apply_capped_delta(
+            deuterium_start,
+            fusion_net_deuterium_rate * fusion_hours + solar_deuterium_rate * solar_only_hours,
+            deuterium_storage,
+        )?
+    };
 
-    // Energy is a current capacity snapshot rather than a stored resource.
-    // Once the interval has materialized, any positive final fuel stock can
-    // power the reactor for the next instant; an empty stock cannot.
-    let fusion_online = fusion_energy > 0.0 && fusion_fuel_rate > 0.0 && deuterium > 0.0;
-    let current_supply = solar_energy + if fusion_online { fusion_energy } else { 0.0 };
-    let current_factor = production_factor(current_supply, energy_demand);
+    // Energy is a current capacity rather than a stored resource.
+    let fusion_share = if has_reactor && deuterium > 0.0 {
+        1.0
+    } else {
+        empty_share
+    };
+    let fusion_online = fusion_share > 0.0;
+    let current_supply = solar_energy + fusion_share * fusion_energy;
+    let current_factor = fusion_share * fusion_factor + (1.0 - fusion_share) * solar_factor;
     let available_energy = split_resource((current_supply - energy_demand).max(0.0))?.units;
-    let current_fuel_rate = if fusion_online { fusion_fuel_rate } else { 0.0 };
+    let current_fuel_rate = fusion_share * fusion_fuel_rate;
 
     Ok(ResourceMaterialization {
         metal: split_resource(metal)?,
@@ -403,8 +571,10 @@ fn calculate_resource_materialization(
         fusion_hours,
         solar_only_hours,
         production_factor: current_factor,
-        metal_per_hour: metal_rate * current_factor,
-        crystal_per_hour: crystal_rate * current_factor,
+        base_metal_per_hour: base_metal_rate,
+        base_crystal_per_hour: base_crystal_rate,
+        metal_per_hour: base_metal_rate + metal_rate * current_factor,
+        crystal_per_hour: base_crystal_rate + crystal_rate * current_factor,
         deuterium_per_hour: deuterium_rate * current_factor - current_fuel_rate,
         deuterium_gross_per_hour: deuterium_rate * current_factor,
         fusion_fuel_per_hour: current_fuel_rate,
@@ -415,6 +585,23 @@ fn calculate_resource_materialization(
         crystal_storage,
         deuterium_storage,
     })
+}
+
+impl ResourceMaterialization {
+    fn stop_production(&mut self) {
+        for rate in [
+            &mut self.base_metal_per_hour,
+            &mut self.base_crystal_per_hour,
+            &mut self.metal_per_hour,
+            &mut self.crystal_per_hour,
+            &mut self.deuterium_per_hour,
+            &mut self.deuterium_gross_per_hour,
+            &mut self.fusion_fuel_per_hour,
+        ] {
+            *rate = 0.0;
+        }
+        self.fusion_online = false;
+    }
 }
 
 fn exact_resource(units: i64, remainder: f64) -> Result<f64, String> {
@@ -509,8 +696,11 @@ fn finite_floor_to_i64(value: f64) -> Result<i64, String> {
 
 fn resource_projection_row(
     materialized: ResourceMaterialization,
+    on_vacation: bool,
 ) -> Result<GameplayResourceProjectionRow, String> {
     Ok(GameplayResourceProjectionRow {
+        base_metal_per_hour: finite_floor_to_i64(materialized.base_metal_per_hour)?,
+        base_crystal_per_hour: finite_floor_to_i64(materialized.base_crystal_per_hour)?,
         metal_per_hour: finite_floor_to_i64(materialized.metal_per_hour)?,
         crystal_per_hour: finite_floor_to_i64(materialized.crystal_per_hour)?,
         deuterium_per_hour: finite_floor_to_i64(materialized.deuterium_per_hour)?,
@@ -524,9 +714,14 @@ fn resource_projection_row(
         energy_net: finite_floor_to_i64(materialized.energy_supply - materialized.energy_demand)?,
         production_factor: materialized.production_factor,
         fusion_online: materialized.fusion_online,
+        on_vacation,
     })
 }
 
+/// Lock a planet and bring its stock up to date.
+///
+/// Call it before anything that reads or changes the stock, the buildings or
+/// the solar satellites: what was produced until now used the old state.
 pub(crate) async fn materialize_planet(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -558,9 +753,7 @@ pub(crate) async fn materialize_planet(
                         COALESCE(p.crystal_storage, 0) AS crystal_storage,
                         COALESCE(p.deuterium_tank, 0) AS deuterium_tank,
                         COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellites,
-                        COALESCE(p.temperature, 20) AS max_temperature,
-                        COALESCE(r.energy_technology, 0) AS energy_technology,
-                        u.speed AS universe_speed,
+                        p.temperature AS max_temperature,
                         GREATEST(
                             0,
                             FLOOR(EXTRACT(EPOCH FROM (
@@ -572,8 +765,6 @@ pub(crate) async fn materialize_planet(
                             )))
                         )::BIGINT AS elapsed_seconds
                  FROM planets p
-                 JOIN universes u ON u.id = p.universe_id
-                 LEFT JOIN research r ON r.user_id = p.user_id
                  WHERE p.id = $1 AND p.user_id = $2
                  FOR UPDATE OF p"
             ),
@@ -584,28 +775,59 @@ pub(crate) async fn materialize_planet(
         .ok_or(GameplayWriteError::NotFound)?;
     let current_level = level_column.map(|_| row.get::<_, i32>("current_level"));
     let elapsed_seconds = row.get::<_, i64>("elapsed_seconds");
-    let materialized = calculate_resource_materialization(ResourceAccrualSnapshot {
-        elapsed_seconds,
-        metal: row.get("metal"),
-        crystal: row.get("crystal"),
-        deuterium: row.get("deuterium"),
-        metal_remainder: row.get("metal_remainder"),
-        crystal_remainder: row.get("crystal_remainder"),
-        deuterium_remainder: row.get("deuterium_remainder"),
-        metal_mine: row.get("metal_mine"),
-        crystal_mine: row.get("crystal_mine"),
-        deuterium_synthesizer: row.get("deuterium_synthesizer"),
-        solar_plant: row.get("solar_plant"),
-        fusion_reactor: row.get("fusion_reactor"),
-        metal_storage: row.get("metal_storage"),
-        crystal_storage: row.get("crystal_storage"),
-        deuterium_tank: row.get("deuterium_tank"),
-        solar_satellites: row.get("solar_satellites"),
-        max_temperature: row.get("max_temperature"),
-        energy_technology: row.get("energy_technology"),
-        universe_speed: row.get("universe_speed"),
-    })
+    // A statement that waited for the planet still sees other tables as they
+    // were before the wait, so the rest is read by new ones.
+    let owner = transaction
+        .query_one(
+            "SELECT u.vacation_mode, COALESCE(r.energy_technology, 0) AS energy_technology,
+                    universe.speed AS universe_speed
+             FROM users u LEFT JOIN research r ON r.user_id = u.id
+             JOIN planets p ON p.id = $2
+             JOIN universes universe ON universe.id = p.universe_id
+             WHERE u.id = $1",
+            &[&user_id, &planet_id],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    let on_vacation = owner.get::<_, bool>("vacation_mode");
+    let economy = load_economy_settings(transaction).await?;
+    // Read last: a change that the present rates miss must be in the history.
+    let history = load_production_history(transaction, planet_id).await?;
+    let mut materialized = accrue(
+        ResourceAccrualSnapshot {
+            // Time in vacation passes without production (VAC-002).
+            elapsed_seconds: if on_vacation {
+                0.0
+            } else {
+                elapsed_seconds as f64
+            },
+            metal: row.get("metal"),
+            crystal: row.get("crystal"),
+            deuterium: row.get("deuterium"),
+            metal_remainder: row.get("metal_remainder"),
+            crystal_remainder: row.get("crystal_remainder"),
+            deuterium_remainder: row.get("deuterium_remainder"),
+            metal_mine: row.get("metal_mine"),
+            crystal_mine: row.get("crystal_mine"),
+            deuterium_synthesizer: row.get("deuterium_synthesizer"),
+            solar_plant: row.get("solar_plant"),
+            fusion_reactor: row.get("fusion_reactor"),
+            metal_storage: row.get("metal_storage"),
+            crystal_storage: row.get("crystal_storage"),
+            deuterium_tank: row.get("deuterium_tank"),
+            solar_satellites: row.get("solar_satellites"),
+            max_temperature: row.get("max_temperature"),
+            energy_technology: owner.get("energy_technology"),
+            universe_speed: owner.get("universe_speed"),
+            settings: ProductionSettings::from(&economy),
+            bonuses: ProductionBonuses::NONE,
+        },
+        &history,
+    )
     .map_err(GameplayWriteError::Database)?;
+    if on_vacation {
+        materialized.stop_production();
+    }
 
     transaction
         .execute(
@@ -646,6 +868,8 @@ pub(crate) async fn materialize_planet(
             deuterium: materialized.deuterium.units,
             energy: materialized.energy,
             current_level,
+            on_vacation,
+            economy,
         },
         materialized,
     ))
@@ -662,7 +886,20 @@ pub(crate) async fn lock_planet(
         .map(|(planet, _)| planet)
 }
 
-async fn materialize_owned_planets(
+/// The economy settings now in force. A broken setting stops the operation. It
+/// is not the fault of the order at hand, so that must not count as a failed try.
+pub(crate) async fn load_economy_settings(
+    transaction: &Transaction<'_>,
+) -> Result<EconomySettings, GameplayWriteError> {
+    load_balance_settings(transaction)
+        .await
+        .map(|settings| settings.economy)
+        .map_err(|error: SettingsError| GameplayWriteError::Retryable(error.to_string()))
+}
+
+/// Bring all planets of a player up to date, in the order of their ids.
+/// Returns false if the player does not exist.
+pub(crate) async fn materialize_owned_planets(
     transaction: &Transaction<'_>,
     user_id: i32,
 ) -> Result<bool, GameplayWriteError> {
@@ -708,7 +945,8 @@ pub(crate) fn planet_select_sql() -> String {
     format!(
         "SELECT id::TEXT AS id, user_id::TEXT AS user_id, universe_id::BIGINT AS universe_id,
                 name, galaxy, system,
-                position, COALESCE(temperature, 20) AS temperature,
+                position, temperature, temperature_min, fields_base, diameter,
+                planet_type, visual_archetype, visual_seed,
                 COALESCE(metal, 0)::BIGINT AS metal,
                 COALESCE(crystal, 0)::BIGINT AS crystal,
                 COALESCE(deuterium, 0)::BIGINT AS deuterium,
@@ -737,6 +975,12 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
         system: row.get("system"),
         position: row.get("position"),
         temperature: row.get("temperature"),
+        temperature_min: row.get("temperature_min"),
+        fields_base: row.get("fields_base"),
+        diameter: row.get("diameter"),
+        planet_type: row.get("planet_type"),
+        visual_archetype: row.get("visual_archetype"),
+        visual_seed: row.get("visual_seed"),
         metal: row.get("metal"),
         crystal: row.get("crystal"),
         deuterium: row.get("deuterium"),
@@ -750,11 +994,12 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
 
 #[cfg(test)]
 mod tests {
+    use super::super::effects::{ModifierEffect, RateChange};
     use super::*;
 
     fn accrual_snapshot() -> ResourceAccrualSnapshot {
         ResourceAccrualSnapshot {
-            elapsed_seconds: 3600,
+            elapsed_seconds: 3600.0,
             metal: 1_000,
             crystal: 1_000,
             deuterium: 1_000,
@@ -773,7 +1018,239 @@ mod tests {
             max_temperature: 20,
             energy_technology: 0,
             universe_speed: 1,
+            settings: SETTINGS,
+            bonuses: ProductionBonuses::NONE,
         }
+    }
+
+    const SETTINGS: ProductionSettings = ProductionSettings {
+        all: 1.0,
+        metal: 1.0,
+        crystal: 1.0,
+        deuterium: 1.0,
+    };
+
+    #[test]
+    fn a_planet_without_mines_earns_the_base_income() {
+        let mut snapshot = accrual_snapshot();
+        snapshot.metal_mine = 0;
+        snapshot.crystal_mine = 0;
+        snapshot.deuterium_synthesizer = 0;
+        snapshot.solar_plant = 0;
+        snapshot.universe_speed = 3;
+        snapshot.settings.all = 2.0;
+        // A setting for mines does not change it.
+        snapshot.settings.metal = 5.0;
+        let output = calculate_resource_materialization(snapshot).unwrap();
+        approx(exact(output.metal), 1_000.0 + 30.0 * 3.0 * 2.0);
+        approx(exact(output.crystal), 1_000.0 + 15.0 * 3.0 * 2.0);
+        approx(exact(output.deuterium), 1_000.0);
+        approx(output.metal_per_hour, 180.0);
+    }
+
+    /// `history` as seen `seconds` later.
+    fn later(history: &ProductionHistory, seconds: f64) -> ProductionHistory {
+        ProductionHistory {
+            changes: history
+                .changes
+                .iter()
+                .map(|change| RateChange {
+                    at_seconds: change.at_seconds - seconds,
+                    ..*change
+                })
+                .filter(|change| change.at_seconds > 0.0)
+                .collect(),
+            bonuses: history
+                .bonuses
+                .iter()
+                .map(|bonus| TimedBonus {
+                    from_seconds: bonus.from_seconds - seconds,
+                    to_seconds: bonus.to_seconds - seconds,
+                    ..*bonus
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_bonus_counts_only_while_it_lasts() {
+        let mut snapshot = accrual_snapshot();
+        snapshot.solar_plant = 20;
+        let history = ProductionHistory {
+            bonuses: vec![TimedBonus {
+                effect: ModifierEffect::Metal,
+                bonus_percent: 50.0,
+                from_seconds: 600.0,
+                to_seconds: 2_400.0,
+                active: false,
+            }],
+            ..ProductionHistory::default()
+        };
+        let output = accrue(snapshot, &history).unwrap();
+        // 33 an hour from the mine, half as much again for half an hour.
+        approx(
+            exact(output.metal),
+            1_000.0 + 30.0 + 33.0 + 33.0 * 0.5 * 0.5,
+        );
+        approx(output.metal_per_hour, 63.0);
+    }
+
+    #[test]
+    fn a_change_does_not_act_on_the_time_before_it() {
+        let mut snapshot = accrual_snapshot();
+        snapshot.metal_mine = 0;
+        snapshot.settings.all = 4.0;
+        snapshot.universe_speed = 5;
+        let change = |rate, at_seconds, before, after| RateChange {
+            rate,
+            at_seconds,
+            before,
+            after,
+        };
+        let history = ProductionHistory {
+            changes: vec![
+                change(ProductionRate::All, 900.0, 1.0, 2.0),
+                change(ProductionRate::UniverseSpeed, 1_800.0, 1.0, 5.0),
+                change(ProductionRate::All, 2_700.0, 2.0, 4.0),
+                // After the last whole second: not settled yet, but shown.
+                change(ProductionRate::All, 3_600.5, 4.0, 8.0),
+            ],
+            ..ProductionHistory::default()
+        };
+        let output = accrue(snapshot, &history).unwrap();
+        approx(
+            exact(output.metal),
+            1_000.0 + 30.0 * 0.25 * (1.0 + 2.0 + 10.0 + 20.0),
+        );
+        approx(output.metal_per_hour, 30.0 * 5.0 * 8.0);
+    }
+
+    /// One reading after 100 hours against readings at every hour and at odd
+    /// times, on planets that reach a limit on the way.
+    #[test]
+    fn the_stock_does_not_depend_on_the_readings() {
+        const HOUR: f64 = 3_600.0;
+        let change = |rate, hours: f64, before, after| RateChange {
+            rate,
+            at_seconds: hours * HOUR,
+            before,
+            after,
+        };
+        let bonus = |effect, bonus_percent, from: f64, to: f64| TimedBonus {
+            effect,
+            bonus_percent,
+            from_seconds: from * HOUR,
+            to_seconds: to * HOUR,
+            active: false,
+        };
+        let history = ProductionHistory {
+            changes: vec![
+                change(ProductionRate::All, 20.3, 1.0, 3.0),
+                change(ProductionRate::Deuterium, 35.0, 1.0, 0.2),
+                change(ProductionRate::UniverseSpeed, 50.7, 1.0, 2.0),
+                change(ProductionRate::All, 70.1, 3.0, 0.5),
+            ],
+            bonuses: vec![
+                bonus(ModifierEffect::Metal, 20.0, 10.5, 40.25),
+                bonus(ModifierEffect::Energy, 50.0, 30.0, 60.0),
+                bonus(ModifierEffect::Deuterium, -30.0, 5.0, f64::INFINITY),
+            ],
+        };
+        let mut base = accrual_snapshot();
+        (base.metal_mine, base.crystal_mine) = (12, 10);
+        (base.settings.all, base.settings.deuterium) = (0.5, 0.2);
+        base.universe_speed = 2;
+        let planet = |solar, synthesizer, reactor, storage, deuterium| ResourceAccrualSnapshot {
+            solar_plant: solar,
+            deuterium_synthesizer: synthesizer,
+            fusion_reactor: reactor,
+            metal_storage: storage,
+            crystal_storage: storage,
+            deuterium_tank: storage,
+            deuterium,
+            ..base
+        };
+        for (name, snapshot) in [
+            ("plenty", planet(20, 10, 0, 10, 1_000)),
+            ("full storage", planet(20, 14, 0, 0, 9_000)),
+            ("energy shortage", planet(8, 10, 0, 10, 1_000)),
+            ("no energy", planet(0, 10, 0, 10, 1_000)),
+            ("reactor runs dry", planet(8, 6, 9, 10, 1_000)),
+            ("reactor starts empty", planet(8, 6, 9, 10, 0)),
+            ("reactor without sun", planet(0, 6, 9, 10, 1_000)),
+            ("reactor feeds itself", planet(5, 16, 3, 10, 0)),
+        ] {
+            let mut once = snapshot;
+            once.elapsed_seconds = 100.0 * HOUR;
+            let once = accrue(once, &history).unwrap();
+            for interval in [HOUR, 977.0] {
+                let mut planet = snapshot;
+                let mut passed = 0.0;
+                while passed < 100.0 * HOUR {
+                    planet.elapsed_seconds = interval.min(100.0 * HOUR - passed);
+                    let read = accrue(planet, &later(&history, passed)).unwrap();
+                    passed += planet.elapsed_seconds;
+                    (planet.metal, planet.metal_remainder) =
+                        (read.metal.units, read.metal.remainder);
+                    (planet.crystal, planet.crystal_remainder) =
+                        (read.crystal.units, read.crystal.remainder);
+                    (planet.deuterium, planet.deuterium_remainder) =
+                        (read.deuterium.units, read.deuterium.remainder);
+                }
+                for (resource, left, right) in [
+                    (
+                        "metal",
+                        exact(once.metal),
+                        planet.metal as f64 + planet.metal_remainder,
+                    ),
+                    (
+                        "crystal",
+                        exact(once.crystal),
+                        planet.crystal as f64 + planet.crystal_remainder,
+                    ),
+                    (
+                        "deuterium",
+                        exact(once.deuterium),
+                        planet.deuterium as f64 + planet.deuterium_remainder,
+                    ),
+                ] {
+                    assert!(
+                        (left - right).abs() < 1e-5,
+                        "{name}, every {interval} s: {resource} {left} against {right}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ten_thousand_changes_are_settled_quickly() {
+        let mut snapshot = accrual_snapshot();
+        let year = 365.0 * 86_400.0;
+        snapshot.elapsed_seconds = year;
+        let count = 10_000;
+        let history = ProductionHistory {
+            changes: (0..count)
+                .map(|index| RateChange {
+                    rate: ProductionRate::All,
+                    at_seconds: year * f64::from(index) / f64::from(count),
+                    before: 1.0 + f64::from(index % 2),
+                    after: 2.0 - f64::from(index % 2),
+                })
+                .collect(),
+            bonuses: (0..count)
+                .map(|index| TimedBonus {
+                    effect: ModifierEffect::Metal,
+                    bonus_percent: 1.0,
+                    from_seconds: year * f64::from(index) / f64::from(count) + 7.0,
+                    to_seconds: year,
+                    active: false,
+                })
+                .collect(),
+        };
+        let started = std::time::Instant::now();
+        accrue(snapshot, &history).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     fn exact(amount: MaterializedAmount) -> f64 {
@@ -790,8 +1267,8 @@ mod tests {
         // Level-one mines demand 44 energy while the solar plant supplies 22,
         // so every mine runs at exactly 50% for the one-hour interval.
         approx(output.production_factor, 0.5);
-        approx(exact(output.metal), 1_016.5);
-        approx(exact(output.crystal), 1_011.0);
+        approx(exact(output.metal), 1_046.5);
+        approx(exact(output.crystal), 1_026.0);
         approx(exact(output.deuterium), 1_006.82);
         assert_eq!(output.energy, 0);
     }
@@ -816,7 +1293,7 @@ mod tests {
     #[test]
     fn zero_elapsed_time_never_accrues_or_loses_remainders() {
         let mut snapshot = accrual_snapshot();
-        snapshot.elapsed_seconds = 0;
+        snapshot.elapsed_seconds = 0.0;
         snapshot.metal_remainder = 0.25;
         snapshot.crystal_remainder = 0.5;
         snapshot.deuterium_remainder = 0.75;
@@ -838,7 +1315,10 @@ mod tests {
         let full_rate = game_economy::metal_production(10, 1);
         let demand = game_economy::metal_mine_energy_consumption(10);
         approx(output.production_factor, 22.0 / demand);
-        approx(exact(output.metal), full_rate * 22.0 / demand);
+        approx(
+            exact(output.metal),
+            BASE_METAL_PER_HOUR + full_rate * 22.0 / demand,
+        );
         assert!(output.production_factor > 0.0 && output.production_factor < 1.0);
     }
 
@@ -877,7 +1357,8 @@ mod tests {
         );
         approx(
             exact(output.metal),
-            game_economy::metal_production(20, 1) * fusion_factor * (100.0 / burn),
+            BASE_METAL_PER_HOUR
+                + game_economy::metal_production(20, 1) * fusion_factor * (100.0 / burn),
         );
         assert_eq!(output.energy, 0);
     }
@@ -894,7 +1375,8 @@ mod tests {
         snapshot.fusion_reactor = 10;
         let output = calculate_resource_materialization(snapshot).unwrap();
         assert_eq!(output.fusion_hours, 0.0);
-        assert_eq!(exact(output.metal), 0.0);
+        // Only the base income, which needs no energy.
+        assert_eq!(exact(output.metal), BASE_METAL_PER_HOUR);
         assert_eq!(exact(output.deuterium), 0.0);
         assert_eq!(output.energy, 0);
     }
@@ -911,7 +1393,7 @@ mod tests {
         let output = calculate_resource_materialization(snapshot).unwrap();
         assert!(output.fusion_online);
         assert!(output.deuterium_per_hour < 0.0);
-        let projection = resource_projection_row(output).unwrap();
+        let projection = resource_projection_row(output, false).unwrap();
         assert!(projection.deuterium_per_hour < 0);
         assert_eq!(projection.deuterium_gross_per_hour, 0);
         assert!(projection.fusion_fuel_per_hour > 0);

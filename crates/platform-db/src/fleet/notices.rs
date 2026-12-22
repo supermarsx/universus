@@ -3,8 +3,8 @@
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
-use super::types::{map_fleet_db_error, FleetWriteError};
-use crate::{notify, NotificationInput, NotifyError};
+use super::types::{map_fleet_db_error, mission_target_json, ClaimedMission, FleetWriteError};
+use crate::{notify, DbResult, NotificationInput, NotifyError};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn append_fleet_event(
@@ -92,4 +92,37 @@ pub(crate) async fn notify_player(
         NotifyError::Database(error) => map_fleet_db_error(error),
         other => FleetWriteError::Database(other.to_string()),
     })
+}
+
+/// Tell the owner how a mission went. `facts` is added to the event and target.
+pub(crate) async fn notify_fleet_owner(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+    title: &str,
+    message: &str,
+    event: &str,
+    facts: serde_json::Value,
+) -> DbResult<()> {
+    let mut metadata = serde_json::json!({
+        "event": event,
+        "mission": mission.mission_type.as_str(),
+        "target": mission_target_json(mission)
+    });
+    if let (Some(metadata), serde_json::Value::Object(facts)) = (metadata.as_object_mut(), facts) {
+        metadata.extend(facts);
+    }
+    notify_player(
+        transaction,
+        Notice {
+            user_id: mission.user_id,
+            kind: "fleet_arrived",
+            title,
+            message,
+            priority: 2,
+            subject: NoticeSubject::Fleet(mission.id),
+            metadata,
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())
 }

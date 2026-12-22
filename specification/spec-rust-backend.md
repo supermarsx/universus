@@ -77,7 +77,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **SEC-006** [OLD] Input is checked for type, length and range. SQL uses parameters only.
 - **SEC-007** [PLAN] Request bodies are limited to 1 MiB unless a route states another limit. (The number is `NEW`.)
 - **SEC-008** [PLAN] Rate limits are counted in Redis and shared by all instances and by HTTP and MCP. A refused request gets 429 with `Retry-After`, and other players are unaffected.
-- **SEC-009** [CODE, NEW] Default limits per player: 30 fleet launches an hour, 10 messages a minute, 20 listings an hour, 5 probe launches a minute. The sixth probe launch gets 429. All are settings.
+- **SEC-009** [CODE, NEW] Default limits per player: 30 fleet launches an hour, 10 messages a minute, 20 listings an hour, 5 espionage launches in any 60 seconds over all targets (`fleet.espionage_launches_per_minute`). One launch counts once, however many probes it has; repeating an accepted command is not a new launch. The sixth is answered with 429 and Retry-After. All are settings.
 - **SEC-010** [NEW] If Redis is down, login, payment and probe limits use a local counter instead of being switched off.
 - **SEC-011** [PLAN] No default password, key or token exists. Secrets do not appear in the repository, images or logs.
 - **SEC-012** [PLAN] PostgreSQL, Redis, RabbitMQ and monitoring listen only on the internal network or the local machine.

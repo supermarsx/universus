@@ -41,8 +41,15 @@ fn fleet(units: &[(Unit, i64)]) -> Combatant {
             armour: 10,
         },
         units: units.iter().copied().collect(),
-        cargo_loaded: 0,
+        ..Combatant::default()
     }
+}
+
+/// Other weapon strengths than its allies, so no shots can be put together.
+fn trained(weapons: i32, units: &[(Unit, i64)]) -> Combatant {
+    let mut fleet = fleet(units);
+    fleet.technology.weapons = weapons;
+    fleet
 }
 
 fn all(class: UnitClass, count: i64) -> Vec<(Unit, i64)> {
@@ -103,6 +110,12 @@ fn large_battles_stay_far_inside_the_worker_lease() {
             "16 against 16, a billion of everything each",
             vec![fleet(&everything); 16],
             vec![fleet(&walls); 16],
+            false,
+        ),
+        (
+            "the same with 16 different technologies a side",
+            (0..16).map(|level| trained(level, &everything)).collect(),
+            (0..16).map(|level| trained(level, &walls)).collect(),
             false,
         ),
     ];

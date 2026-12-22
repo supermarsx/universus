@@ -15,8 +15,12 @@ pub struct GameplayResourcesRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameplayResourceProjectionRow {
+    /// Includes the base income.
     pub metal_per_hour: i64,
+    /// Includes the base income.
     pub crystal_per_hour: i64,
+    pub base_metal_per_hour: i64,
+    pub base_crystal_per_hour: i64,
     /// Signed net change after fusion fuel consumption.
     pub deuterium_per_hour: i64,
     pub deuterium_gross_per_hour: i64,
@@ -30,6 +34,8 @@ pub struct GameplayResourceProjectionRow {
     pub energy_net: i64,
     pub production_factor: f64,
     pub fusion_online: bool,
+    /// Nothing is produced or consumed; every rate is 0.
+    pub on_vacation: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +47,17 @@ pub struct GameplayPlanetRow {
     pub galaxy: i32,
     pub system: i32,
     pub position: i32,
+    /// Highest temperature, which the production formulas use.
     pub temperature: i32,
+    pub temperature_min: i32,
+    /// Building fields before terraformers.
+    pub fields_base: i32,
+    pub diameter: i32,
+    /// Picture family, a key of `game_planet_visuals::GlobeFamily`.
+    pub planet_type: String,
+    /// Archetype key of `game-planet-visuals`.
+    pub visual_archetype: String,
+    pub visual_seed: i64,
     pub metal: i64,
     pub crystal: i64,
     pub deuterium: i64,
@@ -50,6 +66,40 @@ pub struct GameplayPlanetRow {
     pub ships: BTreeMap<String, i64>,
     pub defences: BTreeMap<String, i64>,
     pub missiles: BTreeMap<String, i64>,
+}
+
+/// Fields a terraformer level adds, before the one it uses.
+pub const FIELDS_PER_TERRAFORMER: i32 = 5;
+
+impl GameplayPlanetRow {
+    /// Each building level uses one field.
+    pub fn used_fields(&self) -> i32 {
+        self.buildings.values().sum()
+    }
+
+    pub fn total_fields(&self) -> i32 {
+        let terraformer = self.buildings.get("terraformer").copied().unwrap_or(0);
+        total_fields(self.fields_base, terraformer)
+    }
+}
+
+pub(crate) fn total_fields(fields_base: i32, terraformer: i32) -> i32 {
+    fields_base.saturating_add(terraformer.saturating_mul(FIELDS_PER_TERRAFORMER))
+}
+
+/// Whether one more level of `building` fits on a planet. A terraformer brings
+/// its own fields, so it can still be built on a full planet.
+///
+/// `open` holds the levels in the building queue. They count as used, but a
+/// terraformer in the queue gives room only to further terraformers.
+pub fn building_fits(used: i32, total: i32, open: &BTreeMap<String, i32>, building: &str) -> bool {
+    let queued = open.values().sum::<i32>();
+    let extra = if building == "terraformer" {
+        (open.get(building).copied().unwrap_or(0) + 1) * FIELDS_PER_TERRAFORMER
+    } else {
+        0
+    };
+    i64::from(used) + i64::from(queued) < i64::from(total) + i64::from(extra)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +301,35 @@ pub(crate) fn lookup_column(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_planet_takes_only_a_terraformer() {
+        let open = |entries: &[(&str, i32)]| {
+            entries
+                .iter()
+                .map(|(key, count)| (key.to_string(), *count))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(building_fits(162, 163, &open(&[]), "metal_mine"));
+        assert!(!building_fits(
+            162,
+            163,
+            &open(&[("shipyard", 1)]),
+            "metal_mine"
+        ));
+        assert!(!building_fits(163, 163, &open(&[]), "metal_mine"));
+        assert!(building_fits(163, 163, &open(&[]), "terraformer"));
+        let queued = open(&[("terraformer", 1)]);
+        assert!(!building_fits(163, 163, &queued, "metal_mine"));
+        assert!(building_fits(163, 163, &queued, "terraformer"));
+        // The level uses one of the five fields it brings.
+        assert!(building_fits(
+            164,
+            total_fields(163, 1),
+            &open(&[]),
+            "metal_mine"
+        ));
+    }
 
     #[test]
     fn retry_contract_only_marks_rolled_back_transaction_conflicts() {

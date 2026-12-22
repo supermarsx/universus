@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use game_economy::Unit;
 use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
@@ -12,14 +13,17 @@ use super::combat::resolve_combat_arrival;
 use super::espionage::resolve_espionage;
 use super::expedition::resolve_expedition;
 use super::harvest::resolve_harvest;
-use super::launch::{lock_target_moon, lock_target_planet};
-use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
+use super::launch::{is_hostile_mission, lock_players, lock_target_moon, lock_target_planet};
+use super::notices::{
+    append_fleet_event, notify_fleet_owner, notify_player, Notice, NoticeSubject,
+};
 use super::returns::restore_returning_fleet;
 use super::types::{
-    db_error_text, mission_target_json, mission_target_table_and_id, ArrivalDisposition,
-    ClaimedMission, FleetMissionClaim, FleetProcessResult, LocationState, SHIP_TYPES,
+    db_error_text, location_table_and_id, mission_origin_json, mission_target_json,
+    ArrivalDisposition, ClaimedMission, FleetMissionClaim, FleetProcessResult, FleetWriteError,
+    LocationState, SHIP_TYPES,
 };
-use crate::{Database, DbResult};
+use crate::{lower_score_for_units, Database, DbResult};
 
 const MAX_FLEET_PROCESS_BATCH: usize = 1_000;
 const MAX_FLEET_LEASE_SECONDS: i64 = 15 * 60;
@@ -48,6 +52,7 @@ impl Database {
                     SELECT id
                     FROM fleets
                     WHERE status IN ('outbound', 'holding', 'returning')
+                      AND NOT universe_is_held(universe_id)
                       AND COALESCE(retry_at, phase_due_at) <= clock_timestamp()
                       AND phase_due_at <= clock_timestamp()
                       AND (resolution_expires_at IS NULL
@@ -144,8 +149,10 @@ impl Database {
         {
             return Ok(None);
         }
-        if claim.phase == "outbound" {
-            self.accrue_fleet_target(claim).await?;
+        match claim.phase.as_str() {
+            "outbound" => self.accrue_fleet_target(claim).await?,
+            "returning" => self.accrue_fleet_origin(claim).await?,
+            _ => {}
         }
         self.process_claimed_fleet_mission(worker_id, claim).await
     }
@@ -173,17 +180,37 @@ impl Database {
                 .map_err(db_error_text)?
                 .map(|row| row.get::<_, i32>("user_id"))
         };
+        // Without a planet the resolver sends the fleet home.
         let Some(owner) = owner else {
-            return if claim.target_kind == "planet" {
-                Err("target planet disappeared before resource accrual".to_string())
-            } else {
-                Ok(())
-            };
+            return Ok(());
         };
         self.gameplay_planet_for_user(&owner.to_string(), &planet_id.to_string())
             .await
             .map(|_| ())
             .map_err(|error| format!("target resource accrual failed: {error}"))
+    }
+
+    /// The same for the planet a fleet lands on, so that its cargo does not
+    /// change what was produced before it came.
+    async fn accrue_fleet_origin(&self, claim: &FleetMissionClaim) -> DbResult<()> {
+        let planet_id = {
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            client
+                .query_opt(
+                    "SELECT origin_planet_id FROM fleets WHERE id = $1",
+                    &[&claim.fleet_id],
+                )
+                .await
+                .map_err(db_error_text)?
+                .map(|row| row.get::<_, i32>("origin_planet_id"))
+        };
+        let Some(planet_id) = planet_id else {
+            return Ok(());
+        };
+        self.gameplay_planet_for_user(&claim.user_id.to_string(), &planet_id.to_string())
+            .await
+            .map(|_| ())
+            .map_err(|error| format!("origin resource accrual failed: {error}"))
     }
 
     /// Resolve one previously leased mission phase. A stale, expired, or
@@ -199,10 +226,11 @@ impl Database {
             .query_opt(
                 "SELECT id, universe_id, user_id, mission_type, status,
                         origin_kind, origin_planet_id, origin_moon_id,
-                        target_kind, target_planet_id, target_moon_id,
+                        target_kind, target_planet_id, target_moon_id, target_owner_id,
                         origin_galaxy, origin_system, origin_position,
                         target_galaxy, target_system, target_position, acs_group_id,
-                        duration_seconds, hold_seconds, cargo_capacity,
+                        duration_seconds, hold_seconds,
+                        applied_cargo_multiplier_milli,
                         cargo_metal, cargo_crystal, cargo_deuterium,
                         EXTRACT(EPOCH FROM returns_at)::BIGINT AS returns_at_unix,
                         phase_generation, claim_attempt, resolution_seed
@@ -262,13 +290,14 @@ impl Database {
                 .map_err(|error: String| error)?,
             target_planet_id: row.get("target_planet_id"),
             target_moon_id: row.get("target_moon_id"),
+            target_owner_id: row.get("target_owner_id"),
             target_galaxy: row.get("target_galaxy"),
             target_system: row.get("target_system"),
             target_position: row.get("target_position"),
             acs_group_id: row.get("acs_group_id"),
             duration_seconds: row.get("duration_seconds"),
             hold_seconds: row.get("hold_seconds"),
-            cargo_capacity: row.get("cargo_capacity"),
+            cargo_multiplier_milli: row.get("applied_cargo_multiplier_milli"),
             cargo_metal: row.get("cargo_metal"),
             cargo_crystal: row.get("cargo_crystal"),
             cargo_deuterium: row.get("cargo_deuterium"),
@@ -282,55 +311,30 @@ impl Database {
                 .collect(),
         };
 
+        let target_owner = target_owner_now(&transaction, &mission).await?;
+        let mut players = vec![mission.user_id];
+        players.extend(target_owner);
+        lock_players(&transaction, &players)
+            .await
+            .map_err(|error| error.to_string())?;
+
         let processed_phase = match mission.status.as_str() {
             "outbound" => {
-                let moon_gone = redirect_from_destroyed_moon(&transaction, &mut mission).await?;
-                let disposition = if moon_gone && mission.mission_type == FleetMissionType::Destroy
-                {
-                    report_missing_moon(&transaction, &mission).await?
-                } else {
-                    resolve_fleet_arrival(&transaction, &mission).await?
-                };
-                persist_arrival_disposition(&transaction, &mission, worker_id, disposition).await?;
+                let disposition =
+                    resolve_fleet_arrival(&transaction, &mut mission, target_owner).await?;
+                persist_disposition(&transaction, &mission, worker_id, disposition).await?;
                 "arrival"
             }
             "holding" => {
-                let changed = transaction
-                    .execute(
-                        "UPDATE fleets
-                         SET status = 'returning', hold_resolved_at = clock_timestamp(),
-                             phase_due_at = returns_at,
-                             phase_generation = phase_generation + 1,
-                             resolution_owner = NULL, resolution_expires_at = NULL
-                         WHERE id = $1 AND universe_id = $2 AND status = 'holding'
-                           AND phase_generation = $3 AND claim_attempt = $4
-                           AND resolution_owner = $5
-                           AND resolution_expires_at > clock_timestamp()",
-                        &[
-                            &mission.id,
-                            &mission.universe_id,
-                            &mission.generation,
-                            &mission.claim_attempt,
-                            &worker_id,
-                        ],
-                    )
-                    .await
-                    .map_err(db_error_text)?;
-                if changed != 1 {
-                    return Err("fleet hold exact-once transition was lost".to_string());
-                }
-                append_fleet_event(
-                    &transaction,
-                    mission.universe_id,
-                    mission.id,
-                    &format!("hold:{}", mission.generation),
-                    "hold_completed",
-                    mission.generation,
-                    None,
-                    serde_json::json!({"holdSeconds": mission.hold_seconds}),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
+                let disposition = if mission.mission_type == FleetMissionType::Expedition {
+                    resolve_expedition(&transaction, &mission).await?
+                } else {
+                    ArrivalDisposition::Returning(serde_json::json!({
+                        "mission": mission.mission_type.as_str(),
+                        "holdSeconds": mission.hold_seconds
+                    }))
+                };
+                persist_disposition(&transaction, &mission, worker_id, disposition).await?;
                 "arrival"
             }
             "returning" => {
@@ -344,6 +348,152 @@ impl Database {
     }
 }
 
+/// Owner of the target planet, read before anything but the fleet is locked.
+/// [`locate_target`] checks it again once the planet is locked.
+async fn target_owner_now(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+) -> DbResult<Option<i32>> {
+    transaction
+        .query_opt(
+            "SELECT user_id FROM planets WHERE id = $1 AND universe_id = $2",
+            &[&mission.target_planet_id, &mission.universe_id],
+        )
+        .await
+        .map(|row| row.map(|row| row.get("user_id")))
+        .map_err(db_error_text)
+}
+
+/// Why a fleet cannot do anything at its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnBack {
+    /// The planet is no longer there.
+    Gone,
+    /// It has another owner than at launch, or one this mission is not for.
+    ChangedHands,
+    /// Its owner is in vacation (VAC-004).
+    Protected,
+}
+
+impl TurnBack {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gone => "target_gone",
+            Self::ChangedHands => "target_changed_hands",
+            Self::Protected => "target_protected",
+        }
+    }
+}
+
+/// Lock the target planet or moon and decide whether the mission can go on.
+async fn locate_target(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+    expected_owner: Option<i32>,
+) -> DbResult<Result<LocationState, TurnBack>> {
+    let coordinates = Coordinates::new(
+        mission.target_galaxy,
+        mission.target_system,
+        mission.target_position,
+    );
+    let found = match mission.target_kind {
+        FleetTargetKind::Planet => {
+            lock_target_planet(transaction, mission.universe_id, &coordinates).await
+        }
+        FleetTargetKind::Moon => {
+            lock_target_moon(transaction, mission.universe_id, &coordinates).await
+        }
+        _ => return Err("mission target is not a planet or moon".to_string()),
+    };
+    let target = match found {
+        // Another planet settled at the same place is not the target.
+        Ok(target)
+            if Some(target.planet_id) == mission.target_planet_id
+                && target.moon_id == mission.target_moon_id =>
+        {
+            target
+        }
+        Ok(_) | Err(FleetWriteError::NotFound) => return Ok(Err(TurnBack::Gone)),
+        Err(error) => return Err(error.to_string()),
+    };
+    if Some(target.owner_id) != expected_owner {
+        return Err("target owner changed during resolution".to_string());
+    }
+    let own = target.owner_id == mission.user_id;
+    let changed = mission
+        .target_owner_id
+        .is_some_and(|owner| owner != target.owner_id);
+    if changed
+        || (own && is_hostile_mission(mission.mission_type))
+        || (!own && mission.mission_type == FleetMissionType::Deploy)
+    {
+        return Ok(Err(TurnBack::ChangedHands));
+    }
+    if closed_by_vacation(mission, &target) {
+        return Ok(Err(TurnBack::Protected));
+    }
+    Ok(Ok(target))
+}
+
+/// VAC-004: a fleet that was already on its way finds the planet protected.
+/// The caller holds the locks on the target and on its owner's row, so a
+/// vacation cannot start or end between this check and the battle. Friendly
+/// deliveries still arrive.
+fn closed_by_vacation(mission: &ClaimedMission, target: &LocationState) -> bool {
+    target.owner_vacation && is_hostile_mission(mission.mission_type)
+}
+
+/// Send a fleet home with everything it carries.
+async fn turn_back(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+    target_owner: Option<i32>,
+    reason: TurnBack,
+) -> DbResult<ArrivalDisposition> {
+    let message = match reason {
+        TurnBack::Gone => "The target no longer exists. Your fleet is returning.",
+        TurnBack::ChangedHands => "The target has a new owner. Your fleet is returning.",
+        TurnBack::Protected => "The target is protected. Your fleet is returning.",
+    };
+    notify_fleet_owner(
+        transaction,
+        mission,
+        "Mission not completed",
+        message,
+        "mission_turned_back",
+        serde_json::json!({"reason": reason.as_str()}),
+    )
+    .await?;
+    // Whoever was warned of the attack learns that it is over.
+    let warned = is_hostile_mission(mission.mission_type)
+        && mission.mission_type != FleetMissionType::Espionage;
+    if let (true, TurnBack::Protected, Some(owner)) = (warned, reason, target_owner) {
+        notify_player(
+            transaction,
+            Notice {
+                user_id: owner,
+                kind: "fleet_arrived",
+                title: "Attack turned back",
+                message: "A hostile fleet found your position protected and is returning.",
+                priority: 3,
+                subject: NoticeSubject::Fleet(mission.id),
+                metadata: serde_json::json!({
+                    "event": "attack_turned_back",
+                    "origin": mission_origin_json(mission),
+                    "target": mission_target_json(mission)
+                }),
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(ArrivalDisposition::Returning(serde_json::json!({
+        "mission": mission.mission_type.as_str(),
+        "outcome": "turned_back",
+        "reason": reason.as_str()
+    })))
+}
+
 /// A fleet whose target moon was destroyed on the way goes on to the planet
 /// below (MOO-047). Returns whether the moon is gone.
 async fn redirect_from_destroyed_moon(
@@ -355,7 +505,7 @@ async fn redirect_from_destroyed_moon(
     };
     let standing = transaction
         .query_opt(
-            "SELECT id FROM moons WHERE id = $1 AND destroyed_at IS NULL FOR UPDATE",
+            "SELECT id FROM moons WHERE id = $1 AND destroyed_at IS NULL FOR NO KEY UPDATE",
             &[&moon_id],
         )
         .await
@@ -374,23 +524,15 @@ async fn report_missing_moon(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
 ) -> DbResult<ArrivalDisposition> {
-    notify_player(
+    notify_fleet_owner(
         transaction,
-        Notice {
-            user_id: mission.user_id,
-            kind: "fleet_arrived",
-            title: "No moon found",
-            message: "The moon no longer exists. Your fleet is returning.",
-            priority: 2,
-            subject: NoticeSubject::Fleet(mission.id),
-            metadata: serde_json::json!({
-                "event": "target_moon_gone",
-                "target": mission_target_json(mission)
-            }),
-        },
+        mission,
+        "No moon found",
+        "The moon no longer exists. Your fleet is returning.",
+        "target_moon_gone",
+        serde_json::json!({}),
     )
-    .await
-    .map_err(|error| error.to_string())?;
+    .await?;
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": "destroy", "outcome": "moon_already_gone"
     })))
@@ -398,156 +540,182 @@ async fn report_missing_moon(
 
 async fn resolve_fleet_arrival(
     transaction: &Transaction<'_>,
-    mission: &ClaimedMission,
+    mission: &mut ClaimedMission,
+    target_owner: Option<i32>,
 ) -> DbResult<ArrivalDisposition> {
     match mission.mission_type {
+        FleetMissionType::Colonize => return resolve_colonization(transaction, mission).await,
+        FleetMissionType::Harvest => return resolve_harvest(transaction, mission).await,
+        FleetMissionType::Expedition if mission.hold_seconds > 0 => {
+            return Ok(ArrivalDisposition::Holding(serde_json::json!({
+                "mission": "expedition",
+                "holdSeconds": mission.hold_seconds
+            })));
+        }
+        FleetMissionType::Expedition => return resolve_expedition(transaction, mission).await,
+        _ => {}
+    }
+
+    let moon_gone = redirect_from_destroyed_moon(transaction, mission).await?;
+    if moon_gone && mission.mission_type == FleetMissionType::Destroy {
+        return report_missing_moon(transaction, mission).await;
+    }
+    let target = match locate_target(transaction, mission, target_owner).await? {
+        Ok(target) => target,
+        Err(reason) => return turn_back(transaction, mission, target_owner, reason).await,
+    };
+    match mission.mission_type {
         FleetMissionType::Transport => {
-            transfer_cargo_to_target(transaction, mission).await?;
+            transfer_cargo_to_target(transaction, mission, &target).await?;
+            let delivered = cargo_json(mission);
+            notify_fleet_owner(
+                transaction,
+                mission,
+                "Transport arrived",
+                "Your transport has unloaded its cargo and is returning.",
+                "transport_arrived",
+                serde_json::json!({"cargo": delivered}),
+            )
+            .await?;
+            if target.owner_id != mission.user_id {
+                notify_player(
+                    transaction,
+                    Notice {
+                        user_id: target.owner_id,
+                        kind: "fleet_arrived",
+                        title: "Delivery received",
+                        message: "Another player's transport has unloaded at your position.",
+                        priority: 2,
+                        subject: NoticeSubject::Fleet(mission.id),
+                        metadata: serde_json::json!({
+                            "event": "delivery_received",
+                            "origin": mission_origin_json(mission),
+                            "target": mission_target_json(mission),
+                            "cargo": delivered
+                        }),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            }
             Ok(ArrivalDisposition::Returning(serde_json::json!({
                 "mission": "transport",
-                "delivered": {
-                    "metal": mission.cargo_metal,
-                    "crystal": mission.cargo_crystal,
-                    "deuterium": mission.cargo_deuterium
-                }
+                "delivered": delivered
             })))
         }
         FleetMissionType::Deploy => {
-            transfer_fleet_to_target(transaction, mission).await?;
+            transfer_cargo_to_target(transaction, mission, &target).await?;
+            let (table, location_id) =
+                location_table_and_id(&target).map_err(|error| error.to_string())?;
+            add_ships(transaction, table, location_id, &mission.ships).await?;
+            transaction
+                .execute(
+                    "UPDATE fleet_mission_ships SET current_count = 0 WHERE fleet_id = $1",
+                    &[&mission.id],
+                )
+                .await
+                .map_err(db_error_text)?;
+            notify_fleet_owner(
+                transaction,
+                mission,
+                "Fleet deployed",
+                "Your fleet has arrived and stays at its target.",
+                "fleet_deployed",
+                serde_json::json!({"cargo": cargo_json(mission)}),
+            )
+            .await?;
             Ok(ArrivalDisposition::Completed(serde_json::json!({
                 "mission": "deploy",
                 "deployed": true
             })))
         }
-        FleetMissionType::Espionage => resolve_espionage(transaction, mission).await,
-        FleetMissionType::Colonize => resolve_colonization(transaction, mission).await,
-        FleetMissionType::Harvest => resolve_harvest(transaction, mission).await,
-        FleetMissionType::Expedition => resolve_expedition(transaction, mission).await,
+        FleetMissionType::Espionage => resolve_espionage(transaction, mission, &target).await,
         FleetMissionType::Attack | FleetMissionType::AcsAttack | FleetMissionType::AcsJoin => {
-            resolve_combat_arrival(transaction, mission, false).await
+            resolve_combat_arrival(transaction, mission, &target, false).await
         }
-        FleetMissionType::Destroy => resolve_combat_arrival(transaction, mission, true).await,
+        FleetMissionType::Destroy => {
+            resolve_combat_arrival(transaction, mission, &target, true).await
+        }
         FleetMissionType::AcsDefend => Ok(ArrivalDisposition::Holding(serde_json::json!({
             "mission": "acs_defend",
             "holdSeconds": mission.hold_seconds,
             "orbitEndsAt": mission.returns_at_unix - mission.duration_seconds
         }))),
+        FleetMissionType::Colonize | FleetMissionType::Harvest | FleetMissionType::Expedition => {
+            Err("mission has no planet or moon as its target".to_string())
+        }
     }
 }
 
-async fn persist_arrival_disposition(
+/// End an arrival or a stay: the one transition of the phase, which fails if
+/// the lease or the generation is no longer ours.
+async fn persist_disposition(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
     worker_id: &str,
     disposition: ArrivalDisposition,
 ) -> DbResult<()> {
+    let held = mission.status == "holding";
     let (status, event_type, result) = match disposition {
+        ArrivalDisposition::Returning(result) if held => ("returning", "hold_completed", result),
         ArrivalDisposition::Returning(result) => ("returning", "arrival_resolved", result),
         ArrivalDisposition::Holding(result) => ("holding", "hold_started", result),
         ArrivalDisposition::Completed(result) => ("completed", "mission_completed", result),
         ArrivalDisposition::Destroyed(result) => ("destroyed", "fleet_destroyed", result),
     };
-    let changed = match status {
-        "returning" => {
-            transaction
-                .execute(
-                    "UPDATE fleets
-                     SET status = 'returning', arrival_resolved_at = clock_timestamp(),
-                         phase_due_at = returns_at, phase_generation = phase_generation + 1,
-                         result = $6,
-                         resolution_owner = NULL, resolution_expires_at = NULL
-                     WHERE id = $1 AND universe_id = $2 AND status = 'outbound'
-                       AND phase_generation = $3 AND claim_attempt = $4
-                       AND resolution_owner = $5
-                       AND resolution_expires_at > clock_timestamp()
-                       AND arrival_resolved_at IS NULL",
-                    &[
-                        &mission.id,
-                        &mission.universe_id,
-                        &mission.generation,
-                        &mission.claim_attempt,
-                        &worker_id,
-                        &Json(&result),
-                    ],
-                )
-                .await
-        }
-        "holding" => {
-            transaction
-                .execute(
-                    "UPDATE fleets
-                     SET status = 'holding', arrival_resolved_at = clock_timestamp(),
-                         phase_due_at = returns_at -
-                             make_interval(secs => duration_seconds::DOUBLE PRECISION),
-                         phase_generation = phase_generation + 1, result = $6,
-                         resolution_owner = NULL, resolution_expires_at = NULL
-                     WHERE id = $1 AND universe_id = $2 AND status = 'outbound'
-                       AND phase_generation = $3 AND claim_attempt = $4
-                       AND resolution_owner = $5
-                       AND resolution_expires_at > clock_timestamp()
-                       AND arrival_resolved_at IS NULL",
-                    &[
-                        &mission.id,
-                        &mission.universe_id,
-                        &mission.generation,
-                        &mission.claim_attempt,
-                        &worker_id,
-                        &Json(&result),
-                    ],
-                )
-                .await
-        }
-        "completed" => {
-            transaction
-                .execute(
-                    "UPDATE fleets
-                         SET status = 'completed', arrival_resolved_at = clock_timestamp(),
-                         return_resolved_at = clock_timestamp(), terminal_at = clock_timestamp(),
-                         phase_generation = phase_generation + 1, result = $6,
-                         resolution_owner = NULL, resolution_expires_at = NULL
-                     WHERE id = $1 AND universe_id = $2 AND status = 'outbound'
-                       AND phase_generation = $3 AND claim_attempt = $4
-                       AND resolution_owner = $5
-                       AND resolution_expires_at > clock_timestamp()
-                       AND arrival_resolved_at IS NULL",
-                    &[
-                        &mission.id,
-                        &mission.universe_id,
-                        &mission.generation,
-                        &mission.claim_attempt,
-                        &worker_id,
-                        &Json(&result),
-                    ],
-                )
-                .await
-        }
-        _ => {
-            transaction
-                .execute(
-                    "UPDATE fleets
-                     SET status = 'destroyed', arrival_resolved_at = clock_timestamp(),
-                         terminal_at = clock_timestamp(), cargo_metal = 0,
-                         cargo_crystal = 0, cargo_deuterium = 0, result = $4,
-                         phase_generation = phase_generation + 1,
-                         resolution_owner = NULL, resolution_expires_at = NULL
-                     WHERE id = $1 AND universe_id = $2 AND status = 'outbound'
-                       AND phase_generation = $3 AND claim_attempt = $5
-                       AND resolution_owner = $6
-                       AND resolution_expires_at > clock_timestamp()
-                       AND arrival_resolved_at IS NULL",
-                    &[
-                        &mission.id,
-                        &mission.universe_id,
-                        &mission.generation,
-                        &Json(&result),
-                        &mission.claim_attempt,
-                        &worker_id,
-                    ],
-                )
-                .await
-        }
-    }
-    .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute(
+            "UPDATE fleets AS fleet
+             SET status = $6::TEXT,
+                 arrival_resolved_at = COALESCE(fleet.arrival_resolved_at, moment.now),
+                 hold_resolved_at = CASE WHEN fleet.status = 'holding' THEN moment.now
+                                         ELSE fleet.hold_resolved_at END,
+                 return_resolved_at = CASE WHEN $6::TEXT = 'completed' THEN moment.now END,
+                 terminal_at = CASE WHEN $6::TEXT IN ('completed', 'destroyed')
+                                    THEN moment.now END,
+                 returns_at = CASE WHEN $6::TEXT = 'returning' THEN moment.home_at
+                                   ELSE fleet.returns_at END,
+                 return_time = CASE WHEN $6::TEXT = 'returning'
+                                    THEN moment.home_at AT TIME ZONE 'UTC'
+                                    ELSE fleet.return_time END,
+                 phase_due_at = CASE $6::TEXT
+                     WHEN 'returning' THEN moment.home_at
+                     WHEN 'holding' THEN fleet.returns_at
+                         - make_interval(secs => fleet.duration_seconds::DOUBLE PRECISION)
+                     ELSE fleet.phase_due_at END,
+                 cargo_metal = CASE WHEN $6::TEXT = 'destroyed' THEN 0
+                                    ELSE fleet.cargo_metal END,
+                 cargo_crystal = CASE WHEN $6::TEXT = 'destroyed' THEN 0
+                                      ELSE fleet.cargo_crystal END,
+                 cargo_deuterium = CASE WHEN $6::TEXT = 'destroyed' THEN 0
+                                        ELSE fleet.cargo_deuterium END,
+                 result = $7,
+                 phase_generation = fleet.phase_generation + 1,
+                 resolution_owner = NULL, resolution_expires_at = NULL
+             FROM (SELECT id, clock_timestamp() AS now,
+                          CASE WHEN returns_at > arrives_at THEN returns_at
+                               ELSE clock_timestamp()
+                                    + make_interval(secs => duration_seconds::DOUBLE PRECISION)
+                          END AS home_at
+                   FROM fleets WHERE id = $1) AS moment
+             WHERE fleet.id = moment.id AND fleet.universe_id = $2
+               AND fleet.status = $8
+               AND fleet.phase_generation = $3 AND fleet.claim_attempt = $4
+               AND fleet.resolution_owner = $5
+               AND fleet.resolution_expires_at > clock_timestamp()",
+            &[
+                &mission.id,
+                &mission.universe_id,
+                &mission.generation,
+                &mission.claim_attempt,
+                &worker_id,
+                &status,
+                &Json(&result),
+                &mission.status,
+            ],
+        )
+        .await
+        .map_err(db_error_text)?;
     if changed != 1 {
         return Err("fleet arrival exact-once transition was lost".to_string());
     }
@@ -555,7 +723,11 @@ async fn persist_arrival_disposition(
         transaction,
         mission.universe_id,
         mission.id,
-        &format!("arrival:{}", mission.generation),
+        &format!(
+            "{}:{}",
+            if held { "hold" } else { "arrival" },
+            mission.generation
+        ),
         event_type,
         mission.generation,
         None,
@@ -563,6 +735,14 @@ async fn persist_arrival_disposition(
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+fn cargo_json(mission: &ClaimedMission) -> serde_json::Value {
+    serde_json::json!({
+        "metal": mission.cargo_metal,
+        "crystal": mission.cargo_crystal,
+        "deuterium": mission.cargo_deuterium
+    })
 }
 
 pub(crate) async fn add_resources(
@@ -617,8 +797,9 @@ pub(crate) async fn add_ships(
 async fn transfer_cargo_to_target(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
+    target: &LocationState,
 ) -> DbResult<()> {
-    let (table, location_id) = mission_target_table_and_id(mission)?;
+    let (table, location_id) = location_table_and_id(target).map_err(|error| error.to_string())?;
     add_resources(
         transaction,
         table,
@@ -628,68 +809,56 @@ async fn transfer_cargo_to_target(
         mission.cargo_deuterium,
     )
     .await?;
-    transaction
-        .execute(
-            "UPDATE fleets SET cargo_metal = 0, cargo_crystal = 0, cargo_deuterium = 0
-             WHERE id = $1",
-            &[&mission.id],
-        )
-        .await
-        .map_err(db_error_text)?;
-    Ok(())
+    set_fleet_cargo(transaction, mission.id, [0, 0, 0]).await
 }
 
-async fn transfer_fleet_to_target(
+pub(crate) async fn set_fleet_cargo(
     transaction: &Transaction<'_>,
-    mission: &ClaimedMission,
+    fleet_id: i32,
+    [metal, crystal, deuterium]: [i64; 3],
 ) -> DbResult<()> {
-    let (table, location_id) = mission_target_table_and_id(mission)?;
-    add_resources(
-        transaction,
-        table,
-        location_id,
-        mission.cargo_metal,
-        mission.cargo_crystal,
-        mission.cargo_deuterium,
-    )
-    .await?;
-    add_ships(transaction, table, location_id, &mission.ships).await?;
     transaction
         .execute(
-            "UPDATE fleet_mission_ships SET current_count = 0 WHERE fleet_id = $1",
-            &[&mission.id],
-        )
-        .await
-        .map_err(db_error_text)?;
-    transaction
-        .execute(
-            "UPDATE fleets SET cargo_metal = 0, cargo_crystal = 0, cargo_deuterium = 0
+            "UPDATE fleets SET cargo_metal = $2, cargo_crystal = $3, cargo_deuterium = $4
              WHERE id = $1",
-            &[&mission.id],
+            &[&fleet_id, &metal, &crystal, &deuterium],
         )
         .await
-        .map_err(db_error_text)?;
-    Ok(())
+        .map(|_| ())
+        .map_err(db_error_text)
 }
 
-pub(crate) async fn lock_resolution_target(
+/// Lower a player's score for destroyed units. Several players of one battle
+/// must be handled in the order of their ids.
+pub(crate) async fn take_points(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    lost: &[(Unit, i64)],
+) -> DbResult<()> {
+    lower_score_for_units(transaction, user_id, lost)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("score could not be lowered: {error:?}"))
+}
+
+/// Take destroyed ships from a fleet and their points from its owner.
+pub(crate) async fn destroy_fleet_ships(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
-) -> DbResult<LocationState> {
-    let coordinates = Coordinates::new(
-        mission.target_galaxy,
-        mission.target_system,
-        mission.target_position,
-    );
-    match mission.target_kind {
-        FleetTargetKind::Planet => {
-            lock_target_planet(transaction, mission.universe_id, &coordinates)
-                .await
-                .map_err(|error| error.to_string())
-        }
-        FleetTargetKind::Moon => lock_target_moon(transaction, mission.universe_id, &coordinates)
-            .await
-            .map_err(|error| error.to_string()),
-        _ => Err("mission target is not a planet or moon".to_string()),
+    ship_type: &str,
+    lost: i64,
+) -> DbResult<()> {
+    let changed = transaction
+        .execute(
+            "UPDATE fleet_mission_ships SET current_count = current_count - $3
+             WHERE fleet_id = $1 AND ship_type = $2 AND current_count >= $3",
+            &[&mission.id, &ship_type, &lost],
+        )
+        .await
+        .map_err(db_error_text)?;
+    if changed != 1 {
+        return Err(format!("fleet does not have {lost} {ship_type} to lose"));
     }
+    let unit = Unit::parse(ship_type).map_err(|error| error.to_string())?;
+    take_points(transaction, mission.user_id, &[(unit, lost)]).await
 }

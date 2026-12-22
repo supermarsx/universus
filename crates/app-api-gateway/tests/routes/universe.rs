@@ -5,197 +5,83 @@ use tower::ServiceExt;
 
 use super::*;
 
+async fn send(method: &str, uri: &str, token: Option<String>, body: Value) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let response = build_router(TEST_SERVICE_NAME)
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    (response.status(), response_json(response).await)
+}
+
+/// Without a database nothing is listed and no change is reported as done.
 #[tokio::test]
-async fn universe_routes_with_auth_return_expected_contracts() {
-    let app = build_router(TEST_SERVICE_NAME);
-
-    let list_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(list_response.status(), StatusCode::OK);
-    let list_body = response_json(list_response).await;
-    assert_eq!(list_body["success"], true);
-    assert!(list_body["data"].is_array());
-
-    let stats_response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe/7/stats")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(stats_response.status(), StatusCode::OK);
-    let stats_body = response_json(stats_response).await;
-    assert_eq!(stats_body["data"]["universeId"], 7);
+async fn universe_routes_answer_503_without_a_database() {
+    for (method, uri, body) in [
+        ("GET", "/api/universe", json!({})),
+        ("GET", "/api/universe/1", json!({})),
+        ("GET", "/api/universe/1/stats", json!({})),
+        ("POST", "/api/universe/create", json!({"name": "Vega"})),
+        ("POST", "/api/universe/1/seed", json!({"seed": 4})),
+        ("POST", "/api/universe/1/maintenance/start", json!({})),
+        ("POST", "/api/universe/1/maintenance/stop", json!({})),
+        (
+            "PATCH",
+            "/api/universe/1/registration",
+            json!({"open": true}),
+        ),
+        (
+            "PATCH",
+            "/api/universe/1/lifecycle",
+            json!({"state": "closed"}),
+        ),
+        ("PATCH", "/api/universe/1/speed", json!({"speed": 2})),
+        ("PATCH", "/api/universe/1/announcement", json!({})),
+        (
+            "PATCH",
+            "/api/universe/1/merge",
+            json!({"targetUniverseId": 2}),
+        ),
+    ] {
+        let (status, answer) = send(method, uri, Some(dev_token()), body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+        assert_eq!(answer["success"], false);
+        assert!(answer.get("data").is_none());
+    }
 }
 
 #[tokio::test]
-async fn universe_parity_mutation_routes_return_success_with_auth() {
-    let app = build_router(TEST_SERVICE_NAME);
+async fn the_list_is_public_and_a_merge_is_for_superadmins() {
+    let (status, _) = send("GET", "/api/universe", None, json!({})).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let admin = Some(role_token("7", "Admin", "admin"));
+    let body = json!({"targetUniverseId": 2});
+    let (status, _) = send("PATCH", "/api/universe/1/merge", admin, body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
 
-    let create_payload = json!({
-        "universeName": "Slice C",
-        "speedMultiplier": 4
-    });
-    let create_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe/create")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(create_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(create_response.status(), StatusCode::OK);
-    let create_body = response_json(create_response).await;
-    assert_eq!(create_body["success"], true);
-    assert_eq!(create_body["data"]["created"], true);
-    let created_universe_id = create_body["data"]["universeId"].as_i64().unwrap();
-    assert!(created_universe_id >= 101);
-
-    let detail_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("/api/universe/{created_universe_id}"))
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(detail_response.status(), StatusCode::OK);
-    let detail_body = response_json(detail_response).await;
-    assert_eq!(detail_body["data"]["id"], created_universe_id);
-    assert_eq!(detail_body["data"]["name"], "Slice C");
-
-    let list_after_create_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(list_after_create_response.status(), StatusCode::OK);
-    let list_after_create_body = response_json(list_after_create_response).await;
-    assert!(list_after_create_body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["id"] == created_universe_id));
-
-    let seed_payload = json!({
-        "generateBots": false
-    });
-    let seed_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe/9/seed")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(seed_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(seed_response.status(), StatusCode::OK);
-    let seed_body = response_json(seed_response).await;
-    assert_eq!(seed_body["data"]["universeId"], 9);
-    assert_eq!(seed_body["data"]["seeded"], true);
-    assert_eq!(seed_body["data"]["generateBots"], false);
-
-    let place_payload = json!({
-        "playerId": 77,
-        "customGalaxy": 2,
-        "customSystem": 90
-    });
-    let place_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe/9/place-player")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(place_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(place_response.status(), StatusCode::OK);
-    let place_body = response_json(place_response).await;
-    assert_eq!(place_body["data"]["placed"], true);
-    assert_eq!(place_body["data"]["placement"]["galaxy"], 2);
-
-    let maintenance_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/universe/9/maintenance/population-balance")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(maintenance_response.status(), StatusCode::OK);
-    let maintenance_body = response_json(maintenance_response).await;
-    assert_eq!(maintenance_body["data"]["operation"], "population-balance");
-    assert_eq!(maintenance_body["data"]["balanced"], true);
-
-    let patch_cases = [
-        ("/api/universe/9/registration", "registration"),
-        ("/api/universe/9/lifecycle", "lifecycle"),
-        ("/api/universe/9/speed", "speed"),
-        ("/api/universe/9/merge", "merge"),
-        ("/api/universe/9/end-event", "end-event"),
-        ("/api/universe/9/announcement", "announcement"),
-    ];
-
-    for (uri, expected_updated) in patch_cases {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .method("PATCH")
-                    .header("authorization", format!("Bearer {}", dev_token()))
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"isActive":true}"#))
-                    .unwrap(),
-            )
+/// They reported success for work that has no rule in the game.
+#[tokio::test]
+async fn invented_operations_are_gone() {
+    for (method, uri) in [
+        ("POST", "/api/universe/1/place-player"),
+        ("POST", "/api/universe/1/maintenance/population-balance"),
+        ("PATCH", "/api/universe/1/end-event"),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", format!("Bearer {}", dev_token()));
+        let response = build_router(TEST_SERVICE_NAME)
+            .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response_json(response).await;
-        assert_eq!(body["success"], true);
-        assert_eq!(body["data"]["updated"], expected_updated);
-        assert_eq!(body["data"]["universeId"], 9);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
     }
 }

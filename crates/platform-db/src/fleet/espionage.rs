@@ -8,11 +8,11 @@ use game_fleet::FleetTargetKind;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
-use super::arrival::lock_resolution_target;
+use super::arrival::destroy_fleet_ships;
 use super::notices::{notify_player, Notice, NoticeSubject};
 use super::types::{
-    db_error_text, derive_phase_seed, location_table_and_id, mission_origin_json,
-    mission_target_json, ArrivalDisposition, ClaimedMission, LocationState,
+    db_error_text, location_table_and_id, mission_origin_json, mission_target_json,
+    short_phase_seed, ArrivalDisposition, ClaimedMission, LocationState, SOLAR_SATELLITE,
 };
 use crate::DbResult;
 
@@ -21,8 +21,8 @@ const PROBE: &str = "espionage_probe";
 pub(crate) async fn resolve_espionage(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
+    target: &LocationState,
 ) -> DbResult<ArrivalDisposition> {
-    let target = lock_resolution_target(transaction, mission).await?;
     let probes = mission.ships.get(PROBE).copied().unwrap_or(0);
     let probe_count = u32::try_from(probes).unwrap_or(u32::MAX);
     let spy_level = espionage_level(transaction, mission.user_id).await?;
@@ -51,14 +51,7 @@ pub(crate) async fn resolve_espionage(
 
     // ESP-003: one roll for the whole flight; if it hits, every probe is lost.
     if phase_roll(mission) < chance {
-        transaction
-            .execute(
-                "UPDATE fleet_mission_ships SET current_count = 0
-                 WHERE fleet_id = $1 AND ship_type = $2",
-                &[&mission.id, &PROBE],
-            )
-            .await
-            .map_err(db_error_text)?;
+        destroy_fleet_ships(transaction, mission, PROBE, probes).await?;
         notify_player(
             transaction,
             Notice {
@@ -92,7 +85,7 @@ pub(crate) async fn resolve_espionage(
     }
 
     let detail = report_detail_level(spy_level, target_level, probe_count);
-    let report_id = store_report(transaction, mission, &target, detail, probes, chance).await?;
+    let report_id = store_report(transaction, mission, target, detail, probes, chance).await?;
     notify_player(
         transaction,
         Notice {
@@ -127,7 +120,7 @@ async fn store_report(
 ) -> DbResult<i32> {
     let ships = if detail >= ReportDetail::Fleet {
         let mut ships = target.ships.clone();
-        ships.extend(location_levels(transaction, target, &["solar_satellite"]).await?);
+        ships.insert(SOLAR_SATELLITE.to_string(), target.solar_satellites);
         Some(ships)
     } else {
         None
@@ -262,8 +255,5 @@ async fn read_counts(
 
 /// Uniform in 0..1, the same for every attempt at this arrival.
 fn phase_roll(mission: &ClaimedMission) -> f64 {
-    let seed = derive_phase_seed(mission, b"espionage");
-    let mut bytes = [0_u8; 8];
-    bytes.copy_from_slice(&seed[..8]);
-    (u64::from_le_bytes(bytes) >> 11) as f64 / (1_u64 << 53) as f64
+    (short_phase_seed(mission, b"espionage") >> 11) as f64 / (1_u64 << 53) as f64
 }

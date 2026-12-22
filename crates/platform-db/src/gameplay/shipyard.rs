@@ -13,7 +13,6 @@ use super::queue::{
     deduct_resources, ensure_affordable, has_open_order, map_queue_insert_error, map_queue_row,
     start_next_order, validate_queue_input, Hopeless, Order,
 };
-use super::settings::load_order_limits;
 use super::settle::lock_planet;
 use super::types::{
     lookup_column, map_write_db_error, parse_id, parse_optional_id, GameplayCompletionKind,
@@ -29,11 +28,12 @@ const OPEN_ORDERS: &str = "
            q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
-                         ELSE GREATEST(0, EXTRACT(EPOCH FROM q.end_time - now()))
+                         ELSE GREATEST(0, EXTRACT(EPOCH FROM
+                                  q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP)))
                     END) OVER (PARTITION BY q.planet_id
                                ORDER BY q.status = 'waiting', q.id))::BIGINT
              AS finishes_in_seconds,
-           q.status
+           CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
     FROM shipyard_queue q
     JOIN planets p ON p.id = q.planet_id
     WHERE p.user_id = $1 AND q.location_type = 'planet'
@@ -74,20 +74,17 @@ impl Database {
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        let limits = load_order_limits(&*transaction)
-            .await
-            .map_err(GameplayWriteError::Database)?;
+        let planet = lock_planet(&transaction, user_id, planet_id, Some("missile_silo")).await?;
+        planet.refuse_vacation()?;
         let quantity = input
             .quantity
-            .filter(|quantity| (1..=limits.max_units_per_order).contains(quantity))
+            .filter(|quantity| (1..=planet.economy.max_units_per_order).contains(quantity))
             .ok_or_else(|| {
                 GameplayWriteError::Invalid(format!(
                     "Quantity must be between 1 and {}",
-                    limits.max_units_per_order
+                    planet.economy.max_units_per_order
                 ))
             })?;
-
-        let planet = lock_planet(&transaction, user_id, planet_id, Some("missile_silo")).await?;
         if has_open_order(
             &transaction,
             GameplayCompletionKind::Building,
@@ -123,10 +120,10 @@ impl Database {
             .map_err(map_write_db_error)?;
         let waiting = row.get::<_, i64>("waiting");
         let must_wait = waiting > 0 || row.get::<_, bool>("active");
-        if must_wait && waiting >= limits.max_waiting_orders {
+        if must_wait && waiting >= planet.economy.max_waiting_unit_orders {
             return Err(GameplayWriteError::Conflict(format!(
                 "Only {} orders can wait in the shipyard",
-                limits.max_waiting_orders
+                planet.economy.max_waiting_unit_orders
             )));
         }
         ensure_affordable(&planet, input)?;
@@ -160,7 +157,13 @@ impl Database {
             .map_err(map_queue_insert_error)?
             .get::<_, String>("id");
         // Orders can wait behind one that ended outside this module.
-        start_next_order(&transaction, planet_id, None).await?;
+        start_next_order(
+            &transaction,
+            GameplayCompletionKind::Shipyard,
+            planet_id,
+            None,
+        )
+        .await?;
         let queued = transaction
             .query(OPEN_ORDERS, &[&user_id])
             .await

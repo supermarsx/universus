@@ -3,12 +3,12 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use game_economy::UnitClass;
-use platform_db::{Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow};
+use platform_db::{Database, GameplayCompletionKind, GameplayOrderContext};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    camel_case, map_order_error, map_write_error, parse_unit, unit_options, unit_quote,
-    CancelledOrderPayload, CatalogError, GatewayGameplayError,
+    camel_case, catalog_error, map_order_error, map_write_error, parse_unit, unit_options,
+    unit_quote, CancelledOrderPayload, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -187,11 +187,11 @@ async fn build_options_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match load_state(&database, &user.user_id, &planet_id).await {
+    let context = match load_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
-    match unit_options(&planet, &research, speed) {
+    match unit_options(&context) {
         Ok(options) => success(
             options
                 .into_iter()
@@ -229,23 +229,11 @@ async fn build_preview_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match load_state(&database, &user.user_id, &planet_id).await {
+    let context = match load_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
-    let max_quantity = match max_units_per_order(&database).await {
-        Ok(max_quantity) => max_quantity,
-        Err(response) => return response,
-    };
-    match unit_quote(
-        &user.user_id,
-        &planet,
-        &research,
-        unit,
-        input.count,
-        max_quantity,
-        speed,
-    ) {
+    match unit_quote(&user.user_id, &context, unit, input.count) {
         Ok(quote) => success(BuildPreview {
             planet_id,
             ship_type: quote.api_id,
@@ -285,23 +273,11 @@ async fn shipyard_build_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match load_state(&database, &user.user_id, &planet_id).await {
+    let context = match load_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
-    let max_quantity = match max_units_per_order(&database).await {
-        Ok(max_quantity) => max_quantity,
-        Err(response) => return response,
-    };
-    let quote = match unit_quote(
-        &user.user_id,
-        &planet,
-        &research,
-        unit,
-        input.quantity,
-        max_quantity,
-        speed,
-    ) {
+    let quote = match unit_quote(&user.user_id, &context, unit, input.quantity) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -315,7 +291,7 @@ async fn shipyard_build_handler(
             queued: true,
         }),
         Err(error) => gameplay_error(
-            map_order_error(error, &planet, &quote.input),
+            map_order_error(error, &context.planet, &quote.input),
             "Planet not found",
         ),
     }
@@ -343,39 +319,16 @@ async fn cancel_handler(
     }
 }
 
-async fn max_units_per_order(database: &Database) -> Result<i64, Response> {
-    database
-        .gameplay_order_limits()
-        .await
-        .map(|limits| limits.max_units_per_order)
-        .map_err(|_| repository_unavailable())
-}
-
 async fn load_state(
     database: &Database,
     user_id: &str,
     planet_id: &str,
-) -> Result<(GameplayPlanetRow, GameplayResearchRow, i32), Response> {
-    let planet = database
-        .gameplay_planet_for_user(user_id, planet_id)
+) -> Result<GameplayOrderContext, Response> {
+    database
+        .gameplay_order_context(user_id, planet_id)
         .await
         .map_err(|_| repository_unavailable())?
-        .ok_or_else(|| not_found("Planet not found"))?;
-    let research = database
-        .gameplay_research_for_user(user_id)
-        .await
-        .map_err(|_| repository_unavailable())?
-        .ok_or_else(|| service_unavailable("Gameplay state is unavailable"))?;
-    let speed = database
-        .gameplay_universe_speed(planet.universe_id)
-        .await
-        .map_err(|_| repository_unavailable())?
-        .ok_or_else(repository_unavailable)?;
-    Ok((planet, research, speed))
-}
-
-fn catalog_error(error: CatalogError) -> Response {
-    bad_request(&error.to_string())
+        .ok_or_else(|| not_found("Planet not found"))
 }
 
 fn gameplay_error(error: GatewayGameplayError, not_found_message: &str) -> Response {

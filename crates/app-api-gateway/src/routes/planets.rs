@@ -1,22 +1,29 @@
+use std::collections::BTreeMap;
+
 use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use game_economy::Building;
+use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
-    rules_display_name, Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow,
+    rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
 };
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    building_level, building_quote, camel_case, map_order_error, map_write_error, parse_building,
-    planet_buildings, CancelledOrderPayload, CanonicalQuote, CatalogError, GatewayGameplayError,
+    building_quote, camel_case, catalog_error, map_order_error, map_write_error, parse_building,
+    planet_buildings, CancelledOrderPayload, CanonicalQuote, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
-const PLANET_VISUAL_VERSION: &str = "game-planet-visuals@0.1.0";
+/// Changes whenever the renderer draws the same seed differently, so that no
+/// cached picture outlives it.
+fn planet_visual_version() -> String {
+    format!("game-planet-visuals@0.1.0+globe.{GLOBE_RENDERER_VERSION}")
+}
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +38,17 @@ struct PlanetPayload {
     deuterium: i64,
     icon_url: String,
     banner_url: String,
-    visual_seed: u64,
+    visual_seed: i64,
     visual_version: String,
+    /// Family and kind of the picture, as `game-planet-visuals` names them.
+    planet_type: String,
+    visual_archetype: String,
+    fields_used: i32,
+    fields_max: i32,
+    temperature_min: i32,
+    temperature_max: i32,
+    /// In kilometres.
+    diameter: i32,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +61,7 @@ struct PlanetResources {
     energy: EnergyBreakdown,
     production_factor: f64,
     fusion_online: bool,
+    on_vacation: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +74,9 @@ struct ResourceTriplet {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProductionBreakdown {
+    /// Included in the totals; needs no mine and no energy.
+    base_metal_per_hour: i64,
+    base_crystal_per_hour: i64,
     deuterium_gross_per_hour: i64,
     fusion_fuel_per_hour: i64,
 }
@@ -97,6 +117,9 @@ struct BuildPlanetResponse {
     level_target: i32,
     finishes_in_seconds: i64,
     queued: bool,
+    /// `queued` if construction started and was paid. A `waiting` order is paid
+    /// when it starts, and dropped if the planet cannot pay then.
+    status: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -140,6 +163,24 @@ struct ConstructionQueuePayload {
     status: String,
 }
 
+/// Ships a space dock saved from the last battles.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpaceDockPayload {
+    planet_id: String,
+    level: i32,
+    ships: BTreeMap<String, i64>,
+    /// When the first of them are lost.
+    expires_in_seconds: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimedShipsPayload {
+    planet_id: String,
+    ships: BTreeMap<String, i64>,
+}
+
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/planets", ActorPolicy::Player),
     rule!("GET", "/api/planets/:planet_id", ActorPolicy::Player),
@@ -174,6 +215,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/planets/:planet_id/resources",
         ActorPolicy::Player
     ),
+    rule!(
+        "GET",
+        "/api/planets/:planet_id/space-dock",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/space-dock/claim",
+        ActorPolicy::Player
+    ),
 ];
 
 pub fn router() -> Router {
@@ -205,6 +256,14 @@ pub fn router() -> Router {
             post(rename_planet_handler),
         )
         .route("/api/planets/:planet_id/build", post(build_planet_handler))
+        .route(
+            "/api/planets/:planet_id/space-dock",
+            get(space_dock_handler),
+        )
+        .route(
+            "/api/planets/:planet_id/space-dock/claim",
+            post(claim_dock_ships_handler),
+        )
 }
 
 async fn list_planets_handler(
@@ -262,6 +321,8 @@ async fn get_planet_resources_handler(
             deuterium: projection.deuterium_per_hour,
         },
         production_breakdown: ProductionBreakdown {
+            base_metal_per_hour: projection.base_metal_per_hour,
+            base_crystal_per_hour: projection.base_crystal_per_hour,
             deuterium_gross_per_hour: projection.deuterium_gross_per_hour,
             fusion_fuel_per_hour: projection.fusion_fuel_per_hour,
         },
@@ -277,6 +338,7 @@ async fn get_planet_resources_handler(
         },
         production_factor: projection.production_factor,
         fusion_online: projection.fusion_online,
+        on_vacation: projection.on_vacation,
     })
 }
 
@@ -314,23 +376,24 @@ async fn get_building_catalog_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match building_state(&database, &user.user_id, &planet_id).await
-    {
+    let context = match building_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
     let catalog = planet_buildings()
         .map(|building| {
-            let current_level = building_level(&planet, building);
-            let next_level = current_level.saturating_add(1);
-            match building_quote(&user.user_id, &planet, &research, building, speed) {
+            let current_level = context.building_level(building);
+            let next_level = context
+                .next_building_level(building)
+                .unwrap_or(current_level);
+            match building_quote(&user.user_id, &context, building) {
                 Ok(quote) => BuildingCatalogItem {
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,
                     next_level,
                     available: true,
-                    quote: Some(building_quote_payload(&planet, building, &quote)),
+                    quote: Some(building_quote_payload(&context, building, &quote)),
                     unavailable_reason: None,
                 },
                 Err(error) => BuildingCatalogItem {
@@ -364,13 +427,12 @@ async fn get_building_quote_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match building_state(&database, &user.user_id, &planet_id).await
-    {
+    let context = match building_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
-    match building_quote(&user.user_id, &planet, &research, building, speed) {
-        Ok(quote) => success(building_quote_payload(&planet, building, &quote)),
+    match building_quote(&user.user_id, &context, building) {
+        Ok(quote) => success(building_quote_payload(&context, building, &quote)),
         Err(error) => catalog_error(error),
     }
 }
@@ -441,12 +503,11 @@ async fn build_planet_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research, speed) = match building_state(&database, &user.user_id, &planet_id).await
-    {
+    let context = match building_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
     };
-    let quote = match building_quote(&user.user_id, &planet, &research, building, speed) {
+    let quote = match building_quote(&user.user_id, &context, building) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -458,9 +519,10 @@ async fn build_planet_handler(
             level_target: item.target_level.unwrap_or_default(),
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,
+            status: item.status,
         }),
         Err(error) => gameplay_error(
-            map_order_error(error, &planet, &quote.input),
+            map_order_error(error, &context.planet, &quote.input),
             "Planet not found",
         ),
     }
@@ -488,8 +550,58 @@ async fn cancel_construction_handler(
     }
 }
 
+async fn space_dock_handler(
+    Path(planet_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_space_dock(&user.user_id, &planet_id)
+        .await
+    {
+        Ok(dock) => success(SpaceDockPayload {
+            planet_id,
+            level: dock.level,
+            ships: api_ship_keys(dock.ships),
+            expires_in_seconds: dock.expires_in_seconds,
+        }),
+        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
+    }
+}
+
+async fn claim_dock_ships_handler(
+    Path(planet_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_claim_dock_ships(&user.user_id, &planet_id)
+        .await
+    {
+        Ok(ships) => success(ClaimedShipsPayload {
+            planet_id,
+            ships: api_ship_keys(ships),
+        }),
+        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
+    }
+}
+
+fn api_ship_keys(ships: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
+    ships
+        .into_iter()
+        .map(|(key, count)| (camel_case(&key).to_string(), count))
+        .collect()
+}
+
 fn planet_payload(planet: GameplayPlanetRow) -> PlanetPayload {
-    let visual_seed = visual_seed(&planet);
+    let visual_seed = planet.visual_seed;
+    let (fields_used, fields_max) = (planet.used_fields(), planet.total_fields());
     PlanetPayload {
         id: planet.id,
         name: planet.name,
@@ -502,7 +614,14 @@ fn planet_payload(planet: GameplayPlanetRow) -> PlanetPayload {
         icon_url: format!("/assets/planet-cache/{visual_seed}/planet-icon.png"),
         banner_url: format!("/assets/planet-cache/{visual_seed}/overview-banner.png"),
         visual_seed,
-        visual_version: PLANET_VISUAL_VERSION.to_string(),
+        visual_version: planet_visual_version(),
+        planet_type: planet.planet_type,
+        visual_archetype: planet.visual_archetype,
+        fields_used,
+        fields_max,
+        temperature_min: planet.temperature_min,
+        temperature_max: planet.temperature,
+        diameter: planet.diameter,
     }
 }
 
@@ -510,34 +629,24 @@ async fn building_state(
     database: &Database,
     user_id: &str,
     planet_id: &str,
-) -> Result<(GameplayPlanetRow, GameplayResearchRow, i32), Response> {
-    let planet = match database.gameplay_planet_for_user(user_id, planet_id).await {
-        Ok(Some(planet)) => planet,
-        Ok(None) => return Err(not_found("Planet not found")),
-        Err(_) => return Err(repository_unavailable()),
-    };
-    let research = match database.gameplay_research_for_user(user_id).await {
-        Ok(Some(research)) => research,
-        Ok(None) => return Err(service_unavailable("Gameplay state is unavailable")),
-        Err(_) => return Err(repository_unavailable()),
-    };
-    let speed = match database.gameplay_universe_speed(planet.universe_id).await {
-        Ok(Some(speed)) => speed,
-        _ => return Err(repository_unavailable()),
-    };
-    Ok((planet, research, speed))
+) -> Result<GameplayOrderContext, Response> {
+    database
+        .gameplay_order_context(user_id, planet_id)
+        .await
+        .map_err(|_| repository_unavailable())?
+        .ok_or_else(|| not_found("Planet not found"))
 }
 
 fn building_quote_payload(
-    planet: &GameplayPlanetRow,
+    context: &GameplayOrderContext,
     building: Building,
     quote: &CanonicalQuote,
 ) -> BuildingQuotePayload {
     BuildingQuotePayload {
-        planet_id: planet.id.clone(),
+        planet_id: context.planet.id.clone(),
         building_type: quote.api_id.to_string(),
         name: rules_display_name(building.key()),
-        current_level: building_level(planet, building),
+        current_level: context.building_level(building),
         next_level: quote.input.target_level.unwrap_or_default(),
         metal: quote.input.metal_cost,
         crystal: quote.input.crystal_cost,
@@ -545,24 +654,6 @@ fn building_quote_payload(
         energy_required: quote.input.energy_required,
         time_seconds: quote.input.duration_seconds,
     }
-}
-
-fn visual_seed(planet: &GameplayPlanetRow) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in format!(
-        "{}:{}:{}:{}:{}",
-        planet.universe_id, planet.id, planet.galaxy, planet.system, planet.position
-    )
-    .bytes()
-    {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
-fn catalog_error(error: CatalogError) -> Response {
-    bad_request(&error.to_string())
 }
 
 fn gameplay_error(error: GatewayGameplayError, not_found_message: &str) -> Response {

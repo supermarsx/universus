@@ -15,8 +15,11 @@
 //! - After any shot that did not bounce, a unit whose hull is below 70%
 //!   explodes with probability `1 - hull / full hull`.
 //! - Shields are full again each round; hull damage stays.
-//! - Within a side, fleets fire in the order given and units in table order.
-//!   This matters only for which hit lands first on the same target.
+//! - The shots of a round land in random order, drawn from the seed each round,
+//!   whichever fleet or unit type fired them. The order matters: it decides
+//!   whether heavy or light shots meet the fresh shields. In one close battle
+//!   the defender wins 12% of the time, but only 6.5% if units fire in table
+//!   order.
 //!
 //! # Determinism
 //!
@@ -40,9 +43,10 @@ mod rng;
 mod reference_tests;
 
 pub use battle::{
-    basis_points, resolve_battle, Battle, BattleOutcome, BattleReport, BattleRound, CombatError,
-    CombatRules, CombatTechnology, Combatant, CombatantReport, PlanetStock, SideRound, UnitOutcome,
-    MAX_ROUNDS, MAX_TECHNOLOGY_LEVEL, MAX_UNITS_PER_SIDE,
+    basis_points, hold_space, resolve_battle, strength_multiplier_milli, Battle, BattleOutcome,
+    BattleReport, BattleRound, CombatError, CombatRules, CombatTechnology, Combatant,
+    CombatantReport, PlanetStock, SideRound, UnitOutcome, MAX_CARGO_MULTIPLIER_MILLI, MAX_ROUNDS,
+    MAX_STRENGTH_MULTIPLIER_MILLI, MAX_TECHNOLOGY_LEVEL, MAX_UNITS_PER_SIDE,
 };
 pub use engine::EXACT_UNITS_PER_SIDE;
 pub use legacy::{

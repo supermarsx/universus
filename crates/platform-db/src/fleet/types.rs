@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use game_economy::Unit;
 use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
@@ -24,6 +25,8 @@ pub(crate) const SHIP_TYPES: [&str; 13] = [
     "espionage_probe",
     "colony_ship",
 ];
+/// Stands on a planet or moon and fights, but cannot fly.
+pub(crate) const SOLAR_SATELLITE: &str = "solar_satellite";
 pub(crate) const DEFENSE_TYPES: [&str; 8] = [
     "rocket_launcher",
     "light_laser",
@@ -70,7 +73,8 @@ pub struct FleetLaunchInput {
     pub cargo_crystal: i64,
     pub cargo_deuterium: i64,
     pub speed_percent: i32,
-    /// Orbit duration for ACS defense only. Every other mission must use zero.
+    /// Time at the target, for joint defence and expeditions. Every other
+    /// mission must use zero.
     pub hold_seconds: i64,
 }
 
@@ -83,6 +87,10 @@ pub enum FleetWriteError {
     Invalid(String),
     TargetProtected,
     FleetSlotsExhausted,
+    /// Too many espionage launches; the next one is possible after this time.
+    RateLimited {
+        retry_after_seconds: i64,
+    },
     InsufficientShips,
     InsufficientResources,
     Retryable(String),
@@ -109,6 +117,12 @@ impl fmt::Display for FleetWriteError {
             }
             Self::TargetProtected => formatter.write_str("target is protected from this mission"),
             Self::FleetSlotsExhausted => formatter.write_str("no fleet slots are available"),
+            Self::RateLimited {
+                retry_after_seconds,
+            } => write!(
+                formatter,
+                "espionage launch limit reached; try again in {retry_after_seconds} seconds"
+            ),
             Self::InsufficientShips => formatter.write_str("source has insufficient ships"),
             Self::InsufficientResources => {
                 formatter.write_str("source has insufficient resources or fuel")
@@ -183,6 +197,24 @@ pub struct FleetLaunchResult {
     pub idempotent_replay: bool,
 }
 
+/// What a launch would do, from the calculation the launch itself uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetPreview {
+    /// Server time the other times are counted from.
+    pub now_unix: i64,
+    pub arrives_at_unix: i64,
+    /// `None` for a mission that does not come back.
+    pub returns_at_unix: Option<i64>,
+    pub distance: i32,
+    pub fleet_speed: i64,
+    pub duration_seconds: i64,
+    pub hold_seconds: i64,
+    pub fuel_required: i64,
+    pub cargo_capacity: i64,
+    /// Space left after the fuel and the cargo of this order.
+    pub free_cargo: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetMissionClaim {
     pub fleet_id: i32,
@@ -214,12 +246,12 @@ pub(crate) struct LocationState {
     pub(crate) planet_id: i32,
     pub(crate) moon_id: Option<i32>,
     pub(crate) owner_id: i32,
-    pub(crate) alliance_id: Option<i32>,
     pub(crate) coordinates: Coordinates,
     pub(crate) metal: i64,
     pub(crate) crystal: i64,
     pub(crate) deuterium: i64,
     pub(crate) ships: BTreeMap<String, i64>,
+    pub(crate) solar_satellites: i64,
     pub(crate) defenses: BTreeMap<String, i64>,
     pub(crate) moon_diameter: Option<i32>,
     pub(crate) owner_score: i64,
@@ -243,13 +275,16 @@ pub(crate) struct ClaimedMission {
     pub(crate) target_kind: FleetTargetKind,
     pub(crate) target_planet_id: Option<i32>,
     pub(crate) target_moon_id: Option<i32>,
+    /// Owner of the target at launch. Unknown for some fleets launched before
+    /// migration 122.
+    pub(crate) target_owner_id: Option<i32>,
     pub(crate) target_galaxy: i32,
     pub(crate) target_system: i32,
     pub(crate) target_position: i32,
     pub(crate) acs_group_id: Option<i32>,
     pub(crate) duration_seconds: i64,
     pub(crate) hold_seconds: i64,
-    pub(crate) cargo_capacity: i64,
+    pub(crate) cargo_multiplier_milli: i32,
     pub(crate) cargo_metal: i64,
     pub(crate) cargo_crystal: i64,
     pub(crate) cargo_deuterium: i64,
@@ -262,6 +297,8 @@ pub(crate) struct ClaimedMission {
 
 #[derive(Debug)]
 pub(crate) enum ArrivalDisposition {
+    /// Home at the planned time. A one-way mission has none and flies the same
+    /// distance back from now.
     Returning(serde_json::Value),
     Holding(serde_json::Value),
     Completed(serde_json::Value),
@@ -300,20 +337,41 @@ pub(crate) fn mission_target_json(mission: &ClaimedMission) -> serde_json::Value
     )
 }
 
-pub(crate) fn mission_target_table_and_id(
+/// Hold space of the fleet's ships, or of the given ones, with the multiplier
+/// they were launched with.
+pub(crate) fn hold_of<'a>(
     mission: &ClaimedMission,
-) -> DbResult<(&'static str, i32)> {
-    match mission.target_kind {
-        FleetTargetKind::Planet => mission
-            .target_planet_id
-            .map(|id| ("planets", id))
-            .ok_or_else(|| "planet target identity is missing".to_string()),
-        FleetTargetKind::Moon => mission
-            .target_moon_id
-            .map(|id| ("moons", id))
-            .ok_or_else(|| "moon target identity is missing".to_string()),
-        _ => Err("mission does not target a resource-bearing location".to_string()),
+    ships: impl IntoIterator<Item = (&'a String, &'a i64)>,
+) -> DbResult<i64> {
+    let ships = ships
+        .into_iter()
+        .map(|(name, count)| {
+            Unit::parse(name)
+                .map(|unit| (unit, *count))
+                .map_err(|error| error.to_string())
+        })
+        .collect::<DbResult<Vec<_>>>()?;
+    let multiplier = u32::try_from(mission.cargo_multiplier_milli)
+        .map_err(|_| "persisted cargo multiplier is negative".to_string())?;
+    Ok(game_combat::hold_space(ships, multiplier))
+}
+
+/// Metal, crystal and deuterium that still fit after a loss of ships. What does
+/// not fit went down with them, in proportion to what was aboard.
+pub(crate) fn cargo_that_fits(cargo: [i64; 3], capacity: i64) -> [i64; 3] {
+    let loaded = cargo.iter().map(|amount| i128::from(*amount)).sum::<i128>();
+    let capacity = i128::from(capacity.max(0));
+    if loaded <= capacity {
+        return cargo;
     }
+    cargo.map(|amount| (i128::from(amount) * capacity / loaded) as i64)
+}
+
+/// First eight bytes of a phase seed, for generators that take a number.
+pub(crate) fn short_phase_seed(mission: &ClaimedMission, domain: &[u8]) -> u64 {
+    let mut bytes = [0_u8; 8];
+    bytes.copy_from_slice(&derive_phase_seed(mission, domain)[..8]);
+    u64::from_le_bytes(bytes)
 }
 
 pub(crate) fn derive_phase_seed(mission: &ClaimedMission, domain: &[u8]) -> [u8; 32] {
@@ -355,7 +413,6 @@ pub(crate) fn map_location_row(kind: FleetSourceKind, row: &tokio_postgres::Row)
         planet_id: row.get("planet_id"),
         moon_id: row.get("moon_id"),
         owner_id: row.get("user_id"),
-        alliance_id: row.get("alliance_id"),
         coordinates: Coordinates::new(row.get("galaxy"), row.get("system"), row.get("position")),
         metal: row.get("metal"),
         crystal: row.get("crystal"),
@@ -364,6 +421,7 @@ pub(crate) fn map_location_row(kind: FleetSourceKind, row: &tokio_postgres::Row)
             .iter()
             .map(|ship_type| (ship_type.to_string(), row.get::<_, i64>(*ship_type)))
             .collect(),
+        solar_satellites: row.get(SOLAR_SATELLITE),
         defenses: DEFENSE_TYPES
             .iter()
             .map(|defense_type| (defense_type.to_string(), row.get::<_, i64>(*defense_type)))
@@ -417,4 +475,19 @@ pub(crate) fn parse_i32(value: &str) -> Result<i32, FleetWriteError> {
 
 pub(crate) fn parse_optional_i32(value: &str) -> Option<i32> {
     value.parse::<i32>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cargo_that_fits;
+
+    #[test]
+    fn cargo_shrinks_with_the_hold_and_never_grows() {
+        assert_eq!(cargo_that_fits([10, 20, 30], 60), [10, 20, 30]);
+        assert_eq!(cargo_that_fits([10, 20, 30], 30), [5, 10, 15]);
+        assert_eq!(cargo_that_fits([1, 1, 1], 2), [0, 0, 0]);
+        assert_eq!(cargo_that_fits([10, 20, 30], 0), [0, 0, 0]);
+        let huge = cargo_that_fits([i64::MAX, i64::MAX, i64::MAX], i64::MAX);
+        assert!(huge.iter().map(|part| i128::from(*part)).sum::<i128>() <= i128::from(i64::MAX));
+    }
 }

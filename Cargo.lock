@@ -262,6 +262,7 @@ dependencies = [
  "app-privacy-worker",
  "axum",
  "game-achievements",
+ "game-alliance",
  "game-combat",
  "game-domain",
  "game-economy",
@@ -269,6 +270,7 @@ dependencies = [
  "game-galaxy",
  "game-marketplace",
  "game-notifications",
+ "game-planet-visuals",
  "game-universe",
  "hyper 0.14.32",
  "lapin",
@@ -1992,7 +1994,6 @@ name = "game-alliance"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2059,7 +2060,6 @@ name = "game-galaxy"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2134,11 +2134,6 @@ dependencies = [
 [[package]]
 name = "game-universe"
 version = "0.1.0"
-dependencies = [
- "platform-common",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "generic-array"
@@ -3686,11 +3681,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "deadpool-postgres",
+ "game-alliance",
  "game-combat",
  "game-economy",
  "game-espionage",
  "game-fleet",
+ "game-galaxy",
  "game-moon",
+ "game-universe",
  "hmac",
  "platform-auth",
  "platform-testkit",

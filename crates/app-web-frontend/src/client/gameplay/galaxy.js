@@ -13,9 +13,9 @@
           const position = index + 1; const slot = byPosition.get(position);
           if (!slot) return `<article class="galaxy-slot empty"><span class="slot-number">${position}</span><div class="planet-orbit vacant"></div><strong>Unoccupied</strong><small>Available colony slot</small></article>`;
           const flags = [slot.isInactive && 'inactive', slot.isVacation && 'vacation', slot.isBanned && 'banned'].filter(Boolean).join(' · ');
-          return `<article class="galaxy-slot"><span class="slot-number">${position}</span><div class="planet-orbit occupied"></div><strong>${escapeHtml(slot.planetName || slot.occupant)}</strong><small>${escapeHtml(slot.allianceTag ? `[${slot.allianceTag}] ${slot.occupant}` : slot.occupant)}</small><span class="slot-status">${escapeHtml(flags || slot.status)}</span>${slot.debrisMetal || slot.debrisCrystal ? `<small>Debris ${formatNumber(slot.debrisMetal)} M / ${formatNumber(slot.debrisCrystal)} C</small>` : ''}</article>`;
+          return `<article class="galaxy-slot"><span class="slot-number">${position}</span><div class="planet-orbit occupied"></div><strong>${escapeHtml(slot.planetName || slot.occupant || 'Debris field')}</strong><small>${escapeHtml(slot.allianceTag ? `[${slot.allianceTag}] ${slot.occupant}` : slot.occupant)}</small><span class="slot-status">${escapeHtml(flags || slot.status)}</span>${slot.debrisMetal || slot.debrisCrystal ? `<small>Debris ${formatNumber(slot.debrisMetal)} M / ${formatNumber(slot.debrisCrystal)} C</small>` : ''}</article>`;
         }).join('');
-        status.textContent = `System [${view.galaxy}:${view.system}] · ${view.slots.length} occupied positions`;
+        status.textContent = `System [${view.galaxy}:${view.system}] · ${view.slots.filter((slot) => slot.planetName).length} occupied positions`;
         finish(grid);
       } catch (error) { failure(grid, error, loadSystem); }
     };

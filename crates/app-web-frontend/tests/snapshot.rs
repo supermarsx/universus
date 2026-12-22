@@ -6,8 +6,9 @@
 //!
 //! The recording stays as it was made. The intended changes since are listed in
 //! `INTENDED_SCRIPT_CHANGES`: the state shown when the API answers 501, a login
-//! that no longer expects a token in the response body, and the password an
-//! erasure request needs.
+//! that no longer expects a token in the response body, the password an erasure
+//! request needs, and the present answers for diplomacy and for debris without
+//! a planet.
 //!
 //! This test guards the split only. Once pages change on purpose, delete it
 //! together with `tests/snapshots`.
@@ -126,6 +127,22 @@ const INTENDED_SCRIPT_CHANGES: &[(&str, &str)] = &[
     (
         r#"...(confirmation ? { confirmation } : {}), ...(changes"#,
         r#"...(confirmation ? { confirmation } : {}), ...(requestType === 'erasure' ? { password: form.elements.password.value } : {}), ...(changes"#,
+    ),
+    (
+        r#"${diplomacy.map((relation)"#,
+        r#"${diplomacy.relations.map((relation)"#,
+    ),
+    (
+        r#"relation.relation === 'ally' ? 'ally'"#,
+        r#"relation.relation === 'pact' ? 'ally'"#,
+    ),
+    (
+        r#"escapeHtml(slot.planetName || slot.occupant)"#,
+        r#"escapeHtml(slot.planetName || slot.occupant || 'Debris field')"#,
+    ),
+    (
+        r#"${view.slots.length} occupied"#,
+        r#"${view.slots.filter((slot) => slot.planetName).length} occupied"#,
     ),
 ];
 

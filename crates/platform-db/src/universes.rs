@@ -1,117 +1,501 @@
-//! Universe records and statistics.
+//! Universe records, their settings and life cycle, and statistics.
 
-use crate::{Database, DbResult};
+mod merge;
 
-#[derive(Clone)]
+pub use merge::*;
+
+use game_universe::{
+    validate_fleet_speed_milli, validate_name, validate_notice, validate_seed, validate_speed,
+    InvalidSetting, LocalizedText, UniverseState,
+};
+use serde_json::{json, Value};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::Json;
+use tokio_postgres::{GenericClient, Row, Transaction};
+
+use crate::gameplay::lock_planet;
+use crate::{Database, DbResult, GameplayWriteError};
+
+const WRITE_ATTEMPTS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct UniverseRow {
     pub id: i64,
     pub name: String,
     pub speed: i32,
+    /// The switch. New accounts also need the state `online`.
     pub registration_open: bool,
+    pub state: UniverseState,
+    pub seed: i64,
+    pub fleet_speed_multiplier_milli: i32,
+    pub announcement: Option<Value>,
+    pub maintenance_notice: Option<Value>,
+    pub maintenance_started_at_unix: Option<i64>,
+    pub merged_into: Option<i64>,
+    pub player_count: i64,
+}
+
+impl UniverseRow {
+    pub fn accepts_registrations(&self) -> bool {
+        self.registration_open && self.state == UniverseState::Online
+    }
 }
 
 #[derive(Clone)]
 pub struct UniverseCreateInput {
     pub name: String,
-    pub speed: i32,
+    pub speed: i64,
     pub registration_open: bool,
+    /// Chosen at random without one.
+    pub seed: Option<i64>,
 }
 
-#[derive(Clone)]
-pub struct UniverseUpsert {
-    pub id: i64,
-    pub name: String,
-    pub speed: i32,
-    pub registration_open: bool,
+/// The member of staff who acts, for the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniverseActor {
+    pub user_id: i32,
+    pub universe_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UniverseChange {
+    /// Only before the universe has planets.
+    Seed(i64),
+    /// Production until now is credited at the old speed. Flights and orders
+    /// under way keep their times.
+    Speed {
+        speed: Option<i64>,
+        fleet_speed_multiplier_milli: Option<i64>,
+    },
+    Registration(bool),
+    /// An empty text removes the announcement.
+    Announcement(LocalizedText),
+    /// `notice` is used when maintenance starts.
+    State {
+        next: UniverseState,
+        notice: LocalizedText,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UniverseWriteError {
+    NotFound,
+    Invalid(String),
+    Conflict(String),
+    /// Nothing was changed because others kept using the rows. Try again.
+    Busy,
+    Database(String),
+}
+
+impl From<InvalidSetting> for UniverseWriteError {
+    fn from(error: InvalidSetting) -> Self {
+        Self::Invalid(error.0)
+    }
+}
+
+impl From<tokio_postgres::Error> for UniverseWriteError {
+    fn from(error: tokio_postgres::Error) -> Self {
+        match error.code() {
+            Some(
+                &SqlState::T_R_DEADLOCK_DETECTED
+                | &SqlState::T_R_SERIALIZATION_FAILURE
+                | &SqlState::LOCK_NOT_AVAILABLE,
+            ) => Self::Busy,
+            _ => Self::Database(error.as_db_error().map_or_else(
+                || error.to_string(),
+                |error| format!("{} ({})", error.message(), error.code().code()),
+            )),
+        }
+    }
+}
+
+impl From<GameplayWriteError> for UniverseWriteError {
+    fn from(error: GameplayWriteError) -> Self {
+        match error {
+            GameplayWriteError::Retryable(_) => Self::Busy,
+            other => Self::Database(format!("{other:?}")),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct UniverseStatsRow {
     pub universe_id: i64,
+    pub players: i64,
     pub active_players: i64,
     pub occupied_planets: i64,
+    pub fleets_in_flight: i64,
     pub active_wars: i64,
 }
 
+// ---------------------------------------------------------------------------
+// The checks other modules make
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistrationUniverseError {
+    /// The universe asked for does not exist.
+    Unknown,
+    /// It exists and takes no new accounts now.
+    Closed {
+        name: String,
+        state: UniverseState,
+    },
+    /// No universe was asked for and none is open.
+    NoneOpen,
+    Database(String),
+}
+
+impl std::fmt::Display for RegistrationUniverseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown => formatter.write_str("This universe does not exist"),
+            Self::Closed { name, .. } => {
+                write!(formatter, "Registration for {name} is closed")
+            }
+            Self::NoneOpen => formatter.write_str("No universe is open for registration"),
+            Self::Database(error) => formatter.write_str(error),
+        }
+    }
+}
+
+/// The universe a new account goes to (UNI-005): the wanted one, or the first
+/// that is open. Holds a share lock, so registration cannot close before the
+/// transaction ends.
+pub async fn registration_universe(
+    transaction: &Transaction<'_>,
+    wanted: Option<i64>,
+) -> Result<i64, RegistrationUniverseError> {
+    let row = transaction
+        .query_opt(
+            "SELECT id, name, state, registration_open FROM universes
+             WHERE CASE WHEN $1::BIGINT IS NULL
+                        THEN registration_open AND state = 'online'
+                        ELSE id = $1 END
+             ORDER BY id LIMIT 1 FOR SHARE",
+            &[&wanted],
+        )
+        .await
+        .map_err(|error| RegistrationUniverseError::Database(error.to_string()))?;
+    let Some(row) = row else {
+        return Err(match wanted {
+            Some(_) => RegistrationUniverseError::Unknown,
+            None => RegistrationUniverseError::NoneOpen,
+        });
+    };
+    let state = state_of(&row).map_err(RegistrationUniverseError::Database)?;
+    if row.get::<_, bool>("registration_open") && state == UniverseState::Online {
+        Ok(row.get("id"))
+    } else {
+        Err(RegistrationUniverseError::Closed {
+            name: row.get("name"),
+            state,
+        })
+    }
+}
+
+/// What a universe adds to the balance settings of a new flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniverseFlightSettings {
+    pub speed: i32,
+    pub fleet_speed_multiplier_milli: i32,
+}
+
+impl UniverseFlightSettings {
+    /// The multiplier of this universe on top of the general one, both in
+    /// thousandths, within what the flight planner accepts.
+    pub fn combined_fleet_speed_milli(self, general_milli: i32) -> i32 {
+        let product =
+            i64::from(self.fleet_speed_multiplier_milli) * i64::from(general_milli) / 1_000;
+        product.clamp(1, 1_000_000) as i32
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UniverseFlightError {
+    NotFound,
+    /// Nothing may be launched in this state.
+    NotOnline(UniverseState),
+    Database(String),
+}
+
+/// Read inside the launch transaction. The share lock lets a launch finish
+/// before a speed change or maintenance takes effect.
+pub async fn universe_flight_settings<C>(
+    client: &C,
+    universe_id: i64,
+) -> Result<UniverseFlightSettings, UniverseFlightError>
+where
+    C: GenericClient + Sync,
+{
+    let row = client
+        .query_opt(
+            "SELECT speed, fleet_speed_multiplier_milli, state
+             FROM universes WHERE id = $1 FOR SHARE",
+            &[&universe_id],
+        )
+        .await
+        .map_err(|error| UniverseFlightError::Database(error.to_string()))?
+        .ok_or(UniverseFlightError::NotFound)?;
+    match state_of(&row).map_err(UniverseFlightError::Database)? {
+        UniverseState::Online => Ok(UniverseFlightSettings {
+            speed: row.get("speed"),
+            fleet_speed_multiplier_milli: row.get("fleet_speed_multiplier_milli"),
+        }),
+        state => Err(UniverseFlightError::NotOnline(state)),
+    }
+}
+
+/// Whether players may act in a universe now (UNI-006).
+#[derive(Debug, Clone, PartialEq)]
+pub enum UniversePlayAccess {
+    Open,
+    Maintenance { notice: Option<Value> },
+    NotOpenYet,
+    Closed,
+    Unknown,
+}
+
 impl Database {
-    pub async fn list_universes(&self) -> DbResult<Vec<UniverseRow>> {
+    /// Not for staff, who keep working in every state.
+    pub async fn universe_play_access(&self, universe_id: i64) -> DbResult<UniversePlayAccess> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let rows = client
-            .query(
-                "SELECT id, name, speed, registration_open
-                 FROM universes
-                 ORDER BY id ASC",
-                &[],
+        let row = client
+            .query_opt(
+                "SELECT state, maintenance_notice FROM universes WHERE id = $1",
+                &[&universe_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows.into_iter().map(|row| map_universe_row(&row)).collect())
+        let Some(row) = row else {
+            return Ok(UniversePlayAccess::Unknown);
+        };
+        Ok(match state_of(&row)? {
+            UniverseState::Online => UniversePlayAccess::Open,
+            UniverseState::Maintenance => UniversePlayAccess::Maintenance {
+                notice: row.get("maintenance_notice"),
+            },
+            UniverseState::Creating => UniversePlayAccess::NotOpenYet,
+            UniverseState::Closed => UniversePlayAccess::Closed,
+        })
+    }
+
+    pub async fn list_universes(&self) -> DbResult<Vec<UniverseRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        universe_rows(&**client, None).await
     }
 
     pub async fn get_universe(&self, id: i64) -> DbResult<Option<UniverseRow>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
+        Ok(universe_rows(&**client, Some(id)).await?.pop())
+    }
+
+    /// A new universe is `creating`: it takes no players until it goes online.
+    pub async fn create_universe(
+        &self,
+        input: UniverseCreateInput,
+        actor: UniverseActor,
+    ) -> Result<UniverseRow, UniverseWriteError> {
+        let name = validate_name(&input.name)?;
+        let speed = validate_speed(input.speed)?;
+        let seed = input.seed.map(validate_seed).transpose()?;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await?;
+        // Names that differ only in case are the same to a player.
+        transaction
+            .query_one(
+                "SELECT pg_advisory_xact_lock(hashtextextended('universus:universe-names', 0))",
+                &[],
+            )
+            .await?;
+        let taken = transaction
             .query_opt(
-                "SELECT id, name, speed, registration_open
-                 FROM universes
-                 WHERE id = $1",
-                &[&id],
+                "SELECT 1 FROM universes WHERE lower(btrim(name)) = lower($1) LIMIT 1",
+                &[&name],
             )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| map_universe_row(&row)))
-    }
-
-    pub async fn create_universe(&self, input: UniverseCreateInput) -> DbResult<UniverseRow> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
+            .await?;
+        if taken.is_some() {
+            return Err(UniverseWriteError::Conflict(format!(
+                "There is already a universe named {name}"
+            )));
+        }
+        let id = transaction
             .query_one(
-                "INSERT INTO universes (name, speed, registration_open)
-                 VALUES ($1, $2, $3)
-                 RETURNING id, name, speed, registration_open",
-                &[&input.name, &input.speed, &input.registration_open],
+                "INSERT INTO universes (name, speed, registration_open, state, seed)
+                 VALUES ($1, $2, $3, 'creating',
+                         COALESCE($4, floor(random() * 9007199254740991)::BIGINT))
+                 RETURNING id",
+                &[&name, &speed, &input.registration_open, &seed],
             )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_universe_row(&row))
+            .await?
+            .get::<_, i64>("id");
+        let row = one_universe(&transaction, id).await?;
+        let after = json!({
+            "name": row.name, "speed": row.speed, "seed": row.seed,
+            "registrationOpen": row.registration_open,
+        });
+        record_change(&transaction, id, "created", actor, None, Some(after)).await?;
+        transaction.commit().await?;
+        Ok(row)
     }
 
-    pub async fn upsert_universe(&self, input: UniverseUpsert) -> DbResult<UniverseRow> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_one(
-                "INSERT INTO universes (id, name, speed, registration_open)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (id) DO UPDATE SET
-                    name = EXCLUDED.name,
-                    speed = EXCLUDED.speed,
-                    registration_open = EXCLUDED.registration_open,
-                    updated_at = now()
-                 RETURNING id, name, speed, registration_open",
-                &[
-                    &input.id,
-                    &input.name,
-                    &input.speed,
-                    &input.registration_open,
-                ],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_universe_row(&row))
+    pub async fn change_universe(
+        &self,
+        id: i64,
+        change: UniverseChange,
+        actor: UniverseActor,
+    ) -> Result<UniverseRow, UniverseWriteError> {
+        for _ in 1..WRITE_ATTEMPTS {
+            match self.try_change_universe(id, &change, actor).await {
+                Err(UniverseWriteError::Busy) => {}
+                result => return result,
+            }
+        }
+        self.try_change_universe(id, &change, actor).await
     }
 
-    pub async fn delete_universe(&self, id: i64) -> DbResult<bool> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
-            .execute("DELETE FROM universes WHERE id = $1", &[&id])
+    async fn try_change_universe(
+        &self,
+        id: i64,
+        change: &UniverseChange,
+        actor: UniverseActor,
+    ) -> Result<UniverseRow, UniverseWriteError> {
+        let mut client = self
+            .pool
+            .get()
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected > 0)
+            .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await?;
+        if let UniverseChange::Speed { speed: Some(_), .. } = change {
+            // Planets first and the universe second, as a launch does.
+            settle_universe(&transaction, id).await?;
+        }
+        transaction
+            .query_opt("SELECT id FROM universes WHERE id = $1 FOR UPDATE", &[&id])
+            .await?
+            .ok_or(UniverseWriteError::NotFound)?;
+        let current = one_universe(&transaction, id).await?;
+        if current.merged_into.is_some() {
+            return Err(UniverseWriteError::Conflict(
+                "This universe was merged into another".to_string(),
+            ));
+        }
+        let (action, before, after) = match change {
+            UniverseChange::Seed(seed) => {
+                let seed = validate_seed(*seed)?;
+                let has_planets = transaction
+                    .query_opt(
+                        "SELECT 1 FROM planets WHERE universe_id = $1 LIMIT 1",
+                        &[&id],
+                    )
+                    .await?
+                    .is_some();
+                if has_planets {
+                    return Err(UniverseWriteError::Conflict(
+                        "The seed is fixed once a universe has planets".to_string(),
+                    ));
+                }
+                transaction
+                    .execute(
+                        "UPDATE universes SET seed = $2, updated_at = now() WHERE id = $1",
+                        &[&id, &seed],
+                    )
+                    .await?;
+                ("seed", json!(current.seed), json!(seed))
+            }
+            UniverseChange::Speed {
+                speed,
+                fleet_speed_multiplier_milli,
+            } => {
+                let speed = speed
+                    .map(validate_speed)
+                    .transpose()?
+                    .unwrap_or(current.speed);
+                let fleet = fleet_speed_multiplier_milli
+                    .map(validate_fleet_speed_milli)
+                    .transpose()?
+                    .unwrap_or(current.fleet_speed_multiplier_milli);
+                transaction
+                    .execute(
+                        "UPDATE universes
+                         SET speed = $2, fleet_speed_multiplier_milli = $3, updated_at = now()
+                         WHERE id = $1",
+                        &[&id, &speed, &fleet],
+                    )
+                    .await?;
+                (
+                    "speed",
+                    json!({"speed": current.speed,
+                           "fleetSpeedMultiplierMilli": current.fleet_speed_multiplier_milli}),
+                    json!({"speed": speed, "fleetSpeedMultiplierMilli": fleet}),
+                )
+            }
+            UniverseChange::Registration(open) => {
+                transaction
+                    .execute(
+                        "UPDATE universes SET registration_open = $2, updated_at = now()
+                         WHERE id = $1",
+                        &[&id, open],
+                    )
+                    .await?;
+                (
+                    "registration",
+                    json!(current.registration_open),
+                    json!(open),
+                )
+            }
+            UniverseChange::Announcement(texts) => {
+                let texts = validate_notice(texts.clone())?.map(|texts| json!(texts));
+                transaction
+                    .execute(
+                        "UPDATE universes SET announcement = $2, updated_at = now() WHERE id = $1",
+                        &[&id, &texts],
+                    )
+                    .await?;
+                ("announcement", json!(current.announcement), json!(texts))
+            }
+            UniverseChange::State { next, notice } => {
+                if !current.state.can_become(*next) {
+                    return Err(UniverseWriteError::Conflict(format!(
+                        "A universe that is {} cannot become {next}",
+                        current.state
+                    )));
+                }
+                let notice = validate_notice(notice.clone())?
+                    .filter(|_| *next == UniverseState::Maintenance)
+                    .map(|texts| json!(texts));
+                transaction
+                    .execute(
+                        "UPDATE universes
+                         SET state = $2, maintenance_notice = $3,
+                             maintenance_started_at =
+                                 CASE WHEN $2 = 'maintenance' THEN now() END,
+                             closed_at = CASE WHEN $2 = 'closed' THEN now() END,
+                             updated_at = now()
+                         WHERE id = $1",
+                        &[&id, &next.as_str(), &notice],
+                    )
+                    .await?;
+                (
+                    "state",
+                    json!({"state": current.state.as_str()}),
+                    json!({"state": next.as_str(), "notice": notice}),
+                )
+            }
+        };
+        record_change(&transaction, id, action, actor, Some(before), Some(after)).await?;
+        let row = one_universe(&transaction, id).await?;
+        transaction.commit().await?;
+        Ok(row)
     }
 
-    /// Counts for one universe. A player is active who logged in within seven
-    /// days. Alliances carry no universe yet, so a war counts where the
-    /// attacking alliance was founded.
+    /// Counts for one universe (UNI-007). A player is active who logged in
+    /// within seven days. Erased accounts are not players. An alliance is in
+    /// the universe of its founder.
     pub async fn universe_stats(&self, id: i64) -> DbResult<UniverseStatsRow> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
@@ -119,10 +503,15 @@ impl Database {
                 "SELECT
                     $1::BIGINT AS universe_id,
                     (SELECT COUNT(*) FROM users
-                     WHERE universe_id = $1
+                     WHERE universe_id = $1 AND privacy_erased_at IS NULL) AS players,
+                    (SELECT COUNT(*) FROM users
+                     WHERE universe_id = $1 AND privacy_erased_at IS NULL
                        AND last_login > now() - INTERVAL '7 days') AS active_players,
                     (SELECT COUNT(*) FROM planets
                      WHERE universe_id = $1) AS occupied_planets,
+                    (SELECT COUNT(*) FROM fleets
+                     WHERE universe_id = $1
+                       AND status IN ('outbound', 'holding', 'returning')) AS fleets_in_flight,
                     (SELECT COUNT(*) FROM alliance_wars AS war
                      JOIN alliances AS alliance ON alliance.id = war.attacker_alliance_id
                      JOIN users AS founder ON founder.id = alliance.founder_id
@@ -133,19 +522,116 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         Ok(UniverseStatsRow {
-            universe_id: row.get::<_, i64>("universe_id"),
-            active_players: row.get::<_, i64>("active_players"),
-            occupied_planets: row.get::<_, i64>("occupied_planets"),
-            active_wars: row.get::<_, i64>("active_wars"),
+            universe_id: row.get("universe_id"),
+            players: row.get("players"),
+            active_players: row.get("active_players"),
+            occupied_planets: row.get("occupied_planets"),
+            fleets_in_flight: row.get("fleets_in_flight"),
+            active_wars: row.get("active_wars"),
         })
     }
 }
 
-fn map_universe_row(row: &tokio_postgres::Row) -> UniverseRow {
-    UniverseRow {
-        id: row.get::<_, i64>("id"),
-        name: row.get::<_, String>("name"),
-        speed: row.get::<_, i32>("speed"),
-        registration_open: row.get::<_, bool>("registration_open"),
+fn state_of(row: &Row) -> Result<UniverseState, String> {
+    let state = row.get::<_, &str>("state");
+    UniverseState::parse(state).ok_or_else(|| format!("unknown universe state {state}"))
+}
+
+async fn universe_rows<C: GenericClient + Sync>(
+    client: &C,
+    id: Option<i64>,
+) -> DbResult<Vec<UniverseRow>> {
+    let rows = client
+        .query(
+            "SELECT id, name, speed, registration_open, state, seed,
+                    fleet_speed_multiplier_milli, announcement, maintenance_notice,
+                    EXTRACT(EPOCH FROM maintenance_started_at)::BIGINT AS maintenance_started_at,
+                    merged_into,
+                    (SELECT COUNT(*) FROM users
+                     WHERE users.universe_id = universes.id
+                       AND users.privacy_erased_at IS NULL) AS player_count
+             FROM universes
+             WHERE $1::BIGINT IS NULL OR id = $1
+             ORDER BY id",
+            &[&id],
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    rows.iter()
+        .map(|row| {
+            Ok(UniverseRow {
+                id: row.get("id"),
+                name: row.get("name"),
+                speed: row.get("speed"),
+                registration_open: row.get("registration_open"),
+                state: state_of(row)?,
+                seed: row.get("seed"),
+                fleet_speed_multiplier_milli: row.get("fleet_speed_multiplier_milli"),
+                announcement: row.get("announcement"),
+                maintenance_notice: row.get("maintenance_notice"),
+                maintenance_started_at_unix: row.get("maintenance_started_at"),
+                merged_into: row.get("merged_into"),
+                player_count: row.get("player_count"),
+            })
+        })
+        .collect()
+}
+
+async fn one_universe(
+    transaction: &Transaction<'_>,
+    id: i64,
+) -> Result<UniverseRow, UniverseWriteError> {
+    universe_rows(transaction, Some(id))
+        .await
+        .map_err(UniverseWriteError::Database)?
+        .pop()
+        .ok_or(UniverseWriteError::NotFound)
+}
+
+/// Credit what every planet produced until now at the present speed.
+async fn settle_universe(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+) -> Result<(), UniverseWriteError> {
+    let planets = transaction
+        .query(
+            "SELECT id, user_id FROM planets WHERE universe_id = $1 ORDER BY id",
+            &[&universe_id],
+        )
+        .await?;
+    for planet in planets {
+        match lock_planet(transaction, planet.get("user_id"), planet.get("id"), None).await {
+            // Abandoned since the list was read.
+            Ok(_) | Err(GameplayWriteError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
+    Ok(())
+}
+
+async fn record_change(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    action: &str,
+    actor: UniverseActor,
+    before: Option<Value>,
+    after: Option<Value>,
+) -> Result<(), UniverseWriteError> {
+    transaction
+        .execute(
+            "INSERT INTO universe_changes
+                (universe_id, action, actor_user_id, actor_universe_id,
+                 before_value, after_value)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &universe_id,
+                &action,
+                &actor.user_id,
+                &actor.universe_id,
+                &before.map(Json),
+                &after.map(Json),
+            ],
+        )
+        .await?;
+    Ok(())
 }

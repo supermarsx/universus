@@ -9,7 +9,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{
     normalize_account_email, AuthActionPurpose, AuthAttemptScope, AuthPasswordChange,
-    AuthRegistrationThrottlePolicy, AuthSessionError, Database,
+    AuthRegistrationThrottlePolicy, AuthSessionError, Database, GameplayVacationError,
+    GameplayVacationRow,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +22,7 @@ use crate::accounts::{AccountRepository, RepositoryError};
 use crate::auth_guard::{refusal, AuthUser, AuthenticatedClaims};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{
-    bad_request, internal_error, service_unavailable, success, unauthorized, Rejection,
+    bad_request, conflict, internal_error, service_unavailable, success, unauthorized, Rejection,
 };
 
 /// Reset requests from one address, whatever accounts they name.
@@ -98,9 +99,21 @@ struct AccountResources {
     dark_matter: i64,
 }
 
+/// Times are Unix seconds.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VacationPayload {
+    active: bool,
+    started_at: Option<i64>,
+    earliest_end_at: Option<i64>,
+}
+
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/account/profile", ActorPolicy::Player),
     rule!("GET", "/api/account/resources", ActorPolicy::Player),
+    rule!("GET", "/api/account/vacation", ActorPolicy::Player),
+    rule!("POST", "/api/account/vacation/start", ActorPolicy::Player),
+    rule!("POST", "/api/account/vacation/end", ActorPolicy::Player),
     rule!("POST", "/api/auth/password/forgot", ActorPolicy::Public),
     rule!("POST", "/api/auth/password/reset", ActorPolicy::Public),
     rule!("POST", "/api/auth/password/change", ActorPolicy::Player),
@@ -115,6 +128,9 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/account/profile", get(account_profile_handler))
         .route("/api/account/resources", get(account_resources_handler))
+        .route("/api/account/vacation", get(vacation_handler))
+        .route("/api/account/vacation/start", post(start_vacation_handler))
+        .route("/api/account/vacation/end", post(end_vacation_handler))
         .route("/api/auth/password/forgot", post(forgot_password_handler))
         .route("/api/auth/password/reset", post(reset_password_handler))
         .route("/api/auth/password/change", post(change_password_handler))
@@ -517,6 +533,113 @@ async fn account_resources_handler(
     }
 }
 
+async fn vacation_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    vacation_response(database.gameplay_vacation(&user.user_id).await)
+}
+
+async fn start_vacation_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    vacation_response(database.gameplay_start_vacation(&user.user_id).await)
+}
+
+async fn end_vacation_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    vacation_response(database.gameplay_end_vacation(&user.user_id).await)
+}
+
+fn vacation_response(result: Result<GameplayVacationRow, GameplayVacationError>) -> Response {
+    match result {
+        Ok(vacation) => success(VacationPayload {
+            active: vacation.active,
+            started_at: vacation.started_at,
+            earliest_end_at: vacation.earliest_end_at,
+        }),
+        Err(GameplayVacationError::NotFound) => {
+            unauthorized("Authenticated account is unavailable")
+        }
+        Err(GameplayVacationError::AlreadyActive) => conflict("Vacation mode is already on"),
+        Err(GameplayVacationError::NotActive) => conflict("Vacation mode is not on"),
+        Err(GameplayVacationError::FleetsInFlight(fleets)) => {
+            let fleets = fleets
+                .iter()
+                .map(|fleet| {
+                    let (galaxy, system, position) = fleet.target;
+                    format!(
+                        "fleet {} ({}, {}, {galaxy}:{system}:{position})",
+                        fleet.fleet_id, fleet.mission, fleet.status
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            conflict(&format!(
+                "Vacation cannot start while fleets are in flight: {fleets}"
+            ))
+        }
+        Err(GameplayVacationError::TooEarly { earliest_end_at }) => {
+            // The exact time is `earliestEndAt` of GET /api/account/vacation.
+            conflict(&format!(
+                "Vacation lasts at least 48 hours. It can end from {}",
+                utc_time(earliest_end_at)
+            ))
+        }
+        Err(GameplayVacationError::Retryable(_) | GameplayVacationError::Database(_)) => {
+            repository_unavailable()
+        }
+    }
+}
+
+/// `YYYY-MM-DD HH:MM UTC`, rounded up to the minute.
+fn utc_time(unix_seconds: i64) -> String {
+    let minutes = unix_seconds.saturating_add(59).div_euclid(60);
+    let (days, minute) = (minutes.div_euclid(1_440), minutes.rem_euclid(1_440));
+    // Gregorian date from the number of days, counted in years from March.
+    let shifted = days + 719_468;
+    let (era, day) = (shifted.div_euclid(146_097), shifted.rem_euclid(146_097));
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let shifted_month = (5 * day + 2) / 153;
+    let day = day - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        minute / 60,
+        minute % 60
+    )
+}
+
 fn repository_unavailable() -> Response {
     service_unavailable("Gameplay repository is unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utc_time;
+
+    #[test]
+    fn times_are_written_in_utc() {
+        assert_eq!(utc_time(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc_time(951_782_401), "2000-02-29 00:01 UTC");
+        assert_eq!(utc_time(1_798_761_599), "2027-01-01 00:00 UTC");
+    }
 }

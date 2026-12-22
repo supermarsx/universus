@@ -1,6 +1,6 @@
 use axum::body::Body;
 use axum::extract::MatchedPath;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
@@ -146,6 +146,15 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         .iter()
         .find(|rule| rule.method == method && rule.path == matched_path.as_str())
     else {
+        let allowed = allowed_methods(&matched_path);
+        if !allowed.is_empty() {
+            let mut response =
+                authorization_response(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+            if let Ok(allowed) = HeaderValue::from_str(&allowed.join(", ")) {
+                response.headers_mut().insert(header::ALLOW, allowed);
+            }
+            return response;
+        }
         return authorization_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Route authorization policy is not configured",
@@ -203,6 +212,18 @@ fn refused_by_guard(refusal: Response) -> Response {
         StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE => refusal,
         _ => authorization_response(StatusCode::UNAUTHORIZED, "Unauthorized"),
     }
+}
+
+/// Methods of a path that has a policy, for the `Allow` header.
+fn allowed_methods(path: &str) -> Vec<&'static str> {
+    let mut methods = Vec::new();
+    for rule in ROUTE_AUTHORIZATION.iter().filter(|rule| rule.path == path) {
+        methods.push(rule.method);
+        if rule.method == "GET" {
+            methods.push("HEAD");
+        }
+    }
+    methods
 }
 
 fn effective_method(method: &Method) -> &str {

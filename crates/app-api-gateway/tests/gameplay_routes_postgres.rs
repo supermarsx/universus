@@ -690,3 +690,377 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     assert_eq!(body["data"]["refundedCrystal"], 400);
     assert_eq!(body["data"]["refundedDeuterium"], 600);
 }
+
+/// One player with a planet, and what is needed to send requests as them.
+struct Api {
+    client: tokio_postgres::Client,
+    app: axum::Router,
+    token: String,
+    planet: String,
+    // Dropped last: it removes the database.
+    _db: TestDatabase,
+}
+
+impl Api {
+    async fn create() -> Self {
+        let db = TestDatabase::create().await;
+        let client = db.client().await;
+        let database = db.database();
+        let account = database
+            .register_account_with_starting_state(account_input("Commander", "one@example.com"))
+            .await
+            .unwrap();
+        let planet = database
+            .gameplay_planets_for_user(&account.id)
+            .await
+            .unwrap()
+            .remove(0)
+            .id;
+        client
+            .batch_execute(
+                "UPDATE planets SET metal = 1000000, crystal = 1000000, deuterium = 1000000,
+                        shipyard = 2, research_lab = 1;",
+            )
+            .await
+            .unwrap();
+        Self {
+            app: build_router_with_dependencies(
+                "gameplay-test",
+                Some(database.clone()),
+                AccountRepository::from_environment(Some(database.clone())),
+            ),
+            token: token(&database, &account).await,
+            client,
+            planet,
+            _db: db,
+        }
+    }
+
+    async fn send(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let path = path.replace(":planet", &self.planet);
+        let response = self
+            .app
+            .clone()
+            .oneshot(request(method, &path, &self.token, body))
+            .await
+            .unwrap();
+        (response.status(), json_body(response).await)
+    }
+
+    async fn data(&self, method: &str, path: &str, body: Option<Value>) -> Value {
+        let (status, body) = self.send(method, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{method} {path}: {body}");
+        body["data"].clone()
+    }
+
+    /// The refusal of a request that conflicts with the state of the game.
+    async fn conflict(&self, path: &str, body: Option<Value>) -> String {
+        let (status, body) = self.send("POST", path, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {body}");
+        body["error"].as_str().unwrap().to_string()
+    }
+
+    async fn set(&self, key: &str, value: &str) {
+        let updated = self
+            .client
+            .execute(
+                "UPDATE config_parameters SET current_value = $2 WHERE parameter_key = $1",
+                &[&key, &value],
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated, 1, "{key}");
+    }
+}
+
+fn number(value: &Value, key: &str) -> i64 {
+    value[key]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{key} in {value}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_prices_and_times_apply_to_quotes_and_orders() {
+    let api = Api::create().await;
+    let build = json!({"buildingType": "roboticsFactory"});
+    let building = || {
+        api.data(
+            "POST",
+            "/api/planets/:planet/build-quote",
+            Some(build.clone()),
+        )
+    };
+    let research = || api.data("POST", "/api/research/energyTechnology/cost", None);
+    let (old_building, old_research) = (building().await, research().await);
+    for key in [
+        "buildings.cost_multiplier",
+        "buildings.time_multiplier",
+        "research.cost_multiplier",
+        "research.time_multiplier",
+    ] {
+        api.set(key, "2.0").await;
+        let (new_building, new_research) = (building().await, research().await);
+        for (field, kind) in [
+            ("metal", "cost_multiplier"),
+            ("crystal", "cost_multiplier"),
+            ("deuterium", "cost_multiplier"),
+            ("timeSeconds", "time_multiplier"),
+        ] {
+            for (prefix, old, new) in [
+                ("buildings", &old_building, &new_building),
+                ("research", &old_research, &new_research),
+            ] {
+                let factor = if key == format!("{prefix}.{kind}") {
+                    2
+                } else {
+                    1
+                };
+                let (old, new) = (number(old, field), number(new, field));
+                assert!((new - old * factor).abs() <= 1, "{key} {prefix} {field}");
+            }
+        }
+        api.set(key, "1.0").await;
+    }
+
+    // What is charged and queued is what was quoted.
+    api.set("buildings.cost_multiplier", "0.5").await;
+    api.set("buildings.time_multiplier", "3").await;
+    let quote = building().await;
+    let order = api
+        .data("POST", "/api/planets/:planet/build", Some(build.clone()))
+        .await;
+    assert_eq!(
+        number(&order, "finishesInSeconds"),
+        number(&quote, "timeSeconds")
+    );
+    let planet = api.data("GET", "/api/planets/:planet", None).await;
+    assert_eq!(number(&planet, "metal"), 1_000_000 - 200);
+    // The next order is for the level after the queued one.
+    assert_eq!(number(&building().await, "nextLevel"), 2);
+    api.set("buildings.max_queue_size", "1").await;
+    let refusal = api
+        .conflict("/api/planets/:planet/build", Some(build))
+        .await;
+    assert!(refusal.contains("at most 1"), "{refusal}");
+    api.set("ships.max_units_per_order", "7").await;
+    let options = api
+        .send(
+            "POST",
+            "/api/shipyard/build",
+            Some(json!({"planetId": api.planet, "shipType": "rocketLauncher", "count": 8})),
+        )
+        .await;
+    assert_eq!(options.0, StatusCode::BAD_REQUEST, "{}", options.1);
+    assert!(options.1["error"].as_str().unwrap().contains('7'));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_planet_refuses_buildings_and_shows_its_fields() {
+    let api = Api::create().await;
+    api.client
+        .batch_execute(
+            "UPDATE planets SET metal_mine = 160, robotics_factory = 10, nanite_factory = 1,
+                    fields_base = 173;
+             UPDATE research SET energy_technology = 12, computer_technology = 10;",
+        )
+        .await
+        .unwrap();
+    // 174 levels on 173 fields.
+    let planet = api.data("GET", "/api/planets/:planet", None).await;
+    assert_eq!(number(&planet, "fieldsUsed"), 174);
+    assert_eq!(number(&planet, "fieldsMax"), 173);
+    assert_eq!(number(&planet, "diameter"), 12_767);
+    assert_eq!(
+        number(&planet, "temperatureMax") - number(&planet, "temperatureMin"),
+        40
+    );
+    assert_eq!(
+        planet["visualVersion"],
+        format!(
+            "game-planet-visuals@0.1.0+globe.{}",
+            game_planet_visuals::GLOBE_RENDERER_VERSION
+        )
+    );
+    let build = |kind: &str| Some(json!({ "buildingType": kind }));
+    let refusal = api
+        .conflict("/api/planets/:planet/build", build("shipyard"))
+        .await;
+    assert!(refusal.contains("terraformer"), "{refusal}");
+    let catalog = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    for item in catalog.as_array().unwrap() {
+        if item["buildingType"] == "shipyard" {
+            assert_eq!(item["unavailableReason"], refusal.as_str());
+        }
+        if item["buildingType"] == "terraformer" {
+            assert_eq!(item["available"], true, "{item}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vacation_is_switched_through_the_routes() {
+    let api = Api::create().await;
+    let state = api.data("GET", "/api/account/vacation", None).await;
+    assert_eq!(state["active"], false);
+    let (status, _) = api.send("POST", "/api/account/vacation/start", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let state = api.data("GET", "/api/account/vacation", None).await;
+    assert_eq!(state["active"], true);
+    let length = number(&state, "earliestEndAt") - number(&state, "startedAt");
+    assert!((172_800..=172_801).contains(&length));
+    for (path, body) in [
+        ("/api/account/vacation/start", None),
+        (
+            "/api/planets/:planet/build",
+            Some(json!({"buildingType": "metalMine"})),
+        ),
+        (
+            "/api/research/start",
+            Some(json!({"technologyType": "energyTechnology"})),
+        ),
+        (
+            "/api/shipyard/build",
+            Some(json!({"planetId": api.planet, "shipType": "rocketLauncher", "count": 1})),
+        ),
+    ] {
+        let refusal = api.conflict(path, body).await.to_lowercase();
+        assert!(refusal.contains("vacation"), "{path}: {refusal}");
+    }
+    let refusal = api.conflict("/api/account/vacation/end", None).await;
+    assert!(refusal.contains("48 hours") && refusal.contains(" UTC"));
+    let resources = api
+        .data("GET", "/api/planets/:planet/resources", None)
+        .await;
+    assert_eq!(resources["onVacation"], true);
+    assert_eq!(resources["productionPerHour"]["metal"], 0);
+    api.client
+        .batch_execute("UPDATE users SET vacation_started_at = now() - INTERVAL '49 hours'")
+        .await
+        .unwrap();
+    let state = api.data("POST", "/api/account/vacation/end", None).await;
+    assert_eq!(state["active"], false);
+    let resources = api
+        .data("GET", "/api/planets/:planet/resources", None)
+        .await;
+    assert_eq!(resources["productionPerHour"]["metal"], 30);
+    assert_eq!(resources["productionBreakdown"]["baseMetalPerHour"], 30);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tech_tree_agrees_with_the_order_check() {
+    let api = Api::create().await;
+    let tree = api.data("GET", "/api/research/tech-tree", None).await;
+    assert_eq!(tree["planetId"], api.planet.as_str());
+    let nodes = tree["nodes"].as_array().unwrap();
+    let met = |id: &str, kind: &str| {
+        let node = nodes
+            .iter()
+            .find(|node| node["id"] == id && node["kind"] == kind)
+            .unwrap_or_else(|| panic!("{id}"));
+        node["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|requirement| requirement["met"] == true)
+    };
+    let catalog = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    for item in catalog.as_array().unwrap() {
+        let id = item["buildingType"].as_str().unwrap();
+        // The planet can pay for everything that needs no energy.
+        let reason = item["unavailableReason"].as_str().unwrap_or_default();
+        assert_eq!(
+            met(id, "building"),
+            !reason.contains("Missing prerequisite"),
+            "{id}: {reason}"
+        );
+    }
+    let laser = nodes
+        .iter()
+        .find(|node| node["id"] == "laserTechnology")
+        .unwrap();
+    assert_eq!(laser["level"], 0);
+    assert!(laser["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|requirement| requirement["id"] == "energyTechnology" && requirement["met"] == false));
+    let (status, _) = api
+        .send("GET", "/api/research/tech-tree?planetId=999", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ships_are_claimed_from_the_space_dock() {
+    let api = Api::create().await;
+    let refusal = api
+        .conflict("/api/planets/:planet/space-dock/claim", None)
+        .await;
+    assert!(refusal.contains("no ships"), "{refusal}");
+    api.client
+        .batch_execute(
+            "UPDATE planets SET space_dock = 1;
+             INSERT INTO space_dock_wrecks (planet_id, user_id, ships, expires_at)
+             SELECT id, user_id, '{\"light_fighter\": 4}', now() + INTERVAL '1 hour' FROM planets;",
+        )
+        .await
+        .unwrap();
+    let dock = api
+        .data("GET", "/api/planets/:planet/space-dock", None)
+        .await;
+    assert_eq!(dock["level"], 1);
+    assert_eq!(dock["ships"]["lightFighter"], 4);
+    let claimed = api
+        .data("POST", "/api/planets/:planet/space-dock/claim", None)
+        .await;
+    assert_eq!(claimed["ships"]["lightFighter"], 4);
+    let count = api
+        .client
+        .query_one("SELECT light_fighter::BIGINT FROM planets", &[])
+        .await
+        .unwrap();
+    assert_eq!(count.get::<_, i64>(0), 4);
+}
+
+/// Every type a planet can get is one the renderer knows, and draws as the
+/// family that is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stored_planet_types_are_those_of_the_renderer() {
+    use game_planet_visuals::{GlobeFamily, PlanetVisualProfile, ProfileSeedInput};
+
+    let db = TestDatabase::create().await;
+    let rows = db
+        .client()
+        .await
+        .query(
+            "SELECT traits.archetype, traits.family, traits.seed
+             FROM generate_series(1, 300) AS planet_id, generate_series(1, 15) AS place,
+                  planet_traits(1, planet_id, 1, 1, place, FALSE) AS traits",
+            &[],
+        )
+        .await
+        .unwrap();
+    let archetypes = rows
+        .iter()
+        .map(|row| row.get::<_, String>("archetype"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(archetypes.len() >= 30, "{archetypes:?}");
+    let known = game_planet_visuals::known_planet_archetype_keys().collect::<Vec<_>>();
+    for row in rows {
+        let archetype = row.get::<_, String>("archetype");
+        assert!(known.contains(&archetype.as_str()), "{archetype}");
+        let seed = u64::try_from(row.get::<_, i64>("seed")).unwrap();
+        let profile = PlanetVisualProfile::from_seed_input(
+            ProfileSeedInput::new(seed).with_archetype_key(archetype.clone()),
+        );
+        assert_eq!(
+            GlobeFamily::of(&profile).key(),
+            row.get::<_, String>("family"),
+            "{archetype}"
+        );
+    }
+}

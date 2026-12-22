@@ -1,0 +1,90 @@
+//! The scheduler's jobs, one file each.
+//!
+//! A job file holds one or more [`Job`] values and the work behind them. To
+//! give an empty job its work, set `run` in its own file; nothing else has to
+//! change. A job without work is known but never started, so that nothing is
+//! recorded as done that was not.
+
+pub mod alliances;
+pub mod anticheat;
+pub mod fleet;
+pub mod market;
+pub mod payments;
+pub mod queues;
+pub mod rankings;
+
+use std::future::Future;
+use std::pin::Pin;
+
+use platform_db::{Database, GameplayCompletion};
+
+use crate::shards;
+
+/// What one run of a job may use.
+#[derive(Clone, Copy)]
+pub struct JobContext<'a> {
+    pub database: &'a Database,
+    /// Payload of the scheduled task, for its result.
+    pub payload: &'a serde_json::Value,
+    pub worker_id: &'a str,
+    pub lease_seconds: i64,
+}
+
+#[derive(Debug)]
+pub struct ProcessedTask {
+    pub result: serde_json::Value,
+    pub completions: Vec<GameplayCompletion>,
+}
+
+impl ProcessedTask {
+    pub fn new(result: serde_json::Value) -> Self {
+        Self {
+            result,
+            completions: Vec::new(),
+        }
+    }
+}
+
+pub type JobFuture<'a> = Pin<Box<dyn Future<Output = Result<ProcessedTask, String>> + Send + 'a>>;
+
+#[derive(Clone, Copy)]
+pub struct Job {
+    pub task_type: &'static str,
+    /// Environment variable with the seconds between two runs.
+    pub interval_env: &'static str,
+    pub default_interval_seconds: u64,
+    /// `None` while the job has no work.
+    pub run: Option<for<'a> fn(JobContext<'a>) -> JobFuture<'a>>,
+}
+
+/// Every job, in the order in which a single run starts them.
+pub const JOBS: [Job; 9] = [
+    queues::JOB,
+    fleet::JOB,
+    fleet::MOON_DESTROY_JOB,
+    alliances::JOB,
+    shards::JOB,
+    market::JOB,
+    rankings::JOB,
+    payments::JOB,
+    anticheat::JOB,
+];
+
+/// The jobs that have work.
+pub fn active_jobs() -> impl Iterator<Item = Job> {
+    JOBS.into_iter().filter(|job| job.run.is_some())
+}
+
+pub async fn process_task(
+    task_type: &str,
+    context: JobContext<'_>,
+) -> Result<ProcessedTask, String> {
+    match JOBS
+        .iter()
+        .find(|job| job.task_type == task_type)
+        .and_then(|job| job.run)
+    {
+        Some(run) => run(context).await,
+        None => Err(format!("unsupported task type: {task_type}")),
+    }
+}

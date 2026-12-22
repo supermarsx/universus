@@ -50,6 +50,7 @@ impl Cases {
             },
             units,
             cargo_loaded: self.below(100_000) as i64,
+            cargo_multiplier_milli: 1_000,
         }
     }
 
@@ -75,6 +76,7 @@ impl Cases {
             debris_metal_share: self.below(10_001) as u32,
             debris_crystal_share: self.below(10_001) as u32,
             defence_rebuild_chance: self.below(10_001) as u32,
+            ..CombatRules::default()
         }
     }
 }

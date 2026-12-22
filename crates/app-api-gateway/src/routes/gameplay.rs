@@ -6,14 +6,17 @@
 
 use std::fmt;
 
+use axum::response::Response;
 use game_economy::{
     missing_requirements, Building, Cost, Location, Requirement, RulesError, Technology, Unit,
 };
 use platform_db::{
-    check_unit_capacity, rules_display_name, GameplayCancelledOrder, GameplayPlanetRow,
-    GameplayQueueInput, GameplayResearchRow, GameplayWriteError,
+    check_unit_capacity, rules_display_name, GameplayCancelledOrder, GameplayOrderContext,
+    GameplayPlanetRow, GameplayQueueInput, GameplayWriteError,
 };
 use serde::Serialize;
+
+use crate::response::{bad_request, conflict};
 
 const MAX_QUEUE_DURATION_SECONDS: i64 = 10 * 365 * 24 * 60 * 60;
 
@@ -65,8 +68,12 @@ pub(super) enum CatalogError {
     UnknownResearch,
     UnknownUnit,
     MissingPrerequisites(Vec<(Requirement, i32)>),
-    InvalidQuantity { max: i64 },
+    InvalidQuantity {
+        max: i64,
+    },
     NoRoom(String),
+    /// Vacation, or no free building field.
+    NotNow(String),
     Overflow,
 }
 
@@ -94,7 +101,7 @@ impl fmt::Display for CatalogError {
             Self::InvalidQuantity { max } => {
                 write!(formatter, "Quantity must be between 1 and {max}")
             }
-            Self::NoRoom(reason) => formatter.write_str(reason),
+            Self::NoRoom(reason) | Self::NotNow(reason) => formatter.write_str(reason),
             Self::Overflow => write!(formatter, "Calculated order exceeds supported limits"),
         }
     }
@@ -121,21 +128,26 @@ pub(super) fn planet_buildings() -> impl Iterator<Item = Building> {
 
 pub(super) fn building_quote(
     user_id: &str,
-    planet: &GameplayPlanetRow,
-    research: &GameplayResearchRow,
+    context: &GameplayOrderContext,
     building: Building,
-    universe_speed: i32,
 ) -> Result<CanonicalQuote, CatalogError> {
-    ensure_requirements(planet, research, building.requirements())?;
-    let target_level = next_level(building_level(planet, building))?;
+    ensure_requirements(context, building.requirements())?;
+    if let Some(reason) = context.building_refusal(building) {
+        return Err(CatalogError::NotNow(reason));
+    }
+    let target_level = context
+        .next_building_level(building)
+        .ok_or(CatalogError::Overflow)?;
     let cost = building.cost(target_level)?;
-    let duration = game_economy::building_construction_time(
+    let duration = context.building_seconds(game_economy::building_construction_time(
         cost.metal as f64,
         cost.crystal as f64,
-        building_level(planet, Building::RoboticsFactory),
-        building_level(planet, Building::NaniteFactory),
-        universe_speed,
-    );
+        context.building_level(Building::RoboticsFactory),
+        context.building_level(Building::NaniteFactory),
+        context.universe_speed,
+    ));
+    let planet = &context.planet;
+    let cost = context.building_price(cost);
     Ok(CanonicalQuote {
         input: queue_input(
             user_id,
@@ -152,20 +164,21 @@ pub(super) fn building_quote(
 
 pub(super) fn research_quote(
     user_id: &str,
-    planet: &GameplayPlanetRow,
-    research: &GameplayResearchRow,
+    context: &GameplayOrderContext,
     technology: Technology,
-    universe_speed: i32,
 ) -> Result<CanonicalQuote, CatalogError> {
-    ensure_requirements(planet, research, technology.requirements())?;
-    let target_level = next_level(research_level(research, technology))?;
+    ensure_requirements(context, technology.requirements())?;
+    refuse_vacation(context)?;
+    let target_level = next_level(context.research_level(technology))?;
     let cost = technology.cost(target_level)?;
-    let duration = game_economy::research_time(
+    let duration = context.research_seconds(game_economy::research_time(
         cost.metal as f64,
         cost.crystal as f64,
-        building_level(planet, Building::ResearchLab),
-        universe_speed,
-    );
+        context.laboratory_level(technology),
+        context.universe_speed,
+    ));
+    let planet = &context.planet;
+    let cost = context.research_price(cost);
     Ok(CanonicalQuote {
         input: queue_input(
             user_id,
@@ -185,25 +198,25 @@ pub(super) fn research_quote(
 /// also counts open orders.
 pub(super) fn unit_quote(
     user_id: &str,
-    planet: &GameplayPlanetRow,
-    research: &GameplayResearchRow,
+    context: &GameplayOrderContext,
     unit: Unit,
     quantity: i64,
-    max_quantity: i64,
-    universe_speed: i32,
 ) -> Result<CanonicalQuote, CatalogError> {
+    let planet = &context.planet;
+    let max_quantity = context.economy.max_units_per_order;
     if !(1..=max_quantity).contains(&quantity) {
         return Err(CatalogError::InvalidQuantity { max: max_quantity });
     }
-    ensure_requirements(planet, research, unit.spec().requirements)?;
+    ensure_requirements(context, unit.spec().requirements)?;
+    refuse_vacation(context)?;
     check_unit_capacity(
         unit,
         quantity,
-        building_level(planet, Building::MissileSilo),
+        context.building_level(Building::MissileSilo),
         |held| unit_count(planet, held),
     )
     .map_err(CatalogError::NoRoom)?;
-    let duration = unit_build_seconds(planet, unit, universe_speed)?
+    let duration = unit_build_seconds(context, unit)?
         .checked_mul(quantity)
         .filter(|total| *total <= MAX_QUEUE_DURATION_SECONDS)
         .ok_or(CatalogError::Overflow)?;
@@ -223,37 +236,42 @@ pub(super) fn unit_quote(
 
 /// Every unit whose prerequisites the planet meets.
 pub(super) fn unit_options(
-    planet: &GameplayPlanetRow,
-    research: &GameplayResearchRow,
-    universe_speed: i32,
+    context: &GameplayOrderContext,
 ) -> Result<Vec<UnitOption>, CatalogError> {
     Unit::ALL
         .iter()
         .copied()
-        .filter(|unit| ensure_requirements(planet, research, unit.spec().requirements).is_ok())
+        .filter(|unit| ensure_requirements(context, unit.spec().requirements).is_ok())
         .map(|unit| {
             Ok(UnitOption {
                 unit,
                 cost: unit.spec().cost,
-                build_time_seconds: unit_build_seconds(planet, unit, universe_speed)?,
+                build_time_seconds: unit_build_seconds(context, unit)?,
             })
         })
         .collect()
 }
 
-fn unit_build_seconds(
-    planet: &GameplayPlanetRow,
-    unit: Unit,
-    universe_speed: i32,
-) -> Result<i64, CatalogError> {
+fn unit_build_seconds(context: &GameplayOrderContext, unit: Unit) -> Result<i64, CatalogError> {
     let cost = unit.spec().cost;
-    whole_seconds(game_economy::shipyard_construction_time(
-        cost.metal as f64,
-        cost.crystal as f64,
-        building_level(planet, Building::Shipyard),
-        building_level(planet, Building::NaniteFactory),
-        universe_speed,
-    ))
+    whole_seconds(
+        context.unit_seconds(game_economy::shipyard_construction_time(
+            cost.metal as f64,
+            cost.crystal as f64,
+            context.building_level(Building::Shipyard),
+            context.building_level(Building::NaniteFactory),
+            context.universe_speed,
+        )),
+    )
+}
+
+fn refuse_vacation(context: &GameplayOrderContext) -> Result<(), CatalogError> {
+    if context.on_vacation {
+        return Err(CatalogError::NotNow(
+            "This is not possible in vacation mode".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn queue_input(
@@ -277,22 +295,6 @@ fn queue_input(
         energy_required: cost.energy,
         duration_seconds,
     }
-}
-
-pub(super) fn building_level(planet: &GameplayPlanetRow, building: Building) -> i32 {
-    planet
-        .buildings
-        .get(building.key())
-        .copied()
-        .unwrap_or_default()
-}
-
-pub(super) fn research_level(research: &GameplayResearchRow, technology: Technology) -> i32 {
-    research
-        .levels
-        .get(technology.key())
-        .copied()
-        .unwrap_or_default()
 }
 
 fn unit_count(planet: &GameplayPlanetRow, unit: Unit) -> i64 {
@@ -387,15 +389,15 @@ pub(super) enum GatewayGameplayError {
     Unavailable,
 }
 
+/// The one list of prerequisites behind quotes, catalogues and the tech tree.
 fn ensure_requirements(
-    planet: &GameplayPlanetRow,
-    research: &GameplayResearchRow,
+    context: &GameplayOrderContext,
     requirements: &[Requirement],
 ) -> Result<(), CatalogError> {
     let missing = missing_requirements(
         requirements,
-        |building| building_level(planet, building),
-        |technology| research_level(research, technology),
+        |building| context.building_level(building),
+        |technology| context.research_level(technology),
     );
     if missing.is_empty() {
         return Ok(());
@@ -403,15 +405,23 @@ fn ensure_requirements(
     Err(CatalogError::MissingPrerequisites(
         missing
             .into_iter()
-            .map(|requirement| {
-                let current = match requirement {
-                    Requirement::Building(building, _) => building_level(planet, building),
-                    Requirement::Technology(technology, _) => research_level(research, technology),
-                };
-                (requirement, current)
-            })
+            .map(|requirement| (requirement, current_level(context, requirement)))
             .collect(),
     ))
+}
+
+pub(super) fn current_level(context: &GameplayOrderContext, requirement: Requirement) -> i32 {
+    match requirement {
+        Requirement::Building(building, _) => context.building_level(building),
+        Requirement::Technology(technology, _) => context.research_level(technology),
+    }
+}
+
+pub(super) fn catalog_error(error: CatalogError) -> Response {
+    match error {
+        CatalogError::NotNow(reason) => conflict(&reason),
+        error => bad_request(&error.to_string()),
+    }
 }
 
 fn next_level(current: i32) -> Result<i32, CatalogError> {
@@ -429,9 +439,51 @@ fn whole_seconds(value: f64) -> Result<i64, CatalogError> {
 mod tests {
     use std::collections::BTreeSet;
 
+    use platform_db::{EconomySettings, GameplayResearchRow, GameplayWorkSpeeds, Laboratory};
+
     use super::*;
 
     const MAX: i64 = 100_000;
+
+    /// Everything built and researched to level 20, with neutral settings.
+    fn context() -> GameplayOrderContext {
+        GameplayOrderContext {
+            planet: planet(),
+            research: research(),
+            universe_speed: 1,
+            economy: EconomySettings {
+                starting_metal: 0,
+                starting_crystal: 0,
+                starting_deuterium: 0,
+                production_multiplier: 1.0,
+                metal_multiplier: 1.0,
+                crystal_multiplier: 1.0,
+                deuterium_multiplier: 1.0,
+                building_cost_multiplier: 1.0,
+                building_time_multiplier: 1.0,
+                research_cost_multiplier: 1.0,
+                research_time_multiplier: 1.0,
+                max_building_queue: 5,
+                max_units_per_order: MAX,
+                max_waiting_unit_orders: 10,
+            },
+            speeds: GameplayWorkSpeeds {
+                building: 1.0,
+                research: 1.0,
+                units: 1.0,
+            },
+            open_buildings: Default::default(),
+            other_laboratories: Vec::new(),
+            on_vacation: false,
+        }
+    }
+
+    fn set_building(context: &mut GameplayOrderContext, building: Building, level: i32) {
+        context
+            .planet
+            .buildings
+            .insert(building.key().to_string(), level);
+    }
 
     fn planet() -> GameplayPlanetRow {
         GameplayPlanetRow {
@@ -443,6 +495,12 @@ mod tests {
             system: 1,
             position: 1,
             temperature: 20,
+            temperature_min: -20,
+            fields_base: 1_000,
+            diameter: 31_622,
+            planet_type: "rocky".to_string(),
+            visual_archetype: "catalog.archetype.mercury-like".to_string(),
+            visual_seed: 1,
             metal: 1_000_000_000,
             crystal: 1_000_000_000,
             deuterium: 1_000_000_000,
@@ -467,11 +525,11 @@ mod tests {
     }
 
     fn unit(
-        planet: &GameplayPlanetRow,
+        context: &GameplayOrderContext,
         unit: Unit,
         quantity: i64,
     ) -> Result<CanonicalQuote, CatalogError> {
-        unit_quote("3", planet, &research(), unit, quantity, MAX, 1)
+        unit_quote("3", context, unit, quantity)
     }
 
     #[test]
@@ -485,24 +543,28 @@ mod tests {
         );
         assert_eq!(parse_unit("smallCargo"), Some(Unit::SmallCargo));
         assert_eq!(parse_unit("rocketLauncher"), Some(Unit::RocketLauncher));
-        let quote = building_quote("3", &planet(), &research(), Building::MetalMine, 1).unwrap();
+        let quote = building_quote("3", &context(), Building::MetalMine).unwrap();
         assert_eq!(quote.input.item_type, "metal_mine");
         assert_eq!(quote.api_id, "metalMine");
     }
 
     #[test]
     fn quotes_use_economy_formulas() {
-        let mut state = planet();
-        for building in ["metal_mine", "robotics_factory", "nanite_factory"] {
-            state.buildings.insert(building.to_string(), 0);
+        let mut state = context();
+        for building in [
+            Building::MetalMine,
+            Building::RoboticsFactory,
+            Building::NaniteFactory,
+        ] {
+            set_building(&mut state, building, 0);
         }
-        let quote = building_quote("3", &state, &research(), Building::MetalMine, 1).unwrap();
+        let quote = building_quote("3", &state, Building::MetalMine).unwrap();
         assert_eq!(quote.input.target_level, Some(1));
         assert_eq!(quote.input.metal_cost, 60);
         assert_eq!(quote.input.crystal_cost, 15);
         assert_eq!(quote.input.duration_seconds, 108);
 
-        let ships = unit(&planet(), Unit::SmallCargo, 2).unwrap();
+        let ships = unit(&context(), Unit::SmallCargo, 2).unwrap();
         assert_eq!(ships.input.metal_cost, 4_000);
         assert_eq!(ships.input.crystal_cost, 4_000);
         assert_eq!(ships.input.quantity, Some(2));
@@ -510,24 +572,29 @@ mod tests {
 
     #[test]
     fn values_that_used_to_differ_come_from_the_rules_table() {
-        let cannon = unit(&planet(), Unit::IonCannon, 1).unwrap().input;
+        let cannon = unit(&context(), Unit::IonCannon, 1).unwrap().input;
         assert_eq!((cannon.metal_cost, cannon.crystal_cost), (5_000, 3_000));
 
-        let mut levels = research();
-        levels.levels.insert("hyperspace_drive".to_string(), 6);
-        assert!(unit_quote("3", &planet(), &levels, Unit::Deathstar, 1, MAX, 1).is_ok());
+        let mut levels = context();
+        levels
+            .research
+            .levels
+            .insert("hyperspace_drive".to_string(), 6);
+        assert!(unit(&levels, Unit::Deathstar, 1).is_ok());
 
-        levels.levels.insert("graviton_technology".to_string(), 1);
-        let graviton =
-            research_quote("3", &planet(), &levels, Technology::GravitonTechnology, 1).unwrap();
+        levels
+            .research
+            .levels
+            .insert("graviton_technology".to_string(), 1);
+        let graviton = research_quote("3", &levels, Technology::GravitonTechnology).unwrap();
         assert_eq!(graviton.input.target_level, Some(2));
         assert_eq!(graviton.input.energy_required, 900_000);
     }
 
     #[test]
     fn prerequisites_and_limits_are_enforced_before_persistence() {
-        let mut state = planet();
-        state.buildings.insert("shipyard".to_string(), 0);
+        let mut state = context();
+        set_building(&mut state, Building::Shipyard, 0);
         let error = unit(&state, Unit::SmallCargo, 1).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -535,15 +602,18 @@ mod tests {
         );
         for quantity in [0, -1, MAX + 1] {
             assert_eq!(
-                unit(&planet(), Unit::SmallCargo, quantity),
+                unit(&context(), Unit::SmallCargo, quantity),
                 Err(CatalogError::InvalidQuantity { max: MAX })
             );
         }
 
-        let mut state = planet();
+        let mut state = context();
         assert!(unit(&state, Unit::SmallShieldDome, 2).is_err());
         assert!(unit(&state, Unit::SmallShieldDome, 1).is_ok());
-        state.defences.insert("small_shield_dome".to_string(), 1);
+        state
+            .planet
+            .defences
+            .insert("small_shield_dome".to_string(), 1);
         assert!(matches!(
             unit(&state, Unit::SmallShieldDome, 1),
             Err(CatalogError::NoRoom(_))
@@ -554,13 +624,118 @@ mod tests {
     fn a_refused_order_names_what_is_missing() {
         let mut state = planet();
         state.metal = 10;
-        let order = unit(&planet(), Unit::RocketLauncher, 1).unwrap().input;
+        let order = unit(&context(), Unit::RocketLauncher, 1).unwrap().input;
         assert_eq!(
             map_order_error(GameplayWriteError::InsufficientResources, &state, &order),
             GatewayGameplayError::BadRequest(
                 "Insufficient resources or available energy. Missing: 1990 metal".to_string()
             )
         );
+    }
+
+    #[test]
+    fn settings_and_bonuses_change_price_and_time() {
+        let mut state = context();
+        let base = building_quote("3", &state, Building::ResearchLab)
+            .unwrap()
+            .input;
+        let research = research_quote("3", &state, Technology::LaserTechnology)
+            .unwrap()
+            .input;
+        state.economy.building_cost_multiplier = 2.0;
+        state.economy.research_cost_multiplier = 3.0;
+        let dear = building_quote("3", &state, Building::ResearchLab)
+            .unwrap()
+            .input;
+        assert_eq!(dear.metal_cost, base.metal_cost * 2);
+        assert_eq!(
+            dear.duration_seconds, base.duration_seconds,
+            "a price is not a time"
+        );
+        let dear = research_quote("3", &state, Technology::LaserTechnology)
+            .unwrap()
+            .input;
+        assert_eq!(dear.metal_cost, research.metal_cost * 3);
+
+        let near = |left: i64, right: f64| assert!((left as f64 - right).abs() <= 1.0);
+        state.economy.building_time_multiplier = 4.0;
+        state.speeds.building = 2.0;
+        let slow = building_quote("3", &state, Building::ResearchLab)
+            .unwrap()
+            .input;
+        near(slow.duration_seconds, base.duration_seconds as f64 * 2.0);
+        state.economy.research_time_multiplier = 0.5;
+        let fast = research_quote("3", &state, Technology::LaserTechnology)
+            .unwrap()
+            .input;
+        near(
+            fast.duration_seconds,
+            research.duration_seconds as f64 * 0.5,
+        );
+        let ship = unit(&state, Unit::Deathstar, 1).unwrap().input;
+        state.speeds.units = 2.0;
+        let faster = unit(&state, Unit::Deathstar, 1).unwrap().input;
+        near(faster.duration_seconds, ship.duration_seconds as f64 / 2.0);
+        state.economy.max_units_per_order = 3;
+        assert_eq!(
+            unit(&state, Unit::SmallCargo, 4),
+            Err(CatalogError::InvalidQuantity { max: 3 })
+        );
+    }
+
+    #[test]
+    fn linked_laboratories_shorten_research() {
+        let mut state = context();
+        state
+            .research
+            .levels
+            .insert("intergalactic_research_network".to_string(), 0);
+        state
+            .research
+            .levels
+            .insert("plasma_technology".to_string(), 0);
+        state.other_laboratories = vec![Laboratory {
+            planet_id: 9,
+            level: 20,
+        }];
+        let seconds = |state: &GameplayOrderContext| {
+            research_quote("3", state, Technology::PlasmaTechnology)
+                .unwrap()
+                .input
+                .duration_seconds as f64
+        };
+        let alone = seconds(&state);
+        state
+            .research
+            .levels
+            .insert("intergalactic_research_network".to_string(), 1);
+        // 1 + 20 against 1 + 20 + 20 laboratory levels.
+        assert!((seconds(&state) - alone * 21.0 / 41.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn a_full_planet_and_vacation_are_conflicts() {
+        let mut state = context();
+        state.planet.fields_base = 220; // 16 buildings of level 20, 100 from terraformers
+        assert_eq!(state.planet.used_fields(), state.planet.total_fields());
+        assert!(matches!(
+            building_quote("3", &state, Building::MetalMine),
+            Err(CatalogError::NotNow(reason)) if reason.contains("terraformer")
+        ));
+        assert!(building_quote("3", &state, Building::Terraformer).is_ok());
+        state.on_vacation = true;
+        assert!(matches!(
+            building_quote("3", &state, Building::Terraformer),
+            Err(CatalogError::NotNow(_))
+        ));
+        assert!(matches!(
+            research_quote("3", &state, Technology::LaserTechnology),
+            Err(CatalogError::NotNow(_))
+        ));
+        assert!(matches!(
+            unit(&state, Unit::SmallCargo, 1),
+            Err(CatalogError::NotNow(_))
+        ));
     }
 
     #[test]

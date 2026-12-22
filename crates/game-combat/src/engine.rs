@@ -14,7 +14,8 @@
 //!    same distribution as firing one unit at a time. (Counts of more than
 //!    16,384 coin flips come from a normal distribution, see `rng`.)
 //! 2. **Apply them.** Each shot strikes a uniformly chosen unit of its target
-//!    group, whose own shield and hull are tracked.
+//!    group, whose own shield and hull are tracked. The shots on a group land in
+//!    random order, whoever fired them: see `Mixed`.
 //!
 //! Both sides' shots are counted before any is applied, which makes fire
 //! simultaneous.
@@ -28,6 +29,8 @@
 //! the group. Small groups are always kept whole, and samples are enlarged
 //! again as a side shrinks, up to tracking every unit once they all fit.
 //! Sampling error is at most about `1 / sqrt(s)` of a group.
+
+use std::collections::BTreeMap;
 
 use crate::rng::BattleRng;
 
@@ -94,6 +97,62 @@ pub(crate) struct Fight {
 struct Tracked {
     hull: u64,
     shield: u64,
+}
+
+/// Shots of several strengths, drawn one by one in random order: every order of
+/// the individual shots is equally likely.
+///
+/// A complete binary tree over the strengths. Each node holds the shots left
+/// below it, so one draw costs the depth of the tree and no memory per shot.
+struct Mixed {
+    weapons: Vec<u64>,
+    /// Node 1 is the root, the children of `n` are `2n` and `2n + 1`, and the
+    /// last `leaves` nodes belong to `weapons`.
+    left: Vec<u64>,
+    leaves: usize,
+}
+
+impl Mixed {
+    fn new(shots: BTreeMap<u64, u64>) -> Self {
+        let leaves = shots.len().next_power_of_two();
+        let mut left = vec![0; 2 * leaves];
+        for (slot, count) in left[leaves..].iter_mut().zip(shots.values()) {
+            *slot = *count;
+        }
+        for node in (1..leaves).rev() {
+            left[node] = left[2 * node] + left[2 * node + 1];
+        }
+        Self {
+            weapons: shots.into_keys().collect(),
+            left,
+            leaves,
+        }
+    }
+
+    /// Strength of the next shot, or `None` when all have landed.
+    #[inline]
+    fn next(&mut self, rng: &mut BattleRng) -> Option<u64> {
+        let total = self.left[1];
+        if total == 0 {
+            return None;
+        }
+        self.left[1] -= 1;
+        if self.leaves == 1 {
+            return Some(self.weapons[0]);
+        }
+        let mut shot = rng.below(total);
+        let mut node = 1;
+        while node < self.leaves {
+            node *= 2;
+            let first = self.left[node];
+            if shot >= first {
+                shot -= first;
+                node += 1;
+            }
+            self.left[node] -= 1;
+        }
+        Some(self.weapons[node - self.leaves])
+    }
 }
 
 struct Force<'a> {
@@ -290,24 +349,27 @@ impl Force<'_> {
         let full_hull = self.stats.hull;
         let mut standing = units;
         let mut absorbed = 0_u128;
-        'fire: for (weapon, shots) in volley {
-            for _ in 0..rng.scale(*shots, units, self.count) {
-                let unit = &mut self.tracked[rng.below(units) as usize];
-                if unit.hull == 0 {
-                    continue;
-                }
-                let blocked = (*weapon).min(unit.shield);
-                unit.shield -= blocked;
-                absorbed += u128::from(blocked);
-                unit.hull = unit.hull.saturating_sub(weapon - blocked);
-                let damaged = u128::from(unit.hull) * 10 < u128::from(full_hull) * 7;
-                // Also true for a hull of zero.
-                if damaged && rng.below(full_hull) >= unit.hull {
-                    unit.hull = 0;
-                    standing -= 1;
-                    if standing == 0 {
-                        break 'fire;
-                    }
+        let mut incoming = BTreeMap::new();
+        for (weapon, shots) in volley {
+            *incoming.entry(*weapon).or_default() += rng.scale(*shots, units, self.count);
+        }
+        let mut incoming = Mixed::new(incoming);
+        while let Some(weapon) = incoming.next(rng) {
+            let unit = &mut self.tracked[rng.below(units) as usize];
+            if unit.hull == 0 {
+                continue;
+            }
+            let blocked = weapon.min(unit.shield);
+            unit.shield -= blocked;
+            absorbed += u128::from(blocked);
+            unit.hull = unit.hull.saturating_sub(weapon - blocked);
+            let damaged = u128::from(unit.hull) * 10 < u128::from(full_hull) * 7;
+            // Also true for a hull of zero.
+            if damaged && rng.below(full_hull) >= unit.hull {
+                unit.hull = 0;
+                standing -= 1;
+                if standing == 0 {
+                    break;
                 }
             }
         }
@@ -449,5 +511,41 @@ pub(crate) fn fight(
         attackers_left: attack.counts(),
         defenders_left: defence.counts(),
         sampled: attack.sampled || defence.sampled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_shots_land_in_random_order_and_all_of_them() {
+        const DRAWS: usize = 20_000;
+        let shots = BTreeMap::from([(10, 1), (20, 2), (30, 3)]);
+        let mut rng = BattleRng::from_seed(&[9; 32]);
+        // How often each strength came at each of the six places.
+        let mut seen = [[0_usize; 3]; 6];
+        for _ in 0..DRAWS {
+            let mut mixed = Mixed::new(shots.clone());
+            let mut landed = BTreeMap::new();
+            for place in &mut seen {
+                let weapon = mixed.next(&mut rng).unwrap();
+                place[weapon as usize / 10 - 1] += 1;
+                *landed.entry(weapon).or_default() += 1;
+            }
+            assert_eq!(mixed.next(&mut rng), None);
+            assert_eq!(landed, shots);
+        }
+        for place in seen {
+            for (count, share) in place.into_iter().zip(1..) {
+                let expected = (DRAWS * share / 6) as f64;
+                // Five standard deviations of the widest case.
+                assert!(
+                    (count as f64 - expected).abs() < 5.0 * 71.0,
+                    "{count} instead of {expected}"
+                );
+            }
+        }
+        assert_eq!(Mixed::new(BTreeMap::new()).next(&mut rng), None);
     }
 }

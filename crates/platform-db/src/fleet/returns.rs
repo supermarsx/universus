@@ -90,6 +90,8 @@ impl Database {
         )
         .await?;
         transaction.commit().await.map_err(map_fleet_db_error)?;
+        // As in a launch: never hold one connection while waiting for another.
+        drop(client);
         self.fleet_mission_for_user(&user_id.to_string(), universe_id, &fleet_id.to_string())
             .await
             .map_err(FleetWriteError::Database)?
@@ -97,28 +99,49 @@ impl Database {
     }
 }
 
-/// Where a returning fleet lands: its origin, or the planet below when the
-/// origin was a moon that has since been destroyed (FLT-022, MOO-046).
+/// Where a returning fleet lands: its origin; the planet below if the origin
+/// was a moon that is gone; the player's first planet if that is gone or lost
+/// as well (FLT-022, MOO-046).
 async fn lock_landing_site(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
 ) -> DbResult<(&'static str, i32)> {
-    let planet = ("planets", mission.origin_planet_id);
     match (mission.origin_kind.as_str(), mission.origin_moon_id) {
-        ("planet", _) => Ok(planet),
+        ("planet", _) => {}
         ("moon", Some(moon_id)) => {
             let standing = transaction
                 .query_opt(
-                    "SELECT id FROM moons WHERE id = $1 AND destroyed_at IS NULL FOR UPDATE",
-                    &[&moon_id],
+                    "SELECT id FROM moons
+                     WHERE id = $1 AND user_id = $2 AND destroyed_at IS NULL
+                     FOR NO KEY UPDATE",
+                    &[&moon_id, &mission.user_id],
                 )
                 .await
                 .map_err(db_error_text)?;
-            Ok(standing.map_or(planet, |_| ("moons", moon_id)))
+            if standing.is_some() {
+                return Ok(("moons", moon_id));
+            }
         }
-        ("moon", None) => Err("moon-origin fleet lost its moon identity".to_string()),
-        _ => Err("fleet origin kind is invalid".to_string()),
+        ("moon", None) => return Err("moon-origin fleet lost its moon identity".to_string()),
+        _ => return Err("fleet origin kind is invalid".to_string()),
     }
+    transaction
+        .query_opt(
+            "SELECT id FROM planets
+             WHERE universe_id = $1 AND user_id = $2
+             ORDER BY id = $3 DESC, id
+             LIMIT 1
+             FOR NO KEY UPDATE",
+            &[
+                &mission.universe_id,
+                &mission.user_id,
+                &mission.origin_planet_id,
+            ],
+        )
+        .await
+        .map_err(db_error_text)?
+        .map(|row| ("planets", row.get("id")))
+        .ok_or_else(|| "fleet owner has no planet to land on".to_string())
 }
 
 pub(crate) async fn restore_returning_fleet(
@@ -180,7 +203,8 @@ pub(crate) async fn restore_returning_fleet(
         None,
         serde_json::json!({
             "originKind": mission.origin_kind,
-            "landedOn": if table == "moons" { "moon" } else { "planet" }
+            "landedOn": if table == "moons" { "moon" } else { "planet" },
+            "locationId": location_id
         }),
     )
     .await

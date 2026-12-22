@@ -27,6 +27,8 @@ pub struct CombatReportRow {
     pub defender: CombatReportSide,
     pub rounds: serde_json::Value,
     pub defense_rebuilt: Option<serde_json::Value>,
+    /// The roll for a new moon. `None` if there was none.
+    pub moon_creation: Option<serde_json::Value>,
     pub moon_destruction: Option<serde_json::Value>,
 }
 
@@ -148,7 +150,8 @@ impl Database {
                             report.attacker_technology, report.defender_technology,
                             report.attacker_forces, report.defender_forces,
                             report.attacker_losses, report.defender_losses,
-                            report.rounds, report.defense_rebuilt, report.moon_destruction
+                            report.rounds, report.defense_rebuilt,
+                            report.moon_creation, report.moon_destruction
                      {COMBAT_SOURCE} AND report.id = $3"
                 ),
                 &[&universe_id, &user_id, &report_id],
@@ -173,6 +176,7 @@ impl Database {
             },
             rounds: row.get("rounds"),
             defense_rebuilt: row.get("defense_rebuilt"),
+            moon_creation: row.get("moon_creation"),
             moon_destruction: row.get("moon_destruction"),
         }))
     }

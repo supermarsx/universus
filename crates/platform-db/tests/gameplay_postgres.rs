@@ -1,7 +1,11 @@
-use game_economy::Unit;
+mod fleet_support;
+
+use fleet_support::World;
+use game_economy::{Building, Technology, Unit};
 use platform_db::{
-    lower_score_for_units, AccountCreateInput, Database, GameplayCompletionKind, GameplayPlanetRow,
-    GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
+    end_modifier, lower_score_for_units, save_ships_in_dock, start_modifier, AccountCreateInput,
+    Database, GameplayCompletionKind, GameplayPlanetRow, GameplayQueueInput, GameplayQueueRow,
+    GameplayVacationError, GameplayWriteError, ModifierEffect, ModifierScope,
 };
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
@@ -434,10 +438,10 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .unwrap()
         .unwrap();
     assert!(
-        (33..=34).contains(&offline.metal),
-        "one offline hour should materialize one level-one mine: {offline:?}"
+        (63..=64).contains(&offline.metal),
+        "one offline hour of base income and a level-one mine: {offline:?}"
     );
-    assert_eq!(offline.crystal, 0);
+    assert_eq!(offline.crystal, 15);
     assert_eq!(offline.deuterium, 0);
     let immediate = database
         .gameplay_planet_for_user(&accrual_account.id, &accrual_planet.id)
@@ -549,7 +553,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .await
         .unwrap()
         .unwrap();
-    assert!((33..=34).contains(&once.metal));
+    assert!((63..=64).contains(&once.metal));
 
     // A read racing an enqueue shares the same lock. The trusted integer cost
     // is deducted exactly once from the materialized stock and survives a new
@@ -594,16 +598,17 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(after_deduction.metal, 940);
-    assert_eq!(after_deduction.crystal, 985);
+    // An hour of base income came first.
+    assert_eq!(after_deduction.metal, 970);
+    assert_eq!(after_deduction.crystal, 1_000);
     let accrual_restart = db.database();
     let after_restart = accrual_restart
         .gameplay_planet_for_user(&accrual_account.id, &accrual_planet.id)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(after_restart.metal, 940);
-    assert_eq!(after_restart.crystal, 985);
+    assert_eq!(after_restart.metal, 970);
+    assert_eq!(after_restart.crystal, 1_000);
     client
         .execute(
             "DELETE FROM construction_queue WHERE planet_id = $1",
@@ -1424,6 +1429,27 @@ async fn waiting_orders_are_limited_and_follow_without_a_gap() {
             .await,
         Err(GameplayWriteError::Invalid(_))
     ));
+    // Both limits are settings.
+    set_setting(&client, "ships.max_waiting_orders", "11").await;
+    set_setting(&client, "ships.max_units_per_order", "2").await;
+    assert!(matches!(
+        player.order(&database, Unit::RocketLauncher, 3, 100).await,
+        Err(GameplayWriteError::Invalid(_))
+    ));
+    assert_eq!(player.planet(&database).await.metal, before);
+    let extra = player
+        .order(&database, Unit::RocketLauncher, 2, 100)
+        .await
+        .unwrap();
+    database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Shipyard,
+            &player.user,
+            None,
+            &extra.id,
+        )
+        .await
+        .unwrap();
     assert_eq!(player.planet(&database).await.metal, before);
 
     // A cancelled waiting order gives everything back and leaves no hole.
@@ -1780,4 +1806,1445 @@ async fn orders_from_before_the_upgrade_are_carried_over() {
         1
     );
     assert_eq!(text(&client, counts).await, "11");
+}
+
+impl Player {
+    fn building(&self, item: &str, level: i32, duration_seconds: i64) -> GameplayQueueInput {
+        GameplayQueueInput {
+            item_type: item.to_string(),
+            target_level: Some(level),
+            duration_seconds,
+            ..building_input(&self.user, &self.planet)
+        }
+    }
+
+    async fn build(
+        &self,
+        database: &Database,
+        item: &str,
+        level: i32,
+        duration_seconds: i64,
+    ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        database
+            .gameplay_enqueue_building(&self.building(item, level, duration_seconds))
+            .await
+    }
+
+    async fn building_queue(&self, database: &Database) -> Vec<(String, i32, String, i64)> {
+        database
+            .gameplay_construction_queue_for_user(&self.user)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|order| {
+                (
+                    order.item_type,
+                    order.target_level.unwrap(),
+                    order.status,
+                    order.finishes_in_seconds,
+                )
+            })
+            .collect()
+    }
+
+    /// A colony without mines and without stock.
+    async fn colony(&self, database: &Database, client: &Client) -> Player {
+        let planet = database
+            .gameplay_provision_planet_at_next_coordinate(&self.user, "Colony")
+            .await
+            .unwrap();
+        let planet_id = planet.id.parse().unwrap();
+        client
+            .execute(
+                "UPDATE planets SET last_resource_update = clock_timestamp() WHERE id = $1",
+                &[&planet_id],
+            )
+            .await
+            .unwrap();
+        Player {
+            user: self.user.clone(),
+            user_id: self.user_id,
+            planet: planet.id,
+            planet_id,
+        }
+    }
+}
+
+/// Moves everything the gameplay module times back, as if `seconds` had passed.
+async fn let_time_pass(client: &Client, seconds: f64) {
+    let past = |column: &str| format!("{column} = {column} - INTERVAL '1 second' * {seconds}");
+    let mut script = format!(
+        "UPDATE planets SET {};
+         UPDATE users SET {};
+         UPDATE gameplay_modifiers SET {}, {};
+         UPDATE space_dock_wrecks SET {};
+         UPDATE production_rate_changes SET {};",
+        past("last_resource_update"),
+        past("vacation_started_at"),
+        past("starts_at"),
+        past("ends_at"),
+        past("expires_at"),
+        past("changed_at"),
+    );
+    for queue in ["construction_queue", "research_queue", "shipyard_queue"] {
+        script.push_str(&format!(
+            "UPDATE {queue} SET {}, {}, {} WHERE status IN ('queued', 'waiting');",
+            past("start_time"),
+            past("end_time"),
+            past("paused_at")
+        ));
+    }
+    script.push_str(&format!(
+        "UPDATE shipyard_queue SET {} WHERE status = 'queued';",
+        past("next_unit_at")
+    ));
+    client.batch_execute(&script).await.unwrap();
+}
+
+async fn set_setting(client: &Client, key: &str, value: &str) {
+    let updated = client
+        .execute(
+            "UPDATE config_parameters SET current_value = $2 WHERE parameter_key = $1",
+            &[&key, &value],
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated, 1, "{key}");
+}
+
+fn assert_conflict<T: std::fmt::Debug>(result: Result<T, GameplayWriteError>, part: &str) {
+    assert!(
+        matches!(&result, Err(GameplayWriteError::Conflict(message)) if message.contains(part)),
+        "{result:?} does not say {part:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_planet_needs_a_terraformer() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Settler").await;
+    let planet = player.planet(&database).await;
+    assert_eq!((planet.used_fields(), planet.total_fields()), (0, 163));
+    client
+        .execute(
+            "UPDATE planets SET robotics_factory = 160 WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    // Three fields are free. Levels in the queue count as used.
+    for level in 1..=3 {
+        player
+            .build(&database, "shipyard", level, 100)
+            .await
+            .unwrap();
+    }
+    let before = player.planet(&database).await.metal;
+    assert_conflict(
+        player.build(&database, "metal_mine", 1, 100).await,
+        "building fields",
+    );
+    assert_eq!(player.planet(&database).await.metal, before, "nothing paid");
+    player
+        .build(&database, "terraformer", 1, 100)
+        .await
+        .unwrap();
+    // Its fields exist only when it is finished.
+    assert_conflict(
+        player.build(&database, "metal_mine", 1, 100).await,
+        "building fields",
+    );
+    let_time_pass(&client, 401.0).await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((result.buildings, result.failed), (4, 0));
+    let planet = player.planet(&database).await;
+    assert_eq!((planet.used_fields(), planet.total_fields()), (164, 168));
+    player.build(&database, "metal_mine", 1, 100).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_colony_without_mines_earns_the_base_income() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Settler").await;
+    let colony = player.colony(&database, &client).await;
+    let_time_pass(&client, 10.0 * 3_600.0).await;
+    let planet = colony.planet(&database).await;
+    assert_eq!((planet.metal, planet.crystal), (300, 150));
+    assert_eq!(planet.deuterium, 0);
+    let rates = database
+        .gameplay_resource_projection_for_user(&colony.user, &colony.planet)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((rates.metal_per_hour, rates.crystal_per_hour), (30, 15));
+    assert_eq!(rates.base_metal_per_hour, 30);
+}
+
+/// Metal, crystal and deuterium of ten hours on a planet with one mine each.
+async fn ten_hours(database: &Database, client: &Client, player: &Player) -> [i64; 3] {
+    client
+        .execute(
+            "UPDATE planets
+             SET metal = 0, crystal = 0, deuterium = 0, metal_mine = 5, crystal_mine = 5,
+                 deuterium_synthesizer = 5, solar_plant = 20, metal_storage = 10,
+                 crystal_storage = 10, deuterium_tank = 10, temperature = 40, temperature_min = 0,
+                 metal_production_remainder = 0, crystal_production_remainder = 0,
+                 deuterium_production_remainder = 0,
+                 last_resource_update = clock_timestamp()
+             WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    let_time_pass(client, 36_000.0).await;
+    let planet = player.planet(database).await;
+    [planet.metal, planet.crystal, planet.deuterium]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_production_setting_changes_what_a_planet_earns() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Miner").await;
+    let near = |amounts: [i64; 3], expected: [f64; 3], what: &str| {
+        for (amount, expected) in amounts.iter().zip(expected) {
+            // The planet earns a little more while the test runs.
+            let difference = *amount as f64 - expected;
+            assert!((-1.0..=5.0).contains(&difference), "{what}: {amounts:?}");
+        }
+    };
+    let base = ten_hours(&database, &client, &player).await;
+    let [metal, crystal, deuterium] = base.map(|amount| amount as f64);
+    assert!(metal > 300.0 && crystal > 150.0 && deuterium > 0.0);
+    for (key, expected) in [
+        (
+            "resources.production_multiplier",
+            [metal * 2.0, crystal * 2.0, deuterium * 2.0],
+        ),
+        // The base income is not a mine's.
+        (
+            "resources.metal_multiplier",
+            [metal * 2.0 - 300.0, crystal, deuterium],
+        ),
+        (
+            "resources.crystal_multiplier",
+            [metal, crystal * 2.0 - 150.0, deuterium],
+        ),
+        (
+            "resources.deuterium_multiplier",
+            [metal, crystal, deuterium * 2.0],
+        ),
+    ] {
+        set_setting(&client, key, "2.0").await;
+        near(ten_hours(&database, &client, &player).await, expected, key);
+        set_setting(&client, key, "1.0").await;
+    }
+    client
+        .batch_execute("UPDATE universes SET speed = 3")
+        .await
+        .unwrap();
+    near(
+        ten_hours(&database, &client, &player).await,
+        [metal * 3.0, crystal * 3.0, deuterium * 3.0],
+        "universe speed",
+    );
+    client
+        .batch_execute("UPDATE universes SET speed = 1")
+        .await
+        .unwrap();
+
+    set_setting(&client, "resources.production_multiplier", "a lot").await;
+    assert!(database
+        .gameplay_planet_for_user(&player.user, &player.planet)
+        .await
+        .is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modifiers_feed_the_displayed_rate_and_the_credited_amount() {
+    let db = TestDatabase::create().await;
+    let mut client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Booster").await;
+    let other = rich_player(&db, &client, "Plain").await;
+    let base = ten_hours(&database, &client, &player).await;
+
+    // Five of ten hours with +20%, and all ten with +10% for the universe.
+    ten_hours(&database, &client, &player).await;
+    client
+        .execute(
+            "UPDATE planets SET metal = 0, metal_production_remainder = 0,
+                    last_resource_update = clock_timestamp() WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    let universe_id = player.planet(&database).await.universe_id;
+    let transaction = client.transaction().await.unwrap();
+    start_modifier(
+        &transaction,
+        ModifierScope::Player(player.user_id),
+        ModifierEffect::Metal,
+        20.0,
+        "test booster",
+        Some(18_000),
+    )
+    .await
+    .unwrap();
+    let event = start_modifier(
+        &transaction,
+        ModifierScope::Universe(universe_id),
+        ModifierEffect::Metal,
+        10.0,
+        "test event",
+        None,
+    )
+    .await
+    .unwrap();
+    start_modifier(
+        &transaction,
+        ModifierScope::Player(player.user_id),
+        ModifierEffect::BuildingTime,
+        100.0,
+        "test officer",
+        None,
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+
+    let mine = (base[0] - 300) as f64;
+    let rate = |projection: platform_db::GameplayResourceProjectionRow| projection.metal_per_hour;
+    let shown = rate(
+        database
+            .gameplay_resource_projection_for_user(&player.user, &player.planet)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert!((shown as f64 - (30.0 + mine / 10.0 * 1.3)).abs() <= 1.0);
+    let_time_pass(&client, 36_000.0).await;
+    let earned = player.planet(&database).await.metal as f64;
+    let expected = 300.0 + mine * 1.2;
+    assert!(
+        (-1.0..=5.0).contains(&(earned - expected)),
+        "{earned} {expected}"
+    );
+
+    let speeds = |player: &Player| {
+        let (database, user, planet) =
+            (database.clone(), player.user.clone(), player.planet.clone());
+        async move {
+            database
+                .gameplay_order_context(&user, &planet)
+                .await
+                .unwrap()
+                .unwrap()
+                .speeds
+        }
+    };
+    assert_eq!(speeds(&player).await.building, 2.0);
+    assert_eq!(speeds(&player).await.research, 1.0);
+    assert_eq!(speeds(&other).await.building, 1.0);
+
+    let transaction = client.transaction().await.unwrap();
+    assert!(end_modifier(&transaction, event).await.unwrap());
+    assert!(!end_modifier(&transaction, event).await.unwrap());
+    transaction.commit().await.unwrap();
+    let after = rate(
+        database
+            .gameplay_resource_projection_for_user(&player.user, &player.planet)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert!((after as f64 - (30.0 + mine / 10.0)).abs() <= 1.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn buildings_wait_for_each_other_up_to_the_saved_limit() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Planner").await;
+    set_setting(&client, "buildings.max_queue_size", "3").await;
+    let first = player.build(&database, "metal_mine", 1, 100).await.unwrap();
+    let second = player.build(&database, "metal_mine", 2, 200).await.unwrap();
+    player.build(&database, "shipyard", 1, 50).await.unwrap();
+    assert_eq!(first.status, "queued");
+    assert_eq!(
+        (second.status.as_str(), second.finishes_in_seconds),
+        ("waiting", 300)
+    );
+    assert_conflict(
+        player.build(&database, "crystal_mine", 1, 1).await,
+        "at most 3 orders",
+    );
+    assert_eq!(
+        player.build(&database, "metal_mine", 1, 1).await,
+        Err(GameplayWriteError::QueueBusy)
+    );
+
+    // Without level 1 there is no level 2, which was not paid yet. The shipyard
+    // starts and is paid now.
+    assert_eq!(player.planet(&database).await.metal, RICH - 60);
+    let cancelled = database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Building,
+            &player.user,
+            None,
+            &first.id,
+        )
+        .await
+        .unwrap();
+    assert_eq!((cancelled.metal, cancelled.crystal), (60, 15));
+    let planet = player.planet(&database).await;
+    assert_eq!((planet.metal, planet.crystal), (RICH - 60, RICH - 15));
+    let queue = player.building_queue(&database).await;
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        (queue[0].0.as_str(), queue[0].2.as_str()),
+        ("shipyard", "queued")
+    );
+    set_setting(&client, "buildings.max_queue_size", "1").await;
+    assert_conflict(
+        player.build(&database, "crystal_mine", 1, 1).await,
+        "at most 1 orders",
+    );
+    set_setting(&client, "buildings.max_queue_size", "5").await;
+
+    // Downtime costs nothing: the next one starts when the one before it ended.
+    player.build(&database, "metal_mine", 1, 100).await.unwrap();
+    player.build(&database, "metal_mine", 2, 200).await.unwrap();
+    let_time_pass(&client, 160.0).await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((result.buildings, result.failed), (2, 0));
+    let queue = player.building_queue(&database).await;
+    assert_eq!(queue[0].1, 2);
+    assert!((185..=190).contains(&queue[0].3), "{queue:?}");
+}
+
+/// A waiting level whose predecessor fails for good is refunded with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_building_takes_its_later_levels_along() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let victim = rich_player(&db, &client, "Victim").await;
+    victim.build(&database, "metal_mine", 1, 0).await.unwrap();
+    victim.build(&database, "metal_mine", 2, 0).await.unwrap();
+    victim.build(&database, "crystal_mine", 1, 0).await.unwrap();
+    poison_planet(
+        &client,
+        victim.planet_id,
+        "NEW.metal_mine IS DISTINCT FROM OLD.metal_mine",
+    )
+    .await;
+    process_until_failed(&database, &client).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    let planet = victim.planet(&database).await;
+    assert_eq!(planet.buildings["metal_mine"], 0);
+    assert_eq!(planet.buildings["crystal_mine"], 1);
+    assert_eq!((planet.metal, planet.crystal), (RICH - 60, RICH - 15));
+    assert!(victim.building_queue(&database).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn linked_laboratories_take_part_in_research() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Scholar").await;
+    let far = player.colony(&database, &client).await;
+    let small = player.colony(&database, &client).await;
+    client
+        .batch_execute(&format!(
+            "UPDATE planets SET research_lab = 8 WHERE id = {};
+             UPDATE planets SET research_lab = 6, metal = 1000000, crystal = 1000000
+             WHERE id = {};
+             UPDATE planets SET research_lab = 3, metal = 1000000, crystal = 1000000
+             WHERE id = {};
+             UPDATE research SET intergalactic_research_network = 1 WHERE user_id = {};",
+            player.planet_id, far.planet_id, small.planet_id, player.user_id
+        ))
+        .await
+        .unwrap();
+    let level = || async {
+        let context = database
+            .gameplay_research_context(&player.user)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(context.planet.id, player.planet, "the highest laboratory");
+        context.laboratory_level(Technology::EnergyTechnology)
+    };
+    assert_eq!(level().await, 8 + 6);
+    client
+        .batch_execute("UPDATE research SET intergalactic_research_network = 2")
+        .await
+        .unwrap();
+    assert_eq!(level().await, 8 + 6 + 3);
+    client
+        .batch_execute("UPDATE research SET intergalactic_research_network = 1")
+        .await
+        .unwrap();
+
+    let research = player.building("energy_technology", 1, 1_000);
+    let order = database.gameplay_enqueue_research(&research).await.unwrap();
+    assert_eq!(
+        text(
+            &client,
+            "SELECT linked_planet_ids::TEXT FROM research_queue"
+        )
+        .await,
+        format!("{{{}}}", far.planet_id)
+    );
+    assert_conflict(far.build(&database, "research_lab", 7, 100).await, "");
+    // The third laboratory is not used. While it is upgraded it cannot be.
+    small
+        .build(&database, "research_lab", 4, 100)
+        .await
+        .unwrap();
+    database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Research,
+            &player.user,
+            None,
+            &order.id,
+        )
+        .await
+        .unwrap();
+    far.build(&database, "research_lab", 7, 100).await.unwrap();
+    assert_eq!(level().await, 8, "both others are being upgraded");
+}
+
+async fn start_vacation(database: &Database, player: &Player) {
+    let vacation = database
+        .gameplay_start_vacation(&player.user)
+        .await
+        .unwrap();
+    assert!(vacation.active);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_vacation_everything_stands_still() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Traveller").await;
+    client
+        .execute(
+            "UPDATE planets SET metal = 1000, crystal = 1000, deuterium = 1000, metal_mine = 5,
+                    solar_plant = 9, fusion_reactor = 3, research_lab = 1, shipyard = 1
+             WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    player
+        .build(&database, "robotics_factory", 1, 100)
+        .await
+        .unwrap();
+    player
+        .build(&database, "robotics_factory", 2, 300)
+        .await
+        .unwrap();
+    let research = player.building("energy_technology", 1, 500);
+    database.gameplay_enqueue_research(&research).await.unwrap();
+    let mut units = player.units(Unit::RocketLauncher, 4, 400);
+    units.metal_cost = 100;
+    let units = database.gameplay_enqueue_ships(&units).await.unwrap();
+    let_time_pass(&client, 40.0).await;
+
+    start_vacation(&database, &player).await;
+    assert_eq!(
+        database.gameplay_start_vacation(&player.user).await,
+        Err(GameplayVacationError::AlreadyActive)
+    );
+    let before = player.planet(&database).await;
+    let stock = |planet: &GameplayPlanetRow| (planet.metal, planet.crystal, planet.deuterium);
+    let_time_pass(&client, 24.0 * 3_600.0).await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!(result, Default::default());
+    let after = player.planet(&database).await;
+    assert_eq!(stock(&after), stock(&before));
+    assert_eq!(after.buildings, before.buildings);
+    let rates = database
+        .gameplay_resource_projection_for_user(&player.user, &player.planet)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rates.on_vacation);
+    assert_eq!((rates.metal_per_hour, rates.deuterium_per_hour), (0, 0));
+    let queue = player.building_queue(&database).await;
+    assert!(queue.iter().all(|order| order.2 == "paused"), "{queue:?}");
+    assert!(
+        (58..=60).contains(&queue[0].3) && (358..=360).contains(&queue[1].3),
+        "{queue:?}"
+    );
+
+    // No orders and no cancels.
+    let refusal = "vacation";
+    assert_conflict(player.build(&database, "shipyard", 2, 1).await, refusal);
+    assert_conflict(database.gameplay_enqueue_research(&research).await, refusal);
+    assert_conflict(
+        player.order(&database, Unit::RocketLauncher, 1, 1).await,
+        refusal,
+    );
+    assert_conflict(
+        database
+            .gameplay_cancel_order(
+                GameplayCompletionKind::Shipyard,
+                &player.user,
+                None,
+                &units.id,
+            )
+            .await,
+        refusal,
+    );
+
+    // 24 hours are not enough, and neither is a minute less than 48.
+    for seconds in [0.0, 24.0 * 3_600.0 - 60.0] {
+        let_time_pass(&client, seconds).await;
+        let started = database.gameplay_vacation(&player.user).await.unwrap();
+        assert_eq!(
+            database.gameplay_end_vacation(&player.user).await,
+            Err(GameplayVacationError::TooEarly {
+                earliest_end_at: started.earliest_end_at.unwrap()
+            })
+        );
+    }
+    let_time_pass(&client, 61.0).await;
+    let ended = database.gameplay_end_vacation(&player.user).await.unwrap();
+    assert!(!ended.active);
+    assert_eq!(ended.started_at, None);
+    let home = player.planet(&database).await;
+    assert!(home.metal - before.metal <= 1, "nothing for the vacation");
+    let queue = player.building_queue(&database).await;
+    assert_eq!(
+        (queue[0].2.as_str(), queue[1].2.as_str()),
+        ("queued", "waiting")
+    );
+    assert!(
+        (57..=60).contains(&queue[0].3) && (357..=360).contains(&queue[1].3),
+        "{queue:?}"
+    );
+    // Two of the four launchers were due 160 seconds after the vacation.
+    let_time_pass(&client, 165.0).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    let planet = player.planet(&database).await;
+    assert_eq!(planet.defences["rocket_launcher"], 2);
+    assert_eq!(planet.buildings["robotics_factory"], 1);
+    assert_eq!(
+        database.gameplay_end_vacation(&player.user).await,
+        Err(GameplayVacationError::NotActive)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vacation_protects_and_waits_for_fleets() {
+    let world = World::create().await;
+    world
+        .stock(
+            world.attacker.planet_id,
+            "light_fighter = 10, small_cargo = 10, espionage_probe = 10",
+        )
+        .await;
+    let fleet = world
+        .launch(world.mission("a", "attack", "planet", &[("light_fighter", 1)]))
+        .await
+        .unwrap();
+    // The attacker has a fleet out; the refusal names it.
+    match world
+        .database
+        .gameplay_start_vacation(&world.attacker.id)
+        .await
+    {
+        Err(GameplayVacationError::FleetsInFlight(fleets)) => {
+            assert_eq!(fleets.len(), 1);
+            assert_eq!(fleets[0].fleet_id, fleet.id);
+            assert_eq!(fleets[0].mission, "attack");
+            assert_eq!(fleets[0].target, world.defender.coordinates);
+        }
+        other => panic!("{other:?}"),
+    }
+    // The defender may leave, although a fleet is on its way.
+    world
+        .database
+        .gameplay_start_vacation(&world.defender.id)
+        .await
+        .unwrap();
+    for (mission, ship) in [
+        ("attack", "light_fighter"),
+        ("espionage", "espionage_probe"),
+    ] {
+        let refused = world
+            .launch(world.mission(mission, mission, "planet", &[(ship, 1)]))
+            .await;
+        assert_eq!(refused.unwrap_err(), "TargetProtected", "{mission}");
+    }
+    world.make_due().await;
+    world.tick().await;
+    world.make_due().await;
+    world.tick().await;
+    world
+        .database
+        .gameplay_start_vacation(&world.attacker.id)
+        .await
+        .expect("the fleet is back");
+    let refused = world
+        .launch(world.mission("own", "transport", "planet", &[("small_cargo", 1)]))
+        .await;
+    assert_eq!(refused.unwrap_err(), "VacationMode");
+}
+
+/// A vacation starts and ends while orders complete and are cancelled. Every
+/// order is delivered or refunded, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vacation_racing_completions_and_cancels_never_pays_twice() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let player = rich_player(&db, &client, "Racer").await;
+    let database = db.database();
+    let leaving = db.database();
+    let cancelling = db.database();
+    let workers = [db.database(), db.database()];
+    let pause =
+        |milliseconds: u64| tokio::time::sleep(std::time::Duration::from_millis(milliseconds));
+    let (mut completed, mut cancelled, mut paused) = (0, 0, 0);
+    for round in 0..40_u64 {
+        let level = player.planet(&database).await.buildings["metal_mine"];
+        let units = round % 2 == 0;
+        let (kind, order) = if units {
+            let order = player.order(&database, Unit::RocketLauncher, 4, 1).await;
+            (GameplayCompletionKind::Shipyard, order.unwrap())
+        } else {
+            let order = player.build(&database, "metal_mine", level + 1, 1).await;
+            player
+                .build(&database, "metal_mine", level + 2, 1)
+                .await
+                .unwrap();
+            (GameplayCompletionKind::Building, order.unwrap())
+        };
+        client
+            .batch_execute(
+                "UPDATE construction_queue
+                 SET end_time = clock_timestamp()::TIMESTAMP + INTERVAL '60 milliseconds'
+                 WHERE status = 'queued';
+                 UPDATE shipyard_queue
+                 SET start_time = clock_timestamp()::TIMESTAMP - INTERVAL '940 milliseconds',
+                     end_time = clock_timestamp()::TIMESTAMP + INTERVAL '60 milliseconds'
+                 WHERE status = 'queued';",
+            )
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let work = |worker: Database| async move {
+            while started.elapsed() < std::time::Duration::from_millis(160) {
+                let result = worker.process_due_gameplay_queues(10).await.unwrap();
+                assert_eq!(result.failed, 0);
+            }
+        };
+        let cancel = |delay: u64| {
+            let (cancelling, user, id) =
+                (cancelling.clone(), player.user.clone(), order.id.clone());
+            async move {
+                pause(delay).await;
+                match cancelling
+                    .gameplay_cancel_order(kind, &user, None, &id)
+                    .await
+                {
+                    Ok(_) => true,
+                    Err(GameplayWriteError::Conflict(_)) => false,
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+        };
+        let (vacation, first, (), ()) = tokio::join!(
+            async {
+                pause(round * 13 % 110).await;
+                leaving.gameplay_start_vacation(&player.user).await
+            },
+            cancel(round * 7 % 120),
+            work(workers[0].clone()),
+            work(workers[1].clone()),
+        );
+        vacation.unwrap();
+        let open = "SELECT ((SELECT COUNT(*) FROM construction_queue WHERE paused_at IS NOT NULL)
+                    + (SELECT COUNT(*) FROM shipyard_queue WHERE paused_at IS NOT NULL))::TEXT";
+        if text(&client, open).await != "0" {
+            paused += 1;
+        }
+        client
+            .batch_execute(
+                "UPDATE users SET vacation_started_at = now() - INTERVAL '3 days'
+                 WHERE vacation_mode",
+            )
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let work = |worker: Database| async move {
+            while started.elapsed() < std::time::Duration::from_millis(160) {
+                let result = worker.process_due_gameplay_queues(10).await.unwrap();
+                assert_eq!(result.failed, 0);
+            }
+        };
+        let (vacation, second, (), ()) = tokio::join!(
+            async {
+                pause(round * 5 % 60).await;
+                leaving.gameplay_end_vacation(&player.user).await
+            },
+            cancel(round * 11 % 120),
+            work(workers[0].clone()),
+            work(workers[1].clone()),
+        );
+        vacation.unwrap();
+        assert!(!(first && second), "one order cancelled twice");
+        if first || second {
+            cancelled += 1;
+        } else {
+            completed += 1;
+        }
+        let_time_pass(&client, 10.0).await;
+        database.process_due_gameplay_queues(10).await.unwrap();
+
+        assert!(player.building_queue(&database).await.is_empty());
+        let planet = player.planet(&database).await;
+        let built = i64::from(planet.buildings["metal_mine"]);
+        if !(units || first || second) {
+            assert_eq!(built, i64::from(level) + 2, "round {round}");
+        }
+        let launchers = planet.defences["rocket_launcher"];
+        assert_eq!(
+            planet.metal + built * 60 + launchers * 2_000,
+            RICH,
+            "round {round}"
+        );
+    }
+    println!("completed {completed}, cancelled {cancelled}, paused {paused}");
+    assert!(completed > 0 && cancelled > 0 && paused > 0);
+}
+
+/// A poisoned order neither fails in vacation nor stops the orders of others,
+/// and is refunded once afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_poisoned_order_waits_for_the_end_of_the_vacation() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let victim = rich_player(&db, &client, "Poisoned").await;
+    let healthy = rich_player(&db, &client, "Healthy").await;
+    for player in [&victim, &healthy] {
+        player.build(&database, "metal_mine", 1, 0).await.unwrap();
+    }
+    poison_planet(
+        &client,
+        victim.planet_id,
+        "NEW.metal_mine IS DISTINCT FROM OLD.metal_mine",
+    )
+    .await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((result.buildings, result.failed), (1, 0));
+    start_vacation(&database, &victim).await;
+    let_time_pass(&client, 49.0 * 3_600.0).await;
+    for _ in 0..8 {
+        client
+            .batch_execute("UPDATE construction_queue SET next_attempt_at = NULL")
+            .await
+            .unwrap();
+        let result = database.process_due_gameplay_queues(10).await.unwrap();
+        assert_eq!(result, Default::default());
+    }
+    assert_eq!(victim.building_queue(&database).await.len(), 1);
+    database.gameplay_end_vacation(&victim.user).await.unwrap();
+    process_until_failed(&database, &client).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    let planet = victim.planet(&database).await;
+    assert_eq!((planet.metal, planet.crystal), (RICH, RICH));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_space_dock_returns_part_of_the_lost_ships() {
+    let db = TestDatabase::create().await;
+    let mut client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Admiral").await;
+    let lose = [
+        (Unit::LightFighter, 101),
+        (Unit::Cruiser, 1),
+        (Unit::RocketLauncher, 50),
+    ];
+    // Without a dock nothing is saved.
+    let transaction = client.transaction().await.unwrap();
+    let saved = save_ships_in_dock(&transaction, player.planet_id, &lose).await;
+    assert_eq!(saved.unwrap(), []);
+    transaction
+        .execute("UPDATE planets SET space_dock = 2", &[])
+        .await
+        .unwrap();
+    let saved = save_ships_in_dock(&transaction, player.planet_id, &lose).await;
+    assert_eq!(saved.unwrap(), [(Unit::LightFighter, 30)]);
+    transaction.commit().await.unwrap();
+
+    let dock = database
+        .gameplay_space_dock(&player.user, &player.planet)
+        .await
+        .unwrap();
+    assert_eq!((dock.level, dock.ships["light_fighter"]), (2, 30));
+    assert!((259_100..=259_200).contains(&dock.expires_in_seconds.unwrap()));
+
+    // Two claims at once bring them back once, with their points.
+    let score = player.military_score(&database).await;
+    let second = db.database();
+    let (left, right) = tokio::join!(
+        database.gameplay_claim_dock_ships(&player.user, &player.planet),
+        second.gameplay_claim_dock_ships(&player.user, &player.planet)
+    );
+    assert_eq!(i32::from(left.is_ok()) + i32::from(right.is_ok()), 1);
+    assert_eq!(player.planet(&database).await.ships["light_fighter"], 30);
+    assert_eq!(player.military_score(&database).await, score + 30 * 4);
+
+    let transaction = client.transaction().await.unwrap();
+    save_ships_in_dock(&transaction, player.planet_id, &lose)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    let_time_pass(&client, 72.0 * 3_600.0 + 1.0).await;
+    assert_conflict(
+        database
+            .gameplay_claim_dock_ships(&player.user, &player.planet)
+            .await,
+        "no ships",
+    );
+}
+
+const TRAITS: &str = "SELECT jsonb_agg(jsonb_build_array(id, fields_base, temperature,
+        temperature_min, diameter, planet_type, visual_archetype, visual_seed)
+        ORDER BY id)::TEXT FROM planets";
+
+/// Planets from before step 124 get their traits once, and nothing that is
+/// done to a planet later changes them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn planets_keep_their_traits() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(123).await;
+    let client = db.client().await;
+    client
+        .batch_execute(
+            "INSERT INTO users (username, email, password_hash)
+             VALUES ('old', 'old@example.com', 'hash');
+             INSERT INTO planets (user_id, name, galaxy, system, position, metal_mine, terraformer)
+             SELECT id, 'Home', 1, 1, 8, 0, 0 FROM users;
+             INSERT INTO planets (user_id, name, galaxy, system, position, metal_mine, terraformer)
+             SELECT id, 'Colony', 1, 1, 15, 0, 0 FROM users;
+             INSERT INTO planets (user_id, name, galaxy, system, position, metal_mine, terraformer)
+             SELECT id, 'Full', 1, 2, 15, 200, 4 FROM users;",
+        )
+        .await
+        .unwrap();
+    db.migrate().await;
+    let database = db.database();
+    let user = text(&client, "SELECT id::TEXT FROM users").await;
+    let planets = database.gameplay_planets_for_user(&user).await.unwrap();
+    let (home, colony, full) = (&planets[0], &planets[1], &planets[2]);
+    assert_eq!(home.fields_base, 163);
+    assert_eq!(home.diameter, 12_767);
+    assert!(
+        (30..=70).contains(&home.temperature),
+        "{}",
+        home.temperature
+    );
+    assert!((65..=74).contains(&colony.fields_base));
+    assert!((-130..=-90).contains(&colony.temperature));
+    assert_eq!(colony.temperature_min, colony.temperature - 40);
+    assert!(
+        full.total_fields() > full.used_fields(),
+        "it can still build"
+    );
+    assert_ne!(home.visual_seed, colony.visual_seed);
+
+    // The same step again, a move to other coordinates and a merge into another
+    // universe.
+    let traits = text(&client, TRAITS).await;
+    client
+        .batch_execute(include_str!(
+            "../../../database/sql/steps/124_planet_traits.sql"
+        ))
+        .await
+        .unwrap();
+    client
+        .batch_execute(
+            "INSERT INTO universes (id, name, speed) VALUES (2, 'Other', 1);
+             UPDATE users SET universe_id = 2;
+             UPDATE planets SET universe_id = 2, galaxy = galaxy + 1, position = 3
+             WHERE name <> 'Colony';
+             UPDATE planets SET universe_id = 2, galaxy = galaxy + 1;",
+        )
+        .await
+        .unwrap();
+    assert_eq!(text(&client, TRAITS).await, traits);
+
+    // Rows that come with their values keep them, as in a restored dump.
+    client
+        .batch_execute(
+            "UPDATE planets SET temperature = 7, visual_seed = 5;
+             CREATE TEMP TABLE dump AS SELECT * FROM planets;",
+        )
+        .await
+        .unwrap();
+    let traits = text(&client, TRAITS).await;
+    client
+        .batch_execute("DELETE FROM planets; INSERT INTO planets SELECT * FROM dump;")
+        .await
+        .unwrap();
+    assert_eq!(text(&client, TRAITS).await, traits);
+
+    // The same planet always gets the same values.
+    client
+        .batch_execute(
+            "UPDATE dump SET id = id + 100, position = position - 1, fields_base = NULL,
+                    temperature = NULL, temperature_min = NULL, diameter = NULL,
+                    planet_type = NULL, visual_archetype = NULL, visual_seed = NULL;
+             DELETE FROM planets;
+             INSERT INTO planets SELECT * FROM dump ORDER BY id;",
+        )
+        .await
+        .unwrap();
+    let first = text(&client, TRAITS).await;
+    client
+        .batch_execute("DELETE FROM planets; INSERT INTO planets SELECT * FROM dump ORDER BY id;")
+        .await
+        .unwrap();
+    assert_eq!(text(&client, TRAITS).await, first);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_planet_name_has_1_to_32_characters() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Namer").await;
+    let rename = |name: String| {
+        let database = &database;
+        let player = &player;
+        async move {
+            database
+                .gameplay_rename_planet(&player.user, &player.planet, &name)
+                .await
+        }
+    };
+    assert_eq!(rename("  Terra  ".to_string()).await.unwrap().1, "Terra");
+    assert!(rename("\u{e9}".repeat(32)).await.is_ok());
+    for name in [" ".to_string(), "x".repeat(33), "a\nb".to_string()] {
+        assert!(matches!(
+            rename(name).await,
+            Err(GameplayWriteError::Invalid(_))
+        ));
+    }
+    let context = database
+        .gameplay_order_context(&player.user, &player.planet)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.next_building_level(Building::MetalMine), Some(1));
+}
+
+/// Two equal planets, one read every hour and one never. Production settings,
+/// the universe speed and boosters change meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_stock_does_not_depend_on_how_often_a_planet_is_read() {
+    let db = TestDatabase::create().await;
+    let mut client = db.client().await;
+    let database = db.database();
+    let columns = [
+        (
+            "Plenty",
+            "solar_plant = 22, metal_storage = 10, crystal_storage = 10, deuterium_tank = 10",
+        ),
+        (
+            "Storage",
+            "solar_plant = 22, metal_storage = 1, crystal_storage = 0, deuterium_tank = 0",
+        ),
+        (
+            "Shortage",
+            "solar_plant = 9, metal_storage = 10, crystal_storage = 10, deuterium_tank = 10",
+        ),
+        (
+            "Reactor",
+            "solar_plant = 9, fusion_reactor = 9, metal_storage = 10, crystal_storage = 10,
+             deuterium_tank = 10",
+        ),
+    ];
+    let mut pairs = Vec::new();
+    for (name, setup) in columns {
+        let read = rich_player(&db, &client, &format!("{name}Read")).await;
+        let unread = rich_player(&db, &client, &format!("{name}Unread")).await;
+        client
+            .execute(
+                &format!(
+                    "UPDATE planets
+                     SET metal = 100, crystal = 100, deuterium = 700, metal_mine = 12,
+                         crystal_mine = 10, deuterium_synthesizer = 8, temperature = 40,
+                         temperature_min = 0, {setup}
+                     WHERE id IN ($1, $2)"
+                ),
+                &[&read.planet_id, &unread.planet_id],
+            )
+            .await
+            .unwrap();
+        pairs.push((name, read, unread));
+    }
+    client
+        .batch_execute(
+            "UPDATE planets SET last_resource_update = clock_timestamp(),
+                    metal_production_remainder = 0, crystal_production_remainder = 0,
+                    deuterium_production_remainder = 0",
+        )
+        .await
+        .unwrap();
+    for hour in 0..60 {
+        // The changes come at odd times, not together with a reading.
+        let_time_pass(&client, 1_234.0).await;
+        match hour {
+            5 => set_setting(&client, "resources.production_multiplier", "3").await,
+            12 => set_setting(&client, "resources.deuterium_multiplier", "0.5").await,
+            20 => {
+                client
+                    .batch_execute("UPDATE universes SET speed = 2")
+                    .await
+                    .unwrap();
+            }
+            30 => set_setting(&client, "resources.production_multiplier", "0.5").await,
+            8 => {
+                let transaction = client.transaction().await.unwrap();
+                for (_, read, unread) in &pairs {
+                    for player in [read, unread] {
+                        for (effect, percent) in [
+                            (ModifierEffect::Metal, 40.0),
+                            (ModifierEffect::Energy, 25.0),
+                        ] {
+                            start_modifier(
+                                &transaction,
+                                ModifierScope::Player(player.user_id),
+                                effect,
+                                percent,
+                                "booster",
+                                Some(17 * 3_600 + 99),
+                            )
+                            .await
+                            .unwrap();
+                        }
+                    }
+                }
+                transaction.commit().await.unwrap();
+            }
+            _ => {}
+        }
+        let_time_pass(&client, 2_366.0).await;
+        for (_, read, _) in &pairs {
+            read.planet(&database).await;
+        }
+    }
+    for (name, read, unread) in &pairs {
+        let (read, unread) = (read.planet(&database).await, unread.planet(&database).await);
+        for (resource, left, right) in [
+            ("metal", read.metal, unread.metal),
+            ("crystal", read.crystal, unread.crystal),
+            ("deuterium", read.deuterium, unread.deuterium),
+        ] {
+            // The second reading can be some seconds later than the first.
+            assert!(
+                (left - right).abs() <= 5,
+                "{name}: {resource} {left} read, {right} unread"
+            );
+        }
+        println!(
+            "{name}: {} {} {}",
+            unread.metal, unread.crystal, unread.deuterium
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_year_with_many_changes_is_settled_at_once() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Sleeper").await;
+    client
+        .execute(
+            "UPDATE planets SET metal = 0, metal_mine = 5, solar_plant = 20, metal_storage = 20,
+                    last_resource_update = clock_timestamp() - INTERVAL '365 days'
+             WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO production_rate_changes (rate, value_before, value_after, changed_at)
+             SELECT 'resources.production_multiplier', 1 + step % 2, 2 - step % 2,
+                    clock_timestamp() - INTERVAL '365 days' + step * INTERVAL '30 minutes'
+             FROM generate_series(1, 17000) AS step",
+            &[],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO gameplay_modifiers
+                 (user_id, effect, bonus_percent, source, starts_at, ends_at)
+             SELECT $1, 'metal', 10, 'booster',
+                    clock_timestamp() - INTERVAL '365 days' + step * INTERVAL '30 minutes',
+                    clock_timestamp() - INTERVAL '364 days' + step * INTERVAL '30 minutes'
+             FROM generate_series(1, 17000) AS step",
+            &[&player.user_id],
+        )
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let planet = player.planet(&database).await;
+    println!("settled a year in {:?}", started.elapsed());
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert!(planet.metal > 100_000);
+}
+
+/// A waiting building costs nothing until its construction starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_building_is_paid_when_it_starts() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Thrifty").await;
+    // Enough for the first and one more.
+    client
+        .execute(
+            "UPDATE planets SET metal = 200, crystal = 100, metal_storage = 0 WHERE id = $1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    let costing = |item: &str, level: i32, metal: i64| GameplayQueueInput {
+        metal_cost: metal,
+        ..player.building(item, level, 10)
+    };
+    for input in [
+        costing("metal_mine", 1, 60),
+        costing("crystal_mine", 1, 9_000),
+        costing("crystal_mine", 2, 1),
+        costing("solar_plant", 1, 70),
+    ] {
+        database.gameplay_enqueue_building(&input).await.unwrap();
+    }
+    assert_eq!(player.planet(&database).await.metal, 140, "only the first");
+    // Cancelling an unpaid order returns nothing.
+    let unpaid = player.build(&database, "shipyard", 1, 10).await.unwrap();
+    assert_eq!(unpaid.status, "waiting");
+    let cancelled = database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Building,
+            &player.user,
+            None,
+            &unpaid.id,
+        )
+        .await
+        .unwrap();
+    assert_eq!((cancelled.metal, cancelled.crystal), (0, 0));
+    assert_eq!(player.planet(&database).await.metal, 140);
+
+    // The first ends. The crystal mine is too expensive and goes with its next
+    // level; the solar plant is paid and starts.
+    let_time_pass(&client, 11.0).await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((result.buildings, result.failed), (1, 0));
+    let queue = player.building_queue(&database).await;
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!(
+        (queue[0].0.as_str(), queue[0].2.as_str()),
+        ("solar_plant", "queued")
+    );
+    let planet = player.planet(&database).await;
+    assert_eq!((planet.metal, planet.crystal), (70, 70));
+    let notices = "SELECT string_agg(message, '|') FROM notifications WHERE title =
+                   'Construction not started'";
+    let notice = text(&client, notices).await;
+    assert!(
+        notice.starts_with("Crystal Mine level 1 was not started. Missing: 8860 metal."),
+        "{notice}"
+    );
+    let_time_pass(&client, 11.0).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!(player.planet(&database).await.buildings["solar_plant"], 1);
+    assert!(database
+        .gameplay_failed_orders(10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+/// Orders that were paid when they were given, before step 222.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_waiting_orders_are_not_charged_again() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(126).await;
+    let client = db.client().await;
+    client
+        .batch_execute(
+            "INSERT INTO users (username, email, password_hash)
+             VALUES ('old', 'old@example.com', 'hash');
+             INSERT INTO research (user_id) SELECT id FROM users;
+             INSERT INTO planets (user_id, name, galaxy, system, position, metal, crystal)
+             SELECT id, 'Old', 1, 1, 8, 50000, 50000 FROM users;
+             INSERT INTO construction_queue
+                 (planet_id, building_type, level, start_time, end_time, metal_cost,
+                  crystal_cost, deuterium_cost, status)
+             SELECT planets.id, item, 1, now() - INTERVAL '20 seconds',
+                    now() - INTERVAL '10 seconds', 60, 15, 0, status
+             FROM planets, (VALUES (1, 'metal_mine', 'queued'), (2, 'crystal_mine', 'waiting'),
+                                   (3, 'solar_plant', 'waiting')) AS row (place, item, status)
+             ORDER BY place;",
+        )
+        .await
+        .unwrap();
+    db.migrate().await;
+    let database = db.database();
+    database.gameplay_repository_ready().await.unwrap();
+    assert_eq!(
+        database
+            .process_due_gameplay_queues(10)
+            .await
+            .unwrap()
+            .buildings,
+        2,
+        "the second was over during the downtime as well"
+    );
+    let metal = "SELECT metal::TEXT FROM planets";
+    assert_eq!(text(&client, metal).await, "50000");
+    let last = text(
+        &client,
+        "SELECT id::TEXT FROM construction_queue WHERE building_type = 'solar_plant'",
+    )
+    .await;
+    let user = text(&client, "SELECT id::TEXT FROM users").await;
+    let cancelled = database
+        .gameplay_cancel_order(GameplayCompletionKind::Building, &user, None, &last)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.metal, 60, "it was paid");
+    assert_eq!(text(&client, metal).await, "50060");
+}
+
+/// The payment fails, not the building before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fault_in_the_payment_only_delays_the_waiting_building() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let victim = rich_player(&db, &client, "Victim").await;
+    let healthy = rich_player(&db, &client, "Healthy").await;
+    for player in [&victim, &healthy] {
+        player.build(&database, "metal_mine", 1, 0).await.unwrap();
+        player.build(&database, "solar_plant", 1, 0).await.unwrap();
+    }
+    poison_planet(&client, victim.planet_id, "NEW.metal < OLD.metal").await;
+    let result = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((result.buildings, result.failed), (3, 0));
+    let queue = victim.building_queue(&database).await;
+    assert_eq!((queue.len(), queue[0].2.as_str()), (1, "waiting"));
+    assert_eq!(victim.planet(&database).await.metal, RICH - 60);
+    client
+        .batch_execute(
+            "DROP TRIGGER poison ON planets;
+             UPDATE construction_queue SET next_attempt_at = NULL;",
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        database.process_due_gameplay_queues(10).await.unwrap();
+    }
+    let planet = victim.planet(&database).await;
+    assert_eq!(planet.buildings["solar_plant"], 1);
+    assert_eq!(planet.metal, RICH - 120, "paid once");
+}
+
+/// A waiting building starts, and is paid, while it is cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_racing_the_start_of_a_building_never_pays_twice() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let player = rich_player(&db, &client, "Racer").await;
+    let database = db.database();
+    let pools = [db.database(), db.database()];
+    let workers = [db.database(), db.database()];
+    let (mut free, mut refunded) = (0, 0);
+    for round in 0..40_u64 {
+        let planet = player.planet(&database).await;
+        let (mine, plant) = (
+            planet.buildings["metal_mine"],
+            planet.buildings["solar_plant"],
+        );
+        player
+            .build(&database, "metal_mine", mine + 1, 1)
+            .await
+            .unwrap();
+        let waiting = player
+            .build(&database, "solar_plant", plant + 1, 60)
+            .await
+            .unwrap();
+        client
+            .batch_execute(
+                "UPDATE construction_queue
+                 SET end_time = clock_timestamp()::TIMESTAMP + INTERVAL '50 milliseconds'
+                 WHERE status = 'queued'",
+            )
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let work = |worker: Database| async move {
+            while started.elapsed() < std::time::Duration::from_millis(140) {
+                let result = worker.process_due_gameplay_queues(10).await.unwrap();
+                assert_eq!(result.failed, 0);
+            }
+        };
+        let cancel = |pool: Database| {
+            let (user, id) = (player.user.clone(), waiting.id.clone());
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(20 + round * 7 % 80)).await;
+                match pool
+                    .gameplay_cancel_order(GameplayCompletionKind::Building, &user, None, &id)
+                    .await
+                {
+                    Ok(cancelled) => Some(cancelled.metal),
+                    Err(GameplayWriteError::Conflict(_)) => None,
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+        };
+        let (left, right, (), ()) = tokio::join!(
+            cancel(pools[0].clone()),
+            cancel(pools[1].clone()),
+            work(workers[0].clone()),
+            work(workers[1].clone()),
+        );
+        match (left, right) {
+            (Some(0), None) | (None, Some(0)) => free += 1,
+            (Some(60), None) | (None, Some(60)) => refunded += 1,
+            other => panic!("round {round}: {other:?}"),
+        }
+        let planet = player.planet(&database).await;
+        assert_eq!(planet.buildings["metal_mine"], mine + 1);
+        assert_eq!(planet.buildings["solar_plant"], plant);
+        assert_eq!(
+            planet.metal,
+            RICH - 60 * i64::from(mine + 1),
+            "round {round}"
+        );
+    }
+    println!("cancelled before the start {free}, after it {refunded}");
+    assert!(free > 0 && refunded > 0);
 }

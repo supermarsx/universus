@@ -336,26 +336,30 @@ async fn query_and_body_user_selectors_cannot_escape_the_signed_subject() {
         .await,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(
-        direct_request(
-            "POST",
-            "/api/debris/11/claim",
-            TestActor::Player,
-            r#"{"collectorId":202}"#,
-        )
-        .await,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        direct_request(
-            "POST",
-            "/api/debris/11/claim",
-            TestActor::Player,
-            r#"{"collectorId":101}"#,
-        )
-        .await,
-        StatusCode::NOT_IMPLEMENTED
-    );
+}
+
+/// Only recyclers collect debris and only destroyed ships leave it (DEB-001,
+/// DEB-003), so no request may do either, whoever asks.
+#[tokio::test]
+async fn debris_cannot_be_claimed_or_generated_by_request() {
+    for (method, uri) in [
+        ("POST", "/api/debris/11/claim"),
+        ("GET", "/api/debris/claims/my"),
+    ] {
+        for actor in [TestActor::Player, TestActor::Service, TestActor::SuperAdmin] {
+            assert_eq!(
+                direct_request(method, uri, actor, r#"{"collectorId":101}"#).await,
+                StatusCode::NOT_FOUND,
+                "{method} {uri}"
+            );
+        }
+    }
+    // This address also matches `GET /api/debris/:id`, so the router does not
+    // answer 404 by itself. No route accepts the method.
+    assert!(!ROUTE_AUTHORIZATION.iter().any(|rule| rule.method == "POST"
+        && ["/api/debris/generate", "/api/debris/:id"].contains(&rule.path)));
+    let status = direct_request("POST", "/api/debris/generate", TestActor::SuperAdmin, "{}").await;
+    assert!(!status.is_success(), "{status}");
 }
 
 #[tokio::test]
@@ -474,4 +478,29 @@ async fn users_me_is_derived_from_signed_claims() {
     assert_eq!(body["role"], "admin");
     assert_eq!(body["isAdmin"], true);
     assert_eq!(body["username"], "admin-admin-1");
+}
+
+#[tokio::test]
+async fn a_wrong_method_is_405_and_an_unknown_path_404() {
+    let app = app();
+    for (method, path, expected, allow) in [
+        // Removed, but its path still fits the route of one debris field.
+        ("POST", "/api/debris/generate", 405, Some("GET, HEAD")),
+        ("DELETE", "/api/planets", 405, Some("GET, HEAD")),
+        ("POST", "/api/debris/1/claim", 404, None),
+        ("GET", "/api/debris/claims/my", 404, None),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .expect("request");
+        let answer = app.clone().oneshot(request).await.expect("answer");
+        assert_eq!(answer.status().as_u16(), expected, "{method} {path}");
+        let allowed = answer
+            .headers()
+            .get("allow")
+            .map(|value| value.to_str().unwrap());
+        assert_eq!(allowed, allow, "{method} {path}");
+    }
 }

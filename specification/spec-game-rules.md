@@ -269,7 +269,7 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 - **ESP-004** [CODE] If no probe survives, the spy gets a loss notice and no report.
 - **ESP-005** [PLAN] The target is told that a spy came, from which planet, and the chance of counter-espionage, but not what was seen.
 - **ESP-006** [PLAN] Only the spy can read the report. Anyone else gets 404. A category that was not revealed must be marked as unknown, never shown as zero.
-- **ESP-007** [OLD, PLAN] Probe launches are rate-limited by SEC-009.
+- **ESP-007** [OLD, PLAN] Espionage launches are limited by SEC-009, and also per target player: at most 10 launches by one player at the same player in any 24 hours, over all planets and moons of the target (`fleet.espionage_launches_per_target`, 0 switches it off). Refusal as in SEC-009. Both limits hold for simultaneous launches.
 
 ### Debris
 
@@ -284,7 +284,7 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 - **CMB-001** [D1, CODE] Combat uses the unit values of section 6. Weapons, shields and hull each rise 10% per level of weapons, shielding and armour technology.
 - **CMB-002** [OLD] Combat starts when an attack arrives. With no defending unit the attacker wins at once.
 - **CMB-003** [OLD] A battle has at most 6 rounds, a setting. It ends early when a side has no units.
-- **CMB-004** [OLD, PLAN] In each round every unit fires at a random enemy unit. Both sides fire at the same time, so a unit destroyed in a round still fires in it.
+- **CMB-004** [OLD, PLAN] In each round every unit fires at a random enemy unit. Both sides fire at the same time, so a unit destroyed in a round still fires in it. The shots of a round land in random order, whichever fleet or unit type fired them.
 - **CMB-005** [OLD, CODE] A shot weaker than 1% of the target's full shield does nothing. Otherwise the shield absorbs it first and the hull takes the rest.
 - **CMB-006** [OLD, D2] When the hull is below 70% of its full value after a hit, the unit explodes with probability `1 - hull / full hull`. The current combat crate uses another formula; see the conflict list.
 - **CMB-007** [OLD, CODE] Rapid fire follows the table in section 6. It can be switched off in the settings.
@@ -323,6 +323,6 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 - **VAC-001** [D8] A player can start vacation, which lasts at least 48 hours. Ending it earlier is refused, with the earliest time shown.
 - **VAC-002** [D8] During vacation nothing is produced or consumed on any planet of the player.
 - **VAC-003** [D8] Vacation cannot start while the player has fleets in flight or deliveries under way. The refusal names them.
-- **VAC-004** [D8, PLAN] A player in vacation cannot be attacked, spied on or scanned, and cannot launch, build, research or trade. Fleets already on the way to them arrive, find the planet protected, and return.
+- **VAC-004** [D8, PLAN] A player in vacation cannot be attacked, spied on or scanned, and cannot launch, build, research or trade. Hostile fleets already on the way to them arrive, find the planet protected, and return.
 - **VAC-005** [NEW] Building and research orders are paused at the start and continue with the same remaining time at the end.
 - **VAC-006** [NEW] Vacation is shown in the galaxy view. It never starts automatically because a player is offline.

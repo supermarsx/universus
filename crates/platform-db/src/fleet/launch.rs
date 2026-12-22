@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use game_fleet::movement::{plan_mission, DriveLevels, MissionRequest};
 use game_fleet::{
-    plan_authoritative_mission, Coordinates, FleetComposition, FleetMissionType, FleetTargetKind,
+    AuthoritativeMissionPlan, Coordinates, FleetComposition, FleetMissionType, FleetTargetKind,
     Resources,
 };
 use rand::rngs::OsRng;
@@ -18,36 +19,94 @@ use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{
     fingerprint_field, location_defense_select, location_ship_select, location_table_and_id,
     map_fleet_db_error, map_location_row, parse_i32, position_json, FleetLaunchInput,
-    FleetLaunchResult, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
+    FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
-use crate::Database;
+use crate::{
+    alliance_attack_rule, alliance_may_fight_together, AllianceError, AttackRule, Database,
+};
 
 const MAX_COMMAND_ID_BYTES: usize = 128;
+const ESPIONAGE_BURST_SECONDS: i64 = 60;
+const ESPIONAGE_TARGET_SECONDS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone)]
 struct AccountState {
     user_id: i32,
     universe_id: i64,
-    alliance_id: Option<i32>,
     score: i64,
     computer_technology: i32,
     astrophysics: i32,
+    drives: DriveLevels,
+}
+
+/// A launch that has passed every check. Nothing has been taken yet.
+struct PreparedLaunch {
+    mission_type: FleetMissionType,
+    target_kind: FleetTargetKind,
+    source: LocationState,
+    target: Option<LocationState>,
+    cargo: Resources,
+    plan: AuthoritativeMissionPlan,
 }
 
 impl Database {
+    /// What a launch would do now, or why it would be refused (FLT-024). The
+    /// command id is not used, and nothing is changed.
+    pub async fn preview_fleet(
+        &self,
+        mut input: FleetLaunchInput,
+    ) -> Result<FleetPreview, FleetWriteError> {
+        input.command_id = "preview".to_string();
+        let normalized = normalize_launch_input(input)?;
+        self.accrue_launch_site(&normalized).await?;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| FleetWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
+        let (account, target_owner) = lock_launch_players(&transaction, &normalized).await?;
+        let launch = prepare_launch(&transaction, &normalized, &account, target_owner).await?;
+        let now_unix = launch_time(&transaction).await?;
+        transaction.rollback().await.map_err(map_fleet_db_error)?;
+        let plan = &launch.plan;
+        let arrives_at_unix = now_unix + plan.travel_time_seconds;
+        Ok(FleetPreview {
+            now_unix,
+            arrives_at_unix,
+            returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
+                .then(|| arrives_at_unix + plan.applied_hold_seconds + plan.travel_time_seconds),
+            distance: plan.distance,
+            fleet_speed: plan.fleet_speed,
+            duration_seconds: plan.travel_time_seconds,
+            hold_seconds: plan.applied_hold_seconds,
+            fuel_required: plan.fuel_required,
+            cargo_capacity: plan.cargo_capacity,
+            free_cargo: plan.usable_cargo_capacity
+                - launch.cargo.metal
+                - launch.cargo.crystal
+                - launch.cargo.deuterium,
+        })
+    }
+
+    /// Bring the balance of the starting planet up to date. The transaction
+    /// then locks and rechecks the exact result.
+    async fn accrue_launch_site(&self, input: &FleetLaunchInput) -> Result<(), FleetWriteError> {
+        if input.source_kind == FleetSourceKind::Planet {
+            self.gameplay_planet_for_user(&input.user_id, &input.origin_planet_id)
+                .await
+                .map_err(FleetWriteError::Database)?
+                .ok_or(FleetWriteError::NotFound)?;
+        }
+        Ok(())
+    }
+
     pub async fn launch_fleet(
         &self,
         input: FleetLaunchInput,
     ) -> Result<FleetLaunchResult, FleetWriteError> {
         let normalized = normalize_launch_input(input)?;
-        // Planet lazy accrual is materialized before the launch transaction;
-        // the transaction then locks and rechecks the exact resulting balance.
-        if normalized.source_kind == FleetSourceKind::Planet {
-            self.gameplay_planet_for_user(&normalized.user_id, &normalized.origin_planet_id)
-                .await
-                .map_err(FleetWriteError::Database)?
-                .ok_or(FleetWriteError::NotFound)?;
-        }
+        self.accrue_launch_site(&normalized).await?;
         let fingerprint = launch_request_fingerprint(&normalized);
         let mut client = self
             .pool
@@ -55,7 +114,7 @@ impl Database {
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
-        let account = lock_launch_account(&transaction, &normalized).await?;
+        let (account, target_owner) = lock_launch_players(&transaction, &normalized).await?;
 
         if let Some(existing) = find_idempotent_mission(
             &transaction,
@@ -67,6 +126,7 @@ impl Database {
         .await?
         {
             transaction.commit().await.map_err(map_fleet_db_error)?;
+            drop(client);
             let mission = self
                 .fleet_mission_for_user(
                     &account.user_id.to_string(),
@@ -82,67 +142,14 @@ impl Database {
             });
         }
 
-        let config = load_fleet_server_config(&transaction, account.universe_id).await?;
-        let source = lock_source_location(&transaction, &normalized, &account).await?;
-        let mission_type = normalized
-            .mission_type
-            .parse::<FleetMissionType>()
-            .map_err(FleetWriteError::Invalid)?;
-        if matches!(
-            mission_type,
-            FleetMissionType::AcsAttack | FleetMissionType::AcsDefend | FleetMissionType::AcsJoin
-        ) {
-            return Err(FleetWriteError::Invalid(
-                "ACS launch is disabled until group-atomic combat resolution is available"
-                    .to_string(),
-            ));
-        }
-        let target_kind = normalized
-            .target_kind
-            .parse::<FleetTargetKind>()
-            .map_err(FleetWriteError::Invalid)?;
-        let target = lock_and_validate_target(
-            &transaction,
-            &normalized,
-            &account,
+        let PreparedLaunch {
             mission_type,
             target_kind,
-            &config,
-        )
-        .await?;
-
-        ensure_fleet_slots(&transaction, &account, &source, &config).await?;
-        ensure_source_inventory(&source, &normalized.ships)?;
-        let composition = FleetComposition::from_map(
-            normalized
-                .ships
-                .iter()
-                .map(|(ship_type, count)| (ship_type.clone(), *count))
-                .collect::<HashMap<_, _>>(),
-        );
-        let cargo = Resources::new(
-            normalized.cargo_metal,
-            normalized.cargo_crystal,
-            normalized.cargo_deuterium,
-        );
-        let mut planning = config.planning;
-        planning.speed_percent = normalized.speed_percent;
-        planning.hold_seconds = normalized.hold_seconds;
-        let plan = plan_authoritative_mission(
-            mission_type,
-            target_kind,
-            &source.coordinates,
-            &Coordinates::new(
-                normalized.target_galaxy,
-                normalized.target_system,
-                normalized.target_position,
-            ),
-            &composition,
-            &cargo,
-            planning,
-        )
-        .map_err(|error| FleetWriteError::Invalid(error.0))?;
-        ensure_source_resources(&source, &cargo, plan.fuel_required)?;
+            source,
+            target,
+            cargo,
+            plan,
+        } = prepare_launch(&transaction, &normalized, &account, target_owner).await?;
 
         deduct_launch_inventory(
             &transaction,
@@ -153,14 +160,7 @@ impl Database {
         )
         .await?;
 
-        let departure = transaction
-            .query_one(
-                "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now",
-                &[],
-            )
-            .await
-            .map_err(map_fleet_db_error)?
-            .get::<_, i64>("now");
+        let departure = launch_time(&transaction).await?;
         let unadjusted_arrival = departure
             .checked_add(plan.travel_time_seconds)
             .ok_or_else(|| FleetWriteError::Invalid("fleet arrival overflow".to_string()))?;
@@ -188,6 +188,7 @@ impl Database {
             .map_err(|error| FleetWriteError::Invalid(error.to_string()))?;
         let target_planet_id = target.as_ref().map(|location| location.planet_id);
         let target_moon_id = target.as_ref().and_then(|location| location.moon_id);
+        let target_owner_id = target.as_ref().map(|location| location.owner_id);
 
         let inserted = transaction
             .query_one(
@@ -206,7 +207,7 @@ impl Database {
                      applied_universe_speed, applied_speed_percent,
                      applied_fuel_multiplier_milli, applied_cargo_multiplier_milli,
                      applied_max_galaxies, applied_max_systems, applied_max_positions,
-                     acs_schedule_generation, status, result)
+                     acs_schedule_generation, target_owner_id, status, result)
                  VALUES
                     ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
                      $13, $14, $15, $16, $17, $18, $19,
@@ -220,7 +221,7 @@ impl Database {
                      to_timestamp(($22::BIGINT)::DOUBLE PRECISION),
                      $24, $25, $26, $27, $28, $29, $30, $31,
                      $32, $33, $34, $35, $33, $34, $35,
-                     $36, $37, $38, $39, $40, $41, $42, $43,
+                     $36, $37, $38, $39, $40, $41, $42, $43, $44,
                      'outbound', '{}'::jsonb)
                  RETURNING id",
                 &[
@@ -267,6 +268,7 @@ impl Database {
                     &plan.applied_max_systems,
                     &plan.applied_max_positions,
                     &acs_schedule_generation,
+                    &target_owner_id,
                 ],
             )
             .await
@@ -373,6 +375,9 @@ impl Database {
             }
         }
         transaction.commit().await.map_err(map_fleet_db_error)?;
+        // Reading the mission takes a connection of its own. Many launches that
+        // each hold one and wait for another would wait for ever.
+        drop(client);
 
         let mission = self
             .fleet_mission_for_user(
@@ -388,6 +393,115 @@ impl Database {
             idempotent_replay: false,
         })
     }
+}
+
+async fn launch_time(transaction: &Transaction<'_>) -> Result<i64, FleetWriteError> {
+    transaction
+        .query_one(
+            "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now",
+            &[],
+        )
+        .await
+        .map(|row| row.get("now"))
+        .map_err(map_fleet_db_error)
+}
+
+/// Every check and calculation of a launch, on locked rows.
+async fn prepare_launch(
+    transaction: &Transaction<'_>,
+    input: &FleetLaunchInput,
+    account: &AccountState,
+    target_owner: Option<i32>,
+) -> Result<PreparedLaunch, FleetWriteError> {
+    let config = load_fleet_server_config(transaction, account.universe_id).await?;
+    let source = lock_source_location(transaction, input, account).await?;
+    let mission_type = input
+        .mission_type
+        .parse::<FleetMissionType>()
+        .map_err(FleetWriteError::Invalid)?;
+    if matches!(
+        mission_type,
+        FleetMissionType::AcsAttack | FleetMissionType::AcsDefend | FleetMissionType::AcsJoin
+    ) {
+        return Err(FleetWriteError::Invalid(
+            "ACS launch is disabled until group-atomic combat resolution is available".to_string(),
+        ));
+    }
+    let target_kind = input
+        .target_kind
+        .parse::<FleetTargetKind>()
+        .map_err(FleetWriteError::Invalid)?;
+    let target = lock_and_validate_target(
+        transaction,
+        input,
+        account,
+        mission_type,
+        target_kind,
+        &config,
+    )
+    .await?;
+    if target
+        .as_ref()
+        .is_some_and(|location| Some(location.owner_id) != target_owner)
+    {
+        // The planet was settled or changed hands before its owner was locked.
+        return Err(FleetWriteError::Retryable(
+            "the target changed during the launch".to_string(),
+        ));
+    }
+
+    ensure_fleet_slots(transaction, account, &source, &config).await?;
+    if mission_type == FleetMissionType::Expedition {
+        ensure_expedition_slot(transaction, account).await?;
+    }
+    if let (FleetMissionType::Espionage, Some(target)) = (mission_type, &target) {
+        ensure_espionage_limits(transaction, account, target.owner_id, &config).await?;
+    }
+    ensure_source_inventory(&source, &input.ships)?;
+    if input.speed_percent % 10 != 0 {
+        return Err(FleetWriteError::Invalid(
+            "speed must be 10 to 100 percent in steps of 10".to_string(),
+        ));
+    }
+    let composition = FleetComposition::from_map(
+        input
+            .ships
+            .iter()
+            .map(|(ship_type, count)| (ship_type.clone(), *count))
+            .collect::<HashMap<_, _>>(),
+    );
+    let cargo = Resources::new(
+        input.cargo_metal,
+        input.cargo_crystal,
+        input.cargo_deuterium,
+    );
+    let plan = plan_mission(
+        MissionRequest {
+            mission_type,
+            target_kind,
+            origin: &source.coordinates,
+            target: &Coordinates::new(
+                input.target_galaxy,
+                input.target_system,
+                input.target_position,
+            ),
+            composition: &composition,
+            cargo: &cargo,
+        },
+        account.drives,
+        config.movement(input.speed_percent, input.hold_seconds),
+    )
+    .map_err(|error| FleetWriteError::Invalid(error.0))?
+    .base;
+    ensure_source_resources(&source, &cargo, plan.fuel_required)?;
+    Ok(PreparedLaunch {
+        mission_type,
+        target_kind,
+        source,
+        target,
+        cargo,
+        plan,
+    })
 }
 
 fn normalize_launch_input(
@@ -488,6 +602,50 @@ fn fingerprint_optional_field(hasher: &mut Sha256, value: Option<&str>) {
     }
 }
 
+/// Lock players in the order of their ids. Every fleet transaction takes these
+/// locks before any planet or moon, so two players who attack each other wait
+/// instead of deadlocking.
+pub(crate) async fn lock_players(
+    transaction: &Transaction<'_>,
+    user_ids: &[i32],
+) -> Result<(), FleetWriteError> {
+    // Rows that only refer to a player, such as notifications, are not blocked.
+    transaction
+        .query(
+            "SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
+            &[&user_ids],
+        )
+        .await
+        .map(|_| ())
+        .map_err(map_fleet_db_error)
+}
+
+/// Lock the sender and the owner of the target, if there is one.
+async fn lock_launch_players(
+    transaction: &Transaction<'_>,
+    input: &FleetLaunchInput,
+) -> Result<(AccountState, Option<i32>), FleetWriteError> {
+    let target_owner = transaction
+        .query_opt(
+            "SELECT user_id FROM planets
+             WHERE universe_id = $1 AND galaxy = $2 AND system = $3 AND position = $4",
+            &[
+                &input.universe_id,
+                &input.target_galaxy,
+                &input.target_system,
+                &input.target_position,
+            ],
+        )
+        .await
+        .map_err(map_fleet_db_error)?
+        .map(|row| row.get::<_, i32>("user_id"));
+    let mut players = vec![parse_i32(&input.user_id)?];
+    players.extend(target_owner);
+    lock_players(transaction, &players).await?;
+    let account = lock_launch_account(transaction, input).await?;
+    Ok((account, target_owner))
+}
+
 async fn lock_launch_account(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
@@ -495,10 +653,13 @@ async fn lock_launch_account(
     let user_id = parse_i32(&input.user_id)?;
     let row = transaction
         .query_opt(
-            "SELECT users.id, users.universe_id, users.alliance_id,
+            "SELECT users.id, users.universe_id,
                     COALESCE(scores.total_score, 0)::BIGINT AS score,
                     COALESCE(research.computer_technology, 0) AS computer_technology,
                     COALESCE(research.astrophysics, 0) AS astrophysics,
+                    COALESCE(research.combustion_drive, 0) AS combustion_drive,
+                    COALESCE(research.impulse_drive, 0) AS impulse_drive,
+                    COALESCE(research.hyperspace_drive, 0) AS hyperspace_drive,
                     users.is_banned,
                     users.vacation_mode,
                     users.privacy_restriction_active,
@@ -516,7 +677,7 @@ async fn lock_launch_account(
              LEFT JOIN player_scores AS scores ON scores.user_id = users.id
              LEFT JOIN research ON research.user_id = users.id
              WHERE users.id = $1 AND users.universe_id = $2
-             FOR UPDATE OF users",
+             FOR NO KEY UPDATE OF users",
             &[&user_id, &input.universe_id],
         )
         .await
@@ -537,10 +698,14 @@ async fn lock_launch_account(
     Ok(AccountState {
         user_id,
         universe_id: row.get("universe_id"),
-        alliance_id: row.get("alliance_id"),
         score: row.get("score"),
         computer_technology: row.get("computer_technology"),
         astrophysics: row.get("astrophysics"),
+        drives: DriveLevels {
+            combustion: row.get("combustion_drive"),
+            impulse: row.get("impulse_drive"),
+            hyperspace: row.get("hyperspace_drive"),
+        },
     })
 }
 
@@ -581,13 +746,14 @@ async fn lock_source_location(
                 .query_opt(
                     &format!(
                         "SELECT p.id AS planet_id, NULL::INTEGER AS moon_id, p.user_id,
-                                p.universe_id, u.alliance_id, p.galaxy, p.system, p.position,
+                                p.universe_id, p.galaxy, p.system, p.position,
                                 COALESCE(p.metal, 0)::BIGINT AS metal,
                                 COALESCE(p.crystal, 0)::BIGINT AS crystal,
                                 COALESCE(p.deuterium, 0)::BIGINT AS deuterium,
                                 NULL::INTEGER AS moon_diameter,
                                 COALESCE(score.total_score, 0)::BIGINT AS owner_score,
                                 FALSE AS owner_restricted, FALSE AS owner_vacation,
+                                COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellite,
                                 {}, {}
                          FROM planets AS p
                          JOIN users AS u ON u.id = p.user_id AND u.universe_id = p.universe_id
@@ -610,10 +776,11 @@ async fn lock_source_location(
                 .query_opt(
                     &format!(
                         "SELECT p.id AS planet_id, m.id AS moon_id, m.user_id,
-                                m.universe_id, u.alliance_id, p.galaxy, p.system, p.position,
+                                m.universe_id, p.galaxy, p.system, p.position,
                                 m.metal, m.crystal, m.deuterium, m.diameter AS moon_diameter,
                                 COALESCE(score.total_score, 0)::BIGINT AS owner_score,
                                 FALSE AS owner_restricted, FALSE AS owner_vacation,
+                                COALESCE(m.solar_satellite, 0)::BIGINT AS solar_satellite,
                                 {}, {}
                          FROM moons AS m
                          JOIN planets AS p
@@ -716,8 +883,7 @@ async fn lock_and_validate_target(
                 .await
                 .map_err(map_fleet_db_error)?
                 .get::<_, i64>("count");
-            let maximum_planets = 1_i64 + i64::from((account.astrophysics + 1) / 2);
-            if planet_count >= maximum_planets {
+            if planet_count >= planet_limit(account.astrophysics) {
                 return Err(FleetWriteError::Invalid(
                     "astrophysics level does not allow another colony".to_string(),
                 ));
@@ -732,9 +898,12 @@ async fn lock_and_validate_target(
             return Err(FleetWriteError::TargetProtected);
         }
         if is_hostile_mission(mission_type) {
-            if target.owner_id == account.user_id
-                || (account.alliance_id.is_some() && account.alliance_id == target.alliance_id)
-            {
+            let allowed = target.owner_id != account.user_id
+                && alliance_attack_rule(transaction, account.user_id, target.owner_id)
+                    .await
+                    .map_err(alliance_rule_error)?
+                    == AttackRule::Allowed;
+            if !allowed {
                 return Err(FleetWriteError::Invalid(
                     "hostile mission cannot target self or an ally".to_string(),
                 ));
@@ -750,7 +919,9 @@ async fn lock_and_validate_target(
         }
         if matches!(mission_type, FleetMissionType::AcsDefend)
             && target.owner_id != account.user_id
-            && (account.alliance_id.is_none() || account.alliance_id != target.alliance_id)
+            && !alliance_may_fight_together(transaction, account.user_id, target.owner_id)
+                .await
+                .map_err(alliance_rule_error)?
         {
             return Err(FleetWriteError::Invalid(
                 "ACS defend destination must belong to self or an ally".to_string(),
@@ -758,6 +929,13 @@ async fn lock_and_validate_target(
         }
     }
     Ok(location)
+}
+
+fn alliance_rule_error(error: AllianceError) -> FleetWriteError {
+    match error {
+        AllianceError::Retryable(message) => FleetWriteError::Retryable(message),
+        other => FleetWriteError::Database(other.to_string()),
+    }
 }
 
 async fn validate_acs_launch(
@@ -893,7 +1071,7 @@ pub(crate) async fn lock_target_planet(
         .query_opt(
             &format!(
                 "SELECT p.id AS planet_id, NULL::INTEGER AS moon_id, p.user_id,
-                        p.universe_id, u.alliance_id, p.galaxy, p.system, p.position,
+                        p.universe_id, p.galaxy, p.system, p.position,
                         COALESCE(p.metal, 0)::BIGINT AS metal,
                         COALESCE(p.crystal, 0)::BIGINT AS crystal,
                         COALESCE(p.deuterium, 0)::BIGINT AS deuterium,
@@ -903,13 +1081,14 @@ pub(crate) async fn lock_target_planet(
                          OR u.privacy_erasure_pending OR COALESCE(u.is_locked, FALSE)
                          OR COALESCE(u.account_status, 'active') <> 'active') AS owner_restricted,
                         u.vacation_mode AS owner_vacation,
+                        COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellite,
                         {}, {}
                  FROM planets AS p
                  JOIN users AS u ON u.id = p.user_id AND u.universe_id = p.universe_id
                  LEFT JOIN player_scores AS score ON score.user_id = u.id
                  WHERE p.universe_id = $1 AND p.galaxy = $2
                    AND p.system = $3 AND p.position = $4
-                 FOR UPDATE OF p, u",
+                 FOR NO KEY UPDATE OF p, u",
                 location_ship_select("p"),
                 location_defense_select("p")
             ),
@@ -935,13 +1114,14 @@ pub(crate) async fn lock_target_moon(
         .query_opt(
             &format!(
                 "SELECT p.id AS planet_id, m.id AS moon_id, m.user_id,
-                        m.universe_id, u.alliance_id, p.galaxy, p.system, p.position,
+                        m.universe_id, p.galaxy, p.system, p.position,
                         m.metal, m.crystal, m.deuterium, m.diameter AS moon_diameter,
                         COALESCE(score.total_score, 0)::BIGINT AS owner_score,
                         (u.is_banned OR u.privacy_restriction_active
                          OR u.privacy_erasure_pending OR COALESCE(u.is_locked, FALSE)
                          OR COALESCE(u.account_status, 'active') <> 'active') AS owner_restricted,
                         u.vacation_mode AS owner_vacation,
+                        COALESCE(m.solar_satellite, 0)::BIGINT AS solar_satellite,
                         {}, {}
                  FROM moons AS m
                  JOIN planets AS p
@@ -951,7 +1131,7 @@ pub(crate) async fn lock_target_moon(
                  WHERE m.universe_id = $1 AND p.galaxy = $2
                    AND p.system = $3 AND p.position = $4
                    AND m.destroyed_at IS NULL
-                 FOR UPDATE OF m, u",
+                 FOR NO KEY UPDATE OF m, u",
                 location_ship_select("m"),
                 location_defense_select("m")
             ),
@@ -968,7 +1148,12 @@ pub(crate) async fn lock_target_moon(
     Ok(map_location_row(FleetSourceKind::Moon, &row))
 }
 
-fn is_hostile_mission(mission_type: FleetMissionType) -> bool {
+/// PLN-007.
+pub(crate) fn planet_limit(astrophysics: i32) -> i64 {
+    1 + (i64::from(astrophysics.max(0)) + 1) / 2
+}
+
+pub(crate) fn is_hostile_mission(mission_type: FleetMissionType) -> bool {
     matches!(
         mission_type,
         FleetMissionType::Attack
@@ -984,15 +1169,15 @@ fn is_score_protected(
     defender_score: i64,
     config: &FleetServerConfig,
 ) -> bool {
-    if !config.noob_protection_enabled {
+    if !config.rules.noob_protection_enabled {
         return false;
     }
-    let multiplier = i128::from(config.noob_protection_multiplier_milli);
+    let multiplier = i128::from(config.rules.noob_protection_multiplier_milli);
     let attacker = i128::from(attacker_score.max(0)) * 1_000;
     let defender = i128::from(defender_score.max(0)) * 1_000;
-    (defender_score < config.noob_protection_points
+    (defender_score < config.rules.noob_protection_points
         && attacker > multiplier * i128::from(defender_score.max(0)))
-        || (attacker_score < config.noob_protection_points
+        || (attacker_score < config.rules.noob_protection_points
             && defender > multiplier * i128::from(attacker_score.max(0)))
 }
 
@@ -1005,10 +1190,10 @@ async fn ensure_fleet_slots(
     let counts = transaction
         .query_one(
             "SELECT COUNT(*) FILTER (
-                        WHERE status IN ('outbound', 'returning')
+                        WHERE status IN ('outbound', 'holding', 'returning')
                     )::BIGINT AS user_active,
                     COUNT(*) FILTER (
-                        WHERE status IN ('outbound', 'returning')
+                        WHERE status IN ('outbound', 'holding', 'returning')
                           AND origin_kind = $3
                           AND origin_planet_id = $4
                           AND origin_moon_id IS NOT DISTINCT FROM $5
@@ -1027,11 +1212,107 @@ async fn ensure_fleet_slots(
         .map_err(map_fleet_db_error)?;
     let user_limit = 1_i64 + i64::from(account.computer_technology.max(0));
     if counts.get::<_, i64>("user_active") >= user_limit
-        || counts.get::<_, i64>("location_active") >= config.max_active_per_location
+        || counts.get::<_, i64>("location_active") >= config.rules.max_active_per_location
     {
         return Err(FleetWriteError::FleetSlotsExhausted);
     }
     Ok(())
+}
+
+/// EXP-001: astrophysics 1 for one expedition, 4 for two, 9 for three.
+async fn ensure_expedition_slot(
+    transaction: &Transaction<'_>,
+    account: &AccountState,
+) -> Result<(), FleetWriteError> {
+    let limit = i64::from(account.astrophysics.max(0).unsigned_abs().isqrt());
+    if limit == 0 {
+        return Err(FleetWriteError::Invalid(
+            "an expedition needs astrophysics level 1".to_string(),
+        ));
+    }
+    let active = transaction
+        .query_one(
+            "SELECT COUNT(*)::BIGINT AS count FROM fleets
+             WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'expedition'
+               AND status IN ('outbound', 'holding', 'returning')",
+            &[&account.universe_id, &account.user_id],
+        )
+        .await
+        .map_err(map_fleet_db_error)?
+        .get::<_, i64>("count");
+    if active >= limit {
+        return Err(FleetWriteError::Invalid(format!(
+            "astrophysics level allows {limit} expeditions at once"
+        )));
+    }
+    Ok(())
+}
+
+/// SEC-009 and ESP-007. Launches count, not probes, and a recalled fleet still
+/// counts. The caller holds the lock on the sender, so simultaneous launches
+/// see each other.
+async fn ensure_espionage_limits(
+    transaction: &Transaction<'_>,
+    account: &AccountState,
+    target_owner: i32,
+    config: &FleetServerConfig,
+) -> Result<(), FleetWriteError> {
+    let mut wait = None;
+    for (limit, seconds, target) in [
+        (
+            config.rules.espionage_launches_per_minute,
+            ESPIONAGE_BURST_SECONDS,
+            None,
+        ),
+        (
+            config.rules.espionage_launches_per_target,
+            ESPIONAGE_TARGET_SECONDS,
+            Some(target_owner),
+        ),
+    ] {
+        if limit > 0 {
+            wait = wait.max(espionage_wait(transaction, account, limit, seconds, target).await?);
+        }
+    }
+    match wait {
+        Some(retry_after_seconds) => Err(FleetWriteError::RateLimited {
+            retry_after_seconds,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Seconds until fewer than `limit` launches lie in the window, if they do not
+/// now: until the newest `limit`-th launch leaves it.
+async fn espionage_wait(
+    transaction: &Transaction<'_>,
+    account: &AccountState,
+    limit: i64,
+    window_seconds: i64,
+    target_owner: Option<i32>,
+) -> Result<Option<i64>, FleetWriteError> {
+    transaction
+        .query_opt(
+            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
+                        departed_at + $3::BIGINT * INTERVAL '1 second' - clock_timestamp()
+                    )))::BIGINT AS wait
+             FROM fleets
+             WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'espionage'
+               AND departed_at > clock_timestamp() - $3::BIGINT * INTERVAL '1 second'
+               AND ($4::INTEGER IS NULL OR target_owner_id = $4)
+             ORDER BY departed_at DESC, id DESC
+             OFFSET $5 LIMIT 1",
+            &[
+                &account.universe_id,
+                &account.user_id,
+                &window_seconds,
+                &target_owner,
+                &(limit - 1),
+            ],
+        )
+        .await
+        .map(|row| row.map(|row| row.get("wait")))
+        .map_err(map_fleet_db_error)
 }
 
 fn ensure_source_inventory(

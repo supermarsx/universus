@@ -1,18 +1,26 @@
-use axum::extract::Path;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+//! Debris fields of the caller's universe, read only (DEB-005).
+//!
+//! Debris comes from destroyed ships and is collected by recyclers on a harvest
+//! mission (DEB-001, DEB-003). No request creates or claims it.
 
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use game_galaxy::{validate_coordinates, Coordinates};
+use platform_db::{Database, DebrisFieldRow, DebrisFilter, MAX_DEBRIS_PAGE};
+use serde::{Deserialize, Serialize};
+
+use super::galaxy::{answer, map_fault, MapReader};
 use crate::auth_guard::AuthUser;
-use crate::authorization::{effective_numeric_user_id, rule, ActorPolicy, RouteAuthorization};
-use crate::response::{not_implemented, success};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_found, success, Rejection};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DebrisField {
-    id: i64,
+    id: i32,
     galaxy: i32,
     system: i32,
     position: i32,
@@ -21,24 +29,42 @@ struct DebrisField {
     deuterium: i64,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DebrisSearchRequest {
-    galaxy: Option<i32>,
-    system: Option<i32>,
+impl From<DebrisFieldRow> for DebrisField {
+    fn from(row: DebrisFieldRow) -> Self {
+        Self {
+            id: row.id,
+            galaxy: row.galaxy,
+            system: row.system,
+            position: row.position,
+            metal: row.metal,
+            crystal: row.crystal,
+            deuterium: row.deuterium,
+        }
+    }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ClaimDebrisRequest {
-    collector_id: Option<i64>,
+struct DebrisStats {
+    tracked_fields: i64,
+    total_metal: i64,
+    total_crystal: i64,
+    total_deuterium: i64,
+}
+
+/// `after` is the coordinate of the last field of the page before, as `1:2:3`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DebrisSearch {
+    galaxy: Option<i32>,
+    system: Option<i32>,
+    after: Option<String>,
+    limit: Option<i64>,
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/debris", ActorPolicy::Player),
     rule!("GET", "/api/debris/:id", ActorPolicy::Player),
-    rule!("POST", "/api/debris/:id/claim", ActorPolicy::Player),
-    rule!("GET", "/api/debris/claims/my", ActorPolicy::Player),
     rule!(
         "GET",
         "/api/debris/location/:galaxy/:system/:position",
@@ -46,17 +72,13 @@ pub const POLICIES: &[RouteAuthorization] = &[
     ),
     rule!("POST", "/api/debris/search", ActorPolicy::Player),
     rule!("GET", "/api/debris/system/stats", ActorPolicy::Player),
-    rule!("POST", "/api/debris/generate", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
         .route("/api/debris", get(list_debris_handler))
-        .route("/api/debris/system/stats", get(system_stats_handler))
-        .route("/api/debris/claims/my", get(my_claims_handler))
-        .route("/api/debris/generate", post(generate_debris_handler))
+        .route("/api/debris/system/stats", get(debris_stats_handler))
         .route("/api/debris/search", post(search_debris_handler))
-        .route("/api/debris/:id/claim", post(claim_debris_handler))
         .route("/api/debris/:id", get(debris_by_id_handler))
         .route(
             "/api/debris/location/:galaxy/:system/:position",
@@ -64,96 +86,134 @@ pub fn router() -> Router {
         )
 }
 
-async fn list_debris_handler() -> Response {
-    success(vec![
-        sample_debris(11, 1, 120, 7),
-        sample_debris(12, 1, 121, 5),
-    ])
+async fn list_debris_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+    Query(search): Query<DebrisSearch>,
+) -> Response {
+    answer(search_debris(database, &user, search).await)
 }
 
-async fn search_debris_handler(Json(payload): Json<DebrisSearchRequest>) -> Response {
-    let mut data = vec![sample_debris(11, 1, 120, 7), sample_debris(12, 1, 121, 5)];
-    if let Some(galaxy) = payload.galaxy {
-        data.retain(|field| field.galaxy == galaxy);
+async fn search_debris_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+    payload: Result<Json<DebrisSearch>, JsonRejection>,
+) -> Response {
+    match payload {
+        Ok(Json(search)) => answer(search_debris(database, &user, search).await),
+        Err(error) => bad_request(&error.to_string()),
     }
-    if let Some(system) = payload.system {
-        data.retain(|field| field.system == system);
+}
+
+async fn search_debris(
+    database: Option<Database>,
+    user: &platform_auth::AuthUser,
+    search: DebrisSearch,
+) -> Result<Response, Rejection> {
+    let limit = search.limit.unwrap_or(MAX_DEBRIS_PAGE);
+    if !(1..=MAX_DEBRIS_PAGE).contains(&limit) {
+        return Err(bad_request(&format!("limit must be between 1 and {MAX_DEBRIS_PAGE}")).into());
     }
-    success(data)
+    let after = match search.after.as_deref() {
+        Some(text) => {
+            Some(parse_coordinates(text).ok_or_else(|| bad_request("after must be like 1:2:3"))?)
+        }
+        None => None,
+    };
+    let map = MapReader::new(database, user).await?;
+    validate_coordinates(
+        Coordinates::new(search.galaxy.unwrap_or(1), search.system.unwrap_or(1), 1),
+        &map.bounds,
+    )
+    .map_err(|error| bad_request(&error.to_string()))?;
+    let filter = DebrisFilter {
+        galaxy: search.galaxy,
+        system: search.system,
+        ..DebrisFilter::default()
+    };
+    fields(&map, filter, after, limit).await.map(success)
+}
+
+fn parse_coordinates(text: &str) -> Option<(i32, i32, i32)> {
+    let mut numbers = text.split(':').map(|number| number.parse::<i32>().ok());
+    let found = (numbers.next()??, numbers.next()??, numbers.next()??);
+    numbers.next().is_none().then_some(found)
 }
 
 async fn location_debris_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
     Path((galaxy, system, position)): Path<(i32, i32, i32)>,
 ) -> Response {
-    success(vec![sample_debris(21, galaxy, system, position)])
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            validate_coordinates(Coordinates::new(galaxy, system, position), &map.bounds)
+                .map_err(|error| bad_request(&error.to_string()))?;
+            let filter = DebrisFilter {
+                galaxy: Some(galaxy),
+                system: Some(system),
+                position: Some(position),
+                ..DebrisFilter::default()
+            };
+            fields(&map, filter, None, 1).await.map(success)
+        }
+        .await,
+    )
 }
 
-async fn debris_by_id_handler(Path(id): Path<i64>) -> Response {
-    success(sample_debris_from_id(id))
-}
-
-async fn generate_debris_handler() -> Response {
-    not_implemented("Generating debris is not available yet")
-}
-
-async fn system_stats_handler() -> Response {
-    success(json!({
-        "trackedFields": 2,
-        "totalMetal": 50_000i64,
-        "totalCrystal": 24_000i64,
-        "totalDeuterium": 8_000i64,
-        "claimableFields": 2
-    }))
-}
-
-async fn claim_debris_handler(
+async fn debris_by_id_handler(
+    Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
-    Path(_id): Path<i64>,
-    Json(payload): Json<ClaimDebrisRequest>,
+    Path(id): Path<i32>,
 ) -> Response {
-    if let Err(rejection) = effective_numeric_user_id(&user, payload.collector_id) {
-        return rejection.into_response();
-    }
-    not_implemented("Claiming debris is not available yet")
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            let filter = DebrisFilter {
+                id: Some(id),
+                ..DebrisFilter::default()
+            };
+            let field = fields(&map, filter, None, 1).await?.pop();
+            Ok(field.map_or_else(|| not_found("Debris field not found"), success))
+        }
+        .await,
+    )
 }
 
-async fn my_claims_handler(AuthUser(user): AuthUser) -> Response {
-    let collector_id = match effective_numeric_user_id(&user, None) {
-        Ok(user_id) => user_id,
-        Err(rejection) => return rejection.into_response(),
-    };
-    success(vec![
-        json!({
-            "claimId": 101,
-            "debrisId": 11,
-            "collectorId": collector_id,
-            "claimedAtUnix": 1_700_000_001i64
-        }),
-        json!({
-            "claimId": 102,
-            "debrisId": 12,
-            "collectorId": collector_id,
-            "claimedAtUnix": 1_700_000_002i64
-        }),
-    ])
+async fn debris_stats_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            let totals = map
+                .database
+                .debris_totals(map.universe_id)
+                .await
+                .map_err(map_fault)?;
+            Ok(success(DebrisStats {
+                tracked_fields: totals.fields,
+                total_metal: totals.metal,
+                total_crystal: totals.crystal,
+                total_deuterium: totals.deuterium,
+            }))
+        }
+        .await,
+    )
 }
 
-fn sample_debris(id: i64, galaxy: i32, system: i32, position: i32) -> DebrisField {
-    DebrisField {
-        id,
-        galaxy,
-        system,
-        position,
-        metal: 25_000,
-        crystal: 12_000,
-        deuterium: 4_000,
-    }
-}
-
-fn sample_debris_from_id(id: i64) -> DebrisField {
-    let normalized = id.abs().max(1);
-    let galaxy = ((normalized % 9) + 1) as i32;
-    let system = 100 + (normalized % 400) as i32;
-    let position = ((normalized % 15) + 1) as i32;
-    sample_debris(normalized, galaxy, system, position)
+async fn fields(
+    map: &MapReader,
+    filter: DebrisFilter,
+    after: Option<(i32, i32, i32)>,
+    limit: i64,
+) -> Result<Vec<DebrisField>, Rejection> {
+    let rows = map
+        .database
+        .debris_fields(map.universe_id, filter, after, limit)
+        .await
+        .map_err(map_fault)?;
+    Ok(rows.into_iter().map(DebrisField::from).collect())
 }

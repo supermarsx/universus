@@ -165,6 +165,7 @@ fn combat_payload(report: &CombatReportRow) -> serde_json::Value {
     payload["defender"] = side_payload(&report.defender);
     payload["rounds"] = report.rounds.clone();
     payload["defensesRebuilt"] = serde_json::json!(report.defense_rebuilt);
+    payload["moonCreation"] = serde_json::json!(report.moon_creation);
     payload["moonDestruction"] = serde_json::json!(report.moon_destruction);
     payload
 }

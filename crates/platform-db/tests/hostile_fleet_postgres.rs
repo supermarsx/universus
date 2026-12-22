@@ -183,13 +183,14 @@ async fn every_other_mission_type_resolves() {
     world
         .stock(
             world.attacker.planet_id,
-            "small_cargo = 100, recycler = 5, colony_ship = 1",
+            "small_cargo = 300, recycler = 5, colony_ship = 1",
         )
         .await;
     world
         .client
         .execute(
-            "UPDATE research SET astrophysics = 9 WHERE user_id = $1",
+            // Level 3,600 allows sixty expeditions at once (EXP-001).
+            "UPDATE research SET astrophysics = 3600 WHERE user_id = $1",
             &[&world.attacker.user_id],
         )
         .await
@@ -233,7 +234,7 @@ async fn every_other_mission_type_resolves() {
             &format!("expedition-{number}"),
             "expedition",
             "expedition_slot",
-            &[("small_cargo", 1)],
+            &[("small_cargo", 4)],
         );
         (input.target_galaxy, input.target_system) = (home.0, home.1);
         input.target_position = 16;
@@ -257,7 +258,8 @@ async fn every_other_mission_type_resolves() {
     );
     world.make_due().await;
     let returned = world.tick().await;
-    assert_eq!((returned.returns, returned.failed), (62, 0));
+    // The deployed ship stays, and the only colony ship was used up.
+    assert_eq!((returned.returns, returned.failed), (61, 0));
     for fleet_id in &launched {
         assert_eq!(world.fleet(fleet_id).await.status, "completed");
     }

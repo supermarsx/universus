@@ -62,33 +62,41 @@ fn launch(side: &[Combatant]) -> Vec<Ship> {
     ships
 }
 
-/// One side fires at the other; returns the number of shots.
+/// One side fires at the other; returns the number of shots. Who hits whom is
+/// settled first, since a destroyed unit draws fire until the round ends. Then
+/// the shots land in shuffled order.
 fn volley(shooters: &[Ship], targets: &mut [Ship], rapid_fire: bool, random: &mut SplitMix) -> u64 {
-    let mut shots = 0;
+    let mut shots = Vec::new();
     for shooter in shooters {
         loop {
-            shots += 1;
             let index = (random.unit_interval() * targets.len() as f64) as usize;
-            let target = &mut targets[index];
-            // The tolerance keeps "exactly 1%" from bouncing on rounding noise.
-            if !target.exploded && shooter.weapon >= target.full_shield * 0.01 * (1.0 - 1e-9) {
-                let blocked = shooter.weapon.min(target.shield);
-                target.shield -= blocked;
-                target.hull -= shooter.weapon - blocked;
-                if target.hull <= 1e-9 {
-                    target.exploded = true;
-                } else if target.hull < target.full_hull * 0.7 * (1.0 - 1e-12) {
-                    let chance = 1.0 - target.hull / target.full_hull;
-                    target.exploded = random.unit_interval() < chance;
-                }
-            }
-            let again = f64::from(shooter.unit.spec().rapid_fire_against(target.unit));
+            shots.push((shooter.weapon, index));
+            let again = f64::from(shooter.unit.spec().rapid_fire_against(targets[index].unit));
             if !rapid_fire || random.unit_interval() >= (again - 1.0) / again {
                 break;
             }
         }
     }
-    shots
+    for last in (1..shots.len()).rev() {
+        let other = (random.unit_interval() * (last + 1) as f64) as usize;
+        shots.swap(last, other);
+    }
+    for (weapon, index) in &shots {
+        let target = &mut targets[*index];
+        // The tolerance keeps "exactly 1%" from bouncing on rounding noise.
+        if !target.exploded && *weapon >= target.full_shield * 0.01 * (1.0 - 1e-9) {
+            let blocked = weapon.min(target.shield);
+            target.shield -= blocked;
+            target.hull -= weapon - blocked;
+            if target.hull <= 1e-9 {
+                target.exploded = true;
+            } else if target.hull < target.full_hull * 0.7 * (1.0 - 1e-12) {
+                let chance = 1.0 - target.hull / target.full_hull;
+                target.exploded = random.unit_interval() < chance;
+            }
+        }
+    }
+    shots.len() as u64
 }
 
 /// Named numbers describing how one battle went.
@@ -192,7 +200,7 @@ fn fleet(technology: (i32, i32, i32), units: &[(Unit, i64)]) -> Combatant {
             armour: technology.2,
         },
         units: units.iter().copied().collect(),
-        cargo_loaded: 0,
+        ..Combatant::default()
     }
 }
 
@@ -202,6 +210,19 @@ fn battle(attackers: Vec<Combatant>, defenders: Vec<Combatant>) -> Battle {
         defenders,
         stock: PlanetStock::default(),
     }
+}
+
+/// Decided by which shots meet the fresh shields. With units firing in table
+/// order the defender won 6.5% of these battles.
+fn close_battle() -> Battle {
+    use Unit::*;
+    battle(
+        vec![fleet((5, 5, 5), &[(Battleship, 20), (SmallCargo, 10)])],
+        vec![fleet(
+            (4, 4, 4),
+            &[(HeavyFighter, 80), (GaussCannon, 5), (IonCannon, 10)],
+        )],
+    )
 }
 
 fn scenarios() -> Vec<(&'static str, Battle, CombatRules)> {
@@ -265,6 +286,7 @@ fn scenarios() -> Vec<(&'static str, Battle, CombatRules)> {
             ),
             rules.clone(),
         ),
+        ("close battle", close_battle(), rules.clone()),
         (
             "weak weapons, bounces and slow attrition",
             battle(
@@ -318,6 +340,29 @@ fn engine_matches_one_unit_at_a_time() {
     assert!(compared > 50);
     // About 1 in 150,000 per comparison if the two agree.
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A third simulation, written by the verifier in another language, gives the
+/// defender 12.2% of these battles.
+#[test]
+fn a_close_battle_does_not_depend_on_the_table_order() {
+    const SEEDS: u64 = 6_000;
+    let won = (0..SEEDS)
+        .filter(|seed| {
+            let mut bytes = [0x33; 32];
+            bytes[..8].copy_from_slice(&seed.to_le_bytes());
+            let report = resolve_with_limits(
+                &close_battle(),
+                &CombatRules::default(),
+                &bytes,
+                &Limits::default(),
+            );
+            report.unwrap().outcome == BattleOutcome::Defender
+        })
+        .count();
+    let share = won as f64 / SEEDS as f64;
+    println!("the defender wins {:.1}%", share * 100.0);
+    assert!((0.10..0.145).contains(&share), "{share}");
 }
 
 /// The sampling used for very large sides, forced here by a small limit on

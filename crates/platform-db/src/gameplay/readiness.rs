@@ -127,7 +127,45 @@ impl Database {
                           AND column_name IN (
                             'economy_remainder', 'research_remainder', 'military_remainder'
                           )
-                    ) AS ready",
+                    )
+                    AND (
+                        SELECT COUNT(*) = 5
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'planets'
+                          AND is_nullable = 'NO'
+                          AND column_name IN (
+                            'fields_base', 'temperature', 'temperature_min',
+                            'visual_archetype', 'visual_seed'
+                          )
+                    )
+                    AND (
+                        SELECT COUNT(*) = 4
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND ((column_name = 'paused_at' AND table_name IN (
+                                  'construction_queue', 'research_queue', 'shipyard_queue'
+                                ))
+                            OR (table_name = 'research_queue'
+                                AND column_name = 'linked_planet_ids'))
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM pg_trigger
+                        WHERE tgname = 'planets_fill_traits' AND tgenabled <> 'D'
+                          AND tgrelid = to_regclass('public.planets')
+                    )
+                    AND (
+                        SELECT COUNT(*) = 2 FROM pg_trigger
+                        WHERE tgenabled <> 'D' AND tgname IN (
+                            'config_parameters_production_history', 'universes_production_history'
+                        )
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'construction_queue'
+                          AND column_name = 'paid'
+                    )
+                    AND to_regclass('public.gameplay_modifiers') IS NOT NULL
+                    AND to_regclass('public.space_dock_wrecks') IS NOT NULL AS ready",
                 &[],
             )
             .await
@@ -375,7 +413,12 @@ async fn validate_gameplay_schema_definitions(client: &tokio_postgres::Client) -
         ),
         (
             "construction_queue_status_valid",
-            &["status", "legacy_unclassified", "stale_processing"],
+            &[
+                "status",
+                "legacy_unclassified",
+                "stale_processing",
+                "waiting",
+            ],
         ),
         (
             "research_queue_status_valid",

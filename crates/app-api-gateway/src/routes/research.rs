@@ -1,16 +1,14 @@
-use axum::extract::{rejection::JsonRejection, Path};
+use axum::extract::{rejection::JsonRejection, Path, Query};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_economy::Technology;
-use platform_db::{
-    rules_display_name, Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow,
-};
+use game_economy::{Building, Requirement, Technology, Unit};
+use platform_db::{rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    map_order_error, map_write_error, parse_research, research_level, research_quote,
-    CancelledOrderPayload, CatalogError, GatewayGameplayError,
+    camel_case, catalog_error, current_level, map_order_error, map_write_error, parse_research,
+    planet_buildings, research_quote, CancelledOrderPayload, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -32,6 +30,8 @@ struct ResearchQueueItem {
     tech_id: String,
     level_target: i32,
     finishes_in_seconds: i64,
+    /// `paused` in vacation.
+    status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +45,8 @@ struct ResearchCost {
     deuterium: i64,
     energy_required: i64,
     time_seconds: i64,
+    /// Includes laboratories linked by the research network.
+    laboratory_level: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +67,40 @@ struct ResearchStartResponse {
     queued: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TechTreeQuery {
+    planet_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TechTreePayload {
+    planet_id: String,
+    nodes: Vec<TechTreeNode>,
+}
+
+#[derive(Debug, Serialize)]
+struct TechTreeNode {
+    id: String,
+    name: String,
+    /// `building`, `technology` or `unit`.
+    kind: &'static str,
+    /// `None` for units, which have no level.
+    level: Option<i32>,
+    requirements: Vec<TechTreeRequirement>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TechTreeRequirement {
+    id: String,
+    name: String,
+    level: i32,
+    current_level: i32,
+    met: bool,
+}
+
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/research", ActorPolicy::Player),
     rule!("POST", "/api/research/:tech_id/cost", ActorPolicy::Player),
@@ -75,6 +111,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
         ActorPolicy::Player
     ),
     rule!("POST", "/api/research/start", ActorPolicy::Player),
+    rule!("GET", "/api/research/tech-tree", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
@@ -87,6 +124,7 @@ pub fn router() -> Router {
         )
         .route("/api/research/:tech_id/cost", post(research_cost_handler))
         .route("/api/research/start", post(research_start_handler))
+        .route("/api/research/tech-tree", get(tech_tree_handler))
 }
 
 async fn list_research_handler(
@@ -103,7 +141,11 @@ async fn list_research_handler(
                 .map(|technology| ResearchLevel {
                     tech_id: technology.key(),
                     name: rules_display_name(technology.key()),
-                    level: research_level(&research, *technology),
+                    level: research
+                        .levels
+                        .get(technology.key())
+                        .copied()
+                        .unwrap_or_default(),
                 })
                 .collect::<Vec<_>>(),
         ),
@@ -135,6 +177,7 @@ async fn research_queue_handler(
                         .to_string(),
                     level_target: item.target_level.unwrap_or_default(),
                     finishes_in_seconds: item.finishes_in_seconds,
+                    status: item.status,
                 })
                 .collect::<Vec<_>>(),
         ),
@@ -153,17 +196,13 @@ async fn research_cost_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let (planet, research) = match load_best_research_planet(&database, &user.user_id).await {
-        Ok(state) => state,
+    let context = match load_research_context(&database, &user.user_id).await {
+        Ok(context) => context,
         Err(response) => return response,
     };
-    let speed = match universe_speed(&database, planet.universe_id).await {
-        Ok(speed) => speed,
-        Err(response) => return response,
-    };
-    match research_quote(&user.user_id, &planet, &research, technology, speed) {
+    match research_quote(&user.user_id, &context, technology) {
         Ok(quote) => success(ResearchCost {
-            planet_id: planet.id,
+            planet_id: context.planet.id.clone(),
             tech_id: quote.api_id.to_string(),
             next_level: quote.input.target_level.unwrap_or_default(),
             metal: quote.input.metal_cost,
@@ -171,6 +210,7 @@ async fn research_cost_handler(
             deuterium: quote.input.deuterium_cost,
             energy_required: quote.input.energy_required,
             time_seconds: quote.input.duration_seconds,
+            laboratory_level: context.laboratory_level(technology),
         }),
         Err(error) => catalog_error(error),
     }
@@ -198,15 +238,11 @@ async fn research_start_handler(
     // the same server-owned highest-lab planet. A client-supplied planet id is
     // ignored for backwards compatibility and can never select a faster lab
     // for display than the repository later charges against.
-    let (planet, research) = match load_best_research_planet(&database, &user.user_id).await {
-        Ok(state) => state,
+    let context = match load_research_context(&database, &user.user_id).await {
+        Ok(context) => context,
         Err(response) => return response,
     };
-    let speed = match universe_speed(&database, planet.universe_id).await {
-        Ok(speed) => speed,
-        Err(response) => return response,
-    };
-    let quote = match research_quote(&user.user_id, &planet, &research, technology, speed) {
+    let quote = match research_quote(&user.user_id, &context, technology) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -220,7 +256,7 @@ async fn research_start_handler(
             queued: true,
         }),
         Err(error) => gameplay_error(
-            map_order_error(error, &planet, &quote.input),
+            map_order_error(error, &context.planet, &quote.input),
             "Planet not found",
         ),
     }
@@ -248,45 +284,97 @@ async fn cancel_research_handler(
     }
 }
 
-async fn load_best_research_planet(
+async fn load_research_context(
     database: &Database,
     user_id: &str,
-) -> Result<(GameplayPlanetRow, GameplayResearchRow), Response> {
-    let mut planets = database
-        .gameplay_planets_for_user(user_id)
-        .await
-        .map_err(|_| repository_unavailable())?;
-    let research = database
-        .gameplay_research_for_user(user_id)
-        .await
-        .map_err(|_| repository_unavailable())?
-        .ok_or_else(|| service_unavailable("Gameplay state is unavailable"))?;
-    planets.sort_by_key(|planet| {
-        std::cmp::Reverse(
-            planet
-                .buildings
-                .get("research_lab")
-                .copied()
-                .unwrap_or_default(),
-        )
-    });
-    let planet = planets
-        .into_iter()
-        .next()
-        .ok_or_else(|| not_found("A planet is required"))?;
-    Ok((planet, research))
-}
-
-async fn universe_speed(database: &Database, universe_id: i64) -> Result<i32, Response> {
+) -> Result<GameplayOrderContext, Response> {
     database
-        .gameplay_universe_speed(universe_id)
+        .gameplay_research_context(user_id)
         .await
         .map_err(|_| repository_unavailable())?
-        .ok_or_else(repository_unavailable)
+        .ok_or_else(|| not_found("A planet is required"))
 }
 
-fn catalog_error(error: CatalogError) -> Response {
-    bad_request(&error.to_string())
+/// Everything that can be built or researched and what it needs, from the
+/// rules that also check orders (RES-006). `planetId` selects the planet whose
+/// buildings count as reached; without it, the one research runs on.
+async fn tech_tree_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Query(query): Query<TechTreeQuery>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let context = match query.planet_id {
+        Some(planet_id) => match database
+            .gameplay_order_context(&user.user_id, &planet_id)
+            .await
+        {
+            Ok(Some(context)) => context,
+            Ok(None) => return not_found("Planet not found"),
+            Err(_) => return repository_unavailable(),
+        },
+        None => match load_research_context(&database, &user.user_id).await {
+            Ok(context) => context,
+            Err(response) => return response,
+        },
+    };
+    let node = |key: &'static str, kind, level, requirements: &[Requirement]| TechTreeNode {
+        id: camel_case(key).to_string(),
+        name: rules_display_name(key),
+        kind,
+        level,
+        requirements: requirements
+            .iter()
+            .map(|requirement| requirement_payload(&context, *requirement))
+            .collect(),
+    };
+    let nodes = planet_buildings()
+        .map(|building| {
+            node(
+                building.key(),
+                "building",
+                Some(context.building_level(building)),
+                building.requirements(),
+            )
+        })
+        .chain(Technology::ALL.iter().map(|technology| {
+            node(
+                technology.key(),
+                "technology",
+                Some(context.research_level(*technology)),
+                technology.requirements(),
+            )
+        }))
+        .chain(
+            Unit::ALL
+                .iter()
+                .map(|unit| node(unit.key(), "unit", None, unit.spec().requirements)),
+        )
+        .collect::<Vec<_>>();
+    success(TechTreePayload {
+        planet_id: context.planet.id.clone(),
+        nodes,
+    })
+}
+
+fn requirement_payload(
+    context: &GameplayOrderContext,
+    requirement: Requirement,
+) -> TechTreeRequirement {
+    let (key, needed): (&'static str, i32) = match requirement {
+        Requirement::Building(building, level) => (Building::key(building), level),
+        Requirement::Technology(technology, level) => (technology.key(), level),
+    };
+    let current = current_level(context, requirement);
+    TechTreeRequirement {
+        id: camel_case(key).to_string(),
+        name: rules_display_name(key),
+        level: needed,
+        current_level: current,
+        met: current >= needed,
+    }
 }
 
 fn gameplay_error(error: GatewayGameplayError, not_found_message: &str) -> Response {

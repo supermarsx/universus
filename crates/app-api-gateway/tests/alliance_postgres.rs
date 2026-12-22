@@ -1,0 +1,257 @@
+//! Alliance routes on PostgreSQL. The rules are tested in
+//! `platform-db/tests/alliance_postgres.rs`; this is who gets which answer.
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use hyper::body::to_bytes;
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use signed_in::{call, router, sign_in, Actor};
+use tower::ServiceExt;
+
+async fn ok(app: &Router, method: &str, uri: &str, actor: &Actor, body: Option<Value>) -> Value {
+    let (status, body) = call(app, method, uri, actor, body).await;
+    assert_eq!(status, StatusCode::OK, "{method} {uri}: {body}");
+    assert_eq!(body["success"], true);
+    body["data"].clone()
+}
+
+async fn status(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    actor: &Actor,
+    body: Option<Value>,
+) -> StatusCode {
+    let (status, body) = call(app, method, uri, actor, body).await;
+    if status != StatusCode::OK {
+        assert_eq!(body["success"], false);
+        assert!(body["error"].is_string());
+    }
+    status
+}
+
+async fn full_planet(db: &TestDatabase, player: &Actor) -> i32 {
+    db.client()
+        .await
+        .query_one(
+            "UPDATE planets SET metal = 1000000, crystal = 1000000, deuterium = 1000000
+             WHERE user_id = $1 RETURNING id",
+            &[&player.id],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// Founds an alliance over HTTP and lets the others in.
+async fn found(
+    db: &TestDatabase,
+    app: &Router,
+    founder: &Actor,
+    tag: &str,
+    others: &[&Actor],
+) -> i64 {
+    let planet = full_planet(db, founder).await;
+    let input = json!({ "name": format!("Alliance {tag}"), "tag": tag, "planetId": planet });
+    let alliance = ok(app, "POST", "/api/alliances", founder, Some(input)).await["id"]
+        .as_i64()
+        .unwrap();
+    for other in others {
+        let uri = format!("/api/alliances/{alliance}/applications");
+        let application = ok(app, "POST", &uri, other, Some(json!({}))).await["id"].clone();
+        let uri = format!("/api/alliance/applications/{application}/accept");
+        ok(app, "POST", &uri, founder, None).await;
+    }
+    alliance
+}
+
+#[tokio::test]
+async fn members_without_the_right_get_403_and_leaving_ends_membership() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let founder = sign_in(&db, "Founder", "player").await;
+    let member = sign_in(&db, "Member", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let outsider = sign_in(&db, "Outsider", "player").await;
+    let alliance = found(&db, &app, &founder, "AAA", &[&member, &other]).await;
+
+    let kick = format!("/api/alliance/members/{}/kick", other.id);
+    let forbidden = StatusCode::FORBIDDEN;
+    assert_eq!(status(&app, "POST", &kick, &member, None).await, forbidden);
+    assert_eq!(
+        status(&app, "POST", &kick, &outsider, None).await,
+        StatusCode::NOT_FOUND
+    );
+    let rank = format!("/api/alliance/members/{}/rank", member.id);
+    let leader = Some(json!({ "rank": "leader" }));
+    for (method, uri, body) in [
+        ("PUT", rank.as_str(), leader.clone()),
+        ("PUT", "/api/alliance", Some(json!({ "description": "x" }))),
+        ("GET", "/api/alliance/applications", None),
+        ("GET", "/api/alliance/treasury", None),
+        (
+            "PUT",
+            "/api/alliance/ranks/recruit",
+            Some(json!({ "rights": ["kick_members"] })),
+        ),
+        (
+            "POST",
+            "/api/alliance/disband",
+            Some(json!({ "tag": "AAA" })),
+        ),
+        (
+            "POST",
+            "/api/alliance/transfer",
+            Some(json!({ "userId": other.id })),
+        ),
+    ] {
+        assert_eq!(
+            status(&app, method, uri, &member, body).await,
+            forbidden,
+            "{method} {uri}"
+        );
+    }
+    ok(&app, "PUT", &rank, &founder, leader).await;
+    ok(&app, "POST", &kick, &member, None).await;
+
+    let own = ok(&app, "GET", "/api/alliance", &member, None).await;
+    assert_eq!(own["id"], alliance);
+    assert_eq!(
+        (&own["tag"], &own["memberCount"]),
+        (&json!("AAA"), &json!(2))
+    );
+    assert_eq!(own["myRank"], "leader");
+    let roster = ok(&app, "GET", "/api/alliance/members", &member, None).await;
+    assert_eq!(roster[0]["username"], "Founder");
+    assert_eq!(roster[0]["role"], "founder");
+
+    assert_eq!(
+        status(&app, "POST", "/api/alliance/leave", &founder, None).await,
+        StatusCode::CONFLICT
+    );
+    ok(&app, "POST", "/api/alliance/leave", &member, None).await;
+    assert_eq!(
+        status(&app, "GET", "/api/alliance", &member, None).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn treasury_over_http() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let founder = sign_in(&db, "Founder", "player").await;
+    let member = sign_in(&db, "Member", "player").await;
+    found(&db, &app, &founder, "AAA", &[&member]).await;
+    let planet = full_planet(&db, &member).await;
+    let input = json!({ "commandId": "one", "planetId": planet, "metal": 700 });
+    let deposit = "/api/alliance/treasury/deposit";
+    let withdraw = "/api/alliance/treasury/withdraw";
+    let first = ok(&app, "POST", deposit, &member, Some(input.clone())).await;
+    let again = ok(&app, "POST", deposit, &member, Some(input.clone())).await;
+    assert_eq!(first, again);
+    assert_eq!(
+        status(&app, "POST", withdraw, &member, Some(input)).await,
+        StatusCode::FORBIDDEN
+    );
+    let view = ok(&app, "GET", "/api/alliance/treasury", &founder, None).await;
+    assert_eq!(view["metal"], 700);
+    assert_eq!(view["entries"][0]["username"], "Member");
+    assert_eq!(view["entries"][0]["after"]["metal"], 700);
+    let planet = full_planet(&db, &founder).await;
+    let too_much = json!({ "commandId": "two", "planetId": planet, "metal": 701 });
+    assert_eq!(
+        status(&app, "POST", withdraw, &founder, Some(too_much)).await,
+        StatusCode::CONFLICT
+    );
+    let negative = json!({ "commandId": "three", "planetId": planet, "metal": -1 });
+    assert_eq!(
+        status(&app, "POST", withdraw, &founder, Some(negative)).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn directory_diplomacy_and_logo() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let one = sign_in(&db, "One", "player").await;
+    let two = sign_in(&db, "Two", "player").await;
+    let first = found(&db, &app, &one, "AAA", &[]).await;
+    let second = found(&db, &app, &two, "BBB", &[]).await;
+    let list = ok(&app, "GET", "/api/alliances?search=bbb", &one, None).await;
+    assert_eq!(
+        (&list["total"], &list["alliances"][0]["id"]),
+        (&json!(1), &json!(second))
+    );
+
+    let pact = Some(json!({ "allianceId": second }));
+    let proposal = ok(&app, "POST", "/api/alliance/diplomacy/pacts", &one, pact).await;
+    let accept = format!(
+        "/api/alliance/diplomacy/proposals/{}/accept",
+        proposal["id"]
+    );
+    assert_eq!(
+        status(&app, "POST", &accept, &one, None).await,
+        StatusCode::NOT_FOUND
+    );
+    ok(&app, "POST", &accept, &two, None).await;
+    let view = ok(&app, "GET", "/api/alliance/diplomacy", &one, None).await;
+    assert_eq!(
+        view["relations"],
+        json!([{ "allyTag": "BBB", "relation": "pact" }])
+    );
+
+    let logo = format!("/api/alliances/{first}/logo");
+    assert_eq!(
+        status(&app, "GET", &logo, &one, None).await,
+        StatusCode::NOT_FOUND
+    );
+    for (picture, expected) in [
+        (PIXEL.to_vec(), StatusCode::OK),
+        (b"<svg onload=alert(1)>".to_vec(), StatusCode::BAD_REQUEST),
+    ] {
+        let request = Request::put("/api/alliance/logo")
+            .header(header::AUTHORIZATION, format!("Bearer {}", one.token))
+            .body(Body::from(picture))
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), expected);
+    }
+    // As an <img> asks for it: without a token.
+    let request = Request::get(&logo).body(Body::empty()).unwrap();
+    let answer = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(answer.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(to_bytes(answer.into_body()).await.unwrap()[..], PIXEL[..]);
+}
+
+/// One transparent pixel.
+const PIXEL: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x02, 0x00,
+    0x00, 0x05, 0x00, 0x01, 0x7a, 0x5e, 0xab, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+    0xae, 0x42, 0x60, 0x82,
+];
+
+#[tokio::test]
+async fn a_database_error_is_a_503() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    db.client()
+        .await
+        .batch_execute("ALTER TABLE alliances RENAME TO alliances_gone")
+        .await
+        .unwrap();
+    let (status, body) = call(&app, "GET", "/api/alliances", &player, None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "Alliances are unavailable");
+}

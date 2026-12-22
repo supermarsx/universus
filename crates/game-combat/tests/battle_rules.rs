@@ -406,8 +406,8 @@ fn a_seed_always_gives_the_same_report() {
 
     assert_eq!(
         summary(&report),
-        "Attacker [(450, 270), (380, 149), (313, 59), (264, 4)] [5, 201, 40] [0, 0, 0] \
-         Debris { metal: 197100, crystal: 107700 }"
+        "Attacker [(450, 270), (361, 153), (335, 58), (255, 5)] [4, 208, 40] [0, 0, 0] \
+         Debris { metal: 192600, crystal: 107400 }"
     );
 }
 
@@ -430,9 +430,9 @@ fn a_sampled_battle_is_just_as_repeatable() {
     assert!(report.sampled);
     assert_eq!(
         summary(&report),
-        "Draw [(309493401, 371443382), (125894691, 294089867), (21613925, 161143208), \
-         (4636872, 67743867), (11248, 63778305), (325, 63768573)] [0, 0, 7] \
-         [39280712, 24487493, 3] Debris { metal: 406315728000, crystal: 172510504800 }"
+        "Draw [(309493401, 371443382), (126025092, 292256833), (21836786, 160651362), \
+         (4928119, 67254985), (45255, 63063027), (688, 63025197)] [0, 0, 7] \
+         [38773300, 24251234, 3] Debris { metal: 409360200000, crystal: 173576070000 }"
     );
 }
 
@@ -458,4 +458,110 @@ fn summary(report: &BattleReport) -> String {
         left(&report.defenders),
         report.debris
     )
+}
+
+/// Every strength setting changes the battle, in the expected direction.
+#[test]
+fn strength_multipliers_decide_an_even_battle() {
+    let even = battle(&[(Unit::Cruiser, 100)], &[(Unit::Cruiser, 100)]);
+    let losses = |rules: &CombatRules| {
+        (0..20)
+            .map(|seed| {
+                resolve_battle(&even, rules, &[seed; 32]).unwrap().attackers[0].units
+                    [&Unit::Cruiser]
+                    .lost
+            })
+            .sum::<i64>()
+    };
+    let one_round = CombatRules {
+        max_rounds: 1,
+        ..CombatRules::default()
+    };
+    let normal = losses(&one_round);
+    let with = |change: fn(&mut CombatRules)| {
+        let mut rules = one_round.clone();
+        change(&mut rules);
+        losses(&rules)
+    };
+    assert!(with(|rules| rules.weapon_multiplier_milli = 3_000) > normal);
+    assert_eq!(with(|rules| rules.weapon_multiplier_milli = 0), 0);
+    assert!(with(|rules| rules.shield_multiplier_milli = 10_000) < normal);
+    assert!(with(|rules| rules.shield_multiplier_milli = 0) > normal);
+    assert!(with(|rules| rules.hull_multiplier_milli = 10_000) < normal);
+    assert!(with(|rules| rules.hull_multiplier_milli = 100) > normal);
+}
+
+#[test]
+fn a_multiplier_outside_its_range_is_refused() {
+    let fight = battle(&[(Unit::Cruiser, 1)], &[]);
+    let rules = CombatRules::default();
+    for bad in [
+        CombatRules {
+            hull_multiplier_milli: 99,
+            ..rules.clone()
+        },
+        CombatRules {
+            hull_multiplier_milli: 10_001,
+            ..rules.clone()
+        },
+        CombatRules {
+            weapon_multiplier_milli: 10_001,
+            ..rules.clone()
+        },
+        CombatRules {
+            shield_multiplier_milli: 10_001,
+            ..rules.clone()
+        },
+    ] {
+        assert!(matches!(
+            resolve_battle(&fight, &bad, &[0; 32]),
+            Err(CombatError::InvalidSetting(_))
+        ));
+    }
+    for milli in [0, 100_001] {
+        let mut fight = fight.clone();
+        fight.attackers[0].cargo_multiplier_milli = milli;
+        assert!(resolve_battle(&fight, &rules, &[0; 32]).is_err());
+    }
+    assert_eq!(game_combat::strength_multiplier_milli(1.5), Ok(1_500));
+    for bad in [-0.1, 10.1, f64::NAN] {
+        assert!(game_combat::strength_multiplier_milli(bad).is_err());
+    }
+}
+
+/// CMB-010 with a larger or smaller hold: the loot fills it and no more.
+#[test]
+fn loot_respects_the_hold_a_fleet_was_launched_with() {
+    for (milli, space) in [(500, 2_500), (1_000, 5_000), (3_000, 15_000)] {
+        let mut raid = battle(&[(Unit::SmallCargo, 1)], &[]);
+        raid.attackers[0].cargo_multiplier_milli = milli;
+        raid.attackers[0].cargo_loaded = 100;
+        let report = resolve(&raid, 1);
+        assert_eq!(report.attackers[0].cargo_capacity, space);
+        let loot = report.loot;
+        assert_eq!(loot.metal + loot.crystal + loot.deuterium, space - 100);
+    }
+}
+
+/// A stored battle replays exactly, and one stored without multipliers means
+/// neutral ones.
+#[test]
+fn a_battle_and_its_rules_survive_storage() {
+    let mut fight = battle(&[(Unit::Cruiser, 30)], &[(Unit::LightLaser, 80)]);
+    fight.attackers[0].cargo_multiplier_milli = 2_000;
+    let rules = CombatRules {
+        hull_multiplier_milli: 1_300,
+        ..CombatRules::default()
+    };
+    let stored = serde_json::to_value((&fight, &rules)).unwrap();
+    let (again, same_rules): (Battle, CombatRules) = serde_json::from_value(stored).unwrap();
+    assert_eq!(
+        resolve_battle(&fight, &rules, &[9; 32]),
+        resolve_battle(&again, &same_rules, &[9; 32])
+    );
+    let old: Combatant = serde_json::from_value(serde_json::json!({
+        "technology": {"weapons": 0, "shielding": 0, "armour": 0}, "units": {}, "cargo_loaded": 0
+    }))
+    .unwrap();
+    assert_eq!(old, Combatant::default());
 }

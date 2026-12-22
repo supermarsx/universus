@@ -2,41 +2,48 @@ use axum::extract::Path;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
+use game_galaxy::{validate_coordinates, validate_system, Coordinates, GalaxyConfig};
+use platform_db::{Database, GalaxySlotRow};
 use serde::Serialize;
 
+use super::universe::check_universe_is_playable;
+use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, success};
-use crate::state::AppState;
-
-// ---------------------------------------------------------------------------
-// API response types (camelCase for JSON consumers)
-// ---------------------------------------------------------------------------
+use crate::response::{bad_request, service_unavailable, success, unauthorized, Rejection};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GalaxyOverview {
     galaxy: i32,
     systems: i32,
-    active_players: i32,
+    planets: i64,
+    players: i64,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MoonView {
+    name: String,
+    diameter: i32,
+}
+
+/// What everyone in the universe may know about a position. Stocks, units and
+/// activity are for espionage, not for the map.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SystemSlot {
     position: i32,
-    occupant: String,
-    status: String,
+    /// `empty`, `active` or `vacation`.
+    status: &'static str,
     planet_name: Option<String>,
-    moon_id: Option<i64>,
+    occupant: Option<String>,
+    alliance_tag: Option<String>,
+    is_own: bool,
+    is_vacation: bool,
+    moon: Option<MoonView>,
     debris_metal: i64,
     debris_crystal: i64,
-    alliance_tag: Option<String>,
-    is_inactive: bool,
-    is_vacation: bool,
-    is_banned: bool,
-    icon_url: Option<String>,
-    visual_seed: Option<u64>,
-    visual_version: Option<String>,
+    debris_deuterium: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,20 +51,19 @@ struct SystemSlot {
 struct SystemView {
     galaxy: i32,
     system: i32,
+    /// Highest position a planet can have here.
+    positions: i32,
+    /// Only positions that hold a planet or debris.
     slots: Vec<SystemSlot>,
 }
 
-// ---------------------------------------------------------------------------
-// Router
-// ---------------------------------------------------------------------------
-
 pub const POLICIES: &[RouteAuthorization] = &[
-    rule!("GET", "/api/galaxy", ActorPolicy::Public),
-    rule!("GET", "/api/galaxy/:galaxy/:system", ActorPolicy::Public),
+    rule!("GET", "/api/galaxy", ActorPolicy::Player),
+    rule!("GET", "/api/galaxy/:galaxy/:system", ActorPolicy::Player),
     rule!(
         "GET",
         "/api/galaxy/:galaxy/:system/:position",
-        ActorPolicy::Public
+        ActorPolicy::Player
     ),
 ];
 
@@ -71,69 +77,168 @@ pub fn router() -> Router {
         )
 }
 
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
+/// The database, the signed-in player and the universe of the token. No route
+/// of the map takes a universe from the request.
+pub(super) struct MapReader {
+    pub(super) database: Database,
+    pub(super) universe_id: i64,
+    pub(super) player_id: i32,
+    pub(super) bounds: GalaxyConfig,
+}
 
-async fn galaxy_overview_handler(Extension(state): Extension<AppState>) -> Response {
-    let snapshots = state.galaxy_overview();
-    let result: Vec<GalaxyOverview> = snapshots
-        .into_iter()
-        .map(|s| GalaxyOverview {
-            galaxy: s.galaxy,
-            systems: s.systems,
-            active_players: s.active_players,
+impl MapReader {
+    pub(super) async fn new(
+        database: Option<Database>,
+        user: &platform_auth::AuthUser,
+    ) -> Result<Self, Rejection> {
+        let database = database.ok_or_else(map_unavailable)?;
+        check_universe_is_playable(&database, &user.role, user.universe_id, "/api/galaxy").await?;
+        let universe_id = user
+            .universe_id
+            .ok_or_else(|| unauthorized("The session names no universe"))?;
+        let player_id = user
+            .user_id
+            .parse::<i32>()
+            .map_err(|_| unauthorized("The session names no account"))?;
+        let bounds = database.galaxy_bounds().await.map_err(map_fault)?;
+        Ok(Self {
+            database,
+            universe_id,
+            player_id,
+            bounds,
         })
-        .collect();
-    success(result)
+    }
+}
+
+pub(super) fn map_unavailable() -> Response {
+    service_unavailable("The galaxy map is unavailable")
+}
+
+pub(super) fn map_fault(error: String) -> Response {
+    tracing::error!(%error, "galaxy map query failed");
+    map_unavailable()
+}
+
+pub(super) fn answer(result: Result<Response, Rejection>) -> Response {
+    result.unwrap_or_else(axum::response::IntoResponse::into_response)
+}
+
+async fn galaxy_overview_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            let galaxies = map
+                .database
+                .galaxy_summary(map.universe_id, map.bounds.max_galaxies)
+                .await
+                .map_err(map_fault)?;
+            Ok(success(
+                galaxies
+                    .into_iter()
+                    .map(|row| GalaxyOverview {
+                        galaxy: row.galaxy,
+                        systems: map.bounds.max_systems,
+                        planets: row.planets,
+                        players: row.players,
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        }
+        .await,
+    )
 }
 
 async fn system_view_handler(
-    Extension(state): Extension<AppState>,
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
     Path((galaxy, system)): Path<(i32, i32)>,
 ) -> Response {
-    match state.galaxy_system_view(galaxy, system) {
-        Ok(view) => {
-            let slots = view
-                .slots
-                .into_iter()
-                .map(system_slot_from_snapshot)
-                .collect();
-            success(SystemView {
-                galaxy: view.galaxy,
-                system: view.system,
-                slots,
-            })
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            validate_system(galaxy, system, &map.bounds)
+                .map_err(|error| bad_request(&error.to_string()))?;
+            Ok(success(SystemView {
+                galaxy,
+                system,
+                positions: map.bounds.max_positions,
+                slots: slots(&map, galaxy, system).await?,
+            }))
         }
-        Err(msg) => bad_request(&msg),
-    }
+        .await,
+    )
 }
 
 async fn position_view_handler(
-    Extension(state): Extension<AppState>,
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
     Path((galaxy, system, position)): Path<(i32, i32, i32)>,
 ) -> Response {
-    match state.galaxy_position(galaxy, system, position) {
-        Ok(s) => success(system_slot_from_snapshot(s)),
-        Err(msg) => bad_request(&msg),
-    }
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            validate_coordinates(Coordinates::new(galaxy, system, position), &map.bounds)
+                .map_err(|error| bad_request(&error.to_string()))?;
+            let slot = slots(&map, galaxy, system)
+                .await?
+                .into_iter()
+                .find(|slot| slot.position == position)
+                .unwrap_or_else(|| {
+                    slot_view(GalaxySlotRow {
+                        position,
+                        planet: None,
+                        debris_metal: 0,
+                        debris_crystal: 0,
+                        debris_deuterium: 0,
+                    })
+                });
+            Ok(success(slot))
+        }
+        .await,
+    )
 }
 
-fn system_slot_from_snapshot(s: crate::state::GalaxySlotSnapshot) -> SystemSlot {
-    SystemSlot {
-        position: s.position,
-        occupant: s.occupant,
-        status: s.status,
-        planet_name: s.planet_name,
-        moon_id: s.moon_id,
-        debris_metal: s.debris_metal,
-        debris_crystal: s.debris_crystal,
-        alliance_tag: s.alliance_tag,
-        is_inactive: s.is_inactive,
-        is_vacation: s.is_vacation,
-        is_banned: s.is_banned,
-        icon_url: s.icon_url,
-        visual_seed: s.visual_seed,
-        visual_version: s.visual_version,
+async fn slots(map: &MapReader, galaxy: i32, system: i32) -> Result<Vec<SystemSlot>, Rejection> {
+    let rows = map
+        .database
+        .galaxy_system(map.universe_id, map.player_id, galaxy, system)
+        .await
+        .map_err(map_fault)?;
+    Ok(rows.into_iter().map(slot_view).collect())
+}
+
+fn slot_view(row: GalaxySlotRow) -> SystemSlot {
+    let mut slot = SystemSlot {
+        position: row.position,
+        status: "empty",
+        planet_name: None,
+        occupant: None,
+        alliance_tag: None,
+        is_own: false,
+        is_vacation: false,
+        moon: None,
+        debris_metal: row.debris_metal,
+        debris_crystal: row.debris_crystal,
+        debris_deuterium: row.debris_deuterium,
+    };
+    if let Some(planet) = row.planet {
+        slot.status = if planet.on_vacation {
+            "vacation"
+        } else {
+            "active"
+        };
+        slot.planet_name = Some(planet.name);
+        slot.occupant = Some(planet.owner);
+        slot.alliance_tag = planet.alliance_tag;
+        slot.is_own = planet.own;
+        slot.is_vacation = planet.on_vacation;
+        slot.moon = planet.moon.map(|moon| MoonView {
+            name: moon.name,
+            diameter: moon.diameter,
+        });
     }
+    slot
 }

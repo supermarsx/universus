@@ -11,7 +11,7 @@ use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
-use crate::Database;
+use crate::{Database, ExpeditionWeights};
 
 /// Decimal settings have at most this many places, so they are exact in
 /// thousandths.
@@ -68,6 +68,12 @@ pub struct FleetSettings {
     pub noob_protection_enabled: bool,
     pub noob_protection_points: i64,
     pub noob_protection_multiplier_milli: i64,
+    /// Espionage launches of one player in 60 seconds.
+    pub espionage_launches_per_minute: i64,
+    /// Espionage launches of one player at one other in 24 hours; 0 is no limit.
+    pub espionage_launches_per_target: i64,
+    pub expedition_weights: ExpeditionWeights,
+    pub expedition_max_metal: i64,
 }
 
 impl FleetSettings {
@@ -142,6 +148,10 @@ const BALANCE_KEYS: &[&str] = &[
     "combat.shield_absorption",
     "defense.rebuild_chance",
     "fleet.cargo_multiplier",
+    "fleet.espionage_launches_per_minute",
+    "fleet.espionage_launches_per_target",
+    "fleet.expedition_max_metal",
+    "fleet.expedition_outcomes",
     "fleet.fuel_consumption_multiplier",
     "fleet.max_active_per_planet",
     "fleet.min_destroy_flight_seconds",
@@ -258,6 +268,15 @@ impl BalanceValues {
                 noob_protection_points: self.get("combat.noob_protection_points")?,
                 noob_protection_multiplier_milli: self
                     .milli("combat.noob_protection_multiplier")?,
+                espionage_launches_per_minute: self.get("fleet.espionage_launches_per_minute")?,
+                espionage_launches_per_target: self.get("fleet.espionage_launches_per_target")?,
+                expedition_weights: ExpeditionWeights::parse(
+                    &self.get::<String>("fleet.expedition_outcomes")?,
+                )
+                .map_err(|message| {
+                    SettingsError::Invalid(format!("fleet.expedition_outcomes: {message}"))
+                })?,
+                expedition_max_metal: self.get("fleet.expedition_max_metal")?,
             },
             economy: EconomySettings {
                 starting_metal: self.get("resources.starting_metal")?,

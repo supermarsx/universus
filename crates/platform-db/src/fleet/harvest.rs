@@ -2,8 +2,12 @@
 
 use tokio_postgres::Transaction;
 
-use super::types::{db_error_text, ArrivalDisposition, ClaimedMission};
+use super::arrival::set_fleet_cargo;
+use super::notices::notify_fleet_owner;
+use super::types::{db_error_text, hold_of, ArrivalDisposition, ClaimedMission};
 use crate::DbResult;
+
+const RECYCLER: &str = "recycler";
 
 pub(crate) async fn resolve_harvest(
     transaction: &Transaction<'_>,
@@ -23,49 +27,78 @@ pub(crate) async fn resolve_harvest(
         )
         .await
         .map_err(db_error_text)?;
-    let Some(row) = row else {
-        return Ok(ArrivalDisposition::Returning(serde_json::json!({
-            "mission": "harvest", "collected": {"metal": 0, "crystal": 0, "deuterium": 0}
-        })));
-    };
-    let occupied = mission
-        .cargo_metal
-        .checked_add(mission.cargo_crystal)
-        .and_then(|value| value.checked_add(mission.cargo_deuterium))
+    let field = row.as_ref().map_or([0; 3], |row| {
+        [row.get("metal"), row.get("crystal"), row.get("deuterium")]
+    });
+    let cargo = [
+        mission.cargo_metal,
+        mission.cargo_crystal,
+        mission.cargo_deuterium,
+    ];
+    // DEB-003: only recyclers collect, and only into space that is free. What
+    // the fleet brought along lies in the holds of the escort first.
+    let recyclers = hold_of(
+        mission,
+        mission.ships.iter().filter(|(ship, _)| *ship == RECYCLER),
+    )?;
+    let loaded = cargo
+        .iter()
+        .try_fold(0_i64, |sum, amount| sum.checked_add(*amount))
         .ok_or_else(|| "fleet cargo overflow".to_string())?;
-    let mut free = mission.cargo_capacity.saturating_sub(occupied);
-    let take_metal = row.get::<_, i64>("metal").min(free).max(0);
-    free -= take_metal;
-    let take_crystal = row.get::<_, i64>("crystal").min(free).max(0);
-    free -= take_crystal;
-    let take_deuterium = row.get::<_, i64>("deuterium").min(free).max(0);
-    transaction
-        .execute(
-            "UPDATE debris_fields
-             SET metal = metal - $2, crystal = crystal - $3,
-                 deuterium = deuterium - $4, updated_at = clock_timestamp()
-             WHERE id = $1",
-            &[
-                &row.get::<_, i32>("id"),
-                &take_metal,
-                &take_crystal,
-                &take_deuterium,
-            ],
+    let mut free = hold_of(mission, &mission.ships)?
+        .saturating_sub(loaded)
+        .clamp(0, recyclers);
+    let taken = field.map(|amount: i64| {
+        let part = amount.clamp(0, free);
+        free -= part;
+        part
+    });
+    let [metal, crystal, deuterium] = taken;
+    if let (Some(row), true) = (&row, taken != [0; 3]) {
+        transaction
+            .execute(
+                "UPDATE debris_fields
+                 SET metal = metal - $2, crystal = crystal - $3,
+                     deuterium = deuterium - $4, updated_at = clock_timestamp()
+                 WHERE id = $1",
+                &[&row.get::<_, i32>("id"), &metal, &crystal, &deuterium],
+            )
+            .await
+            .map_err(db_error_text)?;
+        set_fleet_cargo(
+            transaction,
+            mission.id,
+            [cargo[0] + metal, cargo[1] + crystal, cargo[2] + deuterium],
         )
-        .await
-        .map_err(db_error_text)?;
-    transaction
-        .execute(
-            "UPDATE fleets SET cargo_metal = cargo_metal + $2,
-                               cargo_crystal = cargo_crystal + $3,
-                               cargo_deuterium = cargo_deuterium + $4
-             WHERE id = $1",
-            &[&mission.id, &take_metal, &take_crystal, &take_deuterium],
+        .await?;
+    }
+    let collected = serde_json::json!({
+        "metal": metal, "crystal": crystal, "deuterium": deuterium
+    });
+    let (title, message, event) = if taken == [0; 3] {
+        (
+            "No debris found",
+            "Your recyclers found nothing to collect and are returning.",
+            "harvest_empty",
         )
-        .await
-        .map_err(db_error_text)?;
+    } else {
+        (
+            "Debris collected",
+            "Your recyclers have collected debris and are returning.",
+            "harvest_collected",
+        )
+    };
+    notify_fleet_owner(
+        transaction,
+        mission,
+        title,
+        message,
+        event,
+        serde_json::json!({"collected": collected}),
+    )
+    .await?;
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": "harvest",
-        "collected": {"metal": take_metal, "crystal": take_crystal, "deuterium": take_deuterium}
+        "collected": collected
     })))
 }
