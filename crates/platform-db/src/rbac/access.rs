@@ -7,6 +7,7 @@ use tokio_postgres::GenericClient;
 use super::action::{StaffAction, StaffActionSpec, StaffActor, StaffTarget};
 use super::audit_log::{insert_entry, AuditEntry};
 use super::StaffError;
+use crate::mcp::usable_staff_token;
 use crate::Database;
 
 /// Where a permission applies.
@@ -134,6 +135,9 @@ impl Database {
         &self,
         actor: &StaffActor,
     ) -> Result<Option<StaffAccess>, StaffError> {
+        if let (Some(user_id), Some(token_id)) = (actor.user_id(), actor.mcp_token_id()) {
+            return self.mcp_staff_access(user_id, token_id, actor).await;
+        }
         let (Some(user_id), Some(session_id)) = (actor.user_id(), actor.session_id()) else {
             return Ok(None);
         };
@@ -175,14 +179,6 @@ impl Database {
         else {
             return Ok(None);
         };
-        let grants = client
-            .query(
-                "SELECT universe_id, staff_permissions(user_id, universe_id) AS permissions
-                 FROM staff_role_grants WHERE user_id = $1
-                 GROUP BY user_id, universe_id",
-                &[&user_id],
-            )
-            .await?;
         let open: bool = row.get("open");
         if open && row.get::<_, bool>("touch") {
             client
@@ -196,10 +192,7 @@ impl Database {
             user_id,
             universe_id: row.get("universe_id"),
             roles: held_roles(&**client, user_id).await?,
-            grants: grants
-                .iter()
-                .map(|grant| (grant.get("universe_id"), grant.get("permissions")))
-                .collect(),
+            grants: held_grants(&**client, user_id).await?,
             factor: match (
                 row.get::<_, bool>("enrolled"),
                 row.get::<_, bool>("approved"),
@@ -217,6 +210,57 @@ impl Database {
             },
             recently_proved: row.get("proved"),
             address_allowed: row.get("address_allowed"),
+        }))
+    }
+
+    /// What the holder of a staff MCP token may do. The second factor must be
+    /// the approved one of the moment the token was made, and there is never a
+    /// recent proof, because nobody typed anything.
+    async fn mcp_staff_access(
+        &self,
+        user_id: i32,
+        token_id: i64,
+        actor: &StaffActor,
+    ) -> Result<Option<StaffAccess>, StaffError> {
+        let client = self.pool.get().await?;
+        let Some(token) = usable_staff_token(&**client, token_id, user_id, actor.address()).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(StaffAccess {
+            user_id,
+            universe_id: token.universe_id,
+            roles: held_roles(&**client, user_id).await?,
+            grants: held_grants(&**client, user_id).await?,
+            factor: StaffFactor::Verified,
+            session: StaffSessionState::Open,
+            recently_proved: false,
+            address_allowed: token.address_allowed,
+        }))
+    }
+
+    /// What an account could do with a staff MCP token, for the policy test.
+    pub async fn staff_rights(&self, user_id: i32) -> Result<Option<StaffAccess>, StaffError> {
+        let client = self.pool.get().await?;
+        let Some(row) = client
+            .query_opt(
+                "SELECT universe_id FROM users
+                 WHERE id = $1 AND universe_id IS NOT NULL AND NOT is_banned",
+                &[&user_id],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(StaffAccess {
+            user_id,
+            universe_id: row.get("universe_id"),
+            roles: held_roles(&**client, user_id).await?,
+            grants: held_grants(&**client, user_id).await?,
+            factor: StaffFactor::Verified,
+            session: StaffSessionState::Open,
+            recently_proved: false,
+            address_allowed: true,
         }))
     }
 
@@ -444,7 +488,28 @@ pub(super) async fn read_settings(
     })
 }
 
-async fn held_roles(client: &impl GenericClient, user_id: i32) -> Result<Vec<String>, StaffError> {
+/// The permissions of each grant, by universe. `None` is everywhere.
+async fn held_grants(
+    client: &impl GenericClient,
+    user_id: i32,
+) -> Result<Vec<(Option<i64>, Vec<String>)>, StaffError> {
+    Ok(client
+        .query(
+            "SELECT universe_id, staff_permissions(user_id, universe_id) AS permissions
+             FROM staff_role_grants WHERE user_id = $1
+             GROUP BY user_id, universe_id",
+            &[&user_id],
+        )
+        .await?
+        .iter()
+        .map(|grant| (grant.get("universe_id"), grant.get("permissions")))
+        .collect())
+}
+
+pub(super) async fn held_roles(
+    client: &impl GenericClient,
+    user_id: i32,
+) -> Result<Vec<String>, StaffError> {
     Ok(client
         .query_one(
             "SELECT ARRAY(SELECT DISTINCT roles.name::TEXT FROM staff_role_grants AS held

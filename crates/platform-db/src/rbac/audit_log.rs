@@ -83,6 +83,33 @@ pub(crate) async fn write_player_opened(
     .await
 }
 
+/// That somebody made or ended one of their own staff MCP tokens.
+pub(crate) async fn write_mcp_token_entry(
+    client: &impl GenericClient,
+    actor: &StaffActor,
+    roles: &[String],
+    action: &str,
+    token_id: i64,
+    after: Option<Value>,
+) -> Result<(), StaffError> {
+    insert_entry(
+        client,
+        AuditEntry {
+            actor,
+            roles,
+            action,
+            target_type: "mcp_token",
+            target_id: &token_id.to_string(),
+            universe_id: None,
+            reason: None,
+            before: None,
+            after,
+            refusal: None,
+        },
+    )
+    .await
+}
+
 /// What an automatic rule did to a player, in the transaction that does it.
 pub(crate) async fn write_rule_entry(
     client: &impl GenericClient,

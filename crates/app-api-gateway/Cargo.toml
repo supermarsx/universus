@@ -36,6 +36,8 @@ platform-events = { path = "../platform-events" }
 platform-auth = { path = "../platform-auth" }
 platform-errors = { path = "../platform-errors" }
 platform-observability = { path = "../platform-observability" }
+platform-mcp = { path = "../platform-mcp" }
+platform-policy = { path = "../platform-policy" }
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 subtle = "2"
 

@@ -4,13 +4,18 @@ use deadpool_postgres::Transaction;
 use platform_auth::Permission;
 use serde_json::Value;
 
+use super::access::held_roles;
 use super::audit_log::{insert_entry, AuditEntry};
 use super::StaffError;
+use crate::mcp::usable_staff_token;
 use crate::Database;
 
 /// Held shared by every staff action and exclusively by changes of roles, so an
 /// action never runs on a permission that is being taken away.
 const STAFF_RBAC_LOCK: i64 = 7_614_882_137;
+
+/// Actions that change nothing but the audit log.
+const SEARCHES: &[&str] = &["chat.search"];
 
 /// Who acts. The guard of the admin API builds it; handlers pass it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +28,12 @@ enum Identity {
     Session {
         user_id: i32,
         session_id: String,
+        address: Option<String>,
+    },
+    /// Through the MCP server. It has no session and changes nothing.
+    Mcp {
+        user_id: i32,
+        token_id: i64,
         address: Option<String>,
     },
     Host,
@@ -38,6 +49,17 @@ impl StaffActor {
             identity: Identity::Session {
                 user_id,
                 session_id: session_id.to_string(),
+                address,
+            },
+        }
+    }
+
+    /// The holder of a staff MCP token, for reading only.
+    pub fn mcp(user_id: i32, token_id: i64, address: Option<String>) -> Self {
+        Self {
+            identity: Identity::Mcp {
+                user_id,
+                token_id,
                 address,
             },
         }
@@ -65,14 +87,14 @@ impl StaffActor {
 
     pub fn user_id(&self) -> Option<i32> {
         match &self.identity {
-            Identity::Session { user_id, .. } => Some(*user_id),
+            Identity::Session { user_id, .. } | Identity::Mcp { user_id, .. } => Some(*user_id),
             Identity::Host | Identity::Rule | Identity::Provider => None,
         }
     }
 
     pub fn address(&self) -> Option<&str> {
         match &self.identity {
-            Identity::Session { address, .. } => address.as_deref(),
+            Identity::Session { address, .. } | Identity::Mcp { address, .. } => address.as_deref(),
             Identity::Host | Identity::Rule | Identity::Provider => None,
         }
     }
@@ -80,13 +102,21 @@ impl StaffActor {
     pub(crate) fn session_id(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { session_id, .. } => Some(session_id),
-            Identity::Host | Identity::Rule | Identity::Provider => None,
+            Identity::Mcp { .. } | Identity::Host | Identity::Rule | Identity::Provider => None,
+        }
+    }
+
+    pub(super) fn mcp_token_id(&self) -> Option<i64> {
+        match &self.identity {
+            Identity::Mcp { token_id, .. } => Some(*token_id),
+            _ => None,
         }
     }
 
     pub(super) fn source(&self) -> &'static str {
         match &self.identity {
             Identity::Session { .. } => "admin",
+            Identity::Mcp { .. } => "mcp",
             Identity::Host => "host",
             Identity::Rule => "rule",
             Identity::Provider => "provider",
@@ -255,6 +285,9 @@ impl<'a> StaffAction<'a> {
     }
 
     async fn check(&mut self) -> Result<(), StaffError> {
+        if let Some(token_id) = self.actor.mcp_token_id() {
+            self.check_mcp_token(token_id).await?;
+        }
         if let (Some(user_id), Some(session_id)) = (self.actor.user_id(), self.actor.session_id()) {
             let row = self
                 .transaction
@@ -316,6 +349,37 @@ impl<'a> StaffAction<'a> {
                 Err(StaffError::Invalid("reason_too_long"))
             }
             _ => Ok(()),
+        }
+    }
+
+    /// A token changes nothing, which needs an open admin session. It gets no
+    /// further than the searches that are actions only to be on record.
+    async fn check_mcp_token(&mut self, token_id: i64) -> Result<(), StaffError> {
+        let user_id = self.actor.user_id().ok_or(StaffError::SessionRequired)?;
+        if !SEARCHES.contains(&self.spec.name) || self.spec.destructive {
+            return Err(StaffError::SessionRequired);
+        }
+        usable_staff_token(&*self.transaction, token_id, user_id, self.actor.address())
+            .await?
+            .filter(|token| token.address_allowed)
+            .ok_or(StaffError::SessionRequired)?;
+        self.roles = held_roles(&*self.transaction, user_id).await?;
+        let allowed: bool = self
+            .transaction
+            .query_one(
+                "SELECT staff_can($1, $2, $3) AS allowed",
+                &[
+                    &user_id,
+                    &self.spec.target.universe_id,
+                    &self.spec.permission.as_str(),
+                ],
+            )
+            .await?
+            .get("allowed");
+        if allowed {
+            Ok(())
+        } else {
+            Err(StaffError::PermissionDenied)
         }
     }
 

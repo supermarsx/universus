@@ -1,0 +1,29 @@
+[package]
+name = "app-mcp-gateway"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+app-admin-api = { path = "../app-admin-api" }
+app-api-gateway = { path = "../app-api-gateway" }
+axum = { workspace = true }
+# The MCP SDK speaks the newer http crate; the game routes are on axum 0.6.
+axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
+platform-auth = { path = "../platform-auth" }
+platform-config = { path = "../platform-config" }
+platform-db = { path = "../platform-db" }
+platform-mcp = { path = "../platform-mcp" }
+platform-observability = { path = "../platform-observability" }
+platform-policy = { path = "../platform-policy" }
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["net", "signal"] }
+tower = { version = "0.4", features = ["util"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+platform-testkit = { path = "../platform-testkit" }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
+reqwest = { version = "0.11", default-features = false, features = ["json"] }
+tokio-postgres = "0.7"
+hyper = "0.14"

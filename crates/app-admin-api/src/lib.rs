@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -30,6 +31,8 @@ use auth::{AdminPolicy, RoutePolicy};
 use state::AppState;
 
 pub const SERVICE_NAME: &str = "app-admin-api";
+/// SEC-007.
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 /// Routes served outside every admin guard.
 pub const PUBLIC_POLICIES: &[RoutePolicy] = &[
@@ -98,6 +101,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(admin_router)
         .with_state(state)
         .merge(privacy_router)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
 #[derive(Serialize)]

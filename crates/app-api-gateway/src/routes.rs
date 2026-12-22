@@ -40,6 +40,7 @@ mod themes;
 pub(crate) mod universe;
 mod users;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -50,7 +51,7 @@ use serde::Serialize;
 use crate::accounts::AccountRepository;
 use crate::authorization::{enforce_route_authorization, rule, ActorPolicy, RouteAuthorization};
 use crate::providers::SignInProviders;
-use crate::rate_limit::enforce_rate_limits;
+use crate::rate_limit::{enforce_rate_limits, RateLimits, MAX_BODY_BYTES};
 use crate::shard_route::route_to_shard;
 use crate::state::AppState;
 
@@ -181,6 +182,23 @@ pub fn build_router_with_providers(
     accounts: AccountRepository,
     providers: SignInProviders,
 ) -> Router {
+    build_router_with_limits(
+        service_name,
+        db,
+        accounts,
+        providers,
+        RateLimits::from_environment(),
+    )
+}
+
+/// With limits that another router counts towards as well.
+pub fn build_router_with_limits(
+    service_name: &'static str,
+    db: Option<Database>,
+    accounts: AccountRepository,
+    providers: SignInProviders,
+    limits: RateLimits,
+) -> Router {
     Router::new()
         .route("/health", get(move || health(service_name)))
         .route("/api/health", get(move || health(service_name)))
@@ -196,6 +214,9 @@ pub fn build_router_with_providers(
         .layer(Extension(accounts))
         .layer(Extension(providers))
         .layer(Extension(db))
+        .layer(Extension(limits))
+        // A route can set another limit for itself.
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
 async fn health(service_name: &'static str) -> Json<ServiceStatus> {

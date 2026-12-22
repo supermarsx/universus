@@ -162,6 +162,10 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${API_GATEWAY_REALTIME_PUBLISH_TOKEN:?API_GATEWAY_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      # Counts of the request limits, shared by all instances and the MCP servers.
+      REDIS_URL: redis://redis:6379
+      # Address of the player MCP server, shown where players make tokens.
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       # One database needs none of these. See "Several databases" in .env.example.
       SHARD_ID: ${SHARD_ID:-}
       # Codes for phone numbers, and the reports of the mail and SMS providers.
@@ -249,6 +253,8 @@ services:
     container_name: universus_rust_admin_api
     depends_on:
       <<: *database-dependencies
+      redis:
+        condition: service_healthy
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-admin-api
@@ -256,10 +262,59 @@ services:
       RUST_LOG: info
       PORT: 3001
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      REDIS_URL: redis://redis:6379
+      MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
     ports:
       - "${ADMIN_PORT:-4302}:3001"
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck", "http", "3001", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  # Two MCP servers in one process, one for players and one for staff, each on a
+  # port of its own. Only on this host: put a proxy with TLS in front, and keep
+  # the staff port inside your network. See "MCP servers" in .env.example.
+  rust-mcp-gateway:
+    build:
+      context: .
+      dockerfile: crates/Dockerfile.service
+      args:
+        BIN_NAME: app-mcp-gateway
+    container_name: universus_rust_mcp_gateway
+    depends_on:
+      <<: *database-dependencies
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *runtime-environment
+      RUST_LOG: info
+      MCP_PORT: 3020
+      MCP_STAFF_PORT: 3021
+      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      REDIS_URL: redis://redis:6379
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_STAFF_ALLOWED_HOSTS: ${MCP_STAFF_ALLOWED_HOSTS:-}
+      MCP_STAFF_ALLOWED_ORIGINS: ${MCP_STAFF_ALLOWED_ORIGINS:-}
+      TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
+      # The same as for rust-api-gateway: who has not accepted the current terms
+      # is refused here too.
+      TERMS_VERSION: ${TERMS_VERSION:-}
+      MINIMUM_AGE: ${MINIMUM_AGE:-}
+      SHARD_ID: ${SHARD_ID:-}
+      SHARD_DATABASES: ${SHARD_DATABASES:-}
+      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
+      SHARDS_EXPERIMENTAL: ${SHARDS_EXPERIMENTAL:-}
+      # Finds players in the directory of several databases.
+      AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
+    ports:
+      - "127.0.0.1:${MCP_PORT:-3020}:3020"
+      - "127.0.0.1:${MCP_STAFF_PORT:-3021}:3021"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3020", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6

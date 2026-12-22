@@ -196,6 +196,51 @@ pub(crate) async fn authorize(
         ));
     };
     let unauthorized = || error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    // The path only: a query may hold what somebody searched for.
+    let route = format!("{} {}", request.method(), request.uri().path());
+    let actor = match request.extensions().get::<StaffActor>().cloned() {
+        // The MCP gateway runs this router inside itself and has checked the
+        // token. No request from outside can carry an extension.
+        Some(actor) if request.method() == Method::GET => actor,
+        Some(_) => return Err(error(StatusCode::FORBIDDEN, "permission_denied")),
+        None => actor_of_session(state, request).await?,
+    };
+    let access = state
+        .database
+        .staff_access(&actor)
+        .await
+        .map_err(staff_error)?
+        .ok_or_else(unauthorized)?;
+    if !access.is_staff() {
+        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
+    }
+    if let Some(refusal) = refusal(policy, &access) {
+        // Refused either way, also when it cannot be recorded.
+        if let Err(cause) = state
+            .database
+            .record_staff_refusal(&actor, &access.roles, &route, refusal)
+            .await
+        {
+            tracing::error!(%cause, "a refused admin request was not recorded");
+        }
+        return Err(error(StatusCode::FORBIDDEN, refusal));
+    }
+    if matches!(policy, AdminPolicy::Permission { private: true, .. }) {
+        state
+            .database
+            .record_staff_read(&actor, &access.roles, &route)
+            .await
+            .map_err(staff_error)?;
+    }
+    Ok(Staff { actor, access })
+}
+
+/// Who the bearer token of a request stands for.
+async fn actor_of_session(
+    state: &AppState,
+    request: &Request<Body>,
+) -> Result<StaffActor, Response> {
+    let unauthorized = || error(StatusCode::UNAUTHORIZED, "Unauthorized");
     let token = request
         .headers()
         .get(AUTHORIZATION)
@@ -213,9 +258,6 @@ pub(crate) async fn authorize(
         .iter()
         .filter_map(|value| value.to_str().ok().map(str::to_string))
         .collect();
-    // The path only: a query may hold what somebody searched for.
-    let route = format!("{} {}", request.method(), request.uri().path());
-
     let accepted = platform_auth::authenticate_session(
         &platform_auth::AuthConfig::from_env(),
         &state.database,
@@ -249,35 +291,7 @@ pub(crate) async fn authorize(
         ),
         None => None,
     };
-    let actor = StaffActor::session(user_id, session_id, address);
-    let access = state
-        .database
-        .staff_access(&actor)
-        .await
-        .map_err(staff_error)?
-        .ok_or_else(unauthorized)?;
-    if !access.is_staff() {
-        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
-    }
-    if let Some(refusal) = refusal(policy, &access) {
-        // Refused either way, also when it cannot be recorded.
-        if let Err(cause) = state
-            .database
-            .record_staff_refusal(&actor, &access.roles, &route, refusal)
-            .await
-        {
-            tracing::error!(%cause, "a refused admin request was not recorded");
-        }
-        return Err(error(StatusCode::FORBIDDEN, refusal));
-    }
-    if matches!(policy, AdminPolicy::Permission { private: true, .. }) {
-        state
-            .database
-            .record_staff_read(&actor, &access.roles, &route)
-            .await
-            .map_err(staff_error)?;
-    }
-    Ok(Staff { actor, access })
+    Ok(StaffActor::session(user_id, session_id, address))
 }
 
 fn refusal(policy: AdminPolicy, access: &StaffAccess) -> Option<&'static str> {
@@ -302,7 +316,7 @@ fn refusal(policy: AdminPolicy, access: &StaffAccess) -> Option<&'static str> {
 }
 
 /// What still separates a staff account from an open admin session.
-fn missing_step(access: &StaffAccess) -> Option<&'static str> {
+pub(crate) fn missing_step(access: &StaffAccess) -> Option<&'static str> {
     match (access.factor, access.session) {
         (StaffFactor::NotEnrolled, _) => Some("second_factor_enrolment_required"),
         (StaffFactor::NotApproved, _) => Some("activation_code_required"),

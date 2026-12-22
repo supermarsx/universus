@@ -1,0 +1,92 @@
+#![forbid(unsafe_code)]
+//! The MCP servers for players and for staff, over streamable HTTP.
+//!
+//! A request goes through three steps:
+//!
+//! 1. [`gate`] checks the token, against the database for every request, and
+//!    finds the person's shard.
+//! 2. [`handler`] speaks MCP. For a call it asks `platform_mcp::judge_call`,
+//!    which knows the policy, the scopes and the rates, and puts the call on
+//!    record before it runs.
+//! 3. [`game`] sends the call as an ordinary GET request through the router of
+//!    the API gateway or the admin API, inside this process. The route checks
+//!    its own permission and counts its own limits, as for the site.
+//!
+//! The two servers listen on ports of their own and share no token.
+
+pub mod game;
+pub mod gate;
+pub mod handler;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum_08::{middleware, routing::get, Router};
+use platform_policy::Server;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+
+use game::Game;
+use gate::Gate;
+use handler::Tools;
+
+pub const SERVICE_NAME: &str = "app-mcp-gateway";
+/// SEC-007.
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// Under which names a server is reached, against DNS rebinding.
+#[derive(Debug, Clone, Default)]
+pub struct Names {
+    /// Values of `Host`. Empty allows loopback names only.
+    pub hosts: Vec<String>,
+    /// Values of `Origin`. A request that has none does not come from a page of
+    /// another site; any other value that is not here is refused.
+    pub origins: Vec<String>,
+}
+
+impl Names {
+    /// Comma-separated lists.
+    pub fn from_env(hosts: &str, origins: &str) -> Self {
+        Self {
+            hosts: platform_config::parse_list_env(hosts),
+            origins: platform_config::parse_list_env(origins),
+        }
+    }
+}
+
+/// One of the two servers, with its MCP endpoint at `/mcp`.
+pub fn router(server: Server, game: Arc<Game>, names: Names) -> Router {
+    let mut config = StreamableHttpServerConfig::default()
+        // Nothing is kept between requests, so any instance can answer any of
+        // them and a revoked token has no session to live on in.
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .with_sse_keep_alive(Some(Duration::from_secs(15)))
+        .with_max_request_body_bytes(MAX_BODY_BYTES)
+        .with_allowed_origins(names.origins)
+        .enforce_origin_validation();
+    if !names.hosts.is_empty() {
+        config = config.with_allowed_hosts(names.hosts);
+    }
+    let tools = Tools::new(server, game.clone());
+    let service = StreamableHttpService::new(
+        move || Ok(tools.clone()),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    let ready = game.clone();
+    Router::new()
+        .route_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(
+            Gate { server, game },
+            gate::check_token,
+        ))
+        .route("/health", get(|| async { "ok" }))
+        .route(
+            "/ready",
+            get(move || {
+                let game = ready.clone();
+                async move { gate::readiness(&game).await }
+            }),
+        )
+}
