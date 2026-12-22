@@ -1,8 +1,8 @@
 //! Simulated players and the rules that look at them.
 //!
 //! No record of real players exists. The habits are assumptions, so the rates
-//! say where the defaults go wrong and measure nothing. Nobody reviews a case
-//! here, which is the worst case: every finding stays open.
+//! say where the defaults go wrong and measure nothing. Nobody reviews a
+//! finding here, which is the worst case for bans; cases are closed after a while.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use game_antiabuse::*;
 
 pub const DAY: i64 = 86_400;
+/// Somebody looks this often. In the game it is every few minutes.
 const LOOK: i64 = 6 * 3_600;
 
 pub struct Dice(pub u64);
@@ -66,153 +67,164 @@ pub struct World<H> {
     pub treasuries: Vec<Vec<(i64, usize, i64)>>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Found {
     pub at: i64,
     pub rule: RuleKey,
+    pub other: Option<usize>,
     pub severity: i32,
+    /// Whether it may count towards a ban although nobody looked at it.
+    pub may_be_strong: bool,
+    pub finding: Finding,
 }
 
-/// The rules on a sliding window every six hours. The scheduler looks more
-/// often. A finding covers what it was made of, as in the database.
+/// Staff close a case two days after it was opened, without a measure.
+const CASE_TAKES: i64 = 2 * DAY;
+const MICROS: i64 = 1_000_000;
+
+type History = BTreeMap<(usize, usize), Vec<Exchange>>;
+
+fn pass_on(history: &mut History, at: i64, from: usize, to: usize, given: i64, received: i64) {
+    let at = at * MICROS;
+    let mut add = |pair, given, received| {
+        history.entry(pair).or_default().push(Exchange {
+            at,
+            given,
+            received,
+        });
+    };
+    add((from, to), given, received);
+    add((to, from), received, given);
+}
+
+/// What the rules find, by the code that also looks at the database.
 pub fn findings<H>(world: &World<H>) -> Vec<Vec<Found>> {
     let mut all: Vec<Vec<Found>> = (0..world.players.len())
-        .map(|index| own_findings(world, index))
+        .map(|index| rhythm(world, index))
         .collect();
-    let rule = Rule::default_for(RuleKey::AllianceTreasury);
-    for treasury in &world.treasuries {
-        let mut moves = treasury.clone();
-        moves.sort_unstable();
-        let mut stock = 0;
-        let mut lines = Vec::new();
-        for (at, member, value) in moves {
-            // Nobody takes more than there is.
-            let value = value.max(-stock);
-            if value == 0 {
-                continue;
-            }
-            stock += value;
-            lines.push(LedgerLine {
-                at,
-                player: Some(member as i32),
-                movement: if value > 0 {
-                    Movement::Deposit
-                } else {
-                    Movement::Withdrawal
-                },
-                amounts: [value.abs(), 0, 0],
-                after: [stock, 0, 0],
-            });
+    let (mut sent, mut traded, mut taken) = (History::new(), History::new(), History::new());
+    for (index, player) in world.players.iter().enumerate() {
+        for (at, to, value) in &player.sent {
+            pass_on(&mut sent, *at, index, *to, *value, 0);
         }
-        let mut pairs: BTreeMap<(usize, usize), Vec<(i64, i64)>> = BTreeMap::new();
-        for passage in passages(&lines, [1, 1, 1]) {
-            pairs
-                .entry((passage.from as usize, passage.to as usize))
-                .or_default()
-                .push((passage.at, passage.value));
-        }
-        for ((from, to), values) in &pairs {
-            let none = Vec::new();
-            let back = pairs.get(&(*to, *from)).unwrap_or(&none);
-            let hits = one_way(
-                &rule,
-                rule.param("deposit_hours"),
-                world,
-                (*from, *to),
-                values,
-                back,
-                alliance_treasury,
-            );
-            // About the one who took it.
-            all[*to].extend(hits);
+        for (at, partner, given, received) in &player.trades {
+            pass_on(&mut traded, *at, index, *partner, *given, *received);
         }
     }
-    for found in &mut all {
-        found.sort_by_key(|found| found.at);
+    for treasury in &world.treasuries {
+        for passage in passages(&ledger(treasury), [1, 1, 1]) {
+            let (from, to) = (passage.from as usize, passage.to as usize);
+            pass_on(&mut taken, passage.at, from, to, passage.value, 0);
+        }
+    }
+    for (key, mut history) in [
+        (RuleKey::Pushing, sent),
+        (RuleKey::OneSidedTrade, traded),
+        (RuleKey::AllianceTreasury, taken),
+    ] {
+        let rule = Rule::default_for(key);
+        let balance_hours = match key {
+            RuleKey::Pushing => rule.param("return_hours"),
+            RuleKey::AllianceTreasury => rule.param("deposit_hours"),
+            _ => i64::from(rule.window_hours),
+        };
+        for ((from, to), exchanges) in &mut history {
+            exchanges.sort_by_key(|exchange| exchange.at);
+            let (giver, taker) = (&world.players[*from], &world.players[*to]);
+            let judge = |sums: Sums| {
+                if key == RuleKey::OneSidedTrade {
+                    return one_sided_trade(
+                        &rule,
+                        Trades {
+                            trades: sums.times,
+                            given_value: sums.given,
+                            received_value: sums.received,
+                            daily_production_value: giver.production,
+                        },
+                    );
+                }
+                let seen = Transfers {
+                    transports: sums.times,
+                    sent_value: sums.given,
+                    balance_value: sums.balance,
+                    daily_production_value: giver.production,
+                    sender_points: giver.points,
+                    receiver_points: taker.points,
+                };
+                pushing(&rule, seen)
+            };
+            // About the one who took it, if it went through a treasury.
+            let (about, other) = if key == RuleKey::AllianceTreasury {
+                (*to, *from)
+            } else {
+                (*from, *to)
+            };
+            // Somebody looks every six hours, so a loan is judged when it is given.
+            let (mut covered, mut after) = (None, 0);
+            for end in 1..=exchanges.len() {
+                let last = exchanges[end - 1].at;
+                if exchanges
+                    .get(end)
+                    .is_some_and(|next| next.at / (LOOK * MICROS) == last / (LOOK * MICROS))
+                {
+                    continue;
+                }
+                let seen = &exchanges[..end];
+                for (at, finding) in occasions(&rule, seen, after, covered, balance_hours, judge) {
+                    covered = Some(at);
+                    all[about].push(Found {
+                        at: at / MICROS,
+                        rule: key,
+                        other: Some(other),
+                        severity: finding.severity,
+                        may_be_strong: true,
+                        finding,
+                    });
+                }
+                after = last;
+            }
+        }
     }
     all
 }
 
-type Judge = fn(&Rule, Transfers) -> Option<Finding>;
-
-fn one_way<H>(
-    rule: &Rule,
-    balance_hours: i64,
-    world: &World<H>,
-    (from, to): (usize, usize),
-    values: &[(i64, i64)],
-    back: &[(i64, i64)],
-    judge: Judge,
-) -> Vec<Found> {
-    let (mut hits, mut covered) = (Vec::new(), 0);
-    let sum = |list: &[(i64, i64)], since: i64, now: i64| {
-        list.iter()
-            .filter(|(at, _)| (since..now).contains(at))
-            .fold((0, 0), |sum, (_, value)| (sum.0 + 1, sum.1 + value))
-    };
-    let mut now = LOOK;
-    while now <= (world.days + 4) * DAY {
-        let since = covered.max(now - i64::from(rule.window_hours) * 3_600);
-        let (transports, sent_value) = sum(values, since, now);
-        if transports > 0 {
-            let long = now - balance_hours * 3_600;
-            let seen = Transfers {
-                transports,
-                sent_value,
-                balance_value: sum(values, long, now).1 - sum(back, long, now).1,
-                daily_production_value: world.players[from].production,
-                sender_points: world.players[from].points,
-                receiver_points: world.players[to].points,
-            };
-            if let Some(finding) = judge(rule, seen) {
-                covered = now;
-                hits.push(Found {
-                    at: now,
-                    rule: rule.key,
-                    severity: finding.severity,
-                });
-            }
+fn ledger(treasury: &[(i64, usize, i64)]) -> Vec<LedgerLine> {
+    let mut moves = treasury.to_vec();
+    moves.sort_unstable();
+    let mut stock = 0;
+    let mut lines = Vec::new();
+    for (at, member, value) in moves {
+        // Nobody takes more than there is.
+        let value = value.max(-stock);
+        if value == 0 {
+            continue;
         }
-        now += LOOK;
+        stock += value;
+        lines.push(LedgerLine {
+            at,
+            player: Some(member as i32),
+            movement: if value > 0 {
+                Movement::Deposit
+            } else {
+                Movement::Withdrawal
+            },
+            amounts: [value.abs(), 0, 0],
+            after: [stock, 0, 0],
+        });
     }
-    hits
+    lines
 }
 
-fn own_findings<H>(world: &World<H>, index: usize) -> Vec<Found> {
-    let player = &world.players[index];
+/// Automation.
+fn rhythm<H>(world: &World<H>, index: usize) -> Vec<Found> {
     let mut found = Vec::new();
-    let rule = Rule::default_for(RuleKey::Pushing);
-    let to_whom = |from: &Player<H>, to: usize| -> Vec<(i64, i64)> {
-        from.sent
-            .iter()
-            .filter(|(_, receiver, _)| *receiver == to)
-            .map(|(at, _, value)| (*at, *value))
-            .collect()
-    };
-    let mut receivers: Vec<usize> = player.sent.iter().map(|sent| sent.1).collect();
-    receivers.sort_unstable();
-    receivers.dedup();
-    for to in receivers {
-        found.extend(one_way(
-            &rule,
-            rule.param("return_hours"),
-            world,
-            (index, to),
-            &to_whom(player, to),
-            &to_whom(&world.players[to], index),
-            pushing,
-        ));
-    }
-
     let rule = Rule::default_for(RuleKey::Automation);
-    let mut times: Vec<i64> = player.actions.clone();
+    let mut times: Vec<i64> = world.players[index].actions.clone();
     times.sort_unstable();
     // The query unites actions of the same second.
     times.dedup();
-    let trade_rule = Rule::default_for(RuleKey::OneSidedTrade);
-    let mut trade_cover: BTreeMap<usize, i64> = BTreeMap::new();
     let (mut covered, mut now) = (0, LOOK);
-    while now <= (world.days + 4) * DAY {
+    while now <= (world.days + 1) * DAY {
         let since = covered.max(now - i64::from(rule.window_hours) * 3_600);
         let start = times.partition_point(|at| *at <= since);
         let end = times.partition_point(|at| *at <= now);
@@ -221,37 +233,54 @@ fn own_findings<H>(world: &World<H>, index: usize) -> Vec<Found> {
             found.push(Found {
                 at: now,
                 rule: rule.key,
+                other: None,
                 severity: finding.severity,
+                may_be_strong: true,
+                finding,
             });
-        }
-        let since = now - i64::from(trade_rule.window_hours) * 3_600;
-        let mut sums: BTreeMap<usize, (i64, i64, i64)> = BTreeMap::new();
-        for (at, partner, given, received) in &player.trades {
-            let from = since.max(trade_cover.get(partner).copied().unwrap_or(0));
-            if (from..now).contains(at) {
-                let sum = sums.entry(*partner).or_default();
-                *sum = (sum.0 + 1, sum.1 + given, sum.2 + received);
-            }
-        }
-        for (partner, (trades, given_value, received_value)) in sums {
-            let seen = Trades {
-                trades,
-                given_value,
-                received_value,
-                daily_production_value: player.production,
-            };
-            if let Some(finding) = one_sided_trade(&trade_rule, seen) {
-                trade_cover.insert(partner, now);
-                found.push(Found {
-                    at: now,
-                    rule: trade_rule.key,
-                    severity: finding.severity,
-                });
-            }
         }
         now += LOOK;
     }
     found
+}
+
+/// Raises repeated notes as the database does, and returns when cases opened.
+pub fn cases(found: &mut [Found]) -> Vec<i64> {
+    found.sort_by_key(|found| found.at);
+    let repeated = Rule::default_for(RuleKey::RepeatedNotes);
+    let window = i64::from(repeated.window_hours) * 3_600;
+    let mut opened: Vec<i64> = Vec::new();
+    // Notes that no closed case has dealt with, by their place.
+    let mut waiting: Vec<usize> = Vec::new();
+    let mut in_case: Vec<usize> = Vec::new();
+    for index in 0..found.len() {
+        let at = found[index].at;
+        let is_open = opened.last().is_some_and(|start| at < start + CASE_TAKES);
+        if !is_open {
+            in_case.clear();
+        }
+        let rule = Rule::default_for(found[index].rule);
+        if found[index].finding.adds_up(&rule) {
+            let same = |other: &&usize| {
+                let other = &found[**other];
+                (other.rule, other.other) == (found[index].rule, found[index].other)
+                    && other.at > at - window
+            };
+            let earlier = waiting.iter().chain(&in_case).filter(same).count() as i64;
+            if let Some(raised) = found[index].finding.clone().raised(&repeated, earlier) {
+                found[index].severity = raised.severity;
+                found[index].may_be_strong = false;
+            }
+            waiting.push(index);
+        }
+        if found[index].severity >= CASE_SEVERITY && !is_open {
+            opened.push(at);
+        }
+        if opened.last().is_some_and(|start| at < start + CASE_TAKES) {
+            in_case.append(&mut waiting);
+        }
+    }
+    opened
 }
 
 /// Whether nobody's review is needed for a ban, with the rules in `strong`.
@@ -262,41 +291,42 @@ pub fn banned(found: &[Found], strong: impl Fn(RuleKey) -> bool) -> bool {
         let counted: Vec<(i64, i32)> = found
             .iter()
             .filter(|found| (last.at - window..=last.at).contains(&found.at))
-            .filter(|found| counts_towards_ban(strong(found.rule), None))
+            .filter(|found| counts_towards_ban(found.may_be_strong && strong(found.rule), None))
             .map(|found| (found.at, found.severity))
             .collect();
         violations_that_ban(&rule, &counted).is_some()
     })
 }
 
-/// Players, and the shares of those with a case, with a finding of severity 3,
-/// banned by the defaults, and banned if staff make every rule strict.
+/// Players, and how many of them have a note or more, a case, and a ban without
+/// anybody's review, by the defaults.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Row {
     pub players: usize,
-    pub case: usize,
-    pub severe: usize,
+    pub noted: usize,
+    pub with_case: usize,
+    /// One player can have several.
+    pub cases: usize,
     pub banned: usize,
-    pub strict: usize,
 }
 
 impl Row {
     fn add(&mut self, other: Row) {
         self.players += other.players;
-        self.case += other.case;
-        self.severe += other.severe;
+        self.noted += other.noted;
+        self.with_case += other.with_case;
+        self.cases += other.cases;
         self.banned += other.banned;
-        self.strict += other.strict;
     }
     fn print(&self, name: &str) {
         let share = |count: usize| 100.0 * count as f64 / self.players.max(1) as f64;
         println!(
-            "{name:<20} {:>7} {:>5.1}% {:>7.1}% {:>7.1}% {:>7.1}%",
+            "{name:<20} {:>7} {:>6.1}% {:>6.1}% {:>7} {:>6.1}%",
             self.players,
-            share(self.case),
-            share(self.severe),
+            share(self.noted),
+            share(self.with_case),
+            self.cases,
             share(self.banned),
-            share(self.strict),
         );
     }
 }
@@ -308,16 +338,17 @@ pub fn table<H: Copy + Ord + std::fmt::Debug>(
     cheats: impl Fn(H) -> bool,
 ) -> (BTreeMap<H, Row>, Row, Row) {
     let mut rows: BTreeMap<H, Row> = BTreeMap::new();
-    for (player, found) in world.players.iter().zip(findings(world)) {
+    for (player, mut found) in world.players.iter().zip(findings(world)) {
+        let opened = cases(&mut found);
         rows.entry(player.habit).or_default().add(Row {
             players: 1,
-            case: usize::from(found.iter().any(|found| found.severity > 1)),
-            severe: usize::from(found.iter().any(|found| found.severity > 2)),
+            noted: usize::from(!found.is_empty()),
+            with_case: usize::from(!opened.is_empty()),
+            cases: opened.len(),
             banned: usize::from(banned(&found, |key| Rule::default_for(key).strong_evidence)),
-            strict: usize::from(banned(&found, RuleKey::can_be_strong)),
         });
     }
-    println!("habit                players   case  severe  banned  if strict");
+    println!("habit                players   noted    case   cases  banned");
     let (mut honest, mut cheating) = (Row::default(), Row::default());
     for (habit, row) in &rows {
         row.print(&format!("{habit:?}"));
@@ -329,5 +360,12 @@ pub fn table<H: Copy + Ord + std::fmt::Debug>(
     }
     honest.print("HONEST");
     cheating.print("CHEATING");
+    let players = (honest.players + cheating.players) as f64 / 1_000.0;
+    let weekly = |row: Row| row.cases as f64 / players / (world.days as f64 / 7.0);
+    println!(
+        "cases a week for 1,000 players: {:.1} about honest and {:.1} about cheating ones",
+        weekly(honest),
+        weekly(cheating)
+    );
     (rows, honest, cheating)
 }

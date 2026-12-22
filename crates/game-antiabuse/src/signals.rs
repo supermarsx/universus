@@ -3,7 +3,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::{Rule, RuleAction};
+use crate::{Mode, Rule, RuleAction, CASE_SEVERITY};
 
 /// What a rule found. The evidence is for staff only.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -13,9 +13,29 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// Whether a person has to look at it. The least severe ones are noted only.
+    /// Whether a person has to look at it. What is less severe is a note about
+    /// the player that staff can look up.
     pub fn opens_case(&self, rule: &Rule) -> bool {
-        rule.action != RuleAction::Note && self.severity > 1
+        rule.action != RuleAction::Note && self.severity >= CASE_SEVERITY
+    }
+
+    /// Whether it is a note of which several are worth a case. The least severe
+    /// ones never are.
+    pub fn adds_up(&self, rule: &Rule) -> bool {
+        rule.action != RuleAction::Note && self.severity == CASE_SEVERITY - 1
+    }
+
+    /// The same as the last of so many notes that a person has to look.
+    /// `earlier` counts those before it. It stays weak evidence.
+    pub fn raised(mut self, repeated: &Rule, earlier: i64) -> Option<Self> {
+        if repeated.mode != Mode::Active || earlier + 1 < repeated.param("notes") {
+            return None;
+        }
+        self.severity = repeated.severity;
+        if let Some(evidence) = self.evidence.as_object_mut() {
+            evidence.insert("earlierNotes".to_string(), json!(earlier));
+        }
+        Some(self)
     }
 }
 
@@ -238,7 +258,7 @@ mod tests {
     #[test]
     fn ant_003_more_than_half_a_day_of_real_production() {
         let found = pushing(&rule(Pushing), GIFT).unwrap();
-        assert_eq!(found.severity, 3);
+        assert_eq!(found.severity, 2, "one gift is a note");
         assert_eq!(found.evidence["percentOfProduction"], 60);
         for honest in [
             Transfers {
@@ -269,7 +289,8 @@ mod tests {
             ..GIFT
         };
         let found = pushing(&rule(Pushing), help).unwrap();
-        assert_eq!(found.severity, 2);
+        assert_eq!(found.severity, 1);
+        assert!(!found.adds_up(&rule(Pushing)), "nor does it become a case");
         let repeated = rule(RepeatedViolations);
         assert_eq!(violations_that_ban(&repeated, &[(1, 2); 9]), None);
     }
@@ -303,7 +324,7 @@ mod tests {
         let access = rule(RuleKey::SharedAccess);
         let found = shared_access(&access, pair).unwrap();
         assert_eq!(found.severity, 2);
-        assert!(found.opens_case(&access));
+        assert!(!found.opens_case(&access) && found.adds_up(&access));
         for quieter in [
             SharedAccess {
                 declared: true,
@@ -316,12 +337,31 @@ mod tests {
         ] {
             let found = shared_access(&access, quieter).unwrap();
             assert_eq!(found.severity, 1, "lowered, not hidden");
-            assert!(!found.opens_case(&access));
+            assert!(!found.opens_case(&access) && !found.adds_up(&access));
         }
         assert_eq!(
             shared_access(&access, SharedAccess { days: 1, ..pair }),
             None
         );
+    }
+
+    #[test]
+    fn repeated_notes_are_worth_a_look() {
+        let repeated = rule(RuleKey::RepeatedNotes);
+        let note = Finding {
+            severity: 2,
+            evidence: json!({"a": 1}),
+        };
+        assert_eq!(note.clone().raised(&repeated, 2), None);
+        let raised = note.clone().raised(&repeated, 3).unwrap();
+        assert_eq!(raised.severity, 3);
+        assert_eq!(raised.evidence, json!({"a": 1, "earlierNotes": 3}));
+        assert!(raised.opens_case(&rule(Pushing)));
+        let off = Rule {
+            mode: Mode::Off,
+            ..repeated
+        };
+        assert_eq!(note.raised(&off, 9), None);
     }
 
     #[test]

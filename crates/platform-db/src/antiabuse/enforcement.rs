@@ -3,22 +3,22 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use deadpool_postgres::Transaction;
 use game_antiabuse::{counts_towards_ban, violations_that_ban, Mode, Rule, RuleAction, RuleKey};
 use serde_json::{json, Value};
+use tokio_postgres::GenericClient;
 
 use super::rules::RuleSet;
-use super::scan::cited;
+use super::scan::{cited, Batch};
 use super::AntiabusePass;
 use crate::{Database, RuleBan, StaffError};
 
-/// One worker at a time asks for bans on a shard.
-const ENFORCE_LOCK: i64 = 7_614_882_176;
-
-/// Findings in cases that are still open, without what a person dismissed. Those from before
-/// the last ban of the player are settled by it, however it ended.
+/// Findings about the players in $1 in cases that are still open. Those from
+/// before the last ban of the player are settled by it, however it ended.
 const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_id,
         finding.other_id, finding.rule_key, finding.rule_version, finding.severity,
         finding.action, finding.evidence, finding.case_id, finding.is_strong, finding.verdict,
+        finding.ban_released_by, finding.ban_released_at IS NOT NULL AS is_released,
         EXTRACT(EPOCH FROM finding.found_at)::BIGINT AS found_at_unix,
         EXTRACT(EPOCH FROM now() - finding.found_at)::BIGINT AS age_seconds,
         EXISTS (SELECT 1 FROM staff_role_grants WHERE user_id = player.id) AS is_staff
@@ -26,7 +26,7 @@ const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_i
      JOIN moderation_cases AS moderation_case
        ON moderation_case.id = finding.case_id AND moderation_case.status = 'open'
      JOIN users AS player ON player.id = finding.user_id
-     WHERE NOT finding.is_trial AND finding.verdict IS DISTINCT FROM 'dismissed' AND NOT player.is_banned
+     WHERE finding.user_id = ANY($1) AND NOT finding.is_trial AND NOT player.is_banned
        AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
        AND NOT player.privacy_restriction_active
        AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
@@ -38,24 +38,47 @@ struct Crossing<'a> {
     findings: Vec<&'a tokio_postgres::Row>,
 }
 
-/// Whether the finding counts before a person has looked at it, or because one
-/// confirmed it. Evidence is strong only if the rule said so when it found it
-/// and still does: a stricter setting does not reach back.
-fn counts(rules: &RuleSet, row: &tokio_postgres::Row) -> bool {
-    let still_strong = RuleKey::parse(row.get("rule_key"))
+fn verdict_of(row: &tokio_postgres::Row) -> Option<bool> {
+    row.get::<_, Option<&str>>("verdict")
+        .map(|verdict| verdict == "confirmed")
+}
+
+/// Whose word is enough for a ban.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counting {
+    /// Strong evidence, and what somebody with the right to ban has released.
+    Released,
+    /// Also what was only confirmed, and this finding as if it were.
+    Confirmed(Option<i64>),
+}
+
+/// Whether the finding counts towards a ban. Evidence is strong only if the rule
+/// said so when it found it and still does: a stricter setting does not reach
+/// back.
+fn counts(rules: &RuleSet, row: &tokio_postgres::Row, counting: Counting) -> bool {
+    let is_strong = RuleKey::parse(row.get("rule_key"))
         .is_some_and(|key| rules.get(key).strong_evidence && row.get("is_strong"));
-    let verdict = row
-        .get::<_, Option<&str>>("verdict")
-        .map(|verdict| verdict == "confirmed");
-    counts_towards_ban(still_strong, verdict)
+    let verdict = match counting {
+        Counting::Confirmed(Some(id)) if row.get::<_, i64>("id") == id => Some(true),
+        _ => verdict_of(row),
+    };
+    if verdict == Some(true) && !is_strong && counting == Counting::Released {
+        return row.get("is_released");
+    }
+    counts_towards_ban(is_strong, verdict)
 }
 
 /// Which rule asks for a ban of the player with these findings, if any.
-fn crossing<'a>(rules: &'a RuleSet, found: &'a [tokio_postgres::Row]) -> Option<Crossing<'a>> {
+fn crossing<'a>(
+    rules: &'a RuleSet,
+    found: &'a [tokio_postgres::Row],
+    counting: Counting,
+) -> Option<Crossing<'a>> {
     // A rule that bans by itself, the heavier one first. It has to ask for the
     // same still: staff may have changed it since.
     let direct = found
         .iter()
+        .filter(|row| verdict_of(row) != Some(false))
         .filter_map(|row| {
             let rule = rules.get(RuleKey::parse(row.get("rule_key"))?);
             let bans = rule.mode == Mode::Active
@@ -77,7 +100,7 @@ fn crossing<'a>(rules: &'a RuleSet, found: &'a [tokio_postgres::Row]) -> Option<
     let window = i64::from(rule.window_hours) * 3_600;
     let recent: Vec<(i64, i32)> = found
         .iter()
-        .filter(|row| row.get::<_, i64>("age_seconds") <= window && counts(rules, row))
+        .filter(|row| row.get::<_, i64>("age_seconds") <= window && counts(rules, row, counting))
         .map(|row| (row.get("id"), row.get("severity")))
         .collect();
     let counted = violations_that_ban(rule, &recent)?;
@@ -90,44 +113,105 @@ fn crossing<'a>(rules: &'a RuleSet, found: &'a [tokio_postgres::Row]) -> Option<
     })
 }
 
+/// What confirmations mean for a player at this moment.
+pub(crate) struct BanOutlook {
+    /// Enough is confirmed for a ban, and nobody who may ban has said so. The
+    /// confirmed findings that count.
+    pub(crate) waiting: Vec<i64>,
+    /// The other players in them.
+    pub(crate) others: Vec<i32>,
+    /// Confirming any of these leads to a ban.
+    pub(crate) confirming_bans: Vec<i64>,
+}
+
+/// One for each player with findings in an open case.
+pub(crate) async fn ban_outlook(
+    client: &impl GenericClient,
+    rules: &RuleSet,
+    user_ids: &[i32],
+) -> Result<BTreeMap<i32, BanOutlook>, StaffError> {
+    let mut outlooks = BTreeMap::new();
+    for (user_id, found) in unresolved(client, user_ids).await? {
+        let bans = rules.get(RuleKey::RepeatedViolations).mode == Mode::Active
+            && !found.iter().any(|row| row.get("is_staff"))
+            // It comes by itself.
+            && crossing(rules, &found, Counting::Released).is_none();
+        let with = |id| crossing(rules, &found, Counting::Confirmed(id)).filter(|_| bans);
+        let counted = with(None).map_or(Vec::new(), |crossing| crossing.findings);
+        let confirmed = |row: &&&tokio_postgres::Row| verdict_of(row) == Some(true);
+        outlooks.insert(
+            user_id,
+            BanOutlook {
+                waiting: counted
+                    .iter()
+                    .filter(confirmed)
+                    .map(|row| row.get("id"))
+                    .collect(),
+                others: counted
+                    .iter()
+                    .filter_map(|row| row.get("other_id"))
+                    .collect(),
+                confirming_bans: found
+                    .iter()
+                    .filter(|row| verdict_of(row) != Some(true))
+                    .map(|row| row.get("id"))
+                    .filter(|id| with(Some(*id)).is_some())
+                    .collect(),
+            },
+        );
+    }
+    Ok(outlooks)
+}
+
+async fn unresolved(
+    client: &impl GenericClient,
+    user_ids: &[i32],
+) -> Result<BTreeMap<i32, Vec<tokio_postgres::Row>>, StaffError> {
+    let mut players: BTreeMap<i32, Vec<tokio_postgres::Row>> = BTreeMap::new();
+    for row in client.query(UNRESOLVED, &[&user_ids]).await? {
+        players.entry(row.get("user_id")).or_default().push(row);
+    }
+    Ok(players)
+}
+
 impl Database {
+    /// The transaction keeps other workers away. A ban is a transaction of its
+    /// own, so a worker that stops here leaves complete bans only.
     pub(super) async fn enforce_rules(
         &self,
         rules: &RuleSet,
+        transaction: &Transaction<'_>,
+        batch: &mut Batch,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let mut client = self.pool.get().await?;
-        let lock = client.transaction().await?;
-        let alone: bool = lock
-            .query_one(
-                "SELECT pg_try_advisory_xact_lock($1) AS alone",
-                &[&ENFORCE_LOCK],
+        let rows = transaction
+            .query(
+                "SELECT DISTINCT finding.user_id FROM antiabuse_findings AS finding
+                 JOIN moderation_cases AS moderation_case
+                   ON moderation_case.id = finding.case_id AND moderation_case.status = 'open'
+                 WHERE finding.user_id > $1 AND NOT finding.is_trial
+                 ORDER BY finding.user_id LIMIT $2",
+                &[&batch.after, &batch.size],
             )
-            .await?
-            .get("alone");
-        if !alone {
-            return Ok(());
-        }
-        let mut players: BTreeMap<i32, Vec<tokio_postgres::Row>> = BTreeMap::new();
-        for row in lock.query(UNRESOLVED, &[]).await? {
-            players.entry(row.get("user_id")).or_default().push(row);
-        }
-        let mut failed = None;
-        for (user_id, found) in &players {
-            let Some(crossing) = crossing(rules, found) else {
+            .await?;
+        let accounts = batch.take(&rows);
+        for (user_id, found) in unresolved(&**transaction, &accounts).await? {
+            let Some(crossing) = crossing(rules, &found, Counting::Released) else {
                 continue;
             };
-            // One player must not keep the others waiting.
-            if let Err(error) = self.apply_crossing(rules, *user_id, &crossing, pass).await {
+            // One player must not keep the others waiting. The next pass tries
+            // again.
+            if let Err(error) = self.apply_crossing(rules, user_id, &crossing, pass).await {
                 tracing::error!(user_id, %error, "an anti-cheat rule could not be applied");
-                failed = Some(error);
+                pass.failed += 1;
             }
         }
-        // A ban and its link to the case are two steps. This finds what a pass
+        if batch.is_full {
+            return Ok(());
+        }
+        // A ban and its link to the case are two steps. This finds what a worker
         // that stopped in between has left.
-        self.pool
-            .get()
-            .await?
+        transaction
             .execute(
                 "UPDATE account_suspensions AS ban SET case_id = moderation_case.id
                  FROM moderation_cases AS moderation_case
@@ -138,7 +222,7 @@ impl Database {
                 &[],
             )
             .await?;
-        failed.map_or(Ok(()), Err)
+        Ok(())
     }
 
     async fn apply_crossing(

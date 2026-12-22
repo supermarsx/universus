@@ -20,8 +20,25 @@ async fn text(client: &Client, sql: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The programs of two workers, started together.
+/// The programs of two workers, started together, again and again until the scan
+/// has seen everything until now. Each does one slice.
 async fn two_workers(db: &TestDatabase) {
+    let client = db.client().await;
+    let start = text(&client, "SELECT clock_timestamp()").await;
+    for _ in 0..40 {
+        two_workers_once(db).await;
+        let done = format!(
+            "SELECT COUNT(*) FROM antiabuse_scan_state
+             WHERE stage IS NULL AND looked_at >= '{start}'"
+        );
+        if text(&client, &done).await == "1" {
+            return;
+        }
+    }
+    panic!("the scan does not come to an end");
+}
+
+async fn two_workers_once(db: &TestDatabase) {
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     let url = db.connection_url();
     let outputs = tokio::task::spawn_blocking(move || {
@@ -31,6 +48,7 @@ async fn two_workers(db: &TestDatabase) {
                     .env("DATABASE_URL", &url)
                     .env("SCHEDULER_RUN_ONCE", "true")
                     .env("ANTICHEAT_INTERVAL_SECS", "1")
+                    .env("ANTICHEAT_SLICE_INTERVAL_SECS", "1")
                     .env_remove("REALTIME_GATEWAY_URL")
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped())
@@ -51,6 +69,15 @@ async fn two_workers(db: &TestDatabase) {
     }
 }
 
+async fn superadmin(db: &TestDatabase, base: &str, client: &Client, name: &str) -> StaffActor {
+    let id = Player::register(base, client, name).await.id;
+    db.grant_staff_role(id, "superadmin").await;
+    let session = format!("SELECT session_id FROM auth_sessions WHERE user_id = {id}");
+    let session = text(client, &session).await;
+    db.open_staff_session(&session).await;
+    StaffActor::session(id, &session, None)
+}
+
 async fn log_in(player: &Player) -> (StatusCode, Value) {
     let response = player
         .http
@@ -69,6 +96,8 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
     let base = serve_gateway(&db).await;
     let smurf = Player::register(&base, &client, "Smurf").await;
     let main = Player::register(&base, &client, "Mainlord").await;
+    let rules = db.database().antiabuse_rules().await.unwrap();
+    assert_eq!(rules[1]["rule"]["key"], "pushing");
     client
         .batch_execute(&format!(
             "UPDATE planets SET metal = 900000, crystal = 900000, deuterium = 9000000,
@@ -78,33 +107,27 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
              INSERT INTO research (user_id) SELECT id FROM users ON CONFLICT DO NOTHING;
              UPDATE research SET computer_technology = 5;
              UPDATE player_scores SET total_score = 2000 WHERE user_id = {};
-             UPDATE player_scores SET total_score = 9000 WHERE user_id = {};",
-            smurf.planet_id, main.planet_id, smurf.id, main.id
+             UPDATE player_scores SET total_score = 9000 WHERE user_id = {};
+             -- Here every gift is worth a case.
+             INSERT INTO antiabuse_rule_versions (rule_key, version, mode, action, severity,
+                    window_hours, params, reason)
+             VALUES ('pushing', 1, 'active', 'flag', 3, 24, '{}', 'test');",
+            smurf.planet_id, main.planet_id, smurf.id, main.id, rules[1]["rule"]["params"]
         ))
         .await
         .unwrap();
     let database = db.database();
-    let boss = Player::register(&base, &client, "Warden").await;
-    db.grant_staff_role(boss.id, "superadmin").await;
-    let session = text(
-        &client,
-        &format!(
-            "SELECT session_id FROM auth_sessions WHERE user_id = {}",
-            boss.id
-        ),
-    )
-    .await;
-    db.open_staff_session(&session).await;
-    let boss = StaffActor::session(boss.id, &session, None);
-    let decide = |command: String, change: StaffChange| {
-        let (database, boss) = (&database, &boss);
+    let boss = superadmin(&db, &base, &client, "Warden").await;
+    let second = superadmin(&db, &base, &client, "Judge").await;
+    let decide = |actor: StaffActor, command: String, change: StaffChange| {
+        let database = &database;
         async move {
             let request = StaffRequest {
                 command_id: command,
                 reason: Some("We looked at it".to_string()),
                 change,
             };
-            database.staff_change(boss, &request).await.unwrap()
+            database.staff_change(&actor, &request).await.unwrap()
         }
     };
     for day in 1..=3 {
@@ -137,8 +160,9 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
         let judgement = StaffChange::JudgeFinding {
             finding_id: finding.parse().unwrap(),
             confirmed: true,
+            and_ban: true,
         };
-        decide(format!("judge-finding-{day}"), judgement).await;
+        decide(boss.clone(), format!("judge-finding-{day}"), judgement).await;
         two_workers(&db).await;
         assert_eq!(
             text(&client, "SELECT COUNT(*) FROM account_suspensions").await,
@@ -149,7 +173,14 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
             client
                 .batch_execute(
                     "UPDATE antiabuse_findings SET found_at = found_at - INTERVAL '25 hours',
-                            covers_until = covers_until - INTERVAL '25 hours';",
+                            covers_until = covers_until - INTERVAL '25 hours';
+                     ALTER TABLE fleets DISABLE TRIGGER USER;
+                     UPDATE fleets SET arrival_resolved_at = arrival_resolved_at
+                            - INTERVAL '25 hours';
+                     ALTER TABLE fleets ENABLE TRIGGER USER;
+                     UPDATE antiabuse_scan_state SET looked_at = looked_at - INTERVAL '25 hours',
+                            pass_from = pass_from - INTERVAL '25 hours',
+                            pass_until = pass_until - INTERVAL '25 hours';",
                 )
                 .await
                 .unwrap();
@@ -197,7 +228,7 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
         appeal_id: appeal_id.parse().unwrap(),
         accept: true,
     };
-    decide("accept-appeal-1".to_string(), accept).await;
+    decide(second, "accept-appeal-1".to_string(), accept).await;
     let (status, answer) = log_in(&smurf).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     two_workers(&db).await;
