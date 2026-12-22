@@ -14,13 +14,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{
-    decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentOrderInput,
-    PaymentOrderRow, PurchaseError,
+    decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentOrderDiscount,
+    PaymentOrderInput, PaymentOrderRow, PurchaseError,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::shop::{email_unverified, player, Page};
+use super::shop::{code_message, email_unverified, player, Page};
 use crate::accounts::AccountRepository;
 use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -111,6 +111,11 @@ fn failed(error: PurchaseError) -> Rejection {
         PurchaseError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PurchaseError::NotFound => not_found("Not found"),
         PurchaseError::EmailUnverified => return email_unverified(),
+        PurchaseError::Refused("too_many_attempts") => refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "Too many codes were tried; wait an hour",
+        ),
         PurchaseError::Refused(code) => refusal(
             StatusCode::CONFLICT,
             code,
@@ -125,6 +130,8 @@ fn failed(error: PurchaseError) -> Rejection {
                 "currency_not_supported" => "This way to pay does not take this currency",
                 "daily_limit" => "The limit for one day is reached",
                 "monthly_limit" => "The limit for one month is reached",
+                "price_changed" => "The price has changed",
+                other if other.starts_with("code_") => code_message(other),
                 "checkout_expired" => "The time to pay is over; place a new order",
                 _ => "This is not possible for this order",
             },
@@ -190,7 +197,18 @@ async fn offer_handler(
             "code": pack.code,
             "darkMatter": pack.dark_matter,
             "prices": pack.prices.iter()
-                .map(|(currency, minor)| price_json(*minor, currency))
+                .map(|(currency, minor)| {
+                    let mut shown = price_json(*minor, currency);
+                    let sale = offer.sales.iter().find(|sale| {
+                        sale.code == pack.code && sale.currency.as_ref() == Some(currency)
+                    });
+                    if let Some(sale) = sale {
+                        shown["regular"] = price_json(sale.regular_price, currency);
+                        shown["saleEndsAt"] = sale.ends_at_unix.into();
+                        shown["stockLeft"] = json!(sale.stock_left);
+                    }
+                    shown
+                })
                 .collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "providers": offer.providers.iter().map(|(provider, mode)| json!({
@@ -233,9 +251,12 @@ struct OrderRequest {
     accept_immediate_delivery: bool,
     confirm_age: bool,
     locale: Locale,
+    promo_code: Option<String>,
+    /// The price that the page showed. It is only compared.
+    shown_amount_minor: Option<i64>,
 }
 
-/// The body has no amount: the price is the server's.
+/// The price is the server's, whatever the body says.
 async fn create_order_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
@@ -250,7 +271,7 @@ async fn create_order_handler(
         .map_err(|_| bad_request("Invalid provider"))?;
     let shard = accounts.shard().cloned();
     let checkout = connected(database)?
-        .create_payment_order(
+        .create_discounted_payment_order(
             &gateways(configured),
             &site_url()?,
             shard.as_ref().map_or("primary", |shard| shard.shard_id()),
@@ -265,6 +286,10 @@ async fn create_order_handler(
                 accepts_immediate_delivery: input.accept_immediate_delivery,
                 is_old_enough: input.confirm_age,
                 locale: input.locale,
+            },
+            &PaymentOrderDiscount {
+                promo_code: input.promo_code,
+                shown_minor: input.shown_amount_minor,
             },
         )
         .await

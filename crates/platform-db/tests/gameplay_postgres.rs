@@ -1047,6 +1047,28 @@ impl Player {
             .await
     }
 
+    /// The metal of a [`rich_player`] who bought only mines for 60 and rocket
+    /// launchers: in stock, in finished goods, and paid for open orders.
+    async fn metal_in_goods_and_orders(&self, client: &Client, database: &Database) -> i64 {
+        let planet = self.planet(database).await;
+        let open: i64 = client
+            .query_one(
+                "SELECT ((SELECT COALESCE(SUM(metal_cost), 0) FROM construction_queue
+                          WHERE status IN ('queued', 'waiting') AND paid)
+                       + (SELECT COALESCE(SUM(metal_cost / quantity
+                                              * (quantity - delivered_quantity)), 0)
+                          FROM shipyard_queue WHERE status IN ('queued', 'waiting')))::BIGINT",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        planet.metal
+            + i64::from(planet.buildings["metal_mine"]) * 60
+            + planet.defences["rocket_launcher"] * 2_000
+            + open
+    }
+
     async fn military_score(&self, database: &Database) -> i64 {
         let score = database
             .gameplay_score_for_user(&self.user)
@@ -1059,6 +1081,33 @@ impl Player {
         );
         score.military_score
     }
+}
+
+/// Runs both while the planet is locked, the second when the first waits for the
+/// lock, and lets them go: they get the planet in this order. One that ends
+/// earlier, as a worker does after two seconds, is not waited for.
+async fn wait_in_turn<A: Send + 'static, B: Send + 'static>(
+    client: &Client,
+    holder: &mut Client,
+    player: &Player,
+    first: impl std::future::Future<Output = A> + Send + 'static,
+    second: impl std::future::Future<Output = B> + Send + 'static,
+) -> (A, B) {
+    let waiting = "SELECT COUNT(*)::TEXT FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let held = holder.transaction().await.unwrap();
+    held.query(
+        "SELECT id FROM planets WHERE id = $1 FOR UPDATE",
+        &[&player.planet_id],
+    )
+    .await
+    .unwrap();
+    let first = tokio::spawn(first);
+    while text(client, waiting).await != "1" && !first.is_finished() {}
+    let second = tokio::spawn(second);
+    while text(client, waiting).await != "2" && !first.is_finished() && !second.is_finished() {}
+    held.commit().await.unwrap();
+    (first.await.unwrap(), second.await.unwrap())
 }
 
 async fn text(client: &Client, sql: &str) -> String {
@@ -1359,7 +1408,14 @@ async fn units_arrive_one_by_one_and_a_cancel_refunds_the_rest() {
         ("queued", 1_000)
     );
     assert_eq!(waiting.status, "waiting");
-    assert_eq!(waiting.finishes_in_seconds, 1_400);
+    // Its own 400 seconds after what was left of the first when it was given.
+    let left = "SELECT CEIL(400 + EXTRACT(EPOCH FROM active.end_time - next.start_time))::TEXT
+                FROM shipyard_queue active, shipyard_queue next
+                WHERE active.status = 'queued' AND next.status = 'waiting'";
+    assert_eq!(
+        waiting.finishes_in_seconds.to_string(),
+        text(&client, left).await
+    );
 
     pass_time(&client, "shipyard_queue", 350.0).await;
     let partial = database.process_due_gameplay_queues(10).await.unwrap();
@@ -1391,14 +1447,21 @@ async fn units_arrive_one_by_one_and_a_cancel_refunds_the_rest() {
     assert_eq!(player.military_score(&database).await, 12);
 
     // The waiting order starts now, with its full time.
+    let full = "SELECT (end_time - start_time = INTERVAL '400 seconds')::TEXT
+                FROM shipyard_queue WHERE status = 'queued'";
+    assert_eq!(text(&client, full).await, "true");
+    let left = "SELECT CEIL(EXTRACT(EPOCH FROM end_time - clock_timestamp()::TIMESTAMP))::TEXT
+                FROM shipyard_queue WHERE status = 'queued'";
+    let before: i64 = text(&client, left).await.parse().unwrap();
     let queue = database
         .gameplay_shipyard_queue_for_user(&player.user)
         .await
         .unwrap();
+    let after: i64 = text(&client, left).await.parse().unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].id, waiting.id);
     assert_eq!(queue[0].status, "queued");
-    assert!((398..=400).contains(&queue[0].finishes_in_seconds));
+    assert!((after..=before).contains(&queue[0].finishes_in_seconds));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1657,12 +1720,28 @@ async fn a_cancel_racing_a_completion_never_pays_twice() {
             work(workers[0].clone()),
             work(workers[1].clone()),
         );
-        match result {
-            Ok(_) => cancelled += 1,
-            Err(GameplayWriteError::Conflict(_)) => completed += 1,
+        // On a busy machine the last pass of the workers can begin before the
+        // order ends. The cancel is refused then, and the order is still open
+        // with its cost in it: nothing is lost, and the next pass delivers it.
+        assert_eq!(
+            player.metal_in_goods_and_orders(&client, &database).await,
+            RICH,
+            "round {round}"
+        );
+        let ending = match result {
+            Ok(_) => {
+                cancelled += 1;
+                "cancelled"
+            }
+            Err(GameplayWriteError::Conflict(_)) => {
+                completed += 1;
+                database.process_due_gameplay_queues(10).await.unwrap();
+                "completed"
+            }
             Err(other) => panic!("{other:?}"),
-        }
-
+        };
+        let status = format!("SELECT status::TEXT FROM {table} WHERE id = {}", order.id);
+        assert_eq!(text(&client, &status).await, ending, "round {round}");
         let planet = player.planet(&database).await;
         let spent = i64::from(planet.buildings["metal_mine"]) * 60
             + planet.defences["rocket_launcher"] * 2_000;
@@ -1672,8 +1751,127 @@ async fn a_cancel_racing_a_completion_never_pays_twice() {
             planet.defences["rocket_launcher"] * 2
         );
     }
+    // How often each side wins depends on the machine. That both can win is
+    // asserted by the next test, which decides the order of events itself.
     println!("completed {completed}, cancelled {cancelled}");
-    assert!(completed > 0 && cancelled > 0, "both outcomes must occur");
+}
+
+/// The same in each order of events, held by locks: the cancel and the worker
+/// both wait for the planet, and the order is over, or not, when they get it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_and_a_completion_that_wait_for_the_planet_agree() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let mut holder = db.client().await;
+    let player = rich_player(&db, &client, "Waiter").await;
+    let database = db.database();
+    let worker = db.database();
+    let waiting = "SELECT COUNT(*)::TEXT FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for (units, cancel_first, is_over) in [
+        (false, true, true),
+        (false, true, false),
+        (false, false, true),
+        (false, false, false),
+        (true, true, true),
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let case = format!("units {units}, cancel first {cancel_first}, over {is_over}");
+        let mine = player.planet(&database).await.buildings["metal_mine"];
+        let (kind, table, order) = if units {
+            let order = player.order(&database, Unit::RocketLauncher, 4, 0).await;
+            (GameplayCompletionKind::Shipyard, "shipyard_queue", order)
+        } else {
+            let order = player.build(&database, "metal_mine", mine + 1, 0).await;
+            (
+                GameplayCompletionKind::Building,
+                "construction_queue",
+                order,
+            )
+        };
+        let order = order.unwrap();
+
+        let held = holder.transaction().await.unwrap();
+        held.query(
+            "SELECT id FROM planets WHERE id = $1 FOR UPDATE",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+        let cancel = || {
+            let (pool, user, id) = (database.clone(), player.user.clone(), order.id.clone());
+            tokio::spawn(async move { pool.gameplay_cancel_order(kind, &user, None, &id).await })
+        };
+        let work = || {
+            let worker = worker.clone();
+            tokio::spawn(async move { worker.process_due_gameplay_queues(10).await.map(|_| ()) })
+        };
+        // The first stands at the lock before the second is sent. A worker
+        // gives up after two seconds, which must not change anything.
+        let (cancelling, working) = if cancel_first {
+            let cancelling = cancel();
+            while text(&client, waiting).await != "1" {
+                assert!(!cancelling.is_finished(), "{case}");
+            }
+            let working = work();
+            while text(&client, waiting).await != "2" && !working.is_finished() {}
+            (cancelling, working)
+        } else {
+            let working = work();
+            while text(&client, waiting).await != "1" && !working.is_finished() {}
+            let cancelling = cancel();
+            while text(&client, waiting).await != "2" && !working.is_finished() {
+                assert!(!cancelling.is_finished(), "{case}");
+            }
+            (cancelling, working)
+        };
+        if !is_over {
+            // The end moves while they wait.
+            held.batch_execute(&format!(
+                "UPDATE {table} SET start_time = clock_timestamp(),
+                                    end_time = clock_timestamp() + INTERVAL '1 hour'
+                 WHERE id = {}",
+                order.id
+            ))
+            .await
+            .unwrap();
+        }
+        held.commit().await.unwrap();
+        let result = cancelling.await.unwrap();
+        working.await.unwrap().unwrap();
+        assert_eq!(
+            player.metal_in_goods_and_orders(&client, &database).await,
+            RICH,
+            "{case}"
+        );
+        database.process_due_gameplay_queues(10).await.unwrap();
+
+        let refund = match result {
+            Ok(cancelled) => Some(cancelled.metal),
+            Err(GameplayWriteError::Conflict(_)) => None,
+            Err(other) => panic!("{case}: {other:?}"),
+        };
+        let price = if units { 8_000 } else { 60 };
+        assert_eq!(refund, (!is_over).then_some(price), "{case}");
+        let status = format!("SELECT status::TEXT FROM {table} WHERE id = {}", order.id);
+        assert_eq!(
+            text(&client, &status).await,
+            if is_over { "completed" } else { "cancelled" },
+            "{case}"
+        );
+        let planet = player.planet(&database).await;
+        let built = i32::from(is_over && !units);
+        assert_eq!(planet.buildings["metal_mine"], mine + built, "{case}");
+        assert_eq!(
+            planet.metal
+                + i64::from(planet.buildings["metal_mine"]) * 60
+                + planet.defences["rocket_launcher"] * 2_000,
+            RICH,
+            "{case}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2642,6 +2840,11 @@ async fn vacation_racing_completions_and_cancels_never_pays_twice() {
         );
         vacation.unwrap();
         assert!(!(first && second), "one order cancelled twice");
+        assert_eq!(
+            player.metal_in_goods_and_orders(&client, &database).await,
+            RICH,
+            "round {round}"
+        );
         if first || second {
             cancelled += 1;
         } else {
@@ -2663,8 +2866,102 @@ async fn vacation_racing_completions_and_cancels_never_pays_twice() {
             "round {round}"
         );
     }
+    // Which side wins, and how often, depends on the machine. The next test
+    // decides it and asserts each outcome.
     println!("completed {completed}, cancelled {cancelled}, paused {paused}");
-    assert!(completed > 0 && cancelled > 0 && paused > 0);
+}
+
+/// The start of a vacation before and after a cancel or a completion, held by
+/// locks: the order is paused exactly if the vacation came first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_vacation_waits_its_turn_behind_a_cancel_or_a_completion() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let mut holder = db.client().await;
+    let player = rich_player(&db, &client, "Waiter").await;
+    let (database, other) = (db.database(), db.database());
+    let mut completed_first = 0;
+    for round in 0..20 {
+        let (vacation_first, cancels) = (round % 2 == 0, round % 4 < 2);
+        let case = format!("round {round}, vacation first {vacation_first}, cancel {cancels}");
+        let level = player.planet(&database).await.buildings["metal_mine"];
+        // One that is cancelled still runs, one that is completed is over.
+        let duration = if cancels { 1_000 } else { 0 };
+        let order = player
+            .build(&database, "metal_mine", level + 1, duration)
+            .await
+            .unwrap();
+        let vacation = {
+            let (pool, user) = (other.clone(), player.user.clone());
+            async move {
+                pool.gameplay_start_vacation(&user).await.unwrap();
+                true
+            }
+        };
+        let action = {
+            let (pool, user, id) = (database.clone(), player.user.clone(), order.id.clone());
+            async move {
+                if !cancels {
+                    pool.process_due_gameplay_queues(10).await.unwrap();
+                    return true;
+                }
+                match pool
+                    .gameplay_cancel_order(GameplayCompletionKind::Building, &user, None, &id)
+                    .await
+                {
+                    Ok(_) => true,
+                    Err(GameplayWriteError::Conflict(_)) => false,
+                    Err(other) => panic!("{other:?}"),
+                }
+            }
+        };
+        let done = if vacation_first {
+            wait_in_turn(&client, &mut holder, &player, vacation, action)
+                .await
+                .1
+        } else {
+            wait_in_turn(&client, &mut holder, &player, action, vacation)
+                .await
+                .0
+        };
+        assert_eq!(
+            player.metal_in_goods_and_orders(&client, &database).await,
+            RICH,
+            "{case}"
+        );
+        let stored = format!(
+            "SELECT status || CASE WHEN paused_at IS NULL THEN '' ELSE ', paused' END
+             FROM construction_queue WHERE id = {}",
+            order.id
+        );
+        let stored = text(&client, &stored).await;
+        if cancels {
+            assert_eq!(done, !vacation_first, "{case}");
+        }
+        match (vacation_first, cancels) {
+            (true, _) => assert_eq!(stored, "queued, paused", "{case}"),
+            (false, true) => assert_eq!(stored, "cancelled", "{case}"),
+            // A worker that waited two seconds has left the order to the next.
+            (false, false) if stored == "queued, paused" => {}
+            (false, false) => {
+                assert_eq!(stored, "completed", "{case}");
+                completed_first += 1;
+            }
+        }
+        client
+            .batch_execute("UPDATE users SET vacation_started_at = now() - INTERVAL '3 days'")
+            .await
+            .unwrap();
+        other.gameplay_end_vacation(&player.user).await.unwrap();
+        let_time_pass(&client, 2_000.0).await;
+        database.process_due_gameplay_queues(10).await.unwrap();
+        assert!(player.building_queue(&database).await.is_empty());
+        let planet = player.planet(&database).await;
+        let built = i32::from(stored != "cancelled");
+        assert_eq!(planet.buildings["metal_mine"], level + built, "{case}");
+        assert_eq!(planet.metal, RICH - 60 * i64::from(level + built), "{case}");
+    }
+    assert!(completed_first > 0, "a worker gave up in every round");
 }
 
 /// A poisoned order neither fails in vacation nor stops the orders of others,
@@ -3140,10 +3437,13 @@ async fn paid_waiting_orders_are_not_charged_again() {
              INSERT INTO construction_queue
                  (planet_id, building_type, level, start_time, end_time, metal_cost,
                   crystal_cost, deuterium_cost, status)
-             SELECT planets.id, item, 1, now() - INTERVAL '20 seconds',
+             SELECT planets.id, item, 1, now() - INTERVAL '10 seconds' - duration,
                     now() - INTERVAL '10 seconds', 60, 15, 0, status
-             FROM planets, (VALUES (1, 'metal_mine', 'queued'), (2, 'crystal_mine', 'waiting'),
-                                   (3, 'solar_plant', 'waiting')) AS row (place, item, status)
+             FROM planets, (VALUES (1, 'metal_mine', 'queued', INTERVAL '10 seconds'),
+                                   (2, 'crystal_mine', 'waiting', INTERVAL '10 seconds'),
+                                   -- Not over, however long the migration takes.
+                                   (3, 'solar_plant', 'waiting', INTERVAL '1 day'))
+                  AS row (place, item, status, duration)
              ORDER BY place;",
         )
         .await
@@ -3273,6 +3573,13 @@ async fn a_cancel_racing_the_start_of_a_building_never_pays_twice() {
             (Some(60), None) | (None, Some(60)) => refunded += 1,
             other => panic!("round {round}: {other:?}"),
         }
+        assert_eq!(
+            player.metal_in_goods_and_orders(&client, &database).await,
+            RICH,
+            "round {round}"
+        );
+        // The last pass of the workers can have begun before the mine was over.
+        database.process_due_gameplay_queues(10).await.unwrap();
         let planet = player.planet(&database).await;
         assert_eq!(planet.buildings["metal_mine"], mine + 1);
         assert_eq!(planet.buildings["solar_plant"], plant);
@@ -3282,6 +3589,76 @@ async fn a_cancel_racing_the_start_of_a_building_never_pays_twice() {
             "round {round}"
         );
     }
+    // How often each happens depends on the machine. The next test decides it.
     println!("cancelled before the start {free}, after it {refunded}");
-    assert!(free > 0 && refunded > 0);
+}
+
+/// The same with the order of events held by locks: free before the start,
+/// refunded after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_that_waits_behind_the_start_of_a_building_is_refunded() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let mut holder = db.client().await;
+    let player = rich_player(&db, &client, "Waiter").await;
+    let (database, worker) = (db.database(), db.database());
+    let (mut free, mut refunded) = (0, 0);
+    for round in 0..20 {
+        let worker_first = round % 2 == 0;
+        let mine = player.planet(&database).await.buildings["metal_mine"];
+        let active = player
+            .build(&database, "metal_mine", mine + 1, 0)
+            .await
+            .unwrap();
+        let waiting = player
+            .build(&database, "solar_plant", 1, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(waiting.status, "waiting");
+        let work = {
+            let worker = worker.clone();
+            async move { worker.process_due_gameplay_queues(10).await.unwrap().failed }
+        };
+        let cancel = {
+            let (pool, user, id) = (database.clone(), player.user.clone(), waiting.id.clone());
+            async move {
+                pool.gameplay_cancel_order(GameplayCompletionKind::Building, &user, None, &id)
+                    .await
+                    .unwrap()
+                    .metal
+            }
+        };
+        let (failed, returned) = if worker_first {
+            wait_in_turn(&client, &mut holder, &player, work, cancel).await
+        } else {
+            let (returned, failed) =
+                wait_in_turn(&client, &mut holder, &player, cancel, work).await;
+            (failed, returned)
+        };
+        assert_eq!(failed, 0);
+        // Only a worker that was first, and did not give up after two seconds,
+        // has started and charged the plant.
+        let status = format!(
+            "SELECT status::TEXT FROM construction_queue WHERE id = {}",
+            active.id
+        );
+        if worker_first && text(&client, &status).await == "completed" {
+            assert_eq!(returned, 60, "round {round}");
+            refunded += 1;
+        } else {
+            assert_eq!(returned, 0, "round {round}");
+            free += 1;
+        }
+        database.process_due_gameplay_queues(10).await.unwrap();
+        assert!(player.building_queue(&database).await.is_empty());
+        let planet = player.planet(&database).await;
+        assert_eq!(planet.buildings["metal_mine"], mine + 1);
+        assert_eq!(planet.buildings["solar_plant"], 0);
+        assert_eq!(
+            planet.metal,
+            RICH - 60 * i64::from(mine + 1),
+            "round {round}"
+        );
+    }
+    assert!(free > 0 && refunded > 0, "{free} free, {refunded} refunded");
 }

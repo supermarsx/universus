@@ -130,15 +130,6 @@ async fn post_as_commander(
     .unwrap()
 }
 
-/// The feature is not built: the answer is 501 with an error and no data.
-async fn assert_not_implemented(response: axum::response::Response) {
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], false);
-    assert!(body["error"].is_string());
-    assert!(body.get("data").is_none());
-}
-
 #[tokio::test]
 async fn health_returns_200_and_service_name() {
     let app = build_router(TEST_SERVICE_NAME);

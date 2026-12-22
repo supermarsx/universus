@@ -14,6 +14,7 @@ mod holdings;
 mod mutes;
 mod payments;
 mod players;
+mod promotions;
 mod settings;
 mod views;
 
@@ -32,6 +33,7 @@ pub use cases::*;
 pub use figures::*;
 pub use payments::*;
 pub use players::*;
+pub use promotions::*;
 pub use settings::*;
 pub use views::*;
 
@@ -231,6 +233,8 @@ pub enum StaffChange {
         appeal_id: i64,
         accept: bool,
     },
+    /// Codes, sales, cosmetics and the Matrix.
+    Promotion(PromotionChange),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -311,6 +315,7 @@ impl StaffChange {
             Self::ResetAntiabuseRule { .. } => "antiabuse.rule_reset",
             Self::JudgeFinding { .. } => "finding.judge",
             Self::DecideAppeal { .. } => "appeal.decide",
+            Self::Promotion(change) => change.name(),
         }
     }
 
@@ -350,6 +355,7 @@ impl StaffChange {
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
             Self::Payment(change) => change.permission(),
+            Self::Promotion(change) => change.permission(),
         }
     }
 
@@ -392,6 +398,8 @@ impl StaffChange {
                 )
             }
             Self::Payment(change) => change.is_destructive(),
+            // Each changes prices or what is given away.
+            Self::Promotion(_) => true,
             _ => false,
         }
     }
@@ -592,6 +600,7 @@ impl StaffChange {
                     .await?;
                 owned("appeal", appeal_id.to_string(), row)
             }
+            Self::Promotion(change) => change.target(&**client).await,
         }
     }
 
@@ -699,6 +708,7 @@ impl StaffChange {
             Self::DecideAppeal { appeal_id, accept } => {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }
+            Self::Promotion(change) => change.apply(work).await,
         }
     }
 }
@@ -786,7 +796,7 @@ impl Database {
         match done {
             Ok(Ok(done)) => {
                 // Known only now for something that was just created.
-                for created in ["incidentId", "createdUniverseId"] {
+                for created in ["incidentId", "createdUniverseId", "saleId"] {
                     if let Some(id) = done.answer.get(created) {
                         action.set_target_id(id);
                     }

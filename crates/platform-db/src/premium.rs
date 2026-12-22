@@ -18,14 +18,18 @@ use serde_json::{json, Value};
 use tokio_postgres::types::Json;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
+use crate::cosmetics::add_purchase_points;
 use crate::gameplay::queue::add_resources;
 use crate::gameplay::settle::lock_planet;
 use crate::gameplay::site::Site;
 use crate::gameplay::ModifierEffect;
 use crate::gameplay::{describe_db_error, GameplayWriteError};
+use crate::promotions::{
+    quote, record_use, running_sales, undo_purchase, Priced, SaleTarget, UsedFor,
+};
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, Database, DbResult,
-    NotificationInput, NotifyError,
+    NotificationInput, NotifyError, RunningSale,
 };
 
 /// How long a gift waits for its receiver.
@@ -156,11 +160,33 @@ pub async fn spend_dark_matter(
     }
 }
 
+/// [`spend_dark_matter`], except that something free takes nothing.
+pub(crate) async fn pay(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    price: i32,
+    reason: &str,
+    reference: &str,
+) -> Result<i32, PremiumShopError> {
+    if price != 0 {
+        return spend_dark_matter(transaction, user_id, price, reason, reference).await;
+    }
+    Ok(transaction
+        .query_one("SELECT dark_matter FROM users WHERE id = $1", &[&user_id])
+        .await?
+        .get("dark_matter"))
+}
+
+/// Prices are kept as 64-bit numbers together with those in money.
+pub(crate) fn dark_matter_price(price: i64) -> Result<i32, PremiumShopError> {
+    i32::try_from(price).map_err(|_| PremiumShopError::Database(format!("a price of {price}")))
+}
+
 /// Where Dark Matter of this kind of entry came from (PAY-007).
 fn origin(kind: &str, amount: i32) -> &'static str {
     match kind {
         "purchase" | "purchase_refund" | "purchase_dispute" => "bought",
-        "shop" | "gift_sent" | "gift_returned" => "spent",
+        "shop" | "shop_refund" | "gift_sent" | "gift_returned" => "spent",
         "staff_adjustment" => "adjusted",
         "opening" => "opening",
         _ if amount < 0 => "spent",
@@ -349,7 +375,10 @@ pub struct PremiumEffectRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PremiumShopView {
     pub balance: i32,
+    /// With the prices of now.
     pub items: Vec<PremiumItem>,
+    /// The sales behind those prices.
+    pub sales: Vec<RunningSale>,
     /// Everything bought that has not ended, also what starts later.
     pub effects: Vec<PremiumEffectRow>,
     /// Resource packs bought in the last 24 hours, and when each can be bought
@@ -465,12 +494,20 @@ impl Database {
                 &[&user_id],
             )
             .await?;
+        let sales = running_sales(&**client, &[SaleTarget::Item]).await?;
+        let mut items = items
+            .iter()
+            .map(PremiumItem::read)
+            .collect::<Result<Vec<_>, _>>()?;
+        for item in &mut items {
+            if let Some(sale) = sales.iter().find(|sale| sale.code == item.code) {
+                item.price = dark_matter_price(sale.price)?;
+            }
+        }
         Ok(PremiumShopView {
             balance,
-            items: items
-                .iter()
-                .map(PremiumItem::read)
-                .collect::<Result<_, _>>()?,
+            items,
+            sales,
             effects: effects
                 .iter()
                 .map(|row| {
@@ -497,6 +534,15 @@ impl Database {
         &self,
         user_id: i32,
         input: &PremiumPurchaseInput,
+    ) -> Result<Value, PremiumShopError> {
+        self.buy_premium_item_with_code(user_id, input, None).await
+    }
+
+    pub(crate) async fn purchase_premium_item(
+        &self,
+        user_id: i32,
+        input: &PremiumPurchaseInput,
+        code: Option<&str>,
     ) -> Result<Value, PremiumShopError> {
         if !(8..=64).contains(&input.command_id.len()) || !input.command_id.is_ascii() {
             return Err(PremiumShopError::Invalid("command_id"));
@@ -555,7 +601,14 @@ impl Database {
             .await?
             .ok_or(PremiumShopError::NotFound("item"))
             .and_then(|row| PremiumItem::read(&row))?;
-        if item.price != input.price {
+        let priced = Priced {
+            target: SaleTarget::Item,
+            code: &item.code,
+            currency: None,
+            regular: item.price.into(),
+        };
+        let quote = quote(&transaction, user_id, priced, code).await?;
+        if quote.price != i64::from(input.price) {
             return Err(PremiumShopError::Conflict("price_changed"));
         }
         let is_pack = item.category == PremiumCategory::ResourcePack;
@@ -569,8 +622,9 @@ impl Database {
         let purchase_id: i64 = transaction
             .query_one(
                 "INSERT INTO premium_purchases
-                    (user_id, command_id, item_code, planet_id, recipient_id, item, price)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+                    (user_id, command_id, item_code, planet_id, recipient_id, item, price,
+                     regular_price)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
                 &[
                     &user_id,
                     &input.command_id,
@@ -578,6 +632,7 @@ impl Database {
                     &planet,
                     &recipient,
                     &item.as_json(),
+                    &input.price,
                     &item.price,
                 ],
             )
@@ -589,11 +644,19 @@ impl Database {
         } else {
             "shop"
         };
-        let balance =
-            spend_dark_matter(&transaction, user_id, item.price, kind, &reference).await?;
+        let balance = pay(&transaction, user_id, input.price, kind, &reference).await?;
+        record_use(
+            &transaction,
+            user_id,
+            &quote,
+            UsedFor::Purchase(purchase_id),
+        )
+        .await?;
+        add_purchase_points(&transaction, user_id, purchase_id, input.price).await?;
         let mut answer = json!({
             "purchaseId": purchase_id,
             "item": item.as_json(),
+            "paid": input.price,
             "balance": balance,
         });
         if let Some(recipient) = recipient {
@@ -750,7 +813,7 @@ async fn deliver_pack(
 
 /// Puts a booster or officer to work and returns its end in Unix seconds. The
 /// caller has locked the player.
-async fn start_effect(
+pub(crate) async fn start_effect(
     transaction: &Transaction<'_>,
     user_id: i32,
     purchase_id: Option<i64>,
@@ -1055,15 +1118,21 @@ async fn close_gift(
         .await?;
     let sender = gift.get("sender_id");
     if state != "accepted" {
-        let entry = NewEntry {
-            user_id: sender,
-            amount: gift.get("price"),
-            kind: "gift_returned",
-            reference: Some(&gift.get::<_, i64>("purchase").to_string()),
-            note: None,
-            staff_id: None,
-        };
-        post_entry(transaction, &entry).await?;
+        // What was really paid, which a code or a sale may have lowered.
+        let paid: i32 = gift.get("price");
+        let purchase: i64 = gift.get("purchase");
+        if paid > 0 {
+            let entry = NewEntry {
+                user_id: sender,
+                amount: paid,
+                kind: "gift_returned",
+                reference: Some(&purchase.to_string()),
+                note: None,
+                staff_id: None,
+            };
+            post_entry(transaction, &entry).await?;
+        }
+        undo_purchase(transaction, sender, purchase).await?;
     }
     tell(
         transaction,
