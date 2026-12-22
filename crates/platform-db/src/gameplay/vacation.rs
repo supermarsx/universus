@@ -75,25 +75,26 @@ const PAUSE_ORDERS: [&str; 3] = [
             OR moon_id IN (SELECT id FROM moons WHERE user_id = $1))",
 ];
 
-/// Orders go on with the time they had left (VAC-005).
+/// Orders go on with the time they had left (VAC-005). `$2` is the end of the
+/// pause, or NULL for now.
 const RESUME_ORDERS: [&str; 3] = [
     "UPDATE construction_queue
-     SET start_time = start_time + (clock_timestamp()::TIMESTAMP - paused_at),
-         end_time = end_time + (clock_timestamp()::TIMESTAMP - paused_at),
+     SET start_time = start_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
+         end_time = end_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
          paused_at = NULL
      WHERE paused_at IS NOT NULL
        AND (planet_id IN (SELECT id FROM planets WHERE user_id = $1)
             OR moon_id IN (SELECT id FROM moons WHERE user_id = $1))",
     "UPDATE research_queue
-     SET start_time = start_time + (clock_timestamp()::TIMESTAMP - paused_at),
-         end_time = end_time + (clock_timestamp()::TIMESTAMP - paused_at),
+     SET start_time = start_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
+         end_time = end_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
          paused_at = NULL
      WHERE paused_at IS NOT NULL
        AND user_id = $1",
     "UPDATE shipyard_queue
-     SET start_time = start_time + (clock_timestamp()::TIMESTAMP - paused_at),
-         end_time = end_time + (clock_timestamp()::TIMESTAMP - paused_at),
-         next_unit_at = next_unit_at + (clock_timestamp()::TIMESTAMP - paused_at),
+     SET start_time = start_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
+         end_time = end_time + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
+         next_unit_at = next_unit_at + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())::TIMESTAMP - paused_at),
          paused_at = NULL
      WHERE paused_at IS NOT NULL
        AND (planet_id IN (SELECT id FROM planets WHERE user_id = $1)
@@ -135,22 +136,7 @@ impl Database {
         if !fleets.is_empty() {
             return Err(GameplayVacationError::FleetsInFlight(fleets));
         }
-        materialize_owned_planets(&transaction, user_id).await?;
-        lock_owned_moons(&transaction, user_id).await?;
-        for statement in PAUSE_ORDERS {
-            transaction
-                .execute(statement, &[&user_id])
-                .await
-                .map_err(map_write_db_error)?;
-        }
-        transaction
-            .execute(
-                "UPDATE users SET vacation_mode = TRUE, vacation_started_at = clock_timestamp()
-                 WHERE id = $1",
-                &[&user_id],
-            )
-            .await
-            .map_err(map_write_db_error)?;
+        pause_play(&transaction, user_id).await?;
         let state = read_state(&transaction, user_id, false).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(state.row)
@@ -176,40 +162,88 @@ impl Database {
         if let (false, Some(earliest_end_at)) = (state.may_end, state.row.earliest_end_at) {
             return Err(GameplayVacationError::TooEarly { earliest_end_at });
         }
-        // Moves the clock of every planet to now without producing anything.
-        materialize_owned_planets(&transaction, user_id).await?;
-        lock_owned_moons(&transaction, user_id).await?;
-        for statement in RESUME_ORDERS {
-            transaction
-                .execute(statement, &[&user_id])
-                .await
-                .map_err(map_write_db_error)?;
-        }
-        transaction
-            .execute(
-                "UPDATE space_dock_wrecks AS wreck
-                 SET expires_at = wreck.expires_at
-                     + (clock_timestamp() - player.vacation_started_at)
-                 FROM users AS player
-                 WHERE player.id = $1 AND wreck.user_id = player.id
-                   AND wreck.claimed_at IS NULL
-                   AND wreck.expires_at > player.vacation_started_at",
-                &[&user_id],
-            )
-            .await
-            .map_err(map_write_db_error)?;
-        transaction
-            .execute(
-                "UPDATE users SET vacation_mode = FALSE, vacation_started_at = NULL
-                 WHERE id = $1",
-                &[&user_id],
-            )
-            .await
-            .map_err(map_write_db_error)?;
+        resume_play(&transaction, user_id, None).await?;
         let state = read_state(&transaction, user_id, false).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(state.row)
     }
+}
+
+/// Settle all planets, pause the open orders and stop production. The caller has
+/// locked the player.
+pub(crate) async fn pause_play(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<(), GameplayWriteError> {
+    materialize_owned_planets(transaction, user_id).await?;
+    lock_owned_moons(transaction, user_id).await?;
+    for statement in PAUSE_ORDERS {
+        transaction
+            .execute(statement, &[&user_id])
+            .await
+            .map_err(map_write_db_error)?;
+    }
+    transaction
+        .execute(
+            "UPDATE users SET vacation_mode = TRUE, vacation_started_at = clock_timestamp()
+             WHERE id = $1",
+            &[&user_id],
+        )
+        .await
+        .map(|_| ())
+        .map_err(map_write_db_error)
+}
+
+/// The opposite of [`pause_play`]. A pause that was over earlier, at the Unix
+/// time `ended_at`, ends as of then: what was produced since is credited, and
+/// orders due since are completed by the next pass of the queues.
+pub(crate) async fn resume_play(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    ended_at: Option<i64>,
+) -> Result<(), GameplayWriteError> {
+    // Moves the clock of every planet to now without producing anything.
+    materialize_owned_planets(transaction, user_id).await?;
+    lock_owned_moons(transaction, user_id).await?;
+    for statement in RESUME_ORDERS {
+        transaction
+            .execute(statement, &[&user_id, &ended_at])
+            .await
+            .map_err(map_write_db_error)?;
+    }
+    if ended_at.is_some() {
+        transaction
+            .execute(
+                "UPDATE planets SET last_resource_update = to_timestamp($2::BIGINT)
+                 WHERE user_id = $1 AND last_resource_update > to_timestamp($2::BIGINT)",
+                &[&user_id, &ended_at],
+            )
+            .await
+            .map_err(map_write_db_error)?;
+    }
+    transaction
+        .execute(
+            "UPDATE space_dock_wrecks AS wreck
+             SET expires_at = wreck.expires_at
+                 + (COALESCE(to_timestamp($2::BIGINT), clock_timestamp())
+                    - player.vacation_started_at)
+             FROM users AS player
+             WHERE player.id = $1 AND wreck.user_id = player.id
+               AND wreck.claimed_at IS NULL
+               AND wreck.expires_at > player.vacation_started_at",
+            &[&user_id, &ended_at],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    transaction
+        .execute(
+            "UPDATE users SET vacation_mode = FALSE, vacation_started_at = NULL
+             WHERE id = $1",
+            &[&user_id],
+        )
+        .await
+        .map(|_| ())
+        .map_err(map_write_db_error)
 }
 
 struct VacationState {

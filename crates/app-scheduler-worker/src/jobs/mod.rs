@@ -13,6 +13,7 @@ pub mod missiles;
 pub mod payments;
 pub mod queues;
 pub mod rankings;
+pub mod staff;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -59,7 +60,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 10] = [
+pub const JOBS: [Job; 11] = [
     queues::JOB,
     fleet::JOB,
     fleet::MOON_DESTROY_JOB,
@@ -70,6 +71,7 @@ pub const JOBS: [Job; 10] = [
     rankings::JOB,
     payments::JOB,
     anticheat::JOB,
+    staff::JOB,
 ];
 
 /// The jobs that have work.

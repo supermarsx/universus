@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 axum = { workspace = true }
 anyhow = "1"
+game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
 serde = { workspace = true }

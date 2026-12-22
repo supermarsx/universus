@@ -1,0 +1,1807 @@
+//! What staff can do to the game, over HTTP and a real database: every change
+//! happens, is refused where it must be, and is on record.
+
+use std::collections::BTreeMap;
+
+use app_admin_api::state::AppState;
+use app_api_gateway::accounts::AccountRepository;
+use app_api_gateway::authorization::ROUTE_AUTHORIZATION;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use platform_db::{
+    AccountCreateInput, AuthSessionCreateInput, Database, FleetLaunchInput, FleetSourceKind,
+    RuleBan, StaffError,
+};
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use tokio_postgres::Client;
+use tower::ServiceExt;
+
+struct Account {
+    id: i32,
+    planet_id: i32,
+    session: String,
+    token: String,
+}
+
+struct Site {
+    db: TestDatabase,
+    database: Database,
+    sql: Client,
+    admin: Router,
+    game: Router,
+}
+
+fn new_session(user_id: i32, session: &str) -> AuthSessionCreateInput {
+    AuthSessionCreateInput {
+        account_id: user_id.to_string(),
+        session_id: session.to_string(),
+        family_id: platform_auth::generate_secure_id(),
+        refresh_token_digest: platform_auth::refresh_token_digest(session).to_vec(),
+        refresh_expiry_seconds: 86_400,
+        max_active_sessions: 5,
+        device_label: Some("Test".to_string()),
+        ip_digest: None,
+        user_agent_digest: None,
+        account_throttle_digest: vec![1; 32],
+    }
+}
+
+impl Site {
+    async fn open() -> Self {
+        // The cause of a 503 is in the log only.
+        let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+        Self::on(TestDatabase::create().await).await
+    }
+
+    async fn on(db: TestDatabase) -> Self {
+        let database = db.database();
+        Self {
+            sql: db.client().await,
+            admin: app_admin_api::build_router(AppState::new(database.clone())),
+            game: app_api_gateway::routes::build_router_with_dependencies(
+                "app-api-gateway",
+                Some(database.clone()),
+                AccountRepository::from_environment(Some(database.clone())),
+            ),
+            database,
+            db,
+        }
+    }
+
+    async fn player(&self, name: &str) -> Account {
+        let account = self
+            .database
+            .register_account_with_starting_state(AccountCreateInput {
+                username: name.to_string(),
+                email: format!("{}@example.test", name.to_lowercase()),
+                password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+            })
+            .await
+            .unwrap();
+        self.sign_in(account.id.parse().unwrap()).await
+    }
+
+    async fn sign_in(&self, id: i32) -> Account {
+        let session = platform_auth::generate_secure_id();
+        let issue = self
+            .database
+            .create_auth_session(new_session(id, &session))
+            .await
+            .unwrap();
+        let token = platform_auth::generate_session_token_with_email(
+            &platform_auth::AuthConfig::from_env(),
+            &issue.principal.user_id,
+            &issue.principal.username,
+            None,
+            "player",
+            Some(issue.principal.universe_id),
+            &session,
+            issue.principal.auth_epoch,
+        )
+        .unwrap();
+        Account {
+            id,
+            planet_id: self
+                .number(&format!(
+                    "SELECT MIN(id)::BIGINT FROM planets WHERE user_id = {id}"
+                ))
+                .await as i32,
+            session,
+            token,
+        }
+    }
+
+    async fn staff(&self, name: &str, role: &str) -> Account {
+        let player = self.player(name).await;
+        // A role ends older sessions.
+        self.db.grant_staff_role(player.id, role).await;
+        let account = self.sign_in(player.id).await;
+        self.db.open_staff_session(&account.session).await;
+        account
+    }
+
+    async fn number(&self, sql: &str) -> i64 {
+        self.sql.query_one(sql, &[]).await.unwrap().get(0)
+    }
+
+    async fn run(&self, sql: &str) {
+        self.sql.batch_execute(sql).await.unwrap();
+    }
+
+    async fn request(
+        router: &Router,
+        route: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let (method, path) = route.split_once(' ').unwrap();
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = hyper::body::to_bytes(body).await.unwrap();
+        (parts.status, parts.headers, bytes.to_vec())
+    }
+
+    async fn call(&self, route: &str, account: &Account, body: Option<Value>) -> (u16, Value) {
+        let (status, _, bytes) = Self::request(&self.admin, route, &account.token, body).await;
+        (
+            status.as_u16(),
+            serde_json::from_slice(&bytes).unwrap_or_default(),
+        )
+    }
+
+    async fn read(&self, path: &str, account: &Account) -> Value {
+        let (status, body) = self.call(&format!("GET {path}"), account, None).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        body["data"].clone()
+    }
+
+    /// A change that must work.
+    async fn change(&self, route: &str, account: &Account, body: Value) -> Value {
+        let (status, answer) = self.call(route, account, Some(command(body))).await;
+        assert_eq!(status, 200, "{route}: {answer}");
+        answer["data"].clone()
+    }
+
+    /// The code of a change that must not.
+    async fn refused(&self, route: &str, account: &Account, body: Value) -> String {
+        let (status, answer) = self.call(route, account, Some(command(body))).await;
+        assert_ne!(status, 200, "{route}: {answer}");
+        format!("{status} {}", answer["error"].as_str().unwrap_or_default())
+    }
+
+    /// The latest entry of the audit log.
+    async fn audited(&self) -> Audited {
+        let row = self
+            .sql
+            .query_one(
+                "SELECT action, actor_user_id, target_type, target_id, reason, before_state,
+                        after_state, result, refusal
+                 FROM staff_audit_log ORDER BY id DESC LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap();
+        Audited {
+            action: row.get(0),
+            actor: row.get(1),
+            target: format!(
+                "{}:{}",
+                row.get::<_, Option<String>>(2).unwrap_or_default(),
+                row.get::<_, Option<String>>(3).unwrap_or_default()
+            ),
+            reason: row.get(4),
+            before: row.get::<_, Option<Value>>(5).unwrap_or_default(),
+            after: row.get::<_, Option<Value>>(6).unwrap_or_default(),
+            result: row.get(7),
+            refusal: row.get(8),
+        }
+    }
+
+    async fn notices(&self, user_id: i32) -> Vec<String> {
+        self.sql
+            .query(
+                "SELECT metadata->>'event' FROM notifications
+                 WHERE user_id = $1 AND metadata ? 'event' ORDER BY id",
+                &[&user_id],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.get(0))
+            .collect()
+    }
+
+    /// Sends ships from one planet to another.
+    async fn launch(&self, from: &Account, to: &Account) -> i32 {
+        self.load(from).await;
+        self.try_launch(from, to).await.unwrap()
+    }
+
+    async fn load(&self, from: &Account) {
+        self.run(&format!(
+            "INSERT INTO research (user_id) VALUES ({}) ON CONFLICT DO NOTHING;
+             UPDATE research SET computer_technology = 10;
+             UPDATE planets SET small_cargo = 50, deuterium = 1000000 WHERE id = {}",
+            from.id, from.planet_id
+        ))
+        .await;
+    }
+
+    async fn try_launch(&self, from: &Account, to: &Account) -> Result<i32, String> {
+        let place = self
+            .sql
+            .query_one(
+                "SELECT galaxy, system, position FROM planets WHERE id = $1",
+                &[&to.planet_id],
+            )
+            .await
+            .unwrap();
+        self.database
+            .launch_fleet(FleetLaunchInput {
+                user_id: from.id.to_string(),
+                universe_id: 1,
+                command_id: platform_auth::generate_secure_id()[..20].to_string(),
+                mission_type: "transport".to_string(),
+                source_kind: FleetSourceKind::Planet,
+                origin_planet_id: from.planet_id.to_string(),
+                origin_moon_id: None,
+                target_kind: "planet".to_string(),
+                target_galaxy: place.get(0),
+                target_system: place.get(1),
+                target_position: place.get(2),
+                acs_group_id: None,
+                ships: BTreeMap::from([("small_cargo".to_string(), 5)]),
+                cargo_metal: 100,
+                cargo_crystal: 0,
+                cargo_deuterium: 0,
+                speed_percent: 100,
+                hold_seconds: 0,
+            })
+            .await
+            .map(|launched| launched.mission.id.parse().unwrap())
+            .map_err(|error| format!("{error:?}"))
+    }
+
+    /// A reported player name.
+    async fn case_about(&self, accused: &Account, reporter: &Account) -> i64 {
+        self.sql
+            .query_one(
+                "WITH opened AS (
+                    INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                    VALUES (1, 'player_name', $1::INTEGER, $1) RETURNING id
+                 )
+                 INSERT INTO moderation_reports (case_id, reporter_id, reason, reported_text)
+                 SELECT id, $2, 'insult', 'the name' FROM opened RETURNING case_id",
+                &[&accused.id, &reporter.id],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
+}
+
+#[derive(Debug)]
+struct Audited {
+    action: String,
+    actor: Option<i32>,
+    target: String,
+    reason: Option<String>,
+    before: Value,
+    after: Value,
+    result: String,
+    refusal: Option<String>,
+}
+
+/// With a new number and a reason, unless the body has its own.
+fn command(mut body: Value) -> Value {
+    if body.get("commandId").is_none() {
+        body["commandId"] = platform_auth::generate_secure_id()[..24].into();
+    }
+    if body.get("reason").is_none() {
+        body["reason"] = "Testing".into();
+    }
+    body
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_002_a_ban_ends_sessions_stops_play_and_ends_by_itself() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let route = format!("POST /api/admin/users/{}/block", ada.id);
+    assert_eq!(
+        site.refused(&route, &boss, json!({})).await,
+        "400 input",
+        "for good has to be said"
+    );
+    assert_eq!(
+        site.refused(&route, &boss, json!({"endsAtUnix": now() - 5}))
+            .await,
+        "400 ends_at"
+    );
+    let ends = now() + 3600;
+    let answer = site
+        .change(&route, &boss, json!({"endsAtUnix": ends}))
+        .await;
+    assert_eq!(answer["endsAtUnix"], ends);
+    let entry = site.audited().await;
+    assert_eq!(
+        (entry.action.as_str(), entry.actor, entry.target),
+        ("player.ban", Some(boss.id), format!("player:{}", ada.id))
+    );
+    assert_eq!(entry.reason.as_deref(), Some("Testing"));
+    assert_eq!(entry.before["banned"], false);
+    assert_eq!(entry.after["banned"], true);
+
+    // Her session is over, and neither a password nor a provider gives a new one.
+    let (status, _, _) = Site::request(&site.game, "GET /api/users/me", &ada.token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let account = site
+        .database
+        .account_by_normalized_email("ada@example.test")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(account.is_banned);
+    let again = new_session(ada.id, &platform_auth::generate_secure_id());
+    assert!(site.database.create_auth_session(again).await.is_err());
+    let notice = site
+        .database
+        .active_ban(&ada.id.to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (notice.reason.as_str(), notice.ends_at_unix),
+        ("Testing", Some(ends))
+    );
+    // The planets are at rest (ACT-004).
+    let resting = format!(
+        "SELECT COUNT(*) FROM users WHERE id = {} AND vacation_mode",
+        ada.id
+    );
+    let rests = site.number(&resting).await;
+
+    // Its time is over, and no scheduler runs. The provider path comes first.
+    site.run("UPDATE account_suspensions SET suspended_at = now() - INTERVAL '2 hours', expires_at = now() - INTERVAL '1 hour'").await;
+    let again = new_session(ada.id, &platform_auth::generate_secure_id());
+    site.database.create_auth_session(again).await.unwrap();
+    assert!(site
+        .database
+        .active_ban(&ada.id.to_string())
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM account_suspensions WHERE ended_by = 'time'")
+            .await,
+        1
+    );
+    assert_eq!(site.number(&resting).await, 0, "resting before: {rests}");
+
+    // The same by the address, as the password route reads it.
+    site.change(&route, &boss, json!({"endsAtUnix": ends}))
+        .await;
+    site.run("UPDATE account_suspensions SET suspended_at = now() - INTERVAL '2 hours', expires_at = now() - INTERVAL '1 hour' WHERE is_active").await;
+    let account = site
+        .database
+        .account_by_normalized_email("ada@example.test")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!account.is_banned);
+
+    // For good, and lifted.
+    site.change(&route, &boss, json!({"endsAtUnix": null}))
+        .await;
+    let lift = format!("POST /api/admin/users/{}/unblock", ada.id);
+    site.change(&lift, &boss, json!({})).await;
+    assert_eq!(site.audited().await.action, "player.unban");
+    assert_eq!(
+        site.refused(&lift, &boss, json!({})).await,
+        "409 not_banned"
+    );
+    site.sign_in(ada.id).await;
+    let told = site.notices(ada.id).await;
+    assert!(told.contains(&"account_banned".to_string()), "{told:?}");
+    assert!(told.contains(&"account_unbanned".to_string()), "{told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_004_a_banned_player_produces_nothing() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    site.run(&format!(
+        "UPDATE planets SET metal_mine = 10, solar_plant = 20, metal = 0,
+                last_resource_update = now() WHERE id = {}",
+        ada.planet_id
+    ))
+    .await;
+    let block = format!("POST /api/admin/users/{}/block", ada.id);
+    site.change(&block, &boss, json!({"endsAtUnix": null}))
+        .await;
+    let metal = format!(
+        "SELECT metal::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    let before = site.number(&metal).await;
+    // Ten hours of the ban go by.
+    site.run(&format!(
+        "UPDATE planets SET last_resource_update = last_resource_update - INTERVAL '10 hours'
+         WHERE id = {};
+         UPDATE account_suspensions SET suspended_at = suspended_at - INTERVAL '10 hours'",
+        ada.planet_id
+    ))
+    .await;
+    let lift = format!("POST /api/admin/users/{}/unblock", ada.id);
+    site.change(&lift, &boss, json!({})).await;
+    let token = site.sign_in(ada.id).await;
+    let path = format!("GET /api/planets/{}/resources", ada.planet_id);
+    let (status, _, _) = Site::request(&site.game, &path, &token.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let after = site.number(&metal).await;
+    assert!(
+        after - before < 20,
+        "produced {} while banned",
+        after - before
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_acts_on_themselves_or_on_those_above_them() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let other_boss = site.staff("OtherBoss", "superadmin").await;
+    let master = site.staff("Master", "game_master").await;
+    let second = site.staff("Second", "game_master").await;
+    let helper = site.staff("Helper", "mod").await;
+    let forever = || json!({"endsAtUnix": null});
+    let block = |target: &Account| format!("POST /api/admin/users/{}/block", target.id);
+    for (actor, target, expected) in [
+        (&boss, &boss, "403 own_account"),
+        (&boss, &other_boss, "403 target_outranks"),
+        (&master, &boss, "403 target_outranks"),
+        (&master, &second, "403 target_outranks"),
+        (&helper, &master, "403 permission_denied"),
+    ] {
+        assert_eq!(
+            site.refused(&block(target), actor, forever()).await,
+            expected
+        );
+        let entry = site.audited().await;
+        assert_eq!(entry.result, "refused");
+        assert!(expected.ends_with(entry.refusal.as_deref().unwrap()));
+    }
+    let own = json!({"planetId": boss.planet_id, "metal": 5});
+    let route = format!("POST /api/admin/users/{}/resources", boss.id);
+    assert_eq!(site.refused(&route, &boss, own).await, "403 own_account");
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM users WHERE is_banned")
+            .await,
+        0
+    );
+    site.change(&block(&master), &boss, forever()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_006_holdings_change_once_and_the_player_hears_of_it() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    site.run(&format!(
+        "UPDATE planets SET metal = 1000, crystal = 1000, deuterium = 1000, metal_mine = 0,
+                crystal_mine = 0, deuterium_synthesizer = 0, last_resource_update = now()
+         WHERE id = {}",
+        ada.planet_id
+    ))
+    .await;
+    let metal = format!(
+        "SELECT metal::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    let resources = format!("POST /api/admin/users/{}/resources", ada.id);
+    let before = site.number(&metal).await;
+    let body = command(json!({"planetId": ada.planet_id, "metal": 500, "crystal": -200}));
+    // The same request ten times at once.
+    let calls = (0..10).map(|_| site.call(&resources, &boss, Some(body.clone())));
+    let mut answers = Vec::new();
+    for call in futures(calls).await {
+        assert_eq!(call.0, 200, "{}", call.1);
+        answers.push(call.1);
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 1);
+    let after = site.number(&metal).await;
+    assert!((500..520).contains(&(after - before)), "{before} {after}");
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM staff_audit_log WHERE action = 'player.resources'")
+            .await,
+        1
+    );
+    let entry = site.audited().await;
+    assert_eq!(
+        entry.after["metal"].as_i64().unwrap() - entry.before["metal"].as_i64().unwrap(),
+        500
+    );
+    let mut other = body.clone();
+    other["metal"] = 501.into();
+    assert_eq!(
+        site.refused(&resources, &boss, other).await,
+        "409 command_id_reused"
+    );
+    for (body, expected) in [
+        (
+            json!({"planetId": ada.planet_id, "metal": -1_000_000}),
+            "409 below_zero",
+        ),
+        (
+            json!({"planetId": bob.planet_id, "metal": 5}),
+            "404 not_found",
+        ),
+        (json!({"metal": 5}), "400 planet_or_moon"),
+        (json!({"planetId": ada.planet_id}), "400 nothing_to_change"),
+        (
+            json!({"planetId": ada.planet_id, "metal": 5, "reason": "  "}),
+            "400 reason_required",
+        ),
+        (json!({"planetId": ada.planet_id, "gold": 5}), "400 input"),
+    ] {
+        assert_eq!(site.refused(&resources, &boss, body).await, expected);
+    }
+    assert!(site.number(&metal).await - after < 20);
+
+    let units = format!("POST /api/admin/users/{}/units", ada.id);
+    let score = format!(
+        "SELECT COALESCE(SUM(total_score), 0)::BIGINT FROM player_scores WHERE user_id = {}",
+        ada.id
+    );
+    let points = site.number(&score).await;
+    site.change(
+        &units,
+        &boss,
+        json!({"planetId": ada.planet_id, "units": {"cruiser": 10}}),
+    )
+    .await;
+    let cruisers = format!(
+        "SELECT cruiser::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    assert_eq!(site.number(&cruisers).await, 10);
+    let more = site.number(&score).await;
+    assert!(more > points, "{more} {points}");
+    assert_eq!(
+        site.refused(
+            &units,
+            &boss,
+            json!({"planetId": ada.planet_id, "units": {"cruiser": -11}})
+        )
+        .await,
+        "409 below_zero"
+    );
+    site.change(
+        &units,
+        &boss,
+        json!({"planetId": ada.planet_id, "units": {"cruiser": -10}}),
+    )
+    .await;
+    assert_eq!(site.number(&score).await, points);
+
+    let buildings = format!("POST /api/admin/users/{}/buildings", ada.id);
+    let robots = format!(
+        "SELECT robotics_factory::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    for (level, up) in [(4, true), (0, false)] {
+        site.change(
+            &buildings,
+            &boss,
+            json!({"planetId": ada.planet_id, "building": "robotics_factory", "level": level}),
+        )
+        .await;
+        assert_eq!(site.number(&robots).await, level);
+        assert_eq!(site.number(&score).await > points, up);
+    }
+
+    let dark = format!("POST /api/admin/users/{}/dark-matter", ada.id);
+    let balance = format!(
+        "SELECT dark_matter::BIGINT FROM users WHERE id = {}",
+        ada.id
+    );
+    let start = site.number(&balance).await;
+    site.change(&dark, &boss, json!({"amount": 700})).await;
+    assert_eq!(site.number(&balance).await, start + 700);
+    assert_eq!(
+        site.refused(&dark, &boss, json!({"amount": -(start + 701)}))
+            .await,
+        "409 below_zero"
+    );
+    assert_eq!(
+        site.number(&format!(
+            "SELECT balance_after::BIGINT FROM dark_matter_ledger WHERE user_id = {} AND amount = 700",
+            ada.id
+        ))
+        .await,
+        start + 700
+    );
+    let master = site.staff("Master", "game_master").await;
+    assert_eq!(
+        site.refused(&dark, &master, json!({"amount": 1})).await,
+        "403 permission_denied"
+    );
+    let told = site.notices(ada.id).await;
+    for event in [
+        "resources_adjusted",
+        "units_adjusted",
+        "building_adjusted",
+        "dark_matter_adjusted",
+    ] {
+        assert!(told.iter().any(|told| told == event), "{event}: {told:?}");
+    }
+}
+
+/// Waits for all of them at the same time.
+async fn futures<F: std::future::Future>(calls: impl Iterator<Item = F>) -> Vec<F::Output> {
+    let mut calls: Vec<_> = calls.map(|call| (Some(Box::pin(call)), None)).collect();
+    std::future::poll_fn(|context| {
+        let mut waiting = false;
+        for (call, answer) in &mut calls {
+            if let Some(running) = call {
+                match running.as_mut().poll(context) {
+                    std::task::Poll::Ready(value) => {
+                        *answer = Some(value);
+                        *call = None;
+                    }
+                    std::task::Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    calls.into_iter().filter_map(|(_, answer)| answer).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_008_and_009_fleets_come_back_and_planets_move() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    let first = site.launch(&ada, &bob).await;
+    let move_ada = format!("POST /api/admin/planets/{}/move", ada.planet_id);
+    let move_bob = format!("POST /api/admin/planets/{}/move", bob.planet_id);
+    let free = json!({"galaxy": 7, "system": 300, "position": 9});
+    for route in [&move_ada, &move_bob] {
+        assert_eq!(
+            site.refused(route, &boss, free.clone()).await,
+            "409 fleets_under_way"
+        );
+    }
+    let recall = format!("POST /api/admin/fleets/{first}/recall");
+    site.change(&recall, &boss, json!({})).await;
+    assert_eq!(site.audited().await.target, format!("fleet:{first}"));
+    assert_eq!(
+        site.refused(&recall, &boss, json!({})).await,
+        "409 fleet_not_outbound"
+    );
+
+    // One that keeps failing is listed, tried again, and sent home.
+    let stuck = site.launch(&ada, &bob).await;
+    let home = format!("POST /api/admin/fleets/{stuck}/send-home");
+    assert_eq!(
+        site.refused(&home, &boss, json!({})).await,
+        "409 fleet_not_stuck"
+    );
+    assert_eq!(
+        site.read("/api/admin/fleets/stuck", &boss).await["fleets"],
+        json!([])
+    );
+    site.run(&format!(
+        "UPDATE fleets SET failed_attempts = 5, retry_at = now() + INTERVAL '1 hour'
+         WHERE id = {stuck}"
+    ))
+    .await;
+    let listed = site.read("/api/admin/fleets/stuck", &boss).await;
+    assert_eq!(listed["fleets"][0]["fleetId"], stuck);
+    assert_eq!(listed["fleets"][0]["universeId"], 1);
+    let retry = format!("POST /api/admin/fleets/{stuck}/retry");
+    site.change(&retry, &boss, json!({})).await;
+    assert_eq!(
+        site.refused(&retry, &boss, json!({})).await,
+        "409 fleet_not_waiting"
+    );
+    site.change(&home, &boss, json!({})).await;
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM fleets WHERE status = 'returning'")
+            .await,
+        2
+    );
+    let ships = format!(
+        "SELECT (small_cargo + (SELECT COALESCE(SUM(current_count), 0) FROM fleet_mission_ships
+                                WHERE fleet_id = {stuck}))::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    assert_eq!(site.number(&ships).await, 50);
+    site.run("UPDATE fleets SET phase_due_at = departed_at WHERE status = 'returning'")
+        .await;
+    // Launch times are whole seconds, rounded, so up to half a second ahead.
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let done = site
+        .database
+        .process_due_fleet_missions("test", 100, 30)
+        .await
+        .unwrap();
+    assert!(done.errors.is_empty(), "{done:?}");
+    assert_eq!(
+        site.number(
+            "SELECT COUNT(*) FROM fleets WHERE status IN ('outbound', 'holding', 'returning')"
+        )
+        .await,
+        0
+    );
+
+    // The planet moves with its moon; the debris stays.
+    let moon: i32 = site
+        .sql
+        .query_one(
+            "INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields)
+             VALUES ($1, $2, 1, 'Moon', 5000, 1) RETURNING id",
+            &[&ada.planet_id, &ada.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let taken = site
+        .sql
+        .query_one(
+            "SELECT galaxy, system, position FROM planets WHERE id = $1",
+            &[&bob.planet_id],
+        )
+        .await
+        .unwrap();
+    let taken = json!({"galaxy": taken.get::<_, i32>(0), "system": taken.get::<_, i32>(1),
+                       "position": taken.get::<_, i32>(2)});
+    assert_eq!(
+        site.refused(&move_ada, &boss, taken).await,
+        "409 position_taken"
+    );
+    assert_eq!(
+        site.refused(
+            &move_ada,
+            &boss,
+            json!({"galaxy": 7, "system": 300, "position": 99})
+        )
+        .await,
+        "400 position"
+    );
+    site.change(&move_ada, &boss, free).await;
+    let entry = site.audited().await;
+    assert_eq!(entry.after["galaxy"], 7);
+    assert_ne!(entry.before, entry.after);
+    assert_eq!(
+        site.number(&format!(
+            "SELECT COUNT(*) FROM moons JOIN planets ON planets.id = moons.planet_id
+             WHERE moons.id = {moon} AND planets.galaxy = 7 AND planets.system = 300
+               AND planets.position = 9"
+        ))
+        .await,
+        1
+    );
+}
+
+/// Two moves to the same place, and a launch against a move, at the same moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_009_moves_race_with_moves_and_launches() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    let free = || Some(command(json!({"galaxy": 6, "system": 200, "position": 8})));
+    let (of_ada, of_bob) = (
+        format!("POST /api/admin/planets/{}/move", ada.planet_id),
+        format!("POST /api/admin/planets/{}/move", bob.planet_id),
+    );
+    let (one, two) = tokio::join!(
+        site.call(&of_ada, &boss, free()),
+        site.call(&of_bob, &boss, free())
+    );
+    let mut statuses = [one.0, two.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409], "{one:?} {two:?}");
+
+    let mut together = 0;
+    for round in 1..=12 {
+        let place = Some(command(
+            json!({"galaxy": 5, "system": 100 + round, "position": 8}),
+        ));
+        site.load(&ada).await;
+        let (moved, fleet) = tokio::join!(
+            site.call(&of_bob, &boss, place),
+            site.try_launch(&ada, &bob)
+        );
+        assert!([200, 409].contains(&moved.0), "{moved:?}");
+        // The place was empty, or the planet was held back by the fleet.
+        let Ok(fleet) = fleet else { continue };
+        together += 1;
+        let wrong = site
+            .number(&format!(
+                "SELECT COUNT(*) FROM fleets JOIN planets ON planets.id = target_planet_id
+                 WHERE fleets.id = {fleet}
+                   AND (fleets.target_galaxy, fleets.target_system, fleets.target_position)
+                       <> (planets.galaxy, planets.system, planets.position)"
+            ))
+            .await;
+        assert_eq!(wrong, 0);
+        site.run("UPDATE fleets SET phase_due_at = departed_at")
+            .await;
+        for _ in 0..2 {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            site.database
+                .process_due_fleet_missions("test", 100, 30)
+                .await
+                .unwrap();
+            site.run("UPDATE fleets SET phase_due_at = departed_at WHERE status = 'returning'")
+                .await;
+        }
+    }
+    assert!(together > 0, "no launch met a move");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_order_is_listed_and_paid_back_once() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let order: i32 = site
+        .sql
+        .query_one(
+            "INSERT INTO construction_queue
+                (planet_id, location_type, building_type, level, start_time, end_time, metal_cost,
+                 crystal_cost, deuterium_cost, status, paid, refund_state, failure_reason,
+                 completed_at)
+             VALUES ($1, 'planet', 'metal_mine', 9, now(), now(), 3000, 200, 0, 'failed', TRUE,
+                     'owed', 'test', now())
+             RETURNING id",
+            &[&ada.planet_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let listed = site.read("/api/admin/orders/failed", &boss).await;
+    assert_eq!(listed["orders"][0]["orderId"], order.to_string());
+    assert_eq!(listed["orders"][0]["refunded"], false);
+    let metal = format!(
+        "SELECT metal::BIGINT FROM planets WHERE id = {}",
+        ada.planet_id
+    );
+    let before = site.number(&metal).await;
+    let refund = format!("POST /api/admin/orders/building/{order}/refund");
+    site.change(&refund, &boss, json!({})).await;
+    assert!((3000..3020).contains(&(site.number(&metal).await - before)));
+    assert_eq!(
+        site.refused(&refund, &boss, json!({})).await,
+        "409 nothing_owed"
+    );
+    assert_eq!(
+        site.read("/api/admin/orders/failed", &boss).await["orders"][0]["refunded"],
+        true
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_010_two_moderators_cannot_decide_the_same_case() {
+    let site = Site::open().await;
+    let one = site.staff("One", "super_mod").await;
+    let two = site.staff("Two", "super_mod").await;
+    let accused = site.player("Accused").await;
+    let reporter = site.player("Reporter").await;
+    let case = site.case_about(&accused, &reporter).await;
+    let route = |part: &str| format!("POST /api/admin/cases/{case}/{part}");
+
+    let listed = site.read("/api/admin/cases?status=open", &one).await;
+    assert_eq!(listed["cases"][0]["id"], case);
+    site.change(&route("assign"), &one, json!({"staffId": one.id}))
+        .await;
+    assert_eq!(
+        site.refused(&route("decision"), &two, json!({"decision": "no_action"}))
+            .await,
+        "409 assigned_to_another"
+    );
+    site.change(&route("assign"), &one, json!({"staffId": null}))
+        .await;
+    assert_eq!(
+        site.refused(&route("assign"), &one, json!({"staffId": reporter.id}))
+            .await,
+        "400 staff_id"
+    );
+    site.change(&route("notes"), &two, json!({"note": "Looked at it"}))
+        .await;
+    assert_eq!(
+        site.refused(&route("decision"), &one, json!({"decision": "warned"}))
+            .await,
+        "409 decision_not_carried_out"
+    );
+    let warn = format!("POST /api/admin/users/{}/warn", accused.id);
+    site.change(&warn, &one, json!({"caseId": case})).await;
+    assert_eq!(
+        site.number(&format!(
+            "SELECT COUNT(*) FROM messages WHERE to_user_id = {} AND subject = 'Warning'",
+            accused.id
+        ))
+        .await,
+        1
+    );
+
+    let warned = || Some(command(json!({"decision": "warned"})));
+    let decision = route("decision");
+    let (first, second) = tokio::join!(
+        site.call(&decision, &one, warned()),
+        site.call(&decision, &two, warned())
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409], "{first:?} {second:?}");
+    assert_eq!(
+        site.notices(reporter.id).await,
+        ["report_decided"],
+        "told once"
+    );
+    let detail = site.read(&format!("/api/admin/cases/{case}"), &one).await;
+    assert_eq!(detail["status"], "closed");
+    assert_eq!(detail["decision"], "warned");
+    assert_eq!(detail["notes"][0]["note"], "Looked at it");
+    assert_eq!(detail["reportList"][0]["reporterId"], reporter.id);
+    // A name has no private messages to open.
+    assert_eq!(
+        site.call(&route("messages"), &one, Some(json!({"reason": "look"})))
+            .await
+            .0,
+        409
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn msg_006_only_reported_messages_open_and_every_opening_is_recorded() {
+    let site = Site::open().await;
+    let moderator = site.staff("One", "super_mod").await;
+    let accused = site.player("Accused").await;
+    let reporter = site.player("Reporter").await;
+    let case: i64 = site
+        .sql
+        .query_one(
+            "WITH sent AS (
+                INSERT INTO messages (from_user_id, to_user_id, subject, content, message_type)
+                VALUES ($1, $2, 'Hello', 'the secret text', 'player_message') RETURNING id
+             ), opened AS (
+                INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                SELECT 1, 'private_message', id, $1 FROM sent RETURNING id
+             ), listed AS (
+                INSERT INTO moderation_case_messages (case_id, message_id, is_context)
+                SELECT opened.id, sent.id, FALSE FROM opened, sent
+             )
+             SELECT id FROM opened",
+            &[&accused.id, &reporter.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let route = format!("POST /api/admin/cases/{case}/messages");
+    let (status, _) = site
+        .call(&route, &moderator, Some(json!({"reason": " "})))
+        .await;
+    assert_eq!(status, 400);
+    let (status, body) = site
+        .call(&route, &moderator, Some(json!({"reason": "The report"})))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["messages"][0]["body"], "the secret text");
+    let entry = site.audited().await;
+    assert_eq!(entry.action, "case.open_messages");
+    assert_eq!(entry.actor, Some(moderator.id));
+    assert!(!entry.after.to_string().contains("secret text"));
+    let support = site.staff("Support", "support").await;
+    let (status, _) = site
+        .call(&route, &support, Some(json!({"reason": "Curious"})))
+        .await;
+    assert_eq!(status, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_001_personal_data_is_for_those_who_may_see_it_and_viewing_is_recorded() {
+    let site = Site::open().await;
+    let support = site.staff("Support", "support").await;
+    let moderator = site.staff("Moderator", "mod").await;
+    let finance = site.staff("Finance", "finance").await;
+    let ada = site.player("Ada").await;
+    let found = site.read("/api/admin/users?search=ad", &moderator).await;
+    assert_eq!(found["players"][0]["id"], ada.id);
+    assert!(!found.to_string().contains("example.test"));
+    let by_mail = "/api/admin/users?email=ada@example.test";
+    assert_eq!(
+        site.read(by_mail, &support).await["players"][0]["id"],
+        ada.id
+    );
+    assert_eq!(
+        site.call(&format!("GET {by_mail}"), &moderator, None)
+            .await
+            .0,
+        403
+    );
+
+    let path = format!("/api/admin/users/{}", ada.id);
+    for (staff, personal, ledger) in [
+        (&support, true, false),
+        (&moderator, false, false),
+        (&finance, false, true),
+    ] {
+        let player = site.read(&path, staff).await;
+        assert_eq!(player["planets"].as_array().unwrap().len(), 1);
+        assert_eq!(player["personal"].is_object(), personal);
+        assert_eq!(player["darkMatterLedger"].is_array(), ledger);
+        assert_eq!(player.to_string().contains("example.test"), personal);
+        assert!(!player.to_string().contains("argon2"));
+        let entry = site.audited().await;
+        assert_eq!(
+            (entry.action.as_str(), entry.actor, entry.target),
+            ("player.open", Some(staff.id), format!("player:{}", ada.id))
+        );
+        assert_eq!(entry.after["personal"], personal);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_019_several_players_need_a_second_confirmation() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    let ids = json!([ada.id, bob.id, boss.id, bob.id]);
+    let route = "POST /api/admin/bulk/block";
+    let asked = site
+        .change(route, &boss, json!({"userIds": ids, "endsAtUnix": null}))
+        .await;
+    assert_eq!(asked, json!({"needsConfirmation": true, "count": 3}));
+    let banned = "SELECT COUNT(*) FROM users WHERE is_banned";
+    assert_eq!(site.number(banned).await, 0);
+    assert_eq!(
+        site.refused(
+            route,
+            &boss,
+            json!({"userIds": ids, "endsAtUnix": null, "confirmedCount": 4})
+        )
+        .await,
+        "409 count_changed"
+    );
+    let body = command(json!({"userIds": ids, "endsAtUnix": null, "confirmedCount": 3}));
+    let first = site.change(route, &boss, body.clone()).await;
+    assert_eq!(first["results"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        first["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|result| result["userId"] == boss.id)
+            .unwrap()["error"],
+        "own_account"
+    );
+    assert_eq!(site.number(banned).await, 2);
+    site.change(route, &boss, body).await;
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM account_suspensions")
+            .await,
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_013_settings_have_bounds_a_history_and_a_way_back() {
+    let site = Site::open().await;
+    let master = site.staff("Master", "game_master").await;
+    let set = "PATCH /api/admin/settings";
+    let key = "fleet.max_active_per_planet";
+    let old = site.read("/api/admin/settings", &master).await;
+    let old = old["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|setting| setting["key"] == key)
+        .unwrap()["value"]
+        .clone();
+    site.change(set, &master, json!({"key": key, "value": 77}))
+        .await;
+    let entry = site.audited().await;
+    assert_eq!(entry.before, json!({key: old}));
+    assert_eq!(entry.after, json!({key: "77"}));
+    assert_eq!(
+        site.refused(set, &master, json!({"key": key, "value": 77}))
+            .await,
+        "409 no_change"
+    );
+    assert_eq!(
+        site.refused(set, &master, json!({"key": key, "value": -1}))
+            .await,
+        "400 value_not_accepted"
+    );
+    let history = format!("/api/admin/settings/history?key={key}");
+    let changes = site.read(&history, &master).await;
+    let change = &changes["changes"][0]["changeId"];
+    site.change(
+        &format!("POST /api/admin/settings/history/{change}/restore"),
+        &master,
+        json!({}),
+    )
+    .await;
+    let value = "SELECT current_value::BIGINT FROM config_parameters
+                 WHERE parameter_key = 'fleet.max_active_per_planet'";
+    assert_eq!(site.number(value).await.to_string(), old.as_str().unwrap());
+    // Protection of accounts is not for everybody who balances the game.
+    for body in [
+        json!({"key": "gameplay.auth_rate_limit_max_attempts", "value": 9}),
+        json!({"key": "notifications.smtp_password", "value": "x"}),
+    ] {
+        assert_eq!(
+            site.refused(set, &master, body).await,
+            "403 permission_denied"
+        );
+    }
+    // A secret can be written, and is shown nowhere.
+    let boss = site.staff("Boss", "superadmin").await;
+    site.change(
+        set,
+        &boss,
+        json!({"key": "notifications.smtp_password", "value": "hunter2"}),
+    )
+    .await;
+    let entry = site.audited().await;
+    assert_eq!(entry.action, "setting.set");
+    assert!(!format!("{entry:?}").contains("hunter2"));
+    let shown = site.read("/api/admin/settings", &boss).await;
+    assert!(!shown.to_string().contains("hunter2"));
+    let shown = site.read("/api/admin/settings/history", &boss).await;
+    assert!(!shown.to_string().contains("hunter2"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_014_and_015_universes_are_created_maintained_and_closed() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let start = "POST /api/admin/maintenance/start";
+    let stop = "POST /api/admin/maintenance/stop";
+    assert_eq!(
+        site.refused(stop, &boss, json!({"universeId": 1})).await,
+        "409 not_in_maintenance"
+    );
+    let text = json!({"en-US": "Back soon", "de-DE": "Gleich wieder da"});
+    site.change(start, &boss, json!({"universeId": 1, "text": text}))
+        .await;
+    let (status, _, body) = Site::request(&site.game, "GET /api/planets", &ada.token, None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(String::from_utf8(body)
+        .unwrap()
+        .contains("Gleich wieder da"));
+    // Staff go on working.
+    let shown = site.read("/api/admin/maintenance", &boss).await;
+    assert_eq!(shown["universes"][0]["inMaintenance"], true);
+    site.change(stop, &boss, json!({"universeId": 1})).await;
+    let (status, _, _) = Site::request(&site.game, "GET /api/planets", &ada.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let created = site
+        .change(
+            "POST /api/admin/universes",
+            &boss,
+            json!({"name": "Vega", "speed": 3, "registrationOpen": false, "seed": null}),
+        )
+        .await;
+    let id = created["createdUniverseId"].as_i64().unwrap();
+    assert_eq!(site.audited().await.target, format!("universe:{id}"));
+    let route = format!("PATCH /api/admin/universes/{id}");
+    for body in [
+        json!({"change": "speed", "speed": 5}),
+        json!({"change": "registration", "open": true}),
+        json!({"change": "announcement", "text": {"en-US": "Welcome"}}),
+        json!({"change": "state", "state": "online"}),
+    ] {
+        site.change(&route, &boss, body).await;
+    }
+    let listed = site.read("/api/admin/universes", &boss).await;
+    let vega = listed["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|universe| universe["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&vega["speed"], &vega["state"], &vega["registrationOpen"]),
+        (&json!(5), &json!("online"), &json!(true))
+    );
+    // Closing is destructive, so an old proof is not enough.
+    site.run(&format!(
+        "UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '6 minutes'
+         WHERE session_id = '{}'",
+        boss.session
+    ))
+    .await;
+    let close = json!({"change": "state", "state": "closed"});
+    assert_eq!(
+        site.refused(&route, &boss, close).await,
+        "403 step_up_required"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adm_018_the_dashboard_counts_what_is_there() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    let cara = site.player("Cara").await;
+    site.launch(&ada, &bob).await;
+    let stuck = site.launch(&bob, &ada).await;
+    site.run(&format!(
+        "ALTER TABLE fleets DISABLE TRIGGER USER;
+         UPDATE fleets SET departed_at = departed_at - INTERVAL '1 day',
+                unadjusted_arrives_at = unadjusted_arrives_at - INTERVAL '1 day',
+                arrives_at = arrives_at - INTERVAL '1 day',
+                returns_at = returns_at - INTERVAL '1 day',
+                phase_due_at = departed_at - INTERVAL '1 day', failed_attempts = 5
+         WHERE id = {stuck};
+         ALTER TABLE fleets ENABLE TRIGGER USER;
+         INSERT INTO construction_queue (planet_id, location_type, building_type, level,
+                start_time, end_time, metal_cost, crystal_cost, deuterium_cost, status, paid)
+         VALUES ({}, 'planet', 'metal_mine', 1, now() - INTERVAL '2 hours',
+                 now() - INTERVAL '1 hour', 1, 1, 0, 'processing', TRUE);
+         INSERT INTO scheduled_tasks (task_type, payload, run_at)
+         VALUES ('late', '{{}}', now() - INTERVAL '1 hour'), ('soon', '{{}}', now());
+         INSERT INTO scheduled_tasks (task_type, payload, run_at, status, last_error)
+         VALUES ('late', '{{}}', now(), 'failed', 'broken');
+         UPDATE auth_sessions SET last_used_at = now() - INTERVAL '1 hour'
+         WHERE user_id = {};",
+        ada.planet_id, cara.id
+    ))
+    .await;
+    site.change(
+        &format!("POST /api/admin/users/{}/block", cara.id),
+        &boss,
+        json!({"endsAtUnix": null}),
+    )
+    .await;
+    site.case_about(&bob, &ada).await;
+    let incident = json!({"title": "Slow", "status": "detected", "severity": "low",
+                          "components": ["map"]});
+    let opened = site
+        .change("POST /api/admin/status/incidents", &boss, incident.clone())
+        .await;
+    let figures = site.read("/api/admin/dashboard", &boss).await;
+    for (path, sql) in [
+        (
+            "/players",
+            "SELECT COUNT(*) FROM users WHERE universe_id IS NOT NULL",
+        ),
+        (
+            "/online",
+            "SELECT COUNT(DISTINCT user_id) FROM auth_sessions
+             WHERE revoked_at IS NULL AND last_used_at > now() - INTERVAL '5 minutes'",
+        ),
+        ("/registeredToday", "SELECT COUNT(*) FROM users"),
+        ("/banned", "SELECT COUNT(*) FROM users WHERE is_banned"),
+        ("/planets", "SELECT COUNT(*) FROM planets"),
+        (
+            "/fleets/inFlight",
+            "SELECT COUNT(*) FROM fleets WHERE status = 'outbound'",
+        ),
+        ("/fleets/overdue", "SELECT 1::BIGINT"),
+        (
+            "/fleets/stuck",
+            "SELECT COUNT(*) FROM fleets WHERE failed_attempts >= 5",
+        ),
+        (
+            "/orders/open",
+            "SELECT COUNT(*) FROM construction_queue WHERE status = 'processing'",
+        ),
+        ("/orders/overdue", "SELECT 1::BIGINT"),
+        ("/casesOpen", "SELECT COUNT(*) FROM moderation_cases"),
+        (
+            "/tasks/waiting",
+            "SELECT COUNT(*) FROM scheduled_tasks WHERE status <> 'failed'",
+        ),
+        ("/tasks/overdue", "SELECT 1::BIGINT"),
+        ("/tasks/failed", "SELECT 1::BIGINT"),
+        ("/incidentsOpen", "SELECT COUNT(*) FROM status_incidents"),
+    ] {
+        let expected = site.number(sql).await;
+        assert_eq!(
+            figures.pointer(path).unwrap(),
+            expected,
+            "{path}: {figures}"
+        );
+    }
+    let tasks = site.read("/api/admin/monitoring", &boss).await;
+    let late = &tasks["tasks"][0];
+    assert_eq!(late["task"], "late");
+    assert_eq!(late["lastError"], "broken");
+    assert!(late["delaySeconds"].as_i64().unwrap() >= 3600, "{late}");
+
+    let mut fixed = incident;
+    fixed["status"] = "resolved".into();
+    site.change(
+        &format!("PATCH /api/admin/status/incidents/{}", opened["incidentId"]),
+        &boss,
+        fixed,
+    )
+    .await;
+    let listed = site.read("/api/admin/status", &boss).await;
+    assert!(listed["incidents"][0]["endedAtUnix"].is_i64());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ana_004_players_are_counted_from_stored_events() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    site.run(&format!(
+        "UPDATE users SET created_at = now() - INTERVAL '10 days' WHERE id IN ({ada}, {bob});
+         INSERT INTO analytics_events (event_id, user_id, event_type, event_properties, created_at)
+         VALUES
+            (gen_random_uuid(), {ada}, 'feature_used', '{{\"feature\": \"galaxy\"}}', now()),
+            (gen_random_uuid(), {ada}, 'feature_used', '{{\"feature\": \"galaxy\"}}', now()),
+            (gen_random_uuid(), {bob}, 'feature_used', '{{\"feature\": \"market\"}}',
+             now() - INTERVAL '10 days' + INTERVAL '1 hour');",
+        ada = ada.id,
+        bob = bob.id
+    ))
+    .await;
+    let figures = site.read("/api/admin/analytics?days=15", &boss).await;
+    let days = figures["days"].as_array().unwrap();
+    assert_eq!(days.len(), 15);
+    assert_eq!(days[14]["active"], 1);
+    assert_eq!(days[14]["registrations"], 1, "the staff member");
+    let total: i64 = days
+        .iter()
+        .map(|day| day["registrations"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 3);
+    assert_eq!(
+        figures["features"],
+        json!([{"feature": "galaxy", "uses": 2}, {"feature": "market", "uses": 1}])
+    );
+    assert_eq!(
+        figures["retention"],
+        json!([
+            {"days": 1, "registered": 2, "returned": 1},
+            {"days": 7, "registered": 2, "returned": 1},
+            {"days": 30, "registered": 0, "returned": 0},
+        ])
+    );
+    assert_eq!(figures["months"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn act_016_the_audit_is_searched_and_exported() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let warn = format!("POST /api/admin/users/{}/warn", ada.id);
+    site.change(&warn, &boss, json!({"reason": "=1+1, \"quoted\""}))
+        .await;
+    let found = site
+        .read(
+            &format!(
+                "/api/admin/audit?action=player.warn&targetId={}&actorUserId={}",
+                ada.id, boss.id
+            ),
+            &boss,
+        )
+        .await;
+    assert_eq!(found["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(found["entries"][0]["actorUniverseId"], 1);
+    let (status, headers, body) = Site::request(
+        &site.admin,
+        "GET /api/admin/audit/export?action=player.warn",
+        &boss.token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/csv; charset=utf-8");
+    let csv = String::from_utf8(body).unwrap();
+    assert_eq!(csv.lines().count(), 2, "{csv}");
+    let columns = csv.lines().next().unwrap().split(',').count();
+    assert_eq!(columns, 17);
+    assert!(csv.contains("\"'=1+1, \"\"quoted\"\"\""), "{csv}");
+}
+
+/// ADM-016: the role of the services can add entries, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn adm_016_the_database_role_of_the_services_cannot_change_the_audit() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let warn = format!("POST /api/admin/users/{}/warn", ada.id);
+    site.change(&warn, &boss, json!({})).await;
+    site.run("SET ROLE universus_app").await;
+    assert!(site.number("SELECT COUNT(*) FROM staff_audit_log").await > 0);
+    for statement in [
+        "UPDATE staff_audit_log SET reason = 'nothing'",
+        "DELETE FROM staff_audit_log",
+        "TRUNCATE staff_audit_log",
+        "ALTER TABLE staff_audit_log DISABLE TRIGGER ALL",
+        "DROP TRIGGER staff_audit_log_append_only ON staff_audit_log",
+        "SET session_replication_role = replica",
+    ] {
+        assert!(
+            site.sql.batch_execute(statement).await.is_err(),
+            "{statement}"
+        );
+    }
+    site.run(
+        "INSERT INTO staff_audit_log (source, action, result) VALUES ('host', 'test', 'done');
+         UPDATE users SET last_login = now()",
+    )
+    .await;
+}
+
+/// ANT-006, ANT-009: what an automatic rule does, and that staff can undo it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_bans_once_keeps_its_evidence_and_staff_undo_it() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let ban = |user_id| RuleBan {
+        user_id,
+        rule_key: "pushing",
+        rule_version: 3,
+        reason: "Automatic check",
+        evidence: json!({"sent": 123}),
+        ends_at_unix: Some(now() + 3600),
+    };
+    site.database.ban_for_rule(&ban(ada.id)).await.unwrap();
+    let entry = site.audited().await;
+    assert_eq!((entry.action.as_str(), entry.actor), ("player.ban", None));
+    assert_eq!(
+        site.database.ban_for_rule(&ban(ada.id)).await,
+        Err(StaffError::Conflict("already_banned"))
+    );
+    assert_eq!(
+        site.database.ban_for_rule(&ban(boss.id)).await,
+        Err(StaffError::Outranked)
+    );
+    let player = site
+        .read(&format!("/api/admin/users/{}", ada.id), &boss)
+        .await;
+    assert_eq!(player["bans"][0]["rule"], "pushing");
+    assert_eq!(player["bans"][0]["evidence"]["sent"], 123);
+    let lift = format!("POST /api/admin/users/{}/unblock", ada.id);
+    site.change(&lift, &boss, json!({})).await;
+    site.sign_in(ada.id).await;
+}
+
+fn concrete(path: &str, id: i32) -> String {
+    path.split('/')
+        .map(|part| match part.starts_with(':') {
+            true => id.to_string(),
+            false => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// ACT-011, ACT-012. Every route there is, called with the token of a view.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_011_a_view_shows_the_game_and_changes_nothing() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let other = site.staff("OtherBoss", "superadmin").await;
+    let view_of = |account: &Account| format!("POST /api/admin/users/{}/view", account.id);
+    assert_eq!(
+        site.refused(&view_of(&other), &boss, json!({})).await,
+        "403 target_outranks"
+    );
+    let started = site.change(&view_of(&ada), &boss, json!({})).await;
+    assert_eq!(
+        site.refused(&view_of(&ada), &boss, json!({})).await,
+        "409 view_already_open"
+    );
+    assert!((800..=1000).contains(&(started["endsAtUnix"].as_i64().unwrap() - now())));
+    assert!(
+        !site
+            .audited()
+            .await
+            .after
+            .to_string()
+            .contains(started["code"].as_str().unwrap()),
+        "the code is in no log"
+    );
+    let open = |code: &Value| Some(json!({"code": code, "universeId": 1}));
+    let exchange = "POST /api/auth/staff-view/open";
+    let (status, _, body) =
+        Site::request(&site.game, exchange, "none", open(&started["code"])).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let opened: Value = serde_json::from_slice(&body).unwrap();
+    let token = opened["data"]["accessToken"].as_str().unwrap().to_string();
+    let (status, _, _) = Site::request(&site.game, exchange, "none", open(&started["code"])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a code works once");
+
+    let state = || async {
+        let mut state = Vec::new();
+        for table in site
+            .sql
+            .query(
+                "SELECT table_name::TEXT FROM information_schema.tables
+                 WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1",
+                &[],
+            )
+            .await
+            .unwrap()
+        {
+            let table: String = table.get(0);
+            // The gateway takes new accounts into the directory in the background.
+            if table.starts_with("directory_") {
+                continue;
+            }
+            // Reading brings the stock up to date, as time passes anyway.
+            let columns = match table.as_str() {
+                "planets" => {
+                    " - ARRAY['metal', 'crystal', 'deuterium', 'last_resource_update',
+                              'updated_at', 'energy', 'metal_production_remainder',
+                              'crystal_production_remainder', 'deuterium_production_remainder']"
+                }
+                // The admin session is used, and requests are counted.
+                "auth_sessions" | "staff_sessions" => " - 'last_used_at'",
+                "auth_throttle" | "auth_rate_limits" | "staff_audit_log" => continue,
+                _ => "",
+            };
+            let digest: Option<String> = site
+                .sql
+                .query_one(
+                    &format!(
+                        "SELECT md5(string_agg(line, '' ORDER BY line)) FROM (
+                            SELECT (to_jsonb(entry){columns})::TEXT AS line FROM {table} AS entry
+                         ) AS lines"
+                    ),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            state.push((table, digest));
+        }
+        state
+    };
+    let before = state().await;
+    let (mut read, mut hidden, mut changes) = (0, 0, 0);
+    for rule in ROUTE_AUTHORIZATION {
+        let id = if rule.path.contains("user_id") {
+            ada.id
+        } else {
+            ada.planet_id
+        };
+        let route = format!("{} {}", rule.method, concrete(rule.path, id));
+        let body = (rule.method != "GET").then(|| json!({}));
+        let (status, headers, answer) = Site::request(&site.game, &route, &token, body).await;
+        let answer = String::from_utf8_lossy(&answer).to_string();
+        if rule.method != "GET" {
+            changes += 1;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{route}: {answer}");
+            assert!(
+                answer.contains("read_only_view") || answer.contains("Forbidden"),
+                "{route}: {answer}"
+            );
+        } else if headers.contains_key("x-universus-staff-view") {
+            read += 1;
+            assert!(
+                !answer.contains("example.test"),
+                "{route} shows the address"
+            );
+        } else {
+            hidden += 1;
+        }
+    }
+    assert!(
+        changes > 80 && read > 30 && hidden > 30,
+        "{changes} {read} {hidden}"
+    );
+    let changed: Vec<_> = state()
+        .await
+        .into_iter()
+        .zip(before)
+        .filter(|(after, before)| after != before)
+        .map(|(after, _)| after.0)
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}");
+    for path in [
+        "/api/messages",
+        "/api/notifications",
+        "/api/auth/sessions",
+        "/api/auth/second-factor",
+        "/api/privacy/requests",
+        "/api/account/profile",
+        "/api/player-blocks",
+    ] {
+        let (status, _, _) = Site::request(&site.game, &format!("GET {path}"), &token, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let banner = "GET /api/auth/staff-view";
+    let (_, _, body) = Site::request(&site.game, banner, &token, None).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (&body["data"]["active"], &body["data"]["playerName"]),
+        (&json!(true), &json!("Ada"))
+    );
+
+    // The admin API, and whoever asks the gateway about a session, know no such session.
+    let (status, _, _) = Site::request(&site.admin, "GET /api/admin/session", &token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = Site::request(&site.game, "GET /api/auth/session", &token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    assert!(
+        site.notices(ada.id).await.is_empty(),
+        "told afterwards only"
+    );
+    let end = format!("POST /api/admin/views/{}/end", started["viewId"]);
+    site.change(&end, &boss, json!({})).await;
+    assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
+    let (status, _, _) = Site::request(&site.game, "GET /api/planets", &token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A view ends with its time, with the admin session and with the permission.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_011_a_view_ends_by_itself_and_the_player_is_told() {
+    let site = Site::open().await;
+    let ada = site.player("Ada").await;
+    for (index, end) in [
+        "UPDATE staff_views SET started_at = now() - INTERVAL '16 minutes',
+                ends_at = now() - INTERVAL '1 minute'",
+        "DELETE FROM staff_sessions",
+        "DELETE FROM staff_role_grants WHERE user_id = (SELECT MAX(staff_id) FROM staff_views)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let keeper = site.staff(&format!("Keeper{index}"), "superadmin").await;
+        let boss = site.staff(&format!("Boss{index}"), "superadmin").await;
+        assert!(boss.id > keeper.id);
+        let route = format!("POST /api/admin/users/{}/view", ada.id);
+        let started = site.change(&route, &boss, json!({})).await;
+        let (_, _, body) = Site::request(
+            &site.game,
+            "POST /api/auth/staff-view/open",
+            "none",
+            Some(json!({"code": started["code"], "universeId": 1})),
+        )
+        .await;
+        let opened: Value = serde_json::from_slice(&body).unwrap();
+        let token = opened["data"]["accessToken"].as_str().unwrap();
+        let planets = "GET /api/planets";
+        let (status, _, _) = Site::request(&site.game, planets, token, None).await;
+        assert_eq!(status, StatusCode::OK);
+        site.run(end).await;
+        let (status, _, _) = Site::request(&site.game, planets, token, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{end}");
+        // The scheduler tells her once, whoever ended it.
+        site.run(
+            "UPDATE staff_views SET started_at = now() - INTERVAL '16 minutes',
+                    ends_at = now() - INTERVAL '1 minute'",
+        )
+        .await;
+        assert_eq!(site.database.tell_viewed_players(10).await.unwrap(), 1);
+        assert_eq!(site.database.tell_viewed_players(10).await.unwrap(), 0);
+    }
+}
+
+/// ADM-009 and ADM-014 at the gateway, whose admin routes are older.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_changes_at_the_gateway_need_a_fresh_proof_and_are_recorded() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let route = "PATCH /api/universe/1/registration";
+    let closed = Some(json!({"open": false}));
+    let (status, _, _) = Site::request(&site.game, route, &boss.token, closed.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = site.audited().await;
+    assert_eq!(
+        (entry.action.as_str(), entry.target.as_str(), entry.actor),
+        (
+            "route.change",
+            format!("route:{route}").as_str(),
+            Some(boss.id)
+        )
+    );
+    site.run("UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '6 minutes'")
+        .await;
+    for (route, body) in [
+        (route, json!({"open": true})),
+        ("POST /api/staff-changes", json!({"route": "bots: POST /x"})),
+    ] {
+        let (status, _, body) = Site::request(&site.game, route, &boss.token, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8(body)
+            .unwrap()
+            .contains("step_up_required"));
+        assert_eq!(site.audited().await.result, "refused");
+    }
+    assert_eq!(
+        site.number("SELECT COUNT(*) FROM universes WHERE registration_open")
+            .await,
+        0
+    );
+    // Reading needs no new proof.
+    let read = "GET /api/config/parameters";
+    let (status, _, _) = Site::request(&site.game, read, &boss.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Bans from before this version, with and without a record, can be seen, end
+/// in time and be lifted.
+#[tokio::test(flavor = "multi_thread")]
+async fn bans_of_an_existing_database_go_on_after_the_upgrade() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(153).await;
+    db.client()
+        .await
+        .batch_execute(
+            "INSERT INTO users (username, email, password_hash, universe_id, is_banned)
+             VALUES ('Judge', 'judge@example.test', '!test!', 1, FALSE),
+                    ('Recorded', 'recorded@example.test', '!test!', 1, TRUE),
+                    ('FlagOnly', 'flag@example.test', '!test!', 1, TRUE),
+                    ('Over', 'over@example.test', '!test!', 1, TRUE);
+             INSERT INTO account_suspensions
+                (user_id, reason, suspended_by, suspended_at, expires_at)
+             SELECT id, 'Cheating', (SELECT id FROM users WHERE username = 'Judge'),
+                    now() - INTERVAL '3 days',
+                    CASE username WHEN 'Over' THEN now() - INTERVAL '1 day' END
+             FROM users WHERE username IN ('Recorded', 'Over');",
+        )
+        .await
+        .unwrap();
+    db.migrate().await;
+    let site = Site::on(db).await;
+    let boss = site.staff("Boss", "superadmin").await;
+    assert_eq!(site.database.end_expired_bans(10).await.unwrap(), 1);
+    let banned = "SELECT COUNT(*) FROM users WHERE is_banned";
+    assert_eq!(site.number(banned).await, 2);
+    for name in ["Recorded", "FlagOnly"] {
+        let id = site
+            .number(&format!(
+                "SELECT id::BIGINT FROM users WHERE username = '{name}'"
+            ))
+            .await;
+        let player = site.read(&format!("/api/admin/users/{id}"), &boss).await;
+        assert_eq!(player["banned"], true, "{player}");
+        site.change(
+            &format!("POST /api/admin/users/{id}/unblock"),
+            &boss,
+            json!({}),
+        )
+        .await;
+    }
+    assert_eq!(site.number(banned).await, 0);
+}

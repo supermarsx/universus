@@ -1,0 +1,417 @@
+//! Settings, universes and incidents (ACT-013 to ACT-015).
+
+use game_universe::UniverseState;
+use platform_auth::Permission;
+use serde_json::{json, Value};
+use tokio_postgres::types::Json;
+
+use super::{Done, Work};
+use crate::config::{apply_setting_change, SettingChange};
+use crate::universes::{apply_universe_change, apply_universe_creation};
+use crate::{
+    Database, SettingChangeError, SettingRow, StaffError, UniverseActor, UniverseChange,
+    UniverseCreateInput, UniverseRow, UniverseWriteError,
+};
+
+impl From<SettingChangeError> for StaffError {
+    fn from(error: SettingChangeError) -> Self {
+        match error {
+            SettingChangeError::NotFound => Self::NotFound,
+            // The setting names its own type and bounds, which the page shows.
+            SettingChangeError::Invalid(_) => Self::Invalid("value_not_accepted"),
+            SettingChangeError::NotEditable => Self::Conflict("setting_not_editable"),
+            SettingChangeError::Database(cause) => Self::Database(cause),
+        }
+    }
+}
+
+impl From<UniverseWriteError> for StaffError {
+    fn from(error: UniverseWriteError) -> Self {
+        match error {
+            UniverseWriteError::NotFound => Self::NotFound,
+            UniverseWriteError::Invalid(_) => Self::Invalid("input"),
+            UniverseWriteError::Conflict(_) => Self::Conflict("universe_state"),
+            UniverseWriteError::Busy => Self::Busy("universe".to_string()),
+            UniverseWriteError::Database(cause) => Self::Database(cause),
+        }
+    }
+}
+
+/// How a request names the settings it is about.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SettingOf<'a> {
+    Key(&'a str),
+    Category(&'a str),
+    Change(i64),
+}
+
+/// The right that covers a category. Whoever adds a category decides here who
+/// may change it; until then only holders of the general right can.
+fn category_permission(category: &str) -> Permission {
+    match category {
+        "economy" | "resources" | "buildings" | "research" => Permission::GameConfigEconomy,
+        "combat" | "defense" | "ships" => Permission::GameConfigCombat,
+        "universe" => Permission::GameConfigUniverse,
+        "alliances" | "events" | "gameplay" | "leaderboards" | "moderation" => {
+            Permission::GameConfigFeatures
+        }
+        "notifications" => Permission::ConfigWrite,
+        _ => Permission::GameConfigWrite,
+    }
+}
+
+/// Protection of accounts sits among the settings of the game, but is not for
+/// everybody who balances it.
+const PROTECTION: &str =
+    "^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]";
+
+/// Secrets have no value here, so none reaches the audit log.
+fn values(settings: &[SettingRow]) -> Value {
+    settings
+        .iter()
+        .map(|setting| (setting.key.clone(), json!(setting.value)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+async fn change(
+    work: &Work<'_>,
+    category: Option<&str>,
+    key: Option<&str>,
+    change: SettingChange<'_>,
+) -> Result<Done, StaffError> {
+    let before = crate::config::read_settings(work.transaction, category, key).await?;
+    let old_revision = revision(work).await?;
+    let after = apply_setting_change(
+        work.transaction,
+        category,
+        key,
+        change,
+        work.staff_id,
+        Some(work.reason),
+    )
+    .await?;
+    if revision(work).await? == old_revision {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    let changed = |rows: &[SettingRow], other: &[SettingRow]| {
+        let rows: Vec<SettingRow> = rows
+            .iter()
+            .filter(|row| {
+                row.is_secret
+                    || other
+                        .iter()
+                        .any(|other| other.key == row.key && other.value != row.value)
+            })
+            .cloned()
+            .collect();
+        values(&rows)
+    };
+    Ok(Done::new(
+        changed(&before, &after),
+        changed(&after, &before),
+    ))
+}
+
+async fn revision(work: &Work<'_>) -> Result<i64, StaffError> {
+    Ok(work
+        .transaction
+        .query_one(
+            "SELECT COALESCE(MAX(change_id), 0)::BIGINT AS revision FROM config_change_history",
+            &[],
+        )
+        .await?
+        .get("revision"))
+}
+
+pub(super) async fn set(work: &Work<'_>, key: &str, value: &str) -> Result<Done, StaffError> {
+    change(work, None, Some(key), SettingChange::Set(value)).await
+}
+
+pub(super) async fn reset(work: &Work<'_>, key: &str) -> Result<Done, StaffError> {
+    change(work, None, Some(key), SettingChange::Reset).await
+}
+
+pub(super) async fn reset_category(work: &Work<'_>, category: &str) -> Result<Done, StaffError> {
+    change(work, Some(category), None, SettingChange::Reset).await
+}
+
+/// The value goes through the same checks as a new one: bounds may have changed.
+pub(super) async fn restore(work: &Work<'_>, change_id: i64) -> Result<Done, StaffError> {
+    let row = work
+        .transaction
+        .query_opt(
+            "SELECT setting.parameter_key, history.old_value
+             FROM config_change_history AS history
+             JOIN config_parameters AS setting USING (parameter_id)
+             WHERE history.change_id = $1::BIGINT",
+            &[&change_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    let Some(old_value) = row.get::<_, Option<String>>("old_value") else {
+        return Err(StaffError::Conflict("secret_cannot_be_restored"));
+    };
+    set(work, &row.get::<_, String>("parameter_key"), &old_value).await
+}
+
+fn describe(row: &UniverseRow) -> Value {
+    json!({
+        "state": row.state.as_str(),
+        "speed": row.speed,
+        "fleetSpeedMultiplierMilli": row.fleet_speed_multiplier_milli,
+        "registrationOpen": row.registration_open,
+        "seed": row.seed,
+        "announcement": row.announcement,
+        "maintenanceNotice": row.maintenance_notice,
+    })
+}
+
+async fn universe_actor(work: &Work<'_>) -> Result<UniverseActor, StaffError> {
+    Ok(UniverseActor {
+        user_id: work.staff_id,
+        universe_id: work
+            .transaction
+            .query_one(
+                "SELECT universe_id FROM users WHERE id = $1",
+                &[&work.staff_id],
+            )
+            .await?
+            .get("universe_id"),
+    })
+}
+
+pub(super) async fn create_universe(
+    work: &Work<'_>,
+    input: &UniverseCreateInput,
+) -> Result<Done, StaffError> {
+    let actor = universe_actor(work).await?;
+    let row = apply_universe_creation(work.transaction, input, actor).await?;
+    let mut after = describe(&row);
+    after["createdUniverseId"] = row.id.into();
+    after["name"] = row.name.into();
+    Ok(Done::new(json!({}), after))
+}
+
+pub(super) async fn change_universe(
+    work: &Work<'_>,
+    universe_id: i64,
+    change: &UniverseChange,
+) -> Result<Done, StaffError> {
+    let before = crate::universes::one_universe(work.transaction, universe_id).await?;
+    let actor = universe_actor(work).await?;
+    let after = apply_universe_change(work.transaction, universe_id, change, actor).await?;
+    if before == after {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    Ok(Done::new(describe(&before), describe(&after)))
+}
+
+pub(super) async fn end_maintenance(work: &Work<'_>, universe_id: i64) -> Result<Done, StaffError> {
+    let locked = work
+        .transaction
+        .query_opt(
+            "SELECT state FROM universes WHERE id = $1 FOR UPDATE",
+            &[&universe_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    if locked.get::<_, String>("state") != UniverseState::Maintenance.as_str() {
+        return Err(StaffError::Conflict("not_in_maintenance"));
+    }
+    let change = UniverseChange::State {
+        next: UniverseState::Online,
+        notice: Default::default(),
+    };
+    change_universe(work, universe_id, &change).await
+}
+
+/// What the status page says about a disturbance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncidentInput {
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub severity: String,
+    pub components: Vec<String>,
+}
+
+pub const INCIDENT_STATES: &[&str] = &["detected", "investigating", "monitoring", "resolved"];
+pub const INCIDENT_SEVERITIES: &[&str] = &["low", "medium", "high", "critical"];
+
+impl IncidentInput {
+    fn check(&self) -> Result<(), StaffError> {
+        let within = |text: &str, limit: usize| text.chars().count() <= limit;
+        if self.title.trim().is_empty() || !within(&self.title, 200) {
+            return Err(StaffError::Invalid("title"));
+        }
+        if !within(&self.description, 4_000) {
+            return Err(StaffError::Invalid("description"));
+        }
+        if !INCIDENT_STATES.contains(&self.status.as_str()) {
+            return Err(StaffError::Invalid("status"));
+        }
+        if !INCIDENT_SEVERITIES.contains(&self.severity.as_str()) {
+            return Err(StaffError::Invalid("severity"));
+        }
+        if self.components.len() > 20 || self.components.iter().any(|name| !within(name, 50)) {
+            return Err(StaffError::Invalid("components"));
+        }
+        Ok(())
+    }
+
+    fn describe(&self) -> Value {
+        json!({"title": self.title, "description": self.description, "status": self.status,
+               "severity": self.severity, "components": self.components})
+    }
+}
+
+pub(super) async fn open_incident(
+    work: &Work<'_>,
+    incident: &IncidentInput,
+) -> Result<Done, StaffError> {
+    incident.check()?;
+    let id: i32 = work
+        .transaction
+        .query_one(
+            "INSERT INTO status_incidents
+                (title, description, status, severity, affected_components, created_by, end_time)
+             VALUES ($1, $2, $3::TEXT, $4, $5, $6, CASE WHEN $3::TEXT = 'resolved' THEN now() END)
+             RETURNING id",
+            &[
+                &incident.title,
+                &incident.description,
+                &incident.status,
+                &incident.severity,
+                &Json(json!(incident.components)),
+                &work.staff_id,
+            ],
+        )
+        .await?
+        .get("id");
+    let mut after = incident.describe();
+    after["incidentId"] = id.into();
+    Ok(Done::new(json!({}), after))
+}
+
+pub(super) async fn update_incident(
+    work: &Work<'_>,
+    incident_id: i32,
+    incident: &IncidentInput,
+) -> Result<Done, StaffError> {
+    incident.check()?;
+    let row = work
+        .transaction
+        .query_opt(
+            "SELECT title, COALESCE(description, '') AS description, status, severity,
+                    affected_components
+             FROM status_incidents WHERE id = $1 FOR UPDATE",
+            &[&incident_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    let before = IncidentInput {
+        title: row.get("title"),
+        description: row.get("description"),
+        status: row.get("status"),
+        severity: row.get("severity"),
+        components: serde_json::from_value(row.get("affected_components")).unwrap_or_default(),
+    };
+    if before == *incident {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    work.transaction
+        .execute(
+            "UPDATE status_incidents
+             SET title = $2, description = $3, status = $4::TEXT, severity = $5,
+                 affected_components = $6, updated_at = now(),
+                 end_time = CASE WHEN $4::TEXT = 'resolved' THEN COALESCE(end_time, now()) END
+             WHERE id = $1",
+            &[
+                &incident_id,
+                &incident.title,
+                &incident.description,
+                &incident.status,
+                &incident.severity,
+                &Json(json!(incident.components)),
+            ],
+        )
+        .await?;
+    Ok(Done::new(before.describe(), incident.describe()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncidentRow {
+    pub id: i32,
+    pub incident: IncidentInput,
+    pub started_at_unix: i64,
+    pub ended_at_unix: Option<i64>,
+}
+
+impl Database {
+    /// A category with protective settings in it needs the right for those.
+    pub(super) async fn setting_permission(
+        &self,
+        setting: SettingOf<'_>,
+    ) -> Result<Permission, StaffError> {
+        let (key, category, change) = match setting {
+            SettingOf::Key(key) => (Some(key), None, None),
+            SettingOf::Category(category) => (None, Some(category), None),
+            SettingOf::Change(change) => (None, None, Some(change)),
+        };
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT category.category_name,
+                        BOOL_OR(setting.is_secret OR setting.parameter_key ~ $4) AS protective
+                 FROM config_parameters AS setting
+                 JOIN config_categories AS category USING (category_id)
+                 WHERE ($1::TEXT IS NULL OR setting.parameter_key = $1)
+                   AND ($2::TEXT IS NULL OR category.category_name = $2)
+                   AND ($3::BIGINT IS NULL OR setting.parameter_id = (
+                        SELECT parameter_id FROM config_change_history WHERE change_id = $3))
+                 GROUP BY category.category_name LIMIT 1",
+                &[&key, &category, &change, &PROTECTION],
+            )
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        Ok(if row.get("protective") {
+            Permission::SecurityManage
+        } else {
+            category_permission(row.get("category_name"))
+        })
+    }
+
+    /// Open incidents first, then the latest resolved ones.
+    pub async fn incidents(&self, limit: i64) -> Result<Vec<IncidentRow>, StaffError> {
+        let client = self.pool.get().await?;
+        Ok(client
+            .query(
+                "SELECT id, title, COALESCE(description, '') AS description, status, severity,
+                        affected_components,
+                        EXTRACT(EPOCH FROM start_time)::BIGINT AS started_at,
+                        EXTRACT(EPOCH FROM end_time)::BIGINT AS ended_at
+                 FROM status_incidents
+                 ORDER BY status = 'resolved', start_time DESC, id DESC LIMIT $1",
+                &[&limit.clamp(1, 200)],
+            )
+            .await?
+            .iter()
+            .map(|row| IncidentRow {
+                id: row.get("id"),
+                incident: IncidentInput {
+                    title: row.get("title"),
+                    description: row.get("description"),
+                    status: row.get("status"),
+                    severity: row.get("severity"),
+                    components: serde_json::from_value(row.get("affected_components"))
+                        .unwrap_or_default(),
+                },
+                started_at_unix: row.get("started_at"),
+                ended_at_unix: row.get("ended_at"),
+            })
+            .collect())
+    }
+}

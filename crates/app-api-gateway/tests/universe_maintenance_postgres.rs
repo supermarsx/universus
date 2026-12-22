@@ -4,6 +4,7 @@
 #[path = "support/signed_in.rs"]
 mod signed_in;
 
+use app_api_gateway::authorization::{ActorPolicy, ROUTE_AUTHORIZATION};
 use axum::http::StatusCode;
 use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
@@ -194,5 +195,78 @@ async fn every_state_that_stops_play_has_its_code() {
         let (status, answer) = call(&app, "GET", "/api/planets", &ada, None).await;
         assert_eq!(status, expected, "{state}: {answer}");
         assert_eq!(answer["code"], code, "{state}");
+    }
+}
+
+/// Every route of play there is, so that a new one cannot be forgotten. A player
+/// is refused before the route looks at anything.
+#[tokio::test]
+async fn no_route_of_play_is_open_while_the_universe_is_not() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let sql = db.client().await;
+    let routes: Vec<_> = ROUTE_AUTHORIZATION
+        .iter()
+        .filter(|rule| {
+            rule.policy == ActorPolicy::Player
+                || matches!(rule.policy, ActorPolicy::SelfOrAdminPath { .. })
+        })
+        // Signing in and out, privacy requests, the list that shows the state
+        // and the account itself.
+        .filter(|rule| {
+            !["/api/auth/", "/api/privacy/", "/api/universe"]
+                .iter()
+                .any(|open| rule.path.starts_with(open))
+                && rule.path != "/api/users/me"
+        })
+        .collect();
+    for part in [
+        "/api/moons",
+        "/api/marketplace/",
+        "/api/messages",
+        "/api/missiles",
+        "/api/player-blocks",
+        "/api/player-reports",
+        "/api/alliance/treasury/",
+        "/api/planets/:planet_id/abandon",
+    ] {
+        assert!(
+            routes.iter().any(|rule| rule.path.starts_with(part)),
+            "{part}"
+        );
+    }
+    for (state, expected, code) in [
+        ("closed", StatusCode::FORBIDDEN, "universe_closed"),
+        (
+            "maintenance",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "universe_maintenance",
+        ),
+    ] {
+        sql.execute(
+            "UPDATE universes SET state = $1::TEXT,
+                    maintenance_started_at = CASE WHEN $1::TEXT = 'maintenance' THEN now() END
+             WHERE id = 1",
+            &[&state],
+        )
+        .await
+        .unwrap();
+        for rule in &routes {
+            let uri = rule
+                .path
+                .split('/')
+                .map(|segment| match segment {
+                    ":user_id" => ada.id.to_string(),
+                    segment if segment.starts_with(':') => "1".to_string(),
+                    segment => segment.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            let body = (rule.method != "GET").then(|| json!({}));
+            let (status, answer) = call(&app, rule.method, &uri, &ada, body).await;
+            assert_eq!(status, expected, "{} {uri}: {answer}", rule.method);
+            assert_eq!(answer["code"], code, "{} {uri}", rule.method);
+        }
     }
 }

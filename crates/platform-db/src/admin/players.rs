@@ -1,0 +1,337 @@
+//! Finding a player, and what staff see about one.
+
+use serde_json::{json, Value};
+
+use super::cases::universes_of;
+use crate::rbac::write_player_opened;
+use crate::{Database, StaffActor, StaffError, StaffScope};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerFilter {
+    /// Part of the name, or the number of the account.
+    pub search: Option<String>,
+    /// The whole address. Only for staff who may see addresses.
+    pub email: Option<String>,
+    pub banned: Option<bool>,
+    /// Continue after this account.
+    pub after_id: Option<i32>,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerSummary {
+    pub id: i32,
+    pub username: String,
+    pub universe_id: i64,
+    pub alliance_tag: Option<String>,
+    pub total_score: i64,
+    pub is_banned: bool,
+    pub on_vacation: bool,
+    pub warnings: i64,
+    pub registered_at_unix: Option<i64>,
+}
+
+/// Which parts of a player the staff member may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerParts {
+    /// Address, sign-ins and devices.
+    pub personal: bool,
+    /// Entries of the Dark Matter ledger.
+    pub ledger: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerDetail {
+    pub summary: PlayerSummary,
+    pub dark_matter: i32,
+    pub fleets_in_flight: i64,
+    pub roles: Vec<String>,
+    /// Stock and units of every planet and moon, as last settled.
+    pub planets: Vec<Value>,
+    pub moons: Vec<Value>,
+    /// Levels by name.
+    pub research: Value,
+    /// Orders that are waiting or under way.
+    pub orders: Vec<Value>,
+    pub fleets: Vec<Value>,
+    /// Reports about this player.
+    pub cases: Vec<Value>,
+    /// Bans, warnings and cases, the newest first.
+    pub bans: Vec<Value>,
+    pub warnings: Vec<Value>,
+    pub mutes: Vec<Value>,
+    pub personal: Option<Value>,
+    pub ledger: Option<Vec<Value>>,
+}
+
+const SUMMARY: &str = "SELECT users.id, users.username, users.universe_id,
+        alliances.tag AS alliance_tag, COALESCE(player_scores.total_score, 0)::BIGINT AS score,
+        users.is_banned, users.vacation_mode,
+        (SELECT COUNT(*) FROM user_blocks
+         WHERE user_id = users.id AND block_type = 'warning') AS warnings,
+        EXTRACT(EPOCH FROM users.created_at)::BIGINT AS registered_at
+     FROM users
+     LEFT JOIN alliances ON alliances.id = users.alliance_id
+     LEFT JOIN player_scores ON player_scores.user_id = users.id
+     WHERE users.universe_id IS NOT NULL AND users.privacy_erased_at IS NULL
+       AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))
+       AND ($2::INTEGER IS NULL OR users.id = $2)
+       AND ($3::TEXT IS NULL OR users.id::TEXT = $3
+            OR strpos(lower(users.username), lower($3)) > 0)
+       AND ($4::TEXT IS NULL OR lower(btrim(users.email)) = lower(btrim($4)))
+       AND ($5::BOOLEAN IS NULL OR users.is_banned = $5)
+       AND ($6::INTEGER IS NULL OR users.id > $6)
+     ORDER BY users.id LIMIT $7";
+
+fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
+    PlayerSummary {
+        id: row.get("id"),
+        username: row.get("username"),
+        universe_id: row.get("universe_id"),
+        alliance_tag: row.get("alliance_tag"),
+        total_score: row.get("score"),
+        is_banned: row.get("is_banned"),
+        on_vacation: row.get("vacation_mode"),
+        warnings: row.get("warnings"),
+        registered_at_unix: row.get("registered_at"),
+    }
+}
+
+impl Database {
+    pub async fn search_players(
+        &self,
+        scope: &StaffScope,
+        filter: &PlayerFilter,
+    ) -> Result<Vec<PlayerSummary>, StaffError> {
+        let given = |text: &Option<String>| {
+            text.as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        let client = self.pool.get().await?;
+        Ok(client
+            .query(
+                SUMMARY,
+                &[
+                    &universes_of(scope),
+                    &None::<i32>,
+                    &given(&filter.search),
+                    &given(&filter.email),
+                    &filter.banned,
+                    &filter.after_id,
+                    &filter.limit.clamp(1, 200),
+                ],
+            )
+            .await?
+            .iter()
+            .map(summary)
+            .collect())
+    }
+
+    pub async fn player_universe(&self, user_id: i32) -> Result<i64, StaffError> {
+        self.pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT universe_id FROM users
+                 WHERE id = $1 AND universe_id IS NOT NULL AND privacy_erased_at IS NULL",
+                &[&user_id],
+            )
+            .await?
+            .map(|row| row.get("universe_id"))
+            .ok_or(StaffError::NotFound)
+    }
+
+    /// Everything about one player that the staff member may see. That it was
+    /// opened, and by whom, is recorded before anything is returned (ADM-014).
+    pub async fn open_player(
+        &self,
+        actor: &StaffActor,
+        roles: &[String],
+        scope: &StaffScope,
+        user_id: i32,
+        parts: PlayerParts,
+    ) -> Result<PlayerDetail, StaffError> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        let summary = transaction
+            .query_opt(
+                SUMMARY,
+                &[
+                    &universes_of(scope),
+                    &Some(user_id),
+                    &None::<String>,
+                    &None::<String>,
+                    &None::<bool>,
+                    &None::<i32>,
+                    &1_i64,
+                ],
+            )
+            .await?
+            .map(|row| summary(&row))
+            .ok_or(StaffError::NotFound)?;
+        let mut lists = Vec::new();
+        for sql in [
+            "SELECT to_jsonb(planets) - ARRAY['user_id', 'visual_seed'] AS entry
+             FROM planets WHERE user_id = $1 ORDER BY id",
+            "SELECT to_jsonb(moons) - 'user_id' AS entry
+             FROM moons WHERE user_id = $1 AND destroyed_at IS NULL ORDER BY id",
+            "SELECT jsonb_build_object(
+                'banId', id, 'reason', reason, 'by', suspended_by, 'rule', rule_key,
+                'ruleVersion', rule_version, 'evidence', evidence, 'caseId', case_id,
+                'startedAtUnix', EXTRACT(EPOCH FROM suspended_at)::BIGINT,
+                'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT,
+                'endedAtUnix', EXTRACT(EPOCH FROM lifted_at)::BIGINT,
+                'endedBy', ended_by, 'liftedBy', lifted_by, 'liftReason', lift_reason) AS entry
+             FROM account_suspensions WHERE user_id = $1 ORDER BY id DESC",
+            "SELECT jsonb_build_object(
+                'warningId', id, 'reason', reason, 'by', blocked_by, 'caseId', case_id,
+                'atUnix', EXTRACT(EPOCH FROM start_time)::BIGINT) AS entry
+             FROM user_blocks WHERE user_id = $1 AND block_type = 'warning' ORDER BY id DESC",
+            "SELECT jsonb_build_object(
+                'channelId', channel_id, 'reason', reason, 'by', restricted_by,
+                'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT) AS entry
+             FROM chat_restrictions
+             WHERE user_id = $1 AND restriction_type = 'mute'
+               AND (expires_at IS NULL OR expires_at > now()) ORDER BY id DESC",
+            "SELECT jsonb_build_object(
+                'kind', orders.kind, 'orderId', orders.id, 'planetId', orders.planet_id,
+                'item', orders.item, 'status', orders.status,
+                'endsAtUnix', EXTRACT(EPOCH FROM orders.end_time)::BIGINT) AS entry
+             FROM (
+                SELECT 'building' AS kind, queue.id, planets.id AS planet_id,
+                       queue.building_type::TEXT AS item, queue.status, queue.end_time
+                FROM construction_queue AS queue
+                LEFT JOIN moons ON moons.id = queue.moon_id
+                JOIN planets ON planets.id = COALESCE(moons.planet_id, queue.planet_id)
+                WHERE planets.user_id = $1
+                UNION ALL
+                SELECT 'shipyard', queue.id, planets.id, queue.unit_type::TEXT, queue.status,
+                       queue.end_time
+                FROM shipyard_queue AS queue
+                LEFT JOIN moons ON moons.id = queue.moon_id
+                JOIN planets ON planets.id = COALESCE(moons.planet_id, queue.planet_id)
+                WHERE planets.user_id = $1
+                UNION ALL
+                SELECT 'research', id, planet_id, research_type::TEXT, status, end_time
+                FROM research_queue WHERE user_id = $1
+             ) AS orders
+             WHERE orders.status IN ('queued', 'processing', 'waiting')
+             ORDER BY orders.end_time, orders.id",
+            "SELECT jsonb_build_object(
+                'fleetId', id, 'missionType', mission_type, 'status', status,
+                'dueAtUnix', EXTRACT(EPOCH FROM phase_due_at)::BIGINT,
+                'failedAttempts', failed_attempts,
+                'cargo', jsonb_build_object('metal', cargo_metal, 'crystal', cargo_crystal,
+                                            'deuterium', cargo_deuterium)) AS entry
+             FROM fleets
+             WHERE user_id = $1 AND status IN ('outbound', 'holding', 'returning')
+             ORDER BY phase_due_at, id",
+            "SELECT jsonb_build_object(
+                'caseId', id, 'subjectKind', subject_kind, 'status', status,
+                'decision', decision,
+                'openedAtUnix', EXTRACT(EPOCH FROM opened_at)::BIGINT) AS entry
+             FROM moderation_cases WHERE accused_id = $1 ORDER BY id DESC",
+        ] {
+            let rows = transaction.query(sql, &[&user_id]).await?;
+            lists.push(
+                rows.iter()
+                    .map(|row| row.get::<_, Value>("entry"))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let account = transaction
+            .query_one(
+                "SELECT COALESCE(dark_matter, 0) AS dark_matter, email,
+                        EXTRACT(EPOCH FROM last_login)::BIGINT AS last_login,
+                        (SELECT COUNT(*) FROM fleets
+                         WHERE user_id = $1
+                           AND status IN ('outbound', 'holding', 'returning')) AS fleets,
+                        ARRAY(SELECT roles.name::TEXT FROM staff_role_grants AS held
+                              JOIN roles ON roles.id = held.role_id
+                              WHERE held.user_id = $1
+                                AND (held.expires_at IS NULL OR held.expires_at > now())
+                              ORDER BY 1) AS roles
+                 FROM users WHERE id = $1",
+                &[&user_id],
+            )
+            .await?;
+        let research = transaction
+            .query_opt(
+                "SELECT to_jsonb(research) - ARRAY['id', 'user_id'] AS levels
+                 FROM research WHERE user_id = $1",
+                &[&user_id],
+            )
+            .await?
+            .map_or(Value::Null, |row| row.get("levels"));
+        let personal = if parts.personal {
+            let sessions = transaction
+                .query(
+                    "SELECT jsonb_build_object(
+                        'device', device_label,
+                        'startedAtUnix', EXTRACT(EPOCH FROM created_at)::BIGINT,
+                        'lastUsedAtUnix', EXTRACT(EPOCH FROM last_used_at)::BIGINT,
+                        'open', revoked_at IS NULL AND expires_at > now()) AS entry
+                     FROM auth_sessions WHERE user_id = $1
+                     ORDER BY created_at DESC LIMIT 50",
+                    &[&user_id],
+                )
+                .await?;
+            Some(json!({
+                "email": account.get::<_, String>("email"),
+                "lastLoginAtUnix": account.get::<_, Option<i64>>("last_login"),
+                "sessions": sessions
+                    .iter()
+                    .map(|row| row.get::<_, Value>("entry"))
+                    .collect::<Vec<_>>(),
+            }))
+        } else {
+            None
+        };
+        let ledger = if parts.ledger {
+            let rows = transaction
+                .query(
+                    "SELECT jsonb_build_object(
+                        'entryId', id, 'amount', amount, 'balanceAfter', balance_after,
+                        'kind', kind, 'reason', reason, 'by', staff_id,
+                        'atUnix', EXTRACT(EPOCH FROM created_at)::BIGINT) AS entry
+                     FROM dark_matter_ledger WHERE user_id = $1 ORDER BY id DESC LIMIT 100",
+                    &[&user_id],
+                )
+                .await?;
+            Some(rows.iter().map(|row| row.get("entry")).collect())
+        } else {
+            None
+        };
+        write_player_opened(
+            &*transaction,
+            actor,
+            roles,
+            summary.universe_id,
+            user_id,
+            json!({"personal": parts.personal, "ledger": parts.ledger}),
+        )
+        .await?;
+        transaction.commit().await?;
+        let mut lists = lists.into_iter();
+        let mut next = || lists.next().unwrap_or_default();
+        Ok(PlayerDetail {
+            summary,
+            dark_matter: account.get("dark_matter"),
+            fleets_in_flight: account.get("fleets"),
+            roles: account.get("roles"),
+            planets: next(),
+            moons: next(),
+            bans: next(),
+            warnings: next(),
+            mutes: next(),
+            orders: next(),
+            fleets: next(),
+            cases: next(),
+            research,
+            personal,
+            ledger,
+        })
+    }
+}

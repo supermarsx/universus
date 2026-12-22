@@ -27,6 +27,7 @@ pub const EVERY_PERMISSION: &str = "*";
 
 permissions! {
     UserRead => "user:read",
+    UserPersonal => "user:personal",
     UserWrite => "user:write",
     UserBan => "user:ban",
     UserTag => "user:tag",

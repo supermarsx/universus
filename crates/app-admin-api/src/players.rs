@@ -1,10 +1,28 @@
-use axum::routing::{get, post};
-use axum::Router;
-use platform_auth::Permission;
+//! Players: finding them, and changing what they have (ACT-001, ACT-006 to
+//! ACT-009, ACT-011).
 
-use crate::auth::{AdminPolicy, RoutePolicy};
-use crate::response::not_implemented;
+use std::collections::BTreeMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use platform_auth::Permission;
+use platform_db::{
+    GameplayCompletionKind, PlayerFilter, PlayerParts, PlayerSummary, StaffChange, StaffError,
+    StaffPlace, StaffScope,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::commands::{change, run, Nothing};
+use crate::response::{error, ok, staff_error};
 use crate::state::AppState;
+
+const FLEETS: AdminPolicy = AdminPolicy::requires(Permission::FleetManage);
+const HOLDINGS: AdminPolicy = AdminPolicy::destructive(Permission::GameResources);
 
 pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new(
@@ -12,23 +30,494 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/users",
         AdminPolicy::private_read(Permission::UserRead),
     ),
+    // Opening a player writes its own audit entry, with the parts shown.
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/users/:id",
+        AdminPolicy::requires(Permission::UserRead),
+    ),
+    RoutePolicy::new("POST", "/api/admin/users/:id/resources", HOLDINGS),
+    RoutePolicy::new("POST", "/api/admin/users/:id/units", HOLDINGS),
+    RoutePolicy::new("POST", "/api/admin/users/:id/buildings", HOLDINGS),
     RoutePolicy::new(
         "POST",
-        "/api/admin/users/:id/resources",
-        AdminPolicy::destructive(Permission::GameResources),
+        "/api/admin/users/:id/dark-matter",
+        AdminPolicy::destructive(Permission::PaymentsRefund),
     ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/users/:id/view",
+        AdminPolicy::destructive(Permission::UserImpersonate),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/views/:id/end",
+        AdminPolicy::requires(Permission::UserImpersonate),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/planets/:id/move",
+        AdminPolicy::destructive(Permission::UserWrite),
+    ),
+    RoutePolicy::new("GET", "/api/admin/fleets/stuck", FLEETS),
+    RoutePolicy::new("POST", "/api/admin/fleets/:id/recall", FLEETS),
+    RoutePolicy::new("POST", "/api/admin/fleets/:id/retry", FLEETS),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/fleets/:id/send-home",
+        AdminPolicy::destructive(Permission::FleetManage),
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/orders/failed",
+        AdminPolicy::requires(Permission::GameResources),
+    ),
+    RoutePolicy::new("POST", "/api/admin/orders/:kind/:id/refund", HOLDINGS),
 ];
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/admin/users", get(not_implemented))
-        .route("/api/admin/users/:id/resources", post(not_implemented))
+        .route("/api/admin/users", get(search))
+        .route("/api/admin/users/:id", get(detail))
+        .route("/api/admin/users/:id/resources", post(resources))
+        .route("/api/admin/users/:id/units", post(units))
+        .route("/api/admin/users/:id/buildings", post(buildings))
+        .route("/api/admin/users/:id/dark-matter", post(dark_matter))
+        .route("/api/admin/users/:id/view", post(start_view))
+        .route("/api/admin/views/:id/end", post(end_view))
+        .route("/api/admin/planets/:id/move", post(move_planet))
+        .route("/api/admin/fleets/stuck", get(stuck_fleets))
+        .route("/api/admin/fleets/:id/recall", post(recall_fleet))
+        .route("/api/admin/fleets/:id/retry", post(retry_fleet))
+        .route("/api/admin/fleets/:id/send-home", post(send_fleet_home))
+        .route("/api/admin/orders/failed", get(failed_orders))
+        .route("/api/admin/orders/:kind/:id/refund", post(refund_order))
 }
 
-#[cfg(test)]
-mod tests {
-    #[tokio::test]
-    async fn unbuilt_routes_answer_not_implemented() {
-        crate::tests::assert_not_implemented(super::POLICIES).await;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SearchQuery {
+    search: Option<String>,
+    email: Option<String>,
+    banned: Option<bool>,
+    after_id: Option<i32>,
+    limit: Option<i64>,
+}
+
+fn summary_json(player: &PlayerSummary) -> Value {
+    json!({
+        "id": player.id,
+        "username": player.username,
+        "universeId": player.universe_id,
+        "allianceTag": player.alliance_tag,
+        "totalScore": player.total_score,
+        "banned": player.is_banned,
+        "onVacation": player.on_vacation,
+        "warnings": player.warnings,
+        "registeredAtUnix": player.registered_at_unix,
+    })
+}
+
+async fn search(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Query(query): Query<SearchQuery>,
+) -> Response {
+    // An address may be searched only where addresses may be seen: otherwise the
+    // hit itself would tell whose it is.
+    let permission = if query.email.is_some() {
+        Permission::UserPersonal
+    } else {
+        Permission::UserRead
+    };
+    let Some(scope) = staff.access.scope(permission) else {
+        return error(StatusCode::FORBIDDEN, "permission_denied");
+    };
+    let filter = PlayerFilter {
+        search: query.search,
+        email: query.email,
+        banned: query.banned,
+        after_id: query.after_id,
+        limit: query.limit.unwrap_or(50),
+    };
+    match state.database.search_players(&scope, &filter).await {
+        Ok(players) => ok(json!({"players": players.iter().map(summary_json).collect::<Vec<_>>()})),
+        Err(refused) => staff_error(refused),
     }
+}
+
+async fn detail(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(id): Path<i32>,
+) -> Response {
+    let Some(scope) = staff.access.scope(Permission::UserRead) else {
+        return error(StatusCode::FORBIDDEN, "permission_denied");
+    };
+    // The parts depend on the universe of the player.
+    let universe_id = match state.database.player_universe(id).await {
+        Ok(universe_id) => universe_id,
+        Err(refused) => return staff_error(refused),
+    };
+    let parts = PlayerParts {
+        personal: staff
+            .access
+            .allows_in(Permission::UserPersonal, universe_id),
+        ledger: staff
+            .access
+            .allows_in(Permission::PaymentsRead, universe_id),
+    };
+    let opened = state
+        .database
+        .open_player(&staff.actor, &staff.access.roles, &scope, id, parts)
+        .await;
+    match opened {
+        Ok(player) => {
+            let mut answer = summary_json(&player.summary);
+            for (name, value) in [
+                ("darkMatter", json!(player.dark_matter)),
+                ("fleetsInFlight", json!(player.fleets_in_flight)),
+                ("roles", json!(player.roles)),
+                ("planets", json!(player.planets)),
+                ("moons", json!(player.moons)),
+                ("research", player.research),
+                ("orders", json!(player.orders)),
+                ("fleets", json!(player.fleets)),
+                ("cases", json!(player.cases)),
+                ("bans", json!(player.bans)),
+                ("warningList", json!(player.warnings)),
+                ("mutes", json!(player.mutes)),
+                ("personal", json!(player.personal)),
+                ("darkMatterLedger", json!(player.ledger)),
+            ] {
+                answer[name] = value;
+            }
+            ok(answer)
+        }
+        Err(refused) => staff_error(refused),
+    }
+}
+
+/// Where a change takes effect: exactly one of both.
+fn place(planet_id: Option<i32>, moon_id: Option<i32>) -> Result<StaffPlace, StaffError> {
+    match (planet_id, moon_id) {
+        (Some(id), None) => Ok(StaffPlace::Planet(id)),
+        (None, Some(id)) => Ok(StaffPlace::Moon(id)),
+        _ => Err(StaffError::Invalid("planet_or_moon")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResourcesBody {
+    planet_id: Option<i32>,
+    moon_id: Option<i32>,
+    #[serde(default)]
+    metal: i64,
+    #[serde(default)]
+    crystal: i64,
+    #[serde(default)]
+    deuterium: i64,
+}
+
+async fn resources(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: ResourcesBody| {
+            Ok(StaffChange::AdjustResources {
+                user_id,
+                place: place(body.planet_id, body.moon_id)?,
+                metal: body.metal,
+                crystal: body.crystal,
+                deuterium: body.deuterium,
+            })
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UnitsBody {
+    planet_id: Option<i32>,
+    moon_id: Option<i32>,
+    units: BTreeMap<String, i64>,
+}
+
+async fn units(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: UnitsBody| {
+        Ok(StaffChange::AdjustUnits {
+            user_id,
+            place: place(body.planet_id, body.moon_id)?,
+            units: body.units,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BuildingBody {
+    planet_id: Option<i32>,
+    moon_id: Option<i32>,
+    building: String,
+    level: i32,
+}
+
+async fn buildings(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: BuildingBody| {
+        Ok(StaffChange::SetBuilding {
+            user_id,
+            place: place(body.planet_id, body.moon_id)?,
+            building: body.building,
+            level: body.level,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DarkMatterBody {
+    amount: i32,
+}
+
+async fn dark_matter(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: DarkMatterBody| {
+            Ok(StaffChange::AdjustDarkMatter {
+                user_id,
+                amount: body.amount,
+            })
+        },
+    )
+    .await
+}
+
+/// Answers with a code. The page opens the game with it, and the gateway takes
+/// it once. A repeated request gets a new code while the first is unused.
+async fn start_view(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    let started = async {
+        let mut view = change(&state.database, &staff.actor, body, |_: Nothing| {
+            Ok(StaffChange::StartView { user_id })
+        })
+        .await?;
+        let view_id = view["viewId"].as_i64().unwrap_or_default();
+        view["code"] = state
+            .database
+            .issue_staff_view_code(&staff.actor, view_id)
+            .await?
+            .into();
+        Ok(view)
+    };
+    match started.await {
+        Ok(view) => ok(view),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+async fn end_view(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(view_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |_: Nothing| {
+        Ok(StaffChange::EndView { view_id })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveBody {
+    galaxy: i32,
+    system: i32,
+    position: i32,
+}
+
+async fn move_planet(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(planet_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: MoveBody| {
+        Ok(StaffChange::MovePlanet {
+            planet_id,
+            galaxy: body.galaxy,
+            system: body.system,
+            position: body.position,
+        })
+    })
+    .await
+}
+
+fn database_error(cause: String) -> Response {
+    staff_error(StaffError::Database(cause))
+}
+
+async fn stuck_fleets(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+) -> Response {
+    match state.database.stuck_fleets(None).await {
+        Ok(fleets) => ok(json!({"fleets": fleets
+            .iter()
+            .filter(|fleet| {
+                staff.access.allows_in(Permission::FleetManage, fleet.universe_id)
+            })
+            .map(|fleet| json!({
+                "fleetId": fleet.fleet_id,
+                "universeId": fleet.universe_id,
+                "userId": fleet.user_id,
+                "missionType": fleet.mission_type,
+                "status": fleet.status,
+                "failedAttempts": fleet.failed_attempts,
+                "dueAtUnix": fleet.due_at_unix,
+                "nextAttemptAtUnix": fleet.next_attempt_at_unix,
+                "cargo": {
+                    "metal": fleet.cargo_metal,
+                    "crystal": fleet.cargo_crystal,
+                    "deuterium": fleet.cargo_deuterium,
+                },
+                "ships": fleet.ships,
+                "marketListingId": fleet.market_listing_id,
+                "treasuryAllianceId": fleet.treasury_alliance_id,
+                "treasuryReserve": fleet.treasury_reserve,
+            }))
+            .collect::<Vec<_>>()})),
+        Err(cause) => database_error(cause),
+    }
+}
+
+async fn fleet_change(state: &AppState, staff: &Staff, body: Value, make: StaffChange) -> Response {
+    run(&state.database, &staff.actor, body, |_: Nothing| Ok(make)).await
+}
+
+async fn recall_fleet(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(fleet_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    fleet_change(&state, &staff, body, StaffChange::RecallFleet { fleet_id }).await
+}
+
+async fn retry_fleet(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(fleet_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    fleet_change(&state, &staff, body, StaffChange::RetryFleet { fleet_id }).await
+}
+
+async fn send_fleet_home(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(fleet_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    fleet_change(
+        &state,
+        &staff,
+        body,
+        StaffChange::SendFleetHome { fleet_id },
+    )
+    .await
+}
+
+const ORDER_KINDS: [(&str, GameplayCompletionKind); 3] = [
+    ("building", GameplayCompletionKind::Building),
+    ("research", GameplayCompletionKind::Research),
+    ("shipyard", GameplayCompletionKind::Shipyard),
+];
+
+async fn failed_orders(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+) -> Response {
+    let universes = match staff.access.scope(Permission::GameResources) {
+        None => return error(StatusCode::FORBIDDEN, "permission_denied"),
+        Some(StaffScope::Everywhere) => None,
+        Some(StaffScope::Universes(universes)) => Some(universes),
+    };
+    match state
+        .database
+        .failed_orders_of(universes.as_deref(), 200)
+        .await
+    {
+        Ok(orders) => ok(json!({"orders": orders
+            .iter()
+            .map(|order| json!({
+                "kind": ORDER_KINDS
+                    .iter()
+                    .find(|(_, kind)| *kind == order.kind)
+                    .map(|(name, _)| name),
+                "orderId": order.id,
+                "userId": order.user_id,
+                "planetId": order.planet_id,
+                "moonId": order.moon_id,
+                "item": order.item_type,
+                "targetLevel": order.target_level,
+                "quantity": order.quantity,
+                "delivered": order.delivered,
+                "failure": order.reason,
+                "owed": {
+                    "metal": order.metal,
+                    "crystal": order.crystal,
+                    "deuterium": order.deuterium,
+                },
+                "refunded": order.refunded,
+            }))
+            .collect::<Vec<_>>()})),
+        Err(cause) => database_error(cause),
+    }
+}
+
+async fn refund_order(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path((kind, order_id)): Path<(String, i32)>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |_: Nothing| {
+        let (_, kind) = ORDER_KINDS
+            .into_iter()
+            .find(|(name, _)| *name == kind)
+            .ok_or(StaffError::Invalid("order_kind"))?;
+        Ok(StaffChange::RefundOrder { kind, order_id })
+    })
+    .await
 }

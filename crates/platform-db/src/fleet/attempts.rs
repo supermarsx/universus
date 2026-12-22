@@ -255,7 +255,7 @@ async fn record_failure(
 
 /// Send an unresolved fleet home. It keeps the planned return time; a one-way
 /// mission has none and flies the same distance back from now.
-async fn turn_back(
+pub(crate) async fn turn_back(
     transaction: &Transaction<'_>,
     fleet_id: i32,
     universe_id: i64,

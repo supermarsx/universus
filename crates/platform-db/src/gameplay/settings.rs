@@ -150,7 +150,7 @@ pub(crate) fn required_laboratory(technology: Technology) -> i32 {
 }
 
 /// The energy requirement is a capacity, not a price, and stays.
-fn scale_price(cost: Cost, multiplier: f64) -> Cost {
+pub(crate) fn scale_price(cost: Cost, multiplier: f64) -> Cost {
     let scale = |amount: i64| {
         if amount <= 0 {
             return amount;

@@ -1,1 +1,785 @@
-//! Administrator actions. No code yet.
+//! What staff can do to the game (ACT-001 to ACT-019).
+//!
+//! [`Database::staff_change`] is the only way in. It checks the permission and
+//! the rank, runs the change through the functions the game itself uses, tells
+//! the player, and writes the audit entry, all in one transaction. A request
+//! that arrives twice acts once.
+
+mod bans;
+mod cases;
+mod figures;
+mod fleets;
+mod holdings;
+mod players;
+mod settings;
+mod views;
+
+use std::collections::BTreeMap;
+
+use game_universe::UniverseState;
+use platform_auth::Permission;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio_postgres::types::Json;
+use tokio_postgres::Transaction;
+
+pub use bans::*;
+pub use cases::*;
+pub use figures::*;
+pub use players::*;
+pub use settings::*;
+pub use views::*;
+
+use crate::{
+    notify, Database, FleetWriteError, GameplayCompletionKind, GameplayWriteError,
+    NotificationInput, NotifyError, StaffAction, StaffActionSpec, StaffActor, StaffError,
+    StaffTarget, UniverseChange, UniverseCreateInput,
+};
+
+const ATTEMPTS: u32 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaffPlace {
+    Planet(i32),
+    Moon(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseDecision {
+    NoAction,
+    Warned,
+    Muted,
+    Banned,
+    Removed,
+}
+
+impl CaseDecision {
+    pub const ALL: [Self; 5] = [
+        Self::NoAction,
+        Self::Warned,
+        Self::Muted,
+        Self::Banned,
+        Self::Removed,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoAction => "no_action",
+            Self::Warned => "warned",
+            Self::Muted => "muted",
+            Self::Banned => "banned",
+            Self::Removed => "removed",
+        }
+    }
+}
+
+/// One change by a staff member. Everything that decides what happens is in
+/// here, because a repeated request is recognized by its content.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StaffChange {
+    /// Replaces a ban in force. `None` is for good.
+    Ban {
+        user_id: i32,
+        ends_at_unix: Option<i64>,
+        case_id: Option<i64>,
+    },
+    Unban {
+        user_id: i32,
+    },
+    /// The reason is what the player reads.
+    Warn {
+        user_id: i32,
+        case_id: Option<i64>,
+    },
+    /// Amounts to add; negative ones are taken away.
+    AdjustResources {
+        user_id: i32,
+        place: StaffPlace,
+        metal: i64,
+        crystal: i64,
+        deuterium: i64,
+    },
+    /// Units to add by their key; negative ones are taken away.
+    AdjustUnits {
+        user_id: i32,
+        place: StaffPlace,
+        units: BTreeMap<String, i64>,
+    },
+    SetBuilding {
+        user_id: i32,
+        place: StaffPlace,
+        building: String,
+        level: i32,
+    },
+    AdjustDarkMatter {
+        user_id: i32,
+        amount: i32,
+    },
+    MovePlanet {
+        planet_id: i32,
+        galaxy: i32,
+        system: i32,
+        position: i32,
+    },
+    RecallFleet {
+        fleet_id: i32,
+    },
+    /// Lets the next pass try a fleet that waits after a failure.
+    RetryFleet {
+        fleet_id: i32,
+    },
+    /// Gives up the mission of a fleet that keeps failing.
+    SendFleetHome {
+        fleet_id: i32,
+    },
+    RefundOrder {
+        kind: GameplayCompletionKind,
+        order_id: i32,
+    },
+    /// `None` puts the case back into the queue.
+    AssignCase {
+        case_id: i64,
+        staff_id: Option<i32>,
+    },
+    NoteCase {
+        case_id: i64,
+        note: String,
+    },
+    DecideCase {
+        case_id: i64,
+        decision: CaseDecision,
+    },
+    SetSetting {
+        key: String,
+        value: String,
+    },
+    ResetSetting {
+        key: String,
+    },
+    ResetSettingCategory {
+        category: String,
+    },
+    /// Back to the value before this change.
+    RestoreSetting {
+        change_id: i64,
+    },
+    CreateUniverse {
+        name: String,
+        speed: i64,
+        registration_open: bool,
+        seed: Option<i64>,
+    },
+    ChangeUniverse {
+        universe_id: i64,
+        change: UniverseChange,
+    },
+    /// Only ends maintenance; it never opens a closed universe.
+    EndMaintenance {
+        universe_id: i64,
+    },
+    OpenIncident {
+        incident: IncidentInput,
+    },
+    UpdateIncident {
+        incident_id: i32,
+        incident: IncidentInput,
+    },
+    /// See the game as this player for a quarter of an hour (ACT-011).
+    StartView {
+        user_id: i32,
+    },
+    EndView {
+        view_id: i64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaffRequest {
+    /// The same for every retry of one request, 8 to 64 characters.
+    pub command_id: String,
+    pub reason: Option<String>,
+    pub change: StaffChange,
+}
+
+/// What a change did.
+struct Done {
+    before: Value,
+    after: Value,
+    /// For the person who asked.
+    answer: Value,
+}
+
+impl Done {
+    fn new(before: Value, after: Value) -> Self {
+        Self {
+            before,
+            answer: after.clone(),
+            after,
+        }
+    }
+}
+
+struct Work<'a> {
+    transaction: &'a Transaction<'a>,
+    actor: &'a StaffActor,
+    staff_id: i32,
+    /// Trimmed. Empty for the few changes that need none.
+    reason: &'a str,
+}
+
+impl StaffChange {
+    /// Name in the audit log.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Ban { .. } => "player.ban",
+            Self::Unban { .. } => "player.unban",
+            Self::Warn { .. } => "player.warn",
+            Self::AdjustResources { .. } => "player.resources",
+            Self::AdjustUnits { .. } => "player.units",
+            Self::SetBuilding { .. } => "player.building",
+            Self::AdjustDarkMatter { .. } => "player.dark_matter",
+            Self::MovePlanet { .. } => "planet.move",
+            Self::RecallFleet { .. } => "fleet.recall",
+            Self::RetryFleet { .. } => "fleet.retry",
+            Self::SendFleetHome { .. } => "fleet.send_home",
+            Self::RefundOrder { .. } => "order.refund",
+            Self::AssignCase { .. } => "case.assign",
+            Self::NoteCase { .. } => "case.note",
+            Self::DecideCase { .. } => "case.decide",
+            Self::SetSetting { .. } => "setting.set",
+            Self::ResetSetting { .. } => "setting.reset",
+            Self::ResetSettingCategory { .. } => "setting.reset_category",
+            Self::RestoreSetting { .. } => "setting.restore",
+            Self::CreateUniverse { .. } => "universe.create",
+            Self::ChangeUniverse { change, .. } => match change {
+                UniverseChange::Seed(_) => "universe.seed",
+                UniverseChange::Speed { .. } => "universe.speed",
+                UniverseChange::Registration(_) => "universe.registration",
+                UniverseChange::Announcement(_) => "universe.announcement",
+                UniverseChange::State { .. } => "universe.state",
+            },
+            Self::EndMaintenance { .. } => "universe.state",
+            Self::OpenIncident { .. } => "incident.open",
+            Self::UpdateIncident { .. } => "incident.update",
+            Self::StartView { .. } => "player.view",
+            Self::EndView { .. } => "player.view_end",
+        }
+    }
+
+    /// For a setting this only says that somebody may change settings at all;
+    /// its category decides, see `Database::setting_permission`.
+    pub const fn permission(&self) -> Permission {
+        match self {
+            Self::Ban { .. } | Self::Unban { .. } => Permission::UserBan,
+            Self::Warn { .. } => Permission::UserWarn,
+            Self::AdjustResources { .. }
+            | Self::AdjustUnits { .. }
+            | Self::SetBuilding { .. }
+            | Self::RefundOrder { .. } => Permission::GameResources,
+            Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
+            Self::MovePlanet { .. } => Permission::UserWrite,
+            Self::RecallFleet { .. } | Self::RetryFleet { .. } | Self::SendFleetHome { .. } => {
+                Permission::FleetManage
+            }
+            Self::AssignCase { .. } | Self::NoteCase { .. } | Self::DecideCase { .. } => {
+                Permission::ReportsWrite
+            }
+            Self::SetSetting { .. }
+            | Self::ResetSetting { .. }
+            | Self::ResetSettingCategory { .. }
+            | Self::RestoreSetting { .. } => Permission::GameConfig,
+            Self::CreateUniverse { .. }
+            | Self::ChangeUniverse { .. }
+            | Self::EndMaintenance { .. } => Permission::UniverseManage,
+            Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
+            Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
+        }
+    }
+
+    fn setting(&self) -> Option<settings::SettingOf<'_>> {
+        match self {
+            Self::SetSetting { key, .. } | Self::ResetSetting { key } => {
+                Some(settings::SettingOf::Key(key))
+            }
+            Self::ResetSettingCategory { category } => {
+                Some(settings::SettingOf::Category(category))
+            }
+            Self::RestoreSetting { change_id } => Some(settings::SettingOf::Change(*change_id)),
+            _ => None,
+        }
+    }
+
+    /// Needs a sign-in proof of the last minutes (ADM-009).
+    pub const fn is_destructive(&self) -> bool {
+        match self {
+            Self::Ban { .. }
+            | Self::Unban { .. }
+            | Self::AdjustResources { .. }
+            | Self::AdjustUnits { .. }
+            | Self::SetBuilding { .. }
+            | Self::AdjustDarkMatter { .. }
+            | Self::MovePlanet { .. }
+            | Self::SendFleetHome { .. }
+            | Self::RefundOrder { .. }
+            | Self::StartView { .. } => true,
+            Self::ChangeUniverse { change, .. } => {
+                matches!(
+                    change,
+                    UniverseChange::State {
+                        next: UniverseState::Closed,
+                        ..
+                    }
+                )
+            }
+            _ => false,
+        }
+    }
+
+    const fn needs_reason(&self) -> bool {
+        !matches!(
+            self,
+            Self::AssignCase { .. } | Self::NoteCase { .. } | Self::EndView { .. }
+        )
+    }
+
+    async fn target(&self, database: &Database) -> Result<StaffTarget, StaffError> {
+        let client = database.pool.get().await?;
+        let owned = |kind: &'static str, id: String, row: Option<tokio_postgres::Row>| {
+            let row = row.ok_or(StaffError::NotFound)?;
+            Ok(StaffTarget::in_universe(
+                row.get("universe_id"),
+                kind,
+                id,
+                row.get("owner_id"),
+            ))
+        };
+        match self {
+            Self::Ban { user_id, .. }
+            | Self::Unban { user_id }
+            | Self::Warn { user_id, .. }
+            | Self::AdjustDarkMatter { user_id, .. }
+            | Self::StartView { user_id } => client
+                .query_opt(
+                    "SELECT universe_id FROM users
+                     WHERE id = $1 AND universe_id IS NOT NULL AND privacy_erased_at IS NULL",
+                    &[user_id],
+                )
+                .await?
+                .map(|row| StaffTarget::player(row.get("universe_id"), *user_id))
+                .ok_or(StaffError::NotFound),
+            // The place has to be the player's: a page may be out of date.
+            Self::AdjustResources { user_id, place, .. }
+            | Self::AdjustUnits { user_id, place, .. }
+            | Self::SetBuilding { user_id, place, .. } => match place {
+                StaffPlace::Planet(id) => {
+                    let row = client
+                        .query_opt(
+                            "SELECT universe_id, user_id AS owner_id FROM planets
+                             WHERE id = $1 AND user_id = $2",
+                            &[id, user_id],
+                        )
+                        .await?;
+                    owned("planet", id.to_string(), row)
+                }
+                StaffPlace::Moon(id) => {
+                    let row = client
+                        .query_opt(
+                            "SELECT universe_id, user_id AS owner_id FROM moons
+                             WHERE id = $1 AND user_id = $2 AND destroyed_at IS NULL",
+                            &[id, user_id],
+                        )
+                        .await?;
+                    owned("moon", id.to_string(), row)
+                }
+            },
+            Self::MovePlanet { planet_id, .. } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, user_id AS owner_id FROM planets WHERE id = $1",
+                        &[planet_id],
+                    )
+                    .await?;
+                owned("planet", planet_id.to_string(), row)
+            }
+            Self::RecallFleet { fleet_id }
+            | Self::RetryFleet { fleet_id }
+            | Self::SendFleetHome { fleet_id } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, user_id AS owner_id FROM fleets WHERE id = $1",
+                        &[fleet_id],
+                    )
+                    .await?;
+                owned("fleet", fleet_id.to_string(), row)
+            }
+            Self::RefundOrder { kind, order_id } => {
+                let row = match kind {
+                    GameplayCompletionKind::Research => {
+                        client
+                            .query_opt(
+                                "SELECT users.universe_id, users.id AS owner_id
+                                 FROM research_queue JOIN users ON users.id = user_id
+                                 WHERE research_queue.id = $1",
+                                &[order_id],
+                            )
+                            .await?
+                    }
+                    GameplayCompletionKind::Building => {
+                        client
+                            .query_opt(
+                                "SELECT users.universe_id, users.id AS owner_id
+                                 FROM construction_queue AS queue
+                                 LEFT JOIN planets ON planets.id = queue.planet_id
+                                 LEFT JOIN moons ON moons.id = queue.moon_id
+                                 JOIN users ON users.id = COALESCE(moons.user_id, planets.user_id)
+                                 WHERE queue.id = $1",
+                                &[order_id],
+                            )
+                            .await?
+                    }
+                    GameplayCompletionKind::Shipyard => {
+                        client
+                            .query_opt(
+                                "SELECT users.universe_id, users.id AS owner_id
+                                 FROM shipyard_queue AS queue
+                                 LEFT JOIN planets ON planets.id = queue.planet_id
+                                 LEFT JOIN moons ON moons.id = queue.moon_id
+                                 JOIN users ON users.id = COALESCE(moons.user_id, planets.user_id)
+                                 WHERE queue.id = $1",
+                                &[order_id],
+                            )
+                            .await?
+                    }
+                };
+                owned("order", format!("{}:{order_id}", kind.table()), row)
+            }
+            Self::AssignCase { case_id, .. }
+            | Self::NoteCase { case_id, .. }
+            | Self::DecideCase { case_id, .. } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, accused_id AS owner_id
+                         FROM moderation_cases WHERE id = $1",
+                        &[case_id],
+                    )
+                    .await?;
+                owned("case", case_id.to_string(), row)
+            }
+            Self::SetSetting { key, .. } | Self::ResetSetting { key } => {
+                Ok(StaffTarget::platform("setting", key))
+            }
+            Self::ResetSettingCategory { category } => {
+                Ok(StaffTarget::platform("setting_category", category))
+            }
+            Self::RestoreSetting { change_id } => {
+                Ok(StaffTarget::platform("setting_change", change_id))
+            }
+            Self::ChangeUniverse { universe_id, .. } | Self::EndMaintenance { universe_id } => Ok(
+                StaffTarget::in_universe(*universe_id, "universe", universe_id, None),
+            ),
+            Self::CreateUniverse { .. } => Ok(StaffTarget::platform("universe", "")),
+            Self::OpenIncident { .. } => Ok(StaffTarget::platform("incident", "")),
+            Self::UpdateIncident { incident_id, .. } => {
+                Ok(StaffTarget::platform("incident", incident_id))
+            }
+            Self::EndView { view_id } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, user_id AS owner_id FROM staff_views WHERE id = $1",
+                        &[view_id],
+                    )
+                    .await?;
+                owned("view", view_id.to_string(), row)
+            }
+        }
+    }
+
+    async fn apply(&self, work: &Work<'_>) -> Result<Done, StaffError> {
+        match self {
+            Self::Ban {
+                user_id,
+                ends_at_unix,
+                case_id,
+            } => bans::ban(work, *user_id, *ends_at_unix, *case_id).await,
+            Self::Unban { user_id } => bans::unban(work, *user_id).await,
+            Self::Warn { user_id, case_id } => cases::warn(work, *user_id, *case_id).await,
+            Self::AdjustResources {
+                place,
+                metal,
+                crystal,
+                deuterium,
+                ..
+            } => holdings::adjust_resources(work, *place, [*metal, *crystal, *deuterium]).await,
+            Self::AdjustUnits { place, units, .. } => {
+                holdings::adjust_units(work, *place, units).await
+            }
+            Self::SetBuilding {
+                place,
+                building,
+                level,
+                ..
+            } => holdings::set_building(work, *place, building, *level).await,
+            Self::AdjustDarkMatter { user_id, amount } => {
+                holdings::adjust_dark_matter(work, *user_id, *amount).await
+            }
+            Self::MovePlanet {
+                planet_id,
+                galaxy,
+                system,
+                position,
+            } => fleets::move_planet(work, *planet_id, (*galaxy, *system, *position)).await,
+            Self::RecallFleet { fleet_id } => fleets::recall(work, *fleet_id).await,
+            Self::RetryFleet { fleet_id } => fleets::retry(work, *fleet_id).await,
+            Self::SendFleetHome { fleet_id } => fleets::send_home(work, *fleet_id).await,
+            Self::RefundOrder { kind, order_id } => {
+                fleets::refund_order(work, *kind, *order_id).await
+            }
+            Self::AssignCase { case_id, staff_id } => {
+                cases::assign(work, *case_id, *staff_id).await
+            }
+            Self::NoteCase { case_id, note } => cases::note(work, *case_id, note).await,
+            Self::DecideCase { case_id, decision } => {
+                cases::decide(work, *case_id, *decision).await
+            }
+            Self::SetSetting { key, value } => settings::set(work, key, value).await,
+            Self::ResetSetting { key } => settings::reset(work, key).await,
+            Self::ResetSettingCategory { category } => {
+                settings::reset_category(work, category).await
+            }
+            Self::RestoreSetting { change_id } => settings::restore(work, *change_id).await,
+            Self::CreateUniverse {
+                name,
+                speed,
+                registration_open,
+                seed,
+            } => {
+                let input = UniverseCreateInput {
+                    name: name.clone(),
+                    speed: *speed,
+                    registration_open: *registration_open,
+                    seed: *seed,
+                };
+                settings::create_universe(work, &input).await
+            }
+            Self::ChangeUniverse {
+                universe_id,
+                change,
+            } => settings::change_universe(work, *universe_id, change).await,
+            Self::EndMaintenance { universe_id } => {
+                settings::end_maintenance(work, *universe_id).await
+            }
+            Self::OpenIncident { incident } => settings::open_incident(work, incident).await,
+            Self::UpdateIncident {
+                incident_id,
+                incident,
+            } => settings::update_incident(work, *incident_id, incident).await,
+            Self::StartView { user_id } => views::start(work, *user_id).await,
+            Self::EndView { view_id } => views::end(work, *view_id).await,
+        }
+    }
+}
+
+impl Database {
+    /// Carries out one change, or refuses it. Both are in the audit log. The
+    /// same request sent again gets the first answer and changes nothing.
+    pub async fn staff_change(
+        &self,
+        actor: &StaffActor,
+        request: &StaffRequest,
+    ) -> Result<Value, StaffError> {
+        if !(8..=64).contains(&request.command_id.len())
+            || !request
+                .command_id
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(StaffError::Invalid("command_id"));
+        }
+        for _ in 1..ATTEMPTS {
+            match self.try_staff_change(actor, request).await {
+                Err(StaffError::Busy(_)) => {}
+                result => return result,
+            }
+        }
+        self.try_staff_change(actor, request).await
+    }
+
+    async fn try_staff_change(
+        &self,
+        actor: &StaffActor,
+        request: &StaffRequest,
+    ) -> Result<Value, StaffError> {
+        let staff_id = actor.user_id().ok_or(StaffError::SessionRequired)?;
+        let change = &request.change;
+        let reason = request.reason.as_deref().unwrap_or_default().trim();
+        let target = change.target(self).await?;
+        let permission = match change.setting() {
+            Some(setting) => self.setting_permission(setting).await?,
+            None => change.permission(),
+        };
+        let mut client = self.pool.get().await?;
+        let mut action = StaffAction::begin(
+            &mut client,
+            actor,
+            StaffActionSpec {
+                name: change.name(),
+                permission,
+                destructive: change.is_destructive(),
+                target,
+                reason: Some(reason.to_string()),
+            },
+        )
+        .await?;
+        if change.needs_reason() && reason.is_empty() {
+            return Err(action.refuse(StaffError::Invalid("reason_required")).await);
+        }
+        let done = async {
+            let transaction = action.transaction();
+            // Never wait for long: somebody is looking at a form.
+            transaction
+                .batch_execute("SET LOCAL lock_timeout = '5s'")
+                .await?;
+            if let Some(answer) = claim_command(transaction, staff_id, request, reason).await? {
+                return Ok(Err(answer));
+            }
+            let work = Work {
+                transaction,
+                actor,
+                staff_id,
+                reason,
+            };
+            let done = change.apply(&work).await?;
+            transaction
+                .execute(
+                    "UPDATE staff_commands SET answer = $3
+                     WHERE actor_user_id = $1 AND command_id = $2",
+                    &[&staff_id, &request.command_id, &Json(&done.answer)],
+                )
+                .await?;
+            Ok(Ok(done))
+        }
+        .await;
+        match done {
+            Ok(Ok(done)) => {
+                // Known only now for something that was just created.
+                for created in ["incidentId", "createdUniverseId"] {
+                    if let Some(id) = done.answer.get(created) {
+                        action.set_target_id(id);
+                    }
+                }
+                action.finish(Some(done.before), Some(done.after)).await?;
+                Ok(done.answer)
+            }
+            // Dropping the action undoes what it began.
+            Ok(Err(answer)) => Ok(answer),
+            Err(error @ (StaffError::Busy(_) | StaffError::Database(_))) => Err(error),
+            Err(refusal) => Err(action.refuse(refusal).await),
+        }
+    }
+
+    /// Forgets the numbers of requests that nobody will send again.
+    pub async fn delete_old_staff_commands(&self) -> Result<u64, StaffError> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .execute(
+                "DELETE FROM staff_commands WHERE created_at < now() - INTERVAL '30 days'",
+                &[],
+            )
+            .await?)
+    }
+}
+
+/// `None` if this request is new. A second one waits here for the first.
+async fn claim_command(
+    transaction: &Transaction<'_>,
+    staff_id: i32,
+    request: &StaffRequest,
+    reason: &str,
+) -> Result<Option<Value>, StaffError> {
+    let fingerprint = Sha256::digest(format!("{:?}\n{reason}", request.change)).to_vec();
+    let claimed = transaction
+        .execute(
+            "INSERT INTO staff_commands (actor_user_id, command_id, action, fingerprint)
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            &[
+                &staff_id,
+                &request.command_id,
+                &request.change.name(),
+                &fingerprint,
+            ],
+        )
+        .await?;
+    if claimed == 1 {
+        return Ok(None);
+    }
+    let first = transaction
+        .query_one(
+            "SELECT fingerprint, answer FROM staff_commands
+             WHERE actor_user_id = $1 AND command_id = $2",
+            &[&staff_id, &request.command_id],
+        )
+        .await?;
+    if first.get::<_, Vec<u8>>("fingerprint") != fingerprint {
+        return Err(StaffError::Conflict("command_id_reused"));
+    }
+    Ok(Some(
+        first
+            .get::<_, Option<Value>>("answer")
+            .unwrap_or(Value::Null),
+    ))
+}
+
+/// Tells a player what staff did, in the transaction that does it. The browser
+/// translates by `event` and `facts`; the texts are for everything else. The
+/// name of the staff member is never in it.
+async fn tell_player(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    event: &str,
+    title: &str,
+    message: &str,
+    facts: Value,
+) -> Result<(), StaffError> {
+    notify(
+        transaction,
+        &NotificationInput {
+            metadata: Some(json!({"event": event, "facts": facts})),
+            ..NotificationInput::new(user_id, "staff_action", title, message)
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| match error {
+        NotifyError::Database(error) => error.into(),
+        other => StaffError::Database(other.to_string()),
+    })
+}
+
+impl From<GameplayWriteError> for StaffError {
+    fn from(error: GameplayWriteError) -> Self {
+        match error {
+            GameplayWriteError::NotFound => Self::NotFound,
+            GameplayWriteError::Retryable(cause) => Self::Busy(cause),
+            GameplayWriteError::Conflict(_)
+            | GameplayWriteError::QueueBusy
+            | GameplayWriteError::StaleState
+            | GameplayWriteError::UniverseFull
+            | GameplayWriteError::InsufficientResources => Self::Conflict("state_changed"),
+            GameplayWriteError::Invalid(_) => Self::Invalid("input"),
+            GameplayWriteError::Database(cause) => Self::Database(cause),
+        }
+    }
+}
+
+impl From<FleetWriteError> for StaffError {
+    fn from(error: FleetWriteError) -> Self {
+        match error {
+            FleetWriteError::NotFound => Self::NotFound,
+            FleetWriteError::Retryable(cause) => Self::Busy(cause),
+            FleetWriteError::Database(cause) => Self::Database(cause),
+            _ => Self::Conflict("fleet_state"),
+        }
+    }
+}

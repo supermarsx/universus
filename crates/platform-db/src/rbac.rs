@@ -15,6 +15,8 @@ pub use action::*;
 pub use audit_log::*;
 pub use roles::*;
 
+use tokio_postgres::error::SqlState;
+
 use crate::PrivacyError;
 
 /// SQLSTATE raised by step 138 when no superadmin would be left.
@@ -27,8 +29,11 @@ pub enum StaffError {
     PermissionDenied,
     SessionRequired,
     StepUpRequired,
+    AddressNotAllowed,
     /// Staff do not act on their own player account or their own rights.
     OwnAccount,
+    /// The target is staff of the same or a higher rank.
+    Outranked,
     /// The role contains something the person granting it does not hold.
     Escalation,
     LastSuperadmin,
@@ -37,6 +42,8 @@ pub enum StaffError {
     Conflict(&'static str),
     /// A short code that names the invalid input.
     Invalid(&'static str),
+    /// Undone because of a concurrent change. The same request may succeed.
+    Busy(String),
     /// For logs only.
     Database(String),
 }
@@ -47,12 +54,14 @@ impl StaffError {
             Self::PermissionDenied
             | Self::SessionRequired
             | Self::StepUpRequired
+            | Self::AddressNotAllowed
             | Self::OwnAccount
+            | Self::Outranked
             | Self::Escalation => 403,
             Self::NotFound => 404,
             Self::LastSuperadmin | Self::Conflict(_) => 409,
             Self::Invalid(_) => 400,
-            Self::Database(_) => 503,
+            Self::Busy(_) | Self::Database(_) => 503,
         }
     }
 
@@ -61,11 +70,14 @@ impl StaffError {
             Self::PermissionDenied => "permission_denied",
             Self::SessionRequired => "admin_session_required",
             Self::StepUpRequired => "step_up_required",
+            Self::AddressNotAllowed => "address_not_allowed",
             Self::OwnAccount => "own_account",
+            Self::Outranked => "target_outranks",
             Self::Escalation => "permission_not_held",
             Self::LastSuperadmin => "last_superadmin",
             Self::NotFound => "not_found",
             Self::Conflict(code) | Self::Invalid(code) => code,
+            Self::Busy(_) => "busy",
             Self::Database(_) => "database_unavailable",
         }
     }
@@ -77,7 +89,7 @@ impl std::fmt::Display for StaffError {
             Self::LastSuperadmin => formatter.write_str(
                 "This account is the last superadmin. Give the role to somebody else first.",
             ),
-            Self::Database(cause) => formatter.write_str(cause),
+            Self::Busy(cause) | Self::Database(cause) => formatter.write_str(cause),
             other => formatter.write_str(other.code()),
         }
     }
@@ -90,10 +102,18 @@ impl From<tokio_postgres::Error> for StaffError {
         if is_last_superadmin(&error) {
             return Self::LastSuperadmin;
         }
-        Self::Database(match error.as_db_error() {
+        let cause = match error.as_db_error() {
             Some(cause) => format!("{error}: {}", cause.message()),
             None => error.to_string(),
-        })
+        };
+        match error.code() {
+            Some(
+                &SqlState::T_R_DEADLOCK_DETECTED
+                | &SqlState::T_R_SERIALIZATION_FAILURE
+                | &SqlState::LOCK_NOT_AVAILABLE,
+            ) => Self::Busy(cause),
+            _ => Self::Database(cause),
+        }
     }
 }
 

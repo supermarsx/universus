@@ -378,6 +378,15 @@ impl Database {
 
     /// The latest orders that failed, newest first, for staff.
     pub async fn gameplay_failed_orders(&self, limit: i64) -> DbResult<Vec<GameplayFailedOrder>> {
+        self.failed_orders_of(None, limit).await
+    }
+
+    /// The same, of some universes. `None` for all.
+    pub async fn failed_orders_of(
+        &self,
+        universes: Option<&[i64]>,
+        limit: i64,
+    ) -> DbResult<Vec<GameplayFailedOrder>> {
         let limit = limit.clamp(1, 500);
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let mut failed = Vec::new();
@@ -394,10 +403,12 @@ impl Database {
                                 EXTRACT(EPOCH FROM q.completed_at)::DOUBLE PRECISION AS failed_at
                          FROM {source}
                          WHERE q.status = 'failed' AND q.refund_state IS NOT NULL
+                           AND ($2::BIGINT[] IS NULL
+                                OR COALESCE(m.universe_id, p.universe_id) = ANY($2))
                          ORDER BY q.completed_at DESC, q.id DESC LIMIT $1",
                         source = kind.source()
                     ),
-                    &[&limit],
+                    &[&limit, &universes],
                 )
                 .await
                 .map_err(|error| describe_db_error(&error))?;
@@ -789,9 +800,20 @@ async fn pay_owed_refunds(
 
 async fn pay_owed_refund(client: &mut Client, key: OrderKey) -> Result<(), GameplayWriteError> {
     let transaction = begin(client).await?;
-    lock_site(&transaction, key.user_id, key.site, None).await?;
-    let Some(order) = lock_order(&transaction, key).await? else {
-        return Ok(());
+    if pay_refund(&transaction, key).await?.is_some() {
+        transaction.commit().await.map_err(map_write_db_error)?;
+    }
+    Ok(())
+}
+
+/// Returns what was paid, or `None` if nothing is owed.
+async fn pay_refund(
+    transaction: &Transaction<'_>,
+    key: OrderKey,
+) -> Result<Option<[i64; 3]>, GameplayWriteError> {
+    lock_site(transaction, key.user_id, key.site, None).await?;
+    let Some(order) = lock_order(transaction, key).await? else {
+        return Ok(None);
     };
     let claimed = transaction
         .execute(
@@ -804,11 +826,34 @@ async fn pay_owed_refund(client: &mut Client, key: OrderKey) -> Result<(), Gamep
         )
         .await
         .map_err(map_write_db_error)?;
-    if claimed == 1 {
-        add_resources(&transaction, key.site, order.refund()).await?;
-        transaction.commit().await.map_err(map_write_db_error)?;
+    if claimed != 1 {
+        return Ok(None);
     }
-    Ok(())
+    add_resources(transaction, key.site, order.refund()).await?;
+    Ok(Some(order.refund()))
+}
+
+/// Pays now what a failed order of this player is still owed.
+pub(crate) async fn pay_failed_order(
+    transaction: &Transaction<'_>,
+    kind: GameplayCompletionKind,
+    user_id: i32,
+    order_id: i32,
+) -> Result<Option<[i64; 3]>, GameplayWriteError> {
+    let key = transaction
+        .query_opt(
+            &format!(
+                "SELECT {ORDER_KEY} FROM {source}
+                 WHERE q.id = $1 AND COALESCE(m.user_id, p.user_id) = $2",
+                source = kind.source()
+            ),
+            &[&order_id, &user_id],
+        )
+        .await
+        .map_err(map_write_db_error)?
+        .map(|row| OrderKey::from_row(kind, &row))
+        .ok_or(GameplayWriteError::NotFound)?;
+    pay_refund(transaction, key).await
 }
 
 async fn begin(client: &mut Client) -> Result<Transaction<'_>, GameplayWriteError> {
@@ -1243,7 +1288,7 @@ async fn owner_is_on_vacation(
 
 /// Return resources to a site that was just brought up to date. The refund
 /// may exceed the storage capacity.
-async fn add_resources(
+pub(crate) async fn add_resources(
     transaction: &Transaction<'_>,
     site: Site,
     [metal, crystal, deuterium]: [i64; 3],

@@ -76,40 +76,71 @@ impl Database {
     }
 
     pub async fn account_by_normalized_email(&self, email: &str) -> DbResult<Option<AccountRow>> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_opt(
-                "SELECT id::TEXT AS id, username, email, password_hash,
-                        CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
-                        universe_id, is_banned
-                 FROM users
-                 WHERE LOWER(BTRIM(email)) = $1
-                 LIMIT 1",
-                &[&normalize_account_email(email)],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| map_account_row(&row)))
+        let email = normalize_account_email(email);
+        let read = || async {
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            let row = client
+                .query_opt(
+                    "SELECT id::TEXT AS id, username, email, password_hash,
+                            CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
+                            universe_id, is_banned
+                     FROM users
+                     WHERE LOWER(BTRIM(email)) = $1
+                     LIMIT 1",
+                    &[&email],
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(row.map(|row| map_account_row(&row)))
+        };
+        self.with_expired_ban_ended(read).await
     }
 
     pub async fn account_by_id(&self, account_id: &str) -> DbResult<Option<AccountRow>> {
         let Ok(account_id) = account_id.parse::<i32>() else {
             return Ok(None);
         };
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_opt(
-                "SELECT id::TEXT AS id, username, email, password_hash,
-                        CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
-                        universe_id, is_banned
-                 FROM users
-                 WHERE id = $1
-                 LIMIT 1",
-                &[&account_id],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| map_account_row(&row)))
+        let read = || async {
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            let row = client
+                .query_opt(
+                    "SELECT id::TEXT AS id, username, email, password_hash,
+                            CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
+                            universe_id, is_banned
+                     FROM users
+                     WHERE id = $1
+                     LIMIT 1",
+                    &[&account_id],
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(row.map(|row| map_account_row(&row)))
+        };
+        self.with_expired_ban_ended(read).await
+    }
+
+    /// A ban ends at its time (ACT-003), also if no scheduler has run since.
+    async fn with_expired_ban_ended<R, F>(&self, read: R) -> DbResult<Option<AccountRow>>
+    where
+        R: Fn() -> F,
+        F: std::future::Future<Output = DbResult<Option<AccountRow>>>,
+    {
+        let account = read().await?;
+        let banned = account
+            .as_ref()
+            .filter(|account| account.is_banned)
+            .and_then(|account| account.id.parse().ok());
+        match banned {
+            Some(user_id)
+                if self
+                    .end_expired_ban(user_id)
+                    .await
+                    .map_err(|error| error.to_string())? =>
+            {
+                read().await
+            }
+            _ => Ok(account),
+        }
     }
 
     pub async fn update_account_last_login(&self, account_id: &str) -> DbResult<()> {

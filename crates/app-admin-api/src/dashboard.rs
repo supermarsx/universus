@@ -1,64 +1,211 @@
-use axum::routing::{get, patch, post};
-use axum::Router;
-use platform_auth::Permission;
+//! Figures, the state of the service, and incidents (ADM-018, ANA-004).
 
-use crate::auth::{AdminPolicy, RoutePolicy};
-use crate::response::not_implemented;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::{get, patch, post};
+use axum::{Extension, Json, Router};
+use platform_auth::Permission;
+use platform_db::{IncidentInput, IncidentRow, StaffChange, StaffError};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::commands::run;
+use crate::response::{error, not_implemented, ok, staff_error};
 use crate::state::AppState;
 
+const READ: AdminPolicy = AdminPolicy::requires(Permission::MonitoringRead);
+const WRITE: AdminPolicy = AdminPolicy::requires(Permission::MonitoringWrite);
+
 pub const POLICIES: &[RoutePolicy] = &[
-    RoutePolicy::new(
-        "GET",
-        "/api/admin/dashboard",
-        AdminPolicy::requires(Permission::MonitoringRead),
-    ),
-    RoutePolicy::new(
-        "GET",
-        "/api/admin/monitoring",
-        AdminPolicy::requires(Permission::MonitoringRead),
-    ),
+    RoutePolicy::new("GET", "/api/admin/dashboard", READ),
+    RoutePolicy::new("GET", "/api/admin/monitoring", READ),
     RoutePolicy::new(
         "GET",
         "/api/admin/analytics",
         AdminPolicy::requires(Permission::AnalyticsView),
     ),
-    RoutePolicy::new(
-        "GET",
-        "/api/admin/events",
-        AdminPolicy::requires(Permission::GameEvents),
-    ),
-    RoutePolicy::new(
-        "GET",
-        "/api/admin/status",
-        AdminPolicy::requires(Permission::MonitoringRead),
-    ),
-    RoutePolicy::new(
-        "POST",
-        "/api/admin/status/incidents",
-        AdminPolicy::requires(Permission::MonitoringWrite),
-    ),
-    RoutePolicy::new(
-        "PATCH",
-        "/api/admin/status/incidents/:id",
-        AdminPolicy::requires(Permission::MonitoringWrite),
-    ),
+    RoutePolicy::new("GET", "/api/admin/status", READ),
+    RoutePolicy::new("POST", "/api/admin/status/incidents", WRITE),
+    RoutePolicy::new("PATCH", "/api/admin/status/incidents/:id", WRITE),
 ];
+
+/// Events and festivals do not exist in the game yet.
+pub const UNBUILT_POLICIES: &[RoutePolicy] = &[RoutePolicy::new(
+    "GET",
+    "/api/admin/events",
+    AdminPolicy::requires(Permission::GameEvents),
+)];
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/admin/dashboard", get(not_implemented))
-        .route("/api/admin/monitoring", get(not_implemented))
-        .route("/api/admin/analytics", get(not_implemented))
+        .route("/api/admin/dashboard", get(dashboard))
+        .route("/api/admin/monitoring", get(monitoring))
+        .route("/api/admin/analytics", get(analytics))
         .route("/api/admin/events", get(not_implemented))
-        .route("/api/admin/status", get(not_implemented))
-        .route("/api/admin/status/incidents", post(not_implemented))
-        .route("/api/admin/status/incidents/:id", patch(not_implemented))
+        .route("/api/admin/status", get(incidents))
+        .route("/api/admin/status/incidents", post(open_incident))
+        .route("/api/admin/status/incidents/:id", patch(update_incident))
+}
+
+async fn dashboard(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    let Some(scope) = staff.access.scope(Permission::MonitoringRead) else {
+        return error(StatusCode::FORBIDDEN, "permission_denied");
+    };
+    match state.database.dashboard_figures(&scope).await {
+        Ok(figures) => ok(json!({
+            "players": figures.players,
+            "online": figures.online,
+            "activeToday": figures.active_today,
+            "registeredToday": figures.registered_today,
+            "banned": figures.banned,
+            "planets": figures.planets,
+            "fleets": {
+                "inFlight": figures.fleets_in_flight,
+                "overdue": figures.fleets_overdue,
+                "stuck": figures.fleets_stuck,
+            },
+            "orders": {
+                "open": figures.orders_open,
+                "overdue": figures.orders_overdue,
+                "refundsOwed": figures.refunds_owed,
+            },
+            "casesOpen": figures.cases_open,
+            "tasks": {
+                "waiting": figures.tasks_waiting,
+                "overdue": figures.tasks_overdue,
+                "failed": figures.tasks_failed,
+            },
+            "mail": {"waiting": figures.mail_waiting, "dead": figures.mail_dead},
+            "incidentsOpen": figures.incidents_open,
+        })),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+async fn monitoring(State(state): State<AppState>) -> Response {
+    match state.database.task_figures().await {
+        Ok(tasks) => ok(json!({"tasks": tasks})),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnalyticsQuery {
+    days: Option<i32>,
+}
+
+async fn analytics(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Query(query): Query<AnalyticsQuery>,
+) -> Response {
+    let Some(scope) = staff.access.scope(Permission::AnalyticsView) else {
+        return error(StatusCode::FORBIDDEN, "permission_denied");
+    };
+    let read = state
+        .database
+        .player_analytics(&scope, query.days.unwrap_or(30))
+        .await;
+    match read {
+        Ok(figures) => ok(json!({
+            "days": figures.days.iter().map(|day| json!({
+                "day": day.day, "registrations": day.registrations, "active": day.active,
+            })).collect::<Vec<_>>(),
+            "months": figures.months.iter().map(|month| json!({
+                "month": month.month, "registrations": month.registrations,
+                "active": month.active,
+            })).collect::<Vec<_>>(),
+            "retention": figures.retention.iter().map(|span| json!({
+                "days": span.days, "registered": span.registered, "returned": span.returned,
+            })).collect::<Vec<_>>(),
+            "features": figures.features.iter().map(|(feature, uses)| json!({
+                "feature": feature, "uses": uses,
+            })).collect::<Vec<_>>(),
+            "onlyWithConsent": ["active", "retention", "features"],
+        })),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+fn incident_json(row: &IncidentRow) -> Value {
+    json!({
+        "id": row.id,
+        "title": row.incident.title,
+        "description": row.incident.description,
+        "status": row.incident.status,
+        "severity": row.incident.severity,
+        "components": row.incident.components,
+        "startedAtUnix": row.started_at_unix,
+        "endedAtUnix": row.ended_at_unix,
+    })
+}
+
+async fn incidents(State(state): State<AppState>) -> Response {
+    match state.database.incidents(50).await {
+        Ok(rows) => ok(json!({"incidents": rows.iter().map(incident_json).collect::<Vec<_>>()})),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IncidentBody {
+    title: String,
+    #[serde(default)]
+    description: String,
+    status: String,
+    severity: String,
+    #[serde(default)]
+    components: Vec<String>,
+}
+
+impl From<IncidentBody> for IncidentInput {
+    fn from(body: IncidentBody) -> Self {
+        Self {
+            title: body.title,
+            description: body.description,
+            status: body.status,
+            severity: body.severity,
+            components: body.components,
+        }
+    }
+}
+
+async fn open_incident(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: IncidentBody| {
+        Ok::<_, StaffError>(StaffChange::OpenIncident {
+            incident: body.into(),
+        })
+    })
+    .await
+}
+
+async fn update_incident(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(incident_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: IncidentBody| {
+        Ok(StaffChange::UpdateIncident {
+            incident_id,
+            incident: body.into(),
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     #[tokio::test]
     async fn unbuilt_routes_answer_not_implemented() {
-        crate::tests::assert_not_implemented(super::POLICIES).await;
+        crate::tests::assert_not_implemented(super::UNBUILT_POLICIES).await;
     }
 }

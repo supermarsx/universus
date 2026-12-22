@@ -74,6 +74,12 @@ impl Database {
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
         set_actor(&transaction, "user", Some(input.user_id), "request_created").await?;
+        if matches!(
+            input.request_type,
+            PrivacyRequestType::Restriction | PrivacyRequestType::Erasure
+        ) {
+            crate::rbac::refuse_last_superadmin(&*transaction, input.user_id).await?;
+        }
 
         let initial_status = match input.request_type {
             PrivacyRequestType::Export | PrivacyRequestType::Restriction => "queued",

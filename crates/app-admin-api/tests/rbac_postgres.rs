@@ -30,6 +30,7 @@ const ROLES: &[(&str, &[&str])] = &[
             "notifications:sms:read",
             "notifications:sms:write",
             "user:read",
+            "user:personal",
             "user:write",
             "user:ban",
             "user:tag",
@@ -133,6 +134,7 @@ const ROLES: &[(&str, &[&str])] = &[
         "support",
         &[
             "user:read",
+            "user:personal",
             "user:assist",
             "reports:read",
             "tickets:manage",
@@ -142,6 +144,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "finance",
         &[
+            "user:read",
             "payments:read",
             "payments:refund",
             "payments:reconcile",
@@ -501,7 +504,7 @@ async fn rba_006_a_removed_permission_role_or_account_counts_from_the_next_reque
     assert_eq!(
         site.answer("GET /api/admin/dashboard", &watcher, None)
             .await,
-        "501 not_implemented"
+        "200 ok"
     );
 
     assert_eq!(
@@ -1267,30 +1270,33 @@ async fn a_restricted_staff_account_loses_its_roles_unless_it_is_the_last_supera
     let site = Site::open().await;
     let owner = site.staff("Owner", "superadmin").await;
     let second = site.staff("Second", "superadmin").await;
+    let request = |user_id: i32| {
+        site.database
+            .create_privacy_request(PrivacyRequestCreateInput {
+                universe_id: 1,
+                user_id,
+                request_type: PrivacyRequestType::Restriction,
+                idempotency_key: format!("restrict-staff-{user_id}"),
+                request_source: "rbac_postgres".to_string(),
+                requester_ip_digest: None,
+                encrypted_payload: None,
+                erasure_cooling_off_seconds: None,
+            })
+    };
+    // Both ask while there are two; by the time of the owner's, one is left.
+    let mut jobs = std::collections::HashMap::new();
+    for user_id in [owner.id, second.id] {
+        request(user_id).await.unwrap();
+        let claimed = site
+            .database
+            .claim_privacy_jobs("rbac-worker", Some(1), 1, 30)
+            .await
+            .unwrap();
+        jobs.insert(user_id, claimed[0].id);
+    }
     let restrict = |user_id: i32| {
-        let database = &site.database;
-        async move {
-            database
-                .create_privacy_request(PrivacyRequestCreateInput {
-                    universe_id: 1,
-                    user_id,
-                    request_type: PrivacyRequestType::Restriction,
-                    idempotency_key: format!("restrict-staff-{user_id}"),
-                    request_source: "rbac_postgres".to_string(),
-                    requester_ip_digest: None,
-                    encrypted_payload: None,
-                    erasure_cooling_off_seconds: None,
-                })
-                .await
-                .unwrap();
-            let jobs = database
-                .claim_privacy_jobs("rbac-worker", Some(1), 1, 30)
-                .await
-                .unwrap();
-            database
-                .complete_privacy_restriction_job(jobs[0].id, "rbac-worker")
-                .await
-        }
+        site.database
+            .complete_privacy_restriction_job(jobs[&user_id], "rbac-worker")
     };
     assert!(restrict(second.id).await.unwrap());
     let grants = format!(
@@ -1316,6 +1322,24 @@ async fn a_restricted_staff_account_loses_its_roles_unless_it_is_the_last_supera
 
     let refused = restrict(owner.id).await.unwrap_err();
     assert!(refused.to_string().contains("last superadmin"), "{refused}");
+    // Who is the last one already cannot ask, for this or for erasure.
+    for request_type in [PrivacyRequestType::Restriction, PrivacyRequestType::Erasure] {
+        let refused = site
+            .database
+            .create_privacy_request(PrivacyRequestCreateInput {
+                universe_id: 1,
+                user_id: owner.id,
+                request_type,
+                idempotency_key: format!("last-superadmin-{request_type:?}"),
+                request_source: "rbac_postgres".to_string(),
+                requester_ip_digest: None,
+                encrypted_payload: None,
+                erasure_cooling_off_seconds: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("last superadmin"), "{refused}");
+    }
     assert_eq!(
         site.answer("GET /api/admin/roles", &owner, None).await,
         "200 ok"

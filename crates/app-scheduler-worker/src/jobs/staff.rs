@@ -1,0 +1,35 @@
+//! What follows from staff actions when their time is over.
+//!
+//! No player waits for this job: a ban that is over ends at the sign-in, and a
+//! view that is over shows nothing. It gives the planets their production back
+//! and tells the players whose account staff looked at.
+
+use super::{Job, JobContext, JobFuture, ProcessedTask};
+
+pub const JOB: Job = Job {
+    task_type: "scheduler.staff",
+    interval_env: "STAFF_INTERVAL_SECS",
+    default_interval_seconds: 60,
+    run: Some(run),
+};
+
+const BATCH: i64 = 200;
+
+fn run(context: JobContext<'_>) -> JobFuture<'_> {
+    Box::pin(async move {
+        let database = context.database;
+        // Each part goes on if another fails; the first error is reported.
+        let bans = database.end_expired_bans(BATCH).await;
+        let told = database.tell_viewed_players(BATCH).await;
+        let forgotten = database.delete_old_staff_commands().await;
+        let failed = |what: &str, error| format!("{what} failed: {error}");
+        Ok(ProcessedTask::new(serde_json::json!({
+            "kind": "staff_tick",
+            "bansEnded": bans.map_err(|error| failed("ending bans", error))?,
+            "playersTold": told.map_err(|error| failed("telling viewed players", error))?,
+            "requestsForgotten": forgotten
+                .map_err(|error| failed("forgetting old requests", error))?,
+            "scheduled": context.payload,
+        })))
+    })
+}

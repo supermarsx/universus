@@ -296,49 +296,13 @@ impl Database {
         input: UniverseCreateInput,
         actor: UniverseActor,
     ) -> Result<UniverseRow, UniverseWriteError> {
-        let name = validate_name(&input.name)?;
-        let speed = validate_speed(input.speed)?;
-        let seed = input.seed.map(validate_seed).transpose()?;
         let mut client = self
             .pool
             .get()
             .await
             .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
-        // Names that differ only in case are the same to a player.
-        transaction
-            .query_one(
-                "SELECT pg_advisory_xact_lock(hashtextextended('universus:universe-names', 0))",
-                &[],
-            )
-            .await?;
-        let taken = transaction
-            .query_opt(
-                "SELECT 1 FROM universes WHERE lower(btrim(name)) = lower($1) LIMIT 1",
-                &[&name],
-            )
-            .await?;
-        if taken.is_some() {
-            return Err(UniverseWriteError::Conflict(format!(
-                "There is already a universe named {name}"
-            )));
-        }
-        let id = transaction
-            .query_one(
-                "INSERT INTO universes (name, speed, registration_open, state, seed)
-                 VALUES ($1, $2, $3, 'creating',
-                         COALESCE($4, floor(random() * 9007199254740991)::BIGINT))
-                 RETURNING id",
-                &[&name, &speed, &input.registration_open, &seed],
-            )
-            .await?
-            .get::<_, i64>("id");
-        let row = one_universe(&transaction, id).await?;
-        let after = json!({
-            "name": row.name, "speed": row.speed, "seed": row.seed,
-            "registrationOpen": row.registration_open,
-        });
-        record_change(&transaction, id, "created", actor, None, Some(after)).await?;
+        let row = apply_universe_creation(&transaction, &input, actor).await?;
         transaction.commit().await?;
         Ok(row)
     }
@@ -370,125 +334,7 @@ impl Database {
             .await
             .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
-        if let UniverseChange::Speed { speed: Some(_), .. } = change {
-            // Planets first and the universe second, as a launch does.
-            settle_universe(&transaction, id).await?;
-        }
-        transaction
-            .query_opt("SELECT id FROM universes WHERE id = $1 FOR UPDATE", &[&id])
-            .await?
-            .ok_or(UniverseWriteError::NotFound)?;
-        let current = one_universe(&transaction, id).await?;
-        if current.merged_into.is_some() {
-            return Err(UniverseWriteError::Conflict(
-                "This universe was merged into another".to_string(),
-            ));
-        }
-        let (action, before, after) = match change {
-            UniverseChange::Seed(seed) => {
-                let seed = validate_seed(*seed)?;
-                let has_planets = transaction
-                    .query_opt(
-                        "SELECT 1 FROM planets WHERE universe_id = $1 LIMIT 1",
-                        &[&id],
-                    )
-                    .await?
-                    .is_some();
-                if has_planets {
-                    return Err(UniverseWriteError::Conflict(
-                        "The seed is fixed once a universe has planets".to_string(),
-                    ));
-                }
-                transaction
-                    .execute(
-                        "UPDATE universes SET seed = $2, updated_at = now() WHERE id = $1",
-                        &[&id, &seed],
-                    )
-                    .await?;
-                ("seed", json!(current.seed), json!(seed))
-            }
-            UniverseChange::Speed {
-                speed,
-                fleet_speed_multiplier_milli,
-            } => {
-                let speed = speed
-                    .map(validate_speed)
-                    .transpose()?
-                    .unwrap_or(current.speed);
-                let fleet = fleet_speed_multiplier_milli
-                    .map(validate_fleet_speed_milli)
-                    .transpose()?
-                    .unwrap_or(current.fleet_speed_multiplier_milli);
-                transaction
-                    .execute(
-                        "UPDATE universes
-                         SET speed = $2, fleet_speed_multiplier_milli = $3, updated_at = now()
-                         WHERE id = $1",
-                        &[&id, &speed, &fleet],
-                    )
-                    .await?;
-                (
-                    "speed",
-                    json!({"speed": current.speed,
-                           "fleetSpeedMultiplierMilli": current.fleet_speed_multiplier_milli}),
-                    json!({"speed": speed, "fleetSpeedMultiplierMilli": fleet}),
-                )
-            }
-            UniverseChange::Registration(open) => {
-                transaction
-                    .execute(
-                        "UPDATE universes SET registration_open = $2, updated_at = now()
-                         WHERE id = $1",
-                        &[&id, open],
-                    )
-                    .await?;
-                (
-                    "registration",
-                    json!(current.registration_open),
-                    json!(open),
-                )
-            }
-            UniverseChange::Announcement(texts) => {
-                let texts = validate_notice(texts.clone())?.map(|texts| json!(texts));
-                transaction
-                    .execute(
-                        "UPDATE universes SET announcement = $2, updated_at = now() WHERE id = $1",
-                        &[&id, &texts],
-                    )
-                    .await?;
-                ("announcement", json!(current.announcement), json!(texts))
-            }
-            UniverseChange::State { next, notice } => {
-                if !current.state.can_become(*next) {
-                    return Err(UniverseWriteError::Conflict(format!(
-                        "A universe that is {} cannot become {next}",
-                        current.state
-                    )));
-                }
-                let notice = validate_notice(notice.clone())?
-                    .filter(|_| *next == UniverseState::Maintenance)
-                    .map(|texts| json!(texts));
-                transaction
-                    .execute(
-                        "UPDATE universes
-                         SET state = $2, maintenance_notice = $3,
-                             maintenance_started_at =
-                                 CASE WHEN $2 = 'maintenance' THEN now() END,
-                             closed_at = CASE WHEN $2 = 'closed' THEN now() END,
-                             updated_at = now()
-                         WHERE id = $1",
-                        &[&id, &next.as_str(), &notice],
-                    )
-                    .await?;
-                (
-                    "state",
-                    json!({"state": current.state.as_str()}),
-                    json!({"state": next.as_str(), "notice": notice}),
-                )
-            }
-        };
-        record_change(&transaction, id, action, actor, Some(before), Some(after)).await?;
-        let row = one_universe(&transaction, id).await?;
+        let row = apply_universe_change(&transaction, id, change, actor).await?;
         transaction.commit().await?;
         Ok(row)
     }
@@ -530,6 +376,180 @@ impl Database {
             active_wars: row.get("active_wars"),
         })
     }
+}
+
+/// Creates a universe as part of the caller's transaction, and records it.
+pub(crate) async fn apply_universe_creation(
+    transaction: &Transaction<'_>,
+    input: &UniverseCreateInput,
+    actor: UniverseActor,
+) -> Result<UniverseRow, UniverseWriteError> {
+    let name = validate_name(&input.name)?;
+    let speed = validate_speed(input.speed)?;
+    let seed = input.seed.map(validate_seed).transpose()?;
+    // Names that differ only in case are the same to a player.
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended('universus:universe-names', 0))",
+            &[],
+        )
+        .await?;
+    let taken = transaction
+        .query_opt(
+            "SELECT 1 FROM universes WHERE lower(btrim(name)) = lower($1) LIMIT 1",
+            &[&name],
+        )
+        .await?;
+    if taken.is_some() {
+        return Err(UniverseWriteError::Conflict(format!(
+            "There is already a universe named {name}"
+        )));
+    }
+    let id = transaction
+        .query_one(
+            "INSERT INTO universes (name, speed, registration_open, state, seed)
+             VALUES ($1, $2, $3, 'creating',
+                     COALESCE($4, floor(random() * 9007199254740991)::BIGINT))
+             RETURNING id",
+            &[&name, &speed, &input.registration_open, &seed],
+        )
+        .await?
+        .get::<_, i64>("id");
+    let row = one_universe(transaction, id).await?;
+    let after = json!({
+        "name": row.name, "speed": row.speed, "seed": row.seed,
+        "registrationOpen": row.registration_open,
+    });
+    record_change(transaction, id, "created", actor, None, Some(after)).await?;
+    Ok(row)
+}
+
+/// Changes a universe as part of the caller's transaction, and records it.
+pub(crate) async fn apply_universe_change(
+    transaction: &Transaction<'_>,
+    id: i64,
+    change: &UniverseChange,
+    actor: UniverseActor,
+) -> Result<UniverseRow, UniverseWriteError> {
+    if let UniverseChange::Speed { speed: Some(_), .. } = change {
+        // Planets first and the universe second, as a launch does.
+        settle_universe(transaction, id).await?;
+    }
+    transaction
+        .query_opt("SELECT id FROM universes WHERE id = $1 FOR UPDATE", &[&id])
+        .await?
+        .ok_or(UniverseWriteError::NotFound)?;
+    let current = one_universe(transaction, id).await?;
+    if current.merged_into.is_some() {
+        return Err(UniverseWriteError::Conflict(
+            "This universe was merged into another".to_string(),
+        ));
+    }
+    let (action, before, after) = match change {
+        UniverseChange::Seed(seed) => {
+            let seed = validate_seed(*seed)?;
+            let has_planets = transaction
+                .query_opt(
+                    "SELECT 1 FROM planets WHERE universe_id = $1 LIMIT 1",
+                    &[&id],
+                )
+                .await?
+                .is_some();
+            if has_planets {
+                return Err(UniverseWriteError::Conflict(
+                    "The seed is fixed once a universe has planets".to_string(),
+                ));
+            }
+            transaction
+                .execute(
+                    "UPDATE universes SET seed = $2, updated_at = now() WHERE id = $1",
+                    &[&id, &seed],
+                )
+                .await?;
+            ("seed", json!(current.seed), json!(seed))
+        }
+        UniverseChange::Speed {
+            speed,
+            fleet_speed_multiplier_milli,
+        } => {
+            let speed = speed
+                .map(validate_speed)
+                .transpose()?
+                .unwrap_or(current.speed);
+            let fleet = fleet_speed_multiplier_milli
+                .map(validate_fleet_speed_milli)
+                .transpose()?
+                .unwrap_or(current.fleet_speed_multiplier_milli);
+            transaction
+                .execute(
+                    "UPDATE universes
+                     SET speed = $2, fleet_speed_multiplier_milli = $3, updated_at = now()
+                     WHERE id = $1",
+                    &[&id, &speed, &fleet],
+                )
+                .await?;
+            (
+                "speed",
+                json!({"speed": current.speed,
+                       "fleetSpeedMultiplierMilli": current.fleet_speed_multiplier_milli}),
+                json!({"speed": speed, "fleetSpeedMultiplierMilli": fleet}),
+            )
+        }
+        UniverseChange::Registration(open) => {
+            transaction
+                .execute(
+                    "UPDATE universes SET registration_open = $2, updated_at = now()
+                     WHERE id = $1",
+                    &[&id, open],
+                )
+                .await?;
+            (
+                "registration",
+                json!(current.registration_open),
+                json!(open),
+            )
+        }
+        UniverseChange::Announcement(texts) => {
+            let texts = validate_notice(texts.clone())?.map(|texts| json!(texts));
+            transaction
+                .execute(
+                    "UPDATE universes SET announcement = $2, updated_at = now() WHERE id = $1",
+                    &[&id, &texts],
+                )
+                .await?;
+            ("announcement", json!(current.announcement), json!(texts))
+        }
+        UniverseChange::State { next, notice } => {
+            if !current.state.can_become(*next) {
+                return Err(UniverseWriteError::Conflict(format!(
+                    "A universe that is {} cannot become {next}",
+                    current.state
+                )));
+            }
+            let notice = validate_notice(notice.clone())?
+                .filter(|_| *next == UniverseState::Maintenance)
+                .map(|texts| json!(texts));
+            transaction
+                .execute(
+                    "UPDATE universes
+                     SET state = $2, maintenance_notice = $3,
+                         maintenance_started_at =
+                             CASE WHEN $2 = 'maintenance' THEN now() END,
+                         closed_at = CASE WHEN $2 = 'closed' THEN now() END,
+                         updated_at = now()
+                     WHERE id = $1",
+                    &[&id, &next.as_str(), &notice],
+                )
+                .await?;
+            (
+                "state",
+                json!({"state": current.state.as_str()}),
+                json!({"state": next.as_str(), "notice": notice}),
+            )
+        }
+    };
+    record_change(transaction, id, action, actor, Some(before), Some(after)).await?;
+    one_universe(transaction, id).await
 }
 
 fn state_of(row: &Row) -> Result<UniverseState, String> {
@@ -577,7 +597,7 @@ async fn universe_rows<C: GenericClient + Sync>(
         .collect()
 }
 
-async fn one_universe(
+pub(crate) async fn one_universe(
     transaction: &Transaction<'_>,
     id: i64,
 ) -> Result<UniverseRow, UniverseWriteError> {
