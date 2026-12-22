@@ -379,6 +379,8 @@ impl Database {
                    AND request.universe_id = artifact.universe_id
                    AND request.user_id = artifact.user_id
                    AND request.legal_hold_active = FALSE
+                   AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds AS held
+                                   WHERE held.user_id = request.user_id AND held.released_at IS NULL)
                    AND ($1::BIGINT IS NULL OR request.universe_id = $1)
                    AND artifact.purged_at IS NULL
                    AND artifact.expires_at <= now()",
@@ -392,6 +394,8 @@ impl Database {
                  SET request_payload_ciphertext = NULL, payload_key_id = NULL,
                      payload_nonce = NULL, payload_sha256 = NULL
                  WHERE legal_hold_active = FALSE
+                   AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds AS held
+                                   WHERE held.user_id = gdpr_requests.user_id AND held.released_at IS NULL)
                    AND ($1::BIGINT IS NULL OR universe_id = $1)
                    AND retention_until <= now()
                    AND status IN ('completed', 'cancelled', 'rejected')
@@ -412,7 +416,9 @@ impl Database {
                          AND request.universe_id = outbox.universe_id
                          AND request.user_id = outbox.user_id
                          AND request.legal_hold_active = TRUE
-                   )",
+                   )
+                   AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds AS held
+                                   WHERE held.user_id = outbox.user_id AND held.released_at IS NULL)",
                 &[&delivered_outbox_retention_days, &universe_id],
             )
             .await

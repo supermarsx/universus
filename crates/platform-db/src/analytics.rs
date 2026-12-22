@@ -269,6 +269,7 @@ impl Database {
     /// Store events in one statement: all or, on an error, none. Consent is
     /// checked again here, because an event can wait in the queue. The lock on
     /// the consent makes a withdrawal either precede the insert or detach it.
+    /// The database replaces the account number by the person's pseudonym.
     pub async fn store_analytics_events(
         &self,
         events: &[AnalyticsEvent],
@@ -349,7 +350,7 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let total = client
             .query_one(
-                "SELECT COUNT(*) AS total_events, COUNT(DISTINCT user_id) AS active_users
+                "SELECT COUNT(*) AS total_events, COUNT(DISTINCT pseudonym) AS active_users
                  FROM analytics_events
                  WHERE created_at >= now() - make_interval(days => $1)",
                 &[&days],
@@ -370,7 +371,7 @@ impl Database {
         let by_day = client
             .query(
                 "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-                        COUNT(*) AS events, COUNT(DISTINCT user_id) AS active_users
+                        COUNT(*) AS events, COUNT(DISTINCT pseudonym) AS active_users
                  FROM analytics_events
                  WHERE created_at >= now() - make_interval(days => $1)
                  GROUP BY day

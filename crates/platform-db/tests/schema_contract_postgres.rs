@@ -7,7 +7,7 @@ use game_economy::{Building, Technology, Unit, UnitClass};
 use platform_db::{
     active_chat_mutes, delete_chat_line, lift_chat_mute, open_reported_chat_line, search_chat_log,
     set_chat_mute, AccountCreateInput, ChatLogSearch, ChatPage, CrossServerMessageCreateInput,
-    Database, ScheduledTaskCreateInput, ShardServerUpsert,
+    Database, ScheduledTaskCreateInput, ShardServerUpsert, DATA_INVENTORY,
 };
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
@@ -206,6 +206,8 @@ fn substitution_groups() -> Vec<Vec<String>> {
         texts(&["notifications", "chat_restrictions", "fleets"]),
         texts(&["fleets", "planets", "research_queue"]),
         texts(&["user_id"]),
+        // What goes with a privacy request.
+        texts(&["privacy_outbox", "privacy_request_events", "privacy_export_artifacts"]),
         // Rankings: the two histories with their keys, an order, and lists with
         // one value for each of the four categories.
         texts(&["player_ranking_history", "alliance_ranking_history"]),
@@ -221,6 +223,32 @@ fn substitution_groups() -> Vec<Vec<String>> {
 }
 
 const QUEUE_FILE: &str = "gameplay/queue.rs";
+
+/// These hold conditions and templates that only make sense together. The
+/// statements put together from them are prepared instead, for every table.
+const INVENTORY_FILES: [&str; 2] = ["privacy/inventory.rs", "privacy/inventory_tables.rs"];
+
+async fn refused_inventory_statements(client: &Client) -> (usize, Vec<String>) {
+    let mut statements = Vec::new();
+    for table in DATA_INVENTORY {
+        statements.extend(table.export_sql().map(|(_, sql)| sql));
+        statements.extend(table.erase_sql());
+        if let Some(rule) = table.retention_rule() {
+            statements.extend([rule.count_sql(), rule.remove_sql()]);
+        }
+    }
+    let mut refused = Vec::new();
+    for sql in &statements {
+        if let Err(error) = client.prepare(sql).await {
+            refused.push(format!(
+                "inventory: {}\n    {}",
+                describe(&error),
+                one_line(sql)
+            ));
+        }
+    }
+    (statements.len(), refused)
+}
 
 /// What `gameplay/queue.rs` puts into its templates for one queue. The values
 /// belong together, so they are checked together, as the code combines them.
@@ -429,8 +457,13 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
         })
         .collect::<Vec<_>>();
 
-    let (mut checked, mut unexpected) = (0, Vec::new());
+    let (mut checked, mut unexpected) = refused_inventory_statements(&client).await;
+    assert!(checked > 400, "only {checked} statements of the inventory");
+    checked = 0;
     for (file, literals) in &sources {
+        if INVENTORY_FILES.contains(&file.as_str()) {
+            continue;
+        }
         for literal in literals {
             let mut sql = one_line(&literal.text);
             if literal.is_template {

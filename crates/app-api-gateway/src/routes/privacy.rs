@@ -340,6 +340,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/privacy/requests/:request_id/download",
         ActorPolicy::Player
     ),
+    // People read this before they sign up.
+    rule!("GET", "/api/privacy/data-use", ActorPolicy::Public),
     rule!("GET", "/api/privacy/restriction", ActorPolicy::Player),
     rule!(
         "POST",
@@ -380,6 +382,7 @@ fn router_with_config(config: PrivacyRouteConfig) -> Router {
             "/api/privacy/requests/:request_id/download",
             post(download_export_handler),
         )
+        .route("/api/privacy/data-use", get(data_use_handler))
         .route("/api/privacy/restriction", get(restriction_handler))
         .route(
             "/api/privacy/restriction/release",
@@ -757,6 +760,18 @@ async fn cancel_request_handler(
     }
 }
 
+/// What is kept about people, why and for how long (PRV-020).
+async fn data_use_handler(Extension(database): Extension<Option<Database>>) -> Response {
+    let used = match database {
+        Some(database) => database.data_use().await,
+        None => Err(PrivacyError::Database("no database".to_string())),
+    };
+    match used {
+        Ok(used) => success(used),
+        Err(error) => repository_error(error),
+    }
+}
+
 async fn issue_export_delivery_handler(
     Extension(config): Extension<PrivacyRouteConfig>,
     Extension(database): Extension<Option<Database>>,
@@ -779,16 +794,29 @@ async fn issue_export_delivery_handler(
     forward_delivery_request(&config, request_id, "delivery", &headers, None).await
 }
 
+/// An export that is too large for one file has several.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportPart {
+    part: Option<u16>,
+}
+
 async fn download_export_handler(
     Extension(config): Extension<PrivacyRouteConfig>,
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
     Path(request_id): Path<String>,
+    part: Result<Query<ExportPart>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
     let request_id = match positive_i32(&request_id) {
         Some(request_id) => request_id,
         None => return invalid_payload(),
+    };
+    let action = match part {
+        Ok(Query(ExportPart { part: None })) => "download".to_string(),
+        Ok(Query(ExportPart { part: Some(part) })) if part > 0 => format!("download?part={part}"),
+        _ => return invalid_payload(),
     };
     if let Err(error) = prerequisites(&config, database, &user) {
         return error.response();
@@ -800,20 +828,13 @@ async fn download_export_handler(
             "Privacy delivery token is required",
         );
     };
-    forward_delivery_request(
-        &config,
-        request_id,
-        "download",
-        &headers,
-        Some(delivery_token),
-    )
-    .await
+    forward_delivery_request(&config, request_id, &action, &headers, Some(delivery_token)).await
 }
 
 async fn forward_delivery_request(
     config: &PrivacyRouteConfig,
     request_id: i32,
-    action: &'static str,
+    action: &str,
     headers: &HeaderMap,
     delivery_token: Option<&HeaderValue>,
 ) -> Response {

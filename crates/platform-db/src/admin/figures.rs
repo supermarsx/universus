@@ -188,8 +188,9 @@ impl Database {
                         (SELECT COUNT(*) FROM users
                          WHERE created_at::DATE = day AND universe_id IS NOT NULL
                            AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))) AS registrations,
-                        (SELECT COUNT(DISTINCT events.user_id) FROM analytics_events AS events
-                         JOIN users ON users.id = events.user_id
+                        (SELECT COUNT(DISTINCT events.pseudonym) FROM analytics_events AS events
+                         JOIN analytics_pseudonyms AS people USING (pseudonym)
+                         JOIN users ON users.id = people.user_id
                          WHERE events.created_at >= day::TIMESTAMP AT TIME ZONE 'UTC'
                            AND events.created_at < (day + 1)::TIMESTAMP AT TIME ZONE 'UTC'
                            AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))) AS active
@@ -210,8 +211,9 @@ impl Database {
                          WHERE created_at >= month AND created_at < month + INTERVAL '1 month'
                            AND universe_id IS NOT NULL
                            AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))) AS registrations,
-                        (SELECT COUNT(DISTINCT events.user_id) FROM analytics_events AS events
-                         JOIN users ON users.id = events.user_id
+                        (SELECT COUNT(DISTINCT events.pseudonym) FROM analytics_events AS events
+                         JOIN analytics_pseudonyms AS people USING (pseudonym)
+                         JOIN users ON users.id = people.user_id
                          WHERE events.created_at >= month AT TIME ZONE 'UTC'
                            AND events.created_at < (month + INTERVAL '1 month') AT TIME ZONE 'UTC'
                            AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))) AS active
@@ -225,12 +227,15 @@ impl Database {
                     SELECT id, created_at AT TIME ZONE 'UTC' AS registered_at FROM users
                     WHERE universe_id IS NOT NULL
                       AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
-                      AND EXISTS (SELECT 1 FROM analytics_events WHERE user_id = users.id)
+                      AND EXISTS (SELECT 1 FROM analytics_events
+                                  JOIN analytics_pseudonyms AS people USING (pseudonym)
+                                  WHERE people.user_id = users.id)
                  )
                  SELECT span.days, COUNT(members.id) AS registered,
                         COUNT(members.id) FILTER (WHERE EXISTS (
                             SELECT 1 FROM analytics_events AS events
-                            WHERE events.user_id = members.id
+                            JOIN analytics_pseudonyms AS people USING (pseudonym)
+                            WHERE people.user_id = members.id
                               AND events.created_at
                                   >= members.registered_at + make_interval(days => span.days)
                         )) AS returned
@@ -244,7 +249,9 @@ impl Database {
         let features = client
             .query(
                 "SELECT events.event_properties->>'feature' AS feature, COUNT(*) AS uses
-                 FROM analytics_events AS events JOIN users ON users.id = events.user_id
+                 FROM analytics_events AS events
+                 JOIN analytics_pseudonyms AS people USING (pseudonym)
+                 JOIN users ON users.id = people.user_id
                  WHERE events.event_type = 'feature_used'
                    AND events.event_properties->>'feature' IS NOT NULL
                    AND events.created_at >= now() - make_interval(days => $2)
