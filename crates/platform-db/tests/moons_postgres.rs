@@ -10,8 +10,9 @@ use game_moon::mechanics::{
     deathstar_loss_percent, destroy_chance_percent, resolve_destruction, roll_moon, MoonRules,
 };
 use platform_db::{
-    moon_buildings, FleetSourceKind, GameplayCompletionKind, GameplayQueueInput,
-    GameplayWriteError, MoonActionError, MoonRow, PhalanxMovement, PhalanxScan,
+    moon_buildings, AllianceFoundInput, CargoShips, FleetSourceKind, GameplayCompletionKind,
+    GameplayQueueInput, GameplayWriteError, MarketAcceptInput, MarketListingInput, MoonActionError,
+    MoonRow, PhalanxMovement, PhalanxScan, TreasuryMove, TreasuryMoveInput,
 };
 use platform_testkit::TestDatabase;
 use sha2::{Digest, Sha256};
@@ -976,7 +977,11 @@ async fn one_destroy_mission_per_moon_and_hour() {
         .await
         .unwrap();
     let refused = world.launch(destroy("three")).await.unwrap_err();
-    assert!(refused.contains("next destroy mission"), "{refused}");
+    let seconds = refused
+        .strip_prefix("RateLimited { retry_after_seconds: ")
+        .and_then(|rest| rest.trim_end_matches(" }").parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("{refused}"));
+    assert!((3_500..=3_600).contains(&seconds), "{refused}");
     assert_eq!(
         world
             .number("SELECT count(*) FROM fleets WHERE mission_type = 'destroy'")
@@ -1211,4 +1216,114 @@ async fn an_existing_database_gets_moon_orders_and_settings() {
         (limits.daily_scans, limits.destroy_launch_pause_seconds),
         (0, 3_600)
     );
+}
+
+/// MKT-005: a scan shows that a trade flies, and never what it carries. A
+/// treasury fleet flies to no planet and is not seen at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phalanx_sees_trade_fleets_without_their_cargo() {
+    let mut world = World::create().await;
+    world.move_next_to_attacker(2).await;
+    let (galaxy, system, _) = world.attacker.coordinates;
+    world
+        .client
+        .batch_execute(&format!(
+            "UPDATE planets SET large_cargo = 100;
+             UPDATE planets SET galaxy = {galaxy}, system = {system}, position = 11
+             WHERE id = {};",
+            world.outsider.planet_id
+        ))
+        .await
+        .unwrap();
+    let watcher = world.moon_for(&world.outsider, 5_000).await;
+    set_moon(
+        &world,
+        watcher,
+        "lunar_base = 1, sensor_phalanx = 3, deuterium = 1000000",
+    )
+    .await;
+    let ships = CargoShips {
+        small_cargo: 0,
+        large_cargo: 7,
+    };
+    let listing = world
+        .database
+        .create_market_listing(
+            world.attacker.user_id,
+            &MarketListingInput {
+                command_id: "sell".to_string(),
+                planet_id: world.attacker.planet_id,
+                offered_resource: "metal".to_string(),
+                offered_amount: 34_567,
+                wanted_resource: "crystal".to_string(),
+                wanted_amount: 23_045,
+                ships,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        missions(&scan(&world, watcher, world.attacker.coordinates).await),
+        []
+    );
+    world
+        .database
+        .accept_market_listing(
+            world.defender.user_id,
+            &MarketAcceptInput {
+                command_id: "buy".to_string(),
+                listing_id: listing.id,
+                planet_id: world.defender.planet_id,
+                ships,
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .database
+        .found_alliance(
+            world.attacker.user_id,
+            &AllianceFoundInput {
+                name: "Traders".to_string(),
+                tag: "TRD".to_string(),
+                description: String::new(),
+                planet_id: world.attacker.planet_id,
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .database
+        .move_alliance_treasury(
+            world.attacker.user_id,
+            TreasuryMove::Deposit,
+            &TreasuryMoveInput {
+                command_id: "deposit".to_string(),
+                planet_id: world.attacker.planet_id,
+                metal: 45_678,
+                crystal: 0,
+                deuterium: 0,
+                ships,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .number("SELECT COUNT(*) FROM fleets WHERE cargo_metal + cargo_crystal > 0")
+            .await,
+        3
+    );
+    for returning in [false, true] {
+        for place in [world.attacker.coordinates, world.defender.coordinates] {
+            let seen = scan(&world, watcher, place).await;
+            assert_eq!(missions(&seen), [("trade", returning); 2]);
+            let shown = format!("{seen:?}");
+            for secret in ["34567", "23045", "45678", "cargo", "metal", "treasury"] {
+                assert!(!shown.contains(secret), "{secret}: {shown}");
+            }
+        }
+        world.make_due().await;
+        assert_eq!(world.tick().await.failed, 0);
+    }
 }

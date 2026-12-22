@@ -1099,3 +1099,70 @@ async fn a_merge_happens_once() {
         2
     );
 }
+
+/// What is left of a colony that was given up moves with its former owner.
+#[tokio::test]
+async fn a_merge_takes_the_history_of_abandoned_colonies_along() {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let (source, _, two) = two_universes(&database, &client, &["Ada"], &["Dora"]).await;
+    let dora = &two[0];
+    let colony = client
+        .query_one(
+            "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+             VALUES ($1, $2, 'Colony', 2, 2, 9) RETURNING id",
+            &[&dora.id, &source],
+        )
+        .await
+        .unwrap()
+        .get::<_, i32>("id");
+    client
+        .batch_execute("UPDATE planets SET small_cargo = 5, deuterium = 1000000")
+        .await
+        .unwrap();
+    let place = Coordinates {
+        position: 9,
+        galaxy: 2,
+        system: 2,
+    };
+    database
+        .launch_fleet(launch(dora, source, "supply", place))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        client
+            .batch_execute("UPDATE fleets SET phase_due_at = departed_at")
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let result = database
+            .process_due_fleet_missions("merge-test", 10, 30)
+            .await
+            .unwrap();
+        assert_eq!(result.errors, Vec::<String>::new());
+    }
+    database
+        .abandon_colony(&dora.id.to_string(), &colony.to_string())
+        .await
+        .unwrap();
+    for id in [1, source] {
+        set_state(&database, id, UniverseState::Maintenance).await;
+    }
+    let plan = plan(&database, source, 1).await;
+    database
+        .merge_universes(source, 1, &plan.digest, ADMIN)
+        .await
+        .expect("merge");
+    let row = client
+        .query_one(
+            "SELECT f.universe_id AS fleet, f.target_abandoned, f.target_position, a.universe_id
+             FROM fleets f, planet_abandonments a WHERE a.planet_id = $1",
+            &[&colony],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, i64>("fleet"), 1);
+    assert!(row.get::<_, bool>("target_abandoned"));
+    assert_eq!(row.get::<_, i32>("target_position"), 9);
+    assert_eq!(row.get::<_, i64>("universe_id"), 1);
+}

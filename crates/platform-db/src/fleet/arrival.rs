@@ -203,7 +203,7 @@ impl Database {
                 )
                 .await
                 .map_err(db_error_text)?
-                .map(|row| row.get::<_, i32>("origin_planet_id"))
+                .and_then(|row| row.get::<_, Option<i32>>("origin_planet_id"))
         };
         let Some(planet_id) = planet_id else {
             return Ok(());

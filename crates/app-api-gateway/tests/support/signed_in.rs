@@ -27,12 +27,23 @@ pub fn router(db: &TestDatabase) -> axum::Router {
 }
 
 pub async fn sign_in(db: &TestDatabase, name: &str, role: &str) -> Actor {
+    let no_password = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA";
+    sign_in_with_hash(db, name, role, no_password).await
+}
+
+/// For requests that must confirm the password.
+pub async fn sign_in_with_hash(
+    db: &TestDatabase,
+    name: &str,
+    role: &str,
+    password_hash: &str,
+) -> Actor {
     let database = db.database();
     let account = database
         .register_account_with_starting_state(AccountCreateInput {
             username: name.to_string(),
             email: format!("{name}@example.com"),
-            password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+            password_hash: password_hash.to_string(),
         })
         .await
         .unwrap();

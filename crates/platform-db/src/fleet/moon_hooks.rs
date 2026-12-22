@@ -46,10 +46,9 @@ pub(crate) async fn ensure_destroy_pause(
         .get::<_, Option<i64>>("seconds");
     match wait {
         // Launch times are whole seconds and can be a moment ahead.
-        Some(seconds) if pause > 0 && seconds > 0 => Err(FleetWriteError::Invalid(format!(
-            "you can send the next destroy mission to this moon in {} seconds",
-            seconds.min(pause)
-        ))),
+        Some(seconds) if pause > 0 && seconds > 0 => Err(FleetWriteError::RateLimited {
+            retry_after_seconds: seconds.min(pause),
+        }),
         _ => Ok(()),
     }
 }

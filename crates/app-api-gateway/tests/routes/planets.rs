@@ -75,3 +75,18 @@ async fn planet_build_requires_building_type() {
     assert_eq!(body["success"], false);
     assert_eq!(body["error"], "Building type is required");
 }
+
+/// PLN-009: without a database nothing is given up, and nothing is made up.
+#[tokio::test]
+async fn giving_up_a_colony_needs_a_password_and_a_database() {
+    let path = "/api/planets/7/abandon";
+    let app = build_router(TEST_SERVICE_NAME);
+    let missing = post_as_commander(app.clone(), path, serde_json::json!({})).await;
+    assert_eq!(missing.status(), axum::http::StatusCode::BAD_REQUEST);
+    let order = serde_json::json!({ "password": "whatever it is" });
+    let unavailable = post_as_commander(app, path, order).await;
+    assert_eq!(
+        unavailable.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+}

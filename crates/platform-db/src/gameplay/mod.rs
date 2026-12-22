@@ -8,6 +8,7 @@
 //! Lock order in every transaction: planet or moon, research row, queue rows, score.
 //! Taking a queue row before its site can deadlock with a completion.
 
+mod abandon;
 mod buildings;
 mod defenses;
 mod effects;
@@ -24,6 +25,7 @@ mod site;
 mod types;
 mod vacation;
 
+pub use abandon::*;
 pub use buildings::*;
 pub use moon::*;
 pub use registration::*;

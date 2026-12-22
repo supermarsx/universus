@@ -87,7 +87,7 @@ pub enum FleetWriteError {
     Invalid(String),
     TargetProtected,
     FleetSlotsExhausted,
-    /// Too many espionage launches; the next one is possible after this time.
+    /// Too many launches of this kind; the next one is possible after this time.
     RateLimited {
         retry_after_seconds: i64,
     },
@@ -121,7 +121,7 @@ impl fmt::Display for FleetWriteError {
                 retry_after_seconds,
             } => write!(
                 formatter,
-                "espionage launch limit reached; try again in {retry_after_seconds} seconds"
+                "launch limit reached; try again in {retry_after_seconds} seconds"
             ),
             Self::InsufficientShips => formatter.write_str("source has insufficient ships"),
             Self::InsufficientResources => {
@@ -140,7 +140,8 @@ pub struct FleetMissionRow {
     pub mission_type: String,
     pub status: String,
     pub origin_kind: String,
-    pub origin_planet_id: String,
+    /// `None` once that planet has been abandoned, as are the other ids.
+    pub origin_planet_id: Option<String>,
     pub origin_moon_id: Option<String>,
     pub origin_galaxy: i32,
     pub origin_system: i32,
