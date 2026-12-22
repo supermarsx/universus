@@ -23,6 +23,7 @@ const ERASED: &[&str] = &[
     "matrix_claims",
     "matrix_progress",
     "mcp_calls",
+    "mcp_commands",
     "mcp_connections",
     "mcp_refresh_tokens",
     "mcp_tokens",
@@ -43,6 +44,7 @@ const KEPT: &[&str] = &[
     "ban_appeals",
     "combat_report_participants",
     "dark_matter_ledger",
+    "mcp_approvals",
     "payment_differences",
     "payment_events",
     "payment_orders",
@@ -202,6 +204,14 @@ fn assistants_and_cases(universe: i64, own: i32, other: i32) -> String {
                                 reason)
          SELECT 'player', universe_id, user_id, id, 'get_galaxy', '{{}}', 'allow', 'rule'
          FROM mcp_tokens WHERE user_id = {own};
+         INSERT INTO mcp_commands (user_id, command_id, universe_id, call_id, tool, fingerprint,
+                                   arguments)
+         SELECT {own}, 'command-{own}', {universe}, id, 'send_fleet', sha256('x'), '{{}}'
+         FROM mcp_calls WHERE user_id = {own};
+         INSERT INTO mcp_approvals (universe_id, user_id, tool, permission, command_id, arguments,
+                                    status, decided_by, decided_at)
+         VALUES ({universe}, {own}, 'ban_player', 'user:ban', 'command-{own}', '{{}}', 'done',
+                 {other}, now());
          INSERT INTO mcp_connections (token_id, client_id, redirect_uri, resource, code_digest,
                                       code_challenge, code_expires_at)
          SELECT id, 'https://client.example/', 'https://client.example/', 'https://mcp.example/mcp',

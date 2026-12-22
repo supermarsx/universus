@@ -8,9 +8,13 @@
 //! 2. [`handler`] speaks MCP. For a call it asks `platform_mcp::judge_call`,
 //!    which knows the policy, the scopes and the rates, and puts the call on
 //!    record before it runs.
-//! 3. [`game`] sends the call as an ordinary GET request through the router of
-//!    the API gateway or the admin API, inside this process. The route checks
-//!    its own permission and counts its own limits, as for the site.
+//! 3. [`game`] sends the call as an ordinary request through the router of the
+//!    API gateway or the admin API, inside this process. The route checks its
+//!    own permission and counts its own limits, as for the site.
+//!
+//! A call that changes something takes one more: `writes` makes sure that a
+//! repeated one acts once, and that a staff tool which needs a second person
+//! is only put before one.
 //!
 //! `oauth` gives tokens to clients that a player let in on the site. Only the
 //! player server has it: tokens for staff are made by hand.
@@ -21,6 +25,7 @@ pub mod game;
 pub mod gate;
 pub mod handler;
 mod oauth;
+mod writes;
 
 use std::sync::Arc;
 use std::time::Duration;

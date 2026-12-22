@@ -1,5 +1,6 @@
 //! Generated from the list of tools: whatever a tool answers, the route behind
-//! it answers the same person the same (MCP-002).
+//! it answers the same person the same (MCP-002). For the tools that change
+//! something, see `writes_postgres.rs` and `approvals_postgres.rs`.
 
 mod support;
 
@@ -7,7 +8,7 @@ use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
 use axum::Router;
-use platform_mcp::{mark_untrusted, tools_of, Tool};
+use platform_mcp::{mark_untrusted, tools_of, Tool, Wire};
 use platform_policy::Server;
 use platform_testkit::TestDatabase;
 use serde_json::{json, Map, Value};
@@ -29,6 +30,7 @@ async fn seed(
     app: &Router,
     anna: &Actor,
     ben: &Actor,
+    cyn: &Actor,
 ) -> BTreeMap<&'static str, i64> {
     let client = db.client().await;
     let one = |statement: &'static str| {
@@ -49,9 +51,15 @@ async fn seed(
             "UPDATE planets SET galaxy = 3, system = 77, position = 4 + user_id % 10,
                  metal = 1000000, crystal = 1000000, deuterium = 1000000, metal_mine = 0,
                  crystal_mine = 0, deuterium_synthesizer = 0, large_cargo = 20, small_cargo = 20,
-                 space_dock = 1;
+                 space_dock = 1, alliance_depot = 1, missile_silo = 5,
+                 interplanetary_missile = 5, cruiser = 50, robotics_factory = 2, shipyard = 12;
              INSERT INTO research (user_id) SELECT id FROM users ON CONFLICT DO NOTHING;
-             UPDATE research SET computer_technology = 20;
+             UPDATE research SET computer_technology = 20, impulse_drive = 5, combustion_drive = 6;
+             UPDATE config_parameters SET current_value = 'false'
+             WHERE parameter_key = 'combat.noob_protection_enabled';
+             INSERT INTO ladders (code, name, description, universe_id, start_time, end_time)
+             VALUES ('s', 'Spring', '', 1, now() AT TIME ZONE 'UTC' - INTERVAL '1 day',
+                     now() AT TIME ZONE 'UTC' + INTERVAL '1 day');
              INSERT INTO space_dock_wrecks (planet_id, user_id, ships, expires_at)
              SELECT id, user_id, '{\"light_fighter\": 4}', now() + INTERVAL '1 hour' FROM planets;
              INSERT INTO moons (universe_id, planet_id, user_id, name, diameter, total_fields,
@@ -70,8 +78,13 @@ async fn seed(
         one("SELECT id FROM moons WHERE user_id = $1 AND $2 > 0").await,
     );
     let planet = ids["planetId"];
-    let position = i64::from(4 + anna.id % 10);
+    // Cyn's place: fleets and missiles of Anna can fly there.
+    let position = i64::from(4 + cyn.id % 10);
     ids.extend([("galaxy", 3), ("system", 77), ("position", position)]);
+    ids.insert(
+        "seasonId",
+        one("SELECT id FROM ladders WHERE $1 > 0 AND $2 > 0").await,
+    );
 
     ids.insert(
         "combat",
@@ -139,7 +152,29 @@ async fn seed(
     let alliance = ok(app, "POST", "/api/alliances", anna, Some(input)).await;
     ids.insert("allianceId", alliance["id"].as_i64().unwrap());
     let apply = format!("/api/alliances/{}/applications", ids["allianceId"]);
+    // Only allies attack together. The application of Cyn stays open.
     ok(app, "POST", &apply, ben, Some(json!({}))).await;
+    let application = one("SELECT id FROM alliance_applications WHERE user_id = $2 AND $1 > 0");
+    let accept = format!("/api/alliance/applications/{}/accept", application.await);
+    ok(app, "POST", &accept, anna, Some(json!({}))).await;
+    ok(app, "POST", &apply, cyn, Some(json!({}))).await;
+
+    let attack = json!({
+        "commandId": "a", "mission": "attack", "originPlanetId": planet.to_string(),
+        "targetKind": "planet", "targetGalaxy": 3, "targetSystem": 77, "targetPosition": position,
+        "ships": [{"shipType": "cruiser", "count": 5}]
+    });
+    let attack = ok(app, "POST", "/api/fleet/send", anna, Some(attack)).await;
+    let fleet = json!({"fleetId": attack["fleet"]["fleetId"]});
+    let group = ok(app, "POST", "/api/acs", anna, Some(fleet)).await;
+    ids.insert("groupId", group["groupId"].as_i64().unwrap());
+    let invite = format!("/api/acs/{}/invitations", ids["groupId"]);
+    ok(app, "POST", &invite, anna, Some(json!({"username": "Ben"}))).await;
+    ids.insert(
+        "bensPlanet",
+        one("SELECT id FROM planets WHERE user_id = $2 AND $1 > 0").await,
+    );
+
     let offer = json!({
         "commandId": "o", "planetId": planet,
         "offered": {"resource": "metal", "amount": 3000},
@@ -148,6 +183,23 @@ async fn seed(
     let listing = ok(app, "POST", "/api/marketplace/listings", anna, Some(offer)).await;
     ids.insert("listingId", listing["listing"]["id"].as_i64().unwrap());
     ids
+}
+
+/// Arguments that are no ids.
+fn other_example(name: &str) -> Option<Value> {
+    Some(match name {
+        "buildingType" => json!("metal_mine"),
+        "unitType" => json!("small_cargo"),
+        "quantity" | "missiles" | "deathstars" => json!(2),
+        "mission" => json!("transport"),
+        "target" => json!("planet"),
+        "ships" => json!({"small_cargo": 1}),
+        "offeredResource" => json!("metal"),
+        "wantedResource" => json!("crystal"),
+        "offeredAmount" => json!(3_000),
+        "wantedAmount" => json!(2_000),
+        _ => return None,
+    })
 }
 
 fn arguments(tool: &Tool, ids: &BTreeMap<&'static str, i64>) -> Map<String, Value> {
@@ -161,17 +213,20 @@ fn arguments(tool: &Tool, ids: &BTreeMap<&'static str, i64>) -> Map<String, Valu
                 ("reportId", "get_missile_report") => "missile",
                 (name, _) => name,
             };
-            let id = ids
+            let example = ids
                 .get(key)
-                .unwrap_or_else(|| panic!("no example for {key} of {}", tool.name));
-            (param.name.to_string(), json!(id))
+                .map(|id| json!(id))
+                .or_else(|| other_example(key));
+            let example =
+                example.unwrap_or_else(|| panic!("no example for {key} of {}", tool.name));
+            (param.name.to_string(), example)
         })
         .collect()
 }
 
 /// Data and status of a route as the tool would hand them on.
-async fn by_route(app: &Router, actor: &Actor, target: &str) -> (u16, Value) {
-    let (status, mut body) = call(app, "GET", target, actor, None).await;
+async fn by_route(app: &Router, actor: &Actor, wire: &Wire) -> (u16, Value) {
+    let (status, mut body) = call(app, wire.method, &wire.target, actor, wire.body.clone()).await;
     let status = status.as_u16();
     let data = if status == 200 {
         match body.get_mut("data") {
@@ -203,13 +258,13 @@ async fn compare(
     tool: &Tool,
     given: &Map<String, Value>,
 ) -> u16 {
-    let target = tool.target(given).unwrap();
+    let target = tool.request(given, i64::from(actor.id)).unwrap();
     let mut last = (Value::Null, Value::Null);
     for _ in 0..5 {
         let before = by_route(app, actor, &target).await;
         let (failed, data) = by_tool(client, tool.name, given).await;
         let after = by_route(app, actor, &target).await;
-        assert_eq!(before.0, after.0, "{target}");
+        assert_eq!(before.0, after.0, "{target:?}");
         assert_eq!(failed, before.0 != 200, "{}: {data}", tool.name);
         if data == before.1 || data == after.1 {
             return before.0;
@@ -217,7 +272,7 @@ async fn compare(
         last = (data, after.1);
     }
     panic!(
-        "{} differs from {target}:\n{}\n{}",
+        "{} differs from {target:?}:\n{}\n{}",
         tool.name, last.0, last.1
     );
 }
@@ -231,23 +286,34 @@ async fn every_player_tool_answers_as_its_route() {
     // A stranger, and one whose rights on the staff side must not matter here.
     let cyn = sign_in(&db, "Cyn", "player").await;
     let boss = sign_in(&db, "Boss", "superadmin").await;
-    let ids = seed(&db, &app, &anna, &ben).await;
+    let ids = seed(&db, &app, &anna, &ben, &cyn).await;
     set_policy(&db, &everything()).await;
     let servers = Servers::of(&db).await;
 
+    let reading = || tools_of(Server::Player).filter(|tool| !tool.writes);
     let mut private = 0;
     for actor in [&anna, &ben, &cyn, &boss] {
         let secret = player_token(&db.database(), actor.id, 1).await;
         let client = connect(&servers.player, &secret).await;
         let offered = names(&client).await;
         assert_eq!(offered.len(), tools_of(Server::Player).count());
-        for tool in tools_of(Server::Player) {
-            let given = arguments(tool, &ids);
+        for tool in reading() {
+            let mut given = arguments(tool, &ids);
+            // Nobody joins their own attack or accepts their own offer.
+            let for_ben = ["get_joint_attack_preview", "get_market_acceptance_quote"];
+            let owner = if for_ben.contains(&tool.name) {
+                given.insert("planetId".to_string(), json!(ids["bensPlanet"]));
+                &ben
+            } else {
+                &anna
+            };
             let status = compare(&app, actor, &client, tool, &given).await;
-            if actor.id == anna.id {
+            if actor.id == owner.id {
                 assert_eq!(status, 200, "{} has nothing to compare", tool.name);
             } else if status != 200 {
-                assert!([403, 404].contains(&status), "{}: {status}", tool.name);
+                let own_offer = tool.name == for_ben[1] && actor.id == anna.id;
+                let expected: &[u16] = if own_offer { &[409] } else { &[403, 404] };
+                assert!(expected.contains(&status), "{}: {status}", tool.name);
                 private += 1;
             }
             // Filters reach the route under the right name: it refuses others.
@@ -272,9 +338,14 @@ async fn compare_filters(
     for param in tool.params.iter().filter(|param| !param.required) {
         let values = match param.kind {
             Kind::Number { min, max } => vec![json!(min), json!(max)],
+            // A number or one word.
+            Kind::Text { .. } if param.name == "page" => vec![json!("1"), json!("own")],
             Kind::Text { max } => vec![json!("a"), json!("x".repeat(max))],
             Kind::Choice(words) => words.iter().map(|word| json!(word)).collect(),
             Kind::Flag => vec![json!(true), json!(false)],
+            Kind::NumberOrNull { .. } | Kind::Units { .. } => {
+                unreachable!("no filter of {} has such a value", tool.name)
+            }
         };
         for value in values {
             let mut given = given.clone();
@@ -284,7 +355,9 @@ async fn compare_filters(
             // An id may belong to nobody, and universes differ in size.
             let expected = match param.name {
                 "galaxy" | "system" => 400,
-                name if name.ends_with("Id") => 404,
+                name if name.ends_with("Id") && tool.method == "GET" => 404,
+                // A fleet or an offer can be impossible in many ways.
+                _ if tool.method == "POST" => status,
                 _ => 200,
             };
             assert!(
@@ -305,7 +378,7 @@ async fn every_staff_tool_asks_for_the_right_of_its_route() {
     for tool in tools_of(Server::Staff) {
         let entry = table
             .iter()
-            .find(|entry| entry.method == "GET" && entry.path == tool.route)
+            .find(|entry| entry.method == tool.method && entry.path == tool.route)
             .unwrap_or_else(|| panic!("{} has no route", tool.name));
         let AdminPolicy::Permission {
             permission,
@@ -316,7 +389,8 @@ async fn every_staff_tool_asks_for_the_right_of_its_route() {
             panic!("{} leads to a route without a permission", tool.name);
         };
         assert_eq!(Some(permission), tool.permission, "{}", tool.name);
-        assert!(!step_up, "{}", tool.name);
+        // What the route wants a proof for never happens without a second person.
+        assert!(!step_up || tool.approval, "{}", tool.name);
     }
 
     let db = TestDatabase::create().await;
@@ -332,10 +406,40 @@ async fn every_staff_tool_asks_for_the_right_of_its_route() {
         .await
         .unwrap()
         .get(0);
-    let ids = BTreeMap::from([
+    let bot: i32 = client
+        .query_one(
+            "WITH account AS (
+                INSERT INTO users (username, email, password_hash, universe_id, is_bot)
+                VALUES ('Vega [BOT]', 'vega@bots.invalid', '!', 1, TRUE) RETURNING id)
+             INSERT INTO bots (user_id, personality, difficulty, seed, active_from_hour,
+                               active_hours, actions_per_hour, created_by)
+             SELECT id, 'miner', 5, 1, 0, 24, 6, $1 FROM account RETURNING user_id",
+            &[&subject.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    client
+        .execute(
+            "INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+             VALUES (1, 'anticheat', $1::INTEGER, $1)",
+            &[&subject.id],
+        )
+        .await
+        .unwrap();
+    let cheat_case: i64 = client
+        .query_one(
+            "SELECT id FROM moderation_cases WHERE subject_kind = 'anticheat'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut ids = BTreeMap::from([
         ("userId", i64::from(subject.id)),
         ("caseId", case),
         ("universeId", 1),
+        ("botId", i64::from(bot)),
     ]);
     set_policy(&db, &everything()).await;
     let servers = Servers::of(&db).await;
@@ -352,12 +456,25 @@ async fn every_staff_tool_asks_for_the_right_of_its_route() {
     for role in &roles {
         let actor = sign_in(&db, &format!("S{role}"), role).await;
         let secret = staff_token(&db, &actor).await;
+        let request: i64 = client
+            .query_one(
+                "INSERT INTO mcp_approvals (user_id, tool, permission, command_id, arguments)
+                 VALUES ($1, 'ban_player', 'user:ban', 'request-1', '{}') RETURNING id",
+                &[&actor.id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        ids.insert("approvalId", request);
         let connection = connect(&servers.staff, &secret).await;
         let offered = names(&connection).await;
-        for tool in tools_of(Server::Staff) {
-            let given = arguments(tool, &ids);
-            let target = tool.target(&given).unwrap();
-            let (status, answer) = call(&app, "GET", &target, &actor, None).await;
+        for tool in tools_of(Server::Staff).filter(|tool| !tool.writes) {
+            let mut given = arguments(tool, &ids);
+            if tool.name == "get_cheat_case" {
+                given.insert("caseId".to_string(), json!(cheat_case));
+            }
+            let wire = tool.request(&given, i64::from(actor.id)).unwrap();
+            let (status, answer) = call(&app, "GET", &wire.target, &actor, None).await;
             let listed = offered.iter().any(|name| name == tool.name);
             assert_eq!(
                 listed,

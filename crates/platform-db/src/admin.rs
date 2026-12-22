@@ -41,6 +41,7 @@ pub use promotions::*;
 pub use settings::*;
 pub use views::*;
 
+use crate::rbac::without_secrets;
 use crate::{
     notify, Database, FleetWriteError, GameplayCompletionKind, GameplayWriteError,
     NotificationInput, NotifyError, StaffAction, StaffActionSpec, StaffActor, StaffError,
@@ -823,6 +824,11 @@ impl Database {
         if change.needs_reason() && reason.is_empty() {
             return Err(action.refuse(StaffError::Invalid("reason_required")).await);
         }
+        if let (Some(setting), true) = (change.setting(), actor.is_mcp()) {
+            if self.setting_limits_assistants(setting).await? {
+                return Err(action.refuse(StaffError::PermissionDenied).await);
+            }
+        }
         let done = async {
             let transaction = action.transaction();
             // Never wait for long: somebody is looking at a form.
@@ -830,6 +836,10 @@ impl Database {
                 .batch_execute("SET LOCAL lock_timeout = '5s'")
                 .await?;
             if let Some(answer) = claim_command(transaction, staff_id, request, reason).await? {
+                if actor.approval().is_some() || actor.is_rehearsal() {
+                    // Done before in another way, so there is nothing to approve.
+                    return Err(StaffError::Conflict("command_id_reused"));
+                }
                 return Ok(Err(answer));
             }
             let work = Work {
@@ -850,6 +860,22 @@ impl Database {
         }
         .await;
         match done {
+            // Dropping the action undoes it. The answer is what it did.
+            Ok(Ok(done)) if actor.is_rehearsal() => {
+                let mut seen = action.described();
+                let player = seen["target"]["playerId"]
+                    .as_i64()
+                    .and_then(|id| i32::try_from(id).ok());
+                let name = action
+                    .transaction()
+                    .query_opt("SELECT username::TEXT FROM users WHERE id = $1", &[&player])
+                    .await?;
+                seen["target"]["playerName"] = json!(name.map(|row| row.get::<_, String>(0)));
+                seen["reason"] = json!(reason);
+                seen["before"] = without_secrets(done.before);
+                seen["after"] = without_secrets(done.after);
+                Ok(seen)
+            }
             Ok(Ok(done)) => {
                 // Known only now for something that was just created.
                 for created in [
@@ -864,6 +890,7 @@ impl Database {
                         action.set_target_id(id);
                     }
                 }
+                action.set_answer(done.answer.clone());
                 action.finish(Some(done.before), Some(done.after)).await?;
                 Ok(done.answer)
             }

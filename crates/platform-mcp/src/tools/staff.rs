@@ -1,14 +1,14 @@
-//! Tools of the staff server. Each asks for the same permission as its route,
-//! and the route hides universes that the permission does not cover.
+//! Tools of the staff server that read. Each asks for the same permission as
+//! its route, and the route hides universes that the permission does not cover.
 //!
 //! Left out on purpose: roles, staff, sign-in security, payments, privacy
-//! requests, the audit export and the MCP policy itself. Bots have no admin
-//! routes yet.
+//! requests, the audit export and the MCP policy itself.
 
 use platform_auth::Permission;
 use platform_policy::Server;
 
-use super::{filter, id, Kind, Param, Tool, ANY_ID, LARGE_ID};
+use super::{filter, id, large_id, Kind, Param, Tool, ANY_ID, LARGE_ID};
+use crate::measures::NOTHING;
 
 pub const SCOPES: &[(&str, &str)] = &[
     ("players:read", "Look up players and their accounts"),
@@ -20,6 +20,29 @@ pub const SCOPES: &[(&str, &str)] = &[
         "Figures, the state of the services, stuck fleets and failed orders",
     ),
     ("audit:read", "The audit log of the staff"),
+    ("bots:read", "Bots and what they do"),
+    (
+        "approvals:read",
+        "What became of your own requests that need the approval of a colleague",
+    ),
+    (
+        "players:write",
+        "Ask for bans, warnings, mutes and changes of what players own",
+    ),
+    (
+        "cases:write",
+        "Take cases, add notes, and ask for decisions about them",
+    ),
+    ("settings:write", "Ask for changes of settings"),
+    (
+        "universes:write",
+        "Ask for changes of universes, maintenance and incidents",
+    ),
+    (
+        "fleets:write",
+        "Retry stuck fleets, and ask to call fleets back",
+    ),
+    ("bots:write", "Ask for changes of bots"),
 ];
 
 const fn tool(
@@ -35,10 +58,18 @@ const fn tool(
         description,
         server: Server::Staff,
         scope,
+        method: "GET",
         route,
         permission: Some(permission),
         params,
+        fixed: &[],
+        own: None,
         marks: false,
+        writes: false,
+        approval: false,
+        takes_command: false,
+        names_price: false,
+        moves: NOTHING,
     }
 }
 
@@ -246,5 +277,83 @@ pub const TOOLS: &[Tool] = &[
             LIMIT,
         ],
         "What staff have done, newest first.",
+    ),
+    tool(
+        "list_bots",
+        "bots:read",
+        "/api/admin/bots",
+        Permission::BotManage,
+        &[
+            filter("universeId", "universeId", LARGE_ID, "Only bots of this universe"),
+            filter(
+                "state",
+                "state",
+                Kind::Choice(&["active", "paused", "removing", "removed"]),
+                "Only bots in this state",
+            ),
+            filter("after", "after", ANY_ID, "nextAfter of the previous page"),
+            LIMIT,
+        ],
+        "The bots with their settings, scores and failures.",
+    ),
+    tool(
+        "get_bot_overview",
+        "bots:read",
+        "/api/admin/bots/overview",
+        Permission::BotManage,
+        &[],
+        "How many bots each universe has, and whether they keep up.",
+    ),
+    tool(
+        "list_bot_turns",
+        "bots:read",
+        "/api/admin/bots/:id/turns",
+        Permission::BotManage,
+        &[id("botId", "id", "Id from list_bots")],
+        "The last turns of one bot, and why it did what it did.",
+    ),
+    tool(
+        "list_cheat_cases",
+        "cases:read",
+        "/api/admin/anticheat/cases",
+        Permission::ReportsRead,
+        &[
+            filter("status", "status", Kind::Choice(&["open", "closed"]), "Only these cases"),
+            BEFORE,
+            LIMIT,
+        ],
+        "Cases that the anti-cheat rules opened.",
+    ),
+    tool(
+        "get_cheat_case",
+        "cases:read",
+        "/api/admin/anticheat/cases/:id",
+        Permission::ReportsRead,
+        &[large_id("caseId", "id", "Id from list_cheat_cases")],
+        "One anti-cheat case with its findings. The audit log records that you opened it.",
+    ),
+    tool(
+        "list_appeals",
+        "cases:read",
+        "/api/admin/anticheat/appeals",
+        Permission::ReportsRead,
+        &[BEFORE, LIMIT],
+        "Appeals of banned players. The audit log records that you opened them.",
+    ),
+    tool(
+        "list_approval_requests",
+        "approvals:read",
+        "/api/admin/mcp/requests",
+        Permission::McpUse,
+        &[BEFORE, LIMIT],
+        "Your own requests that needed a colleague's approval, newest first.",
+    ),
+    tool(
+        "get_approval_request",
+        "approvals:read",
+        "/api/admin/mcp/requests/:id",
+        Permission::McpUse,
+        &[large_id("approvalId", "id", "Id from the answer that said waiting")],
+        "Whether one of your requests is approved, refused or expired, and what came of it.",
     ),
 ];

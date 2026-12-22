@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+game-economy = { path = "../game-economy" }
 platform-auth = { path = "../platform-auth" }
 platform-policy = { path = "../platform-policy" }
 serde_json = "1"

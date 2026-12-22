@@ -120,7 +120,21 @@ async fn a_policy_is_edited_compared_and_taken_back() {
     let page = site.get(&boss, POLICY).await;
     assert_eq!(page["unreadable"], Value::Null);
     assert_eq!(page["document"]["servers"]["staff"], false);
-    assert!(page["tools"].as_array().unwrap().len() > 40);
+    let tools = page["tools"].as_array().unwrap();
+    assert!(tools.len() > 40);
+    let tool = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
+    let marks = |name: &str| {
+        let tool = tool(name);
+        [&tool["writes"], &tool["needsApproval"], &tool["approvable"]].map(|mark| mark == true)
+    };
+    assert_eq!(marks("list_fleets"), [false; 3]);
+    assert_eq!(marks("send_fleet"), [true, false, false]);
+    assert_eq!(marks("assign_case"), [true, false, true]);
+    assert_eq!(marks("ban_player"), [true; 3]);
+    assert_eq!(
+        tool("build_building")["measures"],
+        json!(["total.ships", "total.resources"])
+    );
     let (status, _) = site.ask(&moderator, "GET", POLICY, Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -140,6 +154,18 @@ async fn a_policy_is_edited_compared_and_taken_back() {
             "roles",
         ),
         (json!({"id": "players-read", "effect": "deny"}), "id"),
+        // The price of a building is not known before it is ordered.
+        (
+            json!({"id": "x", "effect": "allow", "servers": ["player"],
+                   "tools": ["build_building"], "budgets": [
+                       {"measure": "value", "amount": 5, "seconds": 60, "per": "person"}]}),
+            "budgets",
+        ),
+        (
+            json!({"id": "x", "effect": "needsApproval", "servers": ["player"],
+                   "tools": ["send_fleet"]}),
+            "effect",
+        ),
         (
             json!({"id": "x", "effect": "deny", "tolls": []}),
             "document",
@@ -269,8 +295,13 @@ async fn the_test_tool_names_the_deciding_rule_and_works_on_drafts() {
         expect("deny", "arguments", Value::Null)
     );
     assert_eq!(
-        test(json!({"tool": "send_fleet"})).await,
+        test(json!({"tool": "no_such_tool"})).await,
         expect("deny", "unknown_tool", Value::Null)
+    );
+    // The first policy lets nobody change anything.
+    assert_eq!(
+        test(json!({"tool": "send_fleet"})).await,
+        expect("deny", "no_rule", Value::Null)
     );
     assert_eq!(
         test(json!({"server": "staff", "tool": "list_cases"})).await,
@@ -288,6 +319,17 @@ async fn the_test_tool_names_the_deciding_rule_and_works_on_drafts() {
     assert_eq!(
         test(staff("list_cases", 23 * 3_600)).await,
         expect("deny", "rule", json!("nights"))
+    );
+    // What would act on a player waits for a person, whatever the rule says.
+    let warn = |rules: Value| {
+        json!({"server": "staff", "tool": "warn_player", "atUnix": 12 * 3_600,
+               "arguments": {"userId": 1, "reason": "x", "commandId": "command-1"},
+               "document": {"format": 1, "servers": {"player": true, "staff": true}, "rules": rules}})
+    };
+    let allow = json!([{"id": "all", "effect": "allow"}]);
+    assert_eq!(
+        test(warn(allow)).await,
+        expect("needs_approval", "rule", json!("all"))
     );
     // The policy allows it, the role does not.
     assert_eq!(
