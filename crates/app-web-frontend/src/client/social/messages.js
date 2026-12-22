@@ -9,6 +9,8 @@
       finish(list);
     } catch (error) { failure(list, error, reload); }
     const form = $('#compose-form', root);
-    form.addEventListener('submit', async (event) => { event.preventDefault(); const data = Object.fromEntries(new FormData(form)); try { const result = await api('/api/messages/send', { method: 'POST', body: jsonBody(data) }); feedback(form, `Message queued as ${result.messageId}.`); form.reset(); } catch (error) { feedback(form, error.message, true); } });
+    // One key for one message, so that sending the same again after an error stores it once.
+    let pending = null;
+    form.addEventListener('submit', async (event) => { event.preventDefault(); const data = Object.fromEntries(new FormData(form)); const written = JSON.stringify(data); if (pending?.written !== written) pending = { written, commandId: globalThis.crypto?.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}` }; try { await api('/api/messages/send', { method: 'POST', body: jsonBody({ ...data, commandId: pending.commandId }) }); pending = null; feedback(form, 'Message sent.'); form.reset(); } catch (error) { feedback(form, error.message, true); } });
   }
 

@@ -16,7 +16,7 @@ use super::{
     Notice,
 };
 use crate::gameplay::lock_planet;
-use crate::Database;
+use crate::{player_has_blocked, BlockArea, Database};
 
 /// Applications one player can have open at a time.
 const MAX_OPEN_APPLICATIONS: i64 = 5;
@@ -357,6 +357,10 @@ impl Database {
             .await?
             .ok_or(AllianceError::NotFound("Player"))?;
         let invited_id = invited.get::<_, i32>("id");
+        // The same answer as for an unknown name: a block is never revealed.
+        if player_has_blocked(&*transaction, invited_id, user_id, BlockArea::Invitations).await? {
+            return Err(AllianceError::NotFound("Player"));
+        }
         if invited.get::<_, Option<i32>>("alliance_id").is_some() {
             return Err(AllianceError::Conflict(
                 "This player is already in an alliance",

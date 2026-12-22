@@ -178,9 +178,18 @@ impl Database {
             (
                 "messages",
                 "messages",
-                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
-                 FROM (SELECT messages.* FROM messages
-                       WHERE (from_user_id = $2 OR to_user_id = $2)
+                // Without what the other side did with the message: read or deleted it.
+                // A circular is one row for each member; only the player's own copy.
+                "SELECT COALESCE(jsonb_agg(row_data.data ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT message.id,
+                              CASE WHEN message.to_user_id = $2
+                                   THEN to_jsonb(message) - ARRAY['sender_deleted_at', 'command_id']
+                                   ELSE to_jsonb(message) - ARRAY['recipient_deleted_at', 'is_read']
+                              END AS data
+                       FROM messages AS message
+                       WHERE (message.to_user_id = $2
+                              OR (message.from_user_id = $2
+                                  AND message.message_type <> 'alliance_circular'))
                          AND EXISTS (SELECT 1 FROM users
                                      WHERE universe_id = $1 AND id = $2)) AS row_data",
             ),

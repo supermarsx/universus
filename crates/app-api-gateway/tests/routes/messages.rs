@@ -1,3 +1,5 @@
+//! Without a database. The routes with one are in `messages_postgres.rs`.
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
@@ -6,42 +8,38 @@ use tower::ServiceExt;
 use super::*;
 
 #[tokio::test]
-async fn messages_unread_count_returns_success_envelope() {
+async fn messages_are_unavailable_without_a_database() {
     let app = build_router(TEST_SERVICE_NAME);
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/messages/unread-count")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], true);
-    assert_eq!(body["data"]["unreadCount"], 1);
+    for uri in [
+        "/api/messages",
+        "/api/messages/unread-count",
+        "/api/messages/1",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {}", dev_token()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert!(response_json(response).await.get("data").is_none());
+    }
 }
 
 #[tokio::test]
-async fn messages_send_reports_not_implemented_instead_of_queued() {
+async fn a_message_that_is_not_stored_is_not_reported_as_sent() {
     let app = build_router(TEST_SERVICE_NAME);
-    let sent = post_as_commander(
-        app.clone(),
+    let response = post_as_commander(
+        app,
         "/api/messages/send",
-        json!({ "to": "Vanguard", "subject": "Hello", "body": "Are you there?" }),
+        json!({ "commandId": "k1", "to": "Vanguard", "subject": "Hello", "body": "Hi" }),
     )
     .await;
-    assert_not_implemented(sent).await;
-
-    let empty = post_as_commander(
-        app.clone(),
-        "/api/messages/send",
-        json!({ "to": " ", "subject": "Hello", "body": "Are you there?" }),
-    )
-    .await;
-    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response_json(response).await["success"], false);
 }
