@@ -20,7 +20,7 @@ Status legend: [done], [partial], [missing]
 - [done] `platform-proto` — ApiRequest/Response, 18-variant GameEvent enum, WorkerTask/Result, RealtimeMessage, ServiceHealth, pagination. (18 tests)
 
 ## Adapter crates (stub → full implementation)
-- [done] `adapter-provider-payments` — PaymentProvider trait, LoggingPaymentProvider, product catalog, webhook parsing/verification. (32 tests)
+- [done] `adapter-provider-payments`: Stripe, PayPal, Adyen and Mollie behind one interface, tested against local fakes; not yet verified in the gateways' sandboxes.
 - [done] `adapter-provider-bot` — 6 BotPersonality types, BotDecisionEngine AI, BotScheduler, activity simulation. (25 tests)
 - [done] `adapter-http-compat` — HttpCompatAdapter trait, LegacyCompatAdapter, PathMapper, camelCase/snake_case conversion. (26 tests)
 
@@ -42,7 +42,6 @@ Status legend: [done], [partial], [missing]
 - [done] Documented how `platform-adapter` consumes JSON registry metadata (`driver`, `tenant`, `url/path`, `lease_resource_hint`, diagnostics tags) and maps lease hints into `platform-consensus` guards.
 - [done] `adapter-http-compat` now provides `HttpCompatAdapter` trait with `SnakeToCamelAdapter`, `CamelToSnakeAdapter`, and `PassthroughAdapter` implementations for JSON key format conversion.
 - [done] `adapter-provider-bot` now provides `BotProviderAdapter` with bot registration, webhook management, and event logging.
-- [done] `adapter-provider-payments` now provides `PaymentsProviderAdapter` with full transaction lifecycle (create, complete, fail, refund) and revenue tracking.
 
 ## Runtime & sharding platform
 - [partial] `platform-sharding` now captures shard ownership, lease-backed leaders, and tenant placement; `app-sharding-worker` now syncs shard leader/catalog state, with deeper scheduler/runtime interoperability still pending.

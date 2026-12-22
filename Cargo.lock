@@ -49,8 +49,26 @@ dependencies = [
 name = "adapter-provider-payments"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-payments",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "crc32fast",
+ "hex",
+ "hmac",
+ "log",
+ "platform-auth",
+ "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "url",
+ "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
