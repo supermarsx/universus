@@ -192,16 +192,23 @@ pub(super) fn universe_of(user: &platform_auth::AuthUser) -> Result<i64, Rejecti
 }
 
 pub(super) fn refuse(error: StaffError) -> Rejection {
-    let message = match &error {
-        StaffError::NotFound => "There is no such token",
-        StaffError::SessionRequired => "Sign in again",
-        StaffError::Invalid("name") => "The name must have 1 to 60 characters",
-        StaffError::Invalid("scopes") => "Choose at least one of the listed scopes",
-        StaffError::Invalid("days") => "The token cannot live that long",
-        StaffError::Invalid("limit") => "A page has 1 to 100 entries",
-        StaffError::Conflict("too_many_tokens") => {
-            "You have as many tokens as you may have. Revoke one first."
-        }
+    let (code, message) = match &error {
+        StaffError::NotFound => ("token_not_found", "There is no such token"),
+        StaffError::SessionRequired => ("session_over", "Sign in again"),
+        StaffError::Invalid("name") => (
+            "token_name_invalid",
+            "The name must have 1 to 60 characters",
+        ),
+        StaffError::Invalid("scopes") => (
+            "token_scopes_missing",
+            "Choose at least one of the listed scopes",
+        ),
+        StaffError::Invalid("days") => ("token_days_invalid", "The token cannot live that long"),
+        StaffError::Invalid("limit") => ("invalid_request", "A page has 1 to 100 entries"),
+        StaffError::Conflict("too_many_tokens") => (
+            "too_many_tokens",
+            "You have as many tokens as you may have. Revoke one first.",
+        ),
         _ => {
             tracing::error!(%error, "MCP token request failed");
             return service_unavailable("MCP tokens are unavailable").into();
@@ -211,5 +218,5 @@ pub(super) fn refuse(error: StaffError) -> Rejection {
         StaffError::SessionRequired => StatusCode::UNAUTHORIZED,
         _ => StatusCode::from_u16(error.status()).unwrap_or(StatusCode::BAD_REQUEST),
     };
-    refusal(status, error.code(), message).into()
+    refusal(status, code, message).into()
 }

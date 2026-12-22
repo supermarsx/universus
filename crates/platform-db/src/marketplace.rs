@@ -31,6 +31,7 @@ use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDeli
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
 use crate::fleet::types::{UNIVERSE_MERGING, UNIVERSE_NOT_ONLINE};
 use crate::gameplay::lock_planet;
+use crate::waits::seconds_left;
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult,
     GameplayWriteError, MergeAnnouncement, NotificationInput, UniversePlayAccess,
@@ -939,11 +940,13 @@ async fn ensure_listing_limits(
     // Until the newest `per_hour`-th listing is an hour old.
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        created_at + INTERVAL '1 hour' - clock_timestamp())))::BIGINT AS wait
-             FROM market_listings
-             WHERE seller_id = $1 AND created_at > clock_timestamp() - INTERVAL '1 hour'
-             ORDER BY created_at DESC, id DESC OFFSET $2 LIMIT 1",
+            &format!(
+                "SELECT GREATEST(1, {}) AS wait
+                 FROM market_listings
+                 WHERE seller_id = $1 AND created_at > clock_timestamp() - INTERVAL '1 hour'
+                 ORDER BY created_at DESC, id DESC OFFSET $2 LIMIT 1",
+                seconds_left("created_at", "3600")
+            ),
             &[&user_id, &(settings.per_hour - 1)],
         )
         .await?;

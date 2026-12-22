@@ -18,6 +18,7 @@ use tokio_postgres::Transaction;
 use crate::fleet::config::load_fleet_server_config;
 use crate::fleet::launch::planet_limit;
 use crate::fleet::types::map_fleet_db_error;
+use crate::waits::seconds_left;
 use crate::{
     load_balance_settings, Database, DbResult, FleetWriteError, MarketError, PrivacyError,
     PrivacyRequestCreateInput, PrivacyRequestType,
@@ -96,10 +97,7 @@ pub(crate) async fn ensure_bot_limits(
         transaction
             .query_opt(
                 &format!(
-                    "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                                departed_at + $3::BIGINT * INTERVAL '1 second'
-                                - clock_timestamp()
-                            )))::BIGINT AS wait
+                    "SELECT GREATEST(1, {wait}) AS wait
                      FROM (
                          SELECT user_id, target_owner_id, departed_at, id::BIGINT AS id
                          FROM fleets WHERE mission_type = ANY ($4)
@@ -111,7 +109,8 @@ pub(crate) async fn ensure_bot_limits(
                        AND $1::INTEGER IS NOT NULL AND $2::INTEGER IS NOT NULL
                        AND ({matching})::BOOLEAN
                      ORDER BY departed_at DESC, id DESC
-                     OFFSET $5 LIMIT 1"
+                     OFFSET $5 LIMIT 1",
+                    wait = seconds_left("departed_at", "$3::BIGINT")
                 ),
                 &[
                     &attacker,

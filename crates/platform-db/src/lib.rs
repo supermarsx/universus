@@ -42,6 +42,7 @@ mod schema;
 mod shards;
 mod themes;
 mod universes;
+mod waits;
 
 pub use acs_groups::*;
 pub use analytics::*;

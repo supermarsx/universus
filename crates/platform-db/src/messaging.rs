@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
+use crate::waits::seconds_left;
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, Database, NotificationInput,
     NotifyError,
@@ -750,11 +751,13 @@ pub async fn file_player_report(
     }
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        reported_at + INTERVAL '1 hour' - clock_timestamp())))::BIGINT AS wait
-             FROM moderation_reports
-             WHERE reporter_id = $1 AND reported_at > statement_timestamp() - INTERVAL '1 hour'
-             ORDER BY reported_at DESC OFFSET $2 LIMIT 1",
+            &format!(
+                "SELECT GREATEST(1, {}) AS wait
+                 FROM moderation_reports
+                 WHERE reporter_id = $1 AND reported_at > statement_timestamp() - INTERVAL '1 hour'
+                 ORDER BY reported_at DESC OFFSET $2 LIMIT 1",
+                seconds_left("reported_at", "3600")
+            ),
             &[&report.reporter_id, &(MAX_REPORTS_PER_HOUR - 1)],
         )
         .await?;
@@ -900,13 +903,14 @@ async fn ensure_send_limit(transaction: &Transaction<'_>, sender_id: i32) -> Mes
     let limit = send_limit(transaction).await?;
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        sent_at + $2::BIGINT * INTERVAL '1 second' - clock_timestamp()
-                    )))::BIGINT AS wait
-             FROM messages
-             WHERE from_user_id = $1 AND message_type = 'player_message'
-               AND sent_at > statement_timestamp() - $2::BIGINT * INTERVAL '1 second'
-             ORDER BY sent_at DESC OFFSET $3 LIMIT 1",
+            &format!(
+                "SELECT GREATEST(1, {}) AS wait
+                 FROM messages
+                 WHERE from_user_id = $1 AND message_type = 'player_message'
+                   AND sent_at > statement_timestamp() - $2::BIGINT * INTERVAL '1 second'
+                 ORDER BY sent_at DESC OFFSET $3 LIMIT 1",
+                seconds_left("sent_at", "$2::BIGINT")
+            ),
             &[&sender_id, &SEND_WINDOW_SECONDS, &(limit - 1)],
         )
         .await?;

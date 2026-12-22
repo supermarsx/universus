@@ -11,9 +11,12 @@ use app_api_gateway::refusals;
 
 /// Route files whose refusals players see.
 const ROUTES: &[&str] = &[
+    "account",
     "achievements",
     "acs",
+    "ads",
     "alliance",
+    "mcp",
     "chat",
     "colonies",
     "debris",
@@ -423,6 +426,44 @@ fn every_refusal_has_a_code_and_an_english_text() {
     assert!(seen > 400, "the walk found only {seen} refusals");
     let idle: Vec<_> = exempt.difference(&used).collect();
     assert!(idle.is_empty(), "no longer refused: {idle:?}");
+}
+
+/// Codes that a route writes itself, beside the table. `universe.rs` is not
+/// walked, because all but these are for staff.
+#[test]
+fn codes_written_by_the_routes_have_an_english_text() {
+    let told = told();
+    for (route, codes) in [
+        ("ads", &["consent_changed"][..]),
+        (
+            "mcp",
+            &[
+                "invalid_request",
+                "session_over",
+                "token_days_invalid",
+                "token_name_invalid",
+                "token_not_found",
+                "token_scopes_missing",
+                "too_many_tokens",
+            ],
+        ),
+        (
+            "universe",
+            &[
+                "universe_closed",
+                "universe_maintenance",
+                "universe_merging",
+                "universe_not_open",
+            ],
+        ),
+    ] {
+        let path = crates().join(format!("app-api-gateway/src/routes/{route}.rs"));
+        let source = std::fs::read_to_string(path).unwrap();
+        for code in codes {
+            assert!(source.contains(&format!("\"{code}\"")), "{route}: {code}");
+            assert!(told.contains(*code), "{code} has no text");
+        }
+    }
 }
 
 #[test]

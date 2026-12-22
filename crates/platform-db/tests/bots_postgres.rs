@@ -421,6 +421,10 @@ async fn raids_between_people_and_bots_have_limits() {
         }
     }
     assert_eq!(second, 2, "those that had not attacked yet");
+    // Launch times are rounded to the second, so one can lie a moment ahead.
+    // Nobody waits longer than the day for it.
+    yard.run("UPDATE fleets SET departed_at = clock_timestamp() + INTERVAL '3 seconds'")
+        .await;
     // The preview says the same as the launch.
     is_limited(
         database

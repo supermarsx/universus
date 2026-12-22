@@ -27,6 +27,7 @@ use super::types::{
     FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
 use crate::bots::ensure_bot_limits;
+use crate::waits::seconds_left;
 use crate::{
     alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
     Database,
@@ -1343,15 +1344,16 @@ async fn espionage_wait(
 ) -> Result<Option<i64>, FleetWriteError> {
     transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        departed_at + $3::BIGINT * INTERVAL '1 second' - clock_timestamp()
-                    )))::BIGINT AS wait
-             FROM fleets
-             WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'espionage'
-               AND departed_at > clock_timestamp() - $3::BIGINT * INTERVAL '1 second'
-               AND ($4::INTEGER IS NULL OR target_owner_id = $4)
-             ORDER BY departed_at DESC, id DESC
-             OFFSET $5 LIMIT 1",
+            &format!(
+                "SELECT GREATEST(1, {}) AS wait
+                 FROM fleets
+                 WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'espionage'
+                   AND departed_at > clock_timestamp() - $3::BIGINT * INTERVAL '1 second'
+                   AND ($4::INTEGER IS NULL OR target_owner_id = $4)
+                 ORDER BY departed_at DESC, id DESC
+                 OFFSET $5 LIMIT 1",
+                seconds_left("departed_at", "$3::BIGINT")
+            ),
             &[
                 &account.universe_id,
                 &account.user_id,
