@@ -431,7 +431,8 @@ impl Database {
     }
 
     /// The one who loses by the trades of a pair is the one asked about it. A
-    /// bot cannot be asked, so then it is the person who gains by them.
+    /// bot cannot be asked, so then it is the person who gains by them. Trades
+    /// with a bot, in either direction, are only noted.
     async fn find_one_sided_trades(
         &self,
         transaction: &Transaction<'_>,
@@ -449,6 +450,7 @@ impl Database {
                      )
                      SELECT about.user_id, about.other_id, player.universe_id,
                             giver.id AS giver_id, giver.is_bot AS from_bot,
+                            partner.is_bot AS with_bot,
                             COUNT(*) AS trades,
                             LEAST(SUM(side.given), $6::BIGINT)::BIGINT AS given,
                             LEAST(SUM(side.received), $6::BIGINT)::BIGINT AS received
@@ -469,12 +471,14 @@ impl Database {
                         CASE WHEN giver.is_bot THEN giver.id ELSE side.receiver_id END
                      ) AS about (user_id, other_id)
                      JOIN users AS player ON player.id = about.user_id
+                     JOIN users AS partner ON partner.id = about.other_id
                      WHERE listing.accepted_at > now() - make_interval(hours => $2)
                        AND listing.status IN ('under_way', 'completed')
                        AND about.other_id IS NOT NULL AND about.other_id <> about.user_id
                        AND {ACCUSABLE}
                        AND listing.accepted_at > {COUNTED_SINCE}
-                     GROUP BY about.user_id, about.other_id, player.universe_id, giver.id
+                     GROUP BY about.user_id, about.other_id, player.universe_id, giver.id,
+                              partner.is_bot
                      HAVING SUM(side.given) > SUM(side.received)
                         AND MAX(listing.accepted_at) > to_timestamp($7::BIGINT)
                      ORDER BY about.user_id, about.other_id"
@@ -507,12 +511,15 @@ impl Database {
             };
             seen.daily_production_value = production;
             if let Some(mut finding) = one_sided_trade(rule, seen) {
-                // Given by the bot, received by the person. A bot that trades badly
-                // is our own mistake, so this is only noted: it opens no case, and
-                // without one it cannot count towards a ban.
+                // A bot that trades badly is our own mistake, and nobody gains by
+                // what a person gives to one. So this is only noted: it opens no
+                // case, and without one it cannot count towards a ban.
                 let mut rule = rule.clone();
                 if row.get("from_bot") {
+                    // Given by the bot, received by the person.
                     finding.evidence["fromBot"] = json!(true);
+                }
+                if row.get("with_bot") {
                     finding.severity = 1;
                     rule.action = RuleAction::Note;
                     rule.strong_evidence = false;

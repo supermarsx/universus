@@ -553,7 +553,10 @@ impl Database {
         begin_step(&transaction).await?;
         if hopeless {
             lock_universes(&transaction, open.source_id, open.target_id).await?;
-            give_up(&transaction, &open, &error.to_string()).await?;
+            // Staff may have cancelled meanwhile, with a reason of their own.
+            if is_still_at(&transaction, &open).await? {
+                give_up(&transaction, &open, &error.to_string()).await?;
+            }
         } else {
             transaction
                 .execute(
@@ -777,6 +780,21 @@ pub(super) async fn open_merge<C: GenericClient + Sync>(
         .transpose()
 }
 
+/// Whether the merge is in the phase it was read in. The caller has locked the
+/// universes, as a cancel does, so the answer holds until the commit.
+async fn is_still_at(
+    transaction: &Transaction<'_>,
+    merge: &UniverseMergeProgress,
+) -> Result<bool, UniverseMergeError> {
+    Ok(transaction
+        .query_opt(
+            "SELECT 1 FROM universe_merges WHERE id = $1 AND phase = $2",
+            &[&merge.merge_id, &merge.phase.as_str()],
+        )
+        .await?
+        .is_some())
+}
+
 /// Whether this universe is part of a merge that has started and must stay as it
 /// is. Until then staff may still change it.
 pub(super) async fn is_merging(
@@ -928,6 +946,10 @@ async fn switch(
 ) -> Result<(), UniverseMergeError> {
     let (source_id, target_id) = (merge.source_id, merge.target_id);
     lock_universes(transaction, source_id, target_id).await?;
+    // A cancel that had the universes first has won.
+    if !is_still_at(transaction, merge).await? {
+        return Err(UniverseMergeError::Busy);
+    }
     let plan = make_plan(transaction, source_id, target_id).await?;
     if !plan.blockers.is_empty() {
         return Err(UniverseMergeError::Blocked(Box::new(plan)));

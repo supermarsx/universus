@@ -233,6 +233,7 @@ fn refused(error: FleetWriteError) -> Response {
         FleetWriteError::UniverseMerging(ref merge) => {
             super::universe::merging_refusal(merge, &error.to_string())
         }
+        FleetWriteError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         FleetWriteError::Retryable(message) | FleetWriteError::Database(message) => {
             failed(&message)
         }

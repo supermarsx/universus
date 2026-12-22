@@ -8,7 +8,7 @@ use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 
-use crate::{DbResult, MergeAnnouncement};
+use crate::{DbResult, MergeAnnouncement, UniversePlayAccess};
 
 pub(crate) const SHIP_TYPES: [&str; 13] = [
     "small_cargo",
@@ -88,6 +88,8 @@ pub enum FleetWriteError {
     VacationMode,
     /// A merge of the universe is announced: nothing new starts.
     UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Invalid(String),
     TargetProtected,
     FleetSlotsExhausted,
@@ -104,6 +106,8 @@ pub enum FleetWriteError {
 /// Said by fleets, trades, the treasury and missiles alike.
 pub(crate) const UNIVERSE_MERGING: &str =
     "This universe will be merged soon. No new fleets, trades or missiles can start";
+
+pub(crate) const UNIVERSE_NOT_ONLINE: &str = "the universe is not online";
 
 impl FleetWriteError {
     pub fn is_retryable(&self) -> bool {
@@ -123,6 +127,7 @@ impl fmt::Display for FleetWriteError {
                 formatter.write_str("verify your email address before you join others")
             }
             Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
+            Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
             Self::VacationMode => formatter.write_str("vacation mode blocks fleet actions"),
             Self::Invalid(message) | Self::Retryable(message) | Self::Database(message) => {
                 formatter.write_str(message)

@@ -198,6 +198,7 @@ fn refuse(error: MarketError) -> Rejection {
             crate::auth_guard::refusal(StatusCode::FORBIDDEN, "email_unverified", &message)
         }
         MarketError::UniverseMerging(merge) => super::universe::merging_refusal(&merge, &message),
+        MarketError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         MarketError::Forbidden(_) => refusal(StatusCode::FORBIDDEN).into_response(),
         MarketError::Invalid(_) => bad_request(&message),
         MarketError::Conflict(_)

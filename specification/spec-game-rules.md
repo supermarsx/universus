@@ -13,7 +13,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **UNI-007** [PLAN] Universe statistics (players, active players, planets, fleets in flight) must equal the counts in the database.
 - **UNI-008** [OLD, PLAN] An admin can merge a universe into another. A dry run must first list colliding planets, names and alliance tags, and what will happen to each.
 - **UNI-009** [PLAN] A merge must keep every planet, moon, ship and resource total. A planet whose position is taken moves to the nearest free position, and its owner is told.
-- **UNI-010** [NEW] A merge must be refused while either universe has fleets, trades or battles unresolved, or is not in maintenance.
+- **UNI-010** [NEW] A merge must not begin while either universe has fleets, missiles, trades or battles unresolved, or is not in maintenance. Staff can announce it while the universes are in play. From then on no fleet, missile, trade or treasury transport starts in either universe, players are told why and until when, and everything under way still arrives. What is still under way at the end of the time that staff set (1 to 336 hours, 72 by default) ends or comes home at once. When nothing is under way, both universes go into maintenance and the merge begins, by itself or by staff, as chosen at the announcement. Until the players change over, staff can cancel: nothing has moved then, and both universes return to their earlier state. After that a cancel is refused and the merge goes on to its end.
 - **UNI-011** [PLAN] Galaxy coordinates outside the universe must answer 400.
 - **UNI-012** [OLD] The public universe list shows name, speed, state, player count and whether registration is open.
 

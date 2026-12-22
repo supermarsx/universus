@@ -249,6 +249,7 @@ fn refuse(error: AllianceError) -> Rejection {
         AllianceError::Forbidden(_) => forbidden(&message),
         AllianceError::Invalid(_) => bad_request(&message),
         AllianceError::UniverseMerging(merge) => super::universe::merging_refusal(&merge, &message),
+        AllianceError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         AllianceError::Conflict(_)
         | AllianceError::InsufficientResources
         | AllianceError::LimitReached { .. } => conflict(&message),

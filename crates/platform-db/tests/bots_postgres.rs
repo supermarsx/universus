@@ -956,17 +956,12 @@ async fn rules_leave_bots_alone_but_see_people_who_live_on_them() {
         game_marketplace::Resource::ALL.map(game_marketplace::Resource::unit_value)
     );
     // Only a note: a bot that trades badly is our own mistake.
-    assert_eq!(
-        yard.text(
-            "SELECT severity || ' ' || action || ' ' || is_strong || ' '
+    let weight = "SELECT severity || ' ' || action || ' ' || is_strong || ' '
                     || (case_id IS NULL) || ' ' || (SELECT COUNT(*) FROM moderation_cases)
-             FROM antiabuse_findings"
-        )
-        .await,
-        "1 note false true 0"
-    );
+             FROM antiabuse_findings";
+    assert_eq!(yard.text(weight).await, "1 note false true 0");
 
-    // The other way round it is about the one who loses, as between people.
+    // The other way round it is about the one who loses, and also only a note.
     yard.run("DELETE FROM antiabuse_findings; DELETE FROM market_listings")
         .await;
     yard.run(&trade(&person, &bot)).await;
@@ -975,6 +970,7 @@ async fn rules_leave_bots_alone_but_see_people_who_live_on_them() {
         yard.text(found).await,
         format!("{} {} false", person.id, bot.id)
     );
+    assert_eq!(yard.text(weight).await, "1 note false true 0");
 
     let ban = RuleBan {
         user_id: bot.id,

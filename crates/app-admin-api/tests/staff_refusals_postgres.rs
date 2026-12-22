@@ -234,7 +234,7 @@ async fn every_refused_staff_route_leaves_one_entry_with_the_account() {
     let (gateway, admin, bots) = (gateway_staff_routes(), admin_routes(), bot_routes());
     let known = (gateway.len(), admin.len());
     assert!(known.0 >= 44 && known.1 >= 93, "{known:?}");
-    assert_eq!(bots.len(), 18);
+    assert_eq!(bots.len(), 3);
     let live = [
         "GET /api/realtime/events/recent".to_string(),
         "POST /api/realtime/publish".to_string(),

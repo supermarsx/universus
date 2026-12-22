@@ -318,7 +318,11 @@ async fn uni_006_maintenance_holds_play_and_timed_events() {
     let transaction = client.transaction().await.unwrap();
     assert_eq!(
         universe_flight_settings(&transaction, 1).await,
-        Err(UniverseFlightError::NotOnline(UniverseState::Maintenance))
+        Err(UniverseFlightError::NotOnline(
+            UniversePlayAccess::Maintenance {
+                notice: Some(json!({"en-US": "Back at noon"}))
+            }
+        ))
     );
     transaction.rollback().await.unwrap();
 

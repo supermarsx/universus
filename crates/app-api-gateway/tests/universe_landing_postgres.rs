@@ -67,6 +67,9 @@ impl World {
                  WHERE parameter_key = 'combat.noob_protection_enabled';
                  UPDATE config_parameters SET current_value = '50'
                  WHERE parameter_key = 'fleet.max_active_per_planet';
+                 -- 40 launches at once are a race here, not a flood.
+                 UPDATE config_parameters SET current_value = '1000'
+                 WHERE parameter_key = 'fleet.launches_per_hour';
                  -- Every player on the place of their number, with no production.
                  UPDATE planets SET galaxy = 1, system = 1, position = place.number,
                      metal = 2000000, crystal = 2000000, deuterium = 2000000,
@@ -710,5 +713,136 @@ async fn only_a_superadmin_with_a_recent_proof_announces_and_no_launch_slips_pas
             status.is_success() || body["code"] == "universe_merging",
             "{status} {body}"
         );
+    }
+}
+
+/// Statements that wait for a lock now.
+async fn waiting(world: &World) -> i64 {
+    world
+        .number(
+            "SELECT COUNT(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await
+}
+
+/// Requests pass the check of the universe while it is online, wait for a row, and
+/// go on when the merge has begun.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn orders_that_waited_while_the_merge_began_hear_of_the_maintenance() {
+    let world = World::create().await;
+    let (leader, ally) = (&world.leader, &world.ally);
+    let home = world.planet(leader).await;
+    let sold = world
+        .act(
+            leader,
+            "/api/marketplace/listings",
+            world.listing(home, "sold"),
+        )
+        .await["data"]["listing"]["id"]
+        .clone();
+    let attack = world
+        .flight(leader, "attack", ("planet", 3), ("light_fighter", 9), 0)
+        .await;
+    let sent = world.act(leader, "/api/fleet/send", attack).await;
+    let attack = &sent["data"]["fleet"]["fleetId"];
+    let guest = world
+        .flight(ally, "acs_defend", ("planet", 1), ("light_fighter", 10), 0)
+        .await;
+    let sent = world.act(ally, "/api/fleet/send", guest).await;
+    let guest = sent["data"]["fleet"]["fleetId"].clone();
+    world
+        .sql("UPDATE fleets SET phase_due_at = departed_at WHERE mission_type = 'acs_defend'")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    world.round().await;
+    let transport = world
+        .flight(leader, "transport", ("planet", 2), ("small_cargo", 1), 5)
+        .await;
+    let accept = json!({"commandId": "buy", "planetId": world.planet(ally).await,
+                        "ships": {"large_cargo": 500}});
+    let orders = [
+        (leader, "/api/fleet/send".to_string(), transport.clone()),
+        (leader, "/api/fleet/preview".into(), transport),
+        (
+            leader,
+            "/api/missiles/launch".into(),
+            world.strike(home, "strike"),
+        ),
+        (
+            leader,
+            "/api/missiles/preview".into(),
+            world.strike(home, "look"),
+        ),
+        (
+            leader,
+            "/api/marketplace/listings".into(),
+            world.listing(home, "new"),
+        ),
+        (
+            ally,
+            format!("/api/marketplace/listings/{sold}/accept"),
+            accept,
+        ),
+        (
+            leader,
+            "/api/alliance/treasury/deposit".into(),
+            world.transfer(home, "in"),
+        ),
+        (leader, "/api/acs".into(), json!({ "fleetId": attack })),
+        (
+            leader,
+            format!("/api/depot/{home}/supply"),
+            json!({"commandId": "more", "fleetId": guest, "holdSeconds": 600}),
+        ),
+        (
+            leader,
+            format!("/api/marketplace/listings/{sold}"),
+            json!({}),
+        ),
+    ];
+    let mut holder = world._db.client().await;
+    let begun = format!(
+        "UPDATE universes SET state = 'maintenance', maintenance_started_at = now(),
+             maintenance_notice = '{{\"en-US\": \"Joining\"}}' WHERE id = {}",
+        world.source
+    );
+    for (player, path, order) in &orders {
+        let lock = holder.transaction().await.unwrap();
+        lock.query("SELECT id FROM users ORDER BY id FOR UPDATE", &[])
+            .await
+            .unwrap();
+        lock.query("SELECT id FROM market_listings FOR UPDATE", &[])
+            .await
+            .unwrap();
+        let began = async {
+            while waiting(&world).await == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            lock.batch_execute(&begun).await.unwrap();
+            lock.commit().await.unwrap();
+        };
+        // The seller takes the listing back; everything else is a POST.
+        let method = if path.ends_with(&format!("listings/{sold}")) {
+            "DELETE"
+        } else {
+            "POST"
+        };
+        let answered = call(&world.app, method, path, player, Some(order.clone()));
+        let ((status, body), ()) =
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                tokio::join!(answered, began)
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{path} never waited for a lock"));
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+        assert_eq!(body["code"], "universe_maintenance", "{path}: {body}");
+        assert_eq!(body["notice"]["en-US"], "Joining", "{path}");
+        world
+            .sql(
+                "UPDATE universes SET state = 'online', maintenance_started_at = NULL,
+                     maintenance_notice = NULL",
+            )
+            .await;
     }
 }

@@ -19,6 +19,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
 use crate::cosmetics::add_purchase_points;
+use crate::fleet::types::UNIVERSE_NOT_ONLINE;
 use crate::gameplay::queue::add_resources;
 use crate::gameplay::settle::lock_planet;
 use crate::gameplay::site::Site;
@@ -30,6 +31,7 @@ use crate::promotions::{
 use crate::{
     email_is_verified, notify, player_has_blocked, universe_flight_settings, BlockArea, Database,
     DbResult, MergeAnnouncement, NotificationInput, NotifyError, RunningSale, UniverseFlightError,
+    UniversePlayAccess,
 };
 
 /// How long a gift waits for its receiver.
@@ -224,6 +226,8 @@ pub enum PremiumShopError {
     Conflict(&'static str),
     /// A merge of the universe is announced: nothing is delivered to planets.
     UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Database(String),
 }
 
@@ -237,6 +241,7 @@ impl fmt::Display for PremiumShopError {
                 write!(f, "{price} Dark Matter needed, {balance} available")
             }
             Self::Conflict(why) => f.write_str(why),
+            Self::UniverseNotOnline(_) => f.write_str(UNIVERSE_NOT_ONLINE),
             Self::UniverseMerging(_) => {
                 f.write_str("This universe will be merged soon. Nothing is delivered to planets")
             }
@@ -817,8 +822,8 @@ async fn closed_to_deliveries(
         Err(UniverseFlightError::Merging(merge)) => {
             Ok(Some(PremiumShopError::UniverseMerging(merge)))
         }
-        Err(UniverseFlightError::NotOnline(_)) => {
-            Ok(Some(PremiumShopError::Conflict("universe_not_online")))
+        Err(UniverseFlightError::NotOnline(access)) => {
+            Ok(Some(PremiumShopError::UniverseNotOnline(Box::new(access))))
         }
         Err(UniverseFlightError::NotFound) => Err(PremiumShopError::NotFound("planet")),
         Err(UniverseFlightError::Database(error)) => Err(PremiumShopError::Database(error)),

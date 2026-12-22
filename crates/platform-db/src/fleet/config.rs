@@ -29,8 +29,8 @@ pub(crate) async fn load_fleet_server_config(
         .await
         .map_err(|error| match error {
             UniverseFlightError::NotFound => FleetWriteError::NotFound,
-            UniverseFlightError::NotOnline(_) => {
-                FleetWriteError::Invalid("the universe is not online".to_string())
+            UniverseFlightError::NotOnline(access) => {
+                FleetWriteError::UniverseNotOnline(Box::new(access))
             }
             UniverseFlightError::Merging(merge) => FleetWriteError::UniverseMerging(merge),
             UniverseFlightError::Database(error) => FleetWriteError::Database(error),

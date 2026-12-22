@@ -28,12 +28,12 @@ use crate::fleet::launch::{
 };
 use crate::fleet::notices::notify_fleet_owner;
 use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDelivery};
-use crate::fleet::types::UNIVERSE_MERGING;
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
+use crate::fleet::types::{UNIVERSE_MERGING, UNIVERSE_NOT_ONLINE};
 use crate::gameplay::lock_planet;
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult,
-    GameplayWriteError, MergeAnnouncement, NotificationInput,
+    GameplayWriteError, MergeAnnouncement, NotificationInput, UniversePlayAccess,
 };
 
 const COMMAND_ID_MAX_BYTES: usize = 64;
@@ -49,6 +49,8 @@ pub enum MarketError {
     EmailUnverified,
     /// A merge of the universe is announced: no new trades.
     UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Invalid(String),
     /// The present state does not allow it.
     Conflict(&'static str),
@@ -72,6 +74,7 @@ impl fmt::Display for MarketError {
             Self::Forbidden(message) | Self::Conflict(message) => formatter.write_str(message),
             Self::Invalid(message) => formatter.write_str(message),
             Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
+            Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
             Self::EmailUnverified => {
                 formatter.write_str("Verify your email address before you trade")
             }
@@ -129,6 +132,7 @@ impl From<FleetWriteError> for MarketError {
                 Self::Conflict("Trade is not possible during your vacation")
             }
             FleetWriteError::UniverseMerging(merge) => Self::UniverseMerging(merge),
+            FleetWriteError::UniverseNotOnline(access) => Self::UniverseNotOnline(access),
             FleetWriteError::Invalid(message) => Self::Invalid(message),
             FleetWriteError::FleetSlotsExhausted => Self::FleetSlotsExhausted,
             FleetWriteError::InsufficientShips => Self::InsufficientShips,
@@ -632,11 +636,17 @@ impl Database {
             _ => return Err(MarketError::Gone),
         }
         let held = transaction
-            .query_one("SELECT universe_is_held($1) AS held", &[&universe_id])
-            .await?
-            .get::<_, bool>("held");
-        if held {
-            return Err(MarketError::Conflict("The universe is in maintenance"));
+            .query_opt(
+                "SELECT maintenance_notice FROM universes WHERE id = $1 AND state = 'maintenance'",
+                &[&universe_id],
+            )
+            .await?;
+        if let Some(universe) = held {
+            return Err(MarketError::UniverseNotOnline(Box::new(
+                UniversePlayAccess::Maintenance {
+                    notice: universe.get("maintenance_notice"),
+                },
+            )));
         }
         end_listing(&transaction, &listing, "cancelled", "seller").await?;
         let row = read_listing(&transaction, listing_id).await?;

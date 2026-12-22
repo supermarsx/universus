@@ -224,7 +224,7 @@ impl UniverseFlightSettings {
 pub enum UniverseFlightError {
     NotFound,
     /// Nothing may be launched in this state.
-    NotOnline(UniverseState),
+    NotOnline(UniversePlayAccess),
     /// Nor while everything lands for a merge.
     Merging(Box<MergeAnnouncement>),
     Database(String),
@@ -241,7 +241,7 @@ where
 {
     let row = client
         .query_opt(
-            "SELECT speed, fleet_speed_multiplier_milli, state, landing_notice,
+            "SELECT speed, fleet_speed_multiplier_milli, state, maintenance_notice, landing_notice,
                     EXTRACT(EPOCH FROM landing_until)::BIGINT AS landing_until
              FROM universes WHERE id = $1 FOR SHARE",
             &[&universe_id],
@@ -260,18 +260,29 @@ where
             speed: row.get("speed"),
             fleet_speed_multiplier_milli: row.get("fleet_speed_multiplier_milli"),
         }),
-        state => Err(UniverseFlightError::NotOnline(state)),
+        state => Err(UniverseFlightError::NotOnline(play_access(state, &row))),
     }
 }
 
 /// Whether players may act in a universe now (UNI-006).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UniversePlayAccess {
     Open,
     Maintenance { notice: Option<Value> },
     NotOpenYet,
     Closed,
     Unknown,
+}
+
+fn play_access(state: UniverseState, row: &tokio_postgres::Row) -> UniversePlayAccess {
+    match state {
+        UniverseState::Online => UniversePlayAccess::Open,
+        UniverseState::Maintenance => UniversePlayAccess::Maintenance {
+            notice: row.get("maintenance_notice"),
+        },
+        UniverseState::Creating => UniversePlayAccess::NotOpenYet,
+        UniverseState::Closed => UniversePlayAccess::Closed,
+    }
 }
 
 impl Database {
@@ -288,14 +299,7 @@ impl Database {
         let Some(row) = row else {
             return Ok(UniversePlayAccess::Unknown);
         };
-        Ok(match state_of(&row)? {
-            UniverseState::Online => UniversePlayAccess::Open,
-            UniverseState::Maintenance => UniversePlayAccess::Maintenance {
-                notice: row.get("maintenance_notice"),
-            },
-            UniverseState::Creating => UniversePlayAccess::NotOpenYet,
-            UniverseState::Closed => UniversePlayAccess::Closed,
-        })
+        Ok(play_access(state_of(&row)?, &row))
     }
 
     pub async fn list_universes(&self) -> DbResult<Vec<UniverseRow>> {

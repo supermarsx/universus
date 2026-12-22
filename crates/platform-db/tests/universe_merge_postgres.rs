@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use game_universe::{LocalizedText, UniverseState};
 use platform_db::{
-    Database, LiveAudience, UniverseActor, UniverseChange, UniverseCreateInput, UniverseMergeError,
+    Database, FleetLaunchInput, FleetSourceKind, FleetWriteError, LiveAudience, MissileLaunchInput,
+    UniverseActor, UniverseChange, UniverseCreateInput, UniverseLandingInput, UniverseMergeError,
     UniverseMergePhase, UniverseWriteError,
 };
 use platform_testkit::TestDatabase;
@@ -486,4 +487,351 @@ async fn history_cannot_refer_to_another_universe() {
             "{sql}"
         );
     }
+}
+
+/// How many statements wait for a lock now.
+async fn waiting(client: &Client) -> i64 {
+    let waiting = "SELECT COUNT(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    client.query_one(waiting, &[]).await.unwrap().get(0)
+}
+
+/// Waits until this many statements wait for a lock.
+async fn queue_of(client: &Client, wanted: i64) {
+    let limit = Instant::now() + Duration::from_secs(20);
+    while waiting(client).await < wanted {
+        assert!(Instant::now() < limit, "nobody waits for the lock");
+    }
+}
+
+/// Two universes in play whose announced merge is about to switch.
+async fn at_the_switch(database: &Database, client: &Client) -> (i64, i64) {
+    let pair = (
+        universe(database, "Source").await,
+        universe(database, "Target").await,
+    );
+    for id in [pair.0, pair.1] {
+        seed(client, id, 5).await;
+    }
+    client
+        .batch_execute("UPDATE planets SET metal_mine = 0")
+        .await
+        .unwrap();
+    let input = UniverseLandingInput {
+        landing_hours: 1,
+        starts_automatically: true,
+        text: LocalizedText::new(),
+    };
+    database
+        .announce_universe_merge(pair.0, pair.1, &input, ADMIN)
+        .await
+        .unwrap();
+    database.advance_universe_landing().await.unwrap();
+    loop {
+        let step = database.advance_universe_merge().await.unwrap().unwrap();
+        if step.phase == UniverseMergePhase::Switching {
+            return pair;
+        }
+    }
+}
+
+/// UNI-010: a cancel and the switch both wait for the universes, the cancel
+/// first. It wins, nothing has moved, and the late switch does not cancel again
+/// with a reason of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_that_gets_the_universes_first_wins() {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let mut holder = db.client().await;
+    let (source, target) = at_the_switch(&database, &client).await;
+    let (before, whole) = (held(&client).await, sides(&client, source).await);
+    let late = {
+        let lock = holder.transaction().await.unwrap();
+        lock.query("SELECT id FROM universes ORDER BY id FOR UPDATE", &[])
+            .await
+            .unwrap();
+        let staff = database.clone();
+        let cancel =
+            tokio::spawn(async move { staff.cancel_universe_merge(source, "by staff").await });
+        queue_of(&client, 1).await;
+        let worker = database.clone();
+        let switch = tokio::spawn(async move { worker.advance_universe_merge().await });
+        queue_of(&client, 2).await;
+        lock.commit().await.unwrap();
+        let (cancelled, switched) = (cancel.await.unwrap(), switch.await.unwrap());
+        match cancelled {
+            Ok(merge) => {
+                assert_eq!(merge.phase, UniverseMergePhase::Cancelled);
+                switched
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    };
+    assert!(
+        matches!(late, Err(UniverseMergeError::Busy) | Ok(None)),
+        "{late:?}"
+    );
+    let known = database
+        .universe_merge_progress(source)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(known.phase, UniverseMergePhase::Cancelled);
+    assert_eq!(known.cancel_reason.as_deref(), Some("by staff"));
+    assert_eq!(sides(&client, source).await, whole, "nothing has moved");
+    assert_eq!(held(&client).await, before);
+    for id in [source, target] {
+        let universe = database.get_universe(id).await.unwrap().unwrap();
+        assert_eq!(universe.state, UniverseState::Online);
+    }
+    assert!(database.advance_universe_merge().await.unwrap().is_none());
+}
+
+/// The switch holds the universes and waits for one player when the cancel comes.
+/// The cancel is refused, and the merge ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_that_comes_after_the_universes_are_taken_is_refused() {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let mut holder = db.client().await;
+    let (source, target) = at_the_switch(&database, &client).await;
+    let (before, whole) = (held(&client).await, sides(&client, source).await);
+    let lock = holder.transaction().await.unwrap();
+    // The last lock of the switch: it has the universes, players and planets.
+    lock.query(
+        "SELECT id FROM moons WHERE universe_id = $1 FOR UPDATE",
+        &[&source],
+    )
+    .await
+    .unwrap();
+    let worker = database.clone();
+    let switch = tokio::spawn(async move { worker.advance_universe_merge().await });
+    queue_of(&client, 1).await;
+    let staff = database.clone();
+    let cancel = tokio::spawn(async move { staff.cancel_universe_merge(source, "too late").await });
+    queue_of(&client, 2).await;
+    assert_eq!(
+        sides(&client, source).await,
+        whole,
+        "nobody sees half of it"
+    );
+    lock.commit().await.unwrap();
+    let switched = switch.await.unwrap().expect("the switch had the locks");
+    assert_eq!(switched.unwrap().phase, UniverseMergePhase::Moving);
+    let refused = cancel.await.unwrap();
+    assert!(
+        matches!(refused, Err(UniverseMergeError::Running(_))),
+        "{refused:?}"
+    );
+    assert_eq!(sides(&client, source).await, [0, 0, 0], "all have moved");
+    while database.advance_universe_merge().await.unwrap().is_some() {}
+    let known = database
+        .universe_merge_progress(source)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(known.phase, UniverseMergePhase::Done);
+    assert_eq!(held(&client).await, before);
+    let row = database.get_universe(target).await.unwrap().unwrap();
+    assert_eq!(row.state, UniverseState::Online);
+
+    // Orders that were let in for the old universe and waited until now: the
+    // player and the planet exist, so they are asked to try again.
+    let own = client
+        .query_one(
+            "SELECT user_id::TEXT, id::TEXT FROM planets WHERE name = 'P1' AND universe_id = $1
+             ORDER BY id LIMIT 1",
+            &[&target],
+        )
+        .await
+        .unwrap();
+    let (user_id, origin_planet_id) = (own.get::<_, String>(0), own.get::<_, String>(1));
+    let fleet = FleetLaunchInput {
+        user_id: user_id.clone(),
+        universe_id: source,
+        command_id: "late".to_string(),
+        mission_type: "transport".to_string(),
+        source_kind: FleetSourceKind::Planet,
+        origin_planet_id: origin_planet_id.clone(),
+        origin_moon_id: None,
+        target_kind: "planet".to_string(),
+        target_galaxy: 1,
+        target_system: 1,
+        target_position: 7,
+        acs_group_id: None,
+        ships: BTreeMap::from([("small_cargo".to_string(), 1)]),
+        cargo_metal: 0,
+        cargo_crystal: 0,
+        cargo_deuterium: 0,
+        speed_percent: 100,
+        hold_seconds: 0,
+    };
+    let missiles = MissileLaunchInput {
+        user_id,
+        universe_id: source,
+        command_id: "late".to_string(),
+        origin_planet_id,
+        target_galaxy: 1,
+        target_system: 1,
+        target_position: 7,
+        missiles: 1,
+        primary_target: None,
+    };
+    for refused in [
+        database.launch_fleet(fleet).await.map(|_| ()),
+        database.launch_missiles(missiles).await.map(|_| ()),
+    ] {
+        assert!(
+            matches!(refused, Err(FleetWriteError::Retryable(_))),
+            "{refused:?}"
+        );
+    }
+}
+
+/// Every column of every fleet, with its ships.
+async fn fleets(client: &Client) -> String {
+    client
+        .query_one(
+            "SELECT jsonb_agg(to_jsonb(fleet) || jsonb_build_object('crew',
+                        (SELECT jsonb_agg(to_jsonb(ship) ORDER BY ship.ship_type)
+                         FROM fleet_mission_ships AS ship WHERE ship.fleet_id = fleet.id))
+                    ORDER BY fleet.id)::TEXT
+             FROM fleets AS fleet",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// UNI-010: the time for landing is over, and the step that brings the fleets
+/// home waits for a lock while staff cancel. The cancel wins, and every fleet
+/// flies on as it was sent.
+async fn cancel_against_the_deadline(outbound: bool) {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let mut holder = db.client().await;
+    let source = universe(&database, "Source").await;
+    let target = universe(&database, "Target").await;
+    for id in [source, target] {
+        seed(&client, id, 5).await;
+    }
+    client
+        .batch_execute("UPDATE research SET astrophysics = 1")
+        .await
+        .unwrap();
+    let planets = client
+        .query(
+            "SELECT user_id::TEXT AS user_id, universe_id, MIN(id)::TEXT AS origin
+             FROM planets WHERE universe_id IN ($1, $2)
+             GROUP BY user_id, universe_id ORDER BY universe_id, planets.user_id",
+            &[&source, &target],
+        )
+        .await
+        .unwrap();
+    for planet in &planets {
+        let (user_id, universe_id) = (planet.get::<_, String>("user_id"), planet.get(1));
+        let input = FleetLaunchInput {
+            user_id: user_id.clone(),
+            universe_id,
+            command_id: "flight".to_string(),
+            mission_type: "expedition".to_string(),
+            source_kind: FleetSourceKind::Planet,
+            origin_planet_id: planet.get("origin"),
+            origin_moon_id: None,
+            target_kind: "expedition_slot".to_string(),
+            target_galaxy: 1,
+            target_system: 9,
+            target_position: 16,
+            acs_group_id: None,
+            ships: BTreeMap::from([("small_cargo".to_string(), 1)]),
+            cargo_metal: 7,
+            cargo_crystal: 5,
+            cargo_deuterium: 3,
+            speed_percent: 100,
+            hold_seconds: 0,
+        };
+        let sent = database.launch_fleet(input).await.unwrap();
+        if !outbound {
+            database
+                .recall_fleet(&user_id, universe_id, &sent.mission.id)
+                .await
+                .unwrap();
+        }
+    }
+    let input = UniverseLandingInput {
+        landing_hours: 1,
+        starts_automatically: true,
+        text: LocalizedText::new(),
+    };
+    database
+        .announce_universe_merge(source, target, &input, ADMIN)
+        .await
+        .unwrap();
+    // Tells the players, which the step at the deadline then need not do.
+    database.advance_universe_landing().await.unwrap();
+    client
+        .batch_execute(
+            "UPDATE universe_merges SET landing_until = now();
+             UPDATE universes SET landing_until = now() WHERE landing_until IS NOT NULL;
+             -- A fleet that was recalled at once would be home already.
+             UPDATE fleets SET phase_due_at = now() + INTERVAL '1 hour'
+             WHERE status = 'returning'",
+        )
+        .await
+        .unwrap();
+    let before = fleets(&client).await;
+    let status = if outbound { "outbound" } else { "returning" };
+    let under_way = client
+        .query_one(
+            "SELECT COUNT(*) FROM fleets WHERE status = $1 AND phase_due_at > now()",
+            &[&status],
+        )
+        .await
+        .unwrap();
+    assert_eq!(under_way.get::<_, i64>(0), 10);
+
+    let lock = holder.transaction().await.unwrap();
+    let worker = database.clone();
+    let step = async move { worker.advance_universe_landing().await };
+    let staff = database.clone();
+    let cancel = async move { staff.cancel_universe_merge(source, "by staff").await };
+    let (step, cancelled) = if outbound {
+        lock.query("SELECT id FROM fleets ORDER BY id FOR UPDATE", &[])
+            .await
+            .unwrap();
+        let step = tokio::spawn(step);
+        queue_of(&client, 1).await;
+        let cancelled = cancel.await;
+        assert!(!step.is_finished(), "the step still waits");
+        lock.commit().await.unwrap();
+        (step, cancelled)
+    } else {
+        lock.query("SELECT id FROM universes ORDER BY id FOR UPDATE", &[])
+            .await
+            .unwrap();
+        let cancel = tokio::spawn(cancel);
+        queue_of(&client, 1).await;
+        let step = tokio::spawn(step);
+        // A step that does not ask for the universes ends here.
+        while !step.is_finished() && waiting(&client).await < 2 {}
+        lock.commit().await.unwrap();
+        (step, cancel.await.unwrap())
+    };
+    assert_eq!(cancelled.unwrap().phase, UniverseMergePhase::Cancelled);
+    step.await.unwrap().unwrap();
+    assert_eq!(fleets(&client).await, before);
+}
+
+/// Outbound fleets are turned one by one. The step waits for the first of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_during_the_deadline_leaves_outbound_fleets_alone() {
+    cancel_against_the_deadline(true).await;
+}
+
+/// Fleets on their way home are called in together. The step waits for the
+/// universes, behind the cancel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_during_the_deadline_leaves_returning_fleets_alone() {
+    cancel_against_the_deadline(false).await;
 }

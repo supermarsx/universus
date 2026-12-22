@@ -583,6 +583,7 @@ fn refused_launch(error: FleetWriteError) -> AllianceError {
         }
         FleetWriteError::InsufficientResources => AllianceError::InsufficientResources,
         FleetWriteError::UniverseMerging(merge) => AllianceError::UniverseMerging(merge),
+        FleetWriteError::UniverseNotOnline(access) => AllianceError::UniverseNotOnline(access),
         FleetWriteError::Invalid(message) => AllianceError::Invalid(message),
         FleetWriteError::Retryable(error) => AllianceError::Retryable(error),
         other => AllianceError::Database(other.to_string()),
