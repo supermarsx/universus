@@ -12,3 +12,19 @@ impl AppState {
         Self { database }
     }
 }
+
+impl platform_auth::SessionLookup for AppState {
+    async fn live_session(
+        &self,
+        token: &str,
+        claims: &platform_auth::Claims,
+    ) -> Result<Option<platform_auth::LiveSession>, String> {
+        self.database.live_session(token, claims).await
+    }
+
+    /// Unit tests mount the routes without a database. A build of the service
+    /// never accepts such tokens.
+    fn accepts_sessionless_tokens(&self) -> bool {
+        cfg!(test)
+    }
+}

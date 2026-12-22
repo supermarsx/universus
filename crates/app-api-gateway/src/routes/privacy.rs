@@ -1,4 +1,7 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, OnceLock},
+};
 
 use app_privacy_worker::{ExportEncryptor, PrivacyKeyring};
 use axum::body::Body;
@@ -7,7 +10,9 @@ use axum::extract::{
     ConnectInfo, Path, Query,
 };
 use axum::http::{
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, PRAGMA},
+    header::{
+        AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, PRAGMA, RETRY_AFTER,
+    },
     HeaderMap, HeaderValue, Request, StatusCode,
 };
 use axum::middleware::{self, Next};
@@ -19,11 +24,13 @@ use platform_db::{
     CommunicationPreferenceRow, CommunicationPreferenceUpdate, ConsentStatus, ConsentUpdate,
     Database, PrivacyConsentRow, PrivacyError, PrivacyExportAvailability,
     PrivacyRequestCreateInput, PrivacyRequestDetail, PrivacyRequestEventRow, PrivacyRequestStatus,
-    PrivacyRequestSummary, PrivacyRequestType, PRIVACY_COMMUNICATION_CATEGORIES,
-    PRIVACY_COMMUNICATION_CHANNELS,
+    PrivacyRequestSummary, PrivacyRequestType, PrivacyRestrictionReleaseActor,
+    PrivacyRestrictionState, PRIVACY_COMMUNICATION_CATEGORIES, PRIVACY_COMMUNICATION_CHANNELS,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
+use crate::accounts::{AccountRepository, SessionSecurityConfig};
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
@@ -35,6 +42,9 @@ const ERASURE_CONFIRMATION: &str = "ERASE MY ACCOUNT";
 const CORRECTION_CONFIRMATION: &str = "APPLY MY CORRECTIONS";
 const CANCELLATION_CONFIRMATION: &str = "CANCEL REQUEST";
 const DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
+/// Password checks for erasure that may run at once; each costs an Argon2 pass.
+const PASSWORD_CHECK_LIMIT: usize = 2;
+const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_DELIVERY_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
 struct SecretBytes(Vec<u8>);
@@ -42,6 +52,23 @@ struct SecretBytes(Vec<u8>);
 impl Drop for SecretBytes {
     fn drop(&mut self) {
         self.0.fill(0);
+    }
+}
+
+/// Text of a request body that must not reach a log.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct SecretText(String);
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("[REDACTED]")
+    }
+}
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        std::mem::take(&mut self.0).into_bytes().fill(0);
     }
 }
 
@@ -150,6 +177,8 @@ struct CreatePrivacyRequest {
     idempotency_key: String,
     confirmation: Option<String>,
     changes: Option<serde_json::Value>,
+    /// The account password; required for erasure and refused elsewhere.
+    password: Option<SecretText>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,6 +191,8 @@ struct CancelPrivacyRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateConsentRequest {
+    /// `marketing`, the default, or `analytics`.
+    purpose: Option<String>,
     status: String,
     policy_version: String,
     expected_version: i64,
@@ -221,6 +252,24 @@ struct PrivacyRequestEventPayload {
 struct PrivacyRequestDetailPayload {
     request: PrivacyRequestPayload,
     timeline: Vec<PrivacyRequestEventPayload>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestrictionPayload {
+    active: bool,
+    restricted_at_unix: Option<i64>,
+    release_allowed: bool,
+    events: Vec<RestrictionEventPayload>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestrictionEventPayload {
+    action: String,
+    actor_type: String,
+    reason_code: String,
+    created_at_unix: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -289,6 +338,12 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/privacy/requests/:request_id/download",
         ActorPolicy::Player
     ),
+    rule!("GET", "/api/privacy/restriction", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/privacy/restriction/release",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/privacy/consents", ActorPolicy::Player),
     rule!("PUT", "/api/privacy/consents/:channel", ActorPolicy::Player),
     rule!("GET", "/api/privacy/communications", ActorPolicy::Player),
@@ -322,6 +377,11 @@ fn router_with_config(config: PrivacyRouteConfig) -> Router {
         .route(
             "/api/privacy/requests/:request_id/download",
             post(download_export_handler),
+        )
+        .route("/api/privacy/restriction", get(restriction_handler))
+        .route(
+            "/api/privacy/restriction/release",
+            post(release_restriction_handler),
         )
         .route("/api/privacy/consents", get(list_consents_handler))
         .route(
@@ -390,6 +450,7 @@ async fn list_requests_handler(
 async fn create_request_handler(
     Extension(config): Extension<PrivacyRouteConfig>,
     Extension(database): Extension<Option<Database>>,
+    Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
     headers: HeaderMap,
     connect_info: Option<ConnectInfo<SocketAddr>>,
@@ -411,6 +472,22 @@ async fn create_request_handler(
         || !confirmation_matches(request_type, payload.confirmation.as_deref())
     {
         return invalid_payload();
+    }
+    match (request_type, payload.password) {
+        (PrivacyRequestType::Erasure, Some(password)) => {
+            if let Err(response) = verify_account_password(&accounts, owner, password).await {
+                return response;
+            }
+        }
+        (PrivacyRequestType::Erasure, None) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "privacy_password_required",
+                "The account password is required",
+            )
+        }
+        (_, Some(_)) => return invalid_payload(),
+        (_, None) => {}
     }
     let encrypted_payload = if request_type == PrivacyRequestType::Correction {
         let Some(changes) = payload.changes.as_ref() else {
@@ -460,6 +537,120 @@ async fn create_request_handler(
             },
             config.delivery_bridge.is_some(),
         )),
+        Err(error) => repository_error(error),
+    }
+}
+
+/// Checks the password of the signed-in account. Wrong attempts are counted per
+/// account in the login throttle table, under a separate key: guessing here is
+/// bounded, and cannot lock the owner out of signing in.
+async fn verify_account_password(
+    accounts: &AccountRepository,
+    owner: PrivacyOwner,
+    password: SecretText,
+) -> Result<(), Response> {
+    static LIMITER: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+    let security = SessionSecurityConfig::from_environment().map_err(|error| {
+        tracing::error!(%error, "invalid session security configuration");
+        repository_unavailable()
+    })?;
+    let throttle_key =
+        security.digest_account(&format!("privacy-erasure-password:{}", owner.user_id));
+    let throttle = accounts
+        .auth_login_throttle_status(&throttle_key, None)
+        .await
+        .map_err(|_| repository_unavailable())?;
+    if throttle.blocked {
+        return Err(with_retry_after(
+            api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "privacy_password_attempts_exceeded",
+                "Too many password attempts. Try again later",
+            ),
+            throttle.retry_after_seconds,
+        ));
+    }
+    let account = accounts
+        .find_by_id(&owner.user_id.to_string())
+        .await
+        .map_err(|_| repository_unavailable())?
+        .ok_or_else(identity_unavailable)?;
+
+    let correct = if password.0.is_empty() || password.0.len() > MAX_PASSWORD_BYTES {
+        false
+    } else {
+        let permit = LIMITER
+            .get_or_init(|| Arc::new(Semaphore::new(PASSWORD_CHECK_LIMIT)))
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| with_retry_after(repository_unavailable(), 1))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            platform_auth::verify_password(&password.0, &account.password_hash)
+        })
+        .await
+        .map_err(|_| repository_unavailable())?
+    };
+    if correct {
+        return Ok(());
+    }
+    // An attempt that cannot be counted must not turn into a free guess.
+    accounts
+        .record_auth_login_failure(&throttle_key, None, security.throttle_policy)
+        .await
+        .map_err(|_| repository_unavailable())?;
+    Err(api_error(
+        StatusCode::FORBIDDEN,
+        "privacy_password_incorrect",
+        "The password is incorrect",
+    ))
+}
+
+fn with_retry_after(mut response: Response, seconds: i64) -> Response {
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(seconds.max(1)));
+    response
+}
+
+async fn restriction_handler(
+    Extension(config): Extension<PrivacyRouteConfig>,
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    let (database, owner) = match prerequisites(&config, database, &user) {
+        Ok(value) => value,
+        Err(error) => return error.response(),
+    };
+    match database
+        .privacy_restriction_state(owner.universe_id, owner.user_id)
+        .await
+    {
+        Ok(state) => success(restriction_payload(state)),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn release_restriction_handler(
+    Extension(config): Extension<PrivacyRouteConfig>,
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    let (database, owner) = match prerequisites(&config, database, &user) {
+        Ok(value) => value,
+        Err(error) => return error.response(),
+    };
+    match database
+        .release_privacy_restriction(
+            owner.universe_id,
+            owner.user_id,
+            PrivacyRestrictionReleaseActor::Subject,
+            "user_released",
+        )
+        .await
+    {
+        Ok(state) => success(restriction_payload(state)),
         Err(error) => repository_error(error),
     }
 }
@@ -688,7 +879,8 @@ async fn update_consent_handler(
         Ok(payload) => payload,
         Err(_) => return invalid_payload(),
     };
-    if !valid_consent_channel(&channel)
+    let purpose = payload.purpose.as_deref().unwrap_or("marketing");
+    if !valid_consent_scope(purpose, &channel)
         || payload.expected_version < 0
         || payload.policy_version != config.policy_version
     {
@@ -711,7 +903,7 @@ async fn update_consent_handler(
     {
         Ok(consents) => consents
             .into_iter()
-            .find(|consent| consent.purpose == "marketing" && consent.channel == channel),
+            .find(|consent| consent.purpose == purpose && consent.channel == channel),
         Err(error) => return repository_error(error),
     };
     let current_version = current.as_ref().map_or(0, |consent| consent.version);
@@ -727,8 +919,8 @@ async fn update_consent_handler(
     }
     let proof_digest = if status == ConsentStatus::Granted {
         let proof = format!(
-            "{}:{}:marketing:{}:{}",
-            owner.universe_id, owner.user_id, channel, config.policy_version
+            "{}:{}:{}:{}:{}",
+            owner.universe_id, owner.user_id, purpose, channel, config.policy_version
         );
         match config.digest("explicit-consent", &proof) {
             Ok(digest) => Some(digest),
@@ -742,7 +934,7 @@ async fn update_consent_handler(
             ConsentUpdate {
                 universe_id: owner.universe_id,
                 user_id: owner.user_id,
-                purpose: "marketing".to_string(),
+                purpose: purpose.to_string(),
                 channel: channel.clone(),
                 status,
                 lawful_basis: "consent".to_string(),
@@ -764,7 +956,7 @@ async fn update_consent_handler(
     {
         Ok(consents) => consents
             .into_iter()
-            .find(|consent| consent.purpose == "marketing" && consent.channel == channel)
+            .find(|consent| consent.purpose == purpose && consent.channel == channel)
             .map(consent_payload)
             .map(success)
             .unwrap_or_else(repository_unavailable),
@@ -1001,6 +1193,24 @@ fn event_payload(event: PrivacyRequestEventRow) -> PrivacyRequestEventPayload {
     }
 }
 
+fn restriction_payload(state: PrivacyRestrictionState) -> RestrictionPayload {
+    RestrictionPayload {
+        active: state.active,
+        restricted_at_unix: state.restricted_at_unix,
+        release_allowed: state.release_allowed,
+        events: state
+            .events
+            .into_iter()
+            .map(|event| RestrictionEventPayload {
+                action: event.action,
+                actor_type: event.actor_type,
+                reason_code: event.reason_code,
+                created_at_unix: event.created_at_unix,
+            })
+            .collect(),
+    }
+}
+
 fn consent_payload(consent: PrivacyConsentRow) -> ConsentPayload {
     ConsentPayload {
         purpose: consent.purpose,
@@ -1086,8 +1296,13 @@ fn valid_short_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
-fn valid_consent_channel(channel: &str) -> bool {
-    channel == "all" || PRIVACY_COMMUNICATION_CHANNELS.contains(&channel)
+/// Analytics send nothing to the player, so they have no separate channels.
+fn valid_consent_scope(purpose: &str, channel: &str) -> bool {
+    match purpose {
+        "marketing" => channel == "all" || PRIVACY_COMMUNICATION_CHANNELS.contains(&channel),
+        platform_db::ANALYTICS_CONSENT_PURPOSE => channel == "all",
+        _ => false,
+    }
 }
 
 fn positive_i32(value: &str) -> Option<i32> {
@@ -1115,6 +1330,16 @@ fn repository_error(error: PrivacyError) -> Response {
             StatusCode::CONFLICT,
             "privacy_request_active",
             "An active privacy request of this type already exists",
+        ),
+        PrivacyError::Conflict("no restriction is active") => api_error(
+            StatusCode::CONFLICT,
+            "privacy_restriction_inactive",
+            "No restriction is active",
+        ),
+        PrivacyError::Conflict("a restriction is already active") => api_error(
+            StatusCode::CONFLICT,
+            "privacy_restriction_active",
+            "The account is already restricted",
         ),
         PrivacyError::Conflict(_) => api_error(
             StatusCode::CONFLICT,
@@ -1255,6 +1480,20 @@ mod tests {
             PrivacyRequestType::Erasure,
             Some(ERASURE_CONFIRMATION)
         ));
+    }
+
+    #[test]
+    fn a_request_never_shows_its_password() {
+        let request = serde_json::from_value::<CreatePrivacyRequest>(serde_json::json!({
+            "requestType": "erasure",
+            "idempotencyKey": "erasure-12345678",
+            "confirmation": ERASURE_CONFIRMATION,
+            "password": "CorrectHorse1"
+        }))
+        .unwrap();
+        let shown = format!("{request:?}");
+        assert!(shown.contains("[REDACTED]"));
+        assert!(!shown.contains("CorrectHorse1"));
     }
 
     #[test]

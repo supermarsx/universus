@@ -4,8 +4,8 @@
 #
 # Browsers reach the game at http://localhost:8080. The main file expects HTTPS
 # in front of the frontend, so without this file registration there is refused.
-# Never deploy this: the session cookie travels unencrypted. That is why the
-# frontend is published on 127.0.0.1 alone here.
+# Never deploy this: the session cookie travels unencrypted. That is why every
+# port is published on 127.0.0.1 alone here.
 services:
   rust-web-frontend:
     environment:
@@ -13,3 +13,21 @@ services:
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: "true"
     ports: !override
       - "127.0.0.1:${WEB_PORT:-8080}:3005"
+  rust-realtime-gateway:
+    environment:
+      # The address the browser shows, so it follows WEB_PORT.
+      REALTIME_ALLOWED_ORIGINS: "http://localhost:${WEB_PORT:-8080}"
+    ports: !override
+      - "127.0.0.1:${REALTIME_PORT:-4304}:4004"
+  rust-api-gateway:
+    ports: !override
+      - "127.0.0.1:${API_PORT:-3300}:3000"
+  rust-admin-api:
+    ports: !override
+      - "127.0.0.1:${ADMIN_PORT:-4302}:3001"
+  rust-bot-api:
+    ports: !override
+      - "127.0.0.1:${BOT_PORT:-4301}:4001"
+  rust-sms-api:
+    ports: !override
+      - "127.0.0.1:${SMS_PORT:-4303}:3003"

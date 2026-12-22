@@ -4,7 +4,7 @@ use deadpool_postgres::{GenericClient, Transaction};
 
 use super::types::{
     database_error, validate_digest, validate_optional_digest,
-    validate_registration_throttle_policy, validate_throttle_policy,
+    validate_registration_throttle_policy, validate_throttle_policy, AuthAttemptScope,
     AuthRegistrationThrottlePolicy, AuthSessionError, AuthThrottlePolicy, AuthThrottleStatus,
 };
 use crate::Database;
@@ -91,7 +91,20 @@ impl Database {
         ip_digest: &[u8],
         policy: AuthRegistrationThrottlePolicy,
     ) -> Result<AuthThrottleStatus, AuthSessionError> {
-        validate_digest(ip_digest)?;
+        self.admit_auth_attempt(AuthAttemptScope::RegistrationIp, ip_digest, policy)
+            .await
+    }
+
+    /// Counts an attempt before it is made, so parallel guesses cannot exceed
+    /// the limit. Callers forget the count with [`Self::clear_auth_attempts`]
+    /// once the attempt succeeds, where only failures should count.
+    pub async fn admit_auth_attempt(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+        policy: AuthRegistrationThrottlePolicy,
+    ) -> Result<AuthThrottleStatus, AuthSessionError> {
+        validate_digest(digest)?;
         validate_registration_throttle_policy(policy)?;
         let mut client = self
             .pool
@@ -104,8 +117,8 @@ impl Database {
         transaction
             .execute(
                 "SELECT pg_advisory_xact_lock(
-                    hashtextextended(encode($1::BYTEA, 'hex'), 0))",
-                &[&ip_digest],
+                    hashtextextended($2 || encode($1::BYTEA, 'hex'), 0))",
+                &[&digest, &scope.as_str()],
             )
             .await
             .map_err(database_error)?;
@@ -114,11 +127,11 @@ impl Database {
                 "SELECT GREATEST(1,
                         CEIL(EXTRACT(EPOCH FROM blocked_until - now())))::BIGINT AS retry_after
                  FROM auth_login_throttles
-                 WHERE scope = 'registration_ip'
+                 WHERE scope = $2
                    AND subject_digest = $1
                    AND blocked_until > now()
                  FOR UPDATE",
-                &[&ip_digest],
+                &[&digest, &scope.as_str()],
             )
             .await
             .map_err(database_error)?;
@@ -133,8 +146,8 @@ impl Database {
 
         upsert_throttle(
             &transaction,
-            "registration_ip",
-            ip_digest,
+            scope.as_str(),
+            digest,
             policy.attempt_limit,
             AuthThrottlePolicy {
                 window_seconds: policy.window_seconds,
@@ -146,6 +159,27 @@ impl Database {
         .await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(AuthThrottleStatus::default())
+    }
+
+    pub async fn clear_auth_attempts(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+    ) -> Result<(), AuthSessionError> {
+        validate_digest(digest)?;
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| AuthSessionError::Database(error.to_string()))?;
+        client
+            .execute(
+                "DELETE FROM auth_login_throttles WHERE scope = $1 AND subject_digest = $2",
+                &[&scope.as_str(), &digest],
+            )
+            .await
+            .map_err(database_error)?;
+        Ok(())
     }
 }
 

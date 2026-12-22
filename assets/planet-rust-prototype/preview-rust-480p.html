@@ -57,17 +57,6 @@ p {
   height: 190px;
   background: radial-gradient(circle, rgba(74,145,205,.14), transparent 65%);
 }
-.map {
-  width: 100%;
-  margin-top: 14px;
-  border: 1px solid rgba(159, 205, 232, .16);
-}
-.maps {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-top: 14px;
-}
 code {
   color: #9fd4ff;
 }
@@ -77,7 +66,7 @@ code {
     <img src="new-terra-rust-480p-overview-banner.png" alt="Procedurally generated overview banner for New Terra">
     <div class="caption">
       <h1>New Terra</h1>
-      <p>hot artificial - medium planet, 13787 km radius - Rust raster renderer - 480p / ultra - time 0 day(s) - seed <code>104372302774273</code></p>
+      <p>hot artificial - medium planet, 13787 km radius - Rust renderer - 480p / ultra - time 0 day(s) - seed <code>104372302774273</code></p>
     </div>
   </section>
   <section class="banner" aria-label="Generated night overview banner">
@@ -86,10 +75,6 @@ code {
   <div class="row">
     <img class="icon" src="new-terra-rust-480p-icon.png" alt="Procedurally generated planet icon">
     <img class="icon" src="new-terra-rust-480p-night-icon.png" alt="Procedurally generated night planet icon">
-    <p>Rust renderer: seeded terrain maps, CPU path-traced icon mode, relief normals, cloud shadows, ocean Fresnel/specular, reflection map sampling, atmospheric Rayleigh/Mie approximation, time-evolved currents/clouds/magnetism, city lights, rings, ACES tone mapping, and quality-controlled downscale. Outputs: icon <code>480x480</code>, banner <code>854x480</code>, maps <code>960x480</code>.</p>
-  </div>
-  <div class="maps">
-    <img class="map" src="new-terra-rust-480p-surface-map.png" alt="Generated equirectangular surface texture map">
-    <img class="map" src="new-terra-rust-480p-reflection-map.png" alt="Generated reflection environment map">
+    <p>Drawn from the seed: globe with relief, clouds, air and city lights, and the view from the ground by day and by night. Outputs: icon <code>480x480</code>, banner <code>854x480</code>.</p>
   </div>
 </main>

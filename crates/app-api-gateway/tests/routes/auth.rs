@@ -86,8 +86,14 @@ async fn auth_register_login_me_and_protected_route_journey() {
         .await
         .unwrap();
     assert_eq!(login.status(), StatusCode::OK);
+    let token = login.headers()[platform_auth::ACCESS_TOKEN_HEADER]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let token = token.as_str();
     let login_body = response_json(login).await;
-    let token = login_body["data"]["token"].as_str().unwrap();
+    assert!(!login_body.to_string().contains(token));
+    assert!(login_body["data"]["sessionId"].is_string());
     let claims = platform_auth::validate_token(&platform_auth::AuthConfig::from_env(), token)
         .expect("login returns a signed platform JWT");
     assert_eq!(claims.sub, "dev-1");

@@ -82,7 +82,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(rbac::router())
         .merge(shards::router())
         .merge(universes::router())
-        .route_layer(middleware::from_fn(auth::require_admin_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_admin_auth,
+        ));
 
     let privacy_router = privacy::router(state.database.clone());
 

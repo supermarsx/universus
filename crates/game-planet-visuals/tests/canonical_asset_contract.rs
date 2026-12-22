@@ -34,11 +34,16 @@ fn canonical_480p_asset_family_matches_its_integrity_manifest() {
         "canonical assets should use the renderer manifest contract"
     );
     assert_eq!(manifest["preset"], "480p");
-    assert_eq!(manifest["rendererMode"], "raster");
     assert_eq!(manifest["selectedBackend"], "cpu");
+    assert_eq!(
+        manifest["globeRendererVersion"],
+        game_planet_visuals::GLOBE_RENDERER_VERSION,
+        "promote the canonical family again when the globe renderer changes"
+    );
     assert_eq!(manifest["renderSupersample"], 3);
     assert_eq!(manifest["effectiveSupersample"]["icon"], 4);
-    assert_eq!(manifest["effectiveSupersample"]["banner"], 3);
+    // Landscape and orbital views smooth their own edges at native size.
+    assert_eq!(manifest["effectiveSupersample"]["banner"], 1);
     assert!(
         manifest.get("outputDir").is_none(),
         "canonical manifest must not commit a machine-specific output directory"
@@ -49,16 +54,12 @@ fn canonical_480p_asset_family_matches_its_integrity_manifest() {
         ("new-terra-rust-480p-night-icon.png", (480, 480)),
         ("new-terra-rust-480p-overview-banner.png", (854, 480)),
         ("new-terra-rust-480p-night-overview-banner.png", (854, 480)),
-        ("new-terra-rust-480p-surface-map.png", (960, 480)),
-        ("new-terra-rust-480p-reflection-map.png", (960, 480)),
     ]);
     let expected_files = [
         "new-terra-rust-480p-icon.png",
         "new-terra-rust-480p-night-icon.png",
         "new-terra-rust-480p-overview-banner.png",
         "new-terra-rust-480p-night-overview-banner.png",
-        "new-terra-rust-480p-surface-map.png",
-        "new-terra-rust-480p-reflection-map.png",
         PROFILE,
         PREVIEW,
     ];

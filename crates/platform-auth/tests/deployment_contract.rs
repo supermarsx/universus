@@ -339,3 +339,41 @@ fn example_environment_documents_fail_closed_communication_runtime() {
         "communication examples must document generated secrets and distinct scoped credentials"
     );
 }
+
+#[test]
+fn identity_secrets_are_required_and_only_the_site_may_name_clients() {
+    let compose = read_repo_file("docker-compose.yml");
+    let gateway = service_block(&compose, "rust-api-gateway");
+    for secret in [
+        "AUTH_SESSION_DIGEST_KEY",
+        platform_auth::ACTION_TOKEN_KEY_ENV,
+        "AUTH_SECOND_FACTOR_KEYS",
+        "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+    ] {
+        assert!(
+            gateway.contains(&format!("{secret}: ${{{secret}:?")),
+            "{secret} must have no default"
+        );
+    }
+    assert!(gateway.contains("TRUSTED_PROXIES: rust-web-frontend\n"));
+    let frontend = service_block(&compose, "rust-web-frontend");
+    assert!(frontend.contains("TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}\n"));
+
+    // Copied placeholders must not start the gateway.
+    let example = read_repo_file(".env.example");
+    let value = |name: &str| {
+        example
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("{name} is not documented"))
+            .to_string()
+    };
+    let action_key = value(platform_auth::ACTION_TOKEN_KEY_ENV).into_bytes();
+    assert!(platform_auth::ActionTokenKey::new(action_key).is_err());
+    assert!(platform_auth::SecretKeyring::parse(&value("AUTH_SECOND_FACTOR_KEYS")).is_err());
+    assert!(
+        platform_auth::TrustedProxies::parse(&value("TRUSTED_PROXIES"))
+            .unwrap()
+            .is_empty()
+    );
+}

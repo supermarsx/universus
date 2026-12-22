@@ -21,7 +21,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
 
-use platform_auth::{AuthConfig, Claims};
+use platform_auth::{AuthConfig, Claims, SessionRequirement, TrustedProxies};
 
 mod client;
 mod i18n;
@@ -34,7 +34,7 @@ mod styles;
 mod test_support;
 
 pub use nav::NavigationItem;
-pub use session::CookieSecurityError;
+pub use session::{CookieSecurityError, SessionRenewer};
 
 use pages::AccessLevel;
 
@@ -60,6 +60,9 @@ pub struct AppState {
     pub api_gateway_url: String,
     pub http_client: reqwest::Client,
     pub secure_cookies: bool,
+    /// Machines whose `X-Forwarded-For` names the browser. None by default.
+    pub trusted_proxies: TrustedProxies,
+    pub session_renewer: Arc<session::SessionRenewer>,
     pub assets_dir: String,
     /// Where the admin pages are mounted on this site.
     pub admin_base_path: String,
@@ -82,6 +85,9 @@ impl AppState {
                 .to_string(),
             http_client: reqwest::Client::new(),
             secure_cookies,
+            trusted_proxies: TrustedProxies::from_env()
+                .map_err(CookieSecurityError::InvalidTrustedProxies)?,
+            session_renewer: Arc::default(),
             assets_dir: std::env::var("ASSETS_DIR").unwrap_or_else(|_| "assets".to_string()),
             admin_base_path: app_admin_web::DEFAULT_BASE_PATH.to_string(),
         })
@@ -132,11 +138,18 @@ pub fn build_router() -> Router {
 pub fn build_router_with_state(state: AppState) -> Router {
     let assets_dir = state.assets_dir.clone();
     let shared = Arc::new(state);
+    let renewing = Arc::clone(&shared);
+    let renew_session = middleware::from_fn(move |req, next| {
+        session::renew_session(Arc::clone(&renewing), req, next)
+    });
 
     let mut public_routes = Router::new()
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler))
-        .route("/game-api/*path", any(proxy::gateway_proxy_handler))
+        .route(
+            "/game-api/*path",
+            any(proxy::gateway_proxy_handler).layer(renew_session.clone()),
+        )
         .route("/login", get(pages::public::login_page))
         .route("/register", get(pages::public::register_page))
         .route("/forgot-password", get(pages::public::forgot_password_page));
@@ -178,9 +191,10 @@ pub fn build_router_with_state(state: AppState) -> Router {
                 .route_layer(middleware::from_fn(move |req, next| {
                     let cfg = Arc::clone(&shared_auth);
                     session::require_authenticated(cfg, req, next)
-                })),
+                }))
+                .route_layer(renew_session.clone()),
         )
-        .merge(admin_routes)
+        .merge(admin_routes.layer(renew_session))
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route("/404", get(pages::errors::not_found_page))
         .fallback(get(pages::errors::fallback_handler))
@@ -194,7 +208,14 @@ struct PlayerSite(Arc<AppState>);
 #[axum::async_trait]
 impl SharedSite for PlayerSite {
     async fn authenticate(&self, headers: &HeaderMap) -> Result<Claims, StatusCode> {
-        session::extract_and_validate_jwt(headers, &self.0.auth_config)
+        session::authenticate(&self.0, headers, SessionRequirement::default())
+            .await
+            .map_err(|rejection| {
+                if let platform_auth::SessionRejection::Unavailable(error) = &rejection {
+                    tracing::error!(%error, "session check failed");
+                }
+                StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED)
+            })
     }
 
     fn login_prompt(&self) -> &'static str {
@@ -245,7 +266,7 @@ pub async fn serve() {
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     axum::Server::bind(&addr)
-        .serve(build_router_with_state(state).into_make_service())
+        .serve(build_router_with_state(state).into_make_service_with_connect_info::<SocketAddr>())
         .await
         .expect("server failed");
 }

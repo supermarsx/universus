@@ -148,6 +148,27 @@ mod tests {
         ));
     }
 
+    /// The gateway refuses an erasure without the password, and refuses the
+    /// password on every other request.
+    #[test]
+    fn only_the_erasure_form_asks_for_the_password_and_sends_it() {
+        let form = |kind: &str| {
+            let start = CLIENT_JS
+                .find(&format!("data-privacy-request=\"{kind}\""))
+                .unwrap_or_else(|| panic!("no {kind} form"));
+            let form = &CLIENT_JS[start..];
+            &form[..form.find("</form>").unwrap()]
+        };
+        let field = "<input name=\"password\" type=\"password\" autocomplete=\"current-password\"";
+        assert!(form("erasure").contains(field));
+        for kind in ["export", "correction", "restriction"] {
+            assert!(!form(kind).contains("name=\"password\""), "{kind}");
+        }
+        assert!(CLIENT_JS.contains(
+            "...(requestType === 'erasure' ? { password: form.elements.password.value } : {})"
+        ));
+    }
+
     #[test]
     fn account_view_is_progressive() {
         let body = page_body_for("Account Settings");

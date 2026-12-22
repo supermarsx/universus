@@ -201,6 +201,10 @@ pub struct FleetProcessResult {
     pub returns: usize,
     pub skipped: usize,
     pub failed: usize,
+    /// Fleets sent home, or held back, because their attempts were used up.
+    pub gave_up: usize,
+    /// What went wrong, one line per failure, for the operator's log only.
+    pub errors: Vec<String>,
     pub fleet_ids: Vec<String>,
 }
 
@@ -233,6 +237,9 @@ pub(crate) struct ClaimedMission {
     pub(crate) origin_kind: String,
     pub(crate) origin_planet_id: i32,
     pub(crate) origin_moon_id: Option<i32>,
+    pub(crate) origin_galaxy: i32,
+    pub(crate) origin_system: i32,
+    pub(crate) origin_position: i32,
     pub(crate) target_kind: FleetTargetKind,
     pub(crate) target_planet_id: Option<i32>,
     pub(crate) target_moon_id: Option<i32>,
@@ -261,19 +268,36 @@ pub(crate) enum ArrivalDisposition {
     Destroyed(serde_json::Value),
 }
 
-pub(crate) fn mission_origin_table_and_id(
-    mission: &ClaimedMission,
-) -> DbResult<(&'static str, i32)> {
-    if mission.origin_kind == "planet" {
-        Ok(("planets", mission.origin_planet_id))
-    } else if mission.origin_kind == "moon" {
-        mission
-            .origin_moon_id
-            .map(|id| ("moons", id))
-            .ok_or_else(|| "moon-origin fleet lost its moon identity".to_string())
-    } else {
-        Err("fleet origin kind is invalid".to_string())
-    }
+/// Position for notifications. It says nothing about the fleet itself.
+pub(crate) fn position_json(kind: &str, coordinates: &Coordinates) -> serde_json::Value {
+    serde_json::json!({
+        "kind": kind,
+        "galaxy": coordinates.galaxy,
+        "system": coordinates.system,
+        "position": coordinates.position
+    })
+}
+
+pub(crate) fn mission_origin_json(mission: &ClaimedMission) -> serde_json::Value {
+    position_json(
+        &mission.origin_kind,
+        &Coordinates::new(
+            mission.origin_galaxy,
+            mission.origin_system,
+            mission.origin_position,
+        ),
+    )
+}
+
+pub(crate) fn mission_target_json(mission: &ClaimedMission) -> serde_json::Value {
+    position_json(
+        mission.target_kind.as_str(),
+        &Coordinates::new(
+            mission.target_galaxy,
+            mission.target_system,
+            mission.target_position,
+        ),
+    )
 }
 
 pub(crate) fn mission_target_table_and_id(
@@ -368,9 +392,22 @@ pub(crate) fn map_fleet_db_error(error: tokio_postgres::Error) -> FleetWriteErro
         error.code(),
         Some(&SqlState::T_R_DEADLOCK_DETECTED | &SqlState::T_R_SERIALIZATION_FAILURE)
     ) {
-        FleetWriteError::Retryable(error.to_string())
+        FleetWriteError::Retryable(db_error_text(error))
     } else {
-        FleetWriteError::Database(error.to_string())
+        FleetWriteError::Database(db_error_text(error))
+    }
+}
+
+/// The driver's own text is only "db error". This adds the server's message and
+/// code, but not its detail line, which can quote stored values.
+pub(crate) fn db_error_text(error: tokio_postgres::Error) -> String {
+    match error.as_db_error() {
+        Some(server) => format!(
+            "database error {}: {}",
+            server.code().code(),
+            server.message()
+        ),
+        None => error.to_string(),
     }
 }
 

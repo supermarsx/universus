@@ -4,3 +4,7 @@
 # Shell scripts run inside Linux containers. A CRLF shebang makes them
 # unstartable, so check them out with LF on every platform.
 *.sh text eol=lf
+
+# Migration steps are recorded by the checksum of their LF form. The runner
+# accepts databases migrated from either form.
+*.sql text eol=lf

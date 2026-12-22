@@ -5,7 +5,7 @@ use axum::extract::Path;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_combat::{simulate_combat, CombatInput, CombatResult};
+use game_combat::{try_simulate_combat, CombatInput};
 use game_fleet::{calculate_movement, FleetMovementInput, FleetMovementResult};
 use platform_db::{
     Database, FleetLaunchInput, FleetMissionEventRow, FleetMissionRow, FleetSourceKind,
@@ -140,8 +140,16 @@ pub fn router() -> Router {
         .route("/api/fleet/send", post(send_fleet_handler))
 }
 
-async fn simulate_combat_handler(Json(input): Json<CombatInput>) -> Json<CombatResult> {
-    Json(simulate_combat(&input))
+async fn simulate_combat_handler(Json(input): Json<CombatInput>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match try_simulate_combat(&input) {
+        Ok(result) => Json(result).into_response(),
+        Err(error) => (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "success": false, "error": error.to_string() })),
+        )
+            .into_response(),
+    }
 }
 
 async fn fleet_movement_handler(

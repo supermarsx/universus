@@ -1,3 +1,5 @@
+> **Historical document. Not a requirement and not reliable evidence.** Kept as a record of the move from the old Node.js backend. The current specification is [spec.md](spec.md).
+
 # Node vs Rust Contract Diff Harness
 
 This harness compares selected endpoint responses between the Node backend and the Rust API gateway and exits non-zero on mismatch.

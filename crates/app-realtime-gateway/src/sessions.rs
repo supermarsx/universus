@@ -12,13 +12,14 @@ use axum::http::{
 };
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
+use platform_auth::SessionLookup;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
-use crate::auth_failure;
-use crate::bridge::{BusEvent, RealtimeRuntime};
+use crate::bridge::BusEvent;
 use crate::channels::{authorize_channel_inner, ChannelError};
 use crate::state::AppState;
+use crate::{auth_failure, session_failure};
 
 const MAX_INBOUND_MESSAGE_BYTES: usize = 16 * 1024;
 const MAX_PROTOCOL_ERRORS: u8 = 3;
@@ -233,18 +234,17 @@ pub(crate) async fn upgrade(
     websocket: WebSocketUpgrade,
     headers: HeaderMap,
 ) -> Response {
-    let (user, source) = match authenticate_upgrade(&headers) {
+    let (token, claims, source) = match authenticate_upgrade(&state, &headers).await {
         Ok(authenticated) => authenticated,
-        Err(()) => return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized"),
+        Err(rejection) => return session_failure(rejection),
     };
     if !upgrade_origin_allowed(&headers, source) {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden origin");
     }
-    let runtime = state.runtime.clone();
     websocket
         .max_message_size(MAX_INBOUND_MESSAGE_BYTES)
         .max_frame_size(MAX_INBOUND_MESSAGE_BYTES)
-        .on_upgrade(move |socket| connection_loop(socket, runtime, user))
+        .on_upgrade(move |socket| connection_loop(socket, state, token, claims))
         .into_response()
 }
 
@@ -254,32 +254,51 @@ enum AuthSource {
     Cookie,
 }
 
-fn authenticate_upgrade(headers: &HeaderMap) -> Result<(platform_auth::AuthUser, AuthSource), ()> {
-    let header_authorization = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let (authorization, source) = match header_authorization {
-        Some(authorization) => (authorization, AuthSource::Authorization),
-        None => {
-            let authorization = headers
-                .get(COOKIE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|cookies| {
-                    cookies.split(';').find_map(|cookie| {
-                        let (name, token) = cookie.trim().split_once('=')?;
-                        (name == "universus_token" && !token.is_empty())
-                            .then(|| format!("Bearer {token}"))
-                    })
-                })
-                .ok_or(())?;
-            (authorization, AuthSource::Cookie)
-        }
+async fn authenticate_upgrade(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(String, platform_auth::Claims, AuthSource), platform_auth::SessionRejection> {
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|value: &axum::http::HeaderValue| value.to_str().ok())
     };
+    let (token, source) = match text(AUTHORIZATION) {
+        Some(authorization) => (
+            platform_auth::extract_bearer_token(authorization),
+            AuthSource::Authorization,
+        ),
+        None => (
+            platform_auth::request_token(None, text(COOKIE)),
+            AuthSource::Cookie,
+        ),
+    };
+    let token = token.ok_or(platform_auth::SessionRejection::Unauthenticated)?;
     let config = platform_auth::AuthConfig::from_env();
-    let user = platform_auth::authenticate_request(&config, &authorization).map_err(|_| ())?;
-    platform_auth::require_role(&user, platform_auth::UserRole::Player).map_err(|_| ())?;
-    Ok((user, source))
+    let accepted = platform_auth::authenticate_session(
+        &config,
+        state,
+        token,
+        platform_auth::SessionRequirement::default(),
+    )
+    .await?;
+    platform_auth::require_role(&accepted.user(), platform_auth::UserRole::Player)
+        .map_err(|_| platform_auth::SessionRejection::Unauthenticated)?;
+    Ok((token.to_string(), accepted.claims, source))
+}
+
+/// Whether an open connection may stay. A failed lookup ends it as well: the
+/// client reconnects once sessions can be checked again. The token may expire
+/// meanwhile; what counts is the session it belongs to.
+async fn session_still_live(state: &AppState, token: &str, claims: &platform_auth::Claims) -> bool {
+    if claims.sid.is_none() {
+        return state.accepts_sessionless_tokens();
+    }
+    matches!(
+        state.live_session(token, claims).await,
+        Ok(Some(session))
+            if session.satisfies(&platform_auth::SessionRequirement::default()).is_ok()
+    )
 }
 
 fn upgrade_origin_allowed(headers: &HeaderMap, source: AuthSource) -> bool {
@@ -320,9 +339,12 @@ fn upgrade_origin_allowed(headers: &HeaderMap, source: AuthSource) -> bool {
 
 async fn connection_loop(
     socket: WebSocket,
-    runtime: RealtimeRuntime,
-    user: platform_auth::AuthUser,
+    state: AppState,
+    token: String,
+    claims: platform_auth::Claims,
 ) {
+    let runtime = state.runtime.clone();
+    let user = platform_auth::AuthUser::from(&claims);
     let mut handle = runtime
         .inner
         .hub
@@ -361,6 +383,13 @@ async fn connection_loop(
                     let _ = sink.send(Message::Close(Some(CloseFrame {
                         code: close_code::AWAY,
                         reason: Cow::Borrowed("idle timeout"),
+                    }))).await;
+                    break;
+                }
+                if !session_still_live(&state, &token, &claims).await {
+                    let _ = sink.send(Message::Close(Some(CloseFrame {
+                        code: close_code::POLICY,
+                        reason: Cow::Borrowed("session ended"),
                     }))).await;
                     break;
                 }
@@ -521,6 +550,63 @@ mod tests {
         assert_eq!(hub.active_connections(), 0);
         assert_eq!(hub.dropped_events.load(Ordering::Relaxed), 1);
         assert!(*handle.disconnect.borrow());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_open_connection_ends_with_its_session() {
+        let db = platform_testkit::TestDatabase::create().await;
+        let client = db.client().await;
+        let user: i32 = client
+            .query_one(
+                "INSERT INTO users (username, email, password_hash, universe_id)
+                 VALUES ('Socket', 'socket@example.test', '!test!', 1) RETURNING id",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let database = db.database();
+        let issue = database
+            .create_auth_session(platform_db::AuthSessionCreateInput {
+                account_id: user.to_string(),
+                session_id: "s".repeat(43),
+                family_id: "f".repeat(43),
+                refresh_token_digest: vec![1; 32],
+                refresh_expiry_seconds: 86_400,
+                max_active_sessions: 5,
+                device_label: None,
+                ip_digest: None,
+                user_agent_digest: None,
+                account_throttle_digest: vec![2; 32],
+            })
+            .await
+            .unwrap();
+        let config = platform_auth::AuthConfig::default();
+        let token = platform_auth::generate_session_token_with_email(
+            &config,
+            &issue.principal.user_id,
+            "Socket",
+            None,
+            "player",
+            Some(issue.principal.universe_id),
+            &issue.session_id,
+            issue.principal.auth_epoch,
+        )
+        .unwrap();
+        let claims = platform_auth::validate_token(&config, &token).unwrap();
+        let state = AppState::with_dependencies(
+            crate::bridge::RealtimeRuntime::local(),
+            Some(database),
+            true,
+        );
+        assert!(session_still_live(&state, &token, &claims).await);
+        client
+            .execute("UPDATE users SET is_banned = TRUE WHERE id = $1", &[&user])
+            .await
+            .unwrap();
+        assert!(!session_still_live(&state, &token, &claims).await);
+        let offline = AppState::default();
+        assert!(!session_still_live(&offline, &token, &claims).await);
     }
 
     #[test]

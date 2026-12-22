@@ -403,6 +403,49 @@ pub enum PrivacyAuthGuard {
     Restricted,
 }
 
+/// Default of `privacy_evidence_retention_months` in migration 118.
+pub const PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS: i32 = 6;
+
+/// Who lifts a processing restriction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyRestrictionReleaseActor {
+    /// The restricted player, for their own account.
+    Subject,
+    Admin {
+        user_id: i32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyRestrictionEventRow {
+    pub id: i64,
+    pub request_id: Option<i32>,
+    pub action: String,
+    pub actor_type: String,
+    pub actor_user_id: Option<i32>,
+    pub reason_code: String,
+    pub created_at_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyRestrictionState {
+    pub active: bool,
+    pub restricted_at_unix: Option<i64>,
+    /// False when nothing is restricted, and while the account is being or has
+    /// been erased.
+    pub release_allowed: bool,
+    /// Newest first, at most 50.
+    pub events: Vec<PrivacyRestrictionEventRow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyRetentionSettings {
+    pub evidence_retention_months: i32,
+    /// None while the default applies.
+    pub changed_by_admin_id: Option<i32>,
+    pub changed_at_unix: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivacyRetentionResult {
     pub artifacts_purged: u64,

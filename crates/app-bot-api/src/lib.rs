@@ -16,12 +16,19 @@ pub const DEFAULT_PORT: u16 = 3002;
 #[derive(Clone)]
 pub struct AppState {
     inner: Arc<Mutex<BotStore>>,
+    sessions: platform_auth::GatewaySessionLookup,
 }
 
 impl AppState {
     fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(BotStore::default())),
+            // This service has no database; the API gateway knows the sessions.
+            sessions: platform_auth::GatewaySessionLookup::new(
+                reqwest::Client::new(),
+                &std::env::var("API_GATEWAY_URL")
+                    .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string()),
+            ),
         }
     }
 }
@@ -286,12 +293,18 @@ pub fn build_router() -> Router {
             "/api/admin/bots/:id",
             get(get_bot).put(update_bot).delete(delete_bot),
         )
-        .route_layer(middleware::from_fn(require_admin_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_auth,
+        ));
 
     let process_router = Router::new()
         .route("/api/admin/bots/process-all", post(process_all_bots))
         .route("/api/admin/bots/process/all", post(process_all_bots))
-        .route_layer(middleware::from_fn(require_process_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_process_auth,
+        ));
 
     Router::new()
         .route("/health", get(health))
@@ -302,6 +315,7 @@ pub fn build_router() -> Router {
 }
 
 async fn require_admin_auth(
+    State(state): State<AppState>,
     mut request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
@@ -309,14 +323,22 @@ async fn require_admin_auth(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::extract_bearer_token)
     else {
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_request(&config, authorization) {
-        Ok(user) => user,
-        Err(_) => return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized"),
+    let user = match platform_auth::authenticate_session(
+        &config,
+        &state.sessions,
+        authorization,
+        platform_auth::SessionRequirement::default(),
+    )
+    .await
+    {
+        Ok(accepted) => accepted.user(),
+        Err(rejection) => return session_failure(rejection),
     };
     if platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_err() {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
@@ -327,6 +349,7 @@ async fn require_admin_auth(
 }
 
 async fn require_process_auth(
+    State(state): State<AppState>,
     mut request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
@@ -334,14 +357,22 @@ async fn require_process_auth(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::extract_bearer_token)
     else {
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_request(&config, authorization) {
-        Ok(user) => user,
-        Err(_) => return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized"),
+    let user = match platform_auth::authenticate_session(
+        &config,
+        &state.sessions,
+        authorization,
+        platform_auth::SessionRequirement::default(),
+    )
+    .await
+    {
+        Ok(accepted) => accepted.user(),
+        Err(rejection) => return session_failure(rejection),
     };
     let human_admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
     let scoped_service = platform_auth::require_service_scope(&user, "bot.process").is_ok();
@@ -351,6 +382,16 @@ async fn require_process_auth(
 
     request.extensions_mut().insert(user);
     next.run(request).await
+}
+
+fn session_failure(rejection: platform_auth::SessionRejection) -> Response {
+    if let platform_auth::SessionRejection::Unavailable(cause) = &rejection {
+        tracing::error!(%cause, "session check failed");
+    }
+    auth_failure(
+        StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
+        rejection.message(),
+    )
 }
 
 fn auth_failure(status: StatusCode, error: &'static str) -> Response {

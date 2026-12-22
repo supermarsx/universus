@@ -12,13 +12,7 @@ param(
     [string]$Seed = "0x5EED_1208_0001",
     [string]$Archetype,
     [string]$OutputDir,
-    [switch]$EmitMaterialMaps,
     [switch]$EmitManifest,
-    [switch]$EmitRaytracePreview,
-    [ValidateRange(1, [int]::MaxValue)]
-    [int]$TraceSize = 192,
-    [ValidateRange(0, [int]::MaxValue)]
-    [int]$TraceSamples = 0,
     [ValidateSet("human", "json", "quiet")]
     [string]$Progress = "human",
     [int]$Threads = 0,
@@ -58,19 +52,8 @@ if ($PSBoundParameters.ContainsKey("OutputDir")) {
     $runArgs += @("--output-dir", $OutputDir)
 }
 
-if ($EmitMaterialMaps) {
-    $runArgs += "--emit-material-maps"
-}
-
 if ($EmitManifest) {
     $runArgs += "--emit-manifest"
-}
-
-if ($EmitRaytracePreview) {
-    $runArgs += @("--emit-raytrace-preview", "--trace-size", $TraceSize.ToString([Globalization.CultureInfo]::InvariantCulture))
-    if ($TraceSamples -gt 0) {
-        $runArgs += @("--trace-samples", $TraceSamples.ToString([Globalization.CultureInfo]::InvariantCulture))
-    }
 }
 
 if ($Threads -gt 0) {

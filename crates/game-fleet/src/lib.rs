@@ -893,7 +893,9 @@ pub fn plan_authoritative_mission(
             .ok_or_else(|| MissionPlanningError("fleet cargo capacity overflow".to_string()))?
             / 1_000,
     )?;
-    let usable_cargo_capacity = cargo_capacity.saturating_sub(fuel_required);
+    // Fuel comes from the origin's stock. A fleet whose fuel fills its hold, such
+    // as probes, can still fly; it only cannot carry a load.
+    let usable_cargo_capacity = cargo_capacity.saturating_sub(fuel_required).max(0);
     if cargo_total > usable_cargo_capacity {
         return Err(MissionPlanningError(format!(
             "fleet cargo exceeds usable capacity of {usable_cargo_capacity}"
@@ -2864,6 +2866,27 @@ mod tests {
         .unwrap_err()
         .0
         .contains("usable capacity"));
+    }
+
+    #[test]
+    fn probes_without_a_hold_can_fly_but_carry_nothing() {
+        let mut probes = FleetComposition::new();
+        probes.add("espionage_probe", 1);
+        let plan = |load| {
+            plan_authoritative_mission(
+                FleetMissionType::Espionage,
+                FleetTargetKind::Planet,
+                &Coordinates::new(1, 1, 1),
+                &Coordinates::new(1, 1, 2),
+                &probes,
+                &Resources::new(load, 0, 0),
+                FleetPlanningConfig::default(),
+            )
+        };
+        let empty = plan(0).unwrap();
+        assert!(empty.fuel_required > empty.cargo_capacity);
+        assert_eq!(empty.usable_cargo_capacity, 0);
+        assert!(plan(1).unwrap_err().0.contains("usable capacity of 0"));
     }
 
     #[test]

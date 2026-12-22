@@ -2,8 +2,9 @@
 
 use tokio_postgres::Transaction;
 
+use game_economy::{Unit, UnitClass};
+
 use super::buildings::building_columns;
-use super::shipyard::ship_columns;
 use super::types::{
     map_write_db_error, parse_id, parse_optional_id, GameplayPlanetRow,
     GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError,
@@ -696,45 +697,25 @@ pub(crate) fn read_materialization_error(error: GameplayWriteError) -> String {
     }
 }
 
-pub(crate) fn planet_select_sql() -> &'static str {
-    "SELECT id::TEXT AS id, user_id::TEXT AS user_id, universe_id::BIGINT AS universe_id,
-            name, galaxy, system,
-            position, COALESCE(temperature, 20) AS temperature,
-            COALESCE(metal, 0)::BIGINT AS metal,
-            COALESCE(crystal, 0)::BIGINT AS crystal,
-            COALESCE(deuterium, 0)::BIGINT AS deuterium,
-            COALESCE(energy, 0)::BIGINT AS energy,
-            COALESCE(metal_mine, 0) AS metal_mine,
-            COALESCE(crystal_mine, 0) AS crystal_mine,
-            COALESCE(deuterium_synthesizer, 0) AS deuterium_synthesizer,
-            COALESCE(solar_plant, 0) AS solar_plant,
-            COALESCE(fusion_reactor, 0) AS fusion_reactor,
-            COALESCE(metal_storage, 0) AS metal_storage,
-            COALESCE(crystal_storage, 0) AS crystal_storage,
-            COALESCE(deuterium_tank, 0) AS deuterium_tank,
-            COALESCE(robotics_factory, 0) AS robotics_factory,
-            COALESCE(shipyard, 0) AS shipyard,
-            COALESCE(research_lab, 0) AS research_lab,
-            COALESCE(nanite_factory, 0) AS nanite_factory,
-            COALESCE(terraformer, 0) AS terraformer,
-            COALESCE(missile_silo, 0) AS missile_silo,
-            COALESCE(alliance_depot, 0) AS alliance_depot,
-            COALESCE(space_dock, 0) AS space_dock,
-            COALESCE(small_cargo, 0)::BIGINT AS small_cargo,
-            COALESCE(large_cargo, 0)::BIGINT AS large_cargo,
-            COALESCE(light_fighter, 0)::BIGINT AS light_fighter,
-            COALESCE(heavy_fighter, 0)::BIGINT AS heavy_fighter,
-            COALESCE(cruiser, 0)::BIGINT AS cruiser,
-            COALESCE(battleship, 0)::BIGINT AS battleship,
-            COALESCE(battlecruiser, 0)::BIGINT AS battlecruiser,
-            COALESCE(bomber, 0)::BIGINT AS bomber,
-            COALESCE(destroyer, 0)::BIGINT AS destroyer,
-            COALESCE(deathstar, 0)::BIGINT AS deathstar,
-            COALESCE(recycler, 0)::BIGINT AS recycler,
-            COALESCE(espionage_probe, 0)::BIGINT AS espionage_probe,
-            COALESCE(solar_satellite, 0)::BIGINT AS solar_satellite,
-            COALESCE(colony_ship, 0)::BIGINT AS colony_ship
-     FROM planets"
+pub(crate) fn planet_select_sql() -> String {
+    let levels = building_columns()
+        .into_iter()
+        .map(|(_, column)| format!("COALESCE({column}, 0) AS {column}"));
+    let units = Unit::ALL
+        .iter()
+        .map(|unit| format!("COALESCE({unit}, 0)::BIGINT AS {unit}"));
+    let columns = levels.chain(units).collect::<Vec<_>>().join(", ");
+    format!(
+        "SELECT id::TEXT AS id, user_id::TEXT AS user_id, universe_id::BIGINT AS universe_id,
+                name, galaxy, system,
+                position, COALESCE(temperature, 20) AS temperature,
+                COALESCE(metal, 0)::BIGINT AS metal,
+                COALESCE(crystal, 0)::BIGINT AS crystal,
+                COALESCE(deuterium, 0)::BIGINT AS deuterium,
+                COALESCE(energy, 0)::BIGINT AS energy,
+                {columns}
+         FROM planets"
+    )
 }
 
 pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
@@ -742,10 +723,11 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
         .into_iter()
         .map(|(name, column)| (name.to_string(), row.get::<_, i32>(column)))
         .collect();
-    let ships = ship_columns()
-        .into_iter()
-        .map(|(name, column)| (name.to_string(), row.get::<_, i64>(column)))
-        .collect();
+    let units = |class: UnitClass| {
+        Unit::of_class(class)
+            .map(|unit| (unit.key().to_string(), row.get::<_, i64>(unit.key())))
+            .collect()
+    };
     GameplayPlanetRow {
         id: row.get("id"),
         user_id: row.get("user_id"),
@@ -760,7 +742,9 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
         deuterium: row.get("deuterium"),
         energy: row.get("energy"),
         buildings,
-        ships,
+        ships: units(UnitClass::Ship),
+        defences: units(UnitClass::Defence),
+        missiles: units(UnitClass::Missile),
     }
 }
 

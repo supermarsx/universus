@@ -1,3 +1,5 @@
+> **Historical report. Not reliable evidence.** See [README.md](README.md) for the reasons.
+
 # Rust Cutover Validation Report
 
 Timestamp: 2026-02-17T15:40:27.2967844+00:00

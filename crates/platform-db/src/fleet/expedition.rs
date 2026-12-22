@@ -2,7 +2,7 @@
 
 use tokio_postgres::Transaction;
 
-use super::types::{derive_phase_seed, ArrivalDisposition, ClaimedMission};
+use super::types::{db_error_text, derive_phase_seed, ArrivalDisposition, ClaimedMission};
 use crate::DbResult;
 
 pub(crate) async fn resolve_expedition(
@@ -24,7 +24,7 @@ pub(crate) async fn resolve_expedition(
                 &[&mission.id, &found],
             )
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(db_error_text)?;
         result =
             serde_json::json!({"mission": "expedition", "outcome": "resources", "metal": found});
     } else if (75..90).contains(&roll) {
@@ -36,7 +36,7 @@ pub(crate) async fn resolve_expedition(
                 &[&mission.universe_id, &dark_matter, &mission.user_id],
             )
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(db_error_text)?;
         result = serde_json::json!({"mission": "expedition", "outcome": "dark_matter", "amount": dark_matter});
     } else if roll >= 90 {
         if let Some((ship_type, count)) = mission.ships.iter().find(|(_, count)| **count > 0) {
@@ -48,7 +48,7 @@ pub(crate) async fn resolve_expedition(
                     &[&mission.id, ship_type, &lost],
                 )
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(db_error_text)?;
             result = serde_json::json!({"mission": "expedition", "outcome": "damage", "shipType": ship_type, "lost": lost});
         }
     }

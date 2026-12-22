@@ -13,13 +13,15 @@ use crate::Database;
 /// PostgreSQL source of truth when that table exists. Credential material is
 /// intentionally excluded: password hashes, session/reset/verification
 /// tokens, TOTP secrets, backup codes, encrypted request payloads, export
-/// token digests, and worker lease internals never enter an export.
+/// token digests, and worker lease internals never enter an export. Neither do
+/// battle seeds, staff notes and facts about other players in shared reports.
 pub const PRIVACY_EXPORT_DATA_INVENTORY: &[&str] = &[
     "profile",
     "planets_resources_buildings_and_inventory",
     "research",
     "construction_research_and_shipyard_queues",
     "fleets",
+    "combat_and_espionage_reports",
     "messages_private_and_alliance_chat",
     "alliance_membership_and_authored_content",
     "scores_achievements_badges_and_rewards",
@@ -127,6 +129,51 @@ impl Database {
                  FROM (SELECT fleets.* FROM fleets
                        JOIN users ON users.id = fleets.user_id
                        WHERE users.universe_id = $1 AND fleets.user_id = $2) AS row_data",
+            ),
+            // The player's own side and the shared outcome. The opponent's name,
+            // forces, losses and technology are left out, and so are the rounds,
+            // which mix both sides.
+            (
+                "combatReports",
+                "combat_reports",
+                "SELECT COALESCE(jsonb_agg(row_data.data ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT report.id, jsonb_build_object(
+                              'id', report.id,
+                              'role', own.side,
+                              'winner', report.winner,
+                              'fought_at', COALESCE(to_jsonb(report) -> 'fought_at',
+                                                    to_jsonb(report.battle_time)),
+                              'target_kind', report.target_kind,
+                              'galaxy', report.planet_galaxy,
+                              'system', report.planet_system,
+                              'position', report.planet_position,
+                              'forces', to_jsonb(report) -> (own.side || '_forces'),
+                              'losses', to_jsonb(report) -> (own.side || '_losses'),
+                              'technology', to_jsonb(report) -> (own.side || '_technology'),
+                              'loot_metal', report.loot_metal,
+                              'loot_crystal', report.loot_crystal,
+                              'loot_deuterium', report.loot_deuterium,
+                              'debris_metal', report.debris_metal,
+                              'debris_crystal', report.debris_crystal) AS data
+                       FROM combat_reports AS report
+                       CROSS JOIN LATERAL (
+                           SELECT CASE WHEN report.attacker_id = $2
+                                       THEN 'attacker' ELSE 'defender' END AS side) AS own
+                       WHERE report.universe_id = $1
+                         AND (report.attacker_id = $2 OR report.defender_id = $2)) AS row_data",
+            ),
+            // Only the player's own missions, without what they revealed about the
+            // target. A target is not told of the report, as in the game.
+            (
+                "espionageReports",
+                "espionage_reports",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT report.id, report.created_at, report.target_kind,
+                              report.target_galaxy, report.target_system,
+                              report.target_position, report.detail_level,
+                              report.probes_sent
+                       FROM espionage_reports AS report
+                       WHERE report.universe_id = $1 AND report.spy_id = $2) AS row_data",
             ),
             (
                 "messages",
@@ -245,7 +292,7 @@ impl Database {
                 "player_blocks",
                 "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
                  FROM (SELECT blocks.* FROM player_blocks AS blocks
-                       WHERE (blocks.user_id = $2 OR blocks.blocked_user_id = $2)
+                       WHERE blocks.user_id = $2
                          AND EXISTS (SELECT 1 FROM users
                                      WHERE universe_id = $1 AND id = $2)) AS row_data",
             ),
@@ -342,7 +389,11 @@ impl Database {
                 "suspensions",
                 "account_suspensions",
                 "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
-                 FROM (SELECT suspensions.* FROM account_suspensions AS suspensions
+                 FROM (SELECT suspensions.id, suspensions.user_id, suspensions.reason,
+                              suspensions.suspended_at, suspensions.expires_at,
+                              suspensions.lifted_at, suspensions.is_active,
+                              suspensions.created_at, suspensions.updated_at
+                       FROM account_suspensions AS suspensions
                        JOIN users ON users.id = suspensions.user_id
                        WHERE users.universe_id = $1 AND suspensions.user_id = $2) AS row_data",
             ),
@@ -421,6 +472,13 @@ impl Database {
                 "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
                  FROM (SELECT decisions.* FROM privacy_admin_decisions AS decisions
                        WHERE decisions.universe_id = $1 AND decisions.user_id = $2) AS row_data",
+            ),
+            (
+                "privacyRestrictionEvents",
+                "privacy_restriction_events",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT events.* FROM privacy_restriction_events AS events
+                       WHERE events.universe_id = $1 AND events.user_id = $2) AS row_data",
             ),
             (
                 "consents",
@@ -585,5 +643,23 @@ fn forbidden_export_field(name: &str) -> bool {
                 | "attempt_count"
                 | "max_attempts"
                 | "last_error_code"
+                | "resolution_seed"
+                | "battle_seed"
+                | "request_fingerprint"
+                | "counter_espionage_chance"
+                | "resolution_owner"
+                | "resolution_expires_at"
+                | "resolution_started_at"
+                | "claim_attempt"
+                | "failed_attempts"
+                | "retry_at"
+                | "admin_notes"
+                | "admin_flags"
+                | "monitoring_status"
+                | "auto_application_notes"
+                | "auto_accept_min_score"
+                | "auto_reject_below_score"
+                | "flag_reason"
+                | "flagged_by"
         )
 }

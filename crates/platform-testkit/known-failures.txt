@@ -1,11 +1,16 @@
-# PostgreSQL tests that fail because of a known product fault.
+# PostgreSQL tests that fail because of a known product fault. One line each:
 #
-# Format: <test target>::<test path> | <gap ids from the plan> | <real cause>
+#   package | target::path::to::test | gap ids from the plan | expected error
 #
-# scripts/test/pg-harness runs these tests like any other. It fails if a test
-# fails without being listed here, and if a listed test passes. Whoever closes
-# the gap removes the line. Do not add a line to hide a new fault.
+# The expected error is text from the test's final panic or returned error. Use
+# " || " between alternatives, for example where platforms word it differently.
+#
+# scripts/test/pg-harness runs these tests like any other. For every package it
+# runs, it fails if a listed test passes, does not run, or fails with another
+# error, and if a test fails without being listed. Whoever closes the gap
+# deletes the line. Do not add a line to hide a new fault.
 
-timestamp_bindings_postgres::bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_lifecycles | DB-4 | chat_restrictions.user_id is INTEGER after migration 06, the repository binds i64: "error serializing parameter 0"
-sql_adapters::postgres_adapter_executes_script_and_logs | OPS-8 | the adapter passes the whole postgres:// URL as a host name, so the lookup fails
-sql_adapters::mysql_adapter_executes_script_and_logs | OPS-8 | the script runs, but the adapter ignores `logPath` (it reads `log_path`) and logs to database/logs instead
+# The PostgreSQL adapter looks up its whole URL as a host name (Windows || Unix wording).
+adapter-db | sql_adapters::postgres_adapter_executes_script_and_logs | OPS-8 | (os error 11003) || failed to lookup address information
+# The MySQL adapter ignores `logPath`, so the test cannot open the log it asked for.
+adapter-db | sql_adapters::mysql_adapter_executes_script_and_logs | OPS-8 | (os error 2)

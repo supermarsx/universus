@@ -1,1 +1,913 @@
-//! Saved balance settings. No code yet.
+//! Balance settings, stored in `config_parameters`.
+//!
+//! Nothing is cached: a saved change is in force for the next read of every
+//! service. Rules that must agree with each other read one
+//! [`BalanceSettings`] and use it for the whole operation.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use game_fleet::{FleetPlanningConfig, MovementSettings};
+use game_moon::mechanics::MoonRules;
+use tokio_postgres::{GenericClient, Row, Transaction};
+
+use crate::Database;
+
+/// Decimal settings have at most this many places, so they are exact in
+/// thousandths.
+const DECIMAL_PLACES: usize = 3;
+const MAX_TEXT_LENGTH: usize = 2_000;
+const MAX_JSON_LENGTH: usize = 200_000;
+const MAX_REASON_LENGTH: usize = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsError {
+    /// A stored value is missing or breaks its own rule.
+    Invalid(String),
+    Database(String),
+}
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(message) => write!(formatter, "invalid stored setting: {message}"),
+            Self::Database(message) => write!(formatter, "settings are unavailable: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombatSettings {
+    pub max_rounds: i32,
+    pub rapid_fire_enabled: bool,
+    pub damage_multiplier: f64,
+    pub shield_multiplier: f64,
+    pub hull_multiplier: f64,
+    /// Share of the metal and crystal cost of destroyed ships.
+    pub debris_fraction: f64,
+    pub defense_rebuild_chance: f64,
+    /// Share of each resource on the planet.
+    pub loot_fraction: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetSettings {
+    /// Divides flight time.
+    pub speed_multiplier_milli: i32,
+    /// Multiplies ship speed.
+    pub ship_speed_multiplier_milli: i32,
+    pub fuel_multiplier_milli: i32,
+    pub cargo_multiplier_milli: i32,
+    pub max_galaxies: i32,
+    pub max_systems: i32,
+    pub max_positions: i32,
+    pub max_active_per_location: i64,
+    pub min_destroy_flight_seconds: i64,
+    pub noob_protection_enabled: bool,
+    pub noob_protection_points: i64,
+    pub noob_protection_multiplier_milli: i64,
+}
+
+impl FleetSettings {
+    /// The settings for one flight. The universe speed belongs to the universe,
+    /// the other two to the order.
+    pub fn movement(
+        &self,
+        universe_speed: i32,
+        speed_percent: i32,
+        hold_seconds: i64,
+    ) -> MovementSettings {
+        MovementSettings {
+            planning: FleetPlanningConfig {
+                universe_speed,
+                speed_percent,
+                fuel_multiplier_milli: self.fuel_multiplier_milli,
+                cargo_multiplier_milli: self.cargo_multiplier_milli,
+                max_galaxies: self.max_galaxies,
+                max_systems: self.max_systems,
+                max_positions: self.max_positions,
+                hold_seconds,
+            },
+            fleet_speed_multiplier_milli: self.speed_multiplier_milli,
+            ship_speed_multiplier_milli: self.ship_speed_multiplier_milli,
+            min_destroy_flight_seconds: self.min_destroy_flight_seconds,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EconomySettings {
+    pub starting_metal: i64,
+    pub starting_crystal: i64,
+    pub starting_deuterium: i64,
+    pub production_multiplier: f64,
+    pub metal_multiplier: f64,
+    pub crystal_multiplier: f64,
+    pub deuterium_multiplier: f64,
+    pub building_cost_multiplier: f64,
+    pub building_time_multiplier: f64,
+    pub research_cost_multiplier: f64,
+    pub research_time_multiplier: f64,
+    pub max_building_queue: i32,
+    pub max_units_per_order: i64,
+    pub max_waiting_unit_orders: i64,
+}
+
+/// All rule settings as they were at one moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BalanceSettings {
+    /// Id of the last recorded change, 0 before the first.
+    pub revision: i64,
+    pub combat: CombatSettings,
+    pub fleet: FleetSettings,
+    pub economy: EconomySettings,
+    pub moon: MoonRules,
+}
+
+const BALANCE_KEYS: &[&str] = &[
+    "buildings.cost_multiplier",
+    "buildings.max_queue_size",
+    "buildings.time_multiplier",
+    "combat.armor_reduction",
+    "combat.damage_multiplier",
+    "combat.debris_field_percentage",
+    "combat.loot_percentage",
+    "combat.max_battle_rounds",
+    "combat.noob_protection_enabled",
+    "combat.noob_protection_multiplier",
+    "combat.noob_protection_points",
+    "combat.rapid_fire_enabled",
+    "combat.shield_absorption",
+    "defense.rebuild_chance",
+    "fleet.cargo_multiplier",
+    "fleet.fuel_consumption_multiplier",
+    "fleet.max_active_per_planet",
+    "fleet.min_destroy_flight_seconds",
+    "fleet.ship_speed_multiplier",
+    "fleet.speed_multiplier",
+    "moon.base_diameter",
+    "moon.base_fields",
+    "moon.chance_cap_percent",
+    "moon.chance_unit",
+    "moon.deathstar_loss_factor",
+    "moon.destroy_factor",
+    "moon.diameter_jitter",
+    "moon.diameter_per_percent",
+    "moon.fields_per_lunar_base",
+    "moon.jump_gate_cooldown_seconds",
+    "moon.max_diameter",
+    "moon.max_lunar_base",
+    "moon.min_diameter",
+    "moon.scan_cooldown_seconds",
+    "moon.scan_cost_deuterium",
+    "research.cost_multiplier",
+    "research.time_multiplier",
+    "resources.crystal_multiplier",
+    "resources.deuterium_multiplier",
+    "resources.metal_multiplier",
+    "resources.production_multiplier",
+    "resources.starting_crystal",
+    "resources.starting_deuterium",
+    "resources.starting_metal",
+    "ships.max_units_per_order",
+    "ships.max_waiting_orders",
+    "universe.max_galaxies",
+    "universe.max_planets",
+    "universe.max_systems",
+];
+
+/// Read all rule settings with one statement, which makes them one consistent
+/// snapshot. Pass the open transaction when the operation has one: `&*transaction`
+/// for one from the pool, `transaction` for a borrowed `tokio_postgres::Transaction`.
+pub async fn load_balance_settings<C>(client: &C) -> Result<BalanceSettings, SettingsError>
+where
+    C: GenericClient + Sync,
+{
+    let rows = client
+        .query(
+            "SELECT parameter_key, data_type, current_value,
+                    min_value::TEXT AS min_value, max_value::TEXT AS max_value,
+                    COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
+                    (SELECT COALESCE(MAX(change_id), 0)::BIGINT
+                     FROM config_change_history) AS revision
+             FROM config_parameters
+             WHERE parameter_key = ANY($1)",
+            &[&BALANCE_KEYS],
+        )
+        .await
+        .map_err(|error| SettingsError::Database(error.to_string()))?;
+    let revision = rows.first().map_or(0, |row| row.get("revision"));
+    let mut values = BTreeMap::new();
+    for row in &rows {
+        let key = row.get::<_, String>("parameter_key");
+        let value = SettingRule::from_row(row)
+            .and_then(|rule| rule.accept(&row.get::<_, String>("current_value")))
+            .map_err(|message| SettingsError::Invalid(format!("{key}: {message}")))?;
+        values.insert(key, value);
+    }
+    BalanceValues(values).build(revision)
+}
+
+/// Accepted values by key.
+struct BalanceValues(BTreeMap<String, String>);
+
+impl BalanceValues {
+    fn get<T: std::str::FromStr>(&self, key: &str) -> Result<T, SettingsError> {
+        let value = self
+            .0
+            .get(key)
+            .ok_or_else(|| SettingsError::Invalid(format!("{key} is missing")))?;
+        value
+            .parse()
+            .map_err(|_| SettingsError::Invalid(format!("{key}: unexpected value {value}")))
+    }
+
+    fn milli<T: TryFrom<i64>>(&self, key: &str) -> Result<T, SettingsError> {
+        let value = self.get::<String>(key)?;
+        parse_milli(&value)
+            .and_then(|milli| T::try_from(milli).ok())
+            .ok_or_else(|| SettingsError::Invalid(format!("{key}: unexpected value {value}")))
+    }
+
+    fn build(&self, revision: i64) -> Result<BalanceSettings, SettingsError> {
+        let settings = BalanceSettings {
+            revision,
+            combat: CombatSettings {
+                max_rounds: self.get("combat.max_battle_rounds")?,
+                rapid_fire_enabled: self.get("combat.rapid_fire_enabled")?,
+                damage_multiplier: self.get("combat.damage_multiplier")?,
+                shield_multiplier: self.get("combat.shield_absorption")?,
+                hull_multiplier: self.get("combat.armor_reduction")?,
+                debris_fraction: self.get("combat.debris_field_percentage")?,
+                defense_rebuild_chance: self.get("defense.rebuild_chance")?,
+                loot_fraction: self.get("combat.loot_percentage")?,
+            },
+            fleet: FleetSettings {
+                speed_multiplier_milli: self.milli("fleet.speed_multiplier")?,
+                ship_speed_multiplier_milli: self.milli("fleet.ship_speed_multiplier")?,
+                fuel_multiplier_milli: self.milli("fleet.fuel_consumption_multiplier")?,
+                cargo_multiplier_milli: self.milli("fleet.cargo_multiplier")?,
+                max_galaxies: self.get("universe.max_galaxies")?,
+                max_systems: self.get("universe.max_systems")?,
+                max_positions: self.get("universe.max_planets")?,
+                max_active_per_location: self.get("fleet.max_active_per_planet")?,
+                min_destroy_flight_seconds: self.get("fleet.min_destroy_flight_seconds")?,
+                noob_protection_enabled: self.get("combat.noob_protection_enabled")?,
+                noob_protection_points: self.get("combat.noob_protection_points")?,
+                noob_protection_multiplier_milli: self
+                    .milli("combat.noob_protection_multiplier")?,
+            },
+            economy: EconomySettings {
+                starting_metal: self.get("resources.starting_metal")?,
+                starting_crystal: self.get("resources.starting_crystal")?,
+                starting_deuterium: self.get("resources.starting_deuterium")?,
+                production_multiplier: self.get("resources.production_multiplier")?,
+                metal_multiplier: self.get("resources.metal_multiplier")?,
+                crystal_multiplier: self.get("resources.crystal_multiplier")?,
+                deuterium_multiplier: self.get("resources.deuterium_multiplier")?,
+                building_cost_multiplier: self.get("buildings.cost_multiplier")?,
+                building_time_multiplier: self.get("buildings.time_multiplier")?,
+                research_cost_multiplier: self.get("research.cost_multiplier")?,
+                research_time_multiplier: self.get("research.time_multiplier")?,
+                max_building_queue: self.get("buildings.max_queue_size")?,
+                max_units_per_order: self.get("ships.max_units_per_order")?,
+                max_waiting_unit_orders: self.get("ships.max_waiting_orders")?,
+            },
+            moon: MoonRules {
+                chance_unit: self.get("moon.chance_unit")?,
+                chance_cap_percent: self.get("moon.chance_cap_percent")?,
+                base_diameter: self.get("moon.base_diameter")?,
+                diameter_per_percent: self.get("moon.diameter_per_percent")?,
+                diameter_jitter: self.get("moon.diameter_jitter")?,
+                min_diameter: self.get("moon.min_diameter")?,
+                max_diameter: self.get("moon.max_diameter")?,
+                base_fields: self.get("moon.base_fields")?,
+                fields_per_lunar_base: self.get("moon.fields_per_lunar_base")?,
+                max_lunar_base: self.get("moon.max_lunar_base")?,
+                scan_cost_deuterium: self.get("moon.scan_cost_deuterium")?,
+                scan_cooldown_seconds: self.get("moon.scan_cooldown_seconds")?,
+                jump_gate_cooldown_seconds: self.get("moon.jump_gate_cooldown_seconds")?,
+                destroy_factor: self.get("moon.destroy_factor")?,
+                deathstar_loss_factor: self.get("moon.deathstar_loss_factor")?,
+            },
+        };
+        if settings.moon.min_diameter > settings.moon.max_diameter {
+            return Err(SettingsError::Invalid(
+                "moon.min_diameter must not exceed moon.max_diameter".to_string(),
+            ));
+        }
+        Ok(settings)
+    }
+}
+
+/// What a setting accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SettingRule {
+    data_type: String,
+    is_integer: bool,
+    min_milli: Option<i64>,
+    max_milli: Option<i64>,
+}
+
+impl SettingRule {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        let bound = |column: &str| {
+            row.get::<_, Option<String>>(column)
+                .map(|value| {
+                    parse_milli(&value).ok_or_else(|| format!("unusable {column} {value}"))
+                })
+                .transpose()
+        };
+        Ok(Self {
+            data_type: row.get("data_type"),
+            is_integer: row.get("is_integer"),
+            min_milli: bound("min_value")?,
+            max_milli: bound("max_value")?,
+        })
+    }
+
+    /// The value in its stored form, or why it is refused.
+    fn accept(&self, value: &str) -> Result<String, String> {
+        match self.data_type.as_str() {
+            "number" => {
+                let milli = parse_milli(value).ok_or_else(|| {
+                    format!("must be a number with at most {DECIMAL_PLACES} decimal places")
+                })?;
+                if self.is_integer && milli % 1_000 != 0 {
+                    return Err("must be a whole number".to_string());
+                }
+                if let Some(min) = self.min_milli.filter(|min| milli < *min) {
+                    return Err(format!("must be at least {}", format_milli(min)));
+                }
+                if let Some(max) = self.max_milli.filter(|max| milli > *max) {
+                    return Err(format!("must be at most {}", format_milli(max)));
+                }
+                Ok(format_milli(milli))
+            }
+            "boolean" => match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => Ok("true".to_string()),
+                "false" | "0" => Ok("false".to_string()),
+                _ => Err("must be true or false".to_string()),
+            },
+            "string" => {
+                if value.chars().count() > MAX_TEXT_LENGTH {
+                    Err(format!("must have at most {MAX_TEXT_LENGTH} characters"))
+                } else if value.chars().any(char::is_control) {
+                    Err("must not contain control characters".to_string())
+                } else {
+                    Ok(value.to_string())
+                }
+            }
+            "json" => {
+                if value.len() > MAX_JSON_LENGTH {
+                    Err(format!("must have at most {MAX_JSON_LENGTH} bytes"))
+                } else if serde_json::from_str::<serde_json::Value>(value).is_err() {
+                    Err("must be valid JSON".to_string())
+                } else {
+                    Ok(value.to_string())
+                }
+            }
+            other => Err(format!("has the unsupported type {other}")),
+        }
+    }
+}
+
+/// Thousandths of a plain decimal number. Exponents and further decimal places
+/// other than zeros are refused.
+fn parse_milli(value: &str) -> Option<i64> {
+    let value = value.trim();
+    let (negative, digits) = match value.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, value),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    let all_digits =
+        |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !all_digits(whole) || !all_digits(fraction) {
+        return None;
+    }
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.len() > DECIMAL_PLACES {
+        return None;
+    }
+    let milli = whole
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(1_000)?
+        .checked_add(format!("{fraction:0<DECIMAL_PLACES$}").parse().ok()?)?;
+    Some(if negative { -milli } else { milli })
+}
+
+fn format_milli(milli: i64) -> String {
+    let sign = if milli < 0 { "-" } else { "" };
+    let absolute = milli.unsigned_abs();
+    let text = format!("{sign}{}.{:03}", absolute / 1_000, absolute % 1_000);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// A setting as an administrator sees it. The values of a secret are left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingRow {
+    pub key: String,
+    pub category: String,
+    pub name: String,
+    pub description: String,
+    pub data_type: String,
+    pub value: Option<String>,
+    pub default_value: Option<String>,
+    pub min_value: Option<String>,
+    pub max_value: Option<String>,
+    pub is_integer: bool,
+    pub is_modified: bool,
+    pub is_editable: bool,
+    pub is_public: bool,
+    pub is_secret: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingCategoryRow {
+    pub category: String,
+    pub display_name: String,
+    pub description: String,
+    pub setting_count: i64,
+    pub modified_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingChangeRow {
+    pub change_id: i64,
+    pub key: String,
+    /// `set` or `reset`.
+    pub kind: String,
+    /// `None` for a secret.
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
+    pub changed_by: Option<i64>,
+    pub changed_by_username: Option<String>,
+    pub reason: Option<String>,
+    pub changed_at_unix: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingChangeError {
+    NotFound,
+    /// The value is refused and the old one stays in force.
+    Invalid(String),
+    NotEditable,
+    Database(String),
+}
+
+impl fmt::Display for SettingChangeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => formatter.write_str("setting not found"),
+            Self::Invalid(message) => write!(formatter, "setting refused: {message}"),
+            Self::NotEditable => formatter.write_str("setting cannot be changed"),
+            Self::Database(message) => write!(formatter, "settings are unavailable: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SettingChangeError {}
+
+fn change_database_error(error: impl fmt::Display) -> SettingChangeError {
+    SettingChangeError::Database(error.to_string())
+}
+
+enum SettingChange<'a> {
+    Set(&'a str),
+    Reset,
+}
+
+impl Database {
+    /// The rule settings in force, for an operation without a transaction.
+    pub async fn balance_settings(&self) -> Result<BalanceSettings, SettingsError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| SettingsError::Database(error.to_string()))?;
+        load_balance_settings(&**client).await
+    }
+
+    /// All settings, or those of one category, in display order.
+    pub async fn settings(
+        &self,
+        category: Option<&str>,
+    ) -> Result<Vec<SettingRow>, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        read_settings(&**client, category, None).await
+    }
+
+    /// The settings players may see. No secret is among them.
+    pub async fn public_settings(&self) -> Result<Vec<SettingRow>, SettingChangeError> {
+        let mut settings = self.settings(None).await?;
+        settings.retain(|setting| setting.is_public && !setting.is_secret);
+        Ok(settings)
+    }
+
+    /// Id of the last recorded change, 0 before the first.
+    pub async fn settings_revision(&self) -> Result<i64, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        client
+            .query_one(
+                "SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history",
+                &[],
+            )
+            .await
+            .map(|row| row.get(0))
+            .map_err(change_database_error)
+    }
+
+    pub async fn setting(&self, key: &str) -> Result<SettingRow, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        read_settings(&**client, None, Some(key))
+            .await?
+            .pop()
+            .ok_or(SettingChangeError::NotFound)
+    }
+
+    pub async fn setting_categories(&self) -> Result<Vec<SettingCategoryRow>, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        let settings = read_settings(&**client, None, None).await?;
+        let rows = client
+            .query(
+                "SELECT category_name, display_name, COALESCE(description, '') AS description
+                 FROM config_categories
+                 WHERE is_active
+                 ORDER BY sort_order, category_name",
+                &[],
+            )
+            .await
+            .map_err(change_database_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let category = row.get::<_, String>("category_name");
+                let members = || settings.iter().filter(|row| row.category == category);
+                SettingCategoryRow {
+                    setting_count: members().count() as i64,
+                    modified_count: members().filter(|row| row.is_modified).count() as i64,
+                    display_name: row.get("display_name"),
+                    description: row.get("description"),
+                    category,
+                }
+            })
+            .collect())
+    }
+
+    /// Changes, newest first, optionally of one setting.
+    pub async fn setting_history(
+        &self,
+        key: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SettingChangeRow>, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        let rows = client
+            .query(
+                "SELECT change.change_id::BIGINT AS change_id, setting.parameter_key,
+                        change.change_kind,
+                        CASE WHEN NOT setting.is_secret THEN change.old_value END AS old_value,
+                        CASE WHEN NOT setting.is_secret THEN change.new_value END AS new_value,
+                        change.changed_by::BIGINT AS changed_by, users.username,
+                        change.change_reason,
+                        EXTRACT(EPOCH FROM change.applied_at::TIMESTAMPTZ)::BIGINT
+                            AS changed_at_unix
+                 FROM config_change_history AS change
+                 JOIN config_parameters AS setting USING (parameter_id)
+                 LEFT JOIN users ON users.id = change.changed_by
+                 WHERE $1::TEXT IS NULL OR setting.parameter_key = $1
+                 ORDER BY change.change_id DESC
+                 LIMIT $2",
+                &[&key, &limit.clamp(1, 500)],
+            )
+            .await
+            .map_err(change_database_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| SettingChangeRow {
+                change_id: row.get("change_id"),
+                key: row.get("parameter_key"),
+                kind: row.get("change_kind"),
+                old_value: row.get("old_value"),
+                new_value: row.get("new_value"),
+                changed_by: row.get("changed_by"),
+                changed_by_username: row.get("username"),
+                reason: row.get("change_reason"),
+                changed_at_unix: row.get("changed_at_unix"),
+            })
+            .collect())
+    }
+
+    /// Save a value and record who changed it. A value equal to the one in
+    /// force changes nothing and is not recorded.
+    pub async fn set_setting(
+        &self,
+        key: &str,
+        value: &str,
+        changed_by: i32,
+        reason: Option<&str>,
+    ) -> Result<SettingRow, SettingChangeError> {
+        self.change_settings(
+            None,
+            Some(key),
+            SettingChange::Set(value),
+            changed_by,
+            reason,
+        )
+        .await?
+        .pop()
+        .ok_or(SettingChangeError::NotFound)
+    }
+
+    /// "Use Default" for one setting.
+    pub async fn reset_setting(
+        &self,
+        key: &str,
+        changed_by: i32,
+        reason: Option<&str>,
+    ) -> Result<SettingRow, SettingChangeError> {
+        self.change_settings(None, Some(key), SettingChange::Reset, changed_by, reason)
+            .await?
+            .pop()
+            .ok_or(SettingChangeError::NotFound)
+    }
+
+    /// "Use Default" for a category, all or nothing. Settings that cannot be
+    /// edited keep their value. Returns the whole category.
+    pub async fn reset_setting_category(
+        &self,
+        category: &str,
+        changed_by: i32,
+        reason: Option<&str>,
+    ) -> Result<Vec<SettingRow>, SettingChangeError> {
+        self.change_settings(
+            Some(category),
+            None,
+            SettingChange::Reset,
+            changed_by,
+            reason,
+        )
+        .await
+    }
+
+    async fn change_settings(
+        &self,
+        category: Option<&str>,
+        key: Option<&str>,
+        change: SettingChange<'_>,
+        changed_by: i32,
+        reason: Option<&str>,
+    ) -> Result<Vec<SettingRow>, SettingChangeError> {
+        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
+        if reason.is_some_and(|reason| reason.chars().count() > MAX_REASON_LENGTH) {
+            return Err(SettingChangeError::Invalid(format!(
+                "the reason must have at most {MAX_REASON_LENGTH} characters"
+            )));
+        }
+        let mut client = self.pool.get().await.map_err(change_database_error)?;
+        let transaction = client.transaction().await.map_err(change_database_error)?;
+        // One writer at a time: rules that span two settings are checked below,
+        // and change ids then follow the order in which changes take effect.
+        transaction
+            .query_one(
+                "SELECT pg_advisory_xact_lock(hashtextextended('universus:settings', 0))",
+                &[],
+            )
+            .await
+            .map_err(change_database_error)?;
+        let consistent_before = load_balance_settings(&*transaction).await.is_ok();
+        let rows = transaction
+            .query(
+                "SELECT setting.parameter_id, setting.parameter_key, setting.data_type,
+                        setting.current_value, setting.default_value,
+                        setting.min_value::TEXT AS min_value, setting.max_value::TEXT AS max_value,
+                        COALESCE((setting.validation_rules->>'integer')::BOOLEAN, FALSE)
+                            AS is_integer,
+                        COALESCE(setting.is_editable, TRUE) AS is_editable, setting.is_secret
+                 FROM config_parameters AS setting
+                 JOIN config_categories AS category USING (category_id)
+                 WHERE ($1::TEXT IS NULL OR category.category_name = $1)
+                   AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
+                 ORDER BY setting.parameter_id
+                 FOR UPDATE OF setting",
+                &[&category, &key],
+            )
+            .await
+            .map_err(change_database_error)?;
+        if rows.is_empty() {
+            return Err(SettingChangeError::NotFound);
+        }
+        for row in &rows {
+            if !row.get::<_, bool>("is_editable") {
+                if key.is_some() {
+                    return Err(SettingChangeError::NotEditable);
+                }
+                continue;
+            }
+            change_one(&transaction, row, &change, changed_by, reason).await?;
+        }
+        if consistent_before {
+            match load_balance_settings(&*transaction).await {
+                Ok(_) => {}
+                Err(SettingsError::Invalid(message)) => {
+                    return Err(SettingChangeError::Invalid(message));
+                }
+                Err(SettingsError::Database(message)) => {
+                    return Err(SettingChangeError::Database(message));
+                }
+            }
+        }
+        let settings = read_settings(&*transaction, category, key).await?;
+        transaction.commit().await.map_err(change_database_error)?;
+        Ok(settings)
+    }
+}
+
+async fn change_one(
+    transaction: &Transaction<'_>,
+    row: &Row,
+    change: &SettingChange<'_>,
+    changed_by: i32,
+    reason: Option<&str>,
+) -> Result<(), SettingChangeError> {
+    let key = row.get::<_, String>("parameter_key");
+    let refused = |message: String| SettingChangeError::Invalid(format!("{key}: {message}"));
+    let rule = SettingRule::from_row(row).map_err(refused)?;
+    let default_value = row.get::<_, String>("default_value");
+    let (kind, wanted) = match change {
+        SettingChange::Set(value) => ("set", *value),
+        SettingChange::Reset => ("reset", default_value.as_str()),
+    };
+    let new_value = rule.accept(wanted).map_err(refused)?;
+    let old_value = row.get::<_, String>("current_value");
+    if rule.accept(&old_value).as_ref() == Ok(&new_value) {
+        return Ok(());
+    }
+    let parameter_id = row.get::<_, i32>("parameter_id");
+    transaction
+        .execute(
+            "UPDATE config_parameters SET current_value = $2 WHERE parameter_id = $1",
+            &[&parameter_id, &new_value],
+        )
+        .await
+        .map_err(change_database_error)?;
+    let recorded = !row.get::<_, bool>("is_secret");
+    transaction
+        .execute(
+            "INSERT INTO config_change_history
+                (parameter_id, change_kind, old_value, new_value, changed_by, change_reason)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &parameter_id,
+                &kind,
+                &recorded.then_some(&old_value),
+                &recorded.then_some(&new_value),
+                &changed_by,
+                &reason,
+            ],
+        )
+        .await
+        .map_err(change_database_error)?;
+    Ok(())
+}
+
+async fn read_settings<C>(
+    client: &C,
+    category: Option<&str>,
+    key: Option<&str>,
+) -> Result<Vec<SettingRow>, SettingChangeError>
+where
+    C: GenericClient + Sync,
+{
+    let rows = client
+        .query(
+            "SELECT setting.parameter_key, category.category_name, setting.parameter_name,
+                    COALESCE(setting.description, '') AS description, setting.data_type,
+                    setting.current_value, setting.default_value,
+                    setting.min_value::TEXT AS min_value, setting.max_value::TEXT AS max_value,
+                    COALESCE((setting.validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
+                    COALESCE(setting.is_editable, TRUE) AS is_editable,
+                    setting.is_public, setting.is_secret
+             FROM config_parameters AS setting
+             JOIN config_categories AS category USING (category_id)
+             WHERE ($1::TEXT IS NULL OR category.category_name = $1)
+               AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
+             ORDER BY category.sort_order, category.category_name,
+                      setting.sort_order, setting.parameter_key",
+            &[&category, &key],
+        )
+        .await
+        .map_err(change_database_error)?;
+    Ok(rows.iter().map(map_setting_row).collect())
+}
+
+fn map_setting_row(row: &Row) -> SettingRow {
+    let value = row.get::<_, String>("current_value");
+    let default_value = row.get::<_, String>("default_value");
+    let is_secret = row.get::<_, bool>("is_secret");
+    // "1.0" and "1" are the same number. A stored value that breaks its rule is
+    // shown as it is.
+    let stored = |value: &str| {
+        SettingRule::from_row(row)
+            .and_then(|rule| rule.accept(value))
+            .unwrap_or_else(|_| value.to_string())
+    };
+    let (value, default_value) = (stored(&value), stored(&default_value));
+    SettingRow {
+        key: row.get("parameter_key"),
+        category: row.get("category_name"),
+        name: row.get("parameter_name"),
+        description: row.get("description"),
+        data_type: row.get("data_type"),
+        is_modified: value != default_value,
+        value: (!is_secret).then_some(value),
+        default_value: (!is_secret).then_some(default_value),
+        min_value: row.get("min_value"),
+        max_value: row.get("max_value"),
+        is_integer: row.get("is_integer"),
+        is_editable: row.get("is_editable"),
+        is_public: row.get("is_public"),
+        is_secret,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
+        SettingRule {
+            data_type: "number".to_string(),
+            is_integer,
+            min_milli: min,
+            max_milli: max,
+        }
+    }
+
+    #[test]
+    fn decimals_are_exact_and_written_one_way() {
+        for (text, milli, stored) in [
+            ("1", 1_000, "1"),
+            ("1.0", 1_000, "1"),
+            (" 0.300 ", 300, "0.3"),
+            ("2.5000", 2_500, "2.5"),
+            ("-0.5", -500, "-0.5"),
+            ("0", 0, "0"),
+            ("-0", 0, "0"),
+            ("1000000000000", 1_000_000_000_000_000, "1000000000000"),
+        ] {
+            assert_eq!(parse_milli(text), Some(milli), "{text}");
+            assert_eq!(format_milli(milli), stored);
+        }
+        for text in [
+            "",
+            ".",
+            "1.",
+            ".5",
+            "1e3",
+            "NaN",
+            "inf",
+            "+1",
+            "--1",
+            "1,5",
+            "0.0001",
+            "1 000",
+            "9223372036854775807",
+        ] {
+            assert_eq!(parse_milli(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn set_002_values_outside_type_or_bounds_are_refused() {
+        let fraction = number(false, Some(0), Some(1_000));
+        assert_eq!(fraction.accept("1.0"), Ok("1".to_string()));
+        assert_eq!(
+            fraction.accept("1.001"),
+            Err("must be at most 1".to_string())
+        );
+        assert_eq!(
+            fraction.accept("-0.001"),
+            Err("must be at least 0".to_string())
+        );
+        let whole = number(true, None, None);
+        assert_eq!(whole.accept("6.0"), Ok("6".to_string()));
+        assert_eq!(
+            whole.accept("6.5"),
+            Err("must be a whole number".to_string())
+        );
+
+        let typed = |data_type: &str| SettingRule {
+            data_type: data_type.to_string(),
+            ..number(false, None, None)
+        };
+        assert_eq!(typed("boolean").accept("TRUE"), Ok("true".to_string()));
+        assert!(typed("boolean").accept("yes").is_err());
+        assert!(typed("string").accept("line\nbreak").is_err());
+        assert!(typed("json").accept("{").is_err());
+        assert!(typed("formula").accept("1").is_err());
+    }
+}

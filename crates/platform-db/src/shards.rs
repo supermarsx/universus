@@ -81,166 +81,105 @@ pub struct CrossServerMessageStats {
     pub queue_lag_seconds: i64,
 }
 
+/// `shard_servers` keeps health in percent; services report a fraction.
+const SHARD_SERVER_COLUMNS: &str = "server_id, server_type, region,
+    COALESCE(endpoint, host_address || ':' || port) AS endpoint,
+    COALESCE(status, 'offline') AS status,
+    COALESCE(current_load, 0)::BIGINT AS current_load,
+    COALESCE(capacity, 0)::BIGINT AS max_capacity,
+    COALESCE(health_score, 0)::DOUBLE PRECISION / 100 AS health_score,
+    COALESCE(EXTRACT(EPOCH FROM last_heartbeat::TIMESTAMPTZ), 0)::BIGINT AS last_heartbeat_unix";
+
 impl Database {
-    async fn ensure_shard_schema(&self) -> DbResult<()> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS shard_servers (
-                    server_id TEXT PRIMARY KEY,
-                    server_type TEXT NOT NULL,
-                    region TEXT NOT NULL,
-                    endpoint TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    current_load BIGINT NOT NULL,
-                    max_capacity BIGINT NOT NULL,
-                    health_score DOUBLE PRECISION NOT NULL,
-                    last_heartbeat_unix BIGINT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS shard_routing_meta (
-                    id INTEGER PRIMARY KEY,
-                    migration_count BIGINT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS cross_server_messages (
-                    id BIGSERIAL PRIMARY KEY,
-                    source_server_id TEXT NOT NULL,
-                    target_server_id TEXT NOT NULL,
-                    message_type TEXT NOT NULL,
-                    payload JSONB NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'queued',
-                    attempt_count INTEGER NOT NULL DEFAULT 0,
-                    lease_owner TEXT,
-                    lease_until TIMESTAMPTZ,
-                    last_error TEXT,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    processed_at TIMESTAMPTZ
-                );
-                CREATE INDEX IF NOT EXISTS idx_cross_server_messages_target_status
-                    ON cross_server_messages (target_server_id, status, created_at);
-                INSERT INTO shard_routing_meta (id, migration_count)
-                VALUES (1, 0)
-                ON CONFLICT (id) DO NOTHING;",
-            )
-            .await
-            .map_err(|error| error.to_string())
-    }
-
+    /// Register a server or record its heartbeat.
     pub async fn upsert_shard_server(&self, input: ShardServerUpsert) -> DbResult<ShardServerRow> {
-        self.ensure_shard_schema().await?;
+        let (host, port) = endpoint_address(&input.endpoint)?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let now = unix_timestamp();
-
-        let existing = client
-            .query_opt(
-                "SELECT server_id FROM shard_servers WHERE server_id = $1",
-                &[&input.server_id],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-
-        if existing.is_some() {
-            client
-                .execute(
-                    "UPDATE shard_routing_meta
-                     SET migration_count = migration_count + 1
-                     WHERE id = 1",
-                    &[],
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-
         let row = client
             .query_one(
-                "INSERT INTO shard_servers
-                    (server_id, server_type, region, endpoint, status, current_load, max_capacity, health_score, last_heartbeat_unix)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-                 ON CONFLICT (server_id) DO UPDATE SET
-                    server_type = EXCLUDED.server_type,
-                    region = EXCLUDED.region,
-                    endpoint = EXCLUDED.endpoint,
-                    status = EXCLUDED.status,
-                    current_load = EXCLUDED.current_load,
-                    max_capacity = EXCLUDED.max_capacity,
-                    health_score = EXCLUDED.health_score,
-                    last_heartbeat_unix = EXCLUDED.last_heartbeat_unix
-                 RETURNING server_id, server_type, region, endpoint, status, current_load, max_capacity, health_score, last_heartbeat_unix",
+                &format!(
+                    "INSERT INTO shard_servers
+                        (server_id, server_name, server_type, region, endpoint, host_address, port,
+                         status, current_load, capacity, health_score, last_heartbeat)
+                     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8::BIGINT, $9::BIGINT,
+                             ROUND($10::DOUBLE PRECISION * 100), now())
+                     ON CONFLICT (server_id) DO UPDATE SET
+                        server_type = EXCLUDED.server_type,
+                        region = EXCLUDED.region,
+                        endpoint = EXCLUDED.endpoint,
+                        host_address = EXCLUDED.host_address,
+                        port = EXCLUDED.port,
+                        status = EXCLUDED.status,
+                        current_load = EXCLUDED.current_load,
+                        capacity = EXCLUDED.capacity,
+                        health_score = EXCLUDED.health_score,
+                        last_heartbeat = EXCLUDED.last_heartbeat,
+                        updated_at = now()
+                     RETURNING {SHARD_SERVER_COLUMNS}"
+                ),
                 &[
                     &input.server_id,
                     &input.server_type,
                     &input.region,
                     &input.endpoint,
+                    &host,
+                    &port,
                     &input.status,
                     &input.current_load,
                     &input.max_capacity,
                     &input.health_score,
-                    &now,
                 ],
             )
             .await
             .map_err(|error| error.to_string())?;
-
         Ok(map_shard_server_row(&row))
     }
 
     pub async fn list_shard_servers(&self) -> DbResult<Vec<ShardServerRow>> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(
-                "SELECT server_id, server_type, region, endpoint, status, current_load, max_capacity, health_score, last_heartbeat_unix
-                 FROM shard_servers
-                 ORDER BY server_id ASC",
+                &format!("SELECT {SHARD_SERVER_COLUMNS} FROM shard_servers ORDER BY server_id ASC"),
                 &[],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| map_shard_server_row(&row))
-            .collect())
+        Ok(rows.iter().map(map_shard_server_row).collect())
     }
 
     pub async fn shard_health(&self, server_id: &str) -> DbResult<Option<ShardHealthRow>> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_opt(
-                "SELECT server_id, status, health_score, current_load, max_capacity, last_heartbeat_unix
-                 FROM shard_servers
-                 WHERE server_id = $1",
+                &format!("SELECT {SHARD_SERVER_COLUMNS} FROM shard_servers WHERE server_id = $1"),
                 &[&server_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-
         Ok(row.map(|row| {
-            let current_load = row.get::<_, i64>("current_load");
-            let max_capacity = row.get::<_, i64>("max_capacity");
+            let server = map_shard_server_row(&row);
             ShardHealthRow {
-                server_id: row.get::<_, String>("server_id"),
-                status: row.get::<_, String>("status"),
-                health_score: row.get::<_, f64>("health_score"),
-                current_load,
-                max_capacity,
-                load_percent: load_percent(current_load, max_capacity),
-                last_heartbeat_unix: row.get::<_, i64>("last_heartbeat_unix"),
+                load_percent: load_percent(server.current_load, server.max_capacity),
+                server_id: server.server_id,
+                status: server.status,
+                health_score: server.health_score,
+                current_load: server.current_load,
+                max_capacity: server.max_capacity,
+                last_heartbeat_unix: server.last_heartbeat_unix,
             }
         }))
     }
 
     pub async fn shard_routing_stats(&self) -> DbResult<ShardRoutingStats> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
 
         let row = client
             .query_one(
                 "SELECT
                     COUNT(*)::BIGINT AS total_servers,
-                    COUNT(*) FILTER (WHERE status = 'online' AND health_score >= 0.7)::BIGINT AS healthy_servers,
-                    COUNT(*) FILTER (WHERE max_capacity > 0 AND (current_load::DOUBLE PRECISION / max_capacity::DOUBLE PRECISION) >= 0.8)::BIGINT AS overloaded_servers,
-                    COALESCE(SUM(max_capacity), 0)::BIGINT AS total_capacity,
+                    COUNT(*) FILTER (WHERE status = 'online' AND health_score >= 70)::BIGINT AS healthy_servers,
+                    COUNT(*) FILTER (WHERE capacity > 0 AND current_load::DOUBLE PRECISION / capacity >= 0.8)::BIGINT AS overloaded_servers,
+                    COALESCE(SUM(capacity), 0)::BIGINT AS total_capacity,
                     COALESCE(SUM(current_load), 0)::BIGINT AS total_load
                  FROM shard_servers",
                 &[],
@@ -275,17 +214,16 @@ impl Database {
     }
 
     pub async fn expire_stale_shard_servers(&self, stale_after_secs: i64) -> DbResult<i64> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let now = unix_timestamp();
-        let stale_before = now - stale_after_secs.max(1);
         let affected = client
             .execute(
                 "UPDATE shard_servers
-                 SET status = 'offline'
-                 WHERE last_heartbeat_unix < $1
-                   AND status <> 'offline'",
-                &[&stale_before],
+                 SET status = 'offline', updated_at = now()
+                 WHERE (last_heartbeat IS NULL
+                        OR last_heartbeat::TIMESTAMPTZ
+                           < now() - ($1::BIGINT * INTERVAL '1 second'))
+                   AND status IS DISTINCT FROM 'offline'",
+                &[&stale_after_secs.max(1)],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -296,7 +234,6 @@ impl Database {
         &self,
         input: CrossServerMessageCreateInput,
     ) -> DbResult<CrossServerMessageRow> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_one(
@@ -331,7 +268,6 @@ impl Database {
         limit: i64,
         lease_seconds: i64,
     ) -> DbResult<Vec<CrossServerMessageRow>> {
-        self.ensure_shard_schema().await?;
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let safe_lease = lease_seconds.max(5);
@@ -380,7 +316,6 @@ impl Database {
     }
 
     pub async fn ack_cross_server_message(&self, message_id: i64) -> DbResult<bool> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
@@ -406,7 +341,6 @@ impl Database {
         retry_delay_secs: i64,
         max_attempts: i32,
     ) -> DbResult<bool> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_delay = retry_delay_secs.max(1);
         let safe_attempts = max_attempts.max(1);
@@ -438,7 +372,6 @@ impl Database {
         &self,
         target_server_id: Option<&str>,
     ) -> DbResult<CrossServerMessageStats> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_one(
@@ -475,7 +408,6 @@ impl Database {
         target_server_id: Option<&str>,
         limit: i64,
     ) -> DbResult<i64> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 5000);
         let affected = client
@@ -510,7 +442,6 @@ impl Database {
         status: Option<&str>,
         limit: i64,
     ) -> DbResult<Vec<CrossServerMessageRow>> {
-        self.ensure_shard_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let rows = client
@@ -567,11 +498,27 @@ fn map_cross_server_message_row(row: &tokio_postgres::Row) -> CrossServerMessage
     }
 }
 
-fn unix_timestamp() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0)
+/// Host and port of a server URL such as `https://shard-1.example:8443/api`.
+fn endpoint_address(endpoint: &str) -> DbResult<(String, i32)> {
+    let invalid = || format!("invalid shard server endpoint: {endpoint}");
+    let (scheme, rest) = endpoint.trim().split_once("://").ok_or_else(invalid)?;
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "ws" => 80,
+        "https" | "wss" => 443,
+        _ => return Err(invalid()),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.rsplit_once(':') {
+        // The last colon of a bare "[::1]" is part of the address.
+        Some((host, port)) if !port.ends_with(']') => {
+            (host, port.parse::<u16>().map_err(|_| invalid())?)
+        }
+        _ => (authority, default_port),
+    };
+    if host.is_empty() || host.contains(['@', ' ']) || port == 0 {
+        return Err(invalid());
+    }
+    Ok((host.to_string(), i32::from(port)))
 }
 
 fn load_percent(current_load: i64, max_capacity: i64) -> f64 {
@@ -584,4 +531,36 @@ fn load_percent(current_load: i64, max_capacity: i64) -> f64 {
 
 fn round_2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint_address;
+
+    #[test]
+    fn endpoints_split_into_host_and_port() {
+        for (endpoint, host, port) in [
+            ("http://localhost:3000", "localhost", 3000),
+            ("https://shard-1.example/api", "shard-1.example", 443),
+            ("ws://10.0.0.4?x=1", "10.0.0.4", 80),
+            ("http://[::1]:8080/", "[::1]", 8080),
+            ("http://[::1]", "[::1]", 80),
+        ] {
+            assert_eq!(
+                endpoint_address(endpoint),
+                Ok((host.to_string(), port)),
+                "{endpoint}"
+            );
+        }
+        for endpoint in [
+            "",
+            "localhost:3000",
+            "http://",
+            "http://host:99999",
+            "ftp://host",
+            "http://u:p@host",
+        ] {
+            assert!(endpoint_address(endpoint).is_err(), "{endpoint}");
+        }
+    }
 }

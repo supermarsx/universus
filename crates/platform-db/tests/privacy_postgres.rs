@@ -3,7 +3,7 @@ use platform_db::{
     Database, EncryptedPrivacyPayload, PreparedExportArtifact, PrivacyAdminDecision,
     PrivacyAdminDecisionInput, PrivacyAuthGuard, PrivacyCorrectionPatch, PrivacyError,
     PrivacyRequestCreateInput, PrivacyRequestStatus, PrivacyRequestType,
-    PRIVACY_EXPORT_DATA_INVENTORY,
+    PrivacyRestrictionReleaseActor, PRIVACY_EXPORT_DATA_INVENTORY,
 };
 use platform_testkit::TestDatabase;
 use tokio::time::{sleep, Duration};
@@ -1409,15 +1409,17 @@ async fn privacy_lifecycle_repository_round_trip() {
         .await
         .unwrap();
     assert_eq!(first_approval.status, PrivacyRequestStatus::InReview);
-    let repeated_approval = database
-        .record_privacy_admin_decision(decision(
-            actors.admin_one,
-            PrivacyAdminDecision::Approve,
-            "approve_erasure",
-        ))
-        .await
-        .unwrap();
-    assert_eq!(repeated_approval.status, PrivacyRequestStatus::InReview);
+    // PRV-015: the same decision again changes nothing and says so.
+    assert!(matches!(
+        database
+            .record_privacy_admin_decision(decision(
+                actors.admin_one,
+                PrivacyAdminDecision::Approve,
+                "approve_erasure",
+            ))
+            .await,
+        Err(PrivacyError::Conflict(_))
+    ));
     assert_eq!(
         client
             .query_one(
@@ -2033,4 +2035,974 @@ async fn privacy_lifecycle_repository_round_trip() {
          )",
     )
     .await;
+}
+
+struct HoldActors {
+    subject: i32,
+    admin_one: i32,
+    admin_two: i32,
+}
+
+async fn seed_hold_actors(client: &Client) -> HoldActors {
+    let rows = client
+        .query(
+            "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
+             VALUES
+                ('HoldSubject', 'hold-subject@example.test', '!test!', 1, FALSE),
+                ('HoldAdminOne', 'hold-admin-one@example.test', '!test!', 1, TRUE),
+                ('HoldAdminTwo', 'hold-admin-two@example.test', '!test!', 1, TRUE)
+             RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap();
+    HoldActors {
+        subject: rows[0].get("id"),
+        admin_one: rows[1].get("id"),
+        admin_two: rows[2].get("id"),
+    }
+}
+
+async fn decide(
+    database: &Database,
+    request_id: i32,
+    admin_user_id: i32,
+    decision: PrivacyAdminDecision,
+) -> Result<platform_db::PrivacyRequestRow, PrivacyError> {
+    database
+        .record_privacy_admin_decision(PrivacyAdminDecisionInput {
+            universe_id: 1,
+            request_id,
+            admin_user_id,
+            decision,
+            reason_code: "hold_cycle_test".to_string(),
+        })
+        .await
+}
+
+async fn queue_approved_erasure(database: &Database, actors: &HoldActors, key: &str) -> i32 {
+    let request = database
+        .create_privacy_request(request_input(
+            1,
+            actors.subject,
+            PrivacyRequestType::Erasure,
+            key,
+        ))
+        .await
+        .unwrap();
+    for admin in [actors.admin_one, actors.admin_two] {
+        decide(database, request.id, admin, PrivacyAdminDecision::Approve)
+            .await
+            .unwrap();
+    }
+    request.id
+}
+
+async fn subject_erased(client: &Client, user_id: i32) -> bool {
+    client
+        .query_one(
+            "SELECT privacy_erased_at IS NOT NULL FROM users WHERE id = $1",
+            &[&user_id],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// PRV-2: the second hold by one admin used to be dropped by a unique key while
+/// the call returned success, so a worker went on to erase the account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn second_legal_hold_by_the_same_admin_stops_a_claimed_erasure() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let request_id = queue_approved_erasure(&database, &actors, "hold-cycle-erasure").await;
+    let evidence_key = CommunicationEvidenceKey::new(vec![90; 32]).unwrap();
+
+    for cycle in 1..=3 {
+        let claimed = database
+            .claim_privacy_jobs("hold-cycle-worker", Some(1), 1, 30)
+            .await
+            .unwrap();
+        assert_eq!(claimed.len(), 1, "cycle {cycle}: the erasure is claimable");
+
+        let held = decide(
+            &database,
+            request_id,
+            actors.admin_one,
+            PrivacyAdminDecision::ApplyLegalHold,
+        )
+        .await
+        .unwrap();
+        assert!(held.legal_hold_active, "cycle {cycle}: the hold is active");
+        assert_eq!(held.status, PrivacyRequestStatus::BlockedLegalHold);
+
+        assert!(matches!(
+            database
+                .complete_privacy_erasure_job(claimed[0].id, "hold-cycle-worker", &evidence_key)
+                .await,
+            Err(PrivacyError::LeaseLost | PrivacyError::LegalHold)
+        ));
+        assert!(!subject_erased(&client, actors.subject).await);
+        assert!(database
+            .claim_privacy_jobs("hold-cycle-worker", Some(1), 1, 30)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let released = decide(
+            &database,
+            request_id,
+            actors.admin_one,
+            PrivacyAdminDecision::ReleaseLegalHold,
+        )
+        .await
+        .unwrap();
+        assert!(!released.legal_hold_active);
+        assert_eq!(released.status, PrivacyRequestStatus::Queued);
+    }
+
+    let holds: i64 = client
+        .query_one(
+            "SELECT COUNT(*) FROM privacy_admin_decisions
+             WHERE request_id = $1 AND decision = 'apply_legal_hold'",
+            &[&request_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(holds, 3, "every hold leaves its own evidence");
+}
+
+/// PRV-015: a decision that changes nothing is a conflict, not a success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn decisions_that_change_nothing_are_conflicts() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let request = database
+        .create_privacy_request(request_input(
+            1,
+            actors.subject,
+            PrivacyRequestType::Erasure,
+            "no-op-decisions",
+        ))
+        .await
+        .unwrap();
+
+    decide(
+        &database,
+        request.id,
+        actors.admin_one,
+        PrivacyAdminDecision::Approve,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        decide(
+            &database,
+            request.id,
+            actors.admin_one,
+            PrivacyAdminDecision::Approve
+        )
+        .await,
+        Err(PrivacyError::Conflict(_))
+    ));
+    assert!(matches!(
+        decide(
+            &database,
+            request.id,
+            actors.admin_one,
+            PrivacyAdminDecision::ReleaseLegalHold
+        )
+        .await,
+        Err(PrivacyError::Conflict(_))
+    ));
+    decide(
+        &database,
+        request.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ApplyLegalHold,
+    )
+    .await
+    .unwrap();
+    for admin in [actors.admin_one, actors.admin_two] {
+        assert!(matches!(
+            decide(
+                &database,
+                request.id,
+                admin,
+                PrivacyAdminDecision::ApplyLegalHold
+            )
+            .await,
+            Err(PrivacyError::LegalHold | PrivacyError::Conflict(_))
+        ));
+    }
+}
+
+/// PRV-014: a hold covers the account. One placed on another request of the
+/// same player also stops an erasure that a worker has already claimed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_on_any_request_of_the_account_stops_a_claimed_erasure() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let evidence_key = CommunicationEvidenceKey::new(vec![90; 32]).unwrap();
+    let correction = database
+        .create_privacy_request(encrypted_request_input(actors.subject, "held-correction"))
+        .await
+        .unwrap();
+    let erasure_id = queue_approved_erasure(&database, &actors, "account-hold-erasure").await;
+    let claimed = database
+        .claim_privacy_jobs("account-hold-worker", Some(1), 1, 60)
+        .await
+        .unwrap();
+    assert_eq!(claimed[0].request_id, erasure_id);
+
+    decide(
+        &database,
+        correction.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ApplyLegalHold,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        database
+            .complete_privacy_erasure_job(claimed[0].id, "account-hold-worker", &evidence_key)
+            .await,
+        Err(PrivacyError::LegalHold)
+    ));
+    assert!(!subject_erased(&client, actors.subject).await);
+}
+
+/// Both orders of a hold and an erasure that meet at the account row, with the
+/// real functions: whoever takes the lock first decides, and the other is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_and_an_erasure_racing_for_one_account_never_both_succeed() {
+    for hold_first in [true, false] {
+        let db = TestDatabase::create().await;
+        let client = db.client().await;
+        let database = db.database();
+        let actors = seed_hold_actors(&client).await;
+        let correction = database
+            .create_privacy_request(encrypted_request_input(actors.subject, "raced-correction"))
+            .await
+            .unwrap();
+        queue_approved_erasure(&database, &actors, "raced-erasure").await;
+        let job_id = database
+            .claim_privacy_jobs("race-worker", Some(1), 1, 60)
+            .await
+            .unwrap()[0]
+            .id;
+
+        let mut gate = db.client().await;
+        let gate = gate.transaction().await.unwrap();
+        gate.query_one(
+            "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+            &[&actors.subject],
+        )
+        .await
+        .unwrap();
+        let hold = |database: Database| {
+            tokio::spawn(async move {
+                decide(
+                    &database,
+                    correction.id,
+                    actors.admin_one,
+                    PrivacyAdminDecision::ApplyLegalHold,
+                )
+                .await
+            })
+        };
+        let erase = |database: Database| {
+            tokio::spawn(async move {
+                database
+                    .complete_privacy_erasure_job(
+                        job_id,
+                        "race-worker",
+                        &CommunicationEvidenceKey::new(vec![90; 32]).unwrap(),
+                    )
+                    .await
+            })
+        };
+        let (held, erased) = if hold_first {
+            let held = hold(database.clone());
+            wait_for_account_lock(&client, 1).await;
+            let erased = erase(database.clone());
+            wait_for_account_lock(&client, 2).await;
+            (held, erased)
+        } else {
+            let erased = erase(database.clone());
+            wait_for_account_lock(&client, 1).await;
+            let held = hold(database.clone());
+            wait_for_account_lock(&client, 2).await;
+            (held, erased)
+        };
+        gate.commit().await.unwrap();
+        let (held, erased) = tokio::time::timeout(Duration::from_secs(20), async {
+            (held.await.unwrap(), erased.await.unwrap())
+        })
+        .await
+        .expect("hold and erasure must not deadlock");
+
+        if hold_first {
+            assert!(held.unwrap().legal_hold_active);
+            assert!(matches!(erased, Err(PrivacyError::LegalHold)));
+        } else {
+            assert!(!erased.unwrap().already_completed);
+            assert!(matches!(held, Err(PrivacyError::Conflict(_))));
+        }
+        assert_eq!(subject_erased(&client, actors.subject).await, !hold_first);
+    }
+}
+
+async fn wait_for_account_lock(client: &Client, waiting: i64) {
+    for _ in 0..500 {
+        let blocked: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE '%FROM users%'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if blocked >= waiting {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{waiting} sessions did not reach the account lock");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restriction_is_released_by_another_admin_with_an_audit_trail() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let by_admin = |admin: i32| PrivacyRestrictionReleaseActor::Admin { user_id: admin };
+
+    assert!(matches!(
+        database
+            .release_privacy_restriction(1, actors.subject, by_admin(actors.admin_one), "ticket")
+            .await,
+        Err(PrivacyError::Conflict("no restriction is active"))
+    ));
+    for round in ["first", "second"] {
+        let request = database
+            .create_privacy_request(request_input(
+                1,
+                actors.subject,
+                PrivacyRequestType::Restriction,
+                &format!("restriction-{round}"),
+            ))
+            .await
+            .unwrap();
+        let jobs = database
+            .claim_privacy_jobs("restriction-worker", Some(1), 1, 30)
+            .await
+            .unwrap();
+        database
+            .complete_privacy_restriction_job(jobs[0].id, "restriction-worker")
+            .await
+            .unwrap();
+        let state = database
+            .privacy_restriction_state(1, actors.subject)
+            .await
+            .unwrap();
+        assert!(state.active && state.release_allowed);
+        assert!(state.restricted_at_unix.is_some());
+        assert_eq!(state.events[0].request_id, Some(request.id));
+        assert!(matches!(
+            database
+                .create_privacy_request(request_input(
+                    1,
+                    actors.subject,
+                    PrivacyRequestType::Restriction,
+                    &format!("restriction-{round}-again"),
+                ))
+                .await,
+            Err(PrivacyError::Conflict("a restriction is already active"))
+        ));
+
+        // Neither the subject posing as an admin nor another tenant's id works.
+        assert!(matches!(
+            database
+                .release_privacy_restriction(1, actors.subject, by_admin(actors.subject), "ticket")
+                .await,
+            Err(PrivacyError::Forbidden)
+        ));
+        assert!(database
+            .release_privacy_restriction(2, actors.subject, by_admin(actors.admin_one), "ticket")
+            .await
+            .is_err());
+
+        let released = database
+            .release_privacy_restriction(1, actors.subject, by_admin(actors.admin_one), "ticket")
+            .await
+            .unwrap();
+        assert!(!released.active);
+        assert_eq!(released.restricted_at_unix, None);
+        assert_eq!(released.events[0].action, "released");
+        assert_eq!(released.events[0].actor_user_id, Some(actors.admin_one));
+        assert_eq!(released.events[0].reason_code, "ticket");
+    }
+    assert_eq!(
+        database
+            .privacy_restriction_state(1, actors.subject)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        4
+    );
+    expect_sql_rejected(&client, "DELETE FROM privacy_restriction_events").await;
+
+    // An erased account keeps its restriction for good.
+    queue_approved_erasure(&database, &actors, "erase-restricted").await;
+    let jobs = database
+        .claim_privacy_jobs("restriction-worker", Some(1), 1, 30)
+        .await
+        .unwrap();
+    database
+        .complete_privacy_erasure_job(
+            jobs[0].id,
+            "restriction-worker",
+            &CommunicationEvidenceKey::new(vec![90; 32]).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !database
+            .privacy_restriction_state(1, actors.subject)
+            .await
+            .unwrap()
+            .release_allowed
+    );
+    assert!(matches!(
+        database
+            .release_privacy_restriction(1, actors.subject, by_admin(actors.admin_one), "ticket")
+            .await,
+        Err(PrivacyError::Conflict(_))
+    ));
+}
+
+async fn retained_for_months(client: &Client, request_id: i32, from: &str, months: i32) -> bool {
+    client
+        .query_one(
+            &format!(
+                "SELECT retention_until = {from} + make_interval(months => $2)
+                 FROM gdpr_requests WHERE id = $1"
+            ),
+            &[&request_id, &months],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// RET-001, RET-005: six months, from creation and then from closing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn evidence_of_new_requests_is_kept_for_the_configured_months() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let create = |key: &'static str| {
+        let input = request_input(1, actors.subject, PrivacyRequestType::Erasure, key);
+        let database = database.clone();
+        async move { database.create_privacy_request(input).await.unwrap() }
+    };
+
+    let settings = database.privacy_retention_settings(1).await.unwrap();
+    assert_eq!(settings.evidence_retention_months, 6);
+    assert_eq!(settings.changed_by_admin_id, None);
+    let first = create("retention-default").await;
+    assert!(retained_for_months(&client, first.id, "requested_at", 6).await);
+
+    for refused in [0, 7, 72] {
+        assert!(matches!(
+            database
+                .set_privacy_evidence_retention(1, actors.admin_one, refused, "policy")
+                .await,
+            Err(PrivacyError::InvalidInput(_))
+        ));
+    }
+    assert!(matches!(
+        database
+            .set_privacy_evidence_retention(1, actors.subject, 3, "policy")
+            .await,
+        Err(PrivacyError::Forbidden)
+    ));
+    let changed = database
+        .set_privacy_evidence_retention(1, actors.admin_one, 3, "policy")
+        .await
+        .unwrap();
+    assert_eq!(changed.evidence_retention_months, 3);
+    assert_eq!(changed.changed_by_admin_id, Some(actors.admin_one));
+    assert!(matches!(
+        database
+            .set_privacy_evidence_retention(1, actors.admin_one, 3, "policy")
+            .await,
+        Err(PrivacyError::Conflict(_))
+    ));
+
+    // An earlier request keeps the period it was created with.
+    database
+        .cancel_privacy_request(1, actors.subject, first.id, "changed_mind")
+        .await
+        .unwrap();
+    assert!(retained_for_months(&client, first.id, "cancelled_at", 6).await);
+    let second = create("retention-changed").await;
+    assert!(retained_for_months(&client, second.id, "requested_at", 3).await);
+}
+
+/// Steps 117 and 118 on a database that already holds decisions and evidence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_existing_database_keeps_its_evidence_and_can_hold_again() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(116).await;
+    let client = db.client().await;
+    let actors = seed_hold_actors(&client).await;
+    let request_id: i32 = client
+        .query_one(
+            "INSERT INTO gdpr_requests (
+                universe_id, user_id, request_type, status, idempotency_key,
+                cooling_off_until, retention_until, legal_hold_active, legal_hold_at,
+                legal_hold_by_admin_id, legal_hold_reason_code, status_before_legal_hold
+             ) VALUES (1, $1, 'erasure', 'blocked_legal_hold', 'before-117', now(),
+                now() + interval '6 years', TRUE, now(), $2, 'litigation', 'cooling_off')
+             RETURNING id",
+            &[&actors.subject, &actors.admin_one],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    // Two administrators could each have applied a hold already.
+    client
+        .execute(
+            "INSERT INTO privacy_admin_decisions (
+                request_id, universe_id, user_id, admin_user_id, decision, reason_code
+             ) VALUES ($1, 1, $2, $3, 'apply_legal_hold', 'litigation'),
+                      ($1, 1, $2, $4, 'release_legal_hold', 'litigation'),
+                      ($1, 1, $2, $4, 'apply_legal_hold', 'litigation')",
+            &[
+                &request_id,
+                &actors.subject,
+                &actors.admin_one,
+                &actors.admin_two,
+            ],
+        )
+        .await
+        .unwrap();
+    let evidence = "SELECT retention_until::TEXT,
+                (SELECT COUNT(*) FROM privacy_admin_decisions),
+                (SELECT COUNT(*) FROM privacy_request_events)
+         FROM gdpr_requests";
+    let before = client.query_one(evidence, &[]).await.unwrap();
+    db.migrate().await;
+    let after = client.query_one(evidence, &[]).await.unwrap();
+    assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    assert_eq!(before.get::<_, i64>(1), after.get::<_, i64>(1));
+    assert_eq!(before.get::<_, i64>(2), after.get::<_, i64>(2));
+
+    let database = db.database();
+    for decision in [
+        PrivacyAdminDecision::ReleaseLegalHold,
+        PrivacyAdminDecision::ApplyLegalHold,
+        PrivacyAdminDecision::ReleaseLegalHold,
+        PrivacyAdminDecision::ApplyLegalHold,
+    ] {
+        let row = decide(&database, request_id, actors.admin_two, decision)
+            .await
+            .unwrap();
+        assert_eq!(
+            row.legal_hold_active,
+            decision == PrivacyAdminDecision::ApplyLegalHold
+        );
+    }
+    let after = client.query_one(evidence, &[]).await.unwrap();
+    assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+}
+
+/// Two workers at the claim point. The first query pauses after it has read the
+/// job as pending; a second worker claims it meanwhile. The paused worker must
+/// then find nothing, whatever its older snapshot says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_workers_never_claim_the_same_job() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    queue_approved_erasure(&database, &actors, "double-claim-erasure").await;
+    // The claim asks this function about every erasure. Its first caller waits
+    // for the gate; there is no hold in this test, so the answer is always no.
+    client
+        .batch_execute(
+            "CREATE SEQUENCE claim_gate_calls;
+             CREATE OR REPLACE FUNCTION privacy_subject_has_active_legal_hold(
+                 target_universe_id BIGINT, target_user_id INTEGER
+             ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE AS $$
+             BEGIN
+                 IF nextval('claim_gate_calls') = 1 THEN
+                     PERFORM pg_advisory_xact_lock(117118);
+                 END IF;
+                 RETURN FALSE;
+             END $$;",
+        )
+        .await
+        .unwrap();
+    let mut gate = db.client().await;
+    let gate = gate.transaction().await.unwrap();
+    gate.execute("SELECT pg_advisory_xact_lock(117118)", &[])
+        .await
+        .unwrap();
+
+    let paused = tokio::spawn({
+        let database = database.clone();
+        async move {
+            database
+                .claim_privacy_jobs("paused-worker", Some(1), 10, 60)
+                .await
+        }
+    });
+    wait_for_paused_claim(&client).await;
+    let first = database
+        .claim_privacy_jobs("quick-worker", Some(1), 10, 60)
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 1);
+    gate.commit().await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(20), paused)
+        .await
+        .expect("the paused claim must finish")
+        .unwrap()
+        .unwrap();
+    assert!(second.is_empty(), "the job was claimed twice");
+
+    let job = client
+        .query_one(
+            "SELECT lease_owner, attempt_count FROM privacy_outbox WHERE id = $1",
+            &[&first[0].id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(job.get::<_, String>("lease_owner"), "quick-worker");
+    assert_eq!(job.get::<_, i32>("attempt_count"), 1);
+}
+
+async fn wait_for_paused_claim(client: &Client) {
+    for _ in 0..500 {
+        let paused: bool = client
+            .query_one(
+                "SELECT EXISTS (
+                    SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event = 'advisory'
+                      AND query LIKE '%WITH candidates AS%'
+                 )",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if paused {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the claim did not reach the gate");
+}
+
+/// A worker whose lease ran out and was taken over can do nothing with the job:
+/// not erase, not deliver an export, not put it back in the queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worker_that_lost_its_lease_can_neither_erase_nor_deliver() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let evidence_key = CommunicationEvidenceKey::new(vec![90; 32]).unwrap();
+    let erasure_id = queue_approved_erasure(&database, &actors, "lost-lease-erasure").await;
+    let mut request_ids = vec![erasure_id];
+    for (user_id, request_type, key) in [
+        (
+            actors.admin_one,
+            PrivacyRequestType::Export,
+            "lost-lease-export",
+        ),
+        (
+            actors.admin_two,
+            PrivacyRequestType::Restriction,
+            "lost-lease-restriction",
+        ),
+    ] {
+        request_ids.push(
+            database
+                .create_privacy_request(request_input(1, user_id, request_type, key))
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let stale = database
+        .claim_privacy_jobs("stale-worker", Some(1), 10, 60)
+        .await
+        .unwrap();
+    assert_eq!(stale.len(), 3);
+    let job_of = |request_id: i32| {
+        stale
+            .iter()
+            .find(|job| job.request_id == request_id)
+            .unwrap()
+            .id
+    };
+    let (erasure, export, restriction) = (
+        job_of(request_ids[0]),
+        job_of(request_ids[1]),
+        job_of(request_ids[2]),
+    );
+    client
+        .execute(
+            "UPDATE privacy_outbox SET lease_expires_at = now() - interval '1 second'
+             WHERE lease_owner = 'stale-worker'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let taken = database
+        .claim_privacy_jobs("new-worker", Some(1), 10, 60)
+        .await
+        .unwrap();
+    assert_eq!(taken.len(), 3);
+
+    assert!(matches!(
+        database
+            .complete_privacy_erasure_job(erasure, "stale-worker", &evidence_key)
+            .await,
+        Err(PrivacyError::LeaseLost)
+    ));
+    for (effect, job_id) in [
+        (ClaimedEffect::Erasure, erasure),
+        (ClaimedEffect::Export, export),
+        (ClaimedEffect::Restriction, restriction),
+    ] {
+        assert!(matches!(
+            complete_claimed_effect(&database, effect, job_id, "stale-worker").await,
+            Err(PrivacyError::LeaseLost)
+        ));
+        assert!(matches!(
+            database
+                .fail_privacy_job(job_id, "stale-worker", "stale_worker", 0)
+                .await,
+            Err(PrivacyError::LeaseLost)
+        ));
+    }
+    assert!(!subject_erased(&client, actors.subject).await);
+    let untouched: bool = client
+        .query_one(
+            "SELECT (SELECT COUNT(*) FROM privacy_outbox
+                     WHERE status = 'processing' AND lease_owner = 'new-worker') = 3
+                AND NOT EXISTS (SELECT 1 FROM privacy_export_artifacts)
+                AND NOT EXISTS (SELECT 1 FROM users WHERE privacy_restriction_active)",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(untouched, "the stale worker changed nothing");
+
+    assert!(
+        !database
+            .complete_privacy_erasure_job(erasure, "new-worker", &evidence_key)
+            .await
+            .unwrap()
+            .already_completed
+    );
+    assert!(
+        complete_claimed_effect(&database, ClaimedEffect::Export, export, "new-worker")
+            .await
+            .unwrap()
+    );
+}
+
+async fn seed_battle(client: &Client, attacker: i32, defender: i32) {
+    client
+        .execute(
+            "INSERT INTO combat_reports (
+                universe_id, attacker_id, defender_id, planet_galaxy, planet_system,
+                planet_position, rounds, winner, attacker_losses, defender_losses,
+                attacker_forces, defender_forces, attacker_technology,
+                defender_technology, battle_seed
+             ) VALUES (1, $1, $2, 1, 2, 3, '[{\"marker\": \"mixed-rounds\"}]', 'attacker',
+                '{\"marker\": \"attacker-losses\"}', '{\"marker\": \"defender-losses\"}',
+                '{\"marker\": \"attacker-forces\"}', '{\"marker\": \"defender-forces\"}',
+                '{\"marker\": \"attacker-technology\"}',
+                '{\"marker\": \"defender-technology\"}', '\\x01')",
+            &[&attacker, &defender],
+        )
+        .await
+        .unwrap();
+}
+
+async fn seed_espionage(client: &Client, spy: i32, target: i32, probes: i64) {
+    client
+        .execute(
+            "INSERT INTO espionage_reports (
+                universe_id, spy_id, target_owner_id, target_kind, target_galaxy,
+                target_system, target_position, detail_level, probes_sent,
+                counter_espionage_chance, resources
+             ) VALUES (1, $1, $2, 'planet', 1, 2, 3, 'resources', $3, 0.25,
+                '{\"marker\": \"target-resources\"}')",
+            &[&spy, &target, &probes],
+        )
+        .await
+        .unwrap();
+}
+
+/// Knowing the seed of a fleet in flight lets a player compute a battle before
+/// it happens. The other fields are staff notes, lease data or facts about
+/// other players.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_export_holds_no_server_only_fields_and_no_opponent_data() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    seed_battle(&client, actors.subject, actors.admin_one).await;
+    seed_battle(&client, actors.admin_one, actors.subject).await;
+    seed_battle(&client, actors.admin_one, actors.admin_two).await;
+    seed_espionage(&client, actors.subject, actors.admin_one, 7).await;
+    seed_espionage(&client, actors.admin_one, actors.subject, 9).await;
+    let subject = actors.subject;
+    let admin = actors.admin_one;
+    client
+        .batch_execute(&format!(
+            "INSERT INTO player_blocks (user_id, blocked_user_id, reason)
+             VALUES ({subject}, {admin}, 'own-block'), ({admin}, {subject}, 'block-by-other');
+             INSERT INTO account_suspensions (user_id, reason, suspended_by, notes)
+             VALUES ({subject}, 'shown-reason', {admin}, 'staff-suspension-note');
+             INSERT INTO planets (user_id, universe_id, name, galaxy, system, position, admin_flags)
+             VALUES ({subject}, 1, 'Exported', 1, 2, 3, ARRAY['staff-planet-flag']);
+             ALTER TABLE fleets DISABLE TRIGGER USER;
+             INSERT INTO fleets (
+                user_id, universe_id, mission_type, origin_planet_id, target_galaxy,
+                target_system, target_position, arrival_time, ships, status,
+                resolution_seed, request_fingerprint, command_id, origin_galaxy,
+                origin_system, origin_position, departed_at, unadjusted_arrives_at,
+                arrives_at, returns_at, phase_due_at
+             ) SELECT {subject}, 1, 'attack', id, 1, 2, 3, now(), '{{}}', 'legacy_unclassified',
+                decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'),
+                'export-fleet', 1, 2, 3, now(), now(), now(), now(), now()
+               FROM planets WHERE user_id = {subject};
+             ALTER TABLE fleets ENABLE TRIGGER USER;"
+        ))
+        .await
+        .unwrap();
+
+    let export = database
+        .privacy_export_snapshot(1, actors.subject)
+        .await
+        .unwrap();
+    for section in export.as_object().unwrap().values() {
+        assert_export_field_denylist(section);
+    }
+    let text = export.to_string();
+    assert_eq!(export["fleets"].as_array().unwrap().len(), 1);
+    for leaked in [
+        "resolution_seed",
+        "request_fingerprint",
+        "resolution_owner",
+        "claim_attempt",
+        "battle_seed",
+        "counter_espionage_chance",
+        "abababab",
+        "cdcdcdcd",
+        "staff-suspension-note",
+        "staff-planet-flag",
+        "block-by-other",
+        "mixed-rounds",
+        "target-resources",
+    ] {
+        assert!(!text.contains(leaked), "the export contains {leaked}");
+    }
+    assert!(text.contains("shown-reason") && text.contains("own-block"));
+
+    let battles = export["combatReports"].as_array().unwrap();
+    assert_eq!(battles.len(), 2);
+    for (battle, own, other) in [
+        (&battles[0], "attacker", "defender"),
+        (&battles[1], "defender", "attacker"),
+    ] {
+        assert_eq!(battle["role"], own);
+        assert_eq!(battle["forces"]["marker"], format!("{own}-forces"));
+        assert_eq!(battle["losses"]["marker"], format!("{own}-losses"));
+        assert_eq!(battle["technology"]["marker"], format!("{own}-technology"));
+        let battle = battle.to_string();
+        assert!(!battle.contains(&format!("{other}-")));
+        assert!(!battle.contains("_id"));
+    }
+    // Being spied on is not shown to the target in the game either.
+    let spied = export["espionageReports"].as_array().unwrap();
+    assert_eq!(spied.len(), 1);
+    assert_eq!(spied[0]["probes_sent"], 7);
+}
+
+/// Espionage reports go with either account. A battle stays for the opponent,
+/// under the erased account's pseudonym, until the opponent is erased as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_erasure_covers_battle_and_espionage_reports() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let evidence_key = CommunicationEvidenceKey::new(vec![90; 32]).unwrap();
+    let opponent: i32 = client
+        .query_one(
+            "INSERT INTO users (username, email, password_hash, universe_id)
+             VALUES ('HoldOpponent', 'hold-opponent@example.test', '!test!', 1) RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    seed_battle(&client, actors.subject, opponent).await;
+    seed_espionage(&client, actors.subject, opponent, 1).await;
+    seed_espionage(&client, opponent, actors.subject, 1).await;
+    seed_espionage(&client, opponent, actors.admin_one, 1).await;
+
+    for (user_id, key, battles_left, spying_left) in [
+        (actors.subject, "report-erasure-one", 1_i64, 1_i64),
+        (opponent, "report-erasure-two", 0, 0),
+    ] {
+        let parties = HoldActors {
+            subject: user_id,
+            ..actors
+        };
+        queue_approved_erasure(&database, &parties, key).await;
+        let job = database
+            .claim_privacy_jobs("report-worker", Some(1), 1, 60)
+            .await
+            .unwrap()[0]
+            .id;
+        database
+            .complete_privacy_erasure_job(job, "report-worker", &evidence_key)
+            .await
+            .unwrap();
+        let left = client
+            .query_one(
+                "SELECT (SELECT COUNT(*) FROM combat_reports),
+                        (SELECT COUNT(*) FROM espionage_reports)",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(left.get::<_, i64>(0), battles_left);
+        assert_eq!(left.get::<_, i64>(1), spying_left);
+    }
 }

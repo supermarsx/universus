@@ -1,21 +1,40 @@
 //! Browser session: cookies, their security settings, and token checks.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
+use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{
-    header::{AUTHORIZATION, COOKIE},
-    HeaderMap, StatusCode,
+    header::{AUTHORIZATION, COOKIE, SET_COOKIE},
+    HeaderMap, HeaderValue, Request, StatusCode,
 };
 use axum::middleware::Next;
-use axum::response::Response;
-use platform_auth::{AuthConfig, Claims};
+use axum::response::{Html, IntoResponse, Response};
+use platform_auth::{
+    authenticate_session, cookie_value, request_token, Claims, GatewaySessionLookup,
+    SessionRejection, SessionRequirement, ACCESS_COOKIE, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER,
+    REFRESH_COOKIE, REFRESH_TOKEN_HEADER,
+};
+use tokio::sync::watch;
 
-use crate::pages::errors::unauthorized_page;
+use crate::pages::errors::{render_error_page, unauthorized_page};
 use crate::AppState;
+
+/// An access token is renewed when it has less than this left.
+const RENEW_BEFORE_SECONDS: i64 = 30;
+/// How long the result of a renewal is kept for requests that still carry the
+/// old refresh token. Presenting that token twice would end the session.
+const RENEWAL_KEPT: Duration = Duration::from_secs(60);
+const RENEWAL_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CookieSecurityError {
     InvalidBoolean { name: &'static str },
     InsecureProductionCookie,
+    InvalidTrustedProxies(String),
 }
 
 impl std::fmt::Display for CookieSecurityError {
@@ -25,6 +44,7 @@ impl std::fmt::Display for CookieSecurityError {
                 formatter,
                 "{name} must be one of true/false, 1/0, yes/no, or on/off"
             ),
+            Self::InvalidTrustedProxies(error) => formatter.write_str(error),
             Self::InsecureProductionCookie => write!(
                 formatter,
                 "COOKIE_SECURE=false is forbidden in production-like environments; use TLS or set UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE=true only for an isolated local HTTP test"
@@ -36,10 +56,7 @@ impl std::fmt::Display for CookieSecurityError {
 impl std::error::Error for CookieSecurityError {}
 
 pub(crate) fn cookie_security_from_environment() -> Result<bool, CookieSecurityError> {
-    let environment = ["UNIVERSUS_ENV", "APP_ENV", "ENVIRONMENT", "RUST_ENV"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok())
-        .unwrap_or_else(|| "development".to_string());
+    let environment = platform_auth::runtime_environment();
     let secure = std::env::var("COOKIE_SECURE").ok();
     let local_override = std::env::var("UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE").ok();
     resolve_cookie_security(&environment, secure.as_deref(), local_override.as_deref())
@@ -54,12 +71,7 @@ fn resolve_cookie_security(
     let override_enabled =
         parse_boolean("UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE", local_override)?
             .unwrap_or(false);
-    let production_like = matches!(
-        environment.trim().to_ascii_lowercase().as_str(),
-        "production" | "prod" | "staging" | "stage"
-    );
-
-    if production_like {
+    if platform_auth::production_like_environment(environment) {
         match configured_secure {
             None | Some(true) => Ok(true),
             Some(false) if override_enabled => Ok(false),
@@ -84,57 +96,309 @@ fn parse_boolean(
     }
 }
 
-pub(crate) fn session_cookie_for_response(
+/// New tokens from the gateway. They become cookies here and go no further.
+#[derive(Clone)]
+struct IssuedTokens {
+    access: String,
+    refresh: String,
+    /// Lifetime of the session, which both cookies share: an expired access
+    /// token must still be there to show that somebody was signed in.
+    max_age: i64,
+}
+
+impl IssuedTokens {
+    fn from_answer(headers: &reqwest::header::HeaderMap, body: &[u8]) -> Option<Self> {
+        let token = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| {
+                    !value.is_empty()
+                        && value.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                })
+                .map(str::to_string)
+        };
+        let max_age = serde_json::from_slice::<serde_json::Value>(body)
+            .ok()?
+            .pointer("/data/refreshExpiresInSeconds")?
+            .as_i64()?;
+        Some(Self {
+            access: token(ACCESS_TOKEN_HEADER)?,
+            refresh: token(REFRESH_TOKEN_HEADER)?,
+            max_age,
+        })
+    }
+
+    fn cookies(&self, secure: bool) -> [String; 2] {
+        [
+            cookie(ACCESS_COOKIE, &self.access, self.max_age, secure),
+            cookie(REFRESH_COOKIE, &self.refresh, self.max_age, secure),
+        ]
+    }
+}
+
+fn cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
+}
+
+/// The cookies to set after a gateway answer, if it starts or ends a session.
+pub(crate) fn session_cookies_for_response(
     path: &str,
-    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
     body: &[u8],
     secure: bool,
-) -> Option<String> {
-    let secure_attribute = if secure { "; Secure" } else { "" };
+) -> Vec<String> {
     if path == "api/auth/logout" {
-        return Some(expired_session_cookie(secure));
+        return expired_session_cookies(secure).into();
     }
-    if !status.is_success() {
-        return None;
-    }
-    if !matches!(path, "api/auth/login" | "api/auth/register") {
-        return None;
-    }
-
-    let payload: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let data = payload.get("data")?;
-    let token = data.get("token")?.as_str()?;
-    if token.is_empty()
-        || token
-            .bytes()
-            .any(|byte| matches!(byte, b';' | b'\r' | b'\n' | b' '))
-    {
-        return None;
-    }
-    let max_age = data
-        .get("expiresInSeconds")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(604_800)
-        .clamp(60, 31_536_000);
-    Some(format!(
-        "universus_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure_attribute}"
-    ))
+    IssuedTokens::from_answer(headers, body)
+        .map(|tokens| tokens.cookies(secure).into())
+        .unwrap_or_default()
 }
 
-pub(crate) fn expired_session_cookie(secure: bool) -> String {
-    let secure_attribute = if secure { "; Secure" } else { "" };
-    format!("universus_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attribute}")
+pub(crate) fn expired_session_cookies(secure: bool) -> [String; 2] {
+    [ACCESS_COOKIE, REFRESH_COOKIE].map(|name| cookie(name, "", 0, secure))
 }
 
+pub(crate) fn add_cookies(response: &mut Response, cookies: impl IntoIterator<Item = String>) {
+    for cookie in cookies {
+        if let Ok(mut value) = HeaderValue::from_str(&cookie) {
+            value.set_sensitive(true);
+            response.headers_mut().append(SET_COOKIE, value);
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Renewal {
+    Renewed(IssuedTokens),
+    Refused,
+    Unavailable,
+}
+
+type PendingRenewal = watch::Receiver<Option<Renewal>>;
+
+/// Renews access tokens, once per refresh token however many requests arrive
+/// together. The gateway ends a session whose refresh token is used twice.
+///
+/// This holds for one instance of the site. Several instances need a balancer
+/// that keeps a browser on one of them.
+#[derive(Default)]
+pub struct SessionRenewer {
+    /// By digest of the refresh token: when it was used, and the result.
+    running: Mutex<HashMap<[u8; 32], (Instant, PendingRenewal)>>,
+}
+
+impl std::fmt::Debug for SessionRenewer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SessionRenewer")
+    }
+}
+
+impl SessionRenewer {
+    async fn renew(&self, state: &AppState, refresh: &str, client: Option<IpAddr>) -> Renewal {
+        let key = platform_auth::refresh_token_digest(refresh);
+        let mut result = {
+            let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+            running.retain(|_, (started, result)| {
+                started.elapsed() < RENEWAL_KEPT
+                    && !matches!(&*result.borrow(), Some(Renewal::Unavailable))
+            });
+            match running.get(&key) {
+                Some((_, result)) => result.clone(),
+                None => {
+                    let (sender, result) = watch::channel(None);
+                    running.insert(key, (Instant::now(), result.clone()));
+                    let request = renewal_request(state, refresh, client);
+                    // On its own task, so that a browser that goes away does
+                    // not lose the new tokens for its other requests.
+                    tokio::spawn(async move {
+                        let _ = sender.send(Some(send_renewal(request).await));
+                    });
+                    result
+                }
+            }
+        };
+        let renewal = result.wait_for(Option::is_some).await;
+        renewal
+            .ok()
+            .and_then(|renewal| renewal.clone())
+            .unwrap_or(Renewal::Unavailable)
+    }
+}
+
+fn renewal_request(
+    state: &AppState,
+    refresh: &str,
+    client: Option<IpAddr>,
+) -> reqwest::RequestBuilder {
+    let request = state
+        .http_client
+        .post(format!("{}/api/auth/refresh", state.api_gateway_url))
+        .timeout(RENEWAL_TIMEOUT)
+        .json(&serde_json::json!({ "refreshToken": refresh }));
+    match client {
+        Some(client) => request.header(FORWARDED_FOR_HEADER, client.to_string()),
+        None => request,
+    }
+}
+
+async fn send_renewal(request: reqwest::RequestBuilder) -> Renewal {
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, "session could not be renewed");
+            return Renewal::Unavailable;
+        }
+    };
+    let status = response.status();
+    if matches!(status.as_u16(), 400 | 401) {
+        return Renewal::Refused;
+    }
+    let headers = response.headers().clone();
+    match response.bytes().await {
+        Ok(body) if status.is_success() => IssuedTokens::from_answer(&headers, &body)
+            .map_or(Renewal::Unavailable, Renewal::Renewed),
+        _ => {
+            tracing::warn!(%status, "session could not be renewed");
+            Renewal::Unavailable
+        }
+    }
+}
+
+/// The address of the browser: the peer, or what a configured proxy reports.
+pub(crate) async fn client_address(
+    state: &AppState,
+    peer: Option<&ConnectInfo<SocketAddr>>,
+    headers: &HeaderMap,
+) -> Option<IpAddr> {
+    let ConnectInfo(peer) = peer?;
+    let forwarded = headers
+        .get_all(FORWARDED_FOR_HEADER)
+        .iter()
+        .map(|value| value.to_str().unwrap_or_default());
+    Some(
+        state
+            .trusted_proxies
+            .client_address(peer.ip(), forwarded)
+            .await,
+    )
+}
+
+/// Renews an access token that is about to expire before a request is handled,
+/// so that a signed-in player never notices. The request goes on with the new
+/// token in its cookie.
+pub(crate) async fn renew_session(
+    state: Arc<AppState>,
+    mut request: Request<Body>,
+    next: Next<Body>,
+) -> Response {
+    let Some((access, refresh)) = renewable_tokens(&state, request.headers()) else {
+        return next.run(request).await;
+    };
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .copied();
+    let client = client_address(&state, peer.as_ref(), request.headers()).await;
+    let cookies = match state.session_renewer.renew(&state, &refresh, client).await {
+        Renewal::Renewed(tokens) => {
+            replace_access_cookie(request.headers_mut(), Some(&tokens.access));
+            tokens.cookies(state.secure_cookies)
+        }
+        Renewal::Refused => {
+            replace_access_cookie(request.headers_mut(), None);
+            expired_session_cookies(state.secure_cookies)
+        }
+        // The API relay reports an outage itself, and must still log out.
+        Renewal::Unavailable
+            if access.is_some() || request.uri().path().starts_with("/game-api/") =>
+        {
+            return next.run(request).await;
+        }
+        Renewal::Unavailable => return unavailable_page(),
+    };
+    let mut response = next.run(request).await;
+    // A login or logout in this very request has the last word.
+    if !response.headers().contains_key(SET_COOKIE) {
+        add_cookies(&mut response, cookies);
+    }
+    response
+}
+
+/// The refresh token of a request whose access token needs renewal, with the
+/// access token if that is still valid.
+fn renewable_tokens(state: &AppState, headers: &HeaderMap) -> Option<(Option<String>, String)> {
+    if headers.contains_key(AUTHORIZATION) {
+        return None;
+    }
+    let cookies = headers.get(COOKIE)?.to_str().ok()?;
+    let refresh = cookie_value(cookies, REFRESH_COOKIE)?.to_string();
+    let access = cookie_value(cookies, ACCESS_COOKIE).and_then(|token| {
+        let claims = platform_auth::validate_token(&state.auth_config, token).ok()?;
+        Some((token.to_string(), claims.exp))
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    match access {
+        Some((_, expires)) if expires > now + RENEW_BEFORE_SECONDS => None,
+        access => Some((access.map(|(token, _)| token), refresh)),
+    }
+}
+
+fn replace_access_cookie(headers: &mut HeaderMap, access: Option<&str>) {
+    let cookies = headers
+        .get(COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let mut kept: Vec<String> = cookies
+        .split(';')
+        .map(str::trim)
+        .filter(|cookie| {
+            let name = cookie.split('=').next().unwrap_or_default();
+            !cookie.is_empty() && name != ACCESS_COOKIE && name != REFRESH_COOKIE
+        })
+        .map(str::to_string)
+        .collect();
+    kept.extend(access.map(|token| format!("{ACCESS_COOKIE}={token}")));
+    headers.remove(COOKIE);
+    if let Ok(value) = HeaderValue::from_str(&kept.join("; ")) {
+        headers.insert(COOKIE, value);
+    }
+}
+
+fn unavailable_page() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Html(render_error_page(
+            "503 — Unavailable",
+            "Your session cannot be checked right now. Try again shortly.",
+        )),
+    )
+        .into_response()
+}
+
+/// Lets a request through if its session is live. Restricted accounts may open
+/// pages, which hold no game data; the API refuses them everything but their
+/// privacy and sign-in functions.
 pub(crate) async fn require_authenticated(
     state: Arc<AppState>,
-    mut request: axum::http::Request<axum::body::Body>,
-    next: Next<axum::body::Body>,
+    mut request: Request<Body>,
+    next: Next<Body>,
 ) -> Response {
-    match extract_and_validate_jwt(request.headers(), &state.auth_config) {
+    match authenticate(&state, request.headers(), SessionRequirement::ANY_LIVE).await {
         Ok(claims) => {
             request.extensions_mut().insert(claims);
             next.run(request).await
+        }
+        Err(SessionRejection::Unavailable(error)) => {
+            tracing::error!(%error, "session check failed");
+            unavailable_page()
         }
         Err(_) => unauthorized_page(
             "You must be logged in to view this page. <a href=\"/login\">Login</a>",
@@ -142,35 +406,28 @@ pub(crate) async fn require_authenticated(
     }
 }
 
-pub(crate) fn extract_and_validate_jwt(
+/// Checks the token and, through the gateway, that its session is live.
+pub(crate) async fn authenticate(
+    state: &AppState,
     headers: &HeaderMap,
-    config: &AuthConfig,
-) -> Result<Claims, StatusCode> {
-    let token = bearer_value(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-
-    platform_auth::validate_token(config, token).map_err(|_| StatusCode::UNAUTHORIZED)
+    requirement: SessionRequirement,
+) -> Result<Claims, SessionRejection> {
+    let token = bearer_value(headers).ok_or(SessionRejection::Unauthenticated)?;
+    let sessions = GatewaySessionLookup::new(state.http_client.clone(), &state.api_gateway_url);
+    authenticate_session(&state.auth_config, &sessions, token, requirement)
+        .await
+        .map(|accepted| accepted.claims)
 }
 
 /// Reads a bearer token from an API-style Authorization header or the
 /// same-site browser cookie created by the login flow.
 pub(crate) fn bearer_value(headers: &HeaderMap) -> Option<&str> {
-    if let Some(token) = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(platform_auth::extract_bearer_token)
-    {
-        return Some(token);
-    }
-
-    headers
-        .get(COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|cookies| {
-            cookies.split(';').find_map(|cookie| {
-                let (name, value) = cookie.trim().split_once('=')?;
-                (name == "universus_token" && !value.is_empty()).then_some(value)
-            })
-        })
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|value: &HeaderValue| value.to_str().ok())
+    };
+    request_token(text(AUTHORIZATION), text(COOKIE))
 }
 
 #[cfg(test)]
@@ -212,29 +469,44 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 
-    #[test]
-    fn auth_session_cookie_is_http_only_and_same_site() {
-        let body = serde_json::json!({
-            "success": true,
-            "data": {
-                "token": "signed.jwt.token",
-                "expiresInSeconds": 7200
-            }
-        })
-        .to_string();
-        let cookie = session_cookie_for_response(
-            "api/auth/login",
-            reqwest::StatusCode::OK,
-            body.as_bytes(),
-            true,
-        )
-        .expect("login response creates session cookie");
+    fn issued(access: &str, refresh: &str) -> reqwest::header::HeaderMap {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(ACCESS_TOKEN_HEADER, access.parse().unwrap());
+        headers.insert(REFRESH_TOKEN_HEADER, refresh.parse().unwrap());
+        headers
+    }
 
-        assert!(cookie.contains("universus_token=signed.jwt.token"));
-        assert!(cookie.contains("HttpOnly"));
-        assert!(cookie.contains("SameSite=Lax"));
-        assert!(cookie.contains("Max-Age=7200"));
-        assert!(cookie.contains("Secure"));
+    const ISSUED_BODY: &str = r#"{"success":true,"data":{"refreshExpiresInSeconds":7200}}"#;
+
+    #[test]
+    fn auth_session_cookies_are_http_only_and_same_site() {
+        let cookies = session_cookies_for_response(
+            "api/auth/login",
+            &issued("signed.jwt.token", "refresh_token"),
+            ISSUED_BODY.as_bytes(),
+            true,
+        );
+        assert_eq!(cookies.len(), 2);
+        assert!(cookies[0].starts_with("universus_token=signed.jwt.token;"));
+        assert!(cookies[1].starts_with("universus_refresh=refresh_token;"));
+        for cookie in &cookies {
+            for attribute in [
+                "HttpOnly",
+                "SameSite=Lax",
+                "Max-Age=7200",
+                "Secure",
+                "Path=/;",
+            ] {
+                assert!(cookie.contains(attribute), "{cookie}");
+            }
+        }
+        let injected = session_cookies_for_response(
+            "api/auth/login",
+            &issued("a; Domain=evil.example", "refresh_token"),
+            ISSUED_BODY.as_bytes(),
+            true,
+        );
+        assert!(injected.is_empty());
     }
 
     #[test]
@@ -277,19 +549,250 @@ mod tests {
     }
 
     #[test]
-    fn logout_always_expires_browser_session_cookie() {
-        let cookie = session_cookie_for_response(
-            "api/auth/logout",
-            reqwest::StatusCode::BAD_GATEWAY,
-            b"{}",
-            false,
-        )
-        .expect("logout always expires cookie");
+    fn logout_always_expires_the_browser_session_cookies() {
+        let headers = reqwest::header::HeaderMap::new();
+        let cookies = session_cookies_for_response("api/auth/logout", &headers, b"{}", false);
+        assert!(cookies[0].starts_with("universus_token=;"));
+        assert!(cookies[1].starts_with("universus_refresh=;"));
+        for cookie in &cookies {
+            for attribute in ["HttpOnly", "SameSite=Lax", "Max-Age=0"] {
+                assert!(cookie.contains(attribute), "{cookie}");
+            }
+        }
+    }
 
-        assert!(cookie.starts_with("universus_token=;"));
-        assert!(cookie.contains("HttpOnly"));
-        assert!(cookie.contains("SameSite=Lax"));
-        assert!(cookie.contains("Max-Age=0"));
+    #[test]
+    fn unknown_environments_get_secure_cookies() {
+        assert_eq!(resolve_cookie_security("qa", None, None), Ok(true));
+    }
+
+    /// A gateway that renews any refresh token once and knows one live session.
+    struct Gateway {
+        state: AppState,
+        renewals: Arc<std::sync::atomic::AtomicUsize>,
+        seen_address: Arc<Mutex<Vec<String>>>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    fn session_token(expiry_seconds: i64) -> String {
+        let config = platform_auth::AuthConfig {
+            jwt_expiry_seconds: expiry_seconds,
+            ..test_auth_config()
+        };
+        platform_auth::generate_session_token_with_email(
+            &config,
+            "7",
+            "player1",
+            None,
+            "admin",
+            Some(1),
+            &"s".repeat(43),
+            0,
+        )
+        .unwrap()
+    }
+
+    async fn gateway(session: (StatusCode, serde_json::Value), renews: StatusCode) -> Gateway {
+        use axum::routing::{any, get, post};
+        let renewals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_address = Arc::new(Mutex::new(Vec::new()));
+        let (counter, seen) = (Arc::clone(&renewals), Arc::clone(&seen_address));
+        let echo = Arc::clone(&seen_address);
+        let app = axum::Router::new()
+            .route(
+                "/api/auth/session",
+                get(move || async move { (session.0, axum::Json(session.1)) }),
+            )
+            .route(
+                "/api/auth/refresh",
+                post(move |headers: HeaderMap| async move {
+                    let number = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(address) = headers.get(FORWARDED_FOR_HEADER) {
+                        seen.lock()
+                            .unwrap()
+                            .push(address.to_str().unwrap().to_string());
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let access = session_token(900);
+                    let refresh = format!("renewed{number}");
+                    let mut response = (renews, ISSUED_BODY).into_response();
+                    if renews.is_success() {
+                        response
+                            .headers_mut()
+                            .insert(ACCESS_TOKEN_HEADER, access.parse().unwrap());
+                        response
+                            .headers_mut()
+                            .insert(REFRESH_TOKEN_HEADER, refresh.parse().unwrap());
+                    }
+                    response
+                }),
+            )
+            .route(
+                "/api/echo",
+                any(move |headers: HeaderMap| async move {
+                    if let Some(address) = headers.get(FORWARDED_FOR_HEADER) {
+                        echo.lock()
+                            .unwrap()
+                            .push(address.to_str().unwrap().to_string());
+                    }
+                    headers
+                        .get(AUTHORIZATION)
+                        .map(|value| value.to_str().unwrap().to_string())
+                        .unwrap_or_default()
+                }),
+            );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = axum::Server::from_tcp(listener)
+            .unwrap()
+            .serve(app.into_make_service());
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        Gateway {
+            state,
+            renewals,
+            seen_address,
+            server: tokio::spawn(async move {
+                let _ = server.await;
+            }),
+        }
+    }
+
+    fn live(role: &str) -> (StatusCode, serde_json::Value) {
+        (
+            StatusCode::OK,
+            serde_json::json!({"success": true, "data": {
+                "role": role, "restricted": false, "proofAgeSeconds": 5,
+                "secondFactorVerified": false, "secondFactorEnrolled": false
+            }}),
+        )
+    }
+
+    async fn open(state: &AppState, path: &str, cookies: &str) -> Response {
+        crate::build_router_with_state(state.clone())
+            .oneshot(
+                Request::get(path)
+                    .header("Cookie", cookies)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    fn set_cookies(response: &Response) -> Vec<String> {
+        response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn pages_and_shared_admin_follow_the_live_session() {
+        let none = serde_json::Value::Null;
+        let cookie = format!("universus_token={}", session_token(900));
+        for (session, page, admin) in [
+            (live("admin"), 200, 200),
+            // The stored role counts, not the one in the token.
+            (live("player"), 200, 403),
+            ((StatusCode::UNAUTHORIZED, none.clone()), 401, 401),
+            // An outage is not a sign-out, on the shared admin pages either.
+            ((StatusCode::SERVICE_UNAVAILABLE, none), 503, 503),
+        ] {
+            let gateway = gateway(session, StatusCode::OK).await;
+            for (path, expected) in [("/overview", page), ("/admin", admin)] {
+                let status = open(&gateway.state, path, &cookie).await.status();
+                assert_eq!(status.as_u16(), expected, "{path}");
+            }
+            gateway.server.abort();
+        }
+        let mut offline = test_state();
+        offline.api_gateway_url = "http://127.0.0.1:1".to_string();
+        assert_eq!(open(&offline, "/overview", &cookie).await.status(), 503);
+        assert_eq!(open(&offline, "/admin", &cookie).await.status(), 503);
+    }
+
+    #[tokio::test]
+    async fn an_expired_token_is_renewed_once_for_parallel_requests() {
+        let gateway = gateway(live("player"), StatusCode::OK).await;
+        let cookies = "theme=dark; universus_refresh=old";
+        let (page, first, second) = tokio::join!(
+            open(&gateway.state, "/overview", cookies),
+            open(&gateway.state, "/game-api/api/echo", cookies),
+            open(&gateway.state, "/game-api/api/echo", cookies),
+        );
+        assert_eq!(
+            gateway.renewals.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        for response in [page, first, second] {
+            assert_eq!(response.status(), StatusCode::OK);
+            let set = set_cookies(&response);
+            assert!(set[0].starts_with("universus_token=ey"), "{set:?}");
+            assert!(set[1].starts_with("universus_refresh=renewed0;"), "{set:?}");
+            for name in [ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER] {
+                assert!(response.headers().get(name).is_none());
+            }
+        }
+        // A token that is still good is left alone.
+        let fresh = format!(
+            "universus_token={}; universus_refresh=x",
+            session_token(900)
+        );
+        let response = open(&gateway.state, "/game-api/api/echo", &fresh).await;
+        assert!(set_cookies(&response).is_empty());
+        assert_eq!(
+            gateway.renewals.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        gateway.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_refused_renewal_signs_out_and_an_outage_does_not() {
+        let refusing = gateway(live("player"), StatusCode::UNAUTHORIZED).await;
+        let response = open(&refusing.state, "/overview", "universus_refresh=old").await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(set_cookies(&response)[1].starts_with("universus_refresh=;"));
+        refusing.server.abort();
+
+        let failing = gateway(live("player"), StatusCode::SERVICE_UNAVAILABLE).await;
+        let response = open(&failing.state, "/overview", "universus_refresh=old").await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(set_cookies(&response).is_empty());
+        failing.server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_gateway_is_told_the_real_client_address() {
+        let gateway = gateway(live("player"), StatusCode::OK).await;
+        for (proxies, forwarded, expected) in [
+            // The peer is the browser: whatever it claims is replaced.
+            ("", "1.1.1.1", "10.0.0.2"),
+            ("10.0.0.9", "1.1.1.1", "10.0.0.2"),
+            // The peer is the configured proxy, which appended what it saw.
+            ("10.0.0.2", "1.1.1.1, 203.0.113.9", "203.0.113.9"),
+        ] {
+            let mut state = gateway.state.clone();
+            state.trusted_proxies = platform_auth::TrustedProxies::parse(proxies).unwrap();
+            let mut request = Request::get("/game-api/api/echo")
+                .header(FORWARDED_FOR_HEADER, forwarded)
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 2], 50_000))));
+            crate::build_router_with_state(state)
+                .oneshot(request)
+                .await
+                .unwrap();
+            let seen = gateway.seen_address.lock().unwrap().pop();
+            assert_eq!(seen.as_deref(), Some(expected), "{proxies:?}");
+        }
+        gateway.server.abort();
     }
 
     #[tokio::test]

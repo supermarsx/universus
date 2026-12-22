@@ -1,0 +1,6 @@
+# Statements in crates/platform-db/src that the migrated schema refuses.
+#
+# Format: <file> | <gap id from the plan> | <start of the statement on one line>
+#
+# This list may only shrink. The contract test fails for a refused statement
+# that is not listed, and for a listed one that is accepted.

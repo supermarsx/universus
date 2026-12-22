@@ -13,6 +13,9 @@ scripts/test/pg-harness.ps1 cargo test --locked -p platform-db
 Known failures are listed in crates/platform-testkit/known-failures.txt.
 The container ends with the runner, so there is nothing to clean up, and any
 number of runs can go on at the same time.
+
+Quote a separator when calling from a PowerShell prompt, which drops a bare one:
+scripts/test/pg-harness.ps1 cargo test --locked -p platform-db '--' --test-threads=1
 #>
 # No param block: every argument, including -p and --, belongs to the command.
 $ErrorActionPreference = 'Stop'

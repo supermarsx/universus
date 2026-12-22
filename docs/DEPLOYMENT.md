@@ -171,6 +171,36 @@ available with `UNIVERSUS_ENV=development`, `AUTH_ALLOW_LEGACY_HS256=true`, and
 a local-only `JWT_SECRET`. Never reuse that secret or mode in staging or
 production.
 
+### Account security keys
+
+The API gateway does not start in production or staging without these, and
+Compose refuses to start when one is missing:
+
+| Variable | Value | Provision to |
+| --- | --- | --- |
+| `AUTH_ACTION_TOKEN_KEY` | `openssl rand -base64 48`; signs the links in password reset and address messages | API gateway |
+| `AUTH_SECOND_FACTOR_KEYS` | `id:<key>` with a key from `openssl rand -base64 32`; encrypts stored second factor secrets | API gateway |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | the value the email, SMS and privacy workers already use | API gateway as well |
+
+Generate the first two independently of every other key. To replace a second
+factor key, put the new one first and keep the old one:
+`new:<key>,old:<key>`. Back these keys up apart from the database: without them,
+players who use a second factor cannot sign in.
+
+`TRUSTED_PROXIES` is optional. Set it to the address, network or host name of
+the reverse proxy in front of the web frontend, which must append the browser's
+address to `X-Forwarded-For`. If it stays empty behind a proxy, all players share
+one login limit.
+
+### Upgrading to migration 117
+
+Migration 117 must ship together with the new binaries. It replaces the unique
+constraint that older binaries name when they record an administrator's decision
+on a privacy request, so they fail on every approval, rejection and legal hold
+once it has run. Stop the old services, let `database-migrate` finish, then start the
+new ones. Do not run old and new versions side by side, and do not go back to an
+older binary after the migration.
+
 ### Privacy export encryption and worker health
 
 `rust-privacy-worker` starts only after PostgreSQL is healthy and

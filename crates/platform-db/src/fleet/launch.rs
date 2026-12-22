@@ -14,11 +14,11 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 use super::config::{load_fleet_server_config, FleetServerConfig};
-use super::notices::{append_fleet_event, insert_notification};
+use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{
     fingerprint_field, location_defense_select, location_ship_select, location_table_and_id,
-    map_fleet_db_error, map_location_row, parse_i32, FleetLaunchInput, FleetLaunchResult,
-    FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
+    map_fleet_db_error, map_location_row, parse_i32, position_json, FleetLaunchInput,
+    FleetLaunchResult, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
 use crate::Database;
 
@@ -326,16 +326,26 @@ impl Database {
             )
             .await
             .map_err(map_fleet_db_error)?;
-        if is_hostile_mission(mission_type) {
+        // FLT-021: the target learns of an attack at launch, without the ship
+        // counts. A spy is only reported when it arrives (ESP-005).
+        if is_hostile_mission(mission_type) && mission_type != FleetMissionType::Espionage {
             if let Some(target) = &target {
-                insert_notification(
+                notify_player(
                     &transaction,
-                    target.owner_id,
-                    "under_attack",
-                    "Incoming hostile fleet",
-                    "A hostile fleet is approaching your position.",
-                    5,
-                    fleet_id,
+                    Notice {
+                        user_id: target.owner_id,
+                        kind: "under_attack",
+                        title: "Incoming hostile fleet",
+                        message: "A hostile fleet is approaching your position.",
+                        priority: 5,
+                        subject: NoticeSubject::Fleet(fleet_id),
+                        metadata: serde_json::json!({
+                            "event": "incoming_attack",
+                            "origin": position_json(source.kind.as_str(), &source.coordinates),
+                            "target": position_json(target_kind.as_str(), &target.coordinates),
+                            "arrivesAt": arrival
+                        }),
+                    },
                 )
                 .await?;
             }

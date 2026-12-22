@@ -17,7 +17,7 @@
           const payload = await api(`/api/auth/${form.dataset.authForm}`, {
             method: 'POST', body: jsonBody(data)
           });
-          if (!payload?.token) throw new Error('The gateway did not return a session token.');
+          if (!payload?.sessionId) throw new Error('The gateway did not return a session id.');
           feedback(form, 'Session established. Opening command center…');
           window.location.assign('/overview');
         } catch (error) {

@@ -1,13 +1,22 @@
-use axum::extract::FromRequestParts;
-use axum::http::{header::AUTHORIZATION, request::Parts, HeaderMap};
-use axum::middleware::Next;
-use axum::response::Response;
-use axum::RequestExt;
+use std::net::SocketAddr;
 
-use platform_auth::{AuthConfig, Claims};
+use axum::extract::{ConnectInfo, FromRequestParts, MatchedPath};
+use axum::http::{header::AUTHORIZATION, request::Parts, Request, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, RequestExt, Router};
+
+use platform_auth::{
+    AuthConfig, Claims, LiveSession, SessionRejection, SessionRequirement, TrustedProxies,
+    FORWARDED_FOR_HEADER,
+};
 
 use crate::accounts::AccountRepository;
 use crate::response::{unauthorized, Rejection};
+
+/// What a restricted account can still reach: its privacy requests, and its
+/// session, password, address and second factor.
+const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &["/api/privacy/", "/api/auth/"];
 
 /// Cached auth configuration loaded once from environment.
 fn auth_config() -> AuthConfig {
@@ -18,7 +27,8 @@ fn auth_config() -> AuthConfig {
 ///
 /// Handlers destructure this as `BearerToken(user_id): BearerToken` and use
 /// the inner `String` as a player key.  The validated [`Claims`] are inserted
-/// into request extensions so that [`AuthUser`] can retrieve them downstream.
+/// into request extensions so that [`AuthUser`] can retrieve them downstream,
+/// and so is the [`LiveSession`] of a person's token.
 pub struct BearerToken(pub String);
 
 #[axum::async_trait]
@@ -33,11 +43,15 @@ where
             return Ok(Self(claims.sub.clone()));
         }
 
-        let (_token, claims) =
-            validate_bearer_jwt(&parts.headers).map_err(|()| unauthorized("Unauthorized"))?;
-        enforce_live_session(parts, &claims)
-            .await
-            .map_err(|()| unauthorized("Unauthorized"))?;
+        let (claims, session) = authenticate(parts).await.map_err(|rejection| {
+            if let SessionRejection::Unavailable(error) = &rejection {
+                tracing::error!(%error, "live authentication session validation failed");
+            }
+            session_rejection_response(&rejection)
+        })?;
+        if let Some(session) = session {
+            parts.extensions.insert(session);
+        }
         let user_id = claims.sub.clone();
         parts.extensions.insert(claims);
         Ok(Self(user_id))
@@ -51,11 +65,73 @@ pub async fn require_bearer_auth(
     mut request: axum::http::Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
-    if request.extract_parts::<BearerToken>().await.is_err() {
-        return unauthorized("Unauthorized");
+    if let Err(rejection) = request.extract_parts::<BearerToken>().await {
+        return rejection;
     }
 
     next.run(request).await
+}
+
+/// Makes `ConnectInfo` name the real client: the address a configured proxy
+/// reports, or the peer itself if it is no such proxy. Wraps the whole app, so
+/// limits, sessions and privacy evidence all see the same address.
+pub fn with_client_address(app: Router, proxies: TrustedProxies) -> Router {
+    app.layer(middleware::from_fn(
+        move |mut request: Request<axum::body::Body>, next: Next<axum::body::Body>| {
+            let proxies = proxies.clone();
+            async move {
+                let peer = request
+                    .extensions()
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|ConnectInfo(address)| *address);
+                if let Some(peer) = peer {
+                    let forwarded: Vec<String> = request
+                        .headers()
+                        .get_all(FORWARDED_FOR_HEADER)
+                        .iter()
+                        .map(|value| value.to_str().unwrap_or_default().to_string())
+                        .collect();
+                    let client = proxies
+                        .client_address(peer.ip(), forwarded.iter().map(String::as_str))
+                        .await;
+                    request
+                        .extensions_mut()
+                        .insert(ConnectInfo(SocketAddr::new(client, peer.port())));
+                }
+                next.run(request).await
+            }
+        },
+    ))
+}
+
+/// Refuses unless the person confirmed their password, and their second factor
+/// if they have one, in the last ten minutes.
+pub fn require_recent_proof(session: Option<&LiveSession>) -> Result<(), Rejection> {
+    session
+        .ok_or(SessionRejection::StepUpRequired)
+        .and_then(|session| session.satisfies(&SessionRequirement::RECENT_PROOF))
+        .map_err(|rejection| session_rejection_response(&rejection).into())
+}
+
+pub fn session_rejection_response(rejection: &SessionRejection) -> Response {
+    refusal(
+        StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
+        rejection.code(),
+        rejection.message(),
+    )
+}
+
+/// A refusal with a code that pages can act on.
+pub fn refusal(status: StatusCode, code: &'static str, message: &'static str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({
+            "success": false,
+            "code": code,
+            "error": message,
+        })),
+    )
+        .into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -102,15 +178,7 @@ where
             .get::<Claims>()
             .ok_or_else(|| unauthorized("Unauthorized"))?;
 
-        Ok(AuthUser(platform_auth::AuthUser {
-            user_id: claims.sub.clone(),
-            username: claims.username.clone(),
-            email: claims.email.clone(),
-            role: claims.role.clone(),
-            universe_id: claims.universe_id,
-            token_purpose: claims.purpose.clone(),
-            scopes: claims.scopes.clone(),
-        }))
+        Ok(AuthUser(platform_auth::AuthUser::from(claims)))
     }
 }
 
@@ -138,52 +206,26 @@ pub fn require_role(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-/// Extract the Bearer token from headers and validate it as a JWT.
-///
-/// Returns the raw token string and the decoded [`Claims`].
-fn validate_bearer_jwt(headers: &HeaderMap) -> Result<(String, Claims), ()> {
-    let authorization = headers
+async fn authenticate(parts: &Parts) -> Result<(Claims, Option<LiveSession>), SessionRejection> {
+    let token = parts
+        .headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .ok_or(())?;
-
-    let token = platform_auth::extract_bearer_token(authorization).ok_or(())?;
-
-    let config = auth_config();
-    let claims = platform_auth::validate_token(&config, token).map_err(|_| ())?;
-
-    Ok((token.to_string(), claims))
-}
-
-async fn enforce_live_session(parts: &Parts, claims: &Claims) -> Result<(), ()> {
-    if claims.is_service_token() {
-        return Ok(());
-    }
-    if !claims.is_access_token() {
-        return Err(());
-    }
-    let accounts = parts.extensions.get::<AccountRepository>().ok_or(())?;
-    let Some(session_id) = claims.sid.as_deref() else {
-        return if accounts.allows_legacy_sessionless_tokens() {
-            Ok(())
-        } else {
-            Err(())
-        };
+        .and_then(platform_auth::extract_bearer_token)
+        .ok_or(SessionRejection::Unauthenticated)?;
+    let accounts = parts
+        .extensions
+        .get::<AccountRepository>()
+        .ok_or_else(|| SessionRejection::Unavailable("no account repository".to_string()))?;
+    let requirement = SessionRequirement {
+        allow_restricted: parts.extensions.get::<MatchedPath>().is_some_and(|path| {
+            RESTRICTED_ACCOUNT_PREFIXES
+                .iter()
+                .any(|prefix| path.as_str().starts_with(prefix))
+        }),
+        ..SessionRequirement::default()
     };
-    match accounts
-        .validate_auth_session(
-            &claims.sub,
-            session_id,
-            claims.auth_epoch,
-            claims.universe_id,
-        )
-        .await
-    {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(()),
-        Err(error) => {
-            tracing::warn!(?error, "live authentication session validation failed");
-            Err(())
-        }
-    }
+    let accepted =
+        platform_auth::authenticate_session(&auth_config(), accounts, token, requirement).await?;
+    Ok((accepted.claims, accepted.session))
 }

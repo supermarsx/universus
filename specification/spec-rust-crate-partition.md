@@ -1,43 +1,45 @@
-# Rust Backend Reframe by Crate Boundaries
+# Crates
 
-Updated: 2026-02-17
+Part of the [specification](spec.md). The table describes the target. "Now" marks crates that exist in the workspace; "planned" those that an executor adds; "removed" those that O2 deletes because no service uses them.
 
-## Intent
-Define the backend as a Rust-first system partitioned into platform, adapter, domain, and runtime crates so the remaining services, multi-tenancy work, and migration tooling can be completed without relying on legacy Node code.
+## Rules
 
-## Crate Partition Matrix
-| Crate | Responsibility | Dependencies | Notes |
-| --- | --- | --- | --- |
-| `platform-tenancy` | Tenant context + guards for HTTP/queue/worker paths | `platform-config`, `platform-auth`, `platform-observability` | Core crate that surfaces `TenantContext`, `TenantAccessLevel`, and tenant metadata for logging/metrics. Must emit tenant tags automatically. |
-| `platform-consensus` | Lease/leader election guard before tenant touches shared resources (scheduler, shards, migrations) | `platform-db`, `platform-config`, `platform-observability` | Emits lease lifecycle metrics; new failover instrumentation planned. |
-| `platform-tenant-routing` (new) | Maps tenants to shard/queue pools, enforces rate limits/backpressure, surfaces tenant lifecycle hooks | `platform-tenancy`, `platform-cache`, `platform-observability` | Keeps tenants isolated even when they share worker threads. |
-| `platform-sharding` | Tracks shard metadata, node assignment, and lease-backed shard leaders | `platform-consensus`, `platform-tenancy`, `platform-db` | Drives `app-sharding-worker` and tenant scheduling decisions; crate now exists and exposes shard summaries + leader assignment APIs. |
-| `platform-scheduler` | Job registration, cron metadata, tenant-aware retries, worker dispatch | `platform-sharding`, `platform-events`, `platform-consensus` | Now active; orchestrates job execution via `TenantRoutingDecision`s and shard summaries. |
-| `platform-worker-runtime` | Thread/task pool utilities, graceful shutdown, leak detection, instrumentation | `tokio`, `platform-observability`, `platform-config` | Standardizes the runtime experience of chat/notifications/email/analytics workers and already runs the tenant instrumentation/testing harness. |
-| `platform-adapter` | Unified adapter registry that injects tenant context, enforces consensus leases, exposes health | `platform-tenancy`, `adapter-db`, `platform-observability` | Wraps existing `adapter-db` + `adapter-provider-*` to centralize multi-database lifecycle; `PlatformAdapterRegistry` already gates adapters with JSON config + lease guards. |
-| `platform-migrations` | Tenant-aware migration runner surfaced via admin API/CLI | `platform-db`, `platform-consensus`, `platform-observability` | Requires REST/CLI integration and strong telemetry. |
-| `adapter-db` | JSON-configured adapters (Postgres/MySQL/JSON) | `platform-db`, `platform-config` | Need to document JSON schema and add MySQL driver coverage. |
-| `app-*` | HTTP/gateway/worker entrypoints (API, admin, bots, SMS, email, analytics, realtime, core, sharding, scheduler) | Platform + domain crates | Already in place; should be refactored to depend on the new runtime/adapter crates. |
-| `game-*` | Domain logic (fleet, combat, moon, economy, etc.) | Platform crates | Pure domain logic that should remain free of runtime concerns.
+- `app-*` crates are the programs. They may use every other kind of crate, and nothing depends on them.
+- `game-*` crates hold pure rules (ARC-005). They may use other `game-*` crates, and no database or network.
+- `platform-*` crates hold shared technical functions. They do not depend on `app-*` or `adapter-*`.
+- `adapter-*` crates connect to outside providers behind an interface, each with a local fake for tests.
+- One table is the source of each rule. Units, buildings, technologies and costs come from `game-economy`, movement from `game-fleet`, moon rules from `game-moon`. Gateways hold no copies.
 
-## Dependency Rules
-- App crates depend on domain, platform, and adapter crates.
-- Domain crates depend only on platform crates (no app-level dependencies).
-- Platform crates remain low-level and share primitives; new runtime/platform crates avoid depending on `app-*`.
-- Adapter crates depend on platform crates (to reuse tenancy/auth/events instrumentation) but the platform cannot depend on adapters.
+## Crates
 
-## Gaps & Priorities
-1. **Adapter wiring** – Document the JSON schema for `AdapterRegistry` and add runtime discovery in `platform-adapter`. Each tenant should be able to swap between Postgres, MySQL, or JSON file storage without code changes.
-2. **Consensus instrumentation** – `platform-consensus` needs observability hooks for lease health, auto-failover, and tenant-specific logs to prove the multi-tenancy boundaries.
-3. **Scheduler/runtime plumbing** – Focus on integrating `platform-scheduler`, `platform-worker-runtime`, and `platform-adapter` (platform-tenant-routing and platform-sharding are already in place) so workers share consistent threading, tenant placement, job scheduling, and adapter lifecycle semantics.
-4. **Migration surface** – `platform-migrations` must integrate with `app-admin-api` (REST/CLI), expose tenant migration status, and guard runs using consensus leases plus instrumentation.
-5. **Test matrix** – Add tenant isolation, adapter parity, consensus lease contention, migration rollback, and worker runtime leak tests to prove the system's readiness.
-6. **Tenant-routing validation** – Specify the `platform-tenant-routing` API (route summaries, quota permits, optional leases) and define a focused genus of tests (tenant isolation on shared executors, queue pacing/backpressure, lease expiration, route recomputation when metadata changes) so the crate can be implemented with measurable coverage.
+| Crate | Responsibility | State |
+| --- | --- | --- |
+| `app-api-gateway` | Public game API | now |
+| `app-web-frontend` | Player site | now |
+| `app-admin-api` | Admin API | now |
+| `app-admin-web` | Admin site | now |
+| `app-realtime-gateway` | WebSocket gateway | now |
+| `app-mcp-gateway` | MCP servers for players and admins | planned (X1) |
+| `app-scheduler-worker` | Fleets, queues, market, rankings, payments, anti-cheat | now |
+| `app-sharding-worker` | Shard health and universe moves | now |
+| `app-privacy-worker` | Export, erasure, retention | now |
+| `app-email-worker`, `app-sms-api` | Delivery | now |
+| `app-analytics-worker`, `app-notifications-worker`, `app-chat-worker` | Background work of those areas | now |
+| `app-bot-api`, `app-bot-worker` | Bots | now |
+| `game-economy`, `game-fleet`, `game-combat`, `game-moon`, `game-espionage`, `game-acs`, `game-galaxy`, `game-universe` | Core rules | now |
+| `game-alliance`, `game-messaging`, `game-chat`, `game-notifications`, `game-leaderboard`, `game-achievements`, `game-marketplace`, `game-premium`, `game-antiabuse` | Rules of features | now |
+| `game-planet-visuals` | Planet renderer | now |
+| `platform-db` | All SQL | now |
+| `platform-auth`, `platform-config`, `platform-common`, `platform-errors`, `platform-events`, `platform-observability` | Shared functions | now |
+| `platform-tenancy`, `platform-tenant-routing`, `platform-sharding`, `platform-consensus`, `platform-scheduler`, `platform-worker-runtime` | Routing, shards and workers. Leases become PostgreSQL rows (SHD-013), which replaces the in-process election in `platform-consensus` | now; reworked by SH1 and SH2 |
+| `platform-policy`, `platform-mcp` | Policy engine and MCP protocol | planned (X1) |
+| `platform-testkit` | Disposable PostgreSQL for tests | now |
+| `platform-migrations` | Migration state per shard | now; reviewed by SH2 and O2 |
+| `adapter-provider-payments`, `adapter-provider-email`, `adapter-provider-sms`, `adapter-provider-bot` | Providers and bot decisions | now |
+| `adapter-provider-oidc` | OpenID Connect | planned (I2) |
+| `backend-core`, `app-core-engine` | Idle engine services (D11) | removed |
+| `adapter-db`, `platform-adapter`, `adapter-http-compat`, `benchmark-actions`, `game-queue`, `game-domain`, `platform-proto`, `platform-cache` | Unused adapters, old compatibility code and the old benchmark | O2 removes each one that still has no user |
 
-## Execution Plan
-1. **Phase 0 – Foundation**: Finish wiring `platform-tenancy`, `platform-consensus`, `adapter-db`, and `platform-migrations` with updated docs and JSON schema plus instrumentation.
-2. **Phase 1 – Runtime plumbing**: Build `platform-tenant-routing`, `platform-sharding`, `platform-scheduler`, `platform-worker-runtime`, and `platform-adapter`; update app/worker crates to consume these primitives.
-3. **Phase 2 – Admin/migration/benchmarks**: Surface migration controls through `app-admin-api`, support multi-tenant migration orchestration, and capture the 1M-action benchmark (see `crates/benchmark-actions`) for throughput verification.
-4. **Phase 3 – Cutover**: Remove the last Node documentation references, retire old `spec.md`/`spec-main.pdf` content, and rely entirely on the Rust crate matrix/outgoing docs.
+## Tenants
 
-Progress on each phase is tracked via `docs/rust-backend-plan.md`, `TODO.md`, and the validation reports under `specification/validation-reports/`.
+The code calls a universe with its access rules a tenant in several crates. In this specification a tenant is a **universe**. No other kind of tenant exists.

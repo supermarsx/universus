@@ -73,6 +73,30 @@ impl std::fmt::Display for NotificationCategory {
     }
 }
 
+/// Heading under which the preference page lists a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationGroup {
+    FleetAndCombat,
+    Construction,
+    Alliance,
+    Trade,
+    System,
+}
+
+impl NotificationGroup {
+    /// From `notification_types.category`.
+    pub fn of_category(category: &str) -> Self {
+        match category {
+            "fleet" | "combat" => Self::FleetAndCombat,
+            "resource" => Self::Construction,
+            "alliance" => Self::Alliance,
+            "trade" => Self::Trade,
+            _ => Self::System,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Notification Priority
 // ---------------------------------------------------------------------------
@@ -152,22 +176,26 @@ pub struct ChannelConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Core notification types – backwards compatible
+// Notification record
 // ---------------------------------------------------------------------------
 
-/// A notification record.  The `category` and `priority` fields are kept as
-/// `String` / `u8` so that the existing API gateway serialisation continues to
-/// work unchanged.
+/// A stored notification as the API shows it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
-    pub id: i64,
-    pub user_id: i64,
+    pub id: i32,
+    pub user_id: i32,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub category: String,
     pub title: String,
     pub message: String,
-    pub category: String,
-    pub priority: u8,
+    /// 1 to 5.
+    pub priority: i32,
     pub is_read: bool,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<i32>,
+    pub metadata: Option<serde_json::Value>,
     pub created_at: String,
     pub read_at: Option<String>,
 }
@@ -180,19 +208,8 @@ impl Notification {
 
     /// Parse `priority` into a typed enum.
     pub fn priority_enum(&self) -> NotificationPriority {
-        NotificationPriority::from_u8(self.priority)
+        NotificationPriority::from_u8(self.priority.clamp(0, 255) as u8)
     }
-}
-
-/// Input for creating a new notification.  Keeps `String` / `u8` for
-/// backwards compatibility with the API gateway.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NewNotification {
-    pub title: String,
-    pub message: String,
-    pub category: String,
-    pub priority: u8,
 }
 
 // ---------------------------------------------------------------------------
@@ -504,199 +521,6 @@ impl TemplateStore {
 }
 
 // ---------------------------------------------------------------------------
-// Notification Store – backwards compatible API + new batch operations
-// ---------------------------------------------------------------------------
-
-#[derive(Default)]
-pub struct NotificationStore {
-    next_id: i64,
-    by_user: HashMap<i64, Vec<Notification>>,
-}
-
-impl NotificationStore {
-    // -- original API (unchanged signatures) --------------------------------
-
-    pub fn list_user_notifications(
-        &mut self,
-        user_id: i64,
-        unread_only: bool,
-        limit: usize,
-    ) -> Vec<Notification> {
-        self.ensure_seed(user_id);
-        let max_items = limit.max(1);
-        self.by_user
-            .get(&user_id)
-            .map(|items| {
-                let mut result: Vec<Notification> = items
-                    .iter()
-                    .filter(|item| !unread_only || !item.is_read)
-                    .cloned()
-                    .collect();
-                result.sort_by_key(|item| item.id);
-                result.reverse();
-                result.truncate(max_items);
-                result
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn unread_count(&mut self, user_id: i64) -> usize {
-        self.ensure_seed(user_id);
-        self.by_user
-            .get(&user_id)
-            .map(|items| items.iter().filter(|item| !item.is_read).count())
-            .unwrap_or(0)
-    }
-
-    pub fn create_notification(&mut self, user_id: i64, input: NewNotification) -> Notification {
-        self.ensure_seed(user_id);
-        self.next_id += 1;
-        let notification = Notification {
-            id: self.next_id,
-            user_id,
-            title: input.title,
-            message: input.message,
-            category: input.category,
-            priority: input.priority,
-            is_read: false,
-            created_at: now_timestamp(),
-            read_at: None,
-        };
-        self.by_user
-            .entry(user_id)
-            .or_default()
-            .push(notification.clone());
-        notification
-    }
-
-    pub fn mark_read(&mut self, user_id: i64, notification_id: i64) -> bool {
-        self.ensure_seed(user_id);
-        if let Some(items) = self.by_user.get_mut(&user_id) {
-            for item in items.iter_mut() {
-                if item.id == notification_id {
-                    if !item.is_read {
-                        item.is_read = true;
-                        item.read_at = Some(now_timestamp());
-                    }
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    pub fn mark_all_read(&mut self, user_id: i64) -> usize {
-        self.ensure_seed(user_id);
-        let mut updated = 0usize;
-        if let Some(items) = self.by_user.get_mut(&user_id) {
-            for item in items.iter_mut().filter(|entry| !entry.is_read) {
-                item.is_read = true;
-                item.read_at = Some(now_timestamp());
-                updated += 1;
-            }
-        }
-        updated
-    }
-
-    // -- new batch operations -----------------------------------------------
-
-    /// Delete a single notification.  Returns `true` if found and removed.
-    pub fn delete_notification(&mut self, user_id: i64, notification_id: i64) -> bool {
-        if let Some(items) = self.by_user.get_mut(&user_id) {
-            let before = items.len();
-            items.retain(|n| n.id != notification_id);
-            return items.len() < before;
-        }
-        false
-    }
-
-    /// Delete all read notifications for a user.  Returns the number removed.
-    pub fn delete_all_read(&mut self, user_id: i64) -> usize {
-        if let Some(items) = self.by_user.get_mut(&user_id) {
-            let before = items.len();
-            items.retain(|n| !n.is_read);
-            return before - items.len();
-        }
-        0
-    }
-
-    /// List notifications for a user filtered by category.
-    pub fn get_by_category(
-        &mut self,
-        user_id: i64,
-        category: &NotificationCategory,
-        limit: usize,
-    ) -> Vec<Notification> {
-        self.ensure_seed(user_id);
-        let cat_str = category.as_str();
-        let max_items = limit.max(1);
-        self.by_user
-            .get(&user_id)
-            .map(|items| {
-                let mut result: Vec<Notification> = items
-                    .iter()
-                    .filter(|n| n.category == cat_str)
-                    .cloned()
-                    .collect();
-                result.sort_by_key(|item| item.id);
-                result.reverse();
-                result.truncate(max_items);
-                result
-            })
-            .unwrap_or_default()
-    }
-
-    /// Count notifications per category for a user.
-    pub fn count_by_category(&mut self, user_id: i64) -> HashMap<NotificationCategory, usize> {
-        self.ensure_seed(user_id);
-        let mut counts: HashMap<NotificationCategory, usize> = HashMap::new();
-        if let Some(items) = self.by_user.get(&user_id) {
-            for item in items {
-                let cat = NotificationCategory::from_str_lossy(&item.category);
-                *counts.entry(cat).or_insert(0) += 1;
-            }
-        }
-        counts
-    }
-
-    // -- seed data ----------------------------------------------------------
-
-    fn ensure_seed(&mut self, user_id: i64) {
-        if self.by_user.contains_key(&user_id) {
-            return;
-        }
-        self.next_id = self.next_id.max(2);
-        self.by_user.insert(
-            user_id,
-            vec![
-                Notification {
-                    id: 1,
-                    user_id,
-                    title: "Fleet Arrived".to_string(),
-                    message: "Your expedition returned safely.".to_string(),
-                    category: "fleet".to_string(),
-                    priority: 2,
-                    is_read: false,
-                    created_at: "2026-02-14T00:00:00Z".to_string(),
-                    read_at: None,
-                },
-                Notification {
-                    id: 2,
-                    user_id,
-                    title: "Research Complete".to_string(),
-                    message: "Energy Technology reached the next level.".to_string(),
-                    category: "research".to_string(),
-                    priority: 1,
-                    is_read: true,
-                    created_at: "2026-02-13T23:30:00Z".to_string(),
-                    read_at: Some("2026-02-13T23:45:00Z".to_string()),
-                },
-            ],
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
@@ -899,6 +723,10 @@ mod tests {
             message: "M".into(),
             category: "fleet".into(),
             priority: 4,
+            type_name: "combat_report".into(),
+            reference_type: None,
+            reference_id: None,
+            metadata: None,
             is_read: false,
             created_at: "2026-01-01T00:00:00Z".into(),
             read_at: None,
@@ -916,6 +744,10 @@ mod tests {
             message: "World".into(),
             category: "combat".into(),
             priority: 2,
+            type_name: "combat_report".into(),
+            reference_type: None,
+            reference_id: None,
+            metadata: None,
             is_read: false,
             created_at: "2026-01-01T00:00:00Z".into(),
             read_at: None,
@@ -926,192 +758,20 @@ mod tests {
         assert!(json.contains("\"createdAt\""));
     }
 
-    // ===== NotificationStore original API ==================================
-
     #[test]
-    fn seeded_user_has_unread_count() {
-        let mut store = NotificationStore::default();
-        assert_eq!(store.unread_count(7), 1);
-    }
-
-    #[test]
-    fn create_notification_increases_unread_count() {
-        let mut store = NotificationStore::default();
-        let before = store.unread_count(9);
-        let _ = store.create_notification(
-            9,
-            NewNotification {
-                title: "Under Attack".to_string(),
-                message: "Enemy fleet detected.".to_string(),
-                category: "combat".to_string(),
-                priority: 5,
-            },
-        );
-        assert_eq!(store.unread_count(9), before + 1);
-    }
-
-    #[test]
-    fn mark_read_updates_unread_count() {
-        let mut store = NotificationStore::default();
-        let listed = store.list_user_notifications(11, true, 50);
-        let unread_id = listed.first().expect("seed unread notification").id;
-        assert!(store.mark_read(11, unread_id));
-        assert_eq!(store.unread_count(11), 0);
-    }
-
-    #[test]
-    fn mark_read_returns_false_for_unknown_id() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        assert!(!store.mark_read(1, 9999));
-    }
-
-    #[test]
-    fn mark_all_read_returns_count() {
-        let mut store = NotificationStore::default();
-        let _ = store.create_notification(
-            20,
-            NewNotification {
-                title: "A".into(),
-                message: "B".into(),
-                category: "fleet".into(),
-                priority: 1,
-            },
-        );
-        // seed has 1 unread + we added 1 = 2 unread
-        let updated = store.mark_all_read(20);
-        assert_eq!(updated, 2);
-        assert_eq!(store.unread_count(20), 0);
-    }
-
-    #[test]
-    fn list_with_limit() {
-        let mut store = NotificationStore::default();
-        let all = store.list_user_notifications(1, false, 100);
-        assert_eq!(all.len(), 2); // seed data
-        let limited = store.list_user_notifications(1, false, 1);
-        assert_eq!(limited.len(), 1);
-    }
-
-    #[test]
-    fn list_unread_only() {
-        let mut store = NotificationStore::default();
-        let unread = store.list_user_notifications(1, true, 100);
-        assert_eq!(unread.len(), 1);
-        assert!(!unread[0].is_read);
-    }
-
-    #[test]
-    fn list_sorted_descending_by_id() {
-        let mut store = NotificationStore::default();
-        let all = store.list_user_notifications(1, false, 100);
-        assert!(all[0].id > all[1].id);
-    }
-
-    // ===== Batch operations ================================================
-
-    #[test]
-    fn delete_notification_success() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        assert!(store.delete_notification(1, 1));
-        let remaining = store.list_user_notifications(1, false, 100);
-        assert_eq!(remaining.len(), 1);
-    }
-
-    #[test]
-    fn delete_notification_not_found() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        assert!(!store.delete_notification(1, 999));
-    }
-
-    #[test]
-    fn delete_notification_wrong_user() {
-        let mut store = NotificationStore::default();
-        // user 999 has no data and no seed triggered
-        assert!(!store.delete_notification(999, 1));
-    }
-
-    #[test]
-    fn delete_all_read() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        // seed has 1 read notification (id 2)
-        let removed = store.delete_all_read(1);
-        assert_eq!(removed, 1);
-        let remaining = store.list_user_notifications(1, false, 100);
-        assert_eq!(remaining.len(), 1);
-        assert!(!remaining[0].is_read);
-    }
-
-    #[test]
-    fn delete_all_read_none_read() {
-        let mut store = NotificationStore::default();
-        // create a fresh user with only unread
-        store.create_notification(
-            50,
-            NewNotification {
-                title: "T".into(),
-                message: "M".into(),
-                category: "fleet".into(),
-                priority: 1,
-            },
-        );
-        // seed has 1 read, we added 1 unread
-        let removed = store.delete_all_read(50);
-        assert_eq!(removed, 1); // just the seed read one
-    }
-
-    #[test]
-    fn get_by_category() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        let fleet = store.get_by_category(1, &NotificationCategory::Fleet, 100);
-        assert_eq!(fleet.len(), 1);
-        assert_eq!(fleet[0].category, "fleet");
-
-        let research = store.get_by_category(1, &NotificationCategory::Research, 100);
-        assert_eq!(research.len(), 1);
-    }
-
-    #[test]
-    fn get_by_category_empty() {
-        let mut store = NotificationStore::default();
-        let combat = store.get_by_category(1, &NotificationCategory::Combat, 100);
-        assert!(combat.is_empty());
-    }
-
-    #[test]
-    fn get_by_category_with_limit() {
-        let mut store = NotificationStore::default();
-        for i in 0..5 {
-            store.create_notification(
-                30,
-                NewNotification {
-                    title: format!("Fleet {i}"),
-                    message: "msg".into(),
-                    category: "fleet".into(),
-                    priority: 1,
-                },
-            );
+    fn every_stored_category_has_its_group() {
+        use NotificationGroup::*;
+        for (category, group) in [
+            ("fleet", FleetAndCombat),
+            ("combat", FleetAndCombat),
+            ("resource", Construction),
+            ("alliance", Alliance),
+            ("trade", Trade),
+            ("system", System),
+            ("achievement", System),
+        ] {
+            assert_eq!(NotificationGroup::of_category(category), group);
         }
-        // seed has 1 fleet + 5 created = 6
-        let fleet = store.get_by_category(30, &NotificationCategory::Fleet, 3);
-        assert_eq!(fleet.len(), 3);
-    }
-
-    #[test]
-    fn count_by_category() {
-        let mut store = NotificationStore::default();
-        store.ensure_seed(1);
-        let counts = store.count_by_category(1);
-        assert_eq!(*counts.get(&NotificationCategory::Fleet).unwrap_or(&0), 1);
-        assert_eq!(
-            *counts.get(&NotificationCategory::Research).unwrap_or(&0),
-            1
-        );
-        assert_eq!(*counts.get(&NotificationCategory::Combat).unwrap_or(&0), 0);
     }
 
     // ===== Preferences Store ===============================================
@@ -1436,37 +1096,6 @@ mod tests {
     // ===== Integration / cross-module ======================================
 
     #[test]
-    fn new_notification_serde_roundtrip() {
-        let input = NewNotification {
-            title: "Test".into(),
-            message: "Hello".into(),
-            category: "fleet".into(),
-            priority: 3,
-        };
-        let json = serde_json::to_string(&input).unwrap();
-        let back: NewNotification = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.title, "Test");
-        assert_eq!(back.priority, 3);
-    }
-
-    #[test]
-    fn notification_json_category_stays_string() {
-        let mut store = NotificationStore::default();
-        let n = store.create_notification(
-            1,
-            NewNotification {
-                title: "T".into(),
-                message: "M".into(),
-                category: "espionage".into(),
-                priority: 6,
-            },
-        );
-        let json = serde_json::to_string(&n).unwrap();
-        // category must appear as a plain string, not as an enum wrapper
-        assert!(json.contains("\"espionage\""));
-    }
-
-    #[test]
     fn preferences_default_channels() {
         let prefs = NotificationPreferences::default_for(1);
         assert_eq!(prefs.channels.len(), 4);
@@ -1525,26 +1154,5 @@ mod tests {
         assert_eq!(back.user_id, 42);
         assert_eq!(back.muted_categories.len(), 2);
         assert_eq!(back.quiet_hours_start, Some(22));
-    }
-
-    #[test]
-    fn count_by_category_after_creates() {
-        let mut store = NotificationStore::default();
-        for _ in 0..3 {
-            store.create_notification(
-                70,
-                NewNotification {
-                    title: "T".into(),
-                    message: "M".into(),
-                    category: "combat".into(),
-                    priority: 5,
-                },
-            );
-        }
-        let counts = store.count_by_category(70);
-        // seed: 1 fleet + 1 research + 3 combat
-        assert_eq!(*counts.get(&NotificationCategory::Combat).unwrap(), 3);
-        assert_eq!(*counts.get(&NotificationCategory::Fleet).unwrap(), 1);
-        assert_eq!(*counts.get(&NotificationCategory::Research).unwrap(), 1);
     }
 }

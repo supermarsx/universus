@@ -1,6 +1,5 @@
 use crate::{
     backend::{BackendCapabilities, RenderBackend, RenderOutputKind, RenderQuality, RenderRequest},
-    pathtrace::{PathTraceBackend, TraceBackendCapabilities},
     RenderSize,
 };
 use std::env;
@@ -122,10 +121,8 @@ pub struct GpuBackendStatus {
     pub runtime_hint_detected: bool,
     pub crate_integration_compiled: bool,
     pub render_supported: bool,
-    pub path_trace_supported: bool,
     pub readiness: GpuBackendReadiness,
     pub unavailable_reason: &'static str,
-    pub trace_capabilities: TraceBackendCapabilities,
 }
 
 impl GpuBackendStatus {
@@ -135,7 +132,6 @@ impl GpuBackendStatus {
             hardware_accelerated: false,
             supports_icon: false,
             supports_banner: false,
-            supports_surface_map: false,
             max_dimension: None,
         }
     }
@@ -201,16 +197,6 @@ impl GpuBackend {
             .status(self.kind)
             .expect("GPU report always includes every known backend kind")
     }
-
-    pub fn trace_capabilities(self) -> TraceBackendCapabilities {
-        TraceBackendCapabilities::gpu_unavailable(self.kind.unavailable_reason())
-    }
-}
-
-impl PathTraceBackend for GpuBackend {
-    fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        (*self).trace_capabilities()
-    }
 }
 
 impl RenderBackend for GpuBackend {
@@ -223,7 +209,6 @@ impl RenderBackend for GpuBackend {
             hardware_accelerated: false,
             supports_icon: false,
             supports_banner: false,
-            supports_surface_map: false,
             max_dimension: None,
         }
     }
@@ -247,7 +232,6 @@ pub struct GpuRenderMetadata {
     pub output: RenderOutputKind,
     pub quality: RenderQuality,
     pub hardware_accelerated: bool,
-    pub trace_capabilities: TraceBackendCapabilities,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,18 +252,8 @@ impl WgpuBackend {
     pub const UNAVAILABLE_REASON: &'static str =
         "wgpu path tracing is not available: this crate does not compile a wgpu integration yet";
 
-    pub fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        GpuBackend::new(GpuBackendKind::Wgpu).trace_capabilities()
-    }
-
     pub fn status(&self, report: GpuBackendReport) -> GpuBackendStatus {
         GpuBackend::new(GpuBackendKind::Wgpu).status(report)
-    }
-}
-
-impl PathTraceBackend for WgpuBackend {
-    fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        WgpuBackend::trace_capabilities(self)
     }
 }
 
@@ -303,18 +277,8 @@ impl CudaBackend {
     pub const UNAVAILABLE_REASON: &'static str =
         "CUDA path tracing is not available: this crate does not compile a CUDA backend or link CUDA SDKs";
 
-    pub fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        GpuBackend::new(GpuBackendKind::Cuda).trace_capabilities()
-    }
-
     pub fn status(&self, report: GpuBackendReport) -> GpuBackendStatus {
         GpuBackend::new(GpuBackendKind::Cuda).status(report)
-    }
-}
-
-impl PathTraceBackend for CudaBackend {
-    fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        CudaBackend::trace_capabilities(self)
     }
 }
 
@@ -338,18 +302,8 @@ impl RocmBackend {
     pub const UNAVAILABLE_REASON: &'static str =
         "ROCm/HIP path tracing is not available: this crate does not compile a ROCm/HIP backend or link ROCm SDKs";
 
-    pub fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        GpuBackend::new(GpuBackendKind::Rocm).trace_capabilities()
-    }
-
     pub fn status(&self, report: GpuBackendReport) -> GpuBackendStatus {
         GpuBackend::new(GpuBackendKind::Rocm).status(report)
-    }
-}
-
-impl PathTraceBackend for RocmBackend {
-    fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        RocmBackend::trace_capabilities(self)
     }
 }
 
@@ -373,7 +327,6 @@ fn status_for(
 ) -> GpuBackendStatus {
     let crate_integration_compiled = false;
     let render_supported = false;
-    let path_trace_supported = false;
     let readiness = if sdk_hint_detected || runtime_hint_detected {
         GpuBackendReadiness::HostHintsOnly
     } else {
@@ -390,10 +343,8 @@ fn status_for(
         runtime_hint_detected,
         crate_integration_compiled,
         render_supported,
-        path_trace_supported,
         readiness,
         unavailable_reason: kind.unavailable_reason(),
-        trace_capabilities: TraceBackendCapabilities::gpu_unavailable(kind.unavailable_reason()),
     }
 }
 

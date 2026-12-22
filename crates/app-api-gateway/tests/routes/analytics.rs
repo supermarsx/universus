@@ -1,3 +1,5 @@
+//! Behaviour without a database. `analytics_postgres.rs` has the rest.
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
@@ -5,61 +7,77 @@ use tower::ServiceExt;
 
 use super::*;
 
+/// A subject with a numeric account id, as real accounts have.
+fn admin_token() -> String {
+    role_token("101", "Admin", "superadmin")
+}
+
+async fn track(payload: Value) -> axum::response::Response {
+    let request = Request::builder()
+        .uri("/api/analytics/events")
+        .method("POST")
+        .header("authorization", format!("Bearer {}", admin_token()))
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    build_router(TEST_SERVICE_NAME)
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+async fn get(uri: &str, token: Option<&str>) -> axum::response::Response {
+    let mut request = Request::builder().uri(uri);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    build_router(TEST_SERVICE_NAME)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn analytics_events_and_usage_routes_work() {
-    let app = build_router(TEST_SERVICE_NAME);
+async fn analytics_without_a_database_are_unavailable_and_never_recorded() {
+    let response = track(json!({
+        "eventType": "page_view", "properties": { "path": "/overview" }
+    }))
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = response_json(response).await;
+    assert_eq!(body["success"], false);
+    assert!(body.get("data").is_none());
 
-    let event_payload = json!({
-        "eventType": "page_view",
-        "sessionId": "sess-1",
-        "properties": { "path": "/overview" }
-    });
-    let track = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/analytics/events")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(event_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(track.status(), StatusCode::OK);
-    let track_body = response_json(track).await;
-    assert_eq!(track_body["data"]["recorded"], true);
+    let usage = get("/api/analytics/usage?days=7", Some(&admin_token())).await;
+    assert_eq!(usage.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
 
-    let usage_unauth = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/analytics/usage")
-                .method("GET")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(usage_unauth.status(), StatusCode::UNAUTHORIZED);
+#[tokio::test]
+async fn analytics_usage_requires_an_administrator() {
+    let anonymous = get("/api/analytics/usage", None).await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let player = role_token("101", "Player", "player");
+    let player = get("/api/analytics/usage", Some(&player)).await;
+    assert_eq!(player.status(), StatusCode::FORBIDDEN);
+}
 
-    let usage = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/analytics/usage?days=7")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(usage.status(), StatusCode::OK);
-    let usage_body = response_json(usage).await;
-    assert_eq!(usage_body["data"]["totalEvents"], 1);
-    assert_eq!(
-        usage_body["data"]["eventsByType"][0]["eventType"],
-        "page_view"
-    );
+#[tokio::test]
+async fn analytics_refuse_events_that_could_carry_personal_data() {
+    for payload in [
+        json!({}),
+        json!({ "eventType": "" }),
+        json!({ "eventType": "private_chat" }),
+        json!({ "eventType": "page_view", "properties": { "email": "a@example.com" } }),
+        json!({ "eventType": "feature_used", "properties": { "feature": "Hello Bob" } }),
+    ] {
+        let response = track(payload.clone()).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{payload}");
+        let error = response_json(response).await["error"].to_string();
+        assert!(error.contains("analytics"), "{error}");
+    }
+    for days in ["0", "-3", "185"] {
+        let uri = format!("/api/analytics/usage?days={days}");
+        let response = get(&uri, Some(&admin_token())).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{days}");
+    }
 }

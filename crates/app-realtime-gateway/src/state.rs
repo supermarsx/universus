@@ -39,6 +39,24 @@ impl AppState {
     }
 }
 
+impl platform_auth::SessionLookup for AppState {
+    async fn live_session(
+        &self,
+        token: &str,
+        claims: &platform_auth::Claims,
+    ) -> Result<Option<platform_auth::LiveSession>, String> {
+        match &self.database {
+            Some(database) => database.live_session(token, claims).await,
+            None => Err("no database is configured".to_string()),
+        }
+    }
+
+    /// Development without a database only. Production requires one.
+    fn accepts_sessionless_tokens(&self) -> bool {
+        self.database.is_none()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RealtimeState {
     pub(crate) publish_sequence: u64,

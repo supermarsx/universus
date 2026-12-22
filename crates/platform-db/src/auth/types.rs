@@ -32,6 +32,42 @@ pub struct AuthSessionCreateInput {
     pub account_throttle_digest: Vec<u8>,
 }
 
+/// How the person behind a new session proved who they are.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct AuthSessionProof {
+    /// The hash the password was checked against. The session is refused if it
+    /// was replaced in the meantime, so a login that races a password change
+    /// cannot outlive it.
+    pub password_hash: Option<String>,
+    pub second_factor: bool,
+}
+
+/// What an attempt limit counts. Stored in `auth_login_throttles.scope`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthAttemptScope {
+    Account,
+    RegistrationIp,
+    RecoveryIp,
+    RecoveryAccount,
+    VerificationAccount,
+    SecondFactor,
+    PasswordConfirmation,
+}
+
+impl AuthAttemptScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::RegistrationIp => "registration_ip",
+            Self::RecoveryIp => "recovery_ip",
+            Self::RecoveryAccount => "recovery_account",
+            Self::VerificationAccount => "verification_account",
+            Self::SecondFactor => "second_factor",
+            Self::PasswordConfirmation => "password_confirmation",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthRefreshRotateInput {
     pub consumed_token_digest: Vec<u8>,

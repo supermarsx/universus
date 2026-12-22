@@ -7,6 +7,7 @@
 
 mod acs;
 mod arrival;
+mod attempts;
 mod colonize;
 mod combat;
 mod config;

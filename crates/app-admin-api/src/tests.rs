@@ -37,7 +37,11 @@ const ROUTES: &[&str] = &[
     "GET /api/admin/privacy/requests",
     "GET /api/admin/privacy/requests/:request_id",
     "POST /api/admin/privacy/requests/:request_id/decisions",
+    "GET /api/admin/privacy/restrictions/:user_id",
+    "POST /api/admin/privacy/restrictions/:user_id/release",
     "POST /api/admin/privacy/retention/run",
+    "GET /api/admin/privacy/retention/settings",
+    "PUT /api/admin/privacy/retention/settings",
 ];
 
 /// The pool connects lazily, so no test here touches a database.

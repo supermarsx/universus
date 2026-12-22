@@ -1,0 +1,911 @@
+//! The migrated schema is the only schema (DAT-004, DAT-006, ARC-006).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use game_economy::{Building, Technology, Unit, UnitClass};
+use platform_db::{
+    AccountCreateInput, ChatRestrictionUpsert, CrossServerMessageCreateInput, Database,
+    ScheduledTaskCreateInput, ShardServerUpsert,
+};
+use platform_testkit::TestDatabase;
+use tokio_postgres::Client;
+
+const KNOWN_FAILURES: &str = include_str!("schema_contract_known_failures.txt");
+/// What services before step 103 created at run time.
+const RUNTIME_SCHEMA: &str =
+    include_str!("../../../database/tests/fixtures/runtime_schema_before_103.sql");
+
+fn source_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn rust_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).expect("source directory") {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+struct Literal {
+    text: String,
+    /// The code just before the literal ends with `format!(`.
+    is_template: bool,
+    /// Name of the constant it is assigned to.
+    constant: Option<String>,
+}
+
+/// String literals of a Rust source outside comments and its unit tests.
+fn string_literals(source: &str) -> Vec<Literal> {
+    let source = source.split("#[cfg(test)]\nmod ").next().unwrap();
+    let bytes = source.as_bytes();
+    let mut literals = Vec::new();
+    let mut code = String::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &source[at..];
+        if rest.starts_with("//") {
+            at += rest.find('\n').unwrap_or(rest.len());
+        } else if rest.starts_with("'\"'") || rest.starts_with("'\\\"'") {
+            at += rest[1..].find('\'').unwrap() + 2;
+        } else if rest.starts_with("r\"") || rest.starts_with("r#") {
+            let hashes = rest[1..].bytes().take_while(|byte| *byte == b'#').count();
+            let open = 1 + hashes;
+            if rest.as_bytes().get(open) != Some(&b'"') {
+                at += open;
+                continue;
+            }
+            let close = format!("\"{}", "#".repeat(hashes));
+            let end = rest[open + 1..].find(&close).expect("raw string end");
+            push_literal(
+                &mut literals,
+                &code,
+                rest[open + 1..open + 1 + end].to_string(),
+            );
+            at += open + 1 + end + close.len();
+        } else if let Some(body) = rest.strip_prefix('"') {
+            let mut text = String::new();
+            let mut characters = body.char_indices();
+            let end = loop {
+                match characters.next().expect("string end") {
+                    (index, '"') => break index,
+                    (_, '\\') => match characters.next().expect("escape").1 {
+                        'n' => text.push('\n'),
+                        '0' => text.push('0'),
+                        '\n' => {
+                            let mut ahead = characters.clone();
+                            while ahead.next().is_some_and(|(_, next)| next.is_whitespace()) {
+                                characters.next();
+                            }
+                        }
+                        other => text.push(other),
+                    },
+                    (_, other) => text.push(other),
+                }
+            };
+            push_literal(&mut literals, &code, text);
+            at += end + 2;
+        } else {
+            let character = rest.chars().next().unwrap();
+            code.push(character);
+            at += character.len_utf8();
+        }
+    }
+    literals
+}
+
+fn push_literal(literals: &mut Vec<Literal>, code: &str, text: String) {
+    let before = code.trim_end();
+    let constant = before
+        .rsplit_once("const ")
+        .and_then(|(_, tail)| tail.strip_suffix(": &str ="))
+        .map(str::to_string);
+    literals.push(Literal {
+        text,
+        is_template: before.ends_with("format!("),
+        constant,
+    });
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_statement(text: &str) -> bool {
+    [
+        "SELECT ",
+        "INSERT INTO ",
+        "UPDATE ",
+        "DELETE FROM ",
+        "WITH ",
+    ]
+    .iter()
+    .any(|verb| text.starts_with(verb))
+}
+
+fn is_ddl(text: &str) -> bool {
+    let text = one_line(text).to_ascii_uppercase();
+    [
+        "CREATE TABLE",
+        "CREATE INDEX",
+        "CREATE UNIQUE INDEX",
+        "CREATE TYPE",
+        "CREATE SEQUENCE",
+        "ALTER TABLE",
+        "DROP TABLE",
+        "DROP INDEX",
+    ]
+    .iter()
+    .any(|verb| text.contains(&format!("{verb} ")))
+}
+
+/// Names of `{name}` and `{}` in a template, without `{{`.
+fn placeholders(template: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let template = template.replace("{{", "").replace("}}", "");
+    let mut rest = template.as_str();
+    while let Some((_, tail)) = rest.split_once('{') {
+        let (name, tail) = tail.split_once('}').expect("placeholder end");
+        names.insert(name.to_string());
+        rest = tail;
+    }
+    names
+}
+
+/// Groups of values that the code puts into templates. A placeholder must fit
+/// with every member of at least one group.
+fn substitution_groups() -> Vec<Vec<String>> {
+    let texts = |values: &[&str]| values.iter().map(|value| value.to_string()).collect();
+    let units = |wanted: fn(&Unit) -> bool| {
+        Unit::ALL
+            .iter()
+            .filter(|unit| wanted(unit))
+            .map(|unit| unit.key().to_string())
+            .collect::<Vec<_>>()
+    };
+    vec![
+        texts(&["planets", "moons"]),
+        texts(&["construction_queue", "shipyard_queue", "research_queue"]),
+        texts(&["construction_queue", "shipyard_queue"]),
+        texts(&["research_queue"]),
+        texts(&["planets"]),
+        units(|unit| unit.class() == UnitClass::Ship),
+        units(|unit| unit.class() == UnitClass::Defence),
+        Building::ALL
+            .iter()
+            .filter_map(|building| building.column(game_economy::tech::Location::Planet))
+            .map(str::to_string)
+            .collect(),
+        Technology::ALL
+            .iter()
+            .map(|tech| tech.column().to_string())
+            .collect(),
+        texts(&["economy_score", "research_score", "military_score"]),
+        texts(&["economy", "research", "military"]),
+        texts(&["", "FOR UPDATE OF q"]),
+        // Whole queries that a template extends.
+        texts(&["SELECT * FROM planets"]),
+        texts(&["SELECT * FROM fleets"]),
+        // Generated column and assignment lists.
+        texts(&["0 AS generated"]),
+        texts(&["0 AS generated,"]),
+        texts(&["light_fighter = 0"]),
+        // The privacy erasure works from a list of tables.
+        texts(&["notifications", "chat_restrictions", "fleets"]),
+        texts(&["fleets", "planets", "research_queue"]),
+        texts(&["user_id"]),
+    ]
+}
+
+const QUEUE_FILE: &str = "gameplay/queue.rs";
+
+/// What `gameplay/queue.rs` puts into its templates for one queue. The values
+/// belong together, so they are checked together, as the code combines them.
+struct QueueValues {
+    /// Values of `{}`, in order.
+    positional: [&'static str; 2],
+    named: [(&'static str, &'static str); 7],
+}
+
+fn queue_values() -> [QueueValues; 3] {
+    let on_planet = "q.location_type = 'planet' AND q.planet_id IS NOT NULL";
+    let shipyard_due = "LEAST(q.end_time, q.next_unit_at)";
+    [
+        [
+            "construction_queue",
+            on_planet,
+            "q.building_type",
+            "q.level",
+            "1::BIGINT",
+            "0::BIGINT",
+            "q.end_time",
+        ],
+        [
+            "research_queue",
+            "TRUE",
+            "q.research_type",
+            "q.level",
+            "1::BIGINT",
+            "0::BIGINT",
+            "q.end_time",
+        ],
+        [
+            "shipyard_queue",
+            on_planet,
+            "q.unit_type",
+            "NULL::INTEGER",
+            "q.quantity",
+            "q.delivered_quantity",
+            shipyard_due,
+        ],
+    ]
+    .map(
+        |[table, on_planet, item, level, quantity, delivered, due_at]| QueueValues {
+            positional: [table, on_planet],
+            named: [
+                ("table", table),
+                ("item", item),
+                ("item_column", item),
+                ("level", level),
+                ("quantity", quantity),
+                ("delivered", delivered),
+                ("due_at", due_at),
+            ],
+        },
+    )
+}
+
+/// Like `check_template`, for the statements of the order queues.
+async fn check_queue_template(client: &Client, template: &str) -> Option<String> {
+    for QueueValues { positional, named } in queue_values() {
+        let mut sql = template.to_string();
+        // Closing an order writes the delivered units of the shipyard only.
+        if sql.contains("SET {delivered} status") {
+            let assignment = match positional[0] {
+                "shipyard_queue" => "delivered_quantity = 1,",
+                _ => "",
+            };
+            sql = sql.replace("{delivered}", assignment);
+        }
+        for value in positional {
+            sql = sql.replacen("{}", value, 1);
+        }
+        for (name, value) in named {
+            sql = sql.replace(&format!("{{{name}}}"), value);
+        }
+        if let Err(error) = client.prepare(&sql).await {
+            return Some(describe(&error));
+        }
+    }
+    None
+}
+
+/// `None` if the template fits, or the last error of PostgreSQL.
+async fn check_template(client: &Client, template: &str, groups: &[Vec<String>]) -> Option<String> {
+    let names = placeholders(template).into_iter().collect::<Vec<_>>();
+    assert!(
+        names.len() <= 3,
+        "too many placeholders to try every combination, list their values \
+         together as in queue_values(): {template}"
+    );
+    let mut last_error = String::new();
+    let mut choice = vec![0_usize; names.len()];
+    loop {
+        let fill = |member: usize| {
+            let mut sql = template.to_string();
+            for (name, group) in names.iter().zip(&choice) {
+                let group = &groups[*group];
+                sql = sql.replace(&format!("{{{name}}}"), &group[member % group.len()]);
+            }
+            sql.replace("{{", "{").replace("}}", "}")
+        };
+        let members = choice
+            .iter()
+            .map(|group| groups[*group].len())
+            .max()
+            .unwrap_or(1);
+        let mut fits = true;
+        for member in 0..members {
+            if let Err(error) = client.prepare(&fill(member)).await {
+                last_error = describe(&error);
+                fits = false;
+                break;
+            }
+        }
+        if fits {
+            return None;
+        }
+        let Some(position) = choice.iter().position(|group| group + 1 < groups.len()) else {
+            return Some(last_error);
+        };
+        choice[position] += 1;
+        choice[..position].fill(0);
+    }
+}
+
+fn describe(error: &tokio_postgres::Error) -> String {
+    error
+        .as_db_error()
+        .map_or_else(|| error.to_string(), |error| error.message().to_string())
+}
+
+#[tokio::test]
+async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let groups = substitution_groups();
+    let sources = rust_files(&source_dir())
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .strip_prefix(source_dir())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let source = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            (name, string_literals(&source))
+        })
+        .collect::<Vec<_>>();
+    let mut known = KNOWN_FAILURES
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let fields = line.splitn(3, " | ").collect::<Vec<_>>();
+            let [file, gap, statement] = fields[..] else {
+                panic!("malformed known failure: {line}");
+            };
+            assert!(gap.contains('-'), "known failure without a gap: {line}");
+            (file, statement, false)
+        })
+        .collect::<Vec<_>>();
+
+    let (mut checked, mut unexpected) = (0, Vec::new());
+    for (file, literals) in &sources {
+        for literal in literals {
+            let mut sql = one_line(&literal.text);
+            if literal.is_template {
+                for other in literals {
+                    if let Some(constant) = &other.constant {
+                        sql = sql.replace(&format!("{{{constant}}}"), &one_line(&other.text));
+                    }
+                }
+            }
+            let extends_query = literal.is_template && sql.starts_with("{} WHERE ");
+            if !is_statement(&sql) && !extends_query {
+                continue;
+            }
+            checked += 1;
+            let failure = if literal.is_template && file == QUEUE_FILE {
+                check_queue_template(&client, &sql).await
+            } else if literal.is_template {
+                check_template(&client, &sql, &groups).await
+            } else {
+                client
+                    .prepare(&sql)
+                    .await
+                    .err()
+                    .map(|error| describe(&error))
+            };
+            let Some(error) = failure else { continue };
+            match known
+                .iter_mut()
+                .find(|(known_file, start, _)| known_file == file && sql.starts_with(start))
+            {
+                Some(entry) => entry.2 = true,
+                None => unexpected.push(format!("{file}: {error}\n    {sql}")),
+            }
+        }
+    }
+    let queue_source = std::fs::read_to_string(source_dir().join(QUEUE_FILE)).unwrap();
+    for QueueValues { positional, named } in queue_values() {
+        for value in positional
+            .into_iter()
+            .chain(named.into_iter().map(|(_, value)| value))
+        {
+            assert!(
+                queue_source.contains(&format!("\"{value}\"")),
+                "{QUEUE_FILE} no longer uses {value}; update queue_values()"
+            );
+        }
+    }
+    assert!(checked > 200, "only {checked} statements were found");
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+    let fixed = known.iter().filter(|entry| !entry.2).collect::<Vec<_>>();
+    assert!(
+        fixed.is_empty(),
+        "these no longer fail; remove them from schema_contract_known_failures.txt: {fixed:?}"
+    );
+}
+
+#[test]
+fn dat_004_no_service_contains_ddl() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut offenders = Vec::new();
+    for package in std::fs::read_dir(&crates).unwrap() {
+        let source = package.unwrap().path().join("src");
+        if !source.is_dir() {
+            continue;
+        }
+        for path in rust_files(&source) {
+            let name = path
+                .strip_prefix(&crates)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            let has_ddl = string_literals(&text)
+                .iter()
+                .any(|literal| is_ddl(&literal.text));
+            if has_ddl {
+                offenders.push(name);
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "DDL outside the migrations: {offenders:?}"
+    );
+}
+
+/// Everything about the schema that a service can notice.
+async fn fingerprint(client: &Client) -> BTreeSet<String> {
+    client
+        .query(
+            "SELECT 'column ' || table_name || '.' || column_name || ' '
+                    || udt_name || COALESCE('(' || character_maximum_length || ')', '')
+                    || ' null=' || is_nullable || ' identity=' || is_identity
+                    || ' default=' || COALESCE(column_default, '-')
+             FROM information_schema.columns WHERE table_schema = 'public'
+             UNION ALL
+             SELECT 'constraint ' || conrelid::REGCLASS || ' ' || conname || ' '
+                    || pg_get_constraintdef(oid)
+             FROM pg_constraint WHERE connamespace = 'public'::REGNAMESPACE
+             UNION ALL
+             SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public'
+             UNION ALL
+             SELECT 'trigger ' || tgrelid::REGCLASS || ' ' || pg_get_triggerdef(oid)
+             FROM pg_trigger WHERE NOT tgisinternal
+             UNION ALL
+             SELECT 'function ' || oid::REGPROCEDURE || ' ' || md5(prosrc)
+             FROM pg_proc WHERE pronamespace = 'public'::REGNAMESPACE",
+            &[],
+        )
+        .await
+        .expect("schema fingerprint")
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+#[tokio::test]
+async fn dat_006_a_database_altered_by_old_binaries_ends_with_the_fresh_schema() {
+    let fresh = fingerprint(&TestDatabase::create().await.client().await).await;
+    // 47 was the last step when services began to create tables, 102 the last
+    // one before they stopped.
+    for altered_at in [47, 102] {
+        let db = TestDatabase::create_empty().await;
+        db.migrate_through(altered_at).await;
+        let client = db.client().await;
+        client
+            .batch_execute(RUNTIME_SCHEMA)
+            .await
+            .expect("old runtime schema");
+        client
+            .batch_execute(
+                "INSERT INTO scheduled_tasks (task_type, payload, run_at, task_key)
+                    VALUES ('kept', '{}', now(), 'kept');
+                 INSERT INTO cross_server_messages
+                    (source_server_id, target_server_id, message_type, payload)
+                    VALUES ('a', 'b', 'kept', '{}');
+                 UPDATE shard_routing_meta SET migration_count = 7;
+                 INSERT INTO users (username, email, password_hash)
+                    VALUES ('old_player', 'old_player@example.test', 'hash');
+                 INSERT INTO analytics_events (event_type, user_id, properties)
+                    SELECT 'kept', id, '{\"kept\": true}' FROM users
+                    WHERE username = 'old_player';
+                 -- An erased row: erasure knew only event_properties.
+                 INSERT INTO analytics_events
+                    (event_type, user_id, event_properties, properties)
+                    VALUES ('erased', NULL, '{}', '{\"email\": \"gone@example.test\"}');",
+            )
+            .await
+            .expect("rows written by old services");
+        if altered_at == 47 {
+            // The table an old service made had no check on the speed.
+            client
+                .batch_execute("INSERT INTO universes (name, speed) VALUES ('Stopped', 0)")
+                .await
+                .expect("universe of an old service");
+        }
+        db.migrate().await;
+
+        let upgraded = fingerprint(&client).await;
+        let difference = fresh.symmetric_difference(&upgraded).collect::<Vec<_>>();
+        assert!(
+            difference.is_empty(),
+            "altered at {altered_at}: {difference:#?}"
+        );
+        let kept = client
+            .query_one(
+                "SELECT (SELECT COUNT(*) FROM scheduled_tasks WHERE task_key = 'kept')
+                      + (SELECT COUNT(*) FROM cross_server_messages WHERE message_type = 'kept')
+                      + (SELECT COUNT(*) FROM analytics_events
+                         WHERE event_properties = '{\"kept\": true}')
+                      + (SELECT migration_count FROM shard_routing_meta)",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0);
+        assert_eq!(kept, 10, "altered at {altered_at}: rows were lost");
+        let erased = client
+            .query_one(
+                "SELECT to_jsonb(event)::TEXT FROM analytics_events AS event
+                 WHERE event_type = 'erased'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, String>(0);
+        assert!(
+            !erased.contains("gone@example.test"),
+            "altered at {altered_at}: migrating restored erased data: {erased}"
+        );
+    }
+}
+
+async fn register(database: &Database, name: &str) -> i32 {
+    database
+        .register_account_with_starting_state(AccountCreateInput {
+            username: name.to_string(),
+            email: format!("{name}@example.test"),
+            password_hash: "!test!".to_string(),
+        })
+        .await
+        .expect("register")
+        .id
+        .parse()
+        .unwrap()
+}
+
+fn shard_server(endpoint: &str, load: i64, health: f64) -> ShardServerUpsert {
+    ShardServerUpsert {
+        server_id: "shard-1".to_string(),
+        server_type: "game".to_string(),
+        region: "eu".to_string(),
+        endpoint: endpoint.to_string(),
+        status: "online".to_string(),
+        current_load: load,
+        max_capacity: 1_000,
+        health_score: health,
+    }
+}
+
+/// Uses every repository that used to create its own tables, as a role that
+/// cannot create anything.
+#[tokio::test]
+async fn dat_004_a_role_without_create_rights_can_run_the_repositories() {
+    let db = TestDatabase::create().await;
+    let admin = db.client().await;
+    let role = format!("service_{}", db.name());
+    let role = &role[..role.len().min(63)];
+    admin
+        .batch_execute(&format!(
+            "CREATE ROLE {role} LOGIN PASSWORD 'service';
+             REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+             GRANT USAGE ON SCHEMA public TO {role};
+             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role};
+             GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role};"
+        ))
+        .await
+        .expect("service role");
+    let owner_url = db.connection_url();
+    let (_, address) = owner_url
+        .rsplit_once('@')
+        .expect("credentials in the test URL");
+    let database = Database::from_database_url(&format!("postgres://{role}:service@{address}"))
+        .expect("service pool");
+    let may_create = admin
+        .query_one(
+            "SELECT has_schema_privilege($1, 'public', 'CREATE')",
+            &[&role],
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0);
+    assert!(!may_create);
+
+    let player = register(&database, "ServicePlayer").await;
+    let moderator = register(&database, "ServiceModerator").await;
+
+    database
+        .enqueue_scheduled_task(ScheduledTaskCreateInput {
+            task_type: "contract".to_string(),
+            payload: serde_json::json!({}),
+            run_at_unix: 0,
+            task_key: None,
+        })
+        .await
+        .expect("scheduled task");
+    assert_eq!(
+        database
+            .claim_due_scheduled_tasks("worker", 5, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    database
+        .enqueue_cross_server_message(CrossServerMessageCreateInput {
+            source_server_id: "a".to_string(),
+            target_server_id: "b".to_string(),
+            message_type: "contract".to_string(),
+            payload: serde_json::json!({}),
+        })
+        .await
+        .expect("cross-server message");
+    assert_eq!(
+        database
+            .cross_server_message_stats(Some("b"))
+            .await
+            .unwrap()
+            .queued,
+        1
+    );
+
+    // DB-5: register, heartbeat, statistics and expiry.
+    let first = database
+        .upsert_shard_server(shard_server("https://shard-1.example/api", 100, 0.95))
+        .await
+        .expect("register shard server");
+    assert_eq!(first.endpoint, "https://shard-1.example/api");
+    assert_eq!((first.current_load, first.max_capacity), (100, 1_000));
+    assert!((first.health_score - 0.95).abs() < 1e-9);
+    database
+        .upsert_shard_server(shard_server("http://10.0.0.4:4000", 850, 0.5))
+        .await
+        .expect("heartbeat");
+    let health = database
+        .shard_health("shard-1")
+        .await
+        .unwrap()
+        .expect("known server");
+    assert!((health.load_percent - 85.0).abs() < 1e-9);
+    assert!(health.last_heartbeat_unix > 1_700_000_000);
+    let stats = database.shard_routing_stats().await.unwrap();
+    assert_eq!(
+        (
+            stats.total_servers,
+            stats.healthy_servers,
+            stats.overloaded_servers
+        ),
+        (1, 0, 1)
+    );
+    assert_eq!(stats.migration_count, 0, "a heartbeat is not a migration");
+    let address = admin
+        .query_one("SELECT host_address, port FROM shard_servers", &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        (address.get::<_, &str>(0), address.get::<_, i32>(1)),
+        ("10.0.0.4", 4_000)
+    );
+    assert_eq!(database.expire_stale_shard_servers(60).await.unwrap(), 0);
+    admin
+        .execute(
+            "UPDATE shard_servers SET last_heartbeat = now() - INTERVAL '2 minutes'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(database.expire_stale_shard_servers(60).await.unwrap(), 1);
+    assert_eq!(
+        database.list_shard_servers().await.unwrap()[0].status,
+        "offline"
+    );
+
+    // DB-4: chat restrictions with and without a channel.
+    let mute = |reason: &str| ChatRestrictionUpsert {
+        user_id: i64::from(player),
+        channel_id: None,
+        restriction_type: "mute".to_string(),
+        reason: reason.to_string(),
+        restricted_by: i64::from(moderator),
+        expires_at_unix: None,
+    };
+    database
+        .upsert_chat_restriction(mute("first"))
+        .await
+        .expect("mute");
+    database
+        .upsert_chat_restriction(mute("second"))
+        .await
+        .expect("mute again");
+    let listed = database
+        .list_chat_restrictions(Some(i64::from(player)), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1, "the second mute replaces the first");
+    assert_eq!(
+        (listed[0].reason.as_str(), listed[0].expires_at_unix),
+        ("second", None)
+    );
+    assert!(database
+        .remove_chat_restriction(i64::from(player), None, "mute")
+        .await
+        .unwrap());
+
+    // DB-4: moons.
+    admin
+        .execute(
+            "INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields,
+                                jump_gate, destroyed_at)
+             SELECT planet.id, planet.user_id, planet.universe_id, moon.name, 8000, 1,
+                    moon.gate, moon.destroyed_at
+             FROM planets AS planet
+             CROSS JOIN (VALUES ('Luna', 1, NULL::TIMESTAMPTZ), ('Gone', 0, now()))
+                AS moon (name, gate, destroyed_at)
+             WHERE planet.user_id = $1",
+            &[&player],
+        )
+        .await
+        .unwrap();
+    let moons = database.list_moons().await.expect("moons");
+    assert_eq!(moons.len(), 1, "a destroyed moon is not listed");
+    assert!(moons[0].has_jump_gate);
+    assert_eq!(moons[0].name, "Luna");
+    assert_eq!(
+        database
+            .moon_by_planet_id(moons[0].planet_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        moons[0].id
+    );
+    assert!(database
+        .moon_by_id(moons[0].id + 1)
+        .await
+        .unwrap()
+        .is_none());
+
+    assert!(database.list_acs_groups().await.unwrap().is_empty());
+    assert!(database.list_rip_attacks(10).await.unwrap().is_empty());
+    let universe = database.list_universes().await.unwrap()[0].id;
+    let stats = database
+        .universe_stats(universe)
+        .await
+        .expect("universe counts");
+    assert_eq!(
+        (
+            stats.active_players,
+            stats.occupied_planets,
+            stats.active_wars
+        ),
+        (0, 2, 0)
+    );
+    database
+        .update_account_last_login(&player.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .universe_stats(universe)
+            .await
+            .unwrap()
+            .active_players,
+        1
+    );
+
+    database
+        .set_setting("resources.starting_metal", "900", player, None)
+        .await
+        .expect("change a setting");
+    assert_eq!(
+        database
+            .balance_settings()
+            .await
+            .unwrap()
+            .economy
+            .starting_metal,
+        900
+    );
+
+    // Roles belong to the server, so the disposable database does not take
+    // this one with it.
+    admin
+        .batch_execute(&format!("DROP OWNED BY {role}; DROP ROLE {role};"))
+        .await
+        .expect("drop the service role");
+}
+
+/// DB-6: every write to `alliance_members` failed in its trigger.
+#[tokio::test]
+async fn alliance_members_can_be_written_and_keep_the_totals() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let client = db.client().await;
+    let founder = register(&database, "AllianceFounder").await;
+    let member = register(&database, "AllianceMember").await;
+    client
+        .batch_execute(&format!(
+            "UPDATE player_scores SET total_score = 100 WHERE user_id = {founder};
+             UPDATE player_scores SET total_score = 11 WHERE user_id = {member};
+             INSERT INTO alliances (id, name, tag, founder_id)
+                VALUES (1, 'First', 'ONE', {founder}), (2, 'Second', 'TWO', {member});"
+        ))
+        .await
+        .unwrap();
+    let totals = |alliance: i32| {
+        let client = &client;
+        async move {
+            let row = client
+                .query_one(
+                    "SELECT total_members, total_score, total_planets FROM alliances WHERE id = $1",
+                    &[&alliance],
+                )
+                .await
+                .unwrap();
+            (
+                row.get::<_, i32>(0),
+                row.get::<_, i64>(1),
+                row.get::<_, i32>(2),
+            )
+        }
+    };
+    client
+        .batch_execute(&format!(
+            "INSERT INTO alliance_members (alliance_id, user_id, rank)
+             VALUES (1, {founder}, 'founder'), (1, {member}, 'recruit')"
+        ))
+        .await
+        .expect("insert members");
+    assert_eq!(totals(1).await, (2, 111, 2));
+    client
+        .batch_execute(&format!(
+            "UPDATE alliance_members SET rank = 'officer' WHERE user_id = {member};
+             UPDATE alliance_members SET alliance_id = 2 WHERE user_id = {member};"
+        ))
+        .await
+        .expect("promote and move a member");
+    assert_eq!(totals(1).await, (1, 100, 1));
+    assert_eq!(totals(2).await, (1, 11, 1));
+    client
+        .batch_execute(&format!(
+            "DELETE FROM alliance_members WHERE user_id = {member}"
+        ))
+        .await
+        .expect("leave");
+    assert_eq!(totals(2).await, (0, 0, 0));
+    let events = client
+        .query("SELECT event_type FROM alliance_history ORDER BY id", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<_, String>(0))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            "member_joined",
+            "member_joined",
+            "rank_changed",
+            "member_left"
+        ]
+    );
+    client
+        .batch_execute("DELETE FROM alliances WHERE id = 1")
+        .await
+        .expect("an alliance with members can be deleted");
+}

@@ -4,7 +4,6 @@ use game_planet_visuals::{
         CudaBackend, GpuBackend, GpuBackendEnvironment, GpuBackendFamily, GpuBackendKind,
         GpuBackendReadiness, GpuBackendReport, GpuRenderError, RocmBackend, WgpuBackend,
     },
-    pathtrace::TraceBackendKind,
     CpuBackend, PlanetVisualProfile, RenderBackend, RenderOutputKind, RenderQuality, RenderRequest,
     RenderSize,
 };
@@ -57,14 +56,7 @@ fn gpu_report_lists_open_standard_cuda_and_amd_statuses_without_sdk_links() {
     for status in report.statuses {
         assert!(!status.crate_integration_compiled);
         assert!(!status.render_supported);
-        assert!(!status.path_trace_supported);
         assert!(!status.capabilities().hardware_accelerated);
-        assert_eq!(status.trace_capabilities.kind, TraceBackendKind::Gpu);
-        assert!(!status.trace_capabilities.available);
-        assert_eq!(
-            status.trace_capabilities.unavailable_reason,
-            Some(status.unavailable_reason)
-        );
     }
 }
 
@@ -117,7 +109,6 @@ fn backend_configuration_falls_back_to_cpu_unless_gpu_is_strictly_required() {
     assert!(!strict.capabilities.hardware_accelerated);
     assert!(!strict.capabilities.supports_icon);
     assert!(!strict.capabilities.supports_banner);
-    assert!(!strict.capabilities.supports_surface_map);
     assert_eq!(
         strict.unavailable_reason,
         Some(WgpuBackend::UNAVAILABLE_REASON)

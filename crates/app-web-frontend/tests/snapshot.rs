@@ -4,8 +4,10 @@
 //! Style sheet, script and navigation are recorded once and replaced by a
 //! marker in each page, so nothing is left out of the comparison.
 //!
-//! The recording stays as it was made. The one intended change since, the state
-//! shown when the API answers 501, is listed in `INTENDED_SCRIPT_CHANGES`.
+//! The recording stays as it was made. The intended changes since are listed in
+//! `INTENDED_SCRIPT_CHANGES`: the state shown when the API answers 501, a login
+//! that no longer expects a token in the response body, and the password an
+//! erasure request needs.
 //!
 //! This test guards the split only. Once pages change on purpose, delete it
 //! together with `tests/snapshots`.
@@ -112,6 +114,18 @@ const INTENDED_SCRIPT_CHANGES: &[(&str, &str)] = &[
       return;
     }
 "#,
+    ),
+    (
+        "if (!payload?.token) throw new Error('The gateway did not return a session token.');",
+        "if (!payload?.sessionId) throw new Error('The gateway did not return a session id.');",
+    ),
+    (
+        r#"<input name="confirmation" autocomplete="off" required></label><button type="submit" class="secondary">Request erasure</button>"#,
+        r#"<input name="confirmation" autocomplete="off" required></label><label>Your password<input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label><button type="submit" class="secondary">Request erasure</button>"#,
+    ),
+    (
+        r#"...(confirmation ? { confirmation } : {}), ...(changes"#,
+        r#"...(confirmation ? { confirmation } : {}), ...(requestType === 'erasure' ? { password: form.elements.password.value } : {}), ...(changes"#,
     ),
 ];
 

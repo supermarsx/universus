@@ -156,8 +156,8 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         return next.run(request).await;
     }
 
-    if request.extract_parts::<BearerToken>().await.is_err() {
-        return authorization_response(StatusCode::UNAUTHORIZED, "Unauthorized");
+    if let Err(refusal) = request.extract_parts::<BearerToken>().await {
+        return refused_by_guard(refusal);
     }
 
     let Some(claims) = request.extensions().get::<platform_auth::Claims>() else {
@@ -194,6 +194,15 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     }
 
     next.run(request).await
+}
+
+/// The guard explains a restricted account (403) and an outage (503). Anything
+/// else it may answer becomes a plain refusal.
+fn refused_by_guard(refusal: Response) -> Response {
+    match refusal.status() {
+        StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE => refusal,
+        _ => authorization_response(StatusCode::UNAUTHORIZED, "Unauthorized"),
+    }
 }
 
 fn effective_method(method: &Method) -> &str {
@@ -267,6 +276,27 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_known_refusals_of_the_guard_are_passed_on() {
+        for (answer, expected) in [
+            (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED),
+            // Not answers the guard gives today: still refused, cause unsaid.
+            (StatusCode::OK, StatusCode::UNAUTHORIZED),
+            (StatusCode::INTERNAL_SERVER_ERROR, StatusCode::UNAUTHORIZED),
+        ] {
+            let response = refused_by_guard((answer, "cause").into_response());
+            assert_eq!(response.status(), expected);
+            let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let passed_on = answer == expected && answer != StatusCode::UNAUTHORIZED;
+            assert_eq!(body == "cause", passed_on, "{answer}");
+        }
+    }
 
     #[test]
     fn every_declared_route_has_exactly_one_authorization_policy() {

@@ -3,13 +3,11 @@
 use tokio_postgres::error::SqlState;
 use tokio_postgres::Transaction;
 
+use super::settings::load_starting_stock;
 use super::settle::{map_planet_row, planet_select_sql};
 use super::types::{map_write_db_error, parse_id, GameplayPlanetRow, GameplayWriteError};
 use crate::{AccountCreateError, AccountCreateInput, AccountRow, Database};
 
-pub const STARTING_METAL: i64 = 125_000;
-pub const STARTING_CRYSTAL: i64 = 94_500;
-pub const STARTING_DEUTERIUM: i64 = 40_250;
 pub const STARTING_DARK_MATTER: i64 = 1_500;
 pub const COORDINATE_ALLOCATION_MAX_ATTEMPTS: usize = 3;
 
@@ -92,6 +90,9 @@ impl Database {
                 AccountCreateError::Database("universe has no free planet coordinates".to_string())
             })?;
 
+        let stock = load_starting_stock(&*transaction)
+            .await
+            .map_err(AccountCreateError::Database)?;
         transaction
             .execute(
                 "INSERT INTO planets
@@ -104,9 +105,9 @@ impl Database {
                     &coordinate.0,
                     &coordinate.1,
                     &coordinate.2,
-                    &STARTING_METAL,
-                    &STARTING_CRYSTAL,
-                    &STARTING_DEUTERIUM,
+                    &stock.metal,
+                    &stock.crystal,
+                    &stock.deuterium,
                 ],
             )
             .await

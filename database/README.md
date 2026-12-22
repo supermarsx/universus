@@ -17,3 +17,9 @@ docker-compose up -d database
 ```
 
 Environment variables (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`) can be overridden via .env or the compose file as needed.
+
+## Schema rules
+
+- Only the steps in `sql/steps` create or change tables. Services never do, so their database role needs no `CREATE` right.
+- An applied step is never edited: `scripts/migrate-db.sh` records its checksum and stops if the content differs. LF and CRLF copies of the same content count as equal.
+- A new statement in `crates/platform-db` must prepare against the migrated schema (`tests/schema_contract_postgres.rs`).

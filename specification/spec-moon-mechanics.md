@@ -1,208 +1,86 @@
-# OGame‑style Moon Mechanics — Detailed Spec
+# Moon mechanics
 
-> Purpose: Define complete game mechanics for “moons” in an OGame‑like browser MMO (server + client rules, balance knobs, data models, APIs, UI/UX, anti‑abuse). This spec is versioned and intentionally parameterized so values can be tuned during playtests.
+Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). Everything here is target behaviour. Formulas and defaults match `crates/game-moon`. All values named as settings can be changed in admin (SET-001). Rules changed from the earlier text are listed in [spec-history.md](spec-history.md#4-moon-rules-changed).
 
----
+A moon belongs to one planet and shares its coordinates. It produces nothing, has few fields, hides fleet movements from phalanx scans, and can hold a sensor phalanx and a jump gate.
 
-## 1) Core Concept & Lifecycle
-**Moons** are special orbital bodies bound to a specific planet (same coordinates, `slot` 1–15). They are created by combat debris and provide strategic utilities: **Sensor Phalanx (lanx scans), Jump Gate (instant ship relocation), stealth basing** (no resource production, limited build grid), and **phalanx evasion** for fleets.
+## 1. Creation
 
-**Moon Lifecycle States**: `Nonexistent → Candidate (moonchance) → Created → Developed → Targeted for Destruction → Destroyed (reverts to planet‑only)`.
+- **MOO-001** [OLD, CODE] After a battle at a planet, the chance of a moon is `floor((debris metal + debris crystal) / 100,000)` percent, at most 20%. Deuterium does not count.
+- **MOO-002** [OLD] Each battle makes one roll from its own debris, even if older debris is still there. The debris stays whatever the result.
+- **MOO-003** [PLAN] The roll is part of the battle transaction and is stored with it, so a retry gives the same result.
+- **MOO-004** [OLD, CODE] The diameter is `2000 + 250 * chance`, plus or minus up to 200 km, limited to 2,000 to 12,000 km. Example: 2,000,000 debris gives a chance of 20% and a diameter from 6,800 to 7,200 km.
+- **MOO-005** [OLD] A planet has at most one moon. If it has one, no roll is made. After a moon is destroyed, later battles can create a new one.
+- **MOO-006** [OLD] The moon belongs to the planet's owner and follows the planet if the owner changes or the account is deleted. It uses no colony slot.
+- **MOO-007** [OLD] A moon is not shown before it exists. Afterwards the galaxy view shows an icon with its diameter.
+- **MOO-008** [OLD] Both sides are told in the battle report whether a moon was created.
 
----
+## 2. Fields and buildings
 
-## 2) Acquisition (Moonchance)
-- **Trigger**: A battle at a planet that generates a debris field at or above a threshold.
-- **Moonchance Formula (configurable)**:  
-  `moonchance_pct = min(MOONCHANCE_CAP, floor(debris_metal_crystal / MOONCHANCE_UNIT))`
-  - Default knobs: `MOONCHANCE_UNIT = 100,000`, `MOONCHANCE_CAP = 20` (i.e., max 20%).
-  - Only **metal + crystal** in debris count toward chance (deuterium excluded).
-- **Roll Timing**: Immediately after combat report resolution. One roll per combat instance.
-- **Multiple Rolls**: If multiple combats happen before the debris is collected, each combat can roll independently if its own debris meets threshold.
-- **Debris Persistence**: Debris remains regardless of roll outcome.
-- **Moon Creation**: On success, spawn a Moon entity attached to the planet’s coordinates.
+- **MOO-009** [OLD, CODE] A moon starts with 1 field. Each Lunar Base level adds 3 and uses 1, so 2 net. The maximum level is 10. Every building level uses one field, and a full moon refuses further building.
+- **MOO-010** [NEW] While Lunar Base is at level 0, only a Lunar Base may be ordered. Without this rule, another building could take the only field and block the moon for good.
+- **MOO-011** [D5, CODE] Lunar Base level 1 costs 20,000 metal and 40,000 crystal and no deuterium. Costs double per level.
+- **MOO-012** [OLD, CODE] Buildings allowed on a moon: Lunar Base, sensor phalanx, jump gate, shipyard, robotics factory and nanite factory. All others are refused. Costs and prerequisites are in the [building table](spec-game-rules.md#4-buildings).
+- **MOO-013** [OLD] Moon buildings have their own levels and their own queues, separate from the planet's.
+- **MOO-014** [OLD] Robotics and nanite factories on the moon shorten building on the moon only.
+- **MOO-015** [OLD] A moon shipyard builds all ships and defences except missiles and solar satellites. (The satellite rule is `NEW`.)
+- **MOO-016** [D10] A missile silo cannot be built on a moon.
+- **MOO-017** [OLD] A moon has no mines, power plants or storage, and no energy balance. Resources can be landed on it and stay until used. (No storage limit is `NEW`.)
+- **MOO-018** [PLAN] Another player's moon, its buildings and its queues answer 404 on every owner route.
 
-### 2.1 Moon Size & Fields
-- **Diameter (km)** *(configurable functional form)*:  
-  `diameter = clamp(BASE_DIAM + SIZE_PER_% * moonchance_pct + rand(-SIZE_JITTER, SIZE_JITTER), DIAM_MIN, DIAM_MAX)`  
-  Defaults: `BASE_DIAM=2000`, `SIZE_PER_%=250`, `SIZE_JITTER=200`, bounds `DIAM_MIN=2000`, `DIAM_MAX=12000`.
-- **Build Fields**: Moons start compact.  
-  `base_fields = 1`  
-  **Lunar Base** adds capacity (see §4.1). Net field math accounts for the Lunar Base occupying one field.
+## 3. Sensor phalanx
 
----
+- **MOO-019** [OLD, CODE] A phalanx at level L reaches `L^2 - 1` systems on each side in its own galaxy. Level 1 covers its own system only, level 3 reaches 8.
+- **MOO-020** [OLD, CODE] A scan costs 5,000 deuterium from the moon where the phalanx stands. Too little deuterium refuses the scan.
+- **MOO-021** [OLD, CODE] A moon can scan once every 3 seconds. An optional daily limit per moon is a setting, off by default.
+- **MOO-022** [OLD, CODE] A scan shows only movements whose origin and destination are both planets. Any leg that starts or ends at a moon is left out, including returns, deployments, harvests and joint attacks.
+- **MOO-023** [OLD] For each movement it shows mission, origin, destination, arrival and return time and speed. It never shows ships or cargo.
+- **MOO-024** [OLD] Shown times may differ from the true time by up to one second, at random. The page says so.
+- **MOO-025** [OLD] After a recall, the next scan shows the return.
+- **MOO-026** [OLD, D8] A phalanx does not work while its owner is in vacation, and a target in vacation cannot be scanned.
+- **MOO-027** [OLD, PLAN] A refused scan (range, cooldown, stock) charges nothing. Each successful scan is logged, and the owner can see the last 20. (20 is `NEW`.)
+- **MOO-028** [NEW] The scanned player is not told.
 
-## 3) Moon Attributes & Rules
-- **Orbit & Ownership**: Shares the planet’s coordinate triplet; inherits ownership from planet owner at create time. Ownership only changes via normal account transfer or ban actions, not by fleets.
-- **No Resource Production**: Moons cannot build mines or power plants. No native energy economy on moons.
-- **Unique Building Roster**: Focus on utility/defense (see §4).
-- **Local Queues**: Separate build/shipyard/defense queues from the planet’s queues.
-- **Fog of War**: Moons are not visible on galaxy map until created; after creation they appear as a moon icon.
+## 4. Jump gate
 
----
+- **MOO-029** [OLD, CODE] A jump moves ships at once between two moons of the same owner that both have a gate.
+- **MOO-030** [OLD, CODE] After a jump, both gates need 3,600 seconds. A gate that is not ready refuses and shows the remaining time.
+- **MOO-031** [OLD, CODE] Only ships that can fly are moved, in any number and without fuel. Resources stay on the origin moon, and the page says so before the jump.
+- **MOO-032** [OLD] Ships arrive without orders.
+- **MOO-033** [PLAN] Two simultaneous jumps with the same gate give one jump. Ships that are not there cannot be moved.
+- **MOO-034** [NEW] A jump is refused while the owner is in vacation.
+- **MOO-035** [PLAN] Moon, galaxy and fleet pages show the new positions at once.
 
-## 4) Moon Buildings (Costs, Effects, Caps)
-Costs use classic exponential growth. Define with `base_cost`, `multiplier`, and optional `energy/deut` upkeep.
+## 5. Destroying a moon
 
-### 4.1 Lunar Base (LB)
-- **Role**: Expands buildable fields on the moon and unlocks core utilities.
-- **Effect**: `+FIELDS_PER_LB = 3` per level; **net** usable fields per level = `+FIELDS_PER_LB−1` (LB occupies 1 field).
-- **Reqs**: None for level 1. Higher utility buildings require LB≥1.
-- **Costs** (default): base `{metal:20k, crystal:40k, deut:0}`, `multiplier:2.0`.
-- **Cap**: `LB_MAX = 10` (tunable).
+- **MOO-036** [OLD, PLAN] A moon is attacked with the fleet mission "destroy moon", which needs at least one deathstar. There is no separate direct route.
+- **MOO-037** [OLD, CODE] The flight takes at least 30 minutes one way, whatever the speed. The mission cannot be a joint attack.
+- **MOO-038** [OLD, NEW] A player may launch one destroy mission per target moon every 60 minutes. The old text asked for a limit without a number.
+- **MOO-039** [NEW] On arrival the fleet first fights the units on the moon under section 8 of the [game rules](spec-game-rules.md#8-combat). Only if the attacker wins is the attempt made, with the surviving deathstars.
+- **MOO-040** [CODE] With no surviving deathstar there is no attempt.
+- **MOO-041** [D6, CODE] The chance of destruction is `(100 - sqrt(d)) * sqrt(n)` percent, limited to 0 to 100, for n deathstars and diameter d in km. A setting can scale it.
+- **MOO-042** [PLAN] 10,000 simulated attempts must come within 2 percentage points of the formula.
+- **MOO-043** [D6, CODE] If the attempt fails, each deathstar is lost with a chance of `sqrt(d) / 2` percent. If it succeeds, none is lost. Loss is rolled per ship.
+- **MOO-044** [OLD] If the moon is destroyed, its buildings, defences, stationed ships, stock and queues are lost, and its gate and phalanx stop working. The planet is untouched.
+- **MOO-045** [OLD, PLAN] Both sides get a report with the chance, the result and the losses. The page shows the chance and the risk before launch.
+- **MOO-046** [D7] Fleets that would return to the destroyed moon return to its planet at the same time as before.
+- **MOO-047** [NEW] Fleets of others on their way to the destroyed moon continue to the planet if their mission allows a planet, and return otherwise.
+- **MOO-048** [PLAN] The attempt is resolved once. Losses lower the score of the owner (RNK-002).
 
-### 4.2 Sensor Phalanx (SP)
-- **Role**: Scans for active fleet movements in nearby star systems.
-- **Range**: `range_systems_each_side = SP_level^2 − 1`.
-- **Scan Cost**: `SCAN_COST_DEUT = 5,000` per scan (tunable). No energy requirement.
-- **Reqs**: LB≥1, Computer Tech≥8 (tunable).
-- **Info Revealed**: For *planet* origins/targets only (never moon↔moon or moon legs): mission type, origin & destination coordinates, fleet timings (arrival/return), speed factor. **No ship composition** is shown.
-- **Rate Limits**: `SCAN_COOLDOWN = 3s` per moon; `DAILY_SCAN_CAP` optional.
-- **Counters**:  
-  - Launch from/to moons (phalanx‑proof legs).  
-  - Timing drift: Randomized micro‑jitter on displayed times (±1s) to punish tight interceptions (tunable).  
-  - Interdict SP by destroying the moon.
+<!-- table:destroy -->
+| Diameter (km) | Deathstars | Chance to destroy | Loss per deathstar on failure |
+| ---: | ---: | ---: | ---: |
+| 4,000 | 1 | 36.75% | 31.62% |
+| 5,000 | 5 | 65.49% | 35.36% |
+| 7,000 | 1 | 16.33% | 41.83% |
+| 7,000 | 10 | 51.65% | 41.83% |
+| 12,000 | 4 | 0.00% | 54.77% |
+<!-- end:destroy -->
 
-### 4.3 Jump Gate (JG)
-- **Role**: Instantly relocates ships between *owned* moons with JG built.
-- **Cooldown**: `JG_COOLDOWN = 60 min` per gate (cooldown tracked per‑moon, not global).
-- **Transfer Rules**:  
-  - Transfers **ships only**; **no resources** move via gate.  
-  - No fuel cost.  
-  - Cargo ships arrive empty; if they carried resources, those are dropped before jump and remain on origin.
-- **Reqs**: LB≥1, Hyperspace Tech≥7, Shipyard≥1 (tunable).
-- **Capacity**: Unlimited by tonnage; bounded only by cooldown. (Optional variant: capacity window per jump.)
+## 6. Settings
 
-### 4.4 Shipyard (Moon)
-- **Role**: Builds ships/defenses locally on the moon.
-- **Reqs/Costs**: As planet Shipyard but separate level & queue.
-- **Limits**: All standard ships & defenses allowed **except** IPM/ABM if Missile Silo is disallowed on moons (see §4.6).
+`moon chance unit` 100,000; `chance limit` 20; `base diameter` 2,000; `diameter per percent` 250; `diameter variation` 200; `diameter bounds` 2,000 and 12,000; `base fields` 1; `fields per Lunar Base` 3; `highest Lunar Base` 10; `scan cost` 5,000; `scan cooldown` 3 s; `daily scan limit` off; `gate cooldown` 3,600 s; `destroy factor` 1.0; `loss factor` 1.0; `shortest destroy flight` 1,800 s; `destroy launch pause` 3,600 s.
 
-### 4.5 Robotics Factory (Moon)
-- **Role**: Reduces building times on the moon as on planets. Nanite interacts normally.
+## 7. Variants that are not part of the game
 
-### 4.6 Missile Silo (Moon) — **Design Option**
-- **Variant A (Default)**: **Disallow** silos on moons to keep moons utility‑centric.  
-- **Variant B**: Allow, but missiles cannot target/garrison moons; they still target planets only.
-
-### 4.7 Terraformer/Moon Fields — **Design Option**
-- Not in classic rules. Optional **Moon Terraformer** that consumes deuterium to add small field counts beyond LB caps.
-
----
-
-## 5) Fleet Visibility & Phalanx Rules
-- **Planet Legs Visible**: Any fleet leg whose origin **and** destination are *planets* within SP range is scannable.
-- **Moon Legs Invisible**: Any leg that **starts or ends at a moon** is **not scannable** (including deploy, harvest, ACS, return legs). This is the primary counterplay.
-- **ACS/Group Attacks**: Coordinated attacks show as attack legs to the planet; composition details remain hidden.
-- **Recall Handling**: On recall of a scannable leg, subsequent scans reflect the return leg timing.
-
----
-
-## 6) Moon Destruction (RIP Attacks)
-- **Attacker**: Uses **Death Stars (RIPs)** with mission `Destroy Moon` launched to the target planet’s coordinates (auto‑resolves at the moon). Requires RIP tech/ship.
-- **Outcomes**: (a) Moon destroyed; (b) Moon survives and attacker RIPs may be lost.
-- **Probability Model (configurable, OGame‑like)**:
-  - Inputs: `n = RIP_count`, `d = moon_diameter_km`.
-  - Success chance:  
-    `p_destroy = clamp( (A * sqrt(n)) * max(0, 100 − sqrt(d)) / 100, 0, 100 )`  
-    Default `A = 1.0` (tune during tests).
-  - RIP loss chance on failure:  
-    `p_lose = clamp( B * sqrt(d) / 2, 0, 100 )` with `B = 1.0` (tunable).  
-  - On success: Moon entity deleted → planet remains; **all fleets/queues on moon are canceled** (ships/defenses in build are lost), stationed ships are destroyed. JG link severed.  
-  - On failure with RIP loss: Resolve RIP casualties via binomial draw with `p_lose` or fixed fraction (design choice).
-- **Cooldown/Spam Control**: Destroy missions have a minimum flight time (e.g., ≥ 30 min one way) and cannot be ACS’ed.
-
----
-
-## 7) Balance & Anti‑Abuse
-- **Scan Abuse**: Per‑moon scan cooldown + daily cap + IP throttling server‑side.
-- **JG Abuse**: Per‑gate cooldown; jumping clears fleet orders (ships arrive idle) to avoid infinite loop exploits.
-- **Parking Abuse**: Optional docking fees on moons are **not** used (keep classic feel). Instead rely on discoverability limits.
-- **RIP Spam**: Hard min flight time and launch cooldown per target coordinate.
-
----
-
-## 8) Server Data Model (Relational Sketch)
-- `celestial (id, owner_id, type: {planet, moon}, planet_id_fk, coordinates, slot, created_at, diameter_km, base_fields, fields_used, fields_total)`
-- `moon_building (moon_id, building_type, level)`  
-  `building_type ∈ {lunar_base, sensor_phalanx, jump_gate, shipyard, robotics, nanite, [missile_silo?], [terraformer?]}`
-- `scan_log (id, moon_id, actor_id, ts, range_left, range_right, cost_deut, result_hash)`
-- `jump_gate (moon_id, cooldown_until_ts)`
-- `rip_attack (id, attacker_id, defender_id, moon_id, n_rips, p_destroy, p_lose, outcome, resolved_ts)`
-
----
-
-## 9) API Endpoints (REST/GraphQL sketch)
-- `POST /moons/{moonId}/scan` → {range, cost, results[]} (auth: owner or any player; cost charged to scanner).  
-  Body: `{targetSystem:int}`; server validates SP range and charges `SCAN_COST_DEUT` from scanner’s **current planet** or **moon** fuel tank (design choice: use player global deuterium).
-- `POST /moons/{moonId}/jump` → {cooldownUntil, shipsMoved[]}  
-  Body: `{toMoonId, shipManifest:{shipType:int}}` (server: validate ownership both sides, JG ready, strip resources).
-- `POST /rips/destroyMoon` → mission scheduling; response includes ETA.  
-  Body: `{originPlanetId, targetCoords, rips:int, speed:float}`.
-- `GET /moons/{moonId}` → public info (`diameter`, has SP/JG, owner alias) with privacy filters.
-
----
-
-## 10) Client/UI Behaviors
-- **Galaxy View**: Moon icon next to planet; tooltip shows `diameter` and `owner` if scouted previously.
-- **Moon Overview**: Fields bar (`used/total`), building list, JG panel (destination picker with cooldown clock), SP panel (scan slider: `target system` within range, deut cost).
-- **SP Results Modal**: Table of legs: `{mission, origin, dest, arrival_ts, return_ts?, speed_factor}`; export to clipboard; log keeps last N scans.
-- **JG Modal**: Ship picklist, “empty cargo” warning, destination dropdown of owned moons with ready gates.
-- **Destroy Moon Mission**: Dedicated tooltip that explains risk ranges given `n` RIPs and target `d`.
-
----
-
-## 11) Tech & Requirements (Default)
-- **Sensor Phalanx**: LB≥1, Computer Tech≥8.
-- **Jump Gate**: LB≥1, Hyperspace Tech≥7, Shipyard≥1.
-- **RIP (Death Star)**: Hyperspace Drive≥6, Graviton Tech≥1 (ship unlock), Shipyard≥12 (typical classic‑like gating).
-
----
-
-## 12) Timings & Costs (Suggested Defaults)
-- **Lunar Base**: base 20k/40k/0; x2 growth; build time uses classic formula with Robotics/Nanite.
-- **Sensor Phalanx**: base 20k/40k/20k; x2 growth; no upkeep; scan cost 5k deut.
-- **Jump Gate**: base 2M/4M/2M; x2 growth; cooldown 60 min.
-- **Shipyard/Robotics/Nanite**: identical to planet but independent levels.
-
----
-
-## 13) Edge Cases & Rules Clarifications
-- **Multiple Moons per Planet**: **Not allowed**. One planet ↔ one moon max.
-- **Colonization Slot**: Moon doesn’t occupy an extra colonization slot; it’s attached to its planet.
-- **Deletion**: On account deletion, moons follow planet deletion.
-- **SP on Vacation Mode**: Scanning allowed? **Default**: disabled to reduce passive intel.
-- **Rebuild After Destruction**: If the moon is destroyed, the coordinate becomes eligible for a new moonchance in future battles.
-
----
-
-## 14) Tuning Matrix (Playtest Knobs)
-- `MOONCHANCE_UNIT`, `MOONCHANCE_CAP`  
-- `DIAM_MIN/DIAM_MAX/BASE_DIAM/SIZE_PER_%/SIZE_JITTER`  
-- `FIELDS_PER_LB`, `LB_MAX`  
-- `SP range formula`, `SCAN_COST_DEUT`, `SCAN_COOLDOWN`, `DAILY_SCAN_CAP`  
-- `JG_COOLDOWN` (and optional capacity)  
-- RIP destruction model coefficients `A`, `B`; min flight times; launch cooldowns.
-
----
-
-## 15) QA/Tests (Acceptance)
-- **Acquisition**: Given debris 2,000,000 metal+crystal → `moonchance_pct=20` → roll success spawns moon with diameter within bounds.
-- **Fields**: LB level 1 → total fields increases by `+2` net; building queue blocks when `used == total`.
-- **SP Range**: Level 3 → scans ±8 systems.
-- **SP Visibility**: Planet↔planet legs visible; moon↔anything legs invisible.
-- **JG**: Jump between two owned moons with ready gates, ships arrive instantly, resources are not transferred, both gates enter cooldown.
-- **RIP**: With fixed seed, simulate 10k attempts vs a 5,000 km moon with 5 RIPs → empirical p_destroy within ±2% of formula.
-
----
-
-## 16) Migration/Config
-- All knobs exposed in `server.balance.yml` under `moons:` namespace. Client reads readonly mirror (`/meta/balance`) for tooltips.
-
----
-
-## 17) Roadmap & Variants
-- **Variant**: Add limited moon resource “Outpost” (very low‑yield) for non‑classic servers.  
-- **Variant**: Phalanx “Interdict” module (temporary no‑scan bubble) using rare items (event‑only).  
-- **Variant**: JG alliance sharing (with roles/ACLs) on special universes.
-
+The earlier text offered these as ideas. None is adopted: moon terraformer, missile silo on moons, small moon mines ("Outpost"), a scan blocker ("Interdict"), gates shared by an alliance, and a tonnage limit per jump.

@@ -1,11 +1,226 @@
-//! Combat and espionage reports. Built by R3.
+//! Combat and espionage reports. Someone else's report answers 404, like one
+//! that does not exist.
 
-use axum::Router;
+use axum::extract::{Path, Query};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Extension, Router};
+use platform_db::{
+    CombatReportRow, CombatReportSide, CombatReportSummaryRow, Database, EspionageReportRow,
+};
+use serde::Deserialize;
 
-use crate::authorization::RouteAuthorization;
+use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_found, service_unavailable, success};
 
-pub const POLICIES: &[RouteAuthorization] = &[];
+const DEFAULT_PAGE: i64 = 25;
+
+#[derive(Debug, Deserialize)]
+struct PageQuery {
+    /// Id of the last report of the previous page.
+    before: Option<i32>,
+    limit: Option<i64>,
+}
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/reports/combat", ActorPolicy::Player),
+    rule!("GET", "/api/reports/combat/:report_id", ActorPolicy::Player),
+    rule!("GET", "/api/reports/espionage", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/reports/espionage/:report_id",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/reports/combat", get(list_combat_handler))
+        .route("/api/reports/combat/:report_id", get(get_combat_handler))
+        .route("/api/reports/espionage", get(list_espionage_handler))
+        .route(
+            "/api/reports/espionage/:report_id",
+            get(get_espionage_handler),
+        )
+}
+
+async fn list_combat_handler(
+    AuthUser(user): AuthUser,
+    Query(page): Query<PageQuery>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    match database
+        .combat_reports_for_user(
+            &user.user_id,
+            universe_id,
+            page.before,
+            page.limit.unwrap_or(DEFAULT_PAGE),
+        )
+        .await
+    {
+        Ok(reports) => success(reports.iter().map(combat_summary).collect::<Vec<_>>()),
+        Err(error) => failed(&error),
+    }
+}
+
+async fn get_combat_handler(
+    AuthUser(user): AuthUser,
+    Path(report_id): Path<String>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    match database
+        .combat_report_for_user(&user.user_id, universe_id, &report_id)
+        .await
+    {
+        Ok(Some(report)) => success(combat_payload(&report)),
+        Ok(None) => not_found("Report not found"),
+        Err(error) => failed(&error),
+    }
+}
+
+async fn list_espionage_handler(
+    AuthUser(user): AuthUser,
+    Query(page): Query<PageQuery>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    match database
+        .espionage_reports_for_user(
+            &user.user_id,
+            universe_id,
+            page.before,
+            page.limit.unwrap_or(DEFAULT_PAGE),
+        )
+        .await
+    {
+        Ok(reports) => success(reports.iter().map(espionage_payload).collect::<Vec<_>>()),
+        Err(error) => failed(&error),
+    }
+}
+
+async fn get_espionage_handler(
+    AuthUser(user): AuthUser,
+    Path(report_id): Path<String>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    match database
+        .espionage_report_for_user(&user.user_id, universe_id, &report_id)
+        .await
+    {
+        Ok(Some(report)) => success(espionage_payload(&report)),
+        Ok(None) => not_found("Report not found"),
+        Err(error) => failed(&error),
+    }
+}
+
+fn combat_summary(report: &CombatReportSummaryRow) -> serde_json::Value {
+    serde_json::json!({
+        "reportId": report.id,
+        "role": report.role,
+        "winner": report.winner,
+        "opponent": report.opponent,
+        "foughtAt": report.fought_at_unix,
+        "target": {
+            "kind": report.target_kind,
+            "galaxy": report.galaxy,
+            "system": report.system,
+            "position": report.position
+        },
+        "loot": {
+            "metal": report.loot_metal,
+            "crystal": report.loot_crystal,
+            "deuterium": report.loot_deuterium
+        },
+        "debris": {"metal": report.debris_metal, "crystal": report.debris_crystal}
+    })
+}
+
+fn combat_payload(report: &CombatReportRow) -> serde_json::Value {
+    let mut payload = combat_summary(&report.summary);
+    payload["attacker"] = side_payload(&report.attacker);
+    payload["defender"] = side_payload(&report.defender);
+    payload["rounds"] = report.rounds.clone();
+    payload["defensesRebuilt"] = serde_json::json!(report.defense_rebuilt);
+    payload["moonDestruction"] = serde_json::json!(report.moon_destruction);
+    payload
+}
+
+fn side_payload(side: &CombatReportSide) -> serde_json::Value {
+    serde_json::json!({
+        "playerId": side.user_id,
+        "username": side.username,
+        "technology": side.technology,
+        "forces": side.forces,
+        "losses": side.losses
+    })
+}
+
+/// `null` means "not revealed". `unknown` names those categories, so that no
+/// client has to guess.
+fn espionage_payload(report: &EspionageReportRow) -> serde_json::Value {
+    let unknown = [
+        ("ships", report.ships.is_none()),
+        ("defenses", report.defenses.is_none()),
+        ("buildings", report.buildings.is_none()),
+        ("research", report.research.is_none()),
+    ]
+    .into_iter()
+    .filter_map(|(category, hidden)| hidden.then_some(category))
+    .collect::<Vec<_>>();
+    serde_json::json!({
+        "reportId": report.id,
+        "createdAt": report.created_at_unix,
+        "target": {
+            "username": report.target_username,
+            "kind": report.target_kind,
+            "galaxy": report.galaxy,
+            "system": report.system,
+            "position": report.position
+        },
+        "detailLevel": report.detail_level,
+        "probesSent": report.probes_sent,
+        "resources": report.resources,
+        "ships": report.ships,
+        "defenses": report.defenses,
+        "buildings": report.buildings,
+        "research": report.research,
+        "unknown": unknown
+    })
+}
+
+fn failed(error: &str) -> Response {
+    tracing::error!(%error, "report query failed");
+    unavailable()
+}
+
+fn unavailable() -> Response {
+    service_unavailable("Reports are unavailable")
+}
+
+fn universe_required() -> Response {
+    bad_request("Reports require a universe-scoped session")
 }

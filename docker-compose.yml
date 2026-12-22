@@ -113,10 +113,20 @@ services:
       AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?AUTH_JWT_SIGNING_KEY_ID must select the active signing key}
       AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?AUTH_JWT_PRIVATE_KEY_BASE64 must be provisioned only to rust-api-gateway}
       AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
+      AUTH_ACTION_TOKEN_KEY: ${AUTH_ACTION_TOKEN_KEY:?AUTH_ACTION_TOKEN_KEY must contain at least 32 random bytes}
+      AUTH_SECOND_FACTOR_KEYS: ${AUTH_SECOND_FACTOR_KEYS:?AUTH_SECOND_FACTOR_KEYS must be id:base64-key with 32 random bytes}
+      COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 must decode to at least 32 secret bytes}
+      # Only the site may name the browser it speaks for. By host name, because
+      # requests to the published port arrive from the network's own gateway
+      # address, which an address range would trust as well.
+      TRUSTED_PROXIES: rust-web-frontend
       PLATFORM_EVENTS_SERVICE_TOKEN: ${API_GATEWAY_REALTIME_PUBLISH_TOKEN:?API_GATEWAY_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
+      # Analytics events go through the broker. Without it the gateway stores
+      # each one itself.
+      RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
       PRIVACY_POLICY_VERSION: ${PRIVACY_POLICY_VERSION:-privacy-v1}
       PRIVACY_REQUEST_IP_PEPPER: ${PRIVACY_REQUEST_IP_PEPPER:?PRIVACY_REQUEST_IP_PEPPER must contain at least 32 random bytes}
       PRIVACY_EXPORT_ACTIVE_KEY_ID: ${PRIVACY_EXPORT_ACTIVE_KEY_ID:?PRIVACY_EXPORT_ACTIVE_KEY_ID must select a versioned v1 key}
@@ -147,6 +157,7 @@ services:
       AUTH_EXPECTED_AUDIENCE: app-web-frontend
       PORT: 3005
       API_GATEWAY_URL: http://rust-api-gateway:3000
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
     ports:
@@ -200,6 +211,7 @@ services:
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-bot-api
+      API_GATEWAY_URL: http://rust-api-gateway:3000
       RUST_LOG: info
       PORT: 4001
     ports:

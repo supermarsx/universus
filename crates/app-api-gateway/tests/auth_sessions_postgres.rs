@@ -37,6 +37,25 @@ fn request(
     request
 }
 
+/// The body of an authentication answer, with the tokens from its headers
+/// added under the names the assertions use. The body itself must hold none.
+async fn auth_answer(response: axum::response::Response) -> Value {
+    let headers = response.headers().clone();
+    let mut body = json_body(response).await;
+    for (field, name) in [
+        ("token", platform_auth::ACCESS_TOKEN_HEADER),
+        ("refreshToken", platform_auth::REFRESH_TOKEN_HEADER),
+    ] {
+        assert!(body["data"].get(field).is_none(), "{field} is in the body");
+        if let Some(value) = headers.get(name) {
+            let value = value.to_str().unwrap();
+            assert!(!body.to_string().contains(value));
+            body["data"][field] = json!(value);
+        }
+    }
+    body
+}
+
 async fn json_body(response: axum::response::Response) -> Value {
     let bytes = to_bytes(response.into_body()).await.unwrap();
     serde_json::from_slice(&bytes).unwrap()
@@ -64,7 +83,7 @@ async fn login(
         .await
         .unwrap();
     let status = response.status();
-    (status, json_body(response).await)
+    (status, auth_answer(response).await)
 }
 
 async fn register(
@@ -91,7 +110,7 @@ async fn register(
         .await
         .unwrap();
     let status = response.status();
-    (status, json_body(response).await)
+    (status, auth_answer(response).await)
 }
 
 async fn refresh(app: &axum::Router, token: &str, ip: [u8; 4]) -> (StatusCode, Value) {
@@ -107,7 +126,7 @@ async fn refresh(app: &axum::Router, token: &str, ip: [u8; 4]) -> (StatusCode, V
         .await
         .unwrap();
     let status = response.status();
-    (status, json_body(response).await)
+    (status, auth_answer(response).await)
 }
 
 fn auth_data(body: &Value, field: &str) -> String {
@@ -445,6 +464,22 @@ async fn durable_session_rotation_replay_invalidation_and_throttling_journey() {
         .await
         .unwrap();
     assert_eq!(restricted.status(), StatusCode::UNAUTHORIZED);
+    // A restricted player may sign in again, for privacy functions only.
+    let (status, restricted_login) =
+        login(&app, "auth@example.test", "CorrectHorse1", [192, 0, 2, 15]).await;
+    assert_eq!(status, StatusCode::OK, "{restricted_login}");
+    let game = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/api/account/resources",
+            Some(&auth_data(&restricted_login, "token")),
+            None,
+            [192, 0, 2, 15],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(game.status(), StatusCode::FORBIDDEN);
     client
         .execute(
             "UPDATE users SET privacy_restriction_active = FALSE,

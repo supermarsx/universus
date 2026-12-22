@@ -1,13 +1,15 @@
 use axum::extract::{Path, Query};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use serde::{Deserialize, Serialize};
+use platform_db::{Database, SettingChangeError, SettingRow};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-use crate::auth_guard::BearerToken;
+use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_found, success};
-use crate::state::{AppState, ConfigParameterSnapshot};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
 #[derive(Debug, Deserialize)]
 struct ParametersQuery {
@@ -17,22 +19,19 @@ struct ParametersQuery {
 
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
-    limit: Option<usize>,
+    key: Option<String>,
+    limit: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct UpdateParameterRequest {
-    value: serde_json::Value,
+    value: Value,
     reason: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigCategory {
-    category: String,
-    parameter_count: usize,
-    modified_count: usize,
+#[derive(Debug, Default, Deserialize)]
+struct ResetRequest {
+    reason: Option<String>,
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
@@ -40,6 +39,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!(
         "GET",
         "/api/config/categories/:category",
+        ActorPolicy::Admin
+    ),
+    rule!(
+        "POST",
+        "/api/config/categories/:category/reset",
         ActorPolicy::Admin
     ),
     rule!("GET", "/api/config/game-config", ActorPolicy::Admin),
@@ -52,6 +56,13 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/config/parameters", ActorPolicy::Admin),
     rule!("GET", "/api/config/parameters/:key", ActorPolicy::Admin),
     rule!("PUT", "/api/config/parameters/:key", ActorPolicy::Admin),
+    rule!(
+        "POST",
+        "/api/config/parameters/:key/reset",
+        ActorPolicy::Admin
+    ),
+    rule!("GET", "/api/meta/balance", ActorPolicy::Player),
+    rule!("GET", "/meta/balance", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
@@ -61,165 +72,264 @@ pub fn router() -> Router {
             "/api/config/categories/:category",
             get(category_parameters_handler),
         )
+        .route(
+            "/api/config/categories/:category/reset",
+            post(reset_category_handler),
+        )
         .route("/api/config/parameters", get(parameters_handler))
         .route("/api/config/parameters/:key", get(parameter_handler))
         .route("/api/config/parameters/:key", put(update_parameter_handler))
+        .route(
+            "/api/config/parameters/:key/reset",
+            post(reset_parameter_handler),
+        )
         .route("/api/config/game-config", get(game_config_handler))
         .route("/api/config/history", get(config_history_handler))
         .route(
             "/api/config/game-config/refresh",
             post(game_config_refresh_handler),
         )
+        .route("/api/meta/balance", get(public_balance_handler))
+        .route("/meta/balance", get(public_balance_handler))
 }
 
-async fn list_categories_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let _ = token;
-    let parameters = app_state.config_parameters(None);
+type Handled = Result<Response, Rejection>;
 
-    let mut grouped = std::collections::BTreeMap::<String, ConfigCategory>::new();
-    for parameter in parameters {
-        let entry = grouped
-            .entry(parameter.category.clone())
-            .or_insert(ConfigCategory {
-                category: parameter.category.clone(),
-                parameter_count: 0,
-                modified_count: 0,
-            });
-        entry.parameter_count += 1;
-        if parameter.value != parameter.default_value {
-            entry.modified_count += 1;
+fn connected(database: Option<Database>) -> Result<Database, Rejection> {
+    database.ok_or_else(|| service_unavailable("Settings are unavailable").into())
+}
+
+/// Changes are recorded under the signed-in account.
+fn administrator(user: &AuthUser) -> Result<i32, Rejection> {
+    user.0.user_id.parse().map_err(|_| {
+        let body = json!({
+            "success": false,
+            "error": "Settings can only be changed from an account",
+        });
+        (StatusCode::FORBIDDEN, Json(body)).into_response().into()
+    })
+}
+
+fn refusal(error: SettingChangeError) -> Rejection {
+    match error {
+        SettingChangeError::NotFound => not_found("Setting not found"),
+        SettingChangeError::Invalid(message) => bad_request(&message),
+        SettingChangeError::NotEditable => conflict("This setting cannot be changed"),
+        SettingChangeError::Database(message) => {
+            tracing::error!(error = %message, "settings query failed");
+            service_unavailable("Settings are unavailable")
         }
     }
-
-    success(grouped.into_values().collect::<Vec<_>>())
+    .into()
 }
 
-async fn category_parameters_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Path(category): Path<String>,
-) -> Response {
-    let _ = token;
-    success(parameter_payloads(
-        app_state.config_parameters(Some(category.as_str())),
-    ))
-}
-
-async fn parameters_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Query(query): Query<ParametersQuery>,
-) -> Response {
-    let _ = token;
-    let mut parameters = app_state.config_parameters(query.category.as_deref());
-
-    if let Some(search) = query.search {
-        let needle = search.to_lowercase();
-        parameters.retain(|parameter| {
-            parameter.key.to_lowercase().contains(&needle)
-                || parameter.description.to_lowercase().contains(&needle)
-        });
-    }
-
-    success(parameter_payloads(parameters))
-}
-
-async fn parameter_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Path(key): Path<String>,
-) -> Response {
-    let _ = token;
-    match app_state.config_parameter(&key) {
-        Some(parameter) => success(parameter_payload(parameter)),
-        None => not_found("Parameter not found"),
-    }
-}
-
-async fn update_parameter_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Path(key): Path<String>,
-    Json(payload): Json<UpdateParameterRequest>,
-) -> Response {
-    let _ = token;
-    let value = if let Some(value) = payload.value.as_str() {
-        value.to_string()
-    } else {
-        payload.value.to_string()
-    };
-    let reason = payload
-        .reason
-        .unwrap_or_else(|| "Manual configuration update".to_string());
-
-    match app_state.update_config_parameter(&key, value, reason) {
-        Ok(parameter) => success(parameter_payload(parameter)),
-        Err(message) if message == "Parameter not found" => not_found(message),
-        Err(message) => bad_request(message),
-    }
-}
-
-async fn game_config_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let _ = token;
-    let parameters = app_state.config_parameters(None);
-    success(serde_json::json!({
-        "snapshotVersion": "rust-v1",
-        "parameters": parameter_payloads(parameters)
-    }))
-}
-
-async fn game_config_refresh_handler(
-    BearerToken(token): BearerToken,
-    Extension(_app_state): Extension<AppState>,
-) -> Response {
-    let _ = token;
-    success(serde_json::json!({
-        "refreshed": true,
-        "snapshotVersion": "rust-v1"
-    }))
-}
-
-async fn config_history_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Query(query): Query<HistoryQuery>,
-) -> Response {
-    let _ = token;
-    let limit = query.limit.unwrap_or(100);
-    let history = app_state.config_history(limit);
-    success(
-        history
+async fn list_categories_handler(Extension(database): Extension<Option<Database>>) -> Handled {
+    let categories = connected(database)?
+        .setting_categories()
+        .await
+        .map_err(refusal)?;
+    Ok(success(
+        categories
             .into_iter()
-            .map(|entry| {
-                serde_json::json!({
-                    "changeId": entry.change_id,
-                    "parameterKey": entry.parameter_key,
-                    "oldValue": entry.old_value,
-                    "newValue": entry.new_value,
-                    "reason": entry.reason
+            .map(|category| {
+                json!({
+                    "category": category.category,
+                    "displayName": category.display_name,
+                    "description": category.description,
+                    "parameterCount": category.setting_count,
+                    "modifiedCount": category.modified_count,
                 })
             })
             .collect::<Vec<_>>(),
-    )
+    ))
 }
 
-fn parameter_payloads(parameters: Vec<ConfigParameterSnapshot>) -> Vec<serde_json::Value> {
-    parameters.into_iter().map(parameter_payload).collect()
+async fn category_parameters_handler(
+    Extension(database): Extension<Option<Database>>,
+    Path(category): Path<String>,
+) -> Handled {
+    let settings = connected(database)?
+        .settings(Some(&category))
+        .await
+        .map_err(refusal)?;
+    Ok(success(parameter_payloads(settings)))
 }
 
-fn parameter_payload(parameter: ConfigParameterSnapshot) -> serde_json::Value {
-    serde_json::json!({
-        "key": parameter.key,
-        "category": parameter.category,
-        "value": parameter.value,
-        "defaultValue": parameter.default_value,
-        "dataType": parameter.data_type,
-        "description": parameter.description
+async fn reset_category_handler(
+    user: AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(category): Path<String>,
+    payload: Option<Json<ResetRequest>>,
+) -> Handled {
+    let database = connected(database)?;
+    let changed_by = administrator(&user)?;
+    let reason = payload.and_then(|Json(payload)| payload.reason);
+    let settings = database
+        .reset_setting_category(&category, changed_by, reason.as_deref())
+        .await
+        .map_err(refusal)?;
+    Ok(success(parameter_payloads(settings)))
+}
+
+async fn parameters_handler(
+    Extension(database): Extension<Option<Database>>,
+    Query(query): Query<ParametersQuery>,
+) -> Handled {
+    let mut settings = connected(database)?
+        .settings(query.category.as_deref())
+        .await
+        .map_err(refusal)?;
+    if let Some(search) = query.search {
+        let needle = search.to_lowercase();
+        settings.retain(|setting| {
+            [&setting.key, &setting.name, &setting.description]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&needle))
+        });
+    }
+    Ok(success(parameter_payloads(settings)))
+}
+
+async fn parameter_handler(
+    Extension(database): Extension<Option<Database>>,
+    Path(key): Path<String>,
+) -> Handled {
+    let setting = connected(database)?.setting(&key).await.map_err(refusal)?;
+    Ok(success(parameter_payload(setting)))
+}
+
+async fn update_parameter_handler(
+    user: AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(key): Path<String>,
+    Json(payload): Json<UpdateParameterRequest>,
+) -> Handled {
+    let database = connected(database)?;
+    let changed_by = administrator(&user)?;
+    let value = match payload.value {
+        Value::Null => return Err(bad_request("value is required").into()),
+        Value::String(value) => value,
+        value => value.to_string(),
+    };
+    let setting = database
+        .set_setting(&key, &value, changed_by, payload.reason.as_deref())
+        .await
+        .map_err(refusal)?;
+    Ok(success(parameter_payload(setting)))
+}
+
+async fn reset_parameter_handler(
+    user: AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(key): Path<String>,
+    payload: Option<Json<ResetRequest>>,
+) -> Handled {
+    let database = connected(database)?;
+    let changed_by = administrator(&user)?;
+    let reason = payload.and_then(|Json(payload)| payload.reason);
+    let setting = database
+        .reset_setting(&key, changed_by, reason.as_deref())
+        .await
+        .map_err(refusal)?;
+    Ok(success(parameter_payload(setting)))
+}
+
+async fn game_config_handler(Extension(database): Extension<Option<Database>>) -> Handled {
+    let database = connected(database)?;
+    // Read first: a change in between makes the revision too old, never too new.
+    let revision = database.settings_revision().await.map_err(refusal)?;
+    let settings = database.settings(None).await.map_err(refusal)?;
+    Ok(success(json!({
+        "revision": revision,
+        "parameters": parameter_payloads(settings),
+    })))
+}
+
+/// Services read settings when they use them, so there is nothing to reload.
+/// Answers with the revision in force.
+async fn game_config_refresh_handler(Extension(database): Extension<Option<Database>>) -> Handled {
+    let revision = connected(database)?
+        .settings_revision()
+        .await
+        .map_err(refusal)?;
+    Ok(success(json!({ "revision": revision, "cached": false })))
+}
+
+async fn config_history_handler(
+    Extension(database): Extension<Option<Database>>,
+    Query(query): Query<HistoryQuery>,
+) -> Handled {
+    let history = connected(database)?
+        .setting_history(query.key.as_deref(), query.limit.unwrap_or(100))
+        .await
+        .map_err(refusal)?;
+    Ok(success(
+        history
+            .into_iter()
+            .map(|change| {
+                json!({
+                    "changeId": change.change_id,
+                    "parameterKey": change.key,
+                    "kind": change.kind,
+                    "oldValue": change.old_value,
+                    "newValue": change.new_value,
+                    "changedBy": change.changed_by,
+                    "changedByUsername": change.changed_by_username,
+                    "reason": change.reason,
+                    "changedAt": change.changed_at_unix,
+                })
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// The values in force that players may see, typed, for tooltips.
+async fn public_balance_handler(Extension(database): Extension<Option<Database>>) -> Handled {
+    let database = connected(database)?;
+    let revision = database.settings_revision().await.map_err(refusal)?;
+    let settings = database.public_settings().await.map_err(refusal)?;
+    let values = settings
+        .into_iter()
+        .map(|setting| {
+            let value = typed_value(&setting);
+            (setting.key, value)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    Ok(success(json!({ "revision": revision, "settings": values })))
+}
+
+fn typed_value(setting: &SettingRow) -> Value {
+    let Some(value) = &setting.value else {
+        return Value::Null;
+    };
+    match setting.data_type.as_str() {
+        "number" | "boolean" | "json" => {
+            serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.clone()))
+        }
+        _ => Value::String(value.clone()),
+    }
+}
+
+fn parameter_payloads(settings: Vec<SettingRow>) -> Vec<Value> {
+    settings.into_iter().map(parameter_payload).collect()
+}
+
+/// `value` and `defaultValue` are null for a secret.
+fn parameter_payload(setting: SettingRow) -> Value {
+    json!({
+        "key": setting.key,
+        "category": setting.category,
+        "name": setting.name,
+        "description": setting.description,
+        "dataType": setting.data_type,
+        "value": setting.value,
+        "defaultValue": setting.default_value,
+        "minValue": setting.min_value,
+        "maxValue": setting.max_value,
+        "integer": setting.is_integer,
+        "modified": setting.is_modified,
+        "editable": setting.is_editable,
+        "public": setting.is_public,
+        "secret": setting.is_secret,
     })
 }

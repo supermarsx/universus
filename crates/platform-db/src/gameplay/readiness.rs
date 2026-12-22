@@ -94,6 +94,39 @@ impl Database {
                               'colony_ship'
                             )) OR (table_name = 'shipyard_queue' AND column_name = 'quantity')
                           )
+                    )
+                    AND (
+                        SELECT COUNT(*) = 10
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'planets'
+                          AND column_name IN (
+                            'rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon',
+                            'ion_cannon', 'plasma_turret', 'small_shield_dome',
+                            'large_shield_dome', 'anti_ballistic_missile',
+                            'interplanetary_missile'
+                          )
+                    )
+                    AND (
+                        SELECT COUNT(*) = 17
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND ((table_name IN (
+                                  'construction_queue', 'research_queue', 'shipyard_queue'
+                                ) AND column_name IN (
+                                  'attempts', 'next_attempt_at', 'failure_reason',
+                                  'refund_state', 'refunded_at'
+                                ))
+                            OR (table_name = 'shipyard_queue' AND column_name IN (
+                                  'delivered_quantity', 'next_unit_at'
+                                )))
+                    )
+                    AND (
+                        SELECT COUNT(*) = 3
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'player_scores'
+                          AND column_name IN (
+                            'economy_remainder', 'research_remainder', 'military_remainder'
+                          )
                     ) AS ready",
                 &[],
             )
@@ -350,7 +383,12 @@ async fn validate_gameplay_schema_definitions(client: &tokio_postgres::Client) -
         ),
         (
             "shipyard_queue_status_valid",
-            &["status", "legacy_unclassified", "stale_processing"],
+            &[
+                "status",
+                "legacy_unclassified",
+                "stale_processing",
+                "waiting",
+            ],
         ),
         (
             "construction_queue_active_location_valid",

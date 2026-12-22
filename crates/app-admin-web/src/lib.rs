@@ -169,6 +169,14 @@ async fn require_admin(
             )),
         )
             .into_response(),
+        Err(status @ (StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE)) => (
+            status,
+            Html(site.render_error(
+                "Admin unavailable",
+                "Your session cannot open the admin panel right now.",
+            )),
+        )
+            .into_response(),
         Err(_) => (
             StatusCode::UNAUTHORIZED,
             Html(site.render_error("401 — Unauthorized", site.login_prompt())),

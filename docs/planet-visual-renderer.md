@@ -9,31 +9,64 @@ The current Rust prototype lives in `crates/game-planet-visuals`. It already exp
 - `PlanetVisualProfile`: seeded visual metadata such as catalog/archetype keys, planet class, scale band, radius, density/gravity hints, ocean/ice/cloud/atmosphere fractions, rings, palette, and render model.
 - `PlanetRenderer::render_icon`: square transparent orbital planet thumbnail output.
 - `PlanetRenderer::render_banner`: current overview-banner entrypoint. It now delegates to the terrain overview renderer instead of reusing the orbital banner.
-- `PlanetRenderer::render_terrain_overview_with_*`: aspect-aware surface/sky establishing image using a deterministic map anchor, raymarched heightfield, footprint-filtered materials, geometric water Fresnel, finite-shell volumetric clouds, atmosphere, rings, moons, and stars.
-- `PlanetRenderer::render_orbital_banner_with_*`: explicit orbital/full-globe banner with space background, rings, planet, and moon.
-- `PlanetRenderer::render_surface_map`: equirectangular albedo/surface texture output.
-- `PlanetRenderer::render_reflection_map`: lat-long reflection/environment map output.
-- `PlanetRenderer::render_normal_map`, `render_height_map`, `render_vegetation_map`, `render_roughness_map`, `render_ambient_occlusion_map`, and `render_horizon_occlusion_map`: exported material-map products, with compatibility `render_surface_*` aliases.
-- `render_planet` binary: writes prototype PNGs, profile JSON, preview HTML, optional material maps, and optional manifest data under `assets/planet-rust-prototype`.
+- `PlanetRenderer::render_terrain_overview_with_*`: the landscape at a seeded place on the planet, or the cloud tops of a giant (`render_surface_view`).
+- `PlanetRenderer::render_orbital_banner_with_*`: the planet from orbit with rings, moons, stars and nebula, and a calm left side for text (`render_orbital_view`).
+- `render_planet` binary: writes PNGs, profile JSON, preview HTML and an optional manifest under `assets/planet-rust-prototype`.
 - `scripts/prototype/render_planet_matrix.ps1`: batches the binary across presets, qualities, planet sizes, seeds, and requested archetype keys.
 
 The architecture below keeps that crate as the owned rendering library and avoids pushing rendering logic into `app-web-frontend`, `app-api-gateway`, or route handlers.
 
-## Current Implementation Status (2026-07-16)
+## Current Implementation Status
 
-Evidence checked for this status: `crates/game-planet-visuals/src/lib.rs`, `profile.rs`, `catalog.rs`, `modifiers.rs`, `backend.rs`, `gpu.rs`, `pathtrace.rs`, `src/bin/render_planet.rs`, `crates/game-planet-visuals/tests/*.rs`, and `scripts/prototype/render_planet_matrix.ps1`.
 
-Blunt summary: the renderer is no longer just a square icon prototype. It has deterministic CPU raster outputs, a raymarched local heightfield overview, footprint-filtered water and terrain detail, volumetric cloud-shell integration, direction-space reflection environments, AO/horizon-occlusion products, a broad profile/catalog table, material-map exports, size presets, and tiled progress. The canonical prototype remains a CPU raster proof; production GPU acceleration and a fully path-traced archive renderer are still future work.
+Summary: globes, landscapes and orbital views of every archetype come from `src/globe` and `src/vista` on the CPU. The older code for flat surface, reflection and material maps and for path-traced icons was removed with version 32, as nothing in the product used it. GPU rendering is future work.
 
 Implemented renderer outputs:
 
-- `render_icon` produces a transparent square orbital thumbnail. It uses the shared generated maps, planet shading, atmospheric limb approximation, rings when present, sharpening, and optional downscale from native supersampling.
-- `render_banner` currently means terrain overview, not orbital banner. It calls `render_terrain_overview_with_progress`.
-- `render_terrain_overview_with_progress` produces an aspect-aware surface-level overview with a deterministic map anchor, a refined CPU heightfield raymarch, nine-probe limb classification, terrain/water footprint filtering, geometric water Fresnel and capillary detail, finite spherical-shell cloud integration, local shadows and occlusion, atmosphere, rings, moon, sparse stars, distance fog, and tone mapping.
-- `render_orbital_banner_with_progress` remains available for a full-globe space-camera banner with procedural space background, rings, planet, and moon.
-- `render_surface_map` exports an equirectangular albedo texture.
-- `render_reflection_map` exports a lat-long direction-space environment/reflection map sampled from the procedural sky/sun/nebula function without image-space pole seams.
-- `render_planet` writes day/night icons, day/night overview banners, surface and reflection maps, profile JSON, and preview HTML by default. `--emit-material-maps` adds normal, height, vegetation, roughness/wetness, ambient-occlusion, and horizon-occlusion maps. `--emit-physics-maps` adds physics and density maps. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
+- `render_icon` produces a transparent square globe of any archetype, with rings where the profile has them.
+- `render_banner` is the landscape, not the orbital view. It calls `render_terrain_overview_with_progress`.
+- `render_terrain_overview_with_progress` draws the landscape described below at any aspect ratio.
+- `render_orbital_banner_with_progress` draws the orbital view.
+- `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
+
+### Globe renderer (version 32)
+
+`src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
+
+It works per pixel, directly on the sphere, so there is no texture seam and no pole pinch:
+
+1. Relief: height and its slope from eroded, band-limited noise, craters, canyons, ice plates, lava cracks or the bands and storms of giants. Octaves finer than a pixel fade out.
+2. Clouds: a thickness layer with storms, which also casts shadows on the ground.
+3. Shading: marched terrain shadows, valley darkening, sun glint on water only, ring shadows, and single scattering through the air with a sun-depth table.
+4. Resolve: filmic tone curve, downscale, transparency for the outer air, and dither against banding.
+
+To add a family, add a file in `src/globe/families/` that implements `SurfaceModel`, then register it in `GlobeFamily::of`. The module docs there list the steps.
+
+### Landscapes and orbital views
+
+`src/vista/` draws both wide images:
+
+- `render_surface_view(profile, size, SurfaceScene { night, development }, mode)`: candidate places are scored and the best one is drawn. Heights are sampled per pixel column at growing distance, then lit with sun shadows, haze by distance, clouds, and water that mirrors the land and sky. Settlements grow with the development level. Giants show a volumetric cloud sea and no settlement.
+- `render_orbital_view(profile, size, development, mode)`: a large globe to the right, moons or the parent planet, stars and nebula.
+- `render_surface_layer(...)`: single layers of the landscape for checks (`TerrainDiagnosticAov`).
+
+Detail finer than what a pixel covers on the ground is left out, and pixels whose light differs from their neighbours are lit at more points, so steep far slopes stay free of grain. These views smooth their own edges, so supersampling options do not apply to them.
+
+### Equal bytes
+
+An image depends only on its inputs, never on the thread count (`tests/globe_contract.rs`, `tests/vista_contract.rs`). Windows and Linux builds gave identical bytes for globes, landscapes and orbital views of every family. `globe/det.rs` holds the module's own `sin`, `exp`, `powf` and similar, because the system versions differ between platforms; a unit test rejects the standard ones in `src/globe` and `src/vista`.
+
+Contact sheets for visual review (day, quarter, crescent and night, on dark and light):
+
+```powershell
+cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --banners
+cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --gallery
+cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --bench
+```
+
+### Source layout
+
+`lib.rs` keeps the profile and re-exports the public paths. `globe` and `vista` draw the images, `outputs` offers them as `PlanetRenderer`. `options`, `tiles`, `backend` and `gpu` hold render settings, progress and backend selection. `physics`, `geology` and `evolution` describe the planet and draw nothing; `noise` and `math` serve them.
 
 ### Canonical CPU proof and reproducibility
 
@@ -41,35 +74,27 @@ The approved `480p` canonical family under `assets/planet-rust-prototype` was pr
 
 ```powershell
 cargo build -p game-planet-visuals --release --bin render_planet
-target\release\render_planet.exe --backend cpu --renderer raster --preset 480p --quality ultra --supersample 3 --progress quiet --emit-manifest --output-dir target\renderer-promotion-v29-final
+target\release\render_planet.exe --backend cpu --preset 480p --quality ultra --supersample 3 --progress quiet --emit-manifest --output-dir target\renderer-promotion-v32
 ```
 
-The delivered products are a `854x480` day banner, `854x480` night banner, `480x480` day/night icons, and `960x480` surface/reflection maps. The effective native supersampling is `3x` for banners (`2562x1440`, nine spatial raster samples per delivered pixel) and `4x` for icons (`1920x1920`, sixteen spatial raster samples per delivered pixel); the maps render at native resolution. This is the raster path, so no path-tracing sample count applies. On the Windows reference run tied to the promoted files, the complete family took **70.089 seconds wall time** and **63.78 MiB peak RSS**.
+The delivered products are a `854x480` day banner, `854x480` night banner and `480x480` day/night icons. Icons are drawn at `4x` (`1920x1920`). Banners are drawn at native size and smooth their own edges, so the manifest records a banner supersample of `1`. The files must keep their exact bytes, so `assets/planet-rust-prototype/.gitattributes` turns off line-end conversion there.
 
 Renderer AOV validation is intentionally separate from beauty generation:
 
 ```powershell
-target\release\render_planet.exe --backend cpu --renderer raster --progress quiet --diagnostic-aovs-only --output-dir target\renderer-diagnostics-v29-final
+target\release\render_planet.exe --backend cpu --progress quiet --diagnostic-aovs-only --output-dir target\renderer-diagnostics-v32
 cargo test -p game-planet-visuals --test terrain_diagnostic_aov_contract -- --nocapture
 ```
 
-The diagnostic set is `320x180` at `1x`, with a shared nine-probe terrain/sky limb classifier in the transition interval and twelve finite-shell cloud integration steps. The final diagnostic CLI took **40.486 seconds wall time** and **38.92 MiB peak RSS** and reproduced all 14 approved diagnostic files byte-for-byte. The debug contract measured a `35.135/255` maximum atmosphere row jump, `2.894%` fractional-water coverage, `0.04703` Fresnel Laplacian, zero isolated Fresnel spikes, `157/255` cloud peak with `28.299%` occupancy, and `18.284/255` mean geometric-to-shading-normal delta.
+The diagnostic set is `320x180` and holds four greyscale layers of the landscape: distance, water mirror, open sky and cloud cover. The contract test checks that they agree with each other and with the picture.
 
 The canonical manifest is an integrity contract: each image, profile, and preview entry records its byte length and SHA-256 digest. It intentionally omits machine-specific output directories and paths. `canonical_asset_contract` re-reads the promoted files, checks PNG dimensions and preview references, and rejects manifest/hash/profile drift.
-
-Implemented material-map data:
-
-- Internal generated maps include albedo, height, water, clouds, city-light signal, vegetation, biome, roughness, and wetness.
-- Exported map functions are `render_normal_map`, `render_height_map`, `render_vegetation_map`, `render_roughness_map`, `render_ambient_occlusion_map`, and `render_horizon_occlusion_map`.
-- Compatibility aliases exist for `render_surface_normal_map`, `render_surface_height_map`, `render_surface_biome_map`, and `render_surface_roughness_wetness_map`.
-- Material-map tests require deterministic, opaque, nonblank, correctly sized normal, height, vegetation/biome, roughness/wetness, ambient-occlusion, and horizon-occlusion outputs.
-- Not implemented as exported products yet: `surface_metallic`, dedicated `surface_emission`, `material_id`, separate `cloud_alpha`, and dedicated foam/snow/ice/dust/lava heat maps.
 
 Planet type, modifier, and catalog coverage:
 
 - `catalog.rs` and `modifiers.rs` provide broad family coverage, more than 100 typed modifiers, unique IDs, scale metadata, and tests for major family coverage.
 - `profile.rs` has a weighted and forced `PLANET_TYPE_MATRIX` for Mercury/Mars/Venus analogs, ocean/low-water/megacontinent/archipelago/ice-age/greenhouse/post-apocalyptic variants, volcanic/lava/sulfur/acid-cloud worlds, carbon/diamond/iron/chthonian worlds, super-Earth/sub-Neptune/gas-dwarf/gas-giant/hot/cold/Saturn-like/sulfur-rain/diamond-rain/ammonia-storm/ice/helium/puffy giants, rogue/tidally locked/twilight/circumbinary/eccentric worlds, proto/dwarf/exomoon/captured moon entries, and artificial/ecumenopolis entries.
-- The raster renderer now has archetype-specific visual contracts for ultra-vs-standard color strength, gas giant variant banding/storm signatures, sulfur/acid/carbon/ice family separation, ocean artifact rejection, terrain realism, and material-map exports.
+- The raster renderer now has archetype-specific visual contracts for ultra-vs-standard color strength, gas giant variant banding/storm signatures, sulfur/acid/carbon/ice family separation, ocean artifact rejection, and terrain realism.
 - This is real catalog/profile and renderer coverage, not final physically complete simulation. A catalog row being present still does not mean final gas giant fluid dynamics, Venus deck chemistry, Mars dust transport, artificial-world geometry, or production GPU parity is complete.
 
 Resolution, aspect, and 8K guardrail:
@@ -78,23 +103,20 @@ Resolution, aspect, and 8K guardrail:
 - The `render_planet` binary exposes 11 user presets: `480p`, `720p`, `1080p`, `4k`, `8k`, `square-1k`, `square-2k`, `square-4k`, `vertical-720p`, `vertical-1080p`, and `vertical-4k`.
 - The terrain overview camera is aspect-aware. Portrait, square, and landscape renders change the horizon and framing instead of just stretching pixels.
 - Native render validation defines an 8K guardrail of 7680x4320 and 33,177,600 pixels. Oversized native dimensions are rejected by `validate_render_size`, and supersampling is clamped so 8K and 4096-square outputs do not exceed the native budget.
-- Important caveat: validation is not uniformly enforced at every public render entrypoint yet. The binary's 8K equirectangular map dimensions are 8640x4320 for 2:1 maps, so map sizing and the native 8K guardrail still need a final product-by-product policy.
+- Important caveat: validation is not uniformly enforced at every public render entrypoint yet.
 
 Multithreading and progress:
 
-- Tiled rendering exists through `TilePlan`, `RenderExecutionMode`, and `render_tiled_into_canvas`.
+- Globes and wide views split their work over threads through `RenderExecutionMode`; `TilePlan` splits an image for progress reports.
 - `Automatic` uses `thread::available_parallelism`; `MultiThreaded { threads }` honors an explicit thread count; `Serial` forces one worker.
-- Surface map, reflection map, normal map, height map, vegetation map, roughness map, terrain overview, and space-background phases can render by tiles and emit progress.
 - Progress events include phase, tile, completed tiles, completed pixels, total pixels, execution mode, and worker count. The CLI supports `--progress human|json|quiet` and `--threads <count>`.
-- The icon path is effectively serial today. Orbital banner background can be tiled, but the planet/rings/moon drawing phases are still serial canvas operations.
 
 Still-not-final realism gaps:
 
-- AO/horizon occlusion: deterministic AO and horizon-occlusion maps are exported and sampled by the CPU raster path. They remain approximations rather than path-traced cavity and sky-visibility solutions.
+- Occlusion: globes darken valleys and march terrain shadows; landscapes darken by open sky. These are approximations.
 - Backdrop/deep space: there is procedural sky/star/sun/moon/ring/aurora/background work, but not a physically coherent backdrop system. Multi-star lighting, orbital body placement from real orbital data, a structured galaxy plane and dust model, eclipses, orbital debris, and cache-keyed backdrop descriptors remain planned.
-- Terrain-level overview: the banner now raymarches a local heightfield and resolves displaced horizon silhouettes with footprint-filtered detail. It does not yet provide mesh/displacement interchange, path-traced terrain, authored landmark IDs, gas-giant upper-atmosphere cameras, or a serialized `surfaceCamera` manifest block.
+- Terrain-level overview: drawn by `src/vista`, see above. It is an artistic landscape in the planet's own colours, not a cut-out of the globe map: its place is chosen by seed.
 - Atmosphere and lighting: current Rayleigh/Mie limb, terrain haze, and finite-shell volumetric clouds are bounded CPU approximations. Explicit per-gas scattering profiles, multiple scattering, cloud self-shadow integration, multi-star lighting, and physically calibrated exposure/bloom remain planned.
-- Ray tracing/path tracing: the CPU tracer is wired for bounded icons and explicit preview artifacts. It supports deterministic tiled sampling, bounded bounce depth, reflection/refraction feature controls, procedural surface models, direct-light/occlusion terms, and sampled atmosphere/limb optics. The canonical V29 icon/banner family still uses the CPU raster path, and there is no full path-traced terrain banner or archive-quality planet product yet.
 - GPU: `gpu.rs` currently only defines a `WgpuBackend` marker. There is no implemented `wgpu` raster/raymarch/path-trace backend producing renderer outputs.
 
 ## Renderer Model
@@ -104,13 +126,11 @@ Still-not-final realism gaps:
 Core modules to split out as the prototype grows:
 
 - `profile`: creates `PlanetVisualProfile` from game data and stable seeds.
-- `maps`: generates albedo, height/altitude, normal, vegetation/biome, water/wetness, roughness, cloud-alpha, emission/city-light, AO/horizon-occlusion, ring, and atmosphere control maps.
-- `materials`: converts map samples into PBR material parameters such as base color, roughness, metallic, emission, transmission, and phase coefficients.
-- `cpu`: contains the current raster/sphere renderer and the future CPU path tracer.
-- `gpu`: optional future backend using the same profile, maps, camera, light, and material structs.
-- `outputs`: writes icons, thumbnails, overview banners, surface maps, reflection maps, manifests, and cache metadata.
+- `globe` and `vista`: compute height, slope, water, clouds and city light per pixel; there are no stored maps.
+- `gpu`: optional future backend using the same profile, camera, light, and material structs.
+- `outputs`: icons, overview banners and orbital views.
 
-The first production renderer can remain "PBR-ish" raster shading, matching the current prototype: relief normals from height maps, Lambert/Oren-Nayar land shading, water Fresnel/specular response, cloud shadows, city lights on the night side, ACES tone mapping, and deterministic rings/moons. The important boundary is that the data model should already look like a renderer contract, not a frontend drawing helper.
+The first production renderer can remain "PBR-ish" raster shading, matching the current prototype: relief normals from the height function, Lambert/Oren-Nayar land shading, water Fresnel/specular response, cloud shadows, city lights on the night side, ACES tone mapping, and deterministic rings/moons. The important boundary is that the data model should already look like a renderer contract, not a frontend drawing helper.
 
 ## Archetype And Modifier Roadmap
 
@@ -130,7 +150,7 @@ Modifiers should be typed and ordered. A planned stack order:
 1. `identity`: universe, star system, planet identity, seed, renderer version, and output family.
 2. `orbital_context`: star type, multi-star lighting, distance, phase, rings, moons, tidal lock, obliquity, and local sky visibility.
 3. `bulk_body`: radius, gravity, flattening, composition, ocean budget, ice budget, volatile budget, and magnetic/aurora potential.
-4. `archetype_base`: primary archetype and family-specific defaults for maps, materials, atmosphere, and output expectations.
+4. `archetype_base`: primary archetype and family-specific defaults for materials, atmosphere, and output expectations.
 5. `geology`: plate activity, impact age, crater density, volcanism, erosion, mountain frequency, canyon masks, lava tubes, and sediment layers.
 6. `hydrology_cryosphere`: oceans, shorelines, rivers, dunes, glaciers, sea ice, frozen lakes, brine flats, and dry seabeds.
 7. `atmosphere_weather`: pressure, scattering coefficients, haze, clouds, dust storms, sulfur decks, lightning, precipitation, aurora, and gas giant band flow.
@@ -143,13 +163,13 @@ The ordered stack must be serialized in normalized form. Cache keys should inclu
 
 ## Planet-Type Coverage Matrix
 
-The expanded catalog target should be tracked as a coverage matrix, not as an informal wishlist. Each row below needs declared archetype IDs, modifier IDs, supported output families, material-map expectations, cache-key inputs, and test fixtures before the row can be marked covered. Catalog validation should fail when a required row has no concrete entries, when example variants lack renderable manifests, or when tests do not exercise the required output families.
+The expanded catalog target should be tracked as a coverage matrix, not as an informal wishlist. Each row below needs declared archetype IDs, modifier IDs, supported output families, cache-key inputs, and test fixtures before the row can be marked covered. Catalog validation should fail when a required row has no concrete entries, when example variants lack renderable manifests, or when tests do not exercise the required output families.
 
 | Coverage family | Required examples | Catalog/test enforcement |
 | --- | --- | --- |
 | Terrestrial | rocky, desert, tundra, jungle, cratered, super-Earth, dry tomb world | Must cover terrain height, albedo, roughness, atmosphere/no-atmosphere variants, orbital thumbnail, and surface overview outputs. |
 | Earth-like variants | temperate Earth analog, continental, archipelago, high-vegetation, arid inhabited, polluted, terraformed | Must cover ocean/land masks, vegetation/city-light modifiers, cloud layers, atmosphere scattering, and civilization overlays. |
-| Ocean/water/steam/hycean | ocean world, water world, steam world, hycean world, deep ocean super-Earth, storm ocean | Must cover water depth, foam/shore behavior where land exists, thick atmosphere or steam haze, reflection maps, and overview camera rules for sparse land. |
+| Ocean/water/steam/hycean | ocean world, water world, steam world, hycean world, deep ocean super-Earth, storm ocean | Must cover water depth, foam/shore behavior where land exists, thick atmosphere or steam haze, water reflections, and overview camera rules for sparse land. |
 | Ice shell/cryogenic | ice shell, Europa-like, cryogenic desert, nitrogen/methane ice, snowball, subsurface-ocean candidate | Must cover ice/snow maps, low-sun lighting, cracks/ridges, cryovolcanic hints, thin/no atmosphere variants, and AO on ridged terrain. |
 | Volcanic/lava/sulfur | lava world, Io-like sulfur world, basalt plains, caldera fields, ash world, resurfaced young crust | Must cover emissive lava maps, sulfur/ash materials, plume/cloud interaction, bloom policy, night-side rendering, and heat-haze flags. |
 | Venus/Mars/Mercury analogs | Venus analog, Mars analog, Mercury analog, dusty Mars storm, Venus runaway greenhouse, Mercury crater field | Must cover family-specific atmosphere pressure, haze/cloud rules, crater/dune/canyon maps, terminator behavior, and no-atmosphere hard-shadow cases. |
@@ -164,7 +184,7 @@ The matrix is a contract for catalog and test coverage. A new archetype family s
 
 ## Output Families
 
-Planet visuals are not one interchangeable render at different sizes. The overview banner is a terrain-level/surface establishing view for the selected planet. It should use a terrain camera placed close enough to show local landforms, coastlines, ice, vegetation, or settlement hints while still framing the horizon and atmosphere as first-read signals. The surface view should sample a local biome patch from the deterministic maps, then shade it with local altitude changes, terrain normals, vegetation masks, water/wetness masks, roughness, reflections, cloud shadows, emission/city lights, and sky visibility. Rings and moons should appear in the sky when the profile supports them, with their placement derived from the same orbital data used by other outputs.
+Planet visuals are not one interchangeable render at different sizes. The overview banner is a terrain-level/surface establishing view for the selected planet. It should use a terrain camera placed close enough to show local landforms, coastlines, ice, vegetation, or settlement hints while still framing the horizon and atmosphere as first-read signals. The surface view should shade the chosen place with local altitude changes, terrain normals, vegetation masks, water/wetness masks, roughness, reflections, cloud shadows, emission/city lights, and sky visibility. Rings and moons should appear in the sky when the profile supports them, with their placement derived from the same orbital data used by other outputs.
 
 Orbital planet renders are separate products. `PlanetIcon`, `GalaxyThumbnail`, and future detail/orbital outputs should keep the external space-camera view of the full globe, rings, moons, phase, and transparent or compact backgrounds. They are optimized for recognition in dense UI surfaces, not for establishing what it feels like to stand near the planet surface.
 
@@ -172,17 +192,14 @@ This distinction should be visible in cache output names and manifests. The over
 
 ## Ultra-Realistic Surface Overview Rendering
 
-The final overview banner should be a cinematic surface-level image generated from the same deterministic planet data as the orbital outputs. It should not be a flat surface texture with a sky gradient. The planned rendering path is:
+The final overview banner should be a cinematic surface-level image generated from the same deterministic planet data as the orbital outputs. `src/vista` draws the terrain. Steps still open or only partly done:
 
 1. Select a deterministic surface anchor from the profile: latitude, longitude, biome/material region, time/phase, camera altitude, look direction, focal length, and horizon target.
-2. Build a local terrain tile from global maps plus high-frequency procedural detail: height, slope, curvature, erosion, water depth, snow/ice thickness, lava crust, dust, rock strata, vegetation/city masks, and feature IDs.
-3. Render the foreground with a heightfield or raymarched surface camera. A fast raster heightfield is acceptable for previews; the high-quality path should raymarch or path trace displaced terrain so ridgelines, craters, dunes, lava channels, glaciers, and shorelines have real silhouettes.
-4. Shade materials from explicit map products: albedo, height/altitude, normal, vegetation/biome mask, water/wetness, roughness, metallic, cloud alpha/shadow, emission/city lights, AO/horizon occlusion, foam, snow, ice, dust, ash, lava heat, and material ID.
-5. Add atmosphere and weather in depth order: ground fog, dust/sulfur haze, cloud shadows, storm fronts, volumetric shafts where affordable, and horizon scattering.
-6. Composite deterministic sky/backdrop elements: sun or suns, moons, rings, aurora, galaxy plane, nebula color wash, starfield, orbital debris, and distant bodies.
-7. Apply physically motivated post-processing: exposure, ACES or equivalent tone mapping, bloom only from emissive/lava/city/highlight sources, color management, and final anti-aliased downscale.
+2. Add atmosphere and weather in depth order: ground fog, dust/sulfur haze, cloud shadows, storm fronts, volumetric shafts where affordable, and horizon scattering.
+3. Composite deterministic sky/backdrop elements: sun or suns, moons, rings, aurora, galaxy plane, nebula color wash, starfield, orbital debris, and distant bodies.
+4. Apply physically motivated post-processing: exposure, ACES or equivalent tone mapping, bloom only from emissive/lava/city/highlight sources, color management, and final anti-aliased downscale.
 
-Surface overview outputs should carry a `surfaceCamera` block in the manifest. That block should include camera pose, anchor coordinates, field of view, near/far ranges, terrain tile resolution, raymarch/pathtrace mode, local map algorithm versions, backdrop seed, and any selected landmark IDs.
+Surface overview outputs should carry a `surfaceCamera` block in the manifest. That block should include camera pose, anchor coordinates, field of view, near/far ranges, backdrop seed, and any selected landmark IDs.
 
 ## Backdrop Rendering
 
@@ -197,97 +214,18 @@ The backdrop system should generate:
 
 Backdrop layers should be output-family aware. Orbital thumbnails may use transparent or compact UI backgrounds; overview banners should use a sky/backdrop layer tied to the surface camera. Every backdrop-affecting parameter belongs in the cache key for outputs that include it.
 
-## CPU Path Tracing
-
-The high-quality offline path should be a CPU renderer first. That keeps CI and asset generation portable across Windows, Linux, and headless workers without depending on GPU availability.
-
-Implementation direction:
-
-- Use a tile-based renderer so overview banners and thumbnails can render in chunks and report progress.
-- Keep all randomness seeded from the render manifest; no thread-local nondeterminism.
-- Support sample counts by quality tier: `preview`, `standard`, `high`, and `archive`.
-- Use progressive accumulation internally, then write the final downscaled image only after all tiles pass.
-- Make path tracing additive to the current renderer: the fast raster path stays available for tests, local previews, and fallback generation.
-
-The CPU path tracer should use the same material inputs as the raster path. Initial bounces can be limited to direct lighting, hard/soft shadows, atmosphere shell samples, water reflection, and ring/moon occlusion. Full global illumination is not required for game UI assets.
-
 ## Future GPU Backend
 
-A GPU backend should be introduced only after the CPU renderer and cache contract are stable. The likely Rust path is `wgpu`, behind an optional crate feature or sibling backend module, using the same `PlanetVisualProfile`, generated maps, output manifests, and quality settings.
+A GPU backend should be introduced only after the CPU renderer and cache contract are stable. The likely Rust path is `wgpu`, behind an optional crate feature or sibling backend module, using the same `PlanetVisualProfile`, output manifests, and quality settings.
 
 The GPU backend is a performance backend, not a second visual system. It must produce visually compatible images for the same profile and renderer version, even if exact floating-point pixels differ. Tests should compare nonblank output, alpha coverage, histogram ranges, and golden metadata rather than requiring byte-identical CPU/GPU PNGs.
 
 Backend strategy:
 
-- CPU raster remains the fastest deterministic preview/test path.
-- CPU path tracing becomes the canonical high-quality offline path for archive assets, screenshots, and production banners where GPU access is not guaranteed.
+- The CPU renderer remains the deterministic reference.
 - GPU raster/raymarching accelerates local previews, batch generation, and eventually high-volume asset production.
-- CPU and GPU backends must consume the same profile, modifier stack, maps, material descriptors, camera descriptors, backdrop descriptors, and output manifest.
+- CPU and GPU backends must consume the same profile, modifier stack, camera descriptors, backdrop descriptors, and output manifest.
 - Cache keys include `backend`, but renderer manifests should also record a backend compatibility class so the system can decide when a GPU preview is visually acceptable while a CPU archive render is still pending.
-
-## Ray Tracing And Reflection Maps
-
-Ray tracing should be used where it pays off in UI assets:
-
-- Planet limb, ring, and moon occlusion.
-- Cloud and terrain self-shadowing at banner scale.
-- Ocean reflection and glints based on the sun/view half-vector.
-- Optional reflection maps for higher quality water, ice, and metallic station overlays.
-
-Reflection maps should be generated as cacheable renderer products, not recomputed in route handlers. A practical contract is:
-
-- `surface_albedo`: equirectangular base color.
-- `surface_altitude`: normalized elevation, local relief, bathymetry/depth where applicable, and overview anchor altitude hints.
-- `surface_normal`: tangent-space or world-space normal map derived from height/altitude plus local detail.
-- `surface_biome`: vegetation, biome, reef/algae, crop, ruin, settlement, and catastrophe masks.
-- `surface_water_wetness`: ocean/lake depth, shoreline wetness, foam, ice, brine flats, saturated soil, and reflective puddle hints.
-- `surface_roughness`: material roughness, gloss, water/ice smoothness, dust, glassed terrain, and industrial/artificial surfaces.
-- `cloud_alpha`: high-altitude cloud coverage, storm opacity, cloud shadow strength, and compositing alpha.
-- `surface_emission`: lava, fires, city lights, industrial heat, aurora spill, and night-side civilization networks.
-- `surface_ao`: baked crater, canyon, ridge, ruin, boulder, and local curvature occlusion.
-- `horizon_occlusion`: low-resolution sky-visibility and horizon mask for surface cameras.
-- `reflection_env`: compact lat-long or cube environment map for water/rings.
-
-The overview banner can then sample these products through either the raster path or the path tracer.
-
-## Material Maps And Ambient Occlusion
-
-The material-map contract should grow beyond the current prototype surface map. These are renderer-owned products, not frontend decorations. They are generated from the profile, archetype, modifier stack, and stable seeds, then reused by icons, orbital thumbnails, surface maps, overview banners, and path-traced archive renders where appropriate.
-
-Required material map products:
-
-- `surface_height` / `surface_altitude`: global elevation, local relief controls, bathymetry/depth, mountain/crater/ridge displacement, and overview camera altitude constraints.
-- `surface_albedo`: base color after archetype, biome, geology, and catastrophe modifiers.
-- `surface_normal`: generated from height/altitude, local detail, crater rims, dunes, lava crust, ice ridges, erosion, and artificial geometry hints.
-- `surface_biome`: vegetation, biome class, reef/algae, crop, settlement, ruin, ash-burn, terraforming, and catastrophe masks.
-- `surface_water_wetness`: oceans, lakes, rivers, water depth, foam, shore wetness, wet soil, reflective puddles, sea ice, glacier coverage, snowpack, brine, and chemical flats.
-- `surface_roughness`: dry rock, dust, water, ice, glassed terrain, metallic deposits, wet surfaces, vegetation, and city/industrial materials.
-- `surface_metallic`: rare for natural terrain but useful for metallic worlds, exposed ore, megastructures, and artificial overlays.
-- `surface_emission`: lava, city lights, fires, aurora spill, industrial heat, active machinery, and post-apocalyptic burn scars.
-- `surface_ao`: baked map-space occlusion from height/altitude, crater density, canyon walls, boulder fields, city ruins, vegetation density, and local terrain curvature.
-- `horizon_occlusion`: surface-camera sky visibility, terrain horizon blocking, ridge/canyon silhouettes, city canyoning, and ring/moon/sun occlusion hints.
-- `cloud_alpha`: low/high cloud coverage, storm opacity, cloud height, phase, dust/sulfur/ash layers, cloud-shadow controls, and compositing alpha.
-- `material_id`: compact IDs for terrain classes so renderers can branch without re-deriving classification from color.
-
-How these maps drive realism in the terrain overview:
-
-- Altitude and height maps displace the overview terrain, select plausible camera elevation, create ridgelines and crater rims, and drive snowline, fog, cloud-shadow, and atmospheric depth decisions.
-- Normal maps add small-scale lighting response so dunes, lava crust, ice ridges, eroded rock, and ruin edges catch light even when the preview path does not fully displace every detail.
-- Vegetation and biome masks select ground cover, tint albedo, alter roughness, influence atmospheric humidity/haze, and let the camera find readable forests, tundra, farms, reefs, ash fields, or dead zones.
-- Water and wetness maps decide where surfaces become reflective, where shorelines foam or darken, where ice/glacier materials replace liquid water, and where path tracing should spend samples on glints and refraction-like response.
-- Roughness maps control specular spread across dry regolith, wet coastlines, ice, glassed terrain, metallic/artificial surfaces, and vegetation so reflections look material-specific rather than globally shiny.
-- Cloud alpha maps cast moving-looking but deterministic cloud shadows, soften direct light under storm decks, provide height-separated compositing, and let thick atmospheres obscure terrain without baking clouds into albedo.
-- Emission and city-light maps create night-side readability, lava/fissure bloom, industrial heat, settlement networks, and post-collapse broken grids while still participating in exposure and path-traced direct lighting.
-- AO and horizon occlusion maps ground foreground terrain, darken craters/canyons/ruins/vegetation clusters, shape contact shadowing, and tell the path tracer where local terrain blocks sky, suns, rings, moons, or bright clouds.
-
-Ambient occlusion should be layered:
-
-- Baked map-space AO for craters, canyons, lava tubes, eroded terrain, megacity ruins, and dense rock fields.
-- Horizon/sky-visibility AO for the surface camera so valleys, crater interiors, and urban ruins feel grounded.
-- Contact AO in the raster path for foreground rocks, shorelines, snow/ice edges, lava crust, and artificial structures.
-- Path-traced AO as the high-quality mode, seeded and sampled through the same tile system as the rest of the CPU path tracer.
-
-AO algorithms and quality settings affect pixels, so their versions and sample counts belong in the cache key. If AO is disabled for a preview tier, that must also be represented in the manifest.
 
 ## Atmosphere
 
@@ -332,8 +270,7 @@ Post-apocalyptic variants should be modifiers that can sit on top of many archet
 Planet assets should render above target resolution and downscale to final sizes:
 
 - Thumbnails/icons: render at 2x or 4x, then downscale with a high-quality filter.
-- Overview banners: render at least 1.5x for production, 1x for preview.
-- Path-traced outputs: combine sample accumulation with spatial supersampling before downscale.
+- Landscapes and orbital views: native size, edges are smoothed while drawing.
 - Alpha edges: downscale premultiplied alpha to avoid dark halos around transparent thumbnails.
 
 This should replace ad-hoc sharpening as the main quality path. Sharpening can remain a final optional pass, but the default artifact should be anti-aliased by construction.
@@ -342,13 +279,12 @@ This should replace ad-hoc sharpening as the main quality path. Sharpening can r
 
 Rendered assets should be treated as derived artifacts. The cache key must include every input that can affect pixels:
 
-- `renderer`: crate name plus renderer semantic version, for example `game-planet-visuals@0.1.0`.
+- `renderer`: crate name plus `GLOBE_RENDERER_VERSION`. The crate version alone does not change when pixels do.
 - `algorithm`: profile/map algorithm, such as `procedural-planet-rust-v1`.
-- `backend`: `raster-cpu`, `pathtrace-cpu`, or future `wgpu`.
+- `backend`: `raster-cpu` or future `wgpu`.
 - `quality`: sample count, supersampling factor, tone map, and downscale filter.
 - `input`: universe ID, planet ID, coordinates, seed, planet class, and serialized profile hash.
 - `taxonomy`: archetype ID, archetype version, ordered modifier stack hash, and modifier algorithm versions.
-- `maps`: material-map set, map resolutions, AO settings, atmosphere/cloud algorithms, gas giant pressure layer, and local terrain tile settings.
 - `camera`: output-family camera descriptor, surface anchor, orbital phase, field of view, and backdrop policy.
 - `output`: kind, width, height, format, and color space.
 
@@ -364,8 +300,7 @@ Suggested manifest shape:
   "outputs": {
     "planetIcon": "assets/planet-cache/.../planet-icon.png",
     "galaxyThumbnail": "assets/planet-cache/.../galaxy-thumbnail.png",
-    "overviewBanner": "assets/planet-cache/.../overview-banner.png",
-    "surfaceMap": "assets/planet-cache/.../surface-map.png"
+    "overviewBanner": "assets/planet-cache/.../overview-banner.png"
   }
 }
 ```
@@ -379,7 +314,7 @@ The modifier stack has direct cache impact. The stack must be normalized before 
 - `gas-giant + great-storm + ring-shadow` should perturb cloud-layer, backdrop, and orbital render keys but not create unused rocky heightfield products.
 - `tidally-locked-exoplanet + terminator-habitable-band` should perturb local surface camera selection because the overview banner should prefer the terminator region when that modifier is active.
 
-Preview and archive renders can share high-level profile/cache metadata, but their output keys must differ by backend, quality, sample count, map resolution, AO policy, and downscale filter.
+Preview and archive renders can share high-level profile/cache metadata, but their output keys must differ by backend, quality, sample count, and downscale filter.
 
 ## Integration Points
 
@@ -404,8 +339,8 @@ The current `render_banner` function should be treated as the prototype entrypoi
 
 1. **Documented prototype boundary**
    - Keep `game-planet-visuals` as the renderer crate.
-   - Preserve `PlanetVisualProfile`, icon, banner, surface map, and prototype binary.
-   - Add nonblank tests for banner and surface map outputs.
+   - Preserve `PlanetVisualProfile`, icon, banner, and prototype binary.
+   - Add nonblank tests for banner outputs.
 
 2. **Production output contract**
    - Add output-kind enums, render quality settings, cache-key generation, and manifest serialization.
@@ -414,20 +349,18 @@ The current `render_banner` function should be treated as the prototype entrypoi
    - Add archetype IDs, ordered modifier stack serialization, and taxonomy algorithm versions.
 
 3. **Renderer quality pass**
-   - Move map generation, material sampling, tone mapping, and output writing into modules.
+   - Move tone mapping, and output writing into modules.
    - Add supersampling/downscaling with premultiplied alpha.
-   - Export normal, roughness, cloud, and reflection map products.
-   - Add material ID, emission, water/ice, and AO map products.
 
 4. **Archetype catalog v1**
    - Implement a small validated taxonomy before expanding volume: Earth, ocean, ice, desert, Mars, Venus, Mercury, volcanic, gas giant, ice giant, hot Jupiter, tidally locked exoplanet, and post-apocalyptic modifier samples.
    - Turn the planet-type coverage matrix into catalog validation data and fail tests when required families, examples, output families, or cache-key inputs are missing.
    - Add snapshot/golden metadata tests that prove modifier ordering and cache-key changes.
-   - Add catalog documentation for expected maps, atmosphere, camera behavior, and unsupported output families.
+   - Add catalog documentation for expected atmosphere, camera behavior, and unsupported output families.
 
 5. **Surface overview renderer**
    - Replace banner-as-orbital-image assumptions with a surface camera manifest.
-   - Add local terrain tile generation, heightfield/raymarched camera support, backdrop composition, AO, and material-map shading.
+   - Add local terrain tile generation, heightfield/raymarched camera support, backdrop composition and AO.
    - Render gas giant overview banners as upper-atmosphere/cloud-deck views rather than fake terrain.
 
 6. **Service integration**
@@ -435,10 +368,6 @@ The current `render_banner` function should be treated as the prototype entrypoi
    - Store metadata in `platform-cache`; write raster outputs to a durable asset path.
    - Wire `/overview` and `/galaxy` frontend surfaces to generated banner/thumbnail URLs.
 
-7. **CPU path tracing**
-   - Add tile renderer, seeded sampling, quality tiers, and progress reporting.
-   - Use path tracing for high-quality banners and archive assets while retaining raster previews.
-
-8. **GPU acceleration**
+7. **GPU acceleration**
    - Add optional `wgpu` backend after CPU output contracts and cache keys are stable.
    - Validate visual compatibility using metadata, histogram, coverage, and nonblank image tests.

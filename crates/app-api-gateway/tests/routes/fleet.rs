@@ -183,3 +183,33 @@ async fn fleet_send_rejects_the_legacy_implicit_command_contract() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn combat_simulation_refuses_an_unknown_unit_and_runs_a_known_one() {
+    let battle = |unit: &str| {
+        json!({
+            "attacker_ships": { unit: 10 },
+            "defender_ships": { "light_fighter": 1 },
+            "defender_defenses": {},
+            "attacker_tech": {},
+            "defender_tech": {},
+            "planet_metal": 1000,
+            "planet_crystal": 1000,
+            "planet_deuterium": 1000,
+            "seed": "simulation",
+            "universe": "1",
+            "max_rounds": null
+        })
+    };
+    let app = build_router(TEST_SERVICE_NAME);
+    let refused =
+        post_as_commander(app.clone(), "/api/combat/simulate", battle("time_machine")).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = response_json(refused).await;
+    assert_eq!(body["success"], false);
+    assert!(body["error"].as_str().unwrap().contains("time_machine"));
+
+    let fought = post_as_commander(app, "/api/combat/simulate", battle("cruiser")).await;
+    assert_eq!(fought.status(), StatusCode::OK);
+    assert_eq!(response_json(fought).await["winner"], "attacker");
+}

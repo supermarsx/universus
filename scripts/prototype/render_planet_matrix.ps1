@@ -24,12 +24,6 @@ param(
     [ValidateRange(0, [int]::MaxValue)]
     [int]$Limit = 0,
 
-    [switch]$SkipMaterialMaps,
-    [switch]$EmitRaytracePreview,
-    [ValidateRange(1, [int]::MaxValue)]
-    [int]$TraceSize = 192,
-    [ValidateRange(0, [int]::MaxValue)]
-    [int]$TraceSamples = 0,
     [switch]$Release,
     [switch]$DryRun,
     [ValidateSet("human", "json", "quiet")]
@@ -162,7 +156,6 @@ function Get-RenderPlanetCapabilities {
     return [pscustomobject]@{
         SeedFlag             = Select-AdvertisedFlag -HelpText $helpText -Candidates @("--seed", "--planet-seed")
         ArchetypeLabelFlag   = Select-AdvertisedFlag -HelpText $helpText -Candidates @("--archetype-label", "--archetype-key", "--archetype", "--planet-archetype")
-        SkipMaterialMapsFlag = Select-AdvertisedFlag -HelpText $helpText -Candidates @("--skip-material-maps", "--no-material-maps", "--skip-maps")
     }
 }
 
@@ -342,28 +335,12 @@ try {
                         $rendererArgs += @($capabilities.ArchetypeLabelFlag, $sample.ArchetypeLabel)
                     }
 
-                    if ($SkipMaterialMaps -and $capabilities.SkipMaterialMapsFlag) {
-                        $rendererArgs += $capabilities.SkipMaterialMapsFlag
-                    }
-
                     $outputDir = Join-Path "target\planet-render-matrix" (Join-Path (ConvertTo-SafePathSegment -Value $sample.Label) (Join-Path $preset (Join-Path $quality $planetSize)))
                     $rendererArgs += @(
                         "--output-dir", $outputDir,
                         "--emit-manifest",
                         "--progress", $Progress
                     )
-                    if (-not $SkipMaterialMaps) {
-                        $rendererArgs += "--emit-material-maps"
-                    }
-                    if ($EmitRaytracePreview) {
-                        $rendererArgs += @(
-                            "--emit-raytrace-preview",
-                            "--trace-size", $TraceSize.ToString([Globalization.CultureInfo]::InvariantCulture)
-                        )
-                        if ($TraceSamples -gt 0) {
-                            $rendererArgs += @("--trace-samples", $TraceSamples.ToString([Globalization.CultureInfo]::InvariantCulture))
-                        }
-                    }
                     if ($Threads -gt 0) {
                         $rendererArgs += @("--threads", $Threads.ToString([Globalization.CultureInfo]::InvariantCulture))
                     }

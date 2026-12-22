@@ -2,12 +2,13 @@ use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{Database, GameplayPlanetRow, GameplayResearchRow};
+use game_economy::UnitClass;
+use platform_db::{Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    map_write_error, parse_ship, ship_api_id, ship_options, ship_quote, CatalogError,
-    GatewayGameplayError,
+    camel_case, map_order_error, map_write_error, parse_unit, unit_options, unit_quote,
+    CancelledOrderPayload, CatalogError, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -19,13 +20,22 @@ struct BuildQueueItem {
     order_id: String,
     ship_type: String,
     count: i64,
+    /// Units of this order that are already on the planet.
+    delivered: i64,
+    /// For a waiting order this includes the orders before it.
     completes_in_seconds: i64,
+    /// `queued` for the order under construction, `waiting` for the others.
+    status: String,
 }
 
+/// A ship, defence or missile. All of them are ordered by `shipType`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildOption {
-    ship_type: &'static str,
+    ship_type: String,
+    class: UnitClass,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_per_planet: Option<i64>,
     metal: i64,
     crystal: i64,
     deuterium: i64,
@@ -34,7 +44,7 @@ struct BuildOption {
 
 #[derive(Debug, Deserialize)]
 struct BuildPreviewRequest {
-    #[serde(alias = "shipType")]
+    #[serde(alias = "shipType", alias = "unitType")]
     ship_type: String,
     #[serde(alias = "quantity")]
     count: i64,
@@ -58,7 +68,7 @@ struct BuildPreview {
 struct ShipyardBuildRequest {
     #[serde(alias = "planet_id")]
     planet_id: FlexiblePlanetId,
-    #[serde(alias = "ship_type")]
+    #[serde(alias = "ship_type", alias = "unitType")]
     ship_type: String,
     #[serde(alias = "count")]
     quantity: i64,
@@ -103,12 +113,21 @@ pub const POLICIES: &[RouteAuthorization] = &[
         ActorPolicy::Player
     ),
     rule!("GET", "/api/shipyard/:planet_id/queue", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/shipyard/:planet_id/queue/:order_id/cancel",
+        ActorPolicy::Player
+    ),
     rule!("POST", "/api/shipyard/build", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
         .route("/api/shipyard/:planet_id/queue", get(queue_handler))
+        .route(
+            "/api/shipyard/:planet_id/queue/:order_id/cancel",
+            post(cancel_handler),
+        )
         .route(
             "/api/shipyard/:planet_id/build-options",
             get(build_options_handler),
@@ -146,12 +165,13 @@ async fn queue_handler(
                 .filter(|item| item.planet_id == planet_id)
                 .map(|item| BuildQueueItem {
                     order_id: item.id,
-                    ship_type: parse_ship(&item.item_type)
-                        .map(ship_api_id)
-                        .unwrap_or("unknown")
-                        .to_string(),
+                    ship_type: parse_unit(&item.item_type)
+                        .map(|unit| camel_case(unit.key()))
+                        .unwrap_or_else(|| "unknown".to_string()),
                     count: item.quantity.unwrap_or_default(),
+                    delivered: item.delivered.unwrap_or_default(),
                     completes_in_seconds: item.finishes_in_seconds,
+                    status: item.status,
                 })
                 .collect::<Vec<_>>(),
         ),
@@ -171,15 +191,17 @@ async fn build_options_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    match ship_options(&planet, &research, speed) {
+    match unit_options(&planet, &research, speed) {
         Ok(options) => success(
             options
                 .into_iter()
                 .map(|option| BuildOption {
-                    ship_type: ship_api_id(option.ship_type),
-                    metal: option.metal,
-                    crystal: option.crystal,
-                    deuterium: option.deuterium,
+                    ship_type: camel_case(option.unit.key()),
+                    class: option.unit.class(),
+                    max_per_planet: option.unit.spec().max_per_location,
+                    metal: option.cost.metal,
+                    crystal: option.cost.crystal,
+                    deuterium: option.cost.deuterium,
                     build_time_seconds: option.build_time_seconds,
                 })
                 .collect::<Vec<_>>(),
@@ -201,9 +223,9 @@ async fn build_preview_handler(
     if input.count <= 0 {
         return bad_request("Count must be greater than zero");
     }
-    if parse_ship(&input.ship_type).is_none() {
-        return bad_request("Ship type not found");
-    }
+    let Some(unit) = parse_unit(&input.ship_type) else {
+        return bad_request("Unit type not found");
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
@@ -211,17 +233,22 @@ async fn build_preview_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    match ship_quote(
+    let max_quantity = match max_units_per_order(&database).await {
+        Ok(max_quantity) => max_quantity,
+        Err(response) => return response,
+    };
+    match unit_quote(
         &user.user_id,
         &planet,
         &research,
-        &input.ship_type,
+        unit,
         input.count,
+        max_quantity,
         speed,
     ) {
         Ok(quote) => success(BuildPreview {
             planet_id,
-            ship_type: quote.api_id.to_string(),
+            ship_type: quote.api_id,
             count: input.count,
             total_metal: quote.input.metal_cost,
             total_crystal: quote.input.crystal_cost,
@@ -252,9 +279,9 @@ async fn shipyard_build_handler(
     if input.ship_type.trim().is_empty() {
         return bad_request("Ship type is required");
     }
-    if parse_ship(&input.ship_type).is_none() {
-        return bad_request("Ship type not found");
-    }
+    let Some(unit) = parse_unit(&input.ship_type) else {
+        return bad_request("Unit type not found");
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
@@ -262,12 +289,17 @@ async fn shipyard_build_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    let quote = match ship_quote(
+    let max_quantity = match max_units_per_order(&database).await {
+        Ok(max_quantity) => max_quantity,
+        Err(response) => return response,
+    };
+    let quote = match unit_quote(
         &user.user_id,
         &planet,
         &research,
-        &input.ship_type,
+        unit,
         input.quantity,
+        max_quantity,
         speed,
     ) {
         Ok(quote) => quote,
@@ -277,13 +309,46 @@ async fn shipyard_build_handler(
         Ok(item) => success(ShipyardBuildResponse {
             order_id: item.id,
             planet_id: item.planet_id,
-            ship_type: quote.api_id.to_string(),
+            ship_type: quote.api_id,
             quantity: item.quantity.unwrap_or_default(),
             completes_in_seconds: item.finishes_in_seconds,
             queued: true,
         }),
-        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
+        Err(error) => gameplay_error(
+            map_order_error(error, &planet, &quote.input),
+            "Planet not found",
+        ),
     }
+}
+
+async fn cancel_handler(
+    Path((planet_id, order_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Shipyard,
+            &user.user_id,
+            Some(&planet_id),
+            &order_id,
+        )
+        .await
+    {
+        Ok(order) => success(CancelledOrderPayload::from(order)),
+        Err(error) => gameplay_error(map_write_error(error), "Order not found"),
+    }
+}
+
+async fn max_units_per_order(database: &Database) -> Result<i64, Response> {
+    database
+        .gameplay_order_limits()
+        .await
+        .map(|limits| limits.max_units_per_order)
+        .map_err(|_| repository_unavailable())
 }
 
 async fn load_state(

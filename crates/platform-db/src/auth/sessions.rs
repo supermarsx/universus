@@ -1,13 +1,14 @@
 //! Session creation, refresh rotation, validation and revocation.
 
 use deadpool_postgres::Transaction;
+use platform_auth::{Claims, LiveSession, SessionLookup};
 use tokio_postgres::Row;
 
 use super::throttle::reset_throttles;
 use super::types::{
     database_error, parse_account_id, validate_create_input, validate_digest,
     validate_optional_digest, AuthPrincipal, AuthRefreshRotateInput, AuthSessionCreateInput,
-    AuthSessionError, AuthSessionIssue, AuthSessionView,
+    AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView,
 };
 use crate::{Database, DbResult};
 
@@ -23,12 +24,15 @@ impl Database {
                     AND to_regclass('public.auth_sessions') IS NOT NULL
                     AND to_regclass('public.auth_refresh_tokens') IS NOT NULL
                     AND to_regclass('public.auth_login_throttles') IS NOT NULL
+                    AND to_regclass('public.auth_action_tokens') IS NOT NULL
+                    AND to_regclass('public.auth_second_factors') IS NOT NULL
+                    AND to_regclass('public.auth_recovery_codes') IS NOT NULL
                     AND to_regclass('public.idx_auth_sessions_family_id') IS NOT NULL
                     AND EXISTS (
                         SELECT 1 FROM pg_constraint
                         WHERE conrelid = to_regclass('public.auth_login_throttles')
                           AND contype = 'c'
-                          AND pg_get_constraintdef(oid) LIKE '%registration_ip%'
+                          AND pg_get_constraintdef(oid) LIKE '%password_confirmation%'
                     )
                     AND (SELECT COUNT(*) = 5
                          FROM information_schema.columns
@@ -37,12 +41,13 @@ impl Database {
                            AND column_name IN ('auth_epoch', 'is_banned',
                                                'privacy_restriction_active',
                                                'privacy_erasure_pending', 'password_hash'))
-                    AND (SELECT COUNT(*) = 6
+                    AND (SELECT COUNT(*) = 8
                          FROM information_schema.columns
                          WHERE table_schema = 'public'
                            AND table_name = 'auth_sessions'
                            AND column_name IN ('session_id', 'family_id', 'user_id',
-                                               'auth_epoch_at_issue', 'expires_at', 'revoked_at'))
+                                               'auth_epoch_at_issue', 'expires_at', 'revoked_at',
+                                               'authenticated_at', 'second_factor_at'))
                     AS ready",
                 &[],
             )
@@ -64,6 +69,16 @@ impl Database {
         &self,
         input: AuthSessionCreateInput,
     ) -> Result<AuthSessionIssue, AuthSessionError> {
+        self.create_auth_session_with_proof(input, AuthSessionProof::default())
+            .await
+    }
+
+    /// Like [`Self::create_auth_session`], recording how the person signed in.
+    pub async fn create_auth_session_with_proof(
+        &self,
+        input: AuthSessionCreateInput,
+        proof: AuthSessionProof,
+    ) -> Result<AuthSessionIssue, AuthSessionError> {
         validate_create_input(&input)?;
         let account_id = parse_account_id(&input.account_id)?;
         let mut client = self
@@ -74,7 +89,7 @@ impl Database {
         let transaction = client.transaction().await.map_err(database_error)?;
 
         let account = locked_principal(&transaction, account_id).await?;
-        if principal_disabled(&transaction, account_id).await? {
+        if principal_disabled(&transaction, account_id, proof.password_hash.as_deref()).await? {
             return Err(AuthSessionError::AccountDisabled);
         }
 
@@ -90,9 +105,11 @@ impl Database {
             .query_one(
                 "INSERT INTO auth_sessions (
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
-                    device_label, ip_digest, user_agent_digest, expires_at
+                    device_label, ip_digest, user_agent_digest, expires_at,
+                    authenticated_at, second_factor_at
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                           now() + ($9::BIGINT * interval '1 second'))
+                           now() + ($9::BIGINT * interval '1 second'),
+                           now(), CASE WHEN $10 THEN now() END)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
@@ -104,6 +121,7 @@ impl Database {
                     &input.ip_digest,
                     &input.user_agent_digest,
                     &input.refresh_expiry_seconds,
+                    &proof.second_factor,
                 ],
             )
             .await
@@ -169,7 +187,7 @@ impl Database {
                         users.id::TEXT AS principal_id, users.username, users.email,
                         CASE WHEN users.is_admin THEN 'admin' ELSE 'player' END AS role,
                         users.universe_id, users.auth_epoch, users.is_banned,
-                        users.privacy_restriction_active, users.privacy_erasure_pending
+                        users.privacy_erasure_pending
                  FROM auth_refresh_tokens AS token
                  JOIN auth_sessions AS session ON session.session_id = token.session_id
                  JOIN users ON users.id = session.user_id
@@ -196,7 +214,6 @@ impl Database {
             || row.get::<_, bool>("session_revoked")
             || row.get::<_, bool>("session_expired")
             || row.get::<_, bool>("is_banned")
-            || row.get::<_, bool>("privacy_restriction_active")
             || row.get::<_, bool>("privacy_erasure_pending")
             || row.get::<_, i64>("auth_epoch_at_issue") != row.get::<_, i64>("auth_epoch");
         if invalid {
@@ -269,7 +286,9 @@ impl Database {
         Ok(issue)
     }
 
-    /// Enforces account security flags, epoch equality, and a live session.
+    /// Whether a session is live and its account unrestricted. Request guards
+    /// use [`platform_auth::authenticate_session`], which can tell a
+    /// restricted account from an ended session.
     pub async fn validate_auth_session(
         &self,
         account_id: &str,
@@ -277,34 +296,56 @@ impl Database {
         claim_auth_epoch: i64,
         claim_universe_id: Option<i64>,
     ) -> Result<bool, AuthSessionError> {
+        Ok(self
+            .live_auth_session(account_id, session_id, claim_auth_epoch, claim_universe_id)
+            .await?
+            .is_some_and(|session| !session.restricted))
+    }
+
+    /// Enforces account security flags, epoch equality, and a live session.
+    /// Restricted accounts are returned as such; the caller limits them.
+    pub async fn live_auth_session(
+        &self,
+        account_id: &str,
+        session_id: &str,
+        claim_auth_epoch: i64,
+        claim_universe_id: Option<i64>,
+    ) -> Result<Option<LiveSession>, AuthSessionError> {
         let account_id = parse_account_id(account_id)?;
         let Some(claim_universe_id) = claim_universe_id else {
-            return Ok(false);
+            return Ok(None);
         };
         if session_id.trim().is_empty() || claim_auth_epoch < 0 || claim_universe_id <= 0 {
-            return Ok(false);
+            return Ok(None);
         }
         let client = self
             .pool
             .get()
             .await
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
-        let updated = client
-            .execute(
-                "UPDATE auth_sessions AS session
-                 SET last_used_at = CASE
-                     WHEN session.last_used_at <= now() - ($5::BIGINT * interval '1 second')
-                     THEN now() ELSE session.last_used_at END
-                 FROM users
+        let row = client
+            .query_opt(
+                "SELECT CASE WHEN users.is_admin THEN 'admin' ELSE 'player' END AS role,
+                        users.privacy_restriction_active AS restricted,
+                        GREATEST(0, EXTRACT(EPOCH FROM now() - session.authenticated_at))::BIGINT
+                            AS proof_age_seconds,
+                        session.authenticated_at IS NOT NULL AS proved,
+                        factor.user_id IS NOT NULL AS second_factor_enrolled,
+                        COALESCE(session.second_factor_at >= factor.confirmed_at, FALSE)
+                            AS second_factor_verified,
+                        session.last_used_at <= now() - ($5::BIGINT * interval '1 second')
+                            AS touch
+                 FROM auth_sessions AS session
+                 JOIN users ON users.id = session.user_id
+                           AND users.universe_id = session.universe_id
+                 LEFT JOIN auth_second_factors AS factor
+                           ON factor.user_id = users.id AND factor.confirmed_at IS NOT NULL
                  WHERE session.session_id = $1
                    AND session.user_id = $2
-                   AND users.id = session.user_id
-                   AND users.universe_id = session.universe_id
                    AND users.auth_epoch = $3
                    AND session.auth_epoch_at_issue = $3
                    AND session.universe_id = $4
                    AND NOT users.is_banned
-                   AND NOT users.privacy_restriction_active
                    AND NOT users.privacy_erasure_pending
                    AND session.revoked_at IS NULL
                    AND session.expires_at > now()",
@@ -315,6 +356,54 @@ impl Database {
                     &claim_universe_id,
                     &SESSION_TOUCH_INTERVAL_SECONDS,
                 ],
+            )
+            .await
+            .map_err(database_error)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if row.get::<_, bool>("touch") {
+            client
+                .execute(
+                    "UPDATE auth_sessions SET last_used_at = now()
+                     WHERE session_id = $1 AND revoked_at IS NULL",
+                    &[&session_id],
+                )
+                .await
+                .map_err(database_error)?;
+        }
+        Ok(Some(LiveSession {
+            role: row.get("role"),
+            restricted: row.get("restricted"),
+            proof_age_seconds: row
+                .get::<_, bool>("proved")
+                .then(|| row.get("proof_age_seconds")),
+            second_factor_verified: row.get("second_factor_verified"),
+            second_factor_enrolled: row.get("second_factor_enrolled"),
+        }))
+    }
+
+    /// Records that the person proved again who they are ("step-up").
+    pub async fn renew_auth_session_proof(
+        &self,
+        account_id: &str,
+        session_id: &str,
+        second_factor: bool,
+    ) -> Result<bool, AuthSessionError> {
+        let account_id = parse_account_id(account_id)?;
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| AuthSessionError::Database(error.to_string()))?;
+        let updated = client
+            .execute(
+                "UPDATE auth_sessions
+                 SET authenticated_at = now(),
+                     second_factor_at = CASE WHEN $3 THEN now() ELSE second_factor_at END
+                 WHERE session_id = $1 AND user_id = $2
+                   AND revoked_at IS NULL AND expires_at > now()",
+                &[&session_id, &account_id, &second_factor],
             )
             .await
             .map_err(database_error)?;
@@ -374,15 +463,19 @@ impl Database {
             )
             .await
             .map_err(database_error)?;
-        transaction
-            .execute(
-                "UPDATE auth_refresh_tokens
-                 SET revoked_at = COALESCE(revoked_at, now())
-                 WHERE session_id = $1 AND revoked_at IS NULL",
-                &[&session_id],
-            )
-            .await
-            .map_err(database_error)?;
+        // Only for a session this account owned and just ended: the id may be
+        // somebody else's.
+        if updated == 1 {
+            transaction
+                .execute(
+                    "UPDATE auth_refresh_tokens
+                     SET revoked_at = COALESCE(revoked_at, now())
+                     WHERE session_id = $1 AND revoked_at IS NULL",
+                    &[&session_id],
+                )
+                .await
+                .map_err(database_error)?;
+        }
         transaction.commit().await.map_err(database_error)?;
         Ok(updated == 1)
     }
@@ -425,7 +518,33 @@ impl Database {
     }
 }
 
-async fn locked_principal(
+impl SessionLookup for Database {
+    async fn live_session(
+        &self,
+        _token: &str,
+        claims: &Claims,
+    ) -> Result<Option<LiveSession>, String> {
+        let Some(session_id) = claims.sid.as_deref() else {
+            return Ok(None);
+        };
+        match self
+            .live_auth_session(
+                &claims.sub,
+                session_id,
+                claims.auth_epoch,
+                claims.universe_id,
+            )
+            .await
+        {
+            Ok(session) => Ok(session),
+            // A subject that is no account id cannot have a session.
+            Err(AuthSessionError::InvalidInput) => Ok(None),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    }
+}
+
+pub(crate) async fn locked_principal(
     transaction: &Transaction<'_>,
     account_id: i32,
 ) -> Result<AuthPrincipal, AuthSessionError> {
@@ -443,16 +562,20 @@ async fn locked_principal(
         .ok_or(AuthSessionError::AccountDisabled)
 }
 
+/// Restricted accounts are not disabled: they may sign in for their privacy
+/// functions.
 async fn principal_disabled(
     transaction: &Transaction<'_>,
     account_id: i32,
+    checked_password_hash: Option<&str>,
 ) -> Result<bool, AuthSessionError> {
     let row = transaction
         .query_one(
-            "SELECT is_banned OR privacy_restriction_active OR privacy_erasure_pending
-                    OR universe_id IS NULL AS disabled
+            "SELECT is_banned OR privacy_erasure_pending OR universe_id IS NULL
+                    OR ($2::TEXT IS NOT NULL AND password_hash IS DISTINCT FROM $2)
+                    AS disabled
              FROM users WHERE id = $1",
-            &[&account_id],
+            &[&account_id, &checked_password_hash],
         )
         .await
         .map_err(database_error)?;

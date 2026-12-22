@@ -1,7 +1,3 @@
-use game_planet_visuals::pathtrace::{
-    Camera, CpuTraceKernel, MaterialSample, PathTraceSettings, Sphere, TraceImage, TraceScene,
-    TraceSurfaceControls, TraceSurfaceModel, Vec3,
-};
 use game_planet_visuals::{
     PlanetRenderer, PlanetVisualProfile, ProfileSeedInput, RenderOptions, RenderSize,
 };
@@ -9,7 +5,6 @@ use image::RgbaImage;
 use std::collections::{HashMap, HashSet};
 
 const OCEAN_SEED: u64 = 0x5EED_1208_0CEA_0001;
-const TRACE_SEED: u64 = 0x5EED_1208_0CEA_0002;
 const GLOBAL_OCEAN_ARCHETYPE: &str = "catalog.archetype.global-ocean";
 
 #[derive(Debug, Clone, Copy)]
@@ -82,15 +77,6 @@ struct OceanDepthBandStats {
     atmosphere_far_ocean_delta: f32,
     cloud_far_ocean_delta: f32,
     far_foreground_ocean_delta: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TracePreviewStats {
-    finite_pixels: usize,
-    distinct_rgb: usize,
-    luma_sum: f32,
-    luma_range: f32,
-    mean_adjacent_luma_delta: f32,
 }
 
 #[test]
@@ -269,73 +255,6 @@ fn ocean_terrain_overview_preserves_cloud_atmosphere_and_ocean_depth_bands() {
     );
 }
 
-#[test]
-fn cpu_raytrace_preview_remains_varied_nonblank_and_deterministic() {
-    let kernel = ocean_trace_kernel();
-    let width = 20;
-    let height = 14;
-    let camera = Camera::look_at(
-        Vec3::new(0.0, 0.04, 3.15),
-        Vec3::ZERO,
-        Vec3::Y,
-        42.0,
-        width as f32 / height as f32,
-    );
-    let settings = PathTraceSettings {
-        jitter_seed: TRACE_SEED,
-        ..PathTraceSettings::preview()
-    };
-
-    let first = kernel
-        .trace_image(camera, width, height, settings)
-        .expect("CPU preview trace should render");
-    let second = kernel
-        .trace_image(camera, width, height, settings)
-        .expect("same CPU preview trace should render deterministically");
-
-    assert_eq!(first.dimensions(), (width, height));
-    assert_eq!(first.pixels, second.pixels);
-    assert_eq!(first.stats, second.stats);
-    assert_eq!(first.plan.settings, settings);
-    assert_eq!(first.plan.total_samples, u64::from(width * height));
-    assert_eq!(first.stats.samples_completed, first.plan.total_samples);
-    assert_eq!(first.stats.primary_rays, first.plan.total_samples);
-    assert!(
-        first.stats.ambient_occlusion_samples > 0,
-        "CPU preview trace should sample contact AO; got {:?}",
-        first.stats
-    );
-    assert!(
-        first.stats.cloud_depth_samples > 0,
-        "CPU preview trace should sample cloud/ocean depth interaction; got {:?}",
-        first.stats
-    );
-    assert!(
-        first.stats.refraction_rays > 0 && first.stats.atmosphere_samples > 0,
-        "CPU preview trace should exercise ocean refraction and atmosphere sampling; got {:?}",
-        first.stats
-    );
-
-    let stats = trace_preview_stats(&first);
-    assert_eq!(stats.finite_pixels, first.pixels.len());
-    assert!(
-        stats.luma_sum > 5.0,
-        "CPU preview trace should not be blank; got {stats:?}"
-    );
-    assert!(
-        stats.luma_range > 0.11,
-        "CPU preview trace should preserve tonal variation; got {stats:?}"
-    );
-    assert!(
-        stats.distinct_rgb >= 32,
-        "CPU preview trace should contain varied quantized colors; got {stats:?}"
-    );
-    assert!(
-        stats.mean_adjacent_luma_delta > 0.006,
-        "CPU preview trace should retain local pixel variation; got {stats:?}"
-    );
-}
-
 fn global_ocean_renderer() -> PlanetRenderer {
     let mut profile = PlanetVisualProfile::from_seed_input(
         ProfileSeedInput::new(OCEAN_SEED)
@@ -348,37 +267,6 @@ fn global_ocean_renderer() -> PlanetRenderer {
     profile.atmosphere_density = profile.atmosphere_density.max(0.82);
     profile.cloud_density = profile.cloud_density.max(0.42);
     PlanetRenderer::new(profile)
-}
-
-fn ocean_trace_kernel() -> CpuTraceKernel {
-    let material = MaterialSample {
-        albedo: Vec3::new(0.05, 0.24, 0.42),
-        roughness: 0.05,
-        metallic: 0.02,
-        transmission: 0.38,
-        opacity: 0.72,
-        index_of_refraction: 1.333,
-        ..MaterialSample::default()
-    };
-    CpuTraceKernel::new_with_surface(
-        TraceScene {
-            planet: Sphere::new(Vec3::ZERO, 1.0, material),
-            atmosphere_radius: 1.13,
-            atmosphere_density: 0.66,
-            light_direction: Vec3::new(-0.34, 0.58, 0.74),
-            sky_color: Vec3::new(0.010, 0.018, 0.050),
-            horizon_color: Vec3::new(0.46, 0.64, 0.92),
-        },
-        TraceSurfaceControls {
-            seed: TRACE_SEED,
-            surface_model: TraceSurfaceModel::Ocean,
-            ocean_fraction: 1.0,
-            cloud_coverage: 0.26,
-            cloud_opacity: 0.36,
-            atmosphere_strength: 0.90,
-            ..TraceSurfaceControls::DEFAULT
-        },
-    )
 }
 
 fn foreground_region(image: &RgbaImage) -> Region {
@@ -657,7 +545,7 @@ fn horizon_stats(image: &RgbaImage) -> HorizonStats {
         horizon_luma: rgb_luma(horizon_region),
         ground_luma: rgb_luma(ground_region),
         sky_ground_color_delta: color_delta(sky_region, ground_region),
-        sky_blue_bias: sky_region.z - sky_region.x,
+        sky_blue_bias: sky_region[2] - sky_region[0],
     }
 }
 
@@ -729,92 +617,31 @@ fn row_delta(image: &RgbaImage, x0: u32, x1: u32, row_a: u32, row_b: u32) -> f32
     total / count.max(1) as f32
 }
 
-fn row_band(image: &RgbaImage, x0: u32, x1: u32, y0: u32, y1: u32) -> Vec3 {
-    let y0 = y0.min(image.height().saturating_sub(1));
-    let y1 = y1.max(y0 + 1).min(image.height());
-    let mut total = Vec3::ZERO;
-    let mut count = 0_u32;
-
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let pixel = image.get_pixel(x, y).0;
-            total += Vec3::new(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32);
-            count += 1;
-        }
-    }
-
-    total / count.max(1) as f32
-}
-
-fn trace_preview_stats(image: &TraceImage) -> TracePreviewStats {
-    let mut finite_pixels = 0_usize;
-    let mut distinct_rgb = HashSet::new();
-    let mut luma_sum = 0.0;
-    let mut min_luma = f32::MAX;
-    let mut max_luma = f32::MIN;
-    let mut adjacent_total = 0.0;
-    let mut adjacent_edges = 0_u32;
-
-    for y in 0..image.height {
-        for x in 0..image.width {
-            let color = trace_pixel(image, x, y);
-            if color.is_finite() {
-                finite_pixels += 1;
-            }
-            distinct_rgb.insert(quantized_rgb(color));
-            let luma = trace_luma(color);
-            luma_sum += luma;
-            min_luma = min_luma.min(luma);
-            max_luma = max_luma.max(luma);
-
-            if x + 1 < image.width {
-                adjacent_total += (luma - trace_luma(trace_pixel(image, x + 1, y))).abs();
-                adjacent_edges += 1;
-            }
-            if y + 1 < image.height {
-                adjacent_total += (luma - trace_luma(trace_pixel(image, x, y + 1))).abs();
-                adjacent_edges += 1;
-            }
-        }
-    }
-
-    TracePreviewStats {
-        finite_pixels,
-        distinct_rgb: distinct_rgb.len(),
-        luma_sum,
-        luma_range: max_luma - min_luma,
-        mean_adjacent_luma_delta: adjacent_total / adjacent_edges.max(1) as f32,
-    }
-}
-
-fn trace_pixel(image: &TraceImage, x: u32, y: u32) -> Vec3 {
-    image.pixels[(y * image.width + x) as usize]
-}
-
 fn pixel_luma(pixel: [u8; 4]) -> f32 {
     pixel[0] as f32 * 0.2126 + pixel[1] as f32 * 0.7152 + pixel[2] as f32 * 0.0722
 }
 
-fn rgb_luma(color: Vec3) -> f32 {
-    color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
+/// Mean colour of a rectangle.
+fn row_band(image: &RgbaImage, x0: u32, x1: u32, y0: u32, y1: u32) -> [f32; 3] {
+    let y0 = y0.min(image.height().saturating_sub(1));
+    let y1 = y1.max(y0 + 1).min(image.height());
+    let mut total = [0.0_f32; 3];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let pixel = image.get_pixel(x, y).0;
+            for channel in 0..3 {
+                total[channel] += f32::from(pixel[channel]);
+            }
+        }
+    }
+    let count = ((y1 - y0) * (x1 - x0)).max(1) as f32;
+    total.map(|sum| sum / count)
 }
 
-fn color_delta(left: Vec3, right: Vec3) -> f32 {
-    ((left.x - right.x).abs() + (left.y - right.y).abs() + (left.z - right.z).abs()) / 3.0
+fn rgb_luma([r, g, b]: [f32; 3]) -> f32 {
+    r * 0.2126 + g * 0.7152 + b * 0.0722
 }
 
-fn trace_luma(color: Vec3) -> f32 {
-    color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
-}
-
-fn quantized_rgb(color: Vec3) -> [u8; 3] {
-    [
-        quantized_channel(color.x),
-        quantized_channel(color.y),
-        quantized_channel(color.z),
-    ]
-}
-
-fn quantized_channel(value: f32) -> u8 {
-    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+fn color_delta(left: [f32; 3], right: [f32; 3]) -> f32 {
+    (0..3).map(|c| (left[c] - right[c]).abs()).sum::<f32>() / 3.0
 }

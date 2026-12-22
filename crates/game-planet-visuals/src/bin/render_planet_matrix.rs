@@ -1,7 +1,7 @@
 use anyhow::{bail, Context};
 use game_planet_visuals::{
     known_planet_archetype_keys, PlanetRenderer, PlanetVisualProfile, ProfileSeedInput,
-    RenderExecutionMode, RenderOptions,
+    RenderOptions,
 };
 use image::{Rgba, RgbaImage};
 use serde_json::json;
@@ -17,29 +17,6 @@ const DEFAULT_SEED: u64 = 0x5EED_1208_CAFE;
 const DEFAULT_TIME_DAYS: f32 = 128.0;
 const DEFAULT_CELL_SIZE: u32 = 320;
 const DEFAULT_COLUMNS: usize = 8;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MatrixRenderer {
-    Raster,
-    Hybrid,
-}
-
-impl MatrixRenderer {
-    fn parse(value: &str) -> anyhow::Result<Self> {
-        match value.to_ascii_lowercase().as_str() {
-            "raster" | "procedural" => Ok(Self::Raster),
-            "hybrid" | "pathtrace" | "raytrace" => Ok(Self::Hybrid),
-            _ => bail!("unknown renderer '{value}'; expected raster or hybrid"),
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Raster => "raster",
-            Self::Hybrid => "hybrid",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MatrixQuality {
@@ -83,7 +60,6 @@ struct MatrixOptions {
     seed: u64,
     time_days: f32,
     modifier_budget: usize,
-    renderer: MatrixRenderer,
     quality: MatrixQuality,
     threads: usize,
 }
@@ -97,7 +73,6 @@ impl Default for MatrixOptions {
             seed: DEFAULT_SEED,
             time_days: DEFAULT_TIME_DAYS,
             modifier_budget: 4,
-            renderer: MatrixRenderer::Raster,
             quality: MatrixQuality::Ultra,
             threads: thread::available_parallelism()
                 .map(|count| count.get())
@@ -124,7 +99,6 @@ struct MatrixCell {
     planet_class: String,
     size_key: String,
     radius_km: i32,
-    renderer: &'static str,
     image: RgbaImage,
 }
 
@@ -186,13 +160,7 @@ fn main() -> anyhow::Result<()> {
     for received in rx {
         match received {
             Ok(cell) => {
-                eprintln!(
-                    "[{}/{}] rendered {} ({})",
-                    cells.len() + 1,
-                    total,
-                    cell.label,
-                    cell.renderer
-                );
+                eprintln!("[{}/{}] rendered {}", cells.len() + 1, total, cell.label);
                 cells.push(cell);
             }
             Err(message) => bail!("{message}"),
@@ -242,24 +210,7 @@ fn render_cell(
     let renderer = PlanetRenderer::new(profile.clone());
     let render_options = options.quality.options();
 
-    let (image, renderer_label) = match options.renderer {
-        MatrixRenderer::Raster => (
-            renderer.render_icon_with_options(options.icon_size, render_options),
-            "raster-ultra-icon",
-        ),
-        MatrixRenderer::Hybrid => match renderer.try_render_raytraced_icon_with_progress(
-            options.icon_size,
-            render_options,
-            RenderExecutionMode::Automatic,
-            |_| {},
-        ) {
-            Ok(image) => (image, "cpu-pathtrace-icon"),
-            Err(_) => (
-                renderer.render_icon_with_options(options.icon_size, render_options),
-                "raster-fallback-icon",
-            ),
-        },
-    };
+    let image = renderer.render_icon_with_options(options.icon_size, render_options);
 
     let file_name = format!(
         "{:02}-{}.png",
@@ -280,7 +231,6 @@ fn render_cell(
         planet_class: profile.planet_class.clone(),
         size_key: profile.size_key.clone(),
         radius_km: profile.radius_km,
-        renderer: renderer_label,
         image,
     })
 }
@@ -332,7 +282,6 @@ fn manifest_json(
         "schema": "universus.planet-matrix.v1",
         "renderer": "game-planet-visuals/render_planet_matrix",
         "quality": options.quality.label(),
-        "rendererMode": options.renderer.label(),
         "iconSize": options.icon_size,
         "iconSupersample": options.quality.options().icon_supersample_for_size(game_planet_visuals::RenderSize {
             width: options.icon_size,
@@ -356,7 +305,6 @@ fn manifest_json(
                 "planetClass": cell.planet_class,
                 "size": cell.size_key,
                 "radiusKm": cell.radius_km,
-                "renderer": cell.renderer,
             }))
             .collect::<Vec<_>>()
     }))
@@ -369,10 +317,9 @@ fn matrix_html(options: &MatrixOptions, cells: &[MatrixCell], sheet_path: &Path)
     );
     html.push_str("<style>body{margin:0;background:#05070c;color:#e8edf7;font:14px system-ui,Segoe UI,sans-serif}main{padding:24px}h1{font-size:22px;margin:0 0 6px}p{color:#9da8ba;margin:0 0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}.cell{background:#0c111c;border:1px solid #1f2a3b;border-radius:8px;padding:10px}.cell img{width:100%;height:auto;display:block}.label{font-weight:650;margin-top:8px}.meta{color:#9da8ba;font-size:12px;margin-top:3px;line-height:1.35}code{font-size:11px;color:#bac7da;word-break:break-all}.sheet{max-width:100%;height:auto;border:1px solid #1f2a3b;border-radius:8px;margin:10px 0 24px}</style></head><body><main>");
     html.push_str(&format!(
-        "<h1>Planet Matrix</h1><p>{} types - {} quality - {} renderer - {}px icons - {}x icon AA - time {} days</p>",
+        "<h1>Planet Matrix</h1><p>{} types - {} quality - {}px icons - {}x icon AA - time {} days</p>",
         cells.len(),
         html_escape(options.quality.label()),
-        html_escape(options.renderer.label()),
         options.icon_size,
         options
             .quality
@@ -504,10 +451,6 @@ fn parse_args() -> anyhow::Result<Option<MatrixOptions>> {
                 index += 1;
                 options.quality = MatrixQuality::parse(take_value(&args, index, arg)?)?;
             }
-            "--renderer" => {
-                index += 1;
-                options.renderer = MatrixRenderer::parse(take_value(&args, index, arg)?)?;
-            }
             "--threads" => {
                 index += 1;
                 options.threads = parse_usize(take_value(&args, index, arg)?, arg, 1, 64)?;
@@ -534,9 +477,6 @@ fn parse_args() -> anyhow::Result<Option<MatrixOptions>> {
             }
             _ if arg.starts_with("--quality=") => {
                 options.quality = MatrixQuality::parse(&arg["--quality=".len()..])?;
-            }
-            _ if arg.starts_with("--renderer=") => {
-                options.renderer = MatrixRenderer::parse(&arg["--renderer=".len()..])?;
             }
             _ if arg.starts_with("--threads=") => {
                 options.threads = parse_usize(&arg["--threads=".len()..], "--threads", 1, 64)?;
@@ -615,14 +555,13 @@ Usage:
   cargo run -p game-planet-visuals --bin render_planet_matrix -- [options]
 
 Defaults:
-  --quality ultra --renderer raster --cell-size 320 --columns 8 --time-days 128
+  --quality ultra --cell-size 320 --columns 8 --time-days 128
 
 Options:
   --output-dir <path>             Output directory. Default: target/planet-matrix/max-ultra
   --cell-size, --icon-size <px>   Icon size per planet. Default: 320. Range: 64..1024.
   --columns <count>               Contact sheet columns. Default: 8.
   --quality <preview|standard|ultra|max>
-  --renderer <raster|hybrid>      Hybrid uses CPU path tracing per icon and is much slower.
   --seed <u64|0xhex>              Base deterministic seed.
   --time-days <days>              Seeded time snapshot for clouds/currents/waves.
   --modifier-budget <count>       Profile modifier budget. Default: 4.

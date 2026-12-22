@@ -66,37 +66,6 @@ fn distinct_rgba_count(image: &RgbaImage) -> usize {
         .len()
 }
 
-fn channel_range(image: &RgbaImage, channel: usize) -> u8 {
-    let mut min = u8::MAX;
-    let mut max = u8::MIN;
-    for pixel in image.pixels() {
-        min = min.min(pixel[channel]);
-        max = max.max(pixel[channel]);
-    }
-    max - min
-}
-
-fn channel_mean(image: &RgbaImage, channel: usize) -> f32 {
-    let total: u64 = image.pixels().map(|pixel| pixel[channel] as u64).sum();
-    total as f32 / (image.width() * image.height()).max(1) as f32
-}
-
-fn row_luma_range(image: &RgbaImage) -> f32 {
-    let mut min = f32::MAX;
-    let mut max = f32::MIN;
-    for y in 0..image.height() {
-        let mut row = 0.0;
-        for x in 0..image.width() {
-            let pixel = image.get_pixel(x, y);
-            row += (pixel[0] as f32 + pixel[1] as f32 + pixel[2] as f32) / 3.0;
-        }
-        let mean = row / image.width().max(1) as f32;
-        min = min.min(mean);
-        max = max.max(mean);
-    }
-    max - min
-}
-
 fn assert_nonblank(image: &RgbaImage, label: &str) {
     let total_pixels = (image.width() * image.height()) as usize;
     let nontransparent = image.pixels().filter(|pixel| pixel[3] > 0).count();
@@ -118,66 +87,6 @@ fn assert_nonblank(image: &RgbaImage, label: &str) {
     assert!(
         distinct > 128,
         "{label} should contain varied pixels, got {distinct} distinct colors"
-    );
-}
-
-#[test]
-fn global_ocean_profile_renders_as_high_coverage_ocean_material() {
-    let mut profile = forced_profile(SEED + 11, "catalog.archetype.global-ocean");
-    profile.ocean_fraction = 1.0;
-    let renderer = PlanetRenderer::new(profile);
-    let size = RenderSize {
-        width: 160,
-        height: 80,
-    };
-
-    let biome = renderer.render_vegetation_map(size);
-    let normal = renderer.render_normal_map(size);
-    let roughness = renderer.render_roughness_map(size);
-    let water_pixels = biome.pixels().filter(|pixel| pixel[2] >= 235).count();
-    let total_pixels = (size.width * size.height) as usize;
-
-    assert!(
-        water_pixels > total_pixels * 96 / 100,
-        "global ocean should be overwhelmingly water, got {water_pixels}/{total_pixels}"
-    );
-    assert!(
-        channel_range(&normal, 0) > 3 || channel_range(&normal, 1) > 3,
-        "ocean normal map should carry deterministic wave/shelf variation"
-    );
-    assert!(
-        channel_range(&roughness, 0) > 8,
-        "ocean roughness should vary with waves and shallow water"
-    );
-    assert!(
-        channel_mean(&roughness, 1) > 220.0,
-        "ocean wetness channel should read as wet water material"
-    );
-}
-
-#[test]
-fn banded_gas_giant_profile_renders_bands_without_land_material() {
-    let profile = forced_profile(SEED + 12, "catalog.archetype.banded-gas-giant");
-    let renderer = PlanetRenderer::new(profile);
-    let surface = renderer.render_surface_map(RenderSize {
-        width: 192,
-        height: 96,
-    });
-    let biome = renderer.render_vegetation_map(RenderSize {
-        width: 128,
-        height: 64,
-    });
-    let band_range = row_luma_range(&surface);
-
-    assert!(
-        band_range > 20.0,
-        "gas giant surface should have visible horizontal band contrast, got {band_range}"
-    );
-    assert!(
-        channel_mean(&biome, 0) < 3.0
-            && channel_mean(&biome, 1) < 3.0
-            && channel_mean(&biome, 2) < 3.0,
-        "gas giant material map should not expose land, vegetation, or water channels"
     );
 }
 
@@ -233,45 +142,6 @@ fn banner_render_is_deterministic_opaque_and_nonblank() {
     );
     assert_eq!(stats.opaque, (size.width * size.height) as usize);
     assert_nonblank(&first, "banner render");
-}
-
-#[test]
-fn surface_map_render_is_deterministic_opaque_and_nonblank() {
-    let size = RenderSize {
-        width: 128,
-        height: 64,
-    };
-    let first = renderer().render_surface_map(size);
-    let second = renderer().render_surface_map(size);
-    let stats = alpha_stats(&first);
-
-    assert_eq!(first.dimensions(), (size.width, size.height));
-    assert_eq!(first.as_raw(), second.as_raw());
-    assert_eq!(
-        stats.transparent, 0,
-        "surface map should not have transparent holes"
-    );
-    assert_eq!(stats.partial, 0, "surface map should be fully opaque");
-    assert_eq!(stats.opaque, (size.width * size.height) as usize);
-    assert_nonblank(&first, "surface map render");
-}
-
-#[test]
-fn reflection_map_render_is_deterministic_opaque_and_nonblank() {
-    let size = RenderSize {
-        width: 128,
-        height: 64,
-    };
-    let first = renderer().render_reflection_map(size);
-    let second = renderer().render_reflection_map(size);
-    let stats = alpha_stats(&first);
-
-    assert_eq!(first.dimensions(), (size.width, size.height));
-    assert_eq!(first.as_raw(), second.as_raw());
-    assert_eq!(stats.transparent, 0);
-    assert_eq!(stats.partial, 0);
-    assert_eq!(stats.opaque, (size.width * size.height) as usize);
-    assert_nonblank(&first, "reflection map render");
 }
 
 #[test]

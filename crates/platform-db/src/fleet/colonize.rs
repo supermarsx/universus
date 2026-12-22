@@ -2,7 +2,7 @@
 
 use tokio_postgres::Transaction;
 
-use super::types::{ArrivalDisposition, ClaimedMission};
+use super::types::{db_error_text, ArrivalDisposition, ClaimedMission};
 use crate::DbResult;
 
 pub(crate) async fn resolve_colonization(
@@ -33,7 +33,7 @@ pub(crate) async fn resolve_colonization(
             ],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     let Some(created) = created else {
         return Ok(ArrivalDisposition::Returning(serde_json::json!({
             "mission": "colonize",
@@ -52,7 +52,7 @@ pub(crate) async fn resolve_colonization(
             &[&mission.id],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     transaction
         .execute(
             "UPDATE fleets SET cargo_metal = 0, cargo_crystal = 0, cargo_deuterium = 0
@@ -60,7 +60,7 @@ pub(crate) async fn resolve_colonization(
             &[&mission.id],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": "colonize",
         "colonized": true,

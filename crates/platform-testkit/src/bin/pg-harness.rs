@@ -50,6 +50,7 @@ fn run() -> Result<bool, String> {
         command_line = DEFAULT_COMMAND.iter().map(|arg| arg.to_string()).collect();
     }
     run_every_target(&mut command_line);
+    let selection = report::Selection::from_command(&command_line);
 
     let server = TestServer::start_blocking()?;
     eprintln!("pg-harness: started {}", server.container_name());
@@ -85,7 +86,7 @@ fn run() -> Result<bool, String> {
     drop(server);
 
     let parsed = report::Report::parse(lines.iter().map(String::as_str));
-    let verdict = report::judge(&parsed, &known, status.success());
+    let verdict = report::judge(&parsed, &known, &selection, status.success());
     writeln!(output, "\n==== pg-harness ====").map_err(|error| error.to_string())?;
     for line in &verdict.lines {
         writeln!(output, "{line}").map_err(|error| error.to_string())?;

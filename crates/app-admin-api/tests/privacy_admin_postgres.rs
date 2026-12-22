@@ -251,3 +251,112 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_admin_releases_a_restriction_and_sets_the_retention_period() {
+    std::env::set_var("JWT_SECRET", "privacy-admin-integration-secret");
+    std::env::set_var("AUTH_ALLOW_LEGACY_HS256", "true");
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let rows = client
+        .query(
+            "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
+             VALUES
+                ('ReleaseAdmin', 'release-admin@example.test', '!test!', 1, TRUE),
+                ('ReleasePlayer', 'release-player@example.test', '!test!', 1, FALSE)
+             RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap();
+    let (admin, player): (i32, i32) = (rows[0].get(0), rows[1].get(0));
+    let database = db.database();
+    let mut input = privacy_request(1, player, "admin-release-restriction");
+    input.request_type = PrivacyRequestType::Restriction;
+    database.create_privacy_request(input).await.unwrap();
+    let jobs = database
+        .claim_privacy_jobs("admin-release-worker", Some(1), 1, 30)
+        .await
+        .unwrap();
+    database
+        .complete_privacy_restriction_job(jobs[0].id, "admin-release-worker")
+        .await
+        .unwrap();
+    let admin_token = token(&database, admin, 5).await;
+    let app = privacy::router(database.clone());
+    let restriction = format!("/api/admin/privacy/restrictions/{player}");
+    let release = format!("{restriction}/release");
+    let reason = json!({"reasonCode": "support_ticket"});
+
+    assert_eq!(
+        call(
+            app.clone(),
+            Method::POST,
+            &release,
+            None,
+            Some(reason.clone())
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, state) = call(
+        app.clone(),
+        Method::GET,
+        &restriction,
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["data"]["active"], true);
+    let (status, released) = call(
+        app.clone(),
+        Method::POST,
+        &release,
+        Some(&admin_token),
+        Some(reason.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(released["data"]["active"], false);
+    assert_eq!(released["data"]["events"][0]["actorType"], "admin");
+    assert_eq!(released["data"]["events"][0]["actorUserId"], admin);
+    assert_eq!(
+        released["data"]["events"][0]["reasonCode"],
+        "support_ticket"
+    );
+    assert_eq!(
+        call(
+            app.clone(),
+            Method::POST,
+            &release,
+            Some(&admin_token),
+            Some(reason)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    let settings = "/api/admin/privacy/retention/settings";
+    let (status, current) =
+        call(app.clone(), Method::GET, settings, Some(&admin_token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current["data"]["evidenceRetentionMonths"], 6);
+    for (months, expected) in [
+        (72, StatusCode::BAD_REQUEST),
+        (4, StatusCode::OK),
+        (4, StatusCode::CONFLICT),
+    ] {
+        let (status, _) = call(
+            app.clone(),
+            Method::PUT,
+            settings,
+            Some(&admin_token),
+            Some(json!({"evidenceRetentionMonths": months, "reasonCode": "shorter_policy"})),
+        )
+        .await;
+        assert_eq!(status, expected, "{months} months");
+    }
+}

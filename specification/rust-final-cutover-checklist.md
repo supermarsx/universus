@@ -1,3 +1,5 @@
+> **Historical document. Not a requirement and not reliable evidence.** Kept as a record of the move from the old Node.js backend. The current specification is [spec.md](spec.md).
+
 # Rust Final Cutover Checklist (Unrepresented Node Surfaces)
 
 Updated: 2026-02-17

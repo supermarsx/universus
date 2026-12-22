@@ -69,14 +69,34 @@ ready() {
     fi
 }
 
-checksum_file() {
+sha256_stream() {
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
+        sha256sum | awk '{print $1}'
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{print $1}'
+        shasum -a 256 | awk '{print $1}'
     else
         echo "sha256sum or shasum is required to checksum migrations" >&2
         return 1
+    fi
+}
+
+# Git may check the same step out with LF or CRLF line endings. History records
+# the checksum of the LF form. Rows written before that rule hold the checksum
+# of whatever was on disk, so the CRLF form and the exact bytes on disk (a file
+# with mixed line endings) are recognised as the same content. Any other
+# difference is drift.
+CARRIAGE_RETURN=$(printf '\r')
+
+lf_form() {
+    sed "s/$CARRIAGE_RETURN\$//" "$1"
+}
+
+crlf_form() {
+    if [ -n "$(tail -c 1 "$1")" ]; then
+        # The last line has no line ending, so it gets no carriage return.
+        lf_form "$1" | sed "\$!s/\$/$CARRIAGE_RETURN/"
+    else
+        lf_form "$1" | sed "s/\$/$CARRIAGE_RETURN/"
     fi
 }
 
@@ -371,11 +391,16 @@ while IFS="$(printf '\t')" read -r raw_version file; do
     case "$base" in
         *[!A-Za-z0-9._-]*) echo "Unsafe migration filename: $base" >&2; exit 2 ;;
     esac
-    checksum=$(checksum_file "$file")
-    case "$checksum" in
-        [0-9a-fA-F][0-9a-fA-F]*) ;;
-        *) echo "Invalid checksum for $base" >&2; exit 2 ;;
-    esac
+    checksum=$(lf_form "$file" | sha256_stream)
+    checksum_crlf=$(crlf_form "$file" | sha256_stream)
+    checksum_disk=$(sha256_stream <"$file")
+    for value in "$checksum" "$checksum_crlf" "$checksum_disk"; do
+        case "$value" in
+            *[!0-9a-f]*) echo "Invalid checksum for $base" >&2; exit 2 ;;
+        esac
+        [ "${#value}" -eq 64 ] || { echo "Invalid checksum for $base" >&2; exit 2; }
+    done
+    same_content="'$checksum', '$checksum_crlf', '$checksum_disk'"
     escaped_file=$(escape_sql_literal "$file")
     cat >>"$master_sql" <<SQL
 
@@ -388,12 +413,12 @@ SELECT
         SELECT 1 FROM universus_schema_migrations
         WHERE version = $version
           AND filename = '$base'
-          AND checksum_sha256 = '$checksum'
+          AND checksum_sha256 IN ($same_content)
     ) AS migration_match,
     EXISTS (
         SELECT 1 FROM universus_schema_migrations
         WHERE version = $version
-          AND (filename <> '$base' OR checksum_sha256 <> '$checksum')
+          AND (filename <> '$base' OR checksum_sha256 NOT IN ($same_content))
     ) OR EXISTS (
         SELECT 1 FROM universus_schema_migrations
         WHERE filename = '$base' AND version <> $version
@@ -421,6 +446,8 @@ SELECT
     COMMIT;
 \else
     \if :migration_match
+        UPDATE universus_schema_migrations SET checksum_sha256 = '$checksum'
+        WHERE version = $version AND checksum_sha256 <> '$checksum';
         \echo 'already applied migration $version $base'
     \endif
 \endif

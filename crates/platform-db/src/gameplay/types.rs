@@ -48,6 +48,8 @@ pub struct GameplayPlanetRow {
     pub energy: i64,
     pub buildings: BTreeMap<String, i32>,
     pub ships: BTreeMap<String, i64>,
+    pub defences: BTreeMap<String, i64>,
+    pub missiles: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +80,44 @@ pub struct GameplayQueueRow {
     pub item_type: String,
     pub target_level: Option<i32>,
     pub quantity: Option<i64>,
+    /// Units already on the planet; `None` for buildings and research.
+    pub delivered: Option<i64>,
+    /// For a waiting unit order this includes the orders before it.
     pub finishes_in_seconds: i64,
     pub status: String,
+}
+
+/// What a cancelled order returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayCancelledOrder {
+    pub id: String,
+    pub planet_id: String,
+    pub item_type: String,
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+    /// Units finished before the cancellation. They stay on the planet.
+    pub delivered: Option<i64>,
+}
+
+/// An order that could not be completed, for staff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayFailedOrder {
+    pub kind: GameplayCompletionKind,
+    pub id: String,
+    pub user_id: String,
+    pub planet_id: String,
+    pub item_type: String,
+    pub target_level: Option<i32>,
+    pub quantity: Option<i64>,
+    pub delivered: Option<i64>,
+    pub reason: String,
+    /// The cost of what was not delivered.
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+    /// False while the cost still has to be returned; that is retried.
+    pub refunded: bool,
 }
 
 /// A fully priced queue request produced by the game-domain/economy layer.
@@ -113,7 +151,9 @@ pub enum GameplayWriteError {
     InsufficientResources,
     StaleState,
     Invalid(String),
-    /// A serialization failure or deadlock aborted the whole transaction.
+    /// Refused because of something else that is under way.
+    Conflict(String),
+    /// A serialization failure, deadlock or lock timeout aborted the whole transaction.
     /// No resources or queue state committed, so the operation may be retried.
     Retryable(String),
     Database(String),
@@ -131,6 +171,7 @@ impl GameplayWriteError {
 pub enum GameplayCompletionKind {
     Building,
     Research,
+    /// Ships, defences and missiles.
     Shipyard,
 }
 
@@ -143,6 +184,8 @@ pub struct GameplayCompletion {
     pub item_type: String,
     pub target_level: Option<i32>,
     pub quantity: Option<i64>,
+    /// Points gained with this step. Units delivered earlier in the same order
+    /// have already given theirs.
     pub score_delta: i64,
 }
 
@@ -150,6 +193,7 @@ pub struct GameplayCompletion {
 pub struct GameplayProcessResult {
     pub buildings: usize,
     pub research: usize,
+    /// Finished orders of ships, defences or missiles.
     pub ships: usize,
     pub failed: usize,
     /// Durable completion facts committed in the same transaction as the
@@ -158,26 +202,30 @@ pub struct GameplayProcessResult {
     pub completions: Vec<GameplayCompletion>,
 }
 
-pub(crate) fn map_process_db_error(error: tokio_postgres::Error) -> String {
-    if is_retryable_transaction_error(&error) {
-        format!("retryable gameplay transaction conflict: {error}")
-    } else {
-        error.to_string()
+/// The server's message. `Display` of the driver's error leaves it out.
+pub(crate) fn describe_db_error(error: &tokio_postgres::Error) -> String {
+    match error.as_db_error() {
+        Some(cause) => format!("{} ({})", cause.message(), cause.code().code()),
+        None => error.to_string(),
     }
 }
 
 pub(crate) fn map_write_db_error(error: tokio_postgres::Error) -> GameplayWriteError {
     if is_retryable_transaction_error(&error) {
-        GameplayWriteError::Retryable(error.to_string())
+        GameplayWriteError::Retryable(describe_db_error(&error))
     } else {
-        GameplayWriteError::Database(error.to_string())
+        GameplayWriteError::Database(describe_db_error(&error))
     }
 }
 
 fn is_retryable_transaction_error(error: &tokio_postgres::Error) -> bool {
     matches!(
         error.code(),
-        Some(&SqlState::T_R_DEADLOCK_DETECTED | &SqlState::T_R_SERIALIZATION_FAILURE)
+        Some(
+            &SqlState::T_R_DEADLOCK_DETECTED
+                | &SqlState::T_R_SERIALIZATION_FAILURE
+                | &SqlState::LOCK_NOT_AVAILABLE
+        )
     )
 }
 

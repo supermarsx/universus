@@ -14,6 +14,10 @@ use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// The gateway reads its configuration from the process environment, and one
+/// test changes it on purpose, so the tests of this file take turns.
+static ENVIRONMENT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn account_input(username: &str, email: &str) -> AccountCreateInput {
     AccountCreateInput {
         username: username.to_string(),
@@ -102,6 +106,7 @@ fn find_communication<'a>(matrix: &'a Value, channel: &str, category: &str) -> &
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn signed_privacy_routes_are_owner_scoped_durable_and_consent_gated() {
+    let _environment = ENVIRONMENT.lock().await;
     let prior_jwt_secret = std::env::var("JWT_SECRET").ok();
     let prior_legacy_hmac = std::env::var("AUTH_ALLOW_LEGACY_HS256").ok();
     let prior_export_key_id = std::env::var("PRIVACY_EXPORT_KEY_ID").ok();
@@ -114,11 +119,10 @@ async fn signed_privacy_routes_are_owner_scoped_durable_and_consent_gated() {
     let client = db.client().await;
 
     let database = db.database();
+    let mut subject = account_input("PrivacyRouteSubject", "privacy-route-subject@example.test");
+    subject.password_hash = platform_auth::hash_password("CorrectHorse1").unwrap();
     let subject = database
-        .register_account_with_starting_state(account_input(
-            "PrivacyRouteSubject",
-            "privacy-route-subject@example.test",
-        ))
+        .register_account_with_starting_state(subject)
         .await
         .unwrap();
     let same_tenant_other = database
@@ -487,7 +491,8 @@ async fn signed_privacy_routes_are_owner_scoped_durable_and_consent_gated() {
             Some(json!({
                 "requestType": "erasure",
                 "idempotencyKey": "privacy-api-erasure-0001",
-                "confirmation": "ERASE MY ACCOUNT"
+                "confirmation": "ERASE MY ACCOUNT",
+                "password": "CorrectHorse1"
             })),
         ))
         .await
@@ -952,4 +957,364 @@ async fn signed_privacy_routes_are_owner_scoped_durable_and_consent_gated() {
         None => std::env::remove_var("PRIVACY_WORKER_INTERNAL_URL"),
     }
     delivery_server.abort();
+}
+
+fn use_test_environment() {
+    std::env::set_var("JWT_SECRET", "default-secret");
+    std::env::set_var("AUTH_ALLOW_LEGACY_HS256", "true");
+}
+
+fn gateway(database: &Database) -> axum::Router {
+    build_router_with_dependencies(
+        "privacy-api-test",
+        Some(database.clone()),
+        AccountRepository::from_environment(Some(database.clone())),
+    )
+}
+
+/// A request of a restricted account. The privacy-only session belongs to the
+/// identity core (R4); until it exists, the validated claims are supplied here
+/// the way the session guard hands them on.
+fn restricted_request(
+    method: &str,
+    path: &str,
+    account: &platform_db::AccountRow,
+) -> Request<Body> {
+    let config = platform_auth::AuthConfig {
+        jwt_secret: "default-secret".to_string(),
+        ..platform_auth::AuthConfig::default()
+    };
+    let token = platform_auth::generate_token(
+        &config,
+        &account.id,
+        &account.username,
+        &account.role,
+        account.universe_id,
+    )
+    .unwrap();
+    let mut request = request(method, path, &token, None);
+    request
+        .extensions_mut()
+        .insert(platform_auth::validate_token(&config, &token).unwrap());
+    request
+}
+
+/// PRV-1: before this route existed nothing could lift a restriction.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restricted_player_can_lift_the_restriction_and_play_again() {
+    let _environment = ENVIRONMENT.lock().await;
+    use_test_environment();
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let account = database
+        .register_account_with_starting_state(account_input(
+            "LiftRestriction",
+            "lift-restriction@example.test",
+        ))
+        .await
+        .unwrap();
+    let token = session_token(&database, &account.id, 7).await;
+    let app = gateway(&database);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/privacy/requests",
+            &token,
+            Some(json!({
+                "requestType": "restriction",
+                "idempotencyKey": "lift-restriction-0001",
+                "confirmation": "RESTRICT MY ACCOUNT"
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let jobs = database
+        .claim_privacy_jobs("lift-restriction-worker", Some(1), 1, 30)
+        .await
+        .unwrap();
+    database
+        .complete_privacy_restriction_job(jobs[0].id, "lift-restriction-worker")
+        .await
+        .unwrap();
+    let locked_out = app
+        .clone()
+        .oneshot(request("GET", "/api/planets", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(locked_out.status(), StatusCode::UNAUTHORIZED);
+
+    let state = app
+        .clone()
+        .oneshot(restricted_request(
+            "GET",
+            "/api/privacy/restriction",
+            &account,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(state.status(), StatusCode::OK);
+    assert_privacy_no_store(&state);
+    let state = json_body(state).await;
+    assert_eq!(state["data"]["active"], true);
+    assert_eq!(state["data"]["releaseAllowed"], true);
+
+    let released = app
+        .clone()
+        .oneshot(restricted_request(
+            "POST",
+            "/api/privacy/restriction/release",
+            &account,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(released.status(), StatusCode::OK);
+    assert_eq!(json_body(released).await["data"]["active"], false);
+
+    let repeated = app
+        .clone()
+        .oneshot(restricted_request(
+            "POST",
+            "/api/privacy/restriction/release",
+            &account,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(repeated.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(repeated).await["code"],
+        "privacy_restriction_inactive"
+    );
+
+    // The release ends the old sessions too: the player signs in again.
+    let stale = app
+        .clone()
+        .oneshot(request("GET", "/api/planets", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::UNAUTHORIZED);
+    let fresh = session_token(&database, &account.id, 8).await;
+    let playing = app
+        .clone()
+        .oneshot(request("GET", "/api/planets", &fresh, None))
+        .await
+        .unwrap();
+    assert_eq!(playing.status(), StatusCode::OK);
+
+    let user_id = account.id.parse::<i32>().unwrap();
+    let audit = client
+        .query(
+            "SELECT action, actor_type, actor_user_id FROM privacy_restriction_events
+             WHERE user_id = $1 ORDER BY id",
+            &[&user_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.len(), 2);
+    assert_eq!(audit[0].get::<_, String>("action"), "applied");
+    assert_eq!(audit[0].get::<_, String>("actor_type"), "worker");
+    assert_eq!(audit[1].get::<_, String>("action"), "released");
+    assert_eq!(audit[1].get::<_, String>("actor_type"), "user");
+    assert_eq!(
+        audit[1].get::<_, Option<i32>>("actor_user_id"),
+        Some(user_id)
+    );
+}
+
+/// SEC-10: the typed phrase alone no longer starts an erasure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn erasure_needs_the_account_password() {
+    let _environment = ENVIRONMENT.lock().await;
+    use_test_environment();
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let mut input = account_input("ErasurePassword", "erasure-password@example.test");
+    input.password_hash = platform_auth::hash_password("CorrectHorse1").unwrap();
+    let account = database
+        .register_account_with_starting_state(input)
+        .await
+        .unwrap();
+    let token = session_token(&database, &account.id, 9).await;
+    let app = gateway(&database);
+    let erase = |password: Option<&str>| {
+        let mut body = json!({
+            "requestType": "erasure",
+            "idempotencyKey": "erasure-password-0001",
+            "confirmation": "ERASE MY ACCOUNT"
+        });
+        if let Some(password) = password {
+            body["password"] = json!(password);
+        }
+        app.clone()
+            .oneshot(request("POST", "/api/privacy/requests", &token, Some(body)))
+    };
+
+    let missing = erase(None).await.unwrap();
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(missing).await["code"],
+        "privacy_password_required"
+    );
+    let wrong = erase(Some("WrongHorse1")).await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(wrong).await["code"], "privacy_password_incorrect");
+    let requests: i64 = client
+        .query_one("SELECT COUNT(*) FROM gdpr_requests", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(requests, 0, "a refused erasure leaves no request");
+
+    let accepted = erase(Some("CorrectHorse1")).await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(json_body(accepted).await["data"]["status"], "cooling_off");
+
+    // Guessing is bounded, also when the last guess would be right.
+    for _ in 0..4 {
+        assert_eq!(
+            erase(Some("WrongHorse1")).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let blocked = erase(Some("CorrectHorse1")).await.unwrap();
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers().contains_key(header::RETRY_AFTER));
+}
+
+/// Analytics need a choice of their own: none is given at first, a marketing
+/// consent does not stand in for it, and a withdrawal holds at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn analytics_consent_is_off_by_default_and_can_be_withdrawn() {
+    let _environment = ENVIRONMENT.lock().await;
+    use_test_environment();
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let account = database
+        .register_account_with_starting_state(account_input(
+            "AnalyticsChoice",
+            "analytics-choice@example.test",
+        ))
+        .await
+        .unwrap();
+    let user_id = account.id.parse::<i32>().unwrap();
+    let token = session_token(&database, &account.id, 9).await;
+    let app = gateway(&database);
+    let analytics = |database: platform_db::Database| async move {
+        database
+            .list_privacy_consents_for_owner(1, user_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|consent| consent.purpose == "analytics")
+    };
+
+    let listed = app
+        .clone()
+        .oneshot(request("GET", "/api/privacy/consents", &token, None))
+        .await
+        .unwrap();
+    let listed = json_body(listed).await;
+    assert_eq!(listed["data"]["consents"], json!([]));
+    let policy = listed["data"]["currentPolicyVersion"].clone();
+
+    let choose = |channel: &str, purpose: Option<&str>, status: &str, version: i64| {
+        let mut body = json!({
+            "status": status,
+            "policyVersion": policy,
+            "expectedVersion": version,
+            "confirmed": true
+        });
+        if let Some(purpose) = purpose {
+            body["purpose"] = json!(purpose);
+        }
+        app.clone().oneshot(request(
+            "PUT",
+            &format!("/api/privacy/consents/{channel}"),
+            &token,
+            Some(body),
+        ))
+    };
+    let marketing = choose("all", None, "granted", 0).await.unwrap();
+    assert_eq!(marketing.status(), StatusCode::OK);
+    assert_eq!(json_body(marketing).await["data"]["purpose"], "marketing");
+    assert!(analytics(database.clone()).await.is_none());
+
+    for (channel, purpose) in [("email", "analytics"), ("all", "profiling")] {
+        let refused = choose(channel, Some(purpose), "granted", 0).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    }
+    assert!(analytics(database.clone()).await.is_none());
+
+    let unconfirmed = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/api/privacy/consents/all",
+            &token,
+            Some(json!({
+                "purpose": "analytics",
+                "status": "granted",
+                "policyVersion": policy,
+                "expectedVersion": 0
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unconfirmed.status(), StatusCode::BAD_REQUEST);
+    assert!(analytics(database.clone()).await.is_none());
+
+    let granted = choose("all", Some("analytics"), "granted", 0)
+        .await
+        .unwrap();
+    assert_eq!(granted.status(), StatusCode::OK);
+    assert_eq!(json_body(granted).await["data"]["purpose"], "analytics");
+    assert_eq!(
+        analytics(database.clone()).await.unwrap().status,
+        ConsentStatus::Granted
+    );
+    let client = db.client().await;
+    client
+        .execute(
+            "INSERT INTO analytics_events (user_id, event_type, event_properties)
+             VALUES ($1, 'page_view', '{\"page\": \"/overview\"}')",
+            &[&user_id],
+        )
+        .await
+        .unwrap();
+
+    let withdrawn = choose("all", Some("analytics"), "withdrawn", 1)
+        .await
+        .unwrap();
+    assert_eq!(withdrawn.status(), StatusCode::OK);
+    let event = client
+        .query_one(
+            "SELECT user_id, event_properties::TEXT FROM analytics_events",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(event.get::<_, Option<i32>>(0), None);
+    assert_eq!(event.get::<_, &str>(1), "{}");
+    assert_eq!(json_body(withdrawn).await["data"]["status"], "withdrawn");
+    let consents = database
+        .list_privacy_consents_for_owner(1, user_id)
+        .await
+        .unwrap();
+    for (purpose, status) in [
+        ("analytics", ConsentStatus::Withdrawn),
+        ("marketing", ConsentStatus::Granted),
+    ] {
+        assert_eq!(
+            consents
+                .iter()
+                .find(|consent| consent.purpose == purpose)
+                .unwrap()
+                .status,
+            status
+        );
+    }
 }

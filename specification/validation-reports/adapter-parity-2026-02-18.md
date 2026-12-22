@@ -1,3 +1,5 @@
+> **Historical report. Not reliable evidence.** See [README.md](README.md) for the reasons.
+
 # Adapter Parity Validation — 2026-02-18
 
 ## Objective

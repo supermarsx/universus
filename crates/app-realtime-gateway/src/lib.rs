@@ -144,7 +144,10 @@ fn app_with_state(state: AppState) -> Router {
         .route("/api/realtime/trade/history", get(not_implemented))
         .route("/api/realtime/channels", get(channels::list_channels))
         .route("/api/realtime/subscribe", post(channels::legacy_subscribe))
-        .route_layer(middleware::from_fn(require_player_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_player_auth,
+        ));
 
     let admin_router = Router::new()
         .route(
@@ -165,11 +168,17 @@ fn app_with_state(state: AppState) -> Router {
             post(not_implemented),
         )
         .route("/api/realtime/events/recent", get(bridge::recent_events))
-        .route_layer(middleware::from_fn(require_admin_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_auth,
+        ));
 
     let publish_router = Router::new()
         .route("/api/realtime/publish", post(bridge::publish))
-        .route_layer(middleware::from_fn(require_publish_auth));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_publish_auth,
+        ));
 
     Router::new()
         .route("/health", get(health))
@@ -183,20 +192,23 @@ fn app_with_state(state: AppState) -> Router {
 }
 
 async fn require_player_auth(
+    State(state): State<AppState>,
     request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
-    require_auth_role(request, next, platform_auth::UserRole::Player).await
+    require_auth_role(state, request, next, platform_auth::UserRole::Player).await
 }
 
 async fn require_admin_auth(
+    State(state): State<AppState>,
     request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
-    require_auth_role(request, next, platform_auth::UserRole::Admin).await
+    require_auth_role(state, request, next, platform_auth::UserRole::Admin).await
 }
 
 async fn require_publish_auth(
+    State(state): State<AppState>,
     mut request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
 ) -> Response {
@@ -204,14 +216,22 @@ async fn require_publish_auth(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::extract_bearer_token)
     else {
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_request(&config, authorization) {
-        Ok(user) => user,
-        Err(_) => return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized"),
+    let user = match platform_auth::authenticate_session(
+        &config,
+        &state,
+        authorization,
+        platform_auth::SessionRequirement::default(),
+    )
+    .await
+    {
+        Ok(accepted) => accepted.user(),
+        Err(rejection) => return session_failure(rejection),
     };
     let human_admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
     let scoped_service = platform_auth::require_service_scope(&user, "realtime.publish").is_ok();
@@ -224,6 +244,7 @@ async fn require_publish_auth(
 }
 
 async fn require_auth_role(
+    state: AppState,
     mut request: Request<axum::body::Body>,
     next: Next<axum::body::Body>,
     minimum: platform_auth::UserRole,
@@ -232,14 +253,22 @@ async fn require_auth_role(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::extract_bearer_token)
     else {
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_request(&config, authorization) {
-        Ok(user) => user,
-        Err(_) => return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized"),
+    let user = match platform_auth::authenticate_session(
+        &config,
+        &state,
+        authorization,
+        platform_auth::SessionRequirement::default(),
+    )
+    .await
+    {
+        Ok(accepted) => accepted.user(),
+        Err(rejection) => return session_failure(rejection),
     };
     if platform_auth::require_role(&user, minimum).is_err() {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
@@ -247,6 +276,16 @@ async fn require_auth_role(
 
     request.extensions_mut().insert(user);
     next.run(request).await
+}
+
+pub(crate) fn session_failure(rejection: platform_auth::SessionRejection) -> Response {
+    if let platform_auth::SessionRejection::Unavailable(cause) = &rejection {
+        tracing::error!(%cause, "session check failed");
+    }
+    auth_failure(
+        StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
+        rejection.message(),
+    )
 }
 
 pub(crate) fn auth_failure(status: StatusCode, error: &'static str) -> Response {

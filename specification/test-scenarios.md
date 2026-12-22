@@ -1,66 +1,73 @@
-# Test Scenario Reference
+# Test scenarios
 
-## Purpose
-Track the high-level coverage for the Rust-only backend so every integration, benchmark, and simulated journey is cataloged in one place. This document mirrors `docs/rust-backend-plan.md`, extends the `TODO.md` targets, and points operators toward the local JSON-backed startup flow described in `docs/json-dev-mode.md`.
+Part of the [specification](spec.md). This file says how requirements are proved. It lists what must be tested, not what has passed. Results belong in the verification logs of the plan.
 
-Use `docs/spec-gap-analysis.md` to see the current spec gaps (adapter parity, consensus leases, scheduler coverage) and plot follow-up work.
+## 1. Rules for evidence
 
-## Integration Suites
+- **TST-001** [PLAN] A requirement is proved by a test that fails without the behaviour, run against a real PostgreSQL from the harness. A test of a fixed answer proves nothing.
+- **TST-002** [PLAN] Tests that need a container fail when there is none.
+- **TST-003** [PLAN] A test names the requirement ids that it proves. A report lists every id with its tests, and ids without a test. (The report is `NEW`.)
+- **TST-004** [PLAN] Outside providers are replaced by local fakes. What was checked only against a fake is reported as such.
+- **TST-005** [PLAN] What can only be judged by looking, such as IMG-005, I18-013 and page layout, is judged from pictures by someone other than the author.
+- **TST-006** [PLAN] A script returns failure if any step fails.
 
-| Scenario | Source | Coverage |
+## 2. Final journey
+
+- **TST-007** [PLAN] On an empty stack with two shards, authentik and local fakes, the steps below pass in order, twice in a row. Every service is restarted once along the way (REL-003).
+
+| Step | Requirements |
+| --- | --- |
+| Register, verify email, set up the second factor, log in through authentik | IDN-001, IDN-004, IDN-017, IDN-029 |
+| Build, research, order ships and defences | BLD-005, RES-002, SHP-007 |
+| Find another player on the galaxy map; spy; attack; both read the report | UNI-003, ESP-001, CMB-017, CMB-018 |
+| Get a moon, scan, jump | MOO-001, MOO-019, MOO-029 |
+| Found an alliance and attack together | ALL-001, ACS-003, ACS-005 |
+| Trade and watch the delivery; chat live | MKT-004, MKT-012, CHT-001 |
+| Buy currency, use a booster, get a refund | PAY-006, PRM-003, PAY-011 |
+| Earn an achievement and rise in the ranking | ACH-003, RNK-003 |
+| Build and launch a fleet through MCP | MCP-009 |
+| As staff: ban by rule, appeal, restore | ANT-006, ANT-010, ANT-012 |
+| Change a setting and reset it; approve an MCP action | SET-003, SET-004, MCP-011 |
+| Move a universe to the other shard | SHD-016, SHD-017 |
+| Export and erase an account; restore a backup | PRV-002, PRV-008, BKP-002, PRV-011 |
+
+## 3. Scenarios by area
+
+| Area | Scenario that must be shown | Requirements |
 | --- | --- | --- |
-| Health + fleet ecosystem smoke | `crates/app-api-gateway/tests/integration.rs` | Verifies `/health`, `/api/fleet`, `/api/fleet/:id` and error handling remain stable across changes. |
-| Template guards & token flows | `crates/app-web-frontend/tests/integration.rs` | Ensures the web frontend renders public routes and protects `/buildings` & `/admin` behind the expected bearer tokens. |
-| Simulated player journey | `crates/app-api-gateway/tests/simulated_flow.rs` | Executes a real-ish usage path: health, planet & fleet listings, tokenized constructions, fleet movement helpers, and a fleet send request including helper/movement calculations. |
+| Settings | Doubling universe speed shortens the next flight only; a reset restores the default; a second instance sees it | SET-002 to SET-008, FLT-026 |
+| Queues | Two cancels at once refund once; with one broken order all others complete; a second dome is refused | BLD-006, BLD-007, SHP-004 |
+| Planets | A full planet refuses to build until a terraformer level is added; a planet without mines earns base income | PLN-004 to PLN-006 |
+| Vacation | Stocks stand still for 24 simulated hours; attack refused; ending before 48 hours refused | VAC-001 to VAC-004 |
+| Flight | A small cargo ship needs 4,972 s to the next position; loot never exceeds cargo; six colony ships give one colony | FLT-008, CMB-010, FLT-020 |
+| Resolution | Two schedulers resolve a fleet once; a fleet that always fails returns and does not delay 100 others | FLT-017, FLT-018 |
+| Combat | One deathstar beats 100 light fighters; the same seed gives the same report; a million ships end within the lease | CMB-012 to CMB-015 |
+| Joint attack | Two attackers and one ally in defence give one battle; shares fit; one recall does not break the group | ACS-005 to ACS-008 |
+| Moon | 2,000,000 debris with a winning seed; level 3 reaches 8 systems; a jump moves no resources; 10,000 attempts match the formula | MOO-001 to MOO-004, MOO-019, MOO-031, MOO-042 |
+| Alliance | Two foundations with one tag; kick without the right; leaving ends protection | ALL-002, ALL-006, ALL-007 |
+| Market | Fifty acceptances give one trade; totals unchanged after completion, cancel, expiry and restart | MKT-007, MKT-011 |
+| Money | One notice ten times credits once; two purchases with funds for one; refund after spending; balance equals the ledger | PAY-007 to PAY-011 |
+| Gateways | For each: pay, fail, cancel, refund, dispute, and four kinds of false notice | PAY-009, PAY-018 |
+| Achievements | Each entry of the catalogue is earned once | ACH-003, ACH-010 |
+| Promotions | Fifty redemptions of a single-use code; sale price only in its window | COS-005, COS-007 |
+| Ads | No request to a third party without consent; hostile creative; cap and schedule | ADS-005, ADS-008, ADS-009 |
+| Bots | Days of simulated play with legal actions only; same seed, same decisions; pause | BOT-003, BOT-005, BOT-006 |
+| Live updates | A banned player's socket closes; a leaving member stops receiving; missed lines are reloaded | RTM-003, CHT-004, CHT-009 |
+| Identity | 25 failures from A do not block B; a reset link works once; a code is not reused; an unverified provider email takes over nothing | IDN-007, IDN-010, IDN-018, IDN-025 |
+| Admin | Both port modes; wrong slug; known slug without second factor; failed audit write rolls back | ADM-002, ADM-004, ADM-006, ADM-015 |
+| Roles | Every admin route against every role; last superadmin | RBA-005, RBA-007 |
+| Anti-cheat | Two honest players at one address; an LLM answer steered by a player's text; plug-in down | ANT-007, ANT-016, ANT-018 |
+| MCP | Every tool against its route; denied tool; revoked token; approval used once and expired | MCP-002, MCP-005, MCP-011, MCP-017 |
+| Privacy | Hold, release, hold; unlisted table fails; search after erasure finds nothing | PRV-001, PRV-008, PRV-015 |
+| Retention | Clock moved past six months: records gone, held ones stay | RET-006, RET-008 |
+| Sharding | Two shards; same id on both; name race; one shard stopped; kill at each step of a move | SHD-006, SHD-009, SHD-010, SHD-017 |
+| Images | Contact sheets viewed; every returned address answers 200; a cached request renders nothing | IMG-004 to IMG-006, IMG-011, IMG-012 |
+| Languages | Missing key fails CI; all six languages render in pages and emails; German and Portuguese viewed | I18-005, I18-013, DLV-008 |
+| Accessibility | axe on every page and theme; keyboard only; 320 pixels; 200% zoom | A11-003, A11-009, A11-015 |
+| Operations | Scheduler stopped raises an alert; one gateway killed; rolling update; readiness without PostgreSQL | OPS-002, OPS-004, OPS-007, OPS-008 |
+| Recovery | Destroy, restore to a chosen minute, log in | BKP-002 |
+| Load | One million mixed real actions without loss | OPS-014 |
 
-### Adapter-Parity Coverage
+## 4. Running tests
 
-| Scenario | Source | Coverage |
-| --- | --- | --- |
-| JSON file adapters | `crates/adapter-db/tests/json_adapter.rs` | Confirms JSON drivers execute scripts, log mutations, and expose `TenantContext` metadata via `AdapterRegistry`. |
-| SQLite adapter + migration transfer | `crates/adapter-db/tests/sqlite_adapter.rs` | Validates SQLite runs scripts, mirrors JSON exports/imports, and sports the same logging/migration helpers so local JSON/SQL experiments stay parity-aligned. |
-| Postgres & MySQL parity | `crates/adapter-db/tests/sql_adapters.rs` | Spins up Postgres/MySQL containers through `testcontainers`, performs real `execute_script` runs, writes per-tenant log files, and demonstrates how the migration-transfer CLI can promote tenants between adapters when the services are healthy. Tests skip gracefully when Docker access is unavailable.
-
-## Simulated Flow Breakdown
-
-1. **Health + catalog checks**: `GET /health` and `GET /api/planets` confirm the router wiring and `AppState` defaults.  
-2. **Fleet readiness**: `GET /api/fleet` returns the seeded fleet summaries and proves the helpers respond even without a backing database.  
-3. **Protected only path**: A tokenless `POST /api/planets/p-001/build` is rejected before the authorized request succeeds and returns a queue payload.  
-4. **Helper computation**: `POST /api/fleet/helpers/movement` uses `game-fleet::FleetMovementInput` and asserts the derived distance/travel-time numbers.  
-5. **Action submission**: `POST /api/fleet/send` with `Authorization: Bearer dev-token` exercises `AppState::enqueue_fleet_mission` and checks the generated command id plus `accepted` flag.  
-
-This scenario is the easiest way to prove the API, helpers, and `AppState` interactions stay intact while also validating `Bearer`-protected routes.
-
-## Local JSON / No-DB Mode
-
-See `docs/json-dev-mode.md` and `docs/tenant-routing.md` for two operating tips:
-
-1. Start any `app-*` crate via `cargo run -p <crate-name>` without setting `DATABASE_URL` — the routers fall back to the in-memory `AppState` and report healthy while ignoring `platform-db`.  
-2. Use `database/runtime-adapters.json` to describe JSON adapters (`driver: "jsonfile"`) or the SQLite adapter (`driver: "sqlite"`) for tenants that need migrations or bookkeeping; `platform-adapter`/`platform-migrations` will honor that JSON registry and allow fully local multi-tenant simulations without Postgres/MySQL.
-
-## Migration Transfer Testing
-
-The new `platform-migrations` transfer binary (see `docs/json-dev-mode.md`) supports exporting a tenant’s script log, shipping it to another adapter, and replaying it inside the target while obeying the migration lease guard. Run the CLI against JSON/SQLite configs to smoke test migration workflows and compare whether the target adapter reports the expected tenant rows. The CLI also doubles as documentation for how to perform live migrations between any two adapters that expose `execute_script`.
-
-## Benchmarks & Load
-
-- `crates/benchmark-actions`: the 1M-action benchmark (see `specification/validation-reports/1m-action-benchmark.md`) continues to capture throughput, latency, and tenant-state pressure on the Rust worker runtime.
-
-## Running the Tests
-
-```bash
-cargo test --test integration
-cargo test --test simulated_flow
-cargo test --test integration_simulated_flow --test-threads 1 # if you need deterministic log order
-cargo test -p platform-scheduler -- --test-threads 1
-```
-
-Append `-- --nocapture` when you need to inspect the emitted helper logs or `AppState` diagnostics.
-
-## Outstanding Coverage
-
-- Add consensus lease contention/resilience tests (see `docs/consensus-tests.md`, `TODO.md`, and `platform-consensus` tests).  
-- Promote scheduler/tenant-routing lease failover coverage into broader worker-level integration suites (current crate-level coverage lives in `platform-scheduler` tests).  
-- Monitor the Postgres/MySQL/JSON parity suites under `crates/adapter-db/tests` and expand the live operational validation paths for MySQL/PG adapters so they mirror the JSON/SQLite confidence level.  
-- Expand platform-worker-runtime leak/performance tests (see `docs/worker-runtime-tests.md`) and ensure `platform-tenant-routing` rerouting scenarios are codified (see `specification/spec-rust-crate-partition.md`).  
-- Continue updating this document as the 1M-action benchmark, `docs/json-dev-mode`, and the migration/admin guides change.
+The database harness is in `crates/platform-testkit`. The commands and required tools are in the readme and in the CI workflow; this file does not repeat them, so that they cannot drift apart.

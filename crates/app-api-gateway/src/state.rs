@@ -1,7 +1,6 @@
 //! In-process state behind the gateway routes, one file per store.
 
 mod analytics;
-mod config;
 mod galaxy;
 mod marketplace;
 mod players;
@@ -14,14 +13,12 @@ use std::sync::{Arc, Mutex};
 use game_galaxy::GalaxyStore;
 use game_marketplace::MarketplaceStore;
 use game_universe::UniverseManager;
-use platform_config::ConfigStore;
 
 use analytics::AnalyticsState;
 use players::GameState;
 use shards::ShardState;
 
 pub use analytics::*;
-pub use config::*;
 pub use galaxy::*;
 pub use marketplace::*;
 pub use players::*;
@@ -36,7 +33,6 @@ pub struct AppState {
     analytics_inner: Arc<Mutex<AnalyticsState>>,
     universe_inner: Arc<Mutex<UniverseManager>>,
     marketplace_inner: Arc<Mutex<MarketplaceStore>>,
-    config_inner: Arc<Mutex<ConfigStore>>,
     galaxy_inner: Arc<Mutex<GalaxyStore>>,
 }
 
@@ -54,7 +50,6 @@ impl AppState {
             analytics_inner: Arc::new(Mutex::new(AnalyticsState::default())),
             universe_inner: Arc::new(Mutex::new(universes::seeded_manager())),
             marketplace_inner: Arc::new(Mutex::new(marketplace::seeded_store())),
-            config_inner: Arc::new(Mutex::new(ConfigStore::with_defaults())),
             galaxy_inner: Arc::new(Mutex::new(galaxy::seeded_store())),
         }
     }

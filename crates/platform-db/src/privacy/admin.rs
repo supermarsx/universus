@@ -8,6 +8,7 @@ use super::types::{
     database_error, validate_reason_code, PrivacyAdminDecision, PrivacyAdminDecisionInput,
     PrivacyAdminDecisionRow, PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyError,
     PrivacyExecutionEventRow, PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType,
+    PrivacyRetentionSettings, PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS,
 };
 use crate::Database;
 
@@ -194,6 +195,75 @@ impl Database {
         })
     }
 
+    /// How long evidence of new privacy requests is kept in this universe.
+    pub async fn privacy_retention_settings(
+        &self,
+        universe_id: i64,
+    ) -> Result<PrivacyRetentionSettings, PrivacyError> {
+        let client = self.pool.get().await.map_err(database_error)?;
+        let row = client
+            .query_one(
+                "SELECT privacy_evidence_retention_months($1) AS months,
+                    latest.changed_by_admin_id,
+                    EXTRACT(EPOCH FROM latest.created_at)::BIGINT AS changed_at_unix
+                 FROM (SELECT 1) AS always
+                 LEFT JOIN LATERAL (
+                    SELECT changed_by_admin_id, created_at
+                    FROM privacy_retention_settings
+                    WHERE universe_id = $1 ORDER BY id DESC LIMIT 1
+                 ) AS latest ON TRUE",
+                &[&universe_id],
+            )
+            .await
+            .map_err(database_error)?;
+        Ok(PrivacyRetentionSettings {
+            evidence_retention_months: row.get("months"),
+            changed_by_admin_id: row.get("changed_by_admin_id"),
+            changed_at_unix: row.get("changed_at_unix"),
+        })
+    }
+
+    /// Changes the period for requests created from now on. More than six
+    /// months needs the privacy right and step-up (RET-009), which do not exist
+    /// yet, so it is refused here.
+    pub async fn set_privacy_evidence_retention(
+        &self,
+        universe_id: i64,
+        admin_user_id: i32,
+        months: i32,
+        reason_code: &str,
+    ) -> Result<PrivacyRetentionSettings, PrivacyError> {
+        validate_reason_code(reason_code)?;
+        if !(1..=PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS).contains(&months) {
+            return Err(PrivacyError::InvalidInput(
+                "evidence retention must be between one and six months",
+            ));
+        }
+        let client = self.pool.get().await.map_err(database_error)?;
+        let inserted = client
+            .execute(
+                "INSERT INTO privacy_retention_settings (
+                    universe_id, evidence_retention_months, changed_by_admin_id, reason_code
+                 )
+                 SELECT $1, $2, id, $4 FROM users
+                 WHERE universe_id = $1 AND id = $3
+                   AND is_admin = TRUE AND is_banned = FALSE
+                   AND privacy_evidence_retention_months($1) <> $2",
+                &[&universe_id, &months, &admin_user_id, &reason_code.trim()],
+            )
+            .await
+            .map_err(database_error)?;
+        drop(client);
+        let settings = self.privacy_retention_settings(universe_id).await?;
+        if inserted == 1 {
+            Ok(settings)
+        } else if settings.evidence_retention_months == months {
+            Err(PrivacyError::Conflict("the retention period is unchanged"))
+        } else {
+            Err(PrivacyError::Forbidden)
+        }
+    }
+
     pub async fn record_privacy_admin_decision(
         &self,
         input: PrivacyAdminDecisionInput,
@@ -234,7 +304,7 @@ impl Database {
         let request = transaction
             .query_opt(
                 "SELECT id, universe_id, user_id, request_type, status,
-                    cooling_off_until, legal_hold_active, status_before_legal_hold
+                    cooling_off_until, legal_hold_active, legal_hold_cycle
                  FROM gdpr_requests
                  WHERE id = $1 AND universe_id = $2
                    AND ($3::BIGINT IS NULL OR version = $3)
@@ -295,12 +365,22 @@ impl Database {
             }
         }
 
+        let current_cycle: i32 = request.get("legal_hold_cycle");
+        let hold_cycle = match input.decision {
+            PrivacyAdminDecision::ApplyLegalHold => {
+                lock_account_for_hold(&transaction, input.universe_id, user_id).await?;
+                Some(current_cycle + 1)
+            }
+            PrivacyAdminDecision::ReleaseLegalHold => Some(current_cycle),
+            _ => None,
+        };
         let inserted = transaction
             .execute(
                 "INSERT INTO privacy_admin_decisions (
-                    request_id, universe_id, user_id, admin_user_id, decision, reason_code
-                 ) VALUES ($1, $2, $3, $4, $5, $6)
-                 ON CONFLICT (request_id, admin_user_id, decision) DO NOTHING",
+                    request_id, universe_id, user_id, admin_user_id, decision, reason_code,
+                    hold_cycle
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT DO NOTHING",
                 &[
                     &input.request_id,
                     &input.universe_id,
@@ -308,44 +388,52 @@ impl Database {
                     &input.admin_user_id,
                     &input.decision.as_str(),
                     &input.reason_code.trim(),
+                    &hold_cycle,
                 ],
             )
             .await
             .map_err(database_error)?;
+        if inserted != 1 {
+            return Err(PrivacyError::Conflict(
+                "the administrator already recorded this decision",
+            ));
+        }
 
-        if inserted > 0 {
-            match input.decision {
-                PrivacyAdminDecision::ApplyLegalHold => {
-                    transaction
-                        .execute(
-                            "UPDATE gdpr_requests
+        match input.decision {
+            PrivacyAdminDecision::ApplyLegalHold => {
+                transaction
+                    .execute(
+                        "UPDATE gdpr_requests
                              SET legal_hold_active = TRUE, legal_hold_at = now(),
                                  legal_hold_by_admin_id = $3,
                                  legal_hold_reason_code = $4,
+                                 legal_hold_released_at = NULL,
+                                 legal_hold_released_by_admin_id = NULL,
+                                 legal_hold_cycle = legal_hold_cycle + 1,
                                  status_before_legal_hold = status,
                                  status = 'blocked_legal_hold'
                              WHERE id = $1 AND universe_id = $2",
-                            &[
-                                &input.request_id,
-                                &input.universe_id,
-                                &input.admin_user_id,
-                                &input.reason_code.trim(),
-                            ],
-                        )
-                        .await
-                        .map_err(database_error)?;
-                    invalidate_processing_jobs_for_hold(
-                        &transaction,
-                        input.request_id,
-                        input.universe_id,
-                        user_id,
+                        &[
+                            &input.request_id,
+                            &input.universe_id,
+                            &input.admin_user_id,
+                            &input.reason_code.trim(),
+                        ],
                     )
-                    .await?;
-                }
-                PrivacyAdminDecision::ReleaseLegalHold => {
-                    transaction
-                        .execute(
-                            "UPDATE gdpr_requests
+                    .await
+                    .map_err(database_error)?;
+                invalidate_processing_jobs_for_hold(
+                    &transaction,
+                    input.request_id,
+                    input.universe_id,
+                    user_id,
+                )
+                .await?;
+            }
+            PrivacyAdminDecision::ReleaseLegalHold => {
+                transaction
+                    .execute(
+                        "UPDATE gdpr_requests
                              SET legal_hold_active = FALSE,
                                  legal_hold_released_at = now(),
                                  legal_hold_released_by_admin_id = $3,
@@ -358,149 +446,147 @@ impl Database {
                                     ELSE 'in_review'
                                  END
                              WHERE id = $1 AND universe_id = $2",
-                            &[&input.request_id, &input.universe_id, &input.admin_user_id],
-                        )
-                        .await
-                        .map_err(database_error)?;
-                }
-                PrivacyAdminDecision::Reject => {
-                    if legal_hold {
-                        return Err(PrivacyError::LegalHold);
-                    }
-                    transaction
-                        .execute(
-                            "UPDATE gdpr_requests SET status = 'rejected'
-                             WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
-                            &[&input.request_id, &input.universe_id],
-                        )
-                        .await
-                        .map_err(database_error)?;
-                    cancel_active_jobs(
-                        &transaction,
-                        input.request_id,
-                        input.universe_id,
-                        user_id,
-                        "request_rejected",
+                        &[&input.request_id, &input.universe_id, &input.admin_user_id],
                     )
-                    .await?;
+                    .await
+                    .map_err(database_error)?;
+            }
+            PrivacyAdminDecision::Reject => {
+                if legal_hold {
+                    return Err(PrivacyError::LegalHold);
                 }
-                PrivacyAdminDecision::Approve => {
-                    if legal_hold {
-                        return Err(PrivacyError::LegalHold);
-                    }
-                    if request_type == "erasure" {
-                        let cooling_elapsed = transaction
-                            .query_one(
-                                "SELECT cooling_off_until <= now() AS elapsed
+                transaction
+                    .execute(
+                        "UPDATE gdpr_requests SET status = 'rejected'
+                             WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
+                        &[&input.request_id, &input.universe_id],
+                    )
+                    .await
+                    .map_err(database_error)?;
+                cancel_active_jobs(
+                    &transaction,
+                    input.request_id,
+                    input.universe_id,
+                    user_id,
+                    "request_rejected",
+                )
+                .await?;
+            }
+            PrivacyAdminDecision::Approve => {
+                if legal_hold {
+                    return Err(PrivacyError::LegalHold);
+                }
+                if request_type == "erasure" {
+                    let cooling_elapsed = transaction
+                        .query_one(
+                            "SELECT cooling_off_until <= now() AS elapsed
                                  FROM gdpr_requests WHERE id = $1",
-                                &[&input.request_id],
-                            )
-                            .await
-                            .map_err(database_error)?
-                            .get::<_, bool>("elapsed");
-                        if !cooling_elapsed {
-                            return Err(PrivacyError::CoolingOff);
-                        }
-                        if status == "cooling_off" {
-                            transaction
-                                .execute(
-                                    "UPDATE gdpr_requests SET status = 'in_review'
-                                     WHERE id = $1 AND universe_id = $2",
-                                    &[&input.request_id, &input.universe_id],
-                                )
-                                .await
-                                .map_err(database_error)?;
-                        }
-                        let approvals = transaction
-                            .query_one(
-                                "SELECT COUNT(DISTINCT admin_user_id)::INTEGER AS approvals
-                                 FROM privacy_admin_decisions
-                                 WHERE request_id = $1 AND decision = 'approve'",
-                                &[&input.request_id],
-                            )
-                            .await
-                            .map_err(database_error)?
-                            .get::<_, i32>("approvals");
-                        if approvals >= 2 {
-                            transaction
-                                .execute(
-                                    "UPDATE gdpr_requests SET status = 'approved'
-                                     WHERE id = $1 AND universe_id = $2",
-                                    &[&input.request_id, &input.universe_id],
-                                )
-                                .await
-                                .map_err(database_error)?;
-                            enqueue_outbox(
-                                &transaction,
-                                input.request_id,
-                                input.universe_id,
-                                user_id,
-                                "privacy.erasure.execute",
-                            )
-                            .await?;
-                            transaction
-                                .execute(
-                                    "UPDATE gdpr_requests SET status = 'queued'
-                                     WHERE id = $1 AND universe_id = $2",
-                                    &[&input.request_id, &input.universe_id],
-                                )
-                                .await
-                                .map_err(database_error)?;
-                        }
-                    } else if request_type == "correction" {
+                            &[&input.request_id],
+                        )
+                        .await
+                        .map_err(database_error)?
+                        .get::<_, bool>("elapsed");
+                    if !cooling_elapsed {
+                        return Err(PrivacyError::CoolingOff);
+                    }
+                    if status == "cooling_off" {
                         transaction
                             .execute(
-                                "UPDATE gdpr_requests SET status = 'approved'
-                                 WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
+                                "UPDATE gdpr_requests SET status = 'in_review'
+                                     WHERE id = $1 AND universe_id = $2",
                                 &[&input.request_id, &input.universe_id],
                             )
                             .await
                             .map_err(database_error)?;
-                        let has_payload = transaction
-                            .query_one(
-                                "SELECT request_payload_ciphertext IS NOT NULL AS has_payload
-                                 FROM gdpr_requests WHERE id = $1 AND universe_id = $2",
+                    }
+                    let approvals = transaction
+                        .query_one(
+                            "SELECT COUNT(DISTINCT admin_user_id)::INTEGER AS approvals
+                                 FROM privacy_admin_decisions
+                                 WHERE request_id = $1 AND decision = 'approve'",
+                            &[&input.request_id],
+                        )
+                        .await
+                        .map_err(database_error)?
+                        .get::<_, i32>("approvals");
+                    if approvals >= 2 {
+                        transaction
+                            .execute(
+                                "UPDATE gdpr_requests SET status = 'approved'
+                                     WHERE id = $1 AND universe_id = $2",
                                 &[&input.request_id, &input.universe_id],
                             )
                             .await
-                            .map_err(database_error)?
-                            .get::<_, bool>("has_payload");
-                        if !has_payload {
-                            return Err(PrivacyError::Conflict(
-                                "correction request has no encrypted change set",
-                            ));
-                        }
+                            .map_err(database_error)?;
                         enqueue_outbox(
                             &transaction,
                             input.request_id,
                             input.universe_id,
                             user_id,
-                            "privacy.correction.apply",
+                            "privacy.erasure.execute",
                         )
                         .await?;
                         transaction
                             .execute(
                                 "UPDATE gdpr_requests SET status = 'queued'
-                                 WHERE id = $1 AND universe_id = $2 AND status = 'approved'",
-                                &[&input.request_id, &input.universe_id],
-                            )
-                            .await
-                            .map_err(database_error)?;
-                    } else {
-                        transaction
-                            .execute(
-                                "UPDATE gdpr_requests SET status = 'approved'
-                                 WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
+                                     WHERE id = $1 AND universe_id = $2",
                                 &[&input.request_id, &input.universe_id],
                             )
                             .await
                             .map_err(database_error)?;
                     }
+                } else if request_type == "correction" {
+                    transaction
+                        .execute(
+                            "UPDATE gdpr_requests SET status = 'approved'
+                                 WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
+                            &[&input.request_id, &input.universe_id],
+                        )
+                        .await
+                        .map_err(database_error)?;
+                    let has_payload = transaction
+                        .query_one(
+                            "SELECT request_payload_ciphertext IS NOT NULL AS has_payload
+                                 FROM gdpr_requests WHERE id = $1 AND universe_id = $2",
+                            &[&input.request_id, &input.universe_id],
+                        )
+                        .await
+                        .map_err(database_error)?
+                        .get::<_, bool>("has_payload");
+                    if !has_payload {
+                        return Err(PrivacyError::Conflict(
+                            "correction request has no encrypted change set",
+                        ));
+                    }
+                    enqueue_outbox(
+                        &transaction,
+                        input.request_id,
+                        input.universe_id,
+                        user_id,
+                        "privacy.correction.apply",
+                    )
+                    .await?;
+                    transaction
+                        .execute(
+                            "UPDATE gdpr_requests SET status = 'queued'
+                                 WHERE id = $1 AND universe_id = $2 AND status = 'approved'",
+                            &[&input.request_id, &input.universe_id],
+                        )
+                        .await
+                        .map_err(database_error)?;
+                } else {
+                    transaction
+                        .execute(
+                            "UPDATE gdpr_requests SET status = 'approved'
+                                 WHERE id = $1 AND universe_id = $2 AND status = 'in_review'",
+                            &[&input.request_id, &input.universe_id],
+                        )
+                        .await
+                        .map_err(database_error)?;
                 }
-                PrivacyAdminDecision::CompleteCorrection
-                | PrivacyAdminDecision::CompleteErasure => {
-                    return Err(PrivacyError::Forbidden);
-                }
+            }
+            PrivacyAdminDecision::CompleteCorrection | PrivacyAdminDecision::CompleteErasure => {
+                return Err(PrivacyError::Forbidden);
             }
         }
 
@@ -508,6 +594,31 @@ impl Database {
         transaction.commit().await.map_err(database_error)?;
         Ok(row)
     }
+}
+
+/// Erasure locks the account row before its first irreversible statement and
+/// then looks for holds. Taking the same lock here means that either the hold is
+/// visible to the erasure, or the erasure is finished and the hold is refused.
+async fn lock_account_for_hold(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    user_id: i32,
+) -> Result<(), PrivacyError> {
+    let erased: bool = transaction
+        .query_opt(
+            "SELECT privacy_erased_at IS NOT NULL AS erased
+             FROM users WHERE universe_id = $1 AND id = $2
+             FOR NO KEY UPDATE",
+            &[&universe_id, &user_id],
+        )
+        .await
+        .map_err(database_error)?
+        .ok_or(PrivacyError::NotFound)?
+        .get("erased");
+    if erased {
+        return Err(PrivacyError::Conflict("the account is already erased"));
+    }
+    Ok(())
 }
 
 async fn invalidate_processing_jobs_for_hold(

@@ -1,3 +1,5 @@
+> **Historical report. Not reliable evidence.** See [README.md](README.md) for the reasons.
+
 # Rust Rollout Evidence (Non-Docker Runtime Execution)
 
 Timestamp: 2026-02-17T15:40:45.8690719+00:00

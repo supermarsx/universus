@@ -2,12 +2,15 @@ use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{Database, GameplayPlanetRow, GameplayResearchRow};
+use game_economy::Technology;
+use platform_db::{
+    rules_display_name, Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    map_write_error, parse_research, research_api_id, research_name, research_quote, CatalogError,
-    GatewayGameplayError, RESEARCH,
+    map_order_error, map_write_error, parse_research, research_level, research_quote,
+    CancelledOrderPayload, CatalogError, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -17,7 +20,7 @@ use crate::response::{bad_request, conflict, not_found, service_unavailable, suc
 #[serde(rename_all = "camelCase")]
 struct ResearchLevel {
     tech_id: &'static str,
-    name: &'static str,
+    name: String,
     level: i32,
 }
 
@@ -66,6 +69,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/research", ActorPolicy::Player),
     rule!("POST", "/api/research/:tech_id/cost", ActorPolicy::Player),
     rule!("GET", "/api/research/queue", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/research/queue/:order_id/cancel",
+        ActorPolicy::Player
+    ),
     rule!("POST", "/api/research/start", ActorPolicy::Player),
 ];
 
@@ -73,6 +81,10 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/research", get(list_research_handler))
         .route("/api/research/queue", get(research_queue_handler))
+        .route(
+            "/api/research/queue/:order_id/cancel",
+            post(cancel_research_handler),
+        )
         .route("/api/research/:tech_id/cost", post(research_cost_handler))
         .route("/api/research/start", post(research_start_handler))
 }
@@ -86,12 +98,12 @@ async fn list_research_handler(
     };
     match database.gameplay_research_for_user(&user.user_id).await {
         Ok(Some(research)) => success(
-            RESEARCH
-                .into_iter()
+            Technology::ALL
+                .iter()
                 .map(|technology| ResearchLevel {
-                    tech_id: research_api_id(technology),
-                    name: research_name(technology),
-                    level: super::gameplay::research_level(&research, technology),
+                    tech_id: technology.key(),
+                    name: rules_display_name(technology.key()),
+                    level: research_level(&research, *technology),
                 })
                 .collect::<Vec<_>>(),
         ),
@@ -118,7 +130,7 @@ async fn research_queue_handler(
                     queue_id: item.id,
                     planet_id: item.planet_id,
                     tech_id: parse_research(&item.item_type)
-                        .map(research_api_id)
+                        .map(Technology::key)
                         .unwrap_or("unknown")
                         .to_string(),
                     level_target: item.target_level.unwrap_or_default(),
@@ -135,9 +147,9 @@ async fn research_cost_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
-    if parse_research(&tech_id).is_none() {
+    let Some(technology) = parse_research(&tech_id) else {
         return bad_request("Research technology not found");
-    }
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
@@ -149,7 +161,7 @@ async fn research_cost_handler(
         Ok(speed) => speed,
         Err(response) => return response,
     };
-    match research_quote(&user.user_id, &planet, &research, &tech_id, speed) {
+    match research_quote(&user.user_id, &planet, &research, technology, speed) {
         Ok(quote) => success(ResearchCost {
             planet_id: planet.id,
             tech_id: quote.api_id.to_string(),
@@ -176,9 +188,9 @@ async fn research_start_handler(
     if input.technology_type.trim().is_empty() {
         return bad_request("Technology type is required");
     }
-    if parse_research(&input.technology_type).is_none() {
+    let Some(technology) = parse_research(&input.technology_type) else {
         return bad_request("Research technology not found");
-    }
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
@@ -194,13 +206,7 @@ async fn research_start_handler(
         Ok(speed) => speed,
         Err(response) => return response,
     };
-    let quote = match research_quote(
-        &user.user_id,
-        &planet,
-        &research,
-        &input.technology_type,
-        speed,
-    ) {
+    let quote = match research_quote(&user.user_id, &planet, &research, technology, speed) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -213,7 +219,32 @@ async fn research_start_handler(
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,
         }),
-        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
+        Err(error) => gameplay_error(
+            map_order_error(error, &planet, &quote.input),
+            "Planet not found",
+        ),
+    }
+}
+
+async fn cancel_research_handler(
+    Path(order_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Research,
+            &user.user_id,
+            None,
+            &order_id,
+        )
+        .await
+    {
+        Ok(order) => success(CancelledOrderPayload::from(order)),
+        Err(error) => gameplay_error(map_write_error(error), "Order not found"),
     }
 }
 

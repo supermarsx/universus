@@ -1,0 +1,435 @@
+//! Balance settings (SET-001 to SET-007).
+
+use game_fleet::MovementSettings;
+use game_moon::mechanics::MoonRules;
+use platform_db::{
+    load_balance_settings, AccountCreateInput, Database, SettingChangeError, SettingsError,
+};
+use platform_testkit::TestDatabase;
+
+async fn admin(database: &Database) -> i32 {
+    database
+        .register_account_with_starting_state(AccountCreateInput {
+            username: "SettingsAdmin".to_string(),
+            email: "settings@example.test".to_string(),
+            password_hash: "!test!".to_string(),
+        })
+        .await
+        .expect("admin account")
+        .id
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn shipped_defaults_match_the_rules_crates_and_the_specification() {
+    let db = TestDatabase::create().await;
+    let settings = db.database().balance_settings().await.expect("settings");
+    assert_eq!(settings.revision, 0);
+    // PLN-002 and section 7 of the specification.
+    assert_eq!(
+        (
+            settings.economy.starting_metal,
+            settings.economy.starting_crystal,
+            settings.economy.starting_deuterium
+        ),
+        (500, 500, 0)
+    );
+    assert_eq!(settings.moon, MoonRules::default());
+    assert_eq!(
+        settings.fleet.movement(1, 100, 0),
+        MovementSettings::default()
+    );
+    // CMB-003, CMB-007, CMB-010, CMB-011, PLN-010, SHP-009.
+    let combat = &settings.combat;
+    assert_eq!((combat.max_rounds, combat.rapid_fire_enabled), (6, true));
+    assert_eq!((combat.loot_fraction, combat.debris_fraction), (0.5, 0.3));
+    assert_eq!(combat.defense_rebuild_chance, 0.7);
+    assert_eq!(
+        (
+            combat.damage_multiplier,
+            combat.shield_multiplier,
+            combat.hull_multiplier
+        ),
+        (1.0, 1.0, 1.0)
+    );
+    assert!(settings.fleet.noob_protection_enabled);
+    assert_eq!(settings.fleet.noob_protection_points, 5_000);
+    assert_eq!(settings.fleet.noob_protection_multiplier_milli, 5_000);
+    assert_eq!(settings.economy.max_units_per_order, 100_000);
+    assert_eq!(settings.economy.max_waiting_unit_orders, 10);
+}
+
+/// "Use Default" must work for every setting, so every default must be valid.
+#[tokio::test]
+async fn set_004_every_shipped_default_is_accepted_and_every_group_exists() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    let settings = database.settings(None).await.unwrap();
+    assert!(settings.len() > 70);
+    for setting in &settings {
+        assert!(
+            !setting.is_modified,
+            "{} does not ship its default",
+            setting.key
+        );
+        database
+            .reset_setting(&setting.key, admin, None)
+            .await
+            .unwrap_or_else(|error| panic!("default of {}: {error}", setting.key));
+    }
+    assert!(database.setting_history(None, 10).await.unwrap().is_empty());
+
+    let categories = database.setting_categories().await.unwrap();
+    for required in [
+        "combat",
+        "resources",
+        "buildings",
+        "research",
+        "ships",
+        "defense",
+        "universe",
+        "economy",
+        "alliances",
+        "events",
+        "leaderboards",
+        "moderation",
+        "gameplay",
+    ] {
+        assert!(
+            categories
+                .iter()
+                .any(|category| category.category == required),
+            "SET-001 group {required} is missing"
+        );
+    }
+}
+
+#[tokio::test]
+async fn set_003_004_005_a_change_reaches_other_instances_is_recorded_and_resets() {
+    let db = TestDatabase::create().await;
+    let first = db.database();
+    let second = db.database();
+    let admin = admin(&first).await;
+    second
+        .balance_settings()
+        .await
+        .expect("second instance is running");
+
+    let saved = first
+        .set_setting(
+            "combat.debris_field_percentage",
+            "0.450",
+            admin,
+            Some(" More debris "),
+        )
+        .await
+        .expect("save");
+    assert_eq!(saved.value.as_deref(), Some("0.45"));
+    assert_eq!(saved.default_value.as_deref(), Some("0.3"));
+    assert!(saved.is_modified);
+    let seen = second.balance_settings().await.unwrap();
+    assert_eq!(seen.combat.debris_fraction, 0.45);
+    drop((first, second));
+
+    let restarted = db.database();
+    assert_eq!(restarted.balance_settings().await.unwrap(), seen);
+    let history = restarted.setting_history(None, 10).await.unwrap();
+    assert_eq!(history.len(), 1);
+    let change = &history[0];
+    assert_eq!(change.change_id, seen.revision);
+    assert_eq!(change.key, "combat.debris_field_percentage");
+    assert_eq!(change.kind, "set");
+    assert_eq!(change.old_value.as_deref(), Some("0.3"));
+    assert_eq!(change.new_value.as_deref(), Some("0.45"));
+    assert_eq!(change.changed_by, Some(i64::from(admin)));
+    assert_eq!(change.changed_by_username.as_deref(), Some("SettingsAdmin"));
+    assert_eq!(change.reason.as_deref(), Some("More debris"));
+    let database_now = db
+        .client()
+        .await
+        .query_one("SELECT EXTRACT(EPOCH FROM now())::BIGINT", &[])
+        .await
+        .unwrap()
+        .get::<_, i64>(0);
+    assert!((database_now - change.changed_at_unix).abs() < 60);
+
+    // The same value again is not a change.
+    restarted
+        .set_setting("combat.debris_field_percentage", "0.45", admin, None)
+        .await
+        .unwrap();
+    let reset = restarted
+        .reset_setting("combat.debris_field_percentage", admin, None)
+        .await
+        .expect("use default");
+    assert!(!reset.is_modified);
+    assert_eq!(
+        restarted
+            .balance_settings()
+            .await
+            .unwrap()
+            .combat
+            .debris_fraction,
+        0.3
+    );
+    let history = restarted
+        .setting_history(Some("combat.debris_field_percentage"), 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|change| change.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["reset", "set"]
+    );
+}
+
+#[tokio::test]
+async fn set_002_a_refused_value_leaves_the_old_one_in_force() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    let before = database.balance_settings().await.unwrap();
+    for (key, value) in [
+        ("combat.debris_field_percentage", "1.001"),
+        ("combat.debris_field_percentage", "-0.1"),
+        ("combat.debris_field_percentage", "0.1234"),
+        ("combat.debris_field_percentage", "NaN"),
+        ("combat.debris_field_percentage", ""),
+        ("combat.max_battle_rounds", "0"),
+        ("combat.max_battle_rounds", "2.5"),
+        ("combat.rapid_fire_enabled", "maybe"),
+        ("resources.starting_metal", "1000001"),
+        ("notifications.templates", "{"),
+        // Valid alone, but above moon.max_diameter.
+        ("moon.min_diameter", "12001"),
+    ] {
+        let refused = database.set_setting(key, value, admin, None).await;
+        assert!(
+            matches!(&refused, Err(SettingChangeError::Invalid(message)) if message.contains(key)),
+            "{key} = {value}: {refused:?}"
+        );
+    }
+    assert_eq!(
+        database
+            .set_setting("combat.unknown", "1", admin, None)
+            .await,
+        Err(SettingChangeError::NotFound)
+    );
+    assert_eq!(
+        database
+            .reset_setting_category("unknown", admin, None)
+            .await,
+        Err(SettingChangeError::NotFound)
+    );
+    db.client()
+        .await
+        .batch_execute(
+            "UPDATE config_parameters SET is_editable = FALSE
+             WHERE parameter_key = 'universe.max_systems'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .set_setting("universe.max_systems", "100", admin, None)
+            .await,
+        Err(SettingChangeError::NotEditable)
+    );
+    // An unknown administrator is refused, not recorded as nobody.
+    assert!(matches!(
+        database
+            .set_setting("combat.max_battle_rounds", "8", i32::MAX, None)
+            .await,
+        Err(SettingChangeError::Database(_))
+    ));
+    assert_eq!(database.balance_settings().await.unwrap(), before);
+    assert!(database.setting_history(None, 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn set_004_a_category_resets_as_a_whole_and_leaves_the_others() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    for (key, value) in [
+        ("resources.starting_metal", "7"),
+        ("resources.metal_multiplier", "2.5"),
+        ("combat.max_battle_rounds", "8"),
+    ] {
+        database.set_setting(key, value, admin, None).await.unwrap();
+    }
+    let count = |categories: Vec<platform_db::SettingCategoryRow>, name: &str| {
+        categories
+            .into_iter()
+            .find(|category| category.category == name)
+            .map(|category| category.modified_count)
+    };
+    assert_eq!(
+        count(database.setting_categories().await.unwrap(), "resources"),
+        Some(2)
+    );
+
+    let reset = database
+        .reset_setting_category("resources", admin, Some("back to normal"))
+        .await
+        .unwrap();
+    assert!(reset
+        .iter()
+        .all(|setting| setting.category == "resources" && !setting.is_modified));
+    assert_eq!(
+        count(database.setting_categories().await.unwrap(), "resources"),
+        Some(0)
+    );
+    let settings = database.balance_settings().await.unwrap();
+    assert_eq!(settings.economy.starting_metal, 500);
+    assert_eq!(settings.economy.metal_multiplier, 1.0);
+    assert_eq!(settings.combat.max_rounds, 8);
+    let recorded = database.setting_history(None, 10).await.unwrap();
+    assert_eq!(
+        recorded
+            .iter()
+            .filter(|change| change.kind == "reset")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn secrets_are_stored_but_never_returned_or_recorded() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    let saved = database
+        .set_setting("notifications.smtp_password", "hunter2-secret", admin, None)
+        .await
+        .unwrap();
+    assert!(saved.is_secret && saved.is_modified);
+    assert_eq!((saved.value, saved.default_value), (None, None));
+    let everything = format!(
+        "{:?}{:?}",
+        database.settings(None).await.unwrap(),
+        database.setting_history(None, 10).await.unwrap()
+    );
+    assert!(!everything.contains("hunter2"));
+    let client = db.client().await;
+    let row = client
+        .query_one(
+            "SELECT (SELECT current_value FROM config_parameters
+                     WHERE parameter_key = 'notifications.smtp_password'),
+                    (SELECT COUNT(*) FROM config_change_history
+                     WHERE new_value LIKE '%hunter2%'),
+                    (SELECT COUNT(*) FROM config_change_history)",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, &str>(0), "hunter2-secret");
+    assert_eq!((row.get::<_, i64>(1), row.get::<_, i64>(2)), (0, 1));
+
+    // SET-006: neither secrets nor security settings are marked for players.
+    let public = database.public_settings().await.unwrap();
+    assert!(!public.is_empty());
+    for setting in public {
+        assert!(!setting.is_secret);
+        for private in [
+            "notifications.",
+            "security.",
+            "moderation.",
+            "gameplay.auth_",
+        ] {
+            assert!(
+                !setting.key.starts_with(private),
+                "{} is public",
+                setting.key
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn set_007_a_snapshot_never_mixes_two_changes() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    // Every snapshot must hold exactly the values recorded up to its revision.
+    let writer = tokio::spawn({
+        let database = db.database();
+        async move {
+            for round in 1..=40 {
+                let value = format!("0.{:02}", round);
+                for key in ["combat.loot_percentage", "combat.debris_field_percentage"] {
+                    database
+                        .set_setting(key, &value, admin, None)
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+    });
+    let mut revisions = vec![0];
+    while !writer.is_finished() {
+        let settings = database.balance_settings().await.unwrap();
+        let history = database.setting_history(None, 500).await.unwrap();
+        let at = |key: &str| {
+            history
+                .iter()
+                .find(|change| change.change_id <= settings.revision && change.key == key)
+                .map(|change| change.new_value.clone().unwrap().parse::<f64>().unwrap())
+        };
+        if let Some(loot) = at("combat.loot_percentage") {
+            assert_eq!(settings.combat.loot_fraction, loot);
+        }
+        if let Some(debris) = at("combat.debris_field_percentage") {
+            assert_eq!(settings.combat.debris_fraction, debris);
+        }
+        assert!(settings.revision >= *revisions.last().unwrap());
+        revisions.push(settings.revision);
+    }
+    writer.await.unwrap();
+    revisions.dedup();
+    assert!(revisions.len() > 3, "the reader saw no change in progress");
+
+    // Inside a transaction the caller passes its own connection.
+    let mut client = db.client().await;
+    let transaction = client.transaction().await.unwrap();
+    let settings = load_balance_settings(&transaction).await.unwrap();
+    assert_eq!(settings.combat.loot_fraction, 0.4);
+}
+
+#[tokio::test]
+async fn a_damaged_or_missing_setting_is_an_error_and_can_be_repaired() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let admin = admin(&database).await;
+    let client = db.client().await;
+    client
+        .batch_execute(
+            "UPDATE config_parameters SET current_value = 'broken'
+             WHERE parameter_key IN ('combat.max_battle_rounds', 'fleet.speed_multiplier')",
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        database.balance_settings().await,
+        Err(SettingsError::Invalid(_))
+    ));
+    for key in ["combat.max_battle_rounds", "fleet.speed_multiplier"] {
+        database
+            .reset_setting(key, admin, None)
+            .await
+            .expect("repair one at a time");
+    }
+    database.balance_settings().await.expect("repaired");
+    client
+        .batch_execute("ALTER TABLE config_parameters RENAME TO config_parameters_gone;")
+        .await
+        .unwrap();
+    assert!(matches!(
+        database.balance_settings().await,
+        Err(SettingsError::Database(_))
+    ));
+}

@@ -14,6 +14,16 @@ use std::fmt;
 use std::str::FromStr;
 use subtle::ConstantTimeEq;
 
+mod action_token;
+mod client_address;
+mod live_session;
+mod second_factor;
+
+pub use action_token::*;
+pub use client_address::*;
+pub use live_session::*;
+pub use second_factor::*;
+
 // ---------------------------------------------------------------------------
 // AuthError
 // ---------------------------------------------------------------------------
@@ -36,6 +46,7 @@ pub enum AuthError {
 /// Invalid authentication configuration detected before a service starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthConfigError {
+    MissingEnvironment,
     LegacySymmetricSigningForbidden,
     MissingVerificationKeys,
     InvalidVerificationKey,
@@ -49,6 +60,10 @@ pub enum AuthConfigError {
 impl fmt::Display for AuthConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingEnvironment => write!(
+                f,
+                "UNIVERSUS_ENV must be set: production or staging, or development for a local run without real secrets"
+            ),
             Self::LegacySymmetricSigningForbidden => write!(
                 f,
                 "legacy JWT_SECRET/HS256 signing is forbidden in production-like environments"
@@ -103,6 +118,11 @@ impl fmt::Display for AuthError {
 // ---------------------------------------------------------------------------
 // AuthConfig
 // ---------------------------------------------------------------------------
+
+/// An access token lasts 15 minutes; the site renews it unnoticed.
+pub const DEFAULT_ACCESS_EXPIRY_SECONDS: i64 = 900;
+/// A session ends 30 days after the login, however often it is used.
+pub const DEFAULT_REFRESH_EXPIRY_SECONDS: i64 = 2_592_000;
 
 /// Configuration for authentication behaviour.
 #[derive(Clone, Serialize, Deserialize)]
@@ -162,8 +182,8 @@ impl Default for AuthConfig {
             signing_private_key_base64: None,
             verification_keys: HashMap::new(),
             token_issuer: false,
-            jwt_expiry_seconds: 86_400,
-            refresh_expiry_seconds: 604_800,
+            jwt_expiry_seconds: DEFAULT_ACCESS_EXPIRY_SECONDS,
+            refresh_expiry_seconds: DEFAULT_REFRESH_EXPIRY_SECONDS,
             bcrypt_cost: 12,
             max_sessions_per_user: 5,
         }
@@ -209,11 +229,11 @@ impl AuthConfig {
         let jwt_expiry_seconds = std::env::var("JWT_EXPIRY_SECONDS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(86_400);
+            .unwrap_or(DEFAULT_ACCESS_EXPIRY_SECONDS);
         let refresh_expiry_seconds = std::env::var("REFRESH_EXPIRY_SECONDS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(604_800);
+            .unwrap_or(DEFAULT_REFRESH_EXPIRY_SECONDS);
         let bcrypt_cost = std::env::var("BCRYPT_COST")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -243,9 +263,12 @@ impl AuthConfig {
     ///
     /// Local development intentionally retains the existing default so tests and
     /// one-command development remain compatible. Deployments identify themselves
-    /// with `UNIVERSUS_ENV`, `APP_ENV`, `ENVIRONMENT`, or `RUST_ENV`.
+    /// with `UNIVERSUS_ENV`, `APP_ENV`, `ENVIRONMENT`, or `RUST_ENV`. A service
+    /// that names no environment does not start, so that a forgotten variable
+    /// never means development secrets.
     pub fn validate_runtime(&self) -> Result<(), AuthConfigError> {
-        self.validate_for_environment(&runtime_environment())
+        let environment = configured_environment().ok_or(AuthConfigError::MissingEnvironment)?;
+        self.validate_for_environment(&environment)
     }
 
     /// Validate a configuration for an explicit deployment environment.
@@ -310,18 +333,30 @@ impl AuthConfig {
     }
 }
 
-fn runtime_environment() -> String {
+fn configured_environment() -> Option<String> {
     ["UNIVERSUS_ENV", "APP_ENV", "ENVIRONMENT", "RUST_ENV"]
         .into_iter()
         .find_map(|name| std::env::var(name).ok())
-        .unwrap_or_else(|| "development".to_string())
+        .filter(|value| !value.trim().is_empty())
 }
 
-fn production_like_environment(environment: &str) -> bool {
+/// The environment this process runs in. Services refuse to start when none is
+/// named ([`AuthConfig::validate_runtime`]); only tests see the fallback.
+pub fn runtime_environment() -> String {
+    configured_environment().unwrap_or_else(|| "development".to_string())
+}
+
+/// Every name that is not one of these counts as production, so a misspelt
+/// environment fails closed.
+pub fn development_environment(environment: &str) -> bool {
     matches!(
         environment.trim().to_ascii_lowercase().as_str(),
-        "production" | "prod" | "staging" | "stage"
+        "development" | "dev" | "test" | "testing" | "local"
     )
+}
+
+pub fn production_like_environment(environment: &str) -> bool {
+    !development_environment(environment)
 }
 
 fn parse_env_bool(name: &str) -> Option<bool> {
@@ -1273,21 +1308,29 @@ pub struct AuthUser {
 }
 
 /// Validate the `Authorization` header and return an [`AuthUser`] on success.
+///
+/// This checks the token only. Requests of people need
+/// [`authenticate_session`], which also confirms that the session is live.
 pub fn authenticate_request(
     config: &AuthConfig,
     authorization_header: &str,
 ) -> Result<AuthUser, AuthError> {
     let token = extract_bearer_token(authorization_header).ok_or(AuthError::TokenMissing)?;
-    let claims = validate_token(config, token)?;
-    Ok(AuthUser {
-        user_id: claims.sub,
-        username: claims.username,
-        email: claims.email,
-        role: claims.role,
-        universe_id: claims.universe_id,
-        token_purpose: claims.purpose,
-        scopes: claims.scopes,
-    })
+    validate_token(config, token).map(|claims| AuthUser::from(&claims))
+}
+
+impl From<&Claims> for AuthUser {
+    fn from(claims: &Claims) -> Self {
+        Self {
+            user_id: claims.sub.clone(),
+            username: claims.username.clone(),
+            email: claims.email.clone(),
+            role: claims.role.clone(),
+            universe_id: claims.universe_id,
+            token_purpose: claims.purpose.clone(),
+            scopes: claims.scopes.clone(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1447,6 +1490,17 @@ mod tests {
     fn development_keeps_explicit_legacy_compatibility() {
         let config = test_config();
         assert_eq!(config.validate_for_environment("development"), Ok(()));
+    }
+
+    #[test]
+    fn unknown_environment_names_count_as_production() {
+        let config = AuthConfig::default();
+        for name in ["production", "staging", "qa", "prodution", ""] {
+            assert!(config.validate_for_environment(name).is_err(), "{name}");
+        }
+        for name in ["development", " Test ", "local"] {
+            assert!(config.validate_for_environment(name).is_ok(), "{name}");
+        }
     }
 
     #[test]
@@ -1972,8 +2026,8 @@ mod tests {
     #[test]
     fn auth_config_defaults() {
         let cfg = AuthConfig::default();
-        assert_eq!(cfg.jwt_expiry_seconds, 86_400);
-        assert_eq!(cfg.refresh_expiry_seconds, 604_800);
+        assert_eq!(cfg.jwt_expiry_seconds, 900);
+        assert_eq!(cfg.refresh_expiry_seconds, 2_592_000);
         assert_eq!(cfg.bcrypt_cost, 12);
         assert_eq!(cfg.max_sessions_per_user, 5);
     }

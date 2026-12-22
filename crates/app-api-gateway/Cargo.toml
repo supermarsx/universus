@@ -19,6 +19,7 @@ game-galaxy = { path = "../game-galaxy" }
 game-marketplace = { path = "../game-marketplace" }
 game-notifications = { path = "../game-notifications" }
 game-universe = { path = "../game-universe" }
+lapin = "2"
 platform-config = { path = "../platform-config" }
 platform-db = { path = "../platform-db" }
 platform-events = { path = "../platform-events" }
@@ -33,3 +34,5 @@ tower = "0.4"
 hyper = "0.14"
 platform-auth = { path = "../platform-auth" }
 platform-testkit = { path = "../platform-testkit" }
+app-analytics-worker = { path = "../app-analytics-worker" }
+tokio-postgres = "0.7"

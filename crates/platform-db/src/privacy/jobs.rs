@@ -10,6 +10,9 @@ use super::types::{
 use crate::{CommunicationEvidenceKey, Database};
 
 impl Database {
+    /// Leases due jobs to one worker. Both rows are locked, request first: only a
+    /// lock on the outbox row makes PostgreSQL check it again when another worker
+    /// claimed the job after this statement took its snapshot.
     pub async fn claim_privacy_jobs(
         &self,
         worker_id: &str,
@@ -40,6 +43,9 @@ impl Database {
                     WHERE ($1::BIGINT IS NULL OR outbox.universe_id = $1)
                       AND request.legal_hold_active = FALSE
                       AND request.status IN ('queued', 'processing', 'failed')
+                      AND (request.request_type <> 'erasure'
+                           OR NOT privacy_subject_has_active_legal_hold(
+                               outbox.universe_id, outbox.user_id))
                       AND (
                         (outbox.status IN ('pending', 'retry') AND outbox.available_at <= now())
                         OR
@@ -47,7 +53,7 @@ impl Database {
                       )
                       AND outbox.attempt_count < outbox.max_attempts
                     ORDER BY outbox.available_at, outbox.id
-                    FOR UPDATE OF request SKIP LOCKED
+                    FOR UPDATE OF request, outbox SKIP LOCKED
                     LIMIT $2
                  ), claimed AS (
                     UPDATE privacy_outbox AS outbox

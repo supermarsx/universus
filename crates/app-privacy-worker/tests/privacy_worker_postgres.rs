@@ -589,3 +589,101 @@ async fn privacy_worker_encrypts_recovers_and_dead_letters_without_cross_tenant_
         1
     );
 }
+
+/// A hold placed after the claim, on another request of the same player, stops
+/// the worker; the erasure waits and runs once the hold is released.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claimed_erasure_waits_for_the_release_of_an_account_hold() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_actors(&client).await;
+    let decide = |request_id: i32, admin_user_id: i32, decision: PrivacyAdminDecision| {
+        let database = database.clone();
+        async move {
+            database
+                .record_privacy_admin_decision(PrivacyAdminDecisionInput {
+                    universe_id: 1,
+                    request_id,
+                    admin_user_id,
+                    decision,
+                    reason_code: "worker_hold_test".to_string(),
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let erasure = database
+        .create_privacy_request(request(
+            1,
+            actors.erasure_subject,
+            PrivacyRequestType::Erasure,
+            "worker-held-erasure",
+        ))
+        .await
+        .unwrap();
+    for admin in [actors.admin_one, actors.admin_two] {
+        decide(erasure.id, admin, PrivacyAdminDecision::Approve).await;
+    }
+    let claimed = database
+        .claim_privacy_jobs("held-worker", Some(1), 1, 60)
+        .await
+        .unwrap();
+    let export = database
+        .create_privacy_request(request(
+            1,
+            actors.erasure_subject,
+            PrivacyRequestType::Export,
+            "worker-held-export",
+        ))
+        .await
+        .unwrap();
+    decide(
+        export.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ApplyLegalHold,
+    )
+    .await;
+
+    let held_worker = worker(
+        database.clone(),
+        "held-worker",
+        Some(1),
+        10,
+        60,
+        1024 * 1024,
+    );
+    assert_eq!(
+        held_worker.process_claimed_job(claimed[0].clone()).await,
+        JobOutcome::FailureRecorded {
+            error_code: "legal_hold_active"
+        }
+    );
+    let erased = "SELECT privacy_erased_at IS NOT NULL FROM users WHERE id = $1";
+    let is_erased = |row: tokio_postgres::Row| row.get::<_, bool>(0);
+    assert!(!is_erased(
+        client
+            .query_one(erased, &[&actors.erasure_subject])
+            .await
+            .unwrap()
+    ));
+    // Waiting must not use up the attempts of the job.
+    for _ in 0..3 {
+        assert_eq!(held_worker.run_cycle().await.unwrap().claimed, 0);
+    }
+
+    decide(
+        export.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ReleaseLegalHold,
+    )
+    .await;
+    assert_eq!(held_worker.run_cycle().await.unwrap().failure_recorded, 0);
+    held_worker.run_cycle().await.unwrap();
+    assert!(is_erased(
+        client
+            .query_one(erased, &[&actors.erasure_subject])
+            .await
+            .unwrap()
+    ));
+}

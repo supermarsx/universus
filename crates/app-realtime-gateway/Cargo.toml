@@ -17,6 +17,7 @@ serde_json = "1.0"
 platform-db = { path = "../platform-db" }
 
 [dev-dependencies]
+platform-testkit = { path = "../platform-testkit" }
 hyper = { version = "0.14", features = ["client", "http1", "tcp"] }
 serde_json = "1.0"
 tokio-tungstenite = "0.20"

@@ -174,7 +174,6 @@ impl RenderBackend for MetadataOnlyBackend {
             hardware_accelerated: false,
             supports_icon: true,
             supports_banner: true,
-            supports_surface_map: true,
             max_dimension: Some(SIZE_8K.width),
         }
     }
@@ -524,7 +523,6 @@ fn supports_output(capabilities: BackendCapabilities, output: RenderOutputKind) 
     match output {
         RenderOutputKind::Icon => capabilities.supports_icon,
         RenderOutputKind::Banner => capabilities.supports_banner,
-        RenderOutputKind::SurfaceMap => capabilities.supports_surface_map,
     }
 }
 

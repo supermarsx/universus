@@ -1,228 +1,405 @@
 //! Player notifications and notification preferences.
+//!
+//! [`notify`] is the only way to create a notification. It runs inside the
+//! caller's transaction, applies the player's preferences, and refuses types
+//! that are not in `notification_types`.
+
+use std::fmt;
+
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::Json;
+use tokio_postgres::{Row, Transaction};
 
 use crate::{Database, DbResult};
 
-#[derive(Clone)]
+const TITLE_MAX_CHARS: usize = 200;
+const MESSAGE_MAX_CHARS: usize = 4_000;
+const REFERENCE_TYPE_MAX_CHARS: usize = 30;
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct NotificationRow {
-    pub id: i64,
-    pub user_id: i64,
+    pub id: i32,
+    pub user_id: i32,
+    pub type_name: String,
+    pub category: String,
     pub title: String,
     pub message: String,
-    pub category: String,
-    pub priority: i16,
+    pub priority: i32,
     pub is_read: bool,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<i32>,
+    pub metadata: Option<serde_json::Value>,
     pub created_at_unix: i64,
     pub read_at_unix: Option<i64>,
 }
 
-#[derive(Clone)]
-pub struct NotificationCreateInput {
-    pub user_id: i64,
-    pub title: String,
-    pub message: String,
-    pub category: String,
-    pub priority: i16,
+/// A notification to be created. Build it with [`NotificationInput::new`] and
+/// set the optional fields with struct update syntax.
+#[derive(Debug, Clone)]
+pub struct NotificationInput<'a> {
+    pub user_id: i32,
+    /// `notification_types.type_name`, for example `fleet_returned`.
+    pub type_name: &'a str,
+    pub title: &'a str,
+    pub message: &'a str,
+    /// 1 to 5. `None` uses the default of the type.
+    pub priority: Option<i32>,
+    /// What the notification is about, for example `("fleet", 17)`.
+    pub reference: Option<(&'a str, i32)>,
+    pub metadata: Option<serde_json::Value>,
 }
 
-#[derive(Clone)]
-pub struct NotificationPreferenceRow {
-    pub user_id: i64,
-    pub category: String,
-    pub enabled: bool,
-    pub min_priority: i16,
+impl<'a> NotificationInput<'a> {
+    pub fn new(user_id: i32, type_name: &'a str, title: &'a str, message: &'a str) -> Self {
+        Self {
+            user_id,
+            type_name,
+            title,
+            message,
+            priority: None,
+            reference: None,
+            metadata: None,
+        }
+    }
 }
 
-#[derive(Clone)]
-pub struct NotificationPreferenceUpsert {
-    pub user_id: i64,
-    pub category: String,
-    pub enabled: bool,
-    pub min_priority: i16,
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotifyOutcome {
+    Stored(NotificationRow),
+    /// The player, or an administrator for everyone, has switched the type off,
+    /// or its priority is below the player's threshold. Not an error.
+    Suppressed,
 }
 
-impl Database {
-    async fn ensure_notifications_schema(&self) -> DbResult<()> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS notifications (
-                    id BIGSERIAL PRIMARY KEY,
-                    user_id BIGINT NOT NULL,
-                    title TEXT NOT NULL,
-                    message TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    priority SMALLINT NOT NULL DEFAULT 1,
-                    is_read BOOLEAN NOT NULL DEFAULT FALSE,
-                    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    read_at TIMESTAMPTZ,
-                    archived_at TIMESTAMPTZ,
-                    expires_at TIMESTAMPTZ
-                );
-                ALTER TABLE notifications
-                    ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
-                ALTER TABLE notifications
-                    ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
-                ALTER TABLE notifications
-                    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
-                CREATE INDEX IF NOT EXISTS idx_notifications_user_created
-                    ON notifications (user_id, created_at DESC);
-                CREATE TABLE IF NOT EXISTS notification_preferences (
-                    user_id BIGINT NOT NULL,
-                    category TEXT NOT NULL,
-                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
-                    min_priority SMALLINT NOT NULL DEFAULT 1,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    PRIMARY KEY (user_id, category)
-                );",
-            )
-            .await
-            .map_err(|error| error.to_string())
+#[derive(Debug)]
+pub enum NotifyError {
+    /// The type is not in `notification_types`. The transaction stays usable.
+    UnknownType(String),
+    /// The transaction stays usable.
+    UnknownUser(i32),
+    /// The transaction stays usable.
+    Invalid(&'static str),
+    /// A statement failed, so the transaction must be rolled back.
+    Database(tokio_postgres::Error),
+}
+
+impl NotifyError {
+    /// The whole transaction may succeed when it is run again.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Database(error) if matches!(
+            error.code(),
+            Some(&SqlState::T_R_DEADLOCK_DETECTED | &SqlState::T_R_SERIALIZATION_FAILURE)
+        ))
+    }
+}
+
+impl fmt::Display for NotifyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownType(name) => write!(formatter, "unknown notification type: {name}"),
+            Self::UnknownUser(id) => write!(formatter, "notification for unknown user {id}"),
+            Self::Invalid(reason) => write!(formatter, "invalid notification: {reason}"),
+            Self::Database(error) => write!(formatter, "notification database error: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for NotifyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Database(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<tokio_postgres::Error> for NotifyError {
+    fn from(error: tokio_postgres::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// Create a notification as part of the caller's transaction: it becomes
+/// visible when that commits and disappears when it rolls back.
+pub async fn notify(
+    transaction: &Transaction<'_>,
+    input: &NotificationInput<'_>,
+) -> Result<NotifyOutcome, NotifyError> {
+    validate(input)?;
+    let Some(setting) = transaction
+        .query_opt(
+            "SELECT types.id, types.default_priority,
+                    COALESCE(types.is_active, TRUE) AS is_active,
+                    types.is_mandatory,
+                    COALESCE(preferences.enabled, TRUE) AS enabled,
+                    COALESCE(preferences.min_priority, 1) AS min_priority,
+                    EXISTS (SELECT 1 FROM users WHERE users.id = $1) AS user_exists
+             FROM notification_types AS types
+             LEFT JOIN notification_preferences AS preferences
+                    ON preferences.notification_type_id = types.id
+                   AND preferences.user_id = $1
+             WHERE types.type_name = $2",
+            &[&input.user_id, &input.type_name],
+        )
+        .await?
+    else {
+        return Err(NotifyError::UnknownType(input.type_name.to_string()));
+    };
+    if !setting.get::<_, bool>("user_exists") {
+        return Err(NotifyError::UnknownUser(input.user_id));
+    }
+    let priority = input
+        .priority
+        .or_else(|| setting.get::<_, Option<i32>>("default_priority"))
+        .unwrap_or(1);
+    let wanted = setting.get::<_, bool>("is_active")
+        && setting.get::<_, bool>("enabled")
+        && priority >= setting.get::<_, i32>("min_priority");
+    if !wanted && !setting.get::<_, bool>("is_mandatory") {
+        return Ok(NotifyOutcome::Suppressed);
     }
 
+    let (reference_type, reference_id) = input.reference.unzip();
+    let row = transaction
+        .query_one(
+            "WITH stored AS (
+                INSERT INTO notifications
+                    (user_id, notification_type_id, title, message, priority,
+                     reference_type, reference_id, metadata)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                RETURNING *
+             )
+             SELECT stored.id, stored.user_id, types.type_name, types.category,
+                    stored.title, stored.message, stored.priority, stored.is_read,
+                    stored.reference_type, stored.reference_id, stored.metadata,
+                    EXTRACT(EPOCH FROM stored.created_at::TIMESTAMPTZ)::BIGINT AS created_at_unix,
+                    EXTRACT(EPOCH FROM stored.read_at::TIMESTAMPTZ)::BIGINT AS read_at_unix
+             FROM stored
+             JOIN notification_types AS types ON types.id = stored.notification_type_id",
+            &[
+                &input.user_id,
+                &setting.get::<_, i32>("id"),
+                &input.title.trim(),
+                &input.message.trim(),
+                &priority,
+                &reference_type,
+                &reference_id,
+                &input.metadata.as_ref().map(Json),
+            ],
+        )
+        .await?;
+    Ok(NotifyOutcome::Stored(map_notification_row(&row)))
+}
+
+fn validate(input: &NotificationInput<'_>) -> Result<(), NotifyError> {
+    let title = input.title.trim();
+    let message = input.message.trim();
+    if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
+        return Err(NotifyError::Invalid("title must have 1 to 200 characters"));
+    }
+    if message.is_empty() || message.chars().count() > MESSAGE_MAX_CHARS {
+        return Err(NotifyError::Invalid(
+            "message must have 1 to 4000 characters",
+        ));
+    }
+    if title.contains('\0') || message.contains('\0') {
+        return Err(NotifyError::Invalid("text contains a null character"));
+    }
+    if input
+        .priority
+        .is_some_and(|priority| !(1..=5).contains(&priority))
+    {
+        return Err(NotifyError::Invalid("priority must be 1 to 5"));
+    }
+    if input
+        .reference
+        .is_some_and(|(kind, _)| kind.is_empty() || kind.chars().count() > REFERENCE_TYPE_MAX_CHARS)
+    {
+        return Err(NotifyError::Invalid(
+            "reference type must have 1 to 30 characters",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkReadOutcome {
+    Marked,
+    /// It was read before, perhaps in another window. Nothing changed.
+    AlreadyRead,
+    NotFound,
+}
+
+/// One notification type with the settings that apply to a player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationPreferenceRow {
+    pub type_name: String,
+    pub category: String,
+    pub description: Option<String>,
+    /// Cannot be switched off in game.
+    pub mandatory: bool,
+    pub in_app: bool,
+    pub sound: bool,
+    pub browser: bool,
+    pub email: bool,
+    pub sms: bool,
+    pub min_priority: i32,
+}
+
+/// Fields that are `None` keep their value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NotificationPreferenceChange {
+    pub in_app: Option<bool>,
+    pub sound: Option<bool>,
+    pub browser: Option<bool>,
+    pub email: Option<bool>,
+    pub sms: Option<bool>,
+    pub min_priority: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationPreferenceError {
+    UnknownType,
+    /// Security and privacy notices always appear in game.
+    Mandatory,
+    Invalid(&'static str),
+    Database(String),
+}
+
+impl fmt::Display for NotificationPreferenceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownType => formatter.write_str("unknown notification type"),
+            Self::Mandatory => formatter.write_str("this notification type cannot be switched off"),
+            Self::Invalid(reason) => write!(formatter, "invalid preference: {reason}"),
+            Self::Database(error) => write!(formatter, "preference database error: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for NotificationPreferenceError {}
+
+impl Database {
+    /// [`notify`] in a transaction of its own, for callers with nothing else to
+    /// save.
     pub async fn create_notification(
         &self,
-        input: NotificationCreateInput,
-    ) -> DbResult<NotificationRow> {
-        self.ensure_notifications_schema().await?;
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_one(
-                "INSERT INTO notifications (user_id, title, message, category, priority)
-                 VALUES ($1, $2, $3, $4, $5)
-                 RETURNING
-                    id,
-                    user_id,
-                    title,
-                    message,
-                    category,
-                    priority,
-                    is_read,
-                    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
-                    CASE
-                        WHEN read_at IS NULL THEN NULL
-                        ELSE EXTRACT(EPOCH FROM read_at)::BIGINT
-                    END AS read_at_unix",
-                &[
-                    &input.user_id,
-                    &input.title,
-                    &input.message,
-                    &input.category,
-                    &input.priority,
-                ],
-            )
+        input: &NotificationInput<'_>,
+    ) -> Result<NotifyOutcome, NotificationCreateError> {
+        let mut client = self
+            .pool
+            .get()
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_notification_row(&row))
+            .map_err(|error| NotificationCreateError::Unavailable(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(NotifyError::from)?;
+        let outcome = notify(&transaction, input).await?;
+        transaction.commit().await.map_err(NotifyError::from)?;
+        Ok(outcome)
     }
 
     pub async fn list_notifications(
         &self,
-        user_id: i64,
+        user_id: i32,
         unread_only: bool,
         limit: i64,
     ) -> DbResult<Vec<NotificationRow>> {
-        self.ensure_notifications_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let safe_limit = limit.clamp(1, 500);
         let rows = client
             .query(
-                "SELECT
-                    id,
-                    user_id,
-                    title,
-                    message,
-                    category,
-                    priority,
-                    is_read,
-                    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
-                    CASE
-                        WHEN read_at IS NULL THEN NULL
-                        ELSE EXTRACT(EPOCH FROM read_at)::BIGINT
-                    END AS read_at_unix
-                 FROM notifications
-                 WHERE user_id = $1
-                   AND ($2::BOOLEAN = FALSE OR is_read = FALSE)
-                   AND is_archived = FALSE
-                   AND (expires_at IS NULL OR expires_at > now())
-                 ORDER BY id DESC
+                "SELECT entries.id, entries.user_id, types.type_name, types.category,
+                        entries.title, entries.message,
+                        COALESCE(entries.priority, 1) AS priority,
+                        COALESCE(entries.is_read, FALSE) AS is_read,
+                        entries.reference_type, entries.reference_id, entries.metadata,
+                        EXTRACT(EPOCH FROM entries.created_at::TIMESTAMPTZ)::BIGINT
+                            AS created_at_unix,
+                        EXTRACT(EPOCH FROM entries.read_at::TIMESTAMPTZ)::BIGINT
+                            AS read_at_unix
+                 FROM notifications AS entries
+                 JOIN notification_types AS types ON types.id = entries.notification_type_id
+                 WHERE entries.user_id = $1
+                   AND ($2::BOOLEAN = FALSE OR entries.is_read IS NOT TRUE)
+                   AND entries.is_archived IS NOT TRUE
+                   AND (entries.expires_at IS NULL OR entries.expires_at > now())
+                 ORDER BY entries.id DESC
                  LIMIT $3",
-                &[&user_id, &unread_only, &safe_limit],
+                &[&user_id, &unread_only, &limit.clamp(1, 500)],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| map_notification_row(&row))
-            .collect())
+        Ok(rows.iter().map(map_notification_row).collect())
     }
 
-    pub async fn notification_unread_count(&self, user_id: i64) -> DbResult<i64> {
-        self.ensure_notifications_schema().await?;
+    pub async fn notification_unread_count(&self, user_id: i32) -> DbResult<i64> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_one(
                 "SELECT COUNT(*)::BIGINT AS unread_count
                  FROM notifications
                  WHERE user_id = $1
-                   AND is_read = FALSE
-                   AND is_archived = FALSE
+                   AND is_read IS NOT TRUE
+                   AND is_archived IS NOT TRUE
                    AND (expires_at IS NULL OR expires_at > now())",
                 &[&user_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(row.get::<_, i64>("unread_count"))
+        Ok(row.get("unread_count"))
     }
 
     pub async fn mark_notification_read(
         &self,
-        user_id: i64,
-        notification_id: i64,
-    ) -> DbResult<bool> {
-        self.ensure_notifications_schema().await?;
+        user_id: i32,
+        notification_id: i32,
+    ) -> DbResult<MarkReadOutcome> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
+        let marked = client
             .execute(
                 "UPDATE notifications
-                 SET is_read = TRUE,
-                     read_at = COALESCE(read_at, now())
-                 WHERE id = $1
-                   AND user_id = $2",
+                 SET is_read = TRUE, read_at = now()
+                 WHERE id = $1 AND user_id = $2 AND is_read IS NOT TRUE",
                 &[&notification_id, &user_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(affected > 0)
+        if marked > 0 {
+            return Ok(MarkReadOutcome::Marked);
+        }
+        let exists = client
+            .query_opt(
+                "SELECT 1 FROM notifications WHERE id = $1 AND user_id = $2",
+                &[&notification_id, &user_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?
+            .is_some();
+        Ok(if exists {
+            MarkReadOutcome::AlreadyRead
+        } else {
+            MarkReadOutcome::NotFound
+        })
     }
 
-    pub async fn mark_all_notifications_read(&self, user_id: i64) -> DbResult<i64> {
-        self.ensure_notifications_schema().await?;
+    pub async fn mark_all_notifications_read(&self, user_id: i32) -> DbResult<u64> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
+        client
             .execute(
                 "UPDATE notifications
-                 SET is_read = TRUE,
-                     read_at = COALESCE(read_at, now())
-                 WHERE user_id = $1
-                   AND is_read = FALSE",
+                 SET is_read = TRUE, read_at = now()
+                 WHERE user_id = $1 AND is_read IS NOT TRUE",
                 &[&user_id],
             )
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected as i64)
+            .map_err(|error| error.to_string())
     }
 
-    pub async fn archive_notification(&self, user_id: i64, notification_id: i64) -> DbResult<bool> {
-        self.ensure_notifications_schema().await?;
+    pub async fn archive_notification(&self, user_id: i32, notification_id: i32) -> DbResult<bool> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
                 "UPDATE notifications
-                 SET is_archived = TRUE,
-                     archived_at = COALESCE(archived_at, now())
-                 WHERE id = $1
-                   AND user_id = $2",
+                 SET is_archived = TRUE, archived_at = COALESCE(archived_at, now())
+                 WHERE id = $1 AND user_id = $2",
                 &[&notification_id, &user_id],
             )
             .await
@@ -230,127 +407,209 @@ impl Database {
         Ok(affected > 0)
     }
 
-    pub async fn cleanup_expired_notifications(&self) -> DbResult<i64> {
-        self.ensure_notifications_schema().await?;
+    /// Delete up to `batch_size` expired notifications.
+    pub async fn cleanup_expired_notifications(&self, batch_size: i64) -> DbResult<u64> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
+        client
             .execute(
                 "DELETE FROM notifications
-                 WHERE expires_at IS NOT NULL
-                   AND expires_at < now()",
-                &[],
+                 WHERE id IN (
+                    SELECT id FROM notifications
+                    WHERE expires_at IS NOT NULL AND expires_at < now()
+                    ORDER BY id
+                    LIMIT $1
+                    FOR UPDATE SKIP LOCKED
+                 )",
+                &[&batch_size.max(1)],
             )
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected as i64)
+            .map_err(|error| error.to_string())
     }
 
-    pub async fn cleanup_archived_notifications_older_than_days(&self, days: i32) -> DbResult<i64> {
-        self.ensure_notifications_schema().await?;
+    /// Delete up to `batch_size` notifications archived more than `days` ago.
+    pub async fn cleanup_archived_notifications_older_than_days(
+        &self,
+        days: i32,
+        batch_size: i64,
+    ) -> DbResult<u64> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let keep_days = days.max(1);
-        let affected = client
+        client
             .execute(
                 "DELETE FROM notifications
-                 WHERE is_archived = TRUE
-                   AND archived_at IS NOT NULL
-                   AND archived_at < now() - ($1::TEXT || ' days')::INTERVAL",
-                &[&keep_days],
+                 WHERE id IN (
+                    SELECT id FROM notifications
+                    WHERE is_archived = TRUE
+                      AND archived_at < now() - make_interval(days => $1)
+                    ORDER BY id
+                    LIMIT $2
+                    FOR UPDATE SKIP LOCKED
+                 )",
+                &[&days.max(1), &batch_size.max(1)],
             )
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected as i64)
+            .map_err(|error| error.to_string())
     }
 
+    /// Every active type, with the defaults where the player changed nothing.
     pub async fn list_notification_preferences(
         &self,
-        user_id: i64,
+        user_id: i32,
     ) -> DbResult<Vec<NotificationPreferenceRow>> {
-        self.ensure_notifications_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(
-                "SELECT user_id, category, enabled, min_priority
-                 FROM notification_preferences
-                 WHERE user_id = $1
-                 ORDER BY category ASC",
+                "SELECT types.type_name, types.category, types.description, types.is_mandatory,
+                        types.is_mandatory OR COALESCE(preferences.enabled, TRUE) AS enabled,
+                        COALESCE(preferences.sound_enabled, FALSE) AS sound_enabled,
+                        COALESCE(preferences.desktop_enabled, FALSE) AS desktop_enabled,
+                        COALESCE(preferences.email_enabled, FALSE) AS email_enabled,
+                        COALESCE(preferences.sms_enabled, FALSE) AS sms_enabled,
+                        COALESCE(preferences.min_priority, 1) AS min_priority
+                 FROM notification_types AS types
+                 LEFT JOIN notification_preferences AS preferences
+                        ON preferences.notification_type_id = types.id
+                       AND preferences.user_id = $1
+                 WHERE types.is_active IS NOT FALSE OR types.is_mandatory
+                 ORDER BY types.category, types.id",
                 &[&user_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| map_notification_preference_row(&row))
-            .collect())
+        Ok(rows.iter().map(map_notification_preference_row).collect())
     }
 
-    pub async fn notification_preference(
+    pub async fn update_notification_preference(
         &self,
-        user_id: i64,
-        category: &str,
-    ) -> DbResult<Option<NotificationPreferenceRow>> {
-        self.ensure_notifications_schema().await?;
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
+        user_id: i32,
+        type_name: &str,
+        change: NotificationPreferenceChange,
+    ) -> Result<NotificationPreferenceRow, NotificationPreferenceError> {
+        if change
+            .min_priority
+            .is_some_and(|priority| !(1..=5).contains(&priority))
+        {
+            return Err(NotificationPreferenceError::Invalid(
+                "minimum priority must be 1 to 5",
+            ));
+        }
+        let failed =
+            |error: tokio_postgres::Error| NotificationPreferenceError::Database(error.to_string());
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| NotificationPreferenceError::Database(error.to_string()))?;
+        let mandatory = client
             .query_opt(
-                "SELECT user_id, category, enabled, min_priority
-                 FROM notification_preferences
-                 WHERE user_id = $1
-                   AND category = $2",
-                &[&user_id, &category],
+                "SELECT is_mandatory FROM notification_types WHERE type_name = $1",
+                &[&type_name],
             )
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| map_notification_preference_row(&row)))
-    }
-
-    pub async fn upsert_notification_preference(
-        &self,
-        input: NotificationPreferenceUpsert,
-    ) -> DbResult<NotificationPreferenceRow> {
-        self.ensure_notifications_schema().await?;
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            .map_err(failed)?
+            .ok_or(NotificationPreferenceError::UnknownType)?
+            .get::<_, bool>("is_mandatory");
+        if mandatory && change.in_app == Some(false) {
+            return Err(NotificationPreferenceError::Mandatory);
+        }
         let row = client
             .query_one(
-                "INSERT INTO notification_preferences (user_id, category, enabled, min_priority)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (user_id, category) DO UPDATE SET
-                    enabled = EXCLUDED.enabled,
-                    min_priority = EXCLUDED.min_priority,
-                    updated_at = now()
-                 RETURNING user_id, category, enabled, min_priority",
+                "WITH saved AS (
+                    INSERT INTO notification_preferences AS current
+                        (user_id, notification_type_id, enabled, sound_enabled,
+                         desktop_enabled, email_enabled, sms_enabled, min_priority)
+                    SELECT $1, id, COALESCE($3::BOOLEAN, TRUE), COALESCE($4::BOOLEAN, FALSE),
+                           COALESCE($5::BOOLEAN, FALSE), COALESCE($6::BOOLEAN, FALSE),
+                           COALESCE($7::BOOLEAN, FALSE), COALESCE($8::INTEGER, 1)
+                    FROM notification_types WHERE type_name = $2
+                    ON CONFLICT (user_id, notification_type_id) DO UPDATE SET
+                        enabled = COALESCE($3::BOOLEAN, current.enabled),
+                        sound_enabled = COALESCE($4::BOOLEAN, current.sound_enabled),
+                        desktop_enabled = COALESCE($5::BOOLEAN, current.desktop_enabled),
+                        email_enabled = COALESCE($6::BOOLEAN, current.email_enabled),
+                        sms_enabled = COALESCE($7::BOOLEAN, current.sms_enabled),
+                        min_priority = COALESCE($8::INTEGER, current.min_priority),
+                        updated_at = now()
+                    RETURNING *
+                 )
+                 SELECT types.type_name, types.category, types.description, types.is_mandatory,
+                        types.is_mandatory OR COALESCE(saved.enabled, TRUE) AS enabled,
+                        COALESCE(saved.sound_enabled, FALSE) AS sound_enabled,
+                        COALESCE(saved.desktop_enabled, FALSE) AS desktop_enabled,
+                        saved.email_enabled, saved.sms_enabled,
+                        COALESCE(saved.min_priority, 1) AS min_priority
+                 FROM saved
+                 JOIN notification_types AS types ON types.id = saved.notification_type_id",
                 &[
-                    &input.user_id,
-                    &input.category,
-                    &input.enabled,
-                    &input.min_priority,
+                    &user_id,
+                    &type_name,
+                    &change.in_app,
+                    &change.sound,
+                    &change.browser,
+                    &change.email,
+                    &change.sms,
+                    &change.min_priority,
                 ],
             )
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(failed)?;
         Ok(map_notification_preference_row(&row))
     }
 }
 
-fn map_notification_row(row: &tokio_postgres::Row) -> NotificationRow {
-    NotificationRow {
-        id: row.get::<_, i64>("id"),
-        user_id: row.get::<_, i64>("user_id"),
-        title: row.get::<_, String>("title"),
-        message: row.get::<_, String>("message"),
-        category: row.get::<_, String>("category"),
-        priority: row.get::<_, i16>("priority"),
-        is_read: row.get::<_, bool>("is_read"),
-        created_at_unix: row.get::<_, i64>("created_at_unix"),
-        read_at_unix: row.get::<_, Option<i64>>("read_at_unix"),
+/// Why [`Database::create_notification`] stored nothing.
+#[derive(Debug)]
+pub enum NotificationCreateError {
+    /// No connection to the database.
+    Unavailable(String),
+    Notify(NotifyError),
+}
+
+impl From<NotifyError> for NotificationCreateError {
+    fn from(error: NotifyError) -> Self {
+        Self::Notify(error)
     }
 }
 
-fn map_notification_preference_row(row: &tokio_postgres::Row) -> NotificationPreferenceRow {
+impl fmt::Display for NotificationCreateError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(error) => write!(formatter, "database unavailable: {error}"),
+            Self::Notify(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for NotificationCreateError {}
+
+fn map_notification_row(row: &Row) -> NotificationRow {
+    NotificationRow {
+        id: row.get("id"),
+        user_id: row.get("user_id"),
+        type_name: row.get("type_name"),
+        category: row.get("category"),
+        title: row.get("title"),
+        message: row.get("message"),
+        priority: row.get("priority"),
+        is_read: row.get("is_read"),
+        reference_type: row.get("reference_type"),
+        reference_id: row.get("reference_id"),
+        metadata: row.get("metadata"),
+        created_at_unix: row.get("created_at_unix"),
+        read_at_unix: row.get("read_at_unix"),
+    }
+}
+
+fn map_notification_preference_row(row: &Row) -> NotificationPreferenceRow {
     NotificationPreferenceRow {
-        user_id: row.get::<_, i64>("user_id"),
-        category: row.get::<_, String>("category"),
-        enabled: row.get::<_, bool>("enabled"),
-        min_priority: row.get::<_, i16>("min_priority"),
+        type_name: row.get("type_name"),
+        category: row.get("category"),
+        description: row.get("description"),
+        mandatory: row.get("is_mandatory"),
+        in_app: row.get("enabled"),
+        sound: row.get("sound_enabled"),
+        browser: row.get("desktop_enabled"),
+        email: row.get("email_enabled"),
+        sms: row.get("sms_enabled"),
+        min_priority: row.get("min_priority"),
     }
 }

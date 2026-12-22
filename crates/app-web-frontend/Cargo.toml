@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 app-admin-web = { path = "../app-admin-web" }
 axum = { workspace = true }
-platform-auth = { path = "../platform-auth" }
+platform-auth = { path = "../platform-auth", features = ["gateway-lookup"] }
 serde = { workspace = true }
 serde_json = "1"
 tokio = { workspace = true }

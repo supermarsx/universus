@@ -25,67 +25,51 @@ pub struct ChatRestrictionUpsert {
 }
 
 impl Database {
-    async fn ensure_chat_schema(&self) -> DbResult<()> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS chat_restrictions (
-                    id BIGSERIAL PRIMARY KEY,
-                    user_id BIGINT NOT NULL,
-                    channel_id BIGINT,
-                    restriction_type TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    restricted_by BIGINT NOT NULL,
-                    expires_at TIMESTAMPTZ,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-                );
-                CREATE INDEX IF NOT EXISTS idx_chat_restrictions_user
-                    ON chat_restrictions (user_id);
-                CREATE INDEX IF NOT EXISTS idx_chat_restrictions_expiry
-                    ON chat_restrictions (expires_at);
-                CREATE INDEX IF NOT EXISTS idx_chat_restrictions_scope
-                    ON chat_restrictions (user_id, channel_id, restriction_type);",
-            )
-            .await
-            .map_err(|error| error.to_string())
-    }
-
+    /// Set a restriction, replacing one of the same type in the same scope.
     pub async fn upsert_chat_restriction(
         &self,
         input: ChatRestrictionUpsert,
     ) -> DbResult<ChatRestrictionRow> {
-        self.ensure_chat_schema().await?;
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-
-        client
+        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let transaction = client
+            .transaction()
+            .await
+            .map_err(|error| error.to_string())?;
+        // Serializes changes for one player. A scope without a channel is not
+        // covered by the unique constraint.
+        transaction
+            .query_opt(
+                "SELECT id FROM users WHERE id = $1::BIGINT FOR NO KEY UPDATE",
+                &[&input.user_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "chat restriction names an unknown user".to_string())?;
+        transaction
             .execute(
                 "DELETE FROM chat_restrictions
-                 WHERE user_id = $1
+                 WHERE user_id = $1::BIGINT
                    AND restriction_type = $2
-                   AND (
-                     (channel_id IS NULL AND $3::BIGINT IS NULL)
-                     OR channel_id = $3
-                   )",
+                   AND channel_id IS NOT DISTINCT FROM $3::BIGINT",
                 &[&input.user_id, &input.restriction_type, &input.channel_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-
-        let row = client
+        let row = transaction
             .query_one(
                 "INSERT INTO chat_restrictions
                     (user_id, channel_id, restriction_type, reason, restricted_by, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::BIGINT IS NULL THEN NULL ELSE TIMESTAMPTZ 'epoch' + ($6::BIGINT * INTERVAL '1 second') END)
+                 VALUES ($1::BIGINT, $2::BIGINT, $3, $4, $5::BIGINT,
+                         TIMESTAMPTZ 'epoch' + ($6::BIGINT * INTERVAL '1 second'))
                  RETURNING
-                    id,
-                    user_id,
-                    channel_id,
+                    id::BIGINT AS id,
+                    user_id::BIGINT AS user_id,
+                    channel_id::BIGINT AS channel_id,
                     restriction_type,
-                    reason,
-                    restricted_by,
-                    CASE WHEN expires_at IS NULL THEN NULL ELSE EXTRACT(EPOCH FROM expires_at)::BIGINT END AS expires_at_unix,
-                    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix",
+                    COALESCE(reason, '') AS reason,
+                    restricted_by::BIGINT AS restricted_by,
+                    EXTRACT(EPOCH FROM expires_at::TIMESTAMPTZ)::BIGINT AS expires_at_unix,
+                    COALESCE(EXTRACT(EPOCH FROM created_at::TIMESTAMPTZ), 0)::BIGINT AS created_at_unix",
                 &[
                     &input.user_id,
                     &input.channel_id,
@@ -97,7 +81,10 @@ impl Database {
             )
             .await
             .map_err(|error| error.to_string())?;
-
+        transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(map_chat_restriction_row(&row))
     }
 
@@ -107,17 +94,13 @@ impl Database {
         channel_id: Option<i64>,
         restriction_type: &str,
     ) -> DbResult<bool> {
-        self.ensure_chat_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
                 "DELETE FROM chat_restrictions
-                 WHERE user_id = $1
+                 WHERE user_id = $1::BIGINT
                    AND restriction_type = $2
-                   AND (
-                     (channel_id IS NULL AND $3::BIGINT IS NULL)
-                     OR channel_id = $3
-                   )",
+                   AND channel_id IS NOT DISTINCT FROM $3::BIGINT",
                 &[&user_id, &restriction_type, &channel_id],
             )
             .await
@@ -131,27 +114,22 @@ impl Database {
         channel_id: Option<i64>,
         limit: i64,
     ) -> DbResult<Vec<ChatRestrictionRow>> {
-        self.ensure_chat_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let rows = client
             .query(
                 "SELECT
-                    id,
-                    user_id,
-                    channel_id,
+                    id::BIGINT AS id,
+                    user_id::BIGINT AS user_id,
+                    channel_id::BIGINT AS channel_id,
                     restriction_type,
-                    reason,
-                    restricted_by,
-                    CASE WHEN expires_at IS NULL THEN NULL ELSE EXTRACT(EPOCH FROM expires_at)::BIGINT END AS expires_at_unix,
-                    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
+                    COALESCE(reason, '') AS reason,
+                    restricted_by::BIGINT AS restricted_by,
+                    EXTRACT(EPOCH FROM expires_at::TIMESTAMPTZ)::BIGINT AS expires_at_unix,
+                    COALESCE(EXTRACT(EPOCH FROM created_at::TIMESTAMPTZ), 0)::BIGINT AS created_at_unix
                  FROM chat_restrictions
                  WHERE ($1::BIGINT IS NULL OR user_id = $1)
-                   AND (
-                     $2::BIGINT IS NULL
-                     OR channel_id = $2
-                     OR (channel_id IS NULL AND $2::BIGINT IS NULL)
-                   )
+                   AND ($2::BIGINT IS NULL OR channel_id = $2)
                    AND (expires_at IS NULL OR expires_at > now())
                  ORDER BY id DESC
                  LIMIT $3",
@@ -167,7 +145,6 @@ impl Database {
     }
 
     pub async fn cleanup_expired_chat_restrictions(&self, now_unix: i64) -> DbResult<i64> {
-        self.ensure_chat_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(

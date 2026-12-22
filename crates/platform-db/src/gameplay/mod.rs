@@ -4,6 +4,9 @@
 //! fallback. Callers choose that policy at their application boundary. Every
 //! mutating operation verifies ownership and performs affordability checks,
 //! resource deduction, and queue insertion in one PostgreSQL transaction.
+//!
+//! Lock order in every transaction: planet, research row, queue rows, score.
+//! Taking a queue row before its planet can deadlock with a completion.
 
 mod buildings;
 mod defenses;
@@ -13,6 +16,7 @@ mod readiness;
 mod registration;
 mod research;
 mod score;
+mod settings;
 mod settle;
 mod shipyard;
 mod types;
@@ -36,6 +40,7 @@ pub use queue::*;
 pub use readiness::*;
 #[allow(unused_imports)]
 pub use score::*;
+pub use settings::*;
 #[allow(unused_imports)]
 pub use settle::*;
 #[allow(unused_imports)]

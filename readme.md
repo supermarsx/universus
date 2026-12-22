@@ -46,7 +46,7 @@ You need Docker with Compose 2.24.4 or later, and nothing else. Run these from t
 | SMS API | http://localhost:4303 | `SMS_PORT` |
 | Realtime gateway | http://localhost:4304 | `REALTIME_PORT` |
 
-PostgreSQL, Redis, RabbitMQ and monitoring are published on `127.0.0.1` only. Locally, email and SMS have no provider, so messages queue and are never delivered.
+With the local file every port is published on `127.0.0.1` only. PostgreSQL, Redis, RabbitMQ and monitoring always are. Locally, email and SMS have no provider, so messages queue and are never delivered.
 
 If you already have a `postgres_data` volume from an earlier `.env`, its old password still applies: remove the volume, if you do not need the data, or keep the old `.env`.
 
@@ -87,7 +87,7 @@ docker compose logs -f redis
 docker compose logs -f rust-realtime-gateway
 ```
 
-Prometheus, Grafana and the exporters start with `docker compose --profile monitoring up -d`. Alertmanager and the OpenTelemetry collector do not start yet: their configuration files need correcting first.
+Prometheus, Grafana and the exporters start with `docker compose -f docker-compose.yml -f docker-compose.local.yml --profile monitoring up -d`. Leave out the second file only for a deployment: without it a local frontend is recreated for HTTPS. Alertmanager and the OpenTelemetry collector do not start yet: their configuration files need correcting first.
 
 ## Notes
 - Legacy Node/TypeScript sources have been deleted; any residual docs referencing Node should be considered historical artifacts.

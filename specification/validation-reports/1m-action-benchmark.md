@@ -1,3 +1,5 @@
+> **Historical report. Not reliable evidence.** See [README.md](README.md) for the reasons.
+
 # 1M Action Benchmark
 
 **Date (UTC):** 2026-02-17 20:58  

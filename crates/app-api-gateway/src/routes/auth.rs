@@ -7,41 +7,62 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
+use platform_auth::{LiveSession, ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER};
 use platform_db::{
-    normalize_account_email, AccountCreateInput, AccountRow, AuthPrincipal, AuthRefreshRotateInput,
-    AuthSessionCreateInput, AuthSessionError,
+    normalize_account_email, AccountCreateInput, AccountRow, AuthActionPurpose, AuthAttemptScope,
+    AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
+    AuthSessionError, AuthSessionProof, SecondFactorAttempt, SecondFactorOutcome,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
-use crate::accounts::{AccountRepository, RepositoryError, SessionSecurityConfig};
-use crate::auth_guard::{AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
+use crate::accounts::{AccountRepository, IdentityKeys, RepositoryError, SessionSecurityConfig};
+use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{
-    bad_request, conflict, internal_error, service_unavailable, success, unauthorized,
+    bad_request, conflict, internal_error, service_unavailable, success, unauthorized, Rejection,
 };
 
 const INVALID_CREDENTIALS: &str = "Invalid email or password";
 const KDF_CONCURRENCY_LIMIT: usize = 4;
 
-#[derive(Debug, Deserialize)]
+/// Five wrong codes, or five wrong passwords while signed in, block further
+/// tries for 15 minutes.
+pub(super) const CONFIRMATION_LIMIT: AuthRegistrationThrottlePolicy =
+    AuthRegistrationThrottlePolicy {
+        window_seconds: 900,
+        attempt_limit: 5,
+        block_seconds: 900,
+    };
+
+#[derive(Deserialize)]
 struct LoginRequest {
     email: String,
     password: String,
+    /// One-time or recovery code, for accounts with a second factor.
     #[serde(default)]
+    code: Option<String>,
+    #[serde(default, alias = "deviceLabel")]
     device_label: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct RegisterRequest {
     username: String,
     email: String,
     password: String,
-    #[serde(default)]
+    #[serde(default, alias = "deviceLabel")]
     device_label: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
+struct StepUpRequest {
+    password: String,
+    #[serde(default)]
+    code: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RefreshRequest {
     refresh_token: String,
@@ -74,15 +95,24 @@ impl From<&AuthPrincipal> for AuthUser {
     }
 }
 
+/// The tokens travel in response headers, never in the body, so that page
+/// scripts cannot read them. The site's proxy turns them into cookies.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AuthPayload {
-    token: String,
-    refresh_token: String,
     user: AuthUser,
     expires_in_seconds: i64,
     refresh_expires_in_seconds: i64,
     session_id: String,
+    /// Set on registration: whether the verification mail could be queued.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_queued: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StepUpPayload {
+    valid_for_seconds: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -123,6 +153,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/auth/refresh", ActorPolicy::Public),
     rule!("POST", "/api/auth/logout", ActorPolicy::Player),
     rule!("GET", "/api/auth/me", ActorPolicy::Player),
+    rule!("GET", "/api/auth/session", ActorPolicy::Player),
+    rule!("POST", "/api/auth/step-up", ActorPolicy::Player),
     rule!("GET", "/api/auth/sessions", ActorPolicy::Player),
     rule!("DELETE", "/api/auth/sessions", ActorPolicy::Player),
     rule!(
@@ -138,6 +170,8 @@ pub fn router() -> Router {
         .route("/api/auth/register", post(register_handler))
         .route("/api/auth/logout", post(logout_handler))
         .route("/api/auth/me", get(me_handler))
+        .route("/api/auth/session", get(session_handler))
+        .route("/api/auth/step-up", post(step_up_handler))
         .route("/api/auth/refresh", post(refresh_handler))
         .route("/api/auth/sessions", get(list_sessions_handler))
         .route("/api/auth/sessions", delete(revoke_all_sessions_handler))
@@ -173,12 +207,7 @@ async fn login_handler(
         }
     };
     let account_digest = security.digest_account(&email);
-    let ip_digest = security.digest_ip(
-        connect_info
-            .as_ref()
-            .map(|ConnectInfo(address)| address.ip().to_string())
-            .as_deref(),
-    );
+    let ip_digest = security.digest_ip(client_block(connect_info.as_ref()).as_deref());
     let user_agent_digest = security.digest_user_agent(
         headers
             .get(header::USER_AGENT)
@@ -203,23 +232,39 @@ async fn login_handler(
             Err(KdfError::Saturated) => return kdf_busy(),
             Err(KdfError::Failed) => return internal_error("Unable to verify account credentials"),
         };
-    let Some(account) = account else {
-        record_login_failure(&accounts, &security, &account_digest, ip_digest.as_deref()).await;
-        return unauthorized(INVALID_CREDENTIALS);
+    let Some(account) = account.filter(|account| password_matches && !account.is_banned) else {
+        // A failure that cannot be counted must not become a free guess.
+        return match accounts
+            .record_auth_login_failure(
+                &account_digest,
+                ip_digest.as_deref(),
+                security.throttle_policy,
+            )
+            .await
+        {
+            Ok(_) => unauthorized(INVALID_CREDENTIALS),
+            Err(error) => session_repository_error(error),
+        };
     };
-    if !password_matches || account.is_banned {
-        record_login_failure(&accounts, &security, &account_digest, ip_digest.as_deref()).await;
-        return unauthorized(INVALID_CREDENTIALS);
-    }
+    let second_factor =
+        match confirm_second_factor(&accounts, &security, &account.id, input.code.as_deref()).await
+        {
+            Ok(used) => used,
+            Err(rejection) => return rejection.into_response(),
+        };
 
     create_session_payload(
         &accounts,
         &account,
         &security,
-        device_label,
-        account_digest,
-        ip_digest,
-        user_agent_digest,
+        SessionOrigin {
+            device_label,
+            account_digest,
+            ip_digest,
+            user_agent_digest,
+            second_factor,
+            verification_queued: None,
+        },
     )
     .await
 }
@@ -259,9 +304,7 @@ async fn register_handler(
             return service_unavailable("Account service is unavailable");
         }
     };
-    let peer_ip = connect_info
-        .as_ref()
-        .map(|ConnectInfo(address)| address.ip().to_string());
+    let peer_ip = client_block(connect_info.as_ref());
     let registration_ip_digest = security.digest_registration_ip(peer_ip.as_deref());
     match accounts
         .admit_auth_registration(
@@ -296,6 +339,7 @@ async fn register_handler(
         }
         Err(error) => return repository_error(error),
     };
+    let verification_queued = queue_first_verification(&accounts, &account.id).await;
 
     let account_digest = security.digest_account(&account.email);
     let ip_digest = security.digest_ip(peer_ip.as_deref());
@@ -308,12 +352,264 @@ async fn register_handler(
         &accounts,
         &account,
         &security,
-        device_label,
-        account_digest,
-        ip_digest,
-        user_agent_digest,
+        SessionOrigin {
+            device_label,
+            account_digest,
+            ip_digest,
+            user_agent_digest,
+            second_factor: false,
+            verification_queued,
+        },
     )
     .await
+}
+
+/// The account exists by now, so a failure here must not look like a failed
+/// registration. The player can ask for another link.
+async fn queue_first_verification(accounts: &AccountRepository, account_id: &str) -> Option<bool> {
+    let database = accounts.durable().ok()?;
+    let queued = match IdentityKeys::from_environment() {
+        Ok(keys) => {
+            let seed = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailVerification.as_str());
+            database
+                .request_email_verification(account_id, &seed, &keys.evidence)
+                .await
+                .map_err(|error| format!("{error:?}"))
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &queued {
+        tracing::error!(%error, "verification message could not be queued");
+    }
+    Some(queued.unwrap_or(false))
+}
+
+/// The state of the caller's session, for services that have no database.
+async fn session_handler(
+    AuthenticatedClaims(claims): AuthenticatedClaims,
+    session: Option<Extension<LiveSession>>,
+) -> Response {
+    success(session.map_or_else(
+        || LiveSession {
+            role: claims.role,
+            restricted: false,
+            proof_age_seconds: None,
+            second_factor_verified: false,
+            second_factor_enrolled: false,
+        },
+        |Extension(session)| session,
+    ))
+}
+
+/// Confirms again who is using a session, for sensitive actions.
+async fn step_up_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthenticatedClaims(claims): AuthenticatedClaims,
+    payload: Result<Json<StepUpRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The password is required");
+    };
+    let result = async {
+        let security = session_security()?;
+        let database = accounts.durable().map_err(session_repository_error)?;
+        let session_id = claims
+            .sid
+            .as_deref()
+            .ok_or_else(|| unauthorized("Unauthorized"))?;
+        confirm_password(&accounts, &security, &claims.sub, &input.password).await?;
+        let second_factor =
+            confirm_second_factor(&accounts, &security, &claims.sub, input.code.as_deref()).await?;
+        let renewed = database
+            .renew_auth_session_proof(&claims.sub, session_id, second_factor)
+            .await
+            .map_err(session_repository_error)?;
+        if !renewed {
+            return Err(unauthorized("Unauthorized").into());
+        }
+        Ok::<_, Rejection>(success(StepUpPayload {
+            valid_for_seconds: platform_auth::SessionRequirement::RECENT_PROOF
+                .recent_proof_seconds
+                .unwrap_or_default(),
+        }))
+    };
+    result.await.unwrap_or_else(IntoResponse::into_response)
+}
+
+pub(super) fn session_security() -> Result<SessionSecurityConfig, Rejection> {
+    SessionSecurityConfig::from_environment().map_err(|error| {
+        tracing::error!(%error, "invalid session security configuration");
+        service_unavailable("Account service is unavailable").into()
+    })
+}
+
+pub(super) fn identity_keys() -> Result<IdentityKeys, Rejection> {
+    IdentityKeys::from_environment().map_err(|error| {
+        tracing::error!(%error, "invalid identity key configuration");
+        service_unavailable("Account service is unavailable").into()
+    })
+}
+
+/// What limits per address count for this client.
+pub(super) fn client_block(connect_info: Option<&ConnectInfo<SocketAddr>>) -> Option<String> {
+    connect_info.map(|ConnectInfo(address)| platform_auth::address_block(address.ip()))
+}
+
+/// Counts an attempt and refuses it when there were too many.
+pub(super) async fn admit(
+    accounts: &AccountRepository,
+    scope: AuthAttemptScope,
+    digest: &[u8],
+    policy: AuthRegistrationThrottlePolicy,
+) -> Result<(), Rejection> {
+    let status = accounts
+        .admit_auth_attempt(scope, digest, policy)
+        .await
+        .map_err(session_repository_error)?;
+    if status.blocked {
+        return Err(rate_limited_with_message(
+            status.retry_after_seconds,
+            "Too many attempts. Try again later.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Checks the password of a signed-in player. A wrong one is a 403: a 401
+/// would mean that the session is over.
+pub(super) async fn confirm_password(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    account_id: &str,
+    password: &str,
+) -> Result<AccountRow, Rejection> {
+    if password.is_empty() || password.len() > 1024 {
+        return Err(bad_request("The password is required").into());
+    }
+    let digest = security.digest_account_id(account_id);
+    admit(
+        accounts,
+        AuthAttemptScope::PasswordConfirmation,
+        &digest,
+        CONFIRMATION_LIMIT,
+    )
+    .await?;
+    let account = accounts
+        .find_by_id(account_id)
+        .await
+        .map_err(repository_error)?
+        .ok_or_else(|| unauthorized("Unauthorized"))?;
+    let matches = verify_with_non_enumerating_fallback(Some(&account), password)
+        .await
+        .map_err(kdf_error)?;
+    if !matches {
+        return Err(refusal(
+            StatusCode::FORBIDDEN,
+            "password_incorrect",
+            "The password is not correct.",
+        )
+        .into());
+    }
+    clear_attempts(accounts, AuthAttemptScope::PasswordConfirmation, &digest).await?;
+    Ok(account)
+}
+
+/// Demands and uses up a code if the account has a second factor. Returns
+/// whether it has one.
+pub(super) async fn confirm_second_factor(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    account_id: &str,
+    code: Option<&str>,
+) -> Result<bool, Rejection> {
+    // The in-memory repository of development has no second factors.
+    if !accounts.is_durable() {
+        return Ok(false);
+    }
+    let database = accounts.durable().map_err(session_repository_error)?;
+    let status = database
+        .second_factor_status(account_id)
+        .await
+        .map_err(session_repository_error)?;
+    if !status.enrolled {
+        return Ok(false);
+    }
+    let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
+        return Err(refusal(
+            StatusCode::FORBIDDEN,
+            "second_factor_required",
+            "Enter the code from your authenticator app or a recovery code.",
+        )
+        .into());
+    };
+    let keys = identity_keys()?;
+    let digest = security.digest_account_id(account_id);
+    admit(
+        accounts,
+        AuthAttemptScope::SecondFactor,
+        &digest,
+        CONFIRMATION_LIMIT,
+    )
+    .await?;
+    let outcome = database
+        .verify_second_factor(
+            account_id,
+            &second_factor_attempt(security, account_id, code),
+            &keys.second_factors,
+        )
+        .await
+        .map_err(session_repository_error)?;
+    match outcome {
+        SecondFactorOutcome::Accepted => {
+            clear_attempts(accounts, AuthAttemptScope::SecondFactor, &digest).await?;
+            Ok(true)
+        }
+        SecondFactorOutcome::NotEnrolled => Ok(false),
+        SecondFactorOutcome::Rejected => Err(invalid_code().into()),
+    }
+}
+
+pub(super) fn second_factor_attempt(
+    security: &SessionSecurityConfig,
+    account_id: &str,
+    code: &str,
+) -> SecondFactorAttempt {
+    SecondFactorAttempt {
+        code: code.to_string(),
+        recovery_digest: platform_auth::normalize_recovery_code(code)
+            .map(|code| security.digest_recovery_code(account_id, &code)),
+    }
+}
+
+pub(super) fn invalid_code() -> Response {
+    refusal(
+        StatusCode::FORBIDDEN,
+        "second_factor_invalid",
+        "The code is not correct or was already used.",
+    )
+}
+
+pub(super) async fn clear_attempts(
+    accounts: &AccountRepository,
+    scope: AuthAttemptScope,
+    digest: &[u8],
+) -> Result<(), Rejection> {
+    accounts
+        .durable()
+        .map_err(session_repository_error)?
+        .clear_auth_attempts(scope, digest)
+        .await
+        .map_err(|error| session_repository_error(error).into())
+}
+
+pub(super) fn kdf_error(error: KdfError) -> Response {
+    match error {
+        KdfError::Saturated => kdf_busy(),
+        KdfError::Failed => internal_error("Unable to process account credentials"),
+    }
 }
 
 async fn logout_handler(
@@ -383,12 +679,7 @@ async fn refresh_handler(
                 .to_vec(),
             replacement_token_digest: platform_auth::refresh_token_digest(&replacement_token)
                 .to_vec(),
-            ip_digest: security.digest_ip(
-                connect_info
-                    .as_ref()
-                    .map(|ConnectInfo(address)| address.ip().to_string())
-                    .as_deref(),
-            ),
+            ip_digest: security.digest_ip(client_block(connect_info.as_ref()).as_deref()),
             user_agent_digest: security.digest_user_agent(
                 headers
                     .get(header::USER_AGENT)
@@ -397,7 +688,7 @@ async fn refresh_handler(
         })
         .await;
     match issue {
-        Ok(issue) => issue_auth_payload(issue, replacement_token, &security),
+        Ok(issue) => issue_auth_payload(issue, replacement_token, &security, None),
         Err(AuthSessionError::InvalidToken | AuthSessionError::ReplayDetected) => {
             unauthorized("Invalid refresh token")
         }
@@ -457,43 +748,56 @@ async fn revoke_all_sessions_handler(
     }
 }
 
-async fn create_session_payload(
-    accounts: &AccountRepository,
-    account: &AccountRow,
-    security: &SessionSecurityConfig,
+struct SessionOrigin {
     device_label: Option<String>,
     account_digest: Vec<u8>,
     ip_digest: Option<Vec<u8>>,
     user_agent_digest: Option<Vec<u8>>,
+    second_factor: bool,
+    verification_queued: Option<bool>,
+}
+
+async fn create_session_payload(
+    accounts: &AccountRepository,
+    account: &AccountRow,
+    security: &SessionSecurityConfig,
+    origin: SessionOrigin,
 ) -> Response {
     let session_id = platform_auth::generate_secure_id();
     let family_id = platform_auth::generate_secure_id();
     let refresh_token = platform_auth::generate_opaque_refresh_token();
     let issue = accounts
-        .create_auth_session(AuthSessionCreateInput {
-            account_id: account.id.clone(),
-            session_id,
-            family_id,
-            refresh_token_digest: platform_auth::refresh_token_digest(&refresh_token).to_vec(),
-            refresh_expiry_seconds: security.refresh_expiry_seconds,
-            max_active_sessions: security.max_sessions_per_user,
-            device_label,
-            ip_digest,
-            user_agent_digest,
-            account_throttle_digest: account_digest,
-        })
+        .create_auth_session_with_proof(
+            AuthSessionCreateInput {
+                account_id: account.id.clone(),
+                session_id,
+                family_id,
+                refresh_token_digest: platform_auth::refresh_token_digest(&refresh_token).to_vec(),
+                refresh_expiry_seconds: security.refresh_expiry_seconds,
+                max_active_sessions: security.max_sessions_per_user,
+                device_label: origin.device_label,
+                ip_digest: origin.ip_digest,
+                user_agent_digest: origin.user_agent_digest,
+                account_throttle_digest: origin.account_digest,
+            },
+            AuthSessionProof {
+                password_hash: Some(account.password_hash.clone()),
+                second_factor: origin.second_factor,
+            },
+        )
         .await;
     match issue {
-        Ok(issue) => issue_auth_payload(issue, refresh_token, security),
+        Ok(issue) => issue_auth_payload(issue, refresh_token, security, origin.verification_queued),
         Err(AuthSessionError::AccountDisabled) => unauthorized(INVALID_CREDENTIALS),
         Err(error) => session_repository_error(error),
     }
 }
 
-fn issue_auth_payload(
+pub(super) fn issue_auth_payload(
     issue: platform_db::AuthSessionIssue,
     refresh_token: String,
     security: &SessionSecurityConfig,
+    verification_queued: Option<bool>,
 ) -> Response {
     let config = platform_auth::AuthConfig::from_env();
     let refresh_expires_in_seconds = issue
@@ -514,14 +818,27 @@ fn issue_auth_payload(
         Err(_) => return internal_error("Unable to issue authentication token"),
     };
 
-    success(AuthPayload {
-        token,
-        refresh_token,
+    let mut response = success(AuthPayload {
         user: AuthUser::from(&issue.principal),
         expires_in_seconds: config.jwt_expiry_seconds,
         refresh_expires_in_seconds,
         session_id: issue.session_id,
-    })
+        verification_queued,
+    });
+    for (name, value) in [
+        (ACCESS_TOKEN_HEADER, token),
+        (REFRESH_TOKEN_HEADER, refresh_token),
+    ] {
+        let Ok(mut value) = HeaderValue::from_str(&value) else {
+            return internal_error("Unable to issue authentication token");
+        };
+        value.set_sensitive(true);
+        response.headers_mut().insert(name, value);
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 fn current_unix_timestamp() -> i64 {
@@ -529,20 +846,6 @@ fn current_unix_timestamp() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
-}
-
-async fn record_login_failure(
-    accounts: &AccountRepository,
-    security: &SessionSecurityConfig,
-    account_digest: &[u8],
-    ip_digest: Option<&[u8]>,
-) {
-    if let Err(error) = accounts
-        .record_auth_login_failure(account_digest, ip_digest, security.throttle_policy)
-        .await
-    {
-        tracing::warn!(?error, "unable to persist login throttle failure");
-    }
 }
 
 fn normalize_device_label(label: Option<String>) -> Result<Option<String>, &'static str> {
@@ -594,7 +897,7 @@ fn kdf_busy() -> Response {
     response
 }
 
-fn repository_error(error: RepositoryError) -> Response {
+pub(super) fn repository_error(error: RepositoryError) -> Response {
     tracing::error!(?error, "account repository operation failed");
     match error {
         RepositoryError::Duplicate => conflict("Username or email is already registered"),
@@ -604,7 +907,7 @@ fn repository_error(error: RepositoryError) -> Response {
     }
 }
 
-fn session_repository_error(error: AuthSessionError) -> Response {
+pub(super) fn session_repository_error(error: AuthSessionError) -> Response {
     tracing::error!(?error, "authentication session repository operation failed");
     match error {
         AuthSessionError::InvalidToken | AuthSessionError::ReplayDetected => {
@@ -638,14 +941,14 @@ async fn verify_with_non_enumerating_fallback(
     .await
 }
 
-async fn hash_password_off_thread(password: String) -> Result<String, KdfError> {
+pub(super) async fn hash_password_off_thread(password: String) -> Result<String, KdfError> {
     run_kdf(move || platform_auth::hash_password(&password))
         .await?
         .map_err(|_| KdfError::Failed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KdfError {
+pub(super) enum KdfError {
     Saturated,
     Failed,
 }
@@ -679,7 +982,7 @@ fn valid_username(username: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn valid_email(email: &str) -> bool {
+pub(super) fn valid_email(email: &str) -> bool {
     if email.is_empty() || email.len() > 254 || email.bytes().any(|byte| byte.is_ascii_whitespace())
     {
         return false;

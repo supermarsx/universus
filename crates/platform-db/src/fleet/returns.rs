@@ -4,10 +4,10 @@ use game_fleet::recall_return_duration_seconds;
 use tokio_postgres::Transaction;
 
 use super::arrival::{add_resources, add_ships};
-use super::notices::append_fleet_event;
+use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{
-    map_fleet_db_error, mission_origin_table_and_id, parse_i32, ClaimedMission, FleetMissionRow,
-    FleetWriteError,
+    db_error_text, map_fleet_db_error, mission_origin_json, parse_i32, ClaimedMission,
+    FleetMissionRow, FleetWriteError,
 };
 use crate::{Database, DbResult};
 
@@ -97,12 +97,36 @@ impl Database {
     }
 }
 
+/// Where a returning fleet lands: its origin, or the planet below when the
+/// origin was a moon that has since been destroyed (FLT-022, MOO-046).
+async fn lock_landing_site(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+) -> DbResult<(&'static str, i32)> {
+    let planet = ("planets", mission.origin_planet_id);
+    match (mission.origin_kind.as_str(), mission.origin_moon_id) {
+        ("planet", _) => Ok(planet),
+        ("moon", Some(moon_id)) => {
+            let standing = transaction
+                .query_opt(
+                    "SELECT id FROM moons WHERE id = $1 AND destroyed_at IS NULL FOR UPDATE",
+                    &[&moon_id],
+                )
+                .await
+                .map_err(db_error_text)?;
+            Ok(standing.map_or(planet, |_| ("moons", moon_id)))
+        }
+        ("moon", None) => Err("moon-origin fleet lost its moon identity".to_string()),
+        _ => Err("fleet origin kind is invalid".to_string()),
+    }
+}
+
 pub(crate) async fn restore_returning_fleet(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
     worker_id: &str,
 ) -> DbResult<()> {
-    let (table, location_id) = mission_origin_table_and_id(mission)?;
+    let (table, location_id) = lock_landing_site(transaction, mission).await?;
     add_resources(
         transaction,
         table,
@@ -119,7 +143,7 @@ pub(crate) async fn restore_returning_fleet(
             &[&mission.id],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     let changed = transaction
         .execute(
             "UPDATE fleets
@@ -142,7 +166,7 @@ pub(crate) async fn restore_returning_fleet(
             ],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     if changed != 1 {
         return Err("fleet return exact-once transition was lost".to_string());
     }
@@ -154,7 +178,33 @@ pub(crate) async fn restore_returning_fleet(
         "returned",
         mission.generation,
         None,
-        serde_json::json!({"originKind": mission.origin_kind}),
+        serde_json::json!({
+            "originKind": mission.origin_kind,
+            "landedOn": if table == "moons" { "moon" } else { "planet" }
+        }),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    notify_player(
+        transaction,
+        Notice {
+            user_id: mission.user_id,
+            kind: "fleet_returned",
+            title: "Fleet returned",
+            message: "Your fleet has returned.",
+            priority: 2,
+            subject: NoticeSubject::Fleet(mission.id),
+            metadata: serde_json::json!({
+                "event": "fleet_returned",
+                "mission": mission.mission_type.as_str(),
+                "origin": mission_origin_json(mission),
+                "cargo": {
+                    "metal": mission.cargo_metal,
+                    "crystal": mission.cargo_crystal,
+                    "deuterium": mission.cargo_deuterium
+                }
+            }),
+        },
     )
     .await
     .map_err(|error| error.to_string())

@@ -8,10 +8,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use platform_auth::{
+    development_environment, production_like_environment, runtime_environment, ActionTokenKey,
+    Claims, LiveSession, SecretKeyring, SessionLookup,
+};
 use platform_db::{
-    AccountCreateError, AccountCreateInput, AccountRow, AuthPrincipal, AuthRefreshRotateInput,
-    AuthRegistrationThrottlePolicy, AuthSessionCreateInput, AuthSessionError, AuthSessionIssue,
-    AuthSessionView, AuthThrottlePolicy, AuthThrottleStatus, Database,
+    AccountCreateError, AccountCreateInput, AccountRow, AuthAttemptScope, AuthPrincipal,
+    AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
+    AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView, AuthThrottlePolicy,
+    AuthThrottleStatus, CommunicationEvidenceKey, Database,
 };
 
 #[derive(Clone)]
@@ -48,6 +53,7 @@ struct MemorySession {
     revoked_at_unix: Option<i64>,
     auth_epoch: i64,
     generation: i64,
+    authenticated_at_unix: i64,
 }
 
 #[derive(Clone)]
@@ -99,9 +105,18 @@ pub enum RepositoryError {
 
 impl SessionSecurityConfig {
     pub fn from_environment() -> Result<Self, String> {
-        let jwt_expiry_seconds = bounded_env_i64("JWT_EXPIRY_SECONDS", 86_400, 60, 86_400)?;
-        let refresh_expiry_seconds =
-            bounded_env_i64("REFRESH_EXPIRY_SECONDS", 604_800, 300, 7_776_000)?;
+        let jwt_expiry_seconds = bounded_env_i64(
+            "JWT_EXPIRY_SECONDS",
+            platform_auth::DEFAULT_ACCESS_EXPIRY_SECONDS,
+            60,
+            86_400,
+        )?;
+        let refresh_expiry_seconds = bounded_env_i64(
+            "REFRESH_EXPIRY_SECONDS",
+            platform_auth::DEFAULT_REFRESH_EXPIRY_SECONDS,
+            300,
+            7_776_000,
+        )?;
         if refresh_expiry_seconds <= jwt_expiry_seconds {
             return Err(
                 "REFRESH_EXPIRY_SECONDS must be between 300 and 7776000 and exceed JWT_EXPIRY_SECONDS"
@@ -191,6 +206,65 @@ impl SessionSecurityConfig {
             .unwrap_or("unavailable-peer");
         platform_auth::keyed_metadata_digest(&self.digest_key, normalized.as_bytes()).to_vec()
     }
+
+    /// Key of the limits on second factor codes and password confirmations.
+    pub fn digest_account_id(&self, account_id: &str) -> Vec<u8> {
+        self.digest_labelled("account-id", account_id)
+    }
+
+    pub fn digest_recovery_code(&self, account_id: &str, normalized_code: &str) -> Vec<u8> {
+        self.digest_labelled("recovery-code", &format!("{account_id}:{normalized_code}"))
+    }
+
+    fn digest_labelled(&self, label: &str, value: &str) -> Vec<u8> {
+        platform_auth::keyed_metadata_digest(
+            &self.digest_key,
+            format!("{label}:{value}").as_bytes(),
+        )
+        .to_vec()
+    }
+}
+
+/// Keys for emailed links, stored second factor secrets and outbox evidence.
+/// Debug output of all three is redacted.
+#[derive(Debug, Clone)]
+pub struct IdentityKeys {
+    pub action_tokens: ActionTokenKey,
+    pub second_factors: SecretKeyring,
+    pub evidence: CommunicationEvidenceKey,
+}
+
+impl IdentityKeys {
+    /// Outside local development every key must be configured.
+    pub fn from_environment() -> Result<Self, String> {
+        let development = development_environment(&runtime_environment());
+        let read = |name: &str, local: &str| -> Result<String, String> {
+            match std::env::var(name) {
+                Ok(value) if !value.trim().is_empty() => Ok(value),
+                _ if development => Ok(local.to_string()),
+                _ => Err(format!("{name} is required outside local development")),
+            }
+        };
+        let action_tokens = read(
+            platform_auth::ACTION_TOKEN_KEY_ENV,
+            "universus-local-action-token-key-v1",
+        )?;
+        let second_factors = read(
+            "AUTH_SECOND_FACTOR_KEYS",
+            "local:dW5pdmVyc3VzLWxvY2FsLXNlY29uZC1mYWN0b3ItMDE=",
+        )?;
+        let evidence = read(
+            "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+            "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
+        )?;
+        Ok(Self {
+            action_tokens: ActionTokenKey::new(action_tokens.into_bytes())?,
+            second_factors: SecretKeyring::parse(&second_factors)
+                .map_err(|error| format!("AUTH_SECOND_FACTOR_KEYS: {error}"))?,
+            evidence: CommunicationEvidenceKey::from_base64(&evidence)
+                .map_err(|error| format!("COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: {error}"))?,
+        })
+    }
 }
 
 impl AccountRepository {
@@ -232,15 +306,38 @@ impl AccountRepository {
         }
     }
 
+    /// The database behind durable accounts. Password, email and second factor
+    /// changes exist only there; callers answer 503 without it.
+    pub fn durable(&self) -> Result<&Database, AuthSessionError> {
+        match &self.backend {
+            AccountBackend::Postgres(database) => Ok(database),
+            AccountBackend::Memory(_) => Err(AuthSessionError::Database(
+                "this function needs PostgreSQL".to_string(),
+            )),
+            AccountBackend::Unavailable(message) => {
+                Err(AuthSessionError::Database(message.clone()))
+            }
+        }
+    }
+
     pub async fn create(&self, input: AccountCreateInput) -> Result<AccountRow, RepositoryError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database
-                .register_account_with_starting_state(input)
-                .await
-                .map_err(|error| match error {
-                    AccountCreateError::Duplicate => RepositoryError::Duplicate,
-                    AccountCreateError::Database(message) => RepositoryError::Storage(message),
-                }),
+            AccountBackend::Postgres(database) => {
+                if database
+                    .account_email_is_reserved(&input.email)
+                    .await
+                    .map_err(|error| RepositoryError::Storage(format!("{error:?}")))?
+                {
+                    return Err(RepositoryError::Duplicate);
+                }
+                database
+                    .register_account_with_starting_state(input)
+                    .await
+                    .map_err(|error| match error {
+                        AccountCreateError::Duplicate => RepositoryError::Duplicate,
+                        AccountCreateError::Database(message) => RepositoryError::Storage(message),
+                    })
+            }
             AccountBackend::Memory(memory) => {
                 let input = input.normalized();
                 let normalized_username = input.username.to_ascii_lowercase();
@@ -334,8 +431,19 @@ impl AccountRepository {
         &self,
         input: AuthSessionCreateInput,
     ) -> Result<AuthSessionIssue, AuthSessionError> {
+        self.create_auth_session_with_proof(input, AuthSessionProof::default())
+            .await
+    }
+
+    pub async fn create_auth_session_with_proof(
+        &self,
+        input: AuthSessionCreateInput,
+        proof: AuthSessionProof,
+    ) -> Result<AuthSessionIssue, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database.create_auth_session(input).await,
+            AccountBackend::Postgres(database) => {
+                database.create_auth_session_with_proof(input, proof).await
+            }
             AccountBackend::Memory(memory) => {
                 let mut state = memory.lock().map_err(|_| {
                     AuthSessionError::Database("account store poisoned".to_string())
@@ -366,17 +474,17 @@ impl AccountRepository {
         }
     }
 
-    pub async fn validate_auth_session(
+    pub async fn live_auth_session(
         &self,
         account_id: &str,
         session_id: &str,
         auth_epoch: i64,
         universe_id: Option<i64>,
-    ) -> Result<bool, AuthSessionError> {
+    ) -> Result<Option<LiveSession>, AuthSessionError> {
         match &self.backend {
             AccountBackend::Postgres(database) => {
                 database
-                    .validate_auth_session(account_id, session_id, auth_epoch, universe_id)
+                    .live_auth_session(account_id, session_id, auth_epoch, universe_id)
                     .await
             }
             AccountBackend::Memory(memory) => {
@@ -384,30 +492,51 @@ impl AccountRepository {
                     AuthSessionError::Database("account store poisoned".to_string())
                 })?;
                 let now = unix_timestamp();
-                let account_enabled = state
+                let Some(role) = state
                     .by_email
                     .values()
                     .find(|account| account.id == account_id)
-                    .is_some_and(|account| {
-                        !account.is_banned && account.universe_id == universe_id
-                    });
-                let valid = state.sessions.get_mut(session_id).is_some_and(|session| {
-                    let valid = account_enabled
-                        && session.user_id == account_id
+                    .filter(|account| !account.is_banned && account.universe_id == universe_id)
+                    .map(|account| account.role.clone())
+                else {
+                    return Ok(None);
+                };
+                let Some(session) = state.sessions.get_mut(session_id).filter(|session| {
+                    session.user_id == account_id
                         && session.auth_epoch == auth_epoch
                         && session.revoked_at_unix.is_none()
-                        && session.expires_at_unix > now;
-                    if valid && session.last_used_at_unix <= now.saturating_sub(60) {
-                        session.last_used_at_unix = now;
-                    }
-                    valid
-                });
-                Ok(valid)
+                        && session.expires_at_unix > now
+                }) else {
+                    return Ok(None);
+                };
+                if session.last_used_at_unix <= now.saturating_sub(60) {
+                    session.last_used_at_unix = now;
+                }
+                Ok(Some(LiveSession {
+                    role,
+                    restricted: false,
+                    proof_age_seconds: Some(now.saturating_sub(session.authenticated_at_unix)),
+                    second_factor_verified: false,
+                    second_factor_enrolled: false,
+                }))
             }
             AccountBackend::Unavailable(message) => {
                 Err(AuthSessionError::Database(message.clone()))
             }
         }
+    }
+
+    /// Counts an attempt before it is made; see
+    /// [`Database::admit_auth_attempt`].
+    pub async fn admit_auth_attempt(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+        policy: AuthRegistrationThrottlePolicy,
+    ) -> Result<AuthThrottleStatus, AuthSessionError> {
+        self.durable()?
+            .admit_auth_attempt(scope, digest, policy)
+            .await
     }
 
     pub async fn list_auth_sessions(
@@ -632,10 +761,35 @@ impl AccountRepository {
     pub fn is_durable(&self) -> bool {
         matches!(&self.backend, AccountBackend::Postgres(_))
     }
+}
 
-    /// Legacy session-less human tokens remain accepted only by the explicit
-    /// in-memory development/test repository.
-    pub fn allows_legacy_sessionless_tokens(&self) -> bool {
+impl SessionLookup for AccountRepository {
+    async fn live_session(
+        &self,
+        _token: &str,
+        claims: &Claims,
+    ) -> Result<Option<LiveSession>, String> {
+        let Some(session_id) = claims.sid.as_deref() else {
+            return Ok(None);
+        };
+        match self
+            .live_auth_session(
+                &claims.sub,
+                session_id,
+                claims.auth_epoch,
+                claims.universe_id,
+            )
+            .await
+        {
+            Ok(session) => Ok(session),
+            // A subject that is no account id cannot have a session.
+            Err(AuthSessionError::InvalidInput) => Ok(None),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    }
+
+    /// Only the in-memory repository of development and tests.
+    fn accepts_sessionless_tokens(&self) -> bool {
         matches!(&self.backend, AccountBackend::Memory(_))
     }
 }
@@ -725,6 +879,7 @@ fn memory_create_session(
             revoked_at_unix: None,
             auth_epoch: 0,
             generation: 0,
+            authenticated_at_unix: now,
         },
     );
     state.refresh_tokens.insert(
@@ -978,6 +1133,8 @@ pub async fn validate_runtime_configuration() -> Result<(), String> {
     let environment = runtime_environment();
     validate_gateway_issuer_role(&auth, &environment)?;
     SessionSecurityConfig::from_environment()?;
+    IdentityKeys::from_environment()?;
+    platform_auth::TrustedProxies::from_env()?;
     match Database::try_from_env()? {
         Some(database) => {
             database.gameplay_repository_ready().await?;
@@ -1002,27 +1159,6 @@ fn validate_gateway_issuer_role(
     } else {
         Ok(())
     }
-}
-
-fn runtime_environment() -> String {
-    ["UNIVERSUS_ENV", "APP_ENV", "ENVIRONMENT", "RUST_ENV"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok())
-        .unwrap_or_else(|| "development".to_string())
-}
-
-pub(crate) fn production_like_environment(environment: &str) -> bool {
-    matches!(
-        environment.trim().to_ascii_lowercase().as_str(),
-        "production" | "prod" | "staging" | "stage"
-    )
-}
-
-fn development_environment(environment: &str) -> bool {
-    matches!(
-        environment.trim().to_ascii_lowercase().as_str(),
-        "development" | "dev" | "test" | "testing" | "local"
-    )
 }
 
 fn bounded_env_i64(name: &str, default: i64, minimum: i64, maximum: i64) -> Result<i64, String> {
@@ -1245,18 +1381,21 @@ mod tests {
             session_ids.push(session_id);
         }
 
-        assert!(!repository
-            .validate_auth_session(&account.id, &session_ids[0], 0, Some(1))
-            .await
-            .unwrap());
         assert!(repository
-            .validate_auth_session(&account.id, &session_ids[1], 0, Some(1))
+            .live_auth_session(&account.id, &session_ids[0], 0, Some(1))
             .await
-            .unwrap());
+            .unwrap()
+            .is_none());
         assert!(repository
-            .validate_auth_session(&account.id, &session_ids[2], 0, Some(1))
+            .live_auth_session(&account.id, &session_ids[1], 0, Some(1))
             .await
-            .unwrap());
+            .unwrap()
+            .is_some());
+        assert!(repository
+            .live_auth_session(&account.id, &session_ids[2], 0, Some(1))
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[test]
@@ -1283,18 +1422,11 @@ mod tests {
     }
 
     #[test]
-    fn production_environment_names_are_explicit() {
-        assert!(production_like_environment("production"));
-        assert!(production_like_environment("STAGING"));
-        assert!(!production_like_environment("development"));
-        assert!(!production_like_environment("test"));
-        for environment in ["development", "dev", "test", "testing", "local"] {
-            assert!(development_environment(environment));
-        }
-        assert!(!development_environment("qa"));
-
+    fn every_environment_that_is_not_local_needs_the_issuer_role() {
         let auth = platform_auth::AuthConfig::default();
-        assert!(validate_gateway_issuer_role(&auth, "production").is_err());
+        for environment in ["production", "STAGING", "qa"] {
+            assert!(validate_gateway_issuer_role(&auth, environment).is_err());
+        }
         assert!(validate_gateway_issuer_role(&auth, "development").is_ok());
     }
 }

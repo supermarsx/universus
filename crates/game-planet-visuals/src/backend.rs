@@ -1,10 +1,5 @@
 use crate::{
     gpu::{GpuBackendKind, GpuBackendReport, GpuBackendStatus},
-    pathtrace::{
-        Camera, CpuTraceKernel, PathTraceBackend, PathTraceSettings, Tile,
-        TraceBackendCapabilities, TraceError, TraceImage, TracePlan, TracePlanError,
-        TraceTileOutput,
-    },
     validate_render_size, PlanetVisualProfile, RenderSize, RenderSizeValidationError,
     MAX_NATIVE_RENDER_LONG_EDGE,
 };
@@ -13,7 +8,6 @@ use crate::{
 pub enum RenderOutputKind {
     Icon,
     Banner,
-    SurfaceMap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +31,6 @@ pub struct BackendCapabilities {
     pub hardware_accelerated: bool,
     pub supports_icon: bool,
     pub supports_banner: bool,
-    pub supports_surface_map: bool,
     pub max_dimension: Option<u32>,
 }
 
@@ -172,7 +165,6 @@ pub struct CpuRenderMetadata {
     pub output: RenderOutputKind,
     pub quality: RenderQuality,
     pub hardware_accelerated: bool,
-    pub trace_capabilities: TraceBackendCapabilities,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,46 +175,6 @@ pub enum CpuRenderError {
 
 impl CpuBackend {
     pub const NAME: &'static str = "cpu-planet-renderer";
-
-    pub fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        TraceBackendCapabilities::cpu()
-    }
-
-    pub fn trace_plan(
-        &self,
-        image_width: u32,
-        image_height: u32,
-        settings: PathTraceSettings,
-    ) -> Result<TracePlan, TracePlanError> {
-        CpuTraceKernel::default().plan(image_width, image_height, settings)
-    }
-
-    pub fn trace_tile(
-        &self,
-        camera: Camera,
-        image_width: u32,
-        image_height: u32,
-        tile: Tile,
-        settings: PathTraceSettings,
-    ) -> Result<TraceTileOutput, TraceError> {
-        CpuTraceKernel::default().trace_tile(camera, image_width, image_height, tile, settings)
-    }
-
-    pub fn trace_image(
-        &self,
-        camera: Camera,
-        image_width: u32,
-        image_height: u32,
-        settings: PathTraceSettings,
-    ) -> Result<TraceImage, TraceError> {
-        CpuTraceKernel::default().trace_image(camera, image_width, image_height, settings)
-    }
-}
-
-impl PathTraceBackend for CpuBackend {
-    fn trace_capabilities(&self) -> TraceBackendCapabilities {
-        CpuBackend::trace_capabilities(self)
-    }
 }
 
 impl RenderBackend for CpuBackend {
@@ -235,7 +187,6 @@ impl RenderBackend for CpuBackend {
             hardware_accelerated: false,
             supports_icon: true,
             supports_banner: true,
-            supports_surface_map: true,
             max_dimension: Some(MAX_NATIVE_RENDER_LONG_EDGE),
         }
     }
@@ -254,7 +205,6 @@ impl RenderBackend for CpuBackend {
             output: request.output,
             quality: request.quality,
             hardware_accelerated: capabilities.hardware_accelerated,
-            trace_capabilities: self.trace_capabilities(),
         })
     }
 }
@@ -263,7 +213,6 @@ fn supports_output(capabilities: BackendCapabilities, output: RenderOutputKind) 
     match output {
         RenderOutputKind::Icon => capabilities.supports_icon,
         RenderOutputKind::Banner => capabilities.supports_banner,
-        RenderOutputKind::SurfaceMap => capabilities.supports_surface_map,
     }
 }
 

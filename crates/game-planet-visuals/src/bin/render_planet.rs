@@ -5,16 +5,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context};
 use game_planet_visuals::{
-    pathtrace::{
-        Camera, CpuTraceKernel, MaterialSample, PathTraceSettings, Sphere, Tile, TraceImage,
-        TracePlan, TraceScene, TraceStats, TraceSurfaceControls, TraceSurfaceModel, Vec3,
-    },
-    ConfiguredRenderBackend, DistantLight, GpuBackendStatus, PlanetPhysicsModel, PlanetRenderer,
-    PlanetVisualProfile, ProfileSeedInput, RenderBackendConfiguration,
+    globe_supersample, ConfiguredRenderBackend, GpuBackendStatus, PlanetPhysicsModel,
+    PlanetRenderer, PlanetVisualProfile, ProfileSeedInput, RenderBackendConfiguration,
     RenderBackendConfigurationReport, RenderBackendPreference, RenderExecutionMode, RenderOptions,
-    RenderPhase, RenderProgress, RenderProgressEvent, RenderSize, RenderTile, TerrainDiagnosticAov,
+    RenderPhase, RenderProgress, RenderProgressEvent, RenderSize, TerrainDiagnosticAov,
+    GLOBE_RENDERER_VERSION,
 };
-use image::RgbaImage;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -103,19 +99,11 @@ impl SizePreset {
                     width: 854,
                     height: 480,
                 },
-                map: RenderSize {
-                    width: 960,
-                    height: 480,
-                },
             },
             Self::P720 => OutputDimensions {
                 icon: 720,
                 banner: RenderSize {
                     width: 1280,
-                    height: 720,
-                },
-                map: RenderSize {
-                    width: 1440,
                     height: 720,
                 },
             },
@@ -125,19 +113,11 @@ impl SizePreset {
                     width: 1920,
                     height: 1080,
                 },
-                map: RenderSize {
-                    width: 2160,
-                    height: 1080,
-                },
             },
             Self::K4 => OutputDimensions {
                 icon: 2160,
                 banner: RenderSize {
                     width: 3840,
-                    height: 2160,
-                },
-                map: RenderSize {
-                    width: 4320,
                     height: 2160,
                 },
             },
@@ -147,19 +127,11 @@ impl SizePreset {
                     width: 7680,
                     height: 4320,
                 },
-                map: RenderSize {
-                    width: 8640,
-                    height: 4320,
-                },
             },
             Self::Square1K => OutputDimensions {
                 icon: 1024,
                 banner: RenderSize {
                     width: 1024,
-                    height: 1024,
-                },
-                map: RenderSize {
-                    width: 2048,
                     height: 1024,
                 },
             },
@@ -169,19 +141,11 @@ impl SizePreset {
                     width: 2048,
                     height: 2048,
                 },
-                map: RenderSize {
-                    width: 4096,
-                    height: 2048,
-                },
             },
             Self::Square4K => OutputDimensions {
                 icon: 4096,
                 banner: RenderSize {
                     width: 4096,
-                    height: 4096,
-                },
-                map: RenderSize {
-                    width: 8192,
                     height: 4096,
                 },
             },
@@ -191,10 +155,6 @@ impl SizePreset {
                     width: 720,
                     height: 1280,
                 },
-                map: RenderSize {
-                    width: 1440,
-                    height: 720,
-                },
             },
             Self::Vertical1080 => OutputDimensions {
                 icon: 1080,
@@ -202,20 +162,12 @@ impl SizePreset {
                     width: 1080,
                     height: 1920,
                 },
-                map: RenderSize {
-                    width: 2160,
-                    height: 1080,
-                },
             },
             Self::Vertical4K => OutputDimensions {
                 icon: 2160,
                 banner: RenderSize {
                     width: 2160,
                     height: 3840,
-                },
-                map: RenderSize {
-                    width: 4320,
-                    height: 2160,
                 },
             },
         }
@@ -226,7 +178,6 @@ impl SizePreset {
 struct OutputDimensions {
     icon: u32,
     banner: RenderSize,
-    map: RenderSize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,38 +217,6 @@ impl QualityPreset {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RendererMode {
-    Raster,
-    Hybrid,
-    Raytrace,
-}
-
-impl RendererMode {
-    const DEFAULT: Self = Self::Hybrid;
-
-    fn parse(value: &str) -> anyhow::Result<Self> {
-        match value.to_ascii_lowercase().as_str() {
-            "raster" | "fast" => Ok(Self::Raster),
-            "hybrid" | "main" | "default" => Ok(Self::Hybrid),
-            "raytrace" | "pathtrace" | "cpu-raytrace" | "cpu-pathtrace" => Ok(Self::Raytrace),
-            _ => bail!("unknown renderer '{value}'; expected one of: raster, hybrid, raytrace"),
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Raster => "raster",
-            Self::Hybrid => "hybrid",
-            Self::Raytrace => "raytrace",
-        }
-    }
-
-    const fn uses_raytraced_icons(self) -> bool {
-        matches!(self, Self::Hybrid | Self::Raytrace)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProgressMode {
     Human,
     Json,
@@ -329,7 +248,6 @@ impl ProgressMode {
 struct CliOptions {
     preset: SizePreset,
     quality: QualityPreset,
-    renderer: RendererMode,
     backend_preference: RenderBackendPreference,
     allow_cpu_fallback: bool,
     supersample: Option<u32>,
@@ -338,13 +256,8 @@ struct CliOptions {
     snapshot_time_days: f32,
     archetype: Option<String>,
     output_dir: Option<PathBuf>,
-    emit_material_maps: bool,
-    emit_physics_maps: bool,
     emit_manifest: bool,
     diagnostic_aovs_only: bool,
-    emit_raytrace_preview: bool,
-    trace_size: u32,
-    trace_samples: Option<u32>,
     progress: ProgressMode,
     threads: Option<usize>,
 }
@@ -354,7 +267,6 @@ impl Default for CliOptions {
         Self {
             preset: SizePreset::DEFAULT,
             quality: QualityPreset::DEFAULT,
-            renderer: RendererMode::DEFAULT,
             backend_preference: RenderBackendPreference::Automatic,
             allow_cpu_fallback: true,
             supersample: None,
@@ -363,13 +275,8 @@ impl Default for CliOptions {
             snapshot_time_days: 0.0,
             archetype: None,
             output_dir: None,
-            emit_material_maps: false,
-            emit_physics_maps: false,
             emit_manifest: false,
             diagnostic_aovs_only: false,
-            emit_raytrace_preview: false,
-            trace_size: 192,
-            trace_samples: None,
             progress: ProgressMode::DEFAULT,
             threads: None,
         }
@@ -504,9 +411,6 @@ impl ProgressReporter {
                     "requestedGpuRenderSupported": backend_report
                         .gpu_status
                         .map(|status| status.render_supported),
-                    "requestedGpuPathTraceSupported": backend_report
-                        .gpu_status
-                        .map(|status| status.path_trace_supported),
                     "activeHardwareAccelerated": backend_report.capabilities.hardware_accelerated,
                     "note": backend_resolution_note(backend_report),
                 })
@@ -575,7 +479,6 @@ impl ProgressReporter {
                     "snapshotTimeDays": options.snapshot_time_days,
                     "preset": options.preset.label(),
                     "quality": options.quality.label(),
-                    "renderer": options.renderer.label(),
                     "backendPreference": backend_preference_label(options.backend_preference),
                     "allowCpuBackendFallback": options.allow_cpu_fallback,
                     "selectedBackend": configured_backend_label(backend_report.selected),
@@ -583,8 +486,6 @@ impl ProgressReporter {
                     "selectedBackendUnavailableReason": backend_report.unavailable_reason,
                     "activeHardwareAccelerated": backend_report.capabilities.hardware_accelerated,
                     "planetSize": options.planet_size.label(),
-                    "materialMaps": options.emit_material_maps,
-                    "physicsMaps": options.emit_physics_maps,
                     "manifest": options.emit_manifest,
                     "files": files
                         .iter()
@@ -832,17 +733,6 @@ fn main() -> anyhow::Result<()> {
             diagnostic_files.push(file_name);
         }
 
-        let night_aov = TerrainDiagnosticAov::AtmosphereInscatter;
-        let night_file = format!("diagnostic-night-{}.png", night_aov.filename_suffix());
-        let night_path = out_dir.join(&night_file);
-        reporter.render_start("night-atmosphere-inscatter", diagnostic_size, &night_path);
-        renderer
-            .render_terrain_diagnostic_aov(diagnostic_size, night_aov, true)
-            .save(&night_path)
-            .with_context(|| format!("writing {}", night_path.display()))?;
-        reporter.wrote_file("night-atmosphere-inscatter", &night_path);
-        diagnostic_files.push(night_file);
-
         let profile_file = "diagnostic-profile.json";
         fs::write(
             out_dir.join(profile_file),
@@ -850,7 +740,7 @@ fn main() -> anyhow::Result<()> {
         )
         .with_context(|| format!("writing {profile_file}"))?;
         let index = json!({
-            "schema": "universus.planet-render-diagnostic-aovs.v1",
+            "schema": "universus.planet-render-diagnostic-aovs.v2",
             "width": diagnostic_size.width,
             "height": diagnostic_size.height,
             "supersample": 1,
@@ -874,17 +764,6 @@ fn main() -> anyhow::Result<()> {
     let banner_file = format!("new-terra-rust{suffix}-overview-banner.png");
     let night_icon_file = format!("new-terra-rust{suffix}-night-icon.png");
     let night_banner_file = format!("new-terra-rust{suffix}-night-overview-banner.png");
-    let surface_file = format!("new-terra-rust{suffix}-surface-map.png");
-    let reflection_file = format!("new-terra-rust{suffix}-reflection-map.png");
-    let normal_file = format!("new-terra-rust{suffix}-normal-map.png");
-    let height_file = format!("new-terra-rust{suffix}-height-map.png");
-    let vegetation_file = format!("new-terra-rust{suffix}-vegetation-map.png");
-    let roughness_file = format!("new-terra-rust{suffix}-roughness-map.png");
-    let ao_file = format!("new-terra-rust{suffix}-ambient-occlusion-map.png");
-    let horizon_occlusion_file = format!("new-terra-rust{suffix}-horizon-occlusion-map.png");
-    let physics_file = format!("new-terra-rust{suffix}-physics-map.png");
-    let density_file = format!("new-terra-rust{suffix}-density-map.png");
-    let raytrace_file = format!("new-terra-rust{suffix}-raytrace-preview.png");
     let profile_file = format!("new-terra-rust{suffix}-profile.json");
     let manifest_file = format!("new-terra-rust{suffix}-manifest.json");
     let preview_file = format!("preview-rust{suffix}.html");
@@ -892,17 +771,6 @@ fn main() -> anyhow::Result<()> {
     let banner_path = out_dir.join(&banner_file);
     let night_icon_path = out_dir.join(&night_icon_file);
     let night_banner_path = out_dir.join(&night_banner_file);
-    let surface_path = out_dir.join(&surface_file);
-    let reflection_path = out_dir.join(&reflection_file);
-    let normal_path = out_dir.join(&normal_file);
-    let height_path = out_dir.join(&height_file);
-    let vegetation_path = out_dir.join(&vegetation_file);
-    let roughness_path = out_dir.join(&roughness_file);
-    let ao_path = out_dir.join(&ao_file);
-    let horizon_occlusion_path = out_dir.join(&horizon_occlusion_file);
-    let physics_path = out_dir.join(&physics_file);
-    let density_path = out_dir.join(&density_file);
-    let raytrace_path = out_dir.join(&raytrace_file);
     let profile_path = out_dir.join(&profile_file);
     let manifest_path = out_dir.join(&manifest_file);
     let preview_path = out_dir.join(&preview_file);
@@ -910,7 +778,6 @@ fn main() -> anyhow::Result<()> {
     let quality = options.render_options();
     let execution_mode = options.execution_mode();
     let mut files = Vec::new();
-    let mut trace_preview = None;
 
     reporter.render_start(
         "icon",
@@ -920,15 +787,10 @@ fn main() -> anyhow::Result<()> {
         },
         &icon_path,
     );
-    let (icon, icon_renderer) = render_icon_image(
-        &renderer,
-        &options,
-        quality,
-        execution_mode,
-        dimensions.icon,
-        false,
-        &mut reporter,
-    )?;
+    let icon =
+        renderer.render_icon_with_progress(dimensions.icon, quality, execution_mode, |event| {
+            reporter.progress("icon", event)
+        });
     icon.save(&icon_path)
         .with_context(|| format!("writing {}", icon_path.display()))?;
     record_file(&mut files, "icon", icon_file.clone(), icon_path.clone());
@@ -942,15 +804,12 @@ fn main() -> anyhow::Result<()> {
         },
         &night_icon_path,
     );
-    let (night_icon, night_icon_renderer) = render_icon_image(
-        &renderer,
-        &options,
+    let night_icon = renderer.render_night_icon_with_progress(
+        dimensions.icon,
         quality,
         execution_mode,
-        dimensions.icon,
-        true,
-        &mut reporter,
-    )?;
+        |event| reporter.progress("night-icon", event),
+    );
     night_icon
         .save(&night_icon_path)
         .with_context(|| format!("writing {}", night_icon_path.display()))?;
@@ -992,174 +851,6 @@ fn main() -> anyhow::Result<()> {
     );
     reporter.wrote_file("night-banner", &night_banner_path);
 
-    reporter.render_start("surface-map", dimensions.map, &surface_path);
-    renderer
-        .render_surface_map_with_progress(dimensions.map, execution_mode, |event| {
-            reporter.progress("surface-map", event);
-        })
-        .save(&surface_path)
-        .with_context(|| format!("writing {}", surface_path.display()))?;
-    record_file(
-        &mut files,
-        "surface-map",
-        surface_file.clone(),
-        surface_path.clone(),
-    );
-    reporter.wrote_file("surface-map", &surface_path);
-
-    reporter.render_start("reflection-map", dimensions.map, &reflection_path);
-    renderer
-        .render_reflection_map_with_progress(dimensions.map, execution_mode, |event| {
-            reporter.progress("reflection-map", event);
-        })
-        .save(&reflection_path)
-        .with_context(|| format!("writing {}", reflection_path.display()))?;
-    record_file(
-        &mut files,
-        "reflection-map",
-        reflection_file.clone(),
-        reflection_path.clone(),
-    );
-    reporter.wrote_file("reflection-map", &reflection_path);
-
-    if options.emit_material_maps {
-        reporter.render_start("normal-map", dimensions.map, &normal_path);
-        renderer
-            .render_normal_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("normal-map", event);
-            })
-            .save(&normal_path)
-            .with_context(|| format!("writing {}", normal_path.display()))?;
-        record_file(&mut files, "normal-map", normal_file, normal_path.clone());
-        reporter.wrote_file("normal-map", &normal_path);
-
-        reporter.render_start("height-map", dimensions.map, &height_path);
-        renderer
-            .render_height_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("height-map", event);
-            })
-            .save(&height_path)
-            .with_context(|| format!("writing {}", height_path.display()))?;
-        record_file(&mut files, "height-map", height_file, height_path.clone());
-        reporter.wrote_file("height-map", &height_path);
-
-        reporter.render_start("vegetation-map", dimensions.map, &vegetation_path);
-        renderer
-            .render_vegetation_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("vegetation-map", event);
-            })
-            .save(&vegetation_path)
-            .with_context(|| format!("writing {}", vegetation_path.display()))?;
-        record_file(
-            &mut files,
-            "vegetation-map",
-            vegetation_file,
-            vegetation_path.clone(),
-        );
-        reporter.wrote_file("vegetation-map", &vegetation_path);
-
-        reporter.render_start("roughness-map", dimensions.map, &roughness_path);
-        renderer
-            .render_roughness_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("roughness-map", event);
-            })
-            .save(&roughness_path)
-            .with_context(|| format!("writing {}", roughness_path.display()))?;
-        record_file(
-            &mut files,
-            "roughness-map",
-            roughness_file,
-            roughness_path.clone(),
-        );
-        reporter.wrote_file("roughness-map", &roughness_path);
-
-        reporter.render_start("ambient-occlusion-map", dimensions.map, &ao_path);
-        renderer
-            .render_ambient_occlusion_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("ambient-occlusion-map", event)
-            })
-            .save(&ao_path)
-            .with_context(|| format!("writing {}", ao_path.display()))?;
-        record_file(
-            &mut files,
-            "ambient-occlusion-map",
-            ao_file,
-            ao_path.clone(),
-        );
-        reporter.wrote_file("ambient-occlusion-map", &ao_path);
-
-        reporter.render_start(
-            "horizon-occlusion-map",
-            dimensions.map,
-            &horizon_occlusion_path,
-        );
-        renderer
-            .render_horizon_occlusion_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("horizon-occlusion-map", event)
-            })
-            .save(&horizon_occlusion_path)
-            .with_context(|| format!("writing {}", horizon_occlusion_path.display()))?;
-        record_file(
-            &mut files,
-            "horizon-occlusion-map",
-            horizon_occlusion_file,
-            horizon_occlusion_path.clone(),
-        );
-        reporter.wrote_file("horizon-occlusion-map", &horizon_occlusion_path);
-    }
-
-    if options.emit_physics_maps {
-        reporter.render_start("physics-map", dimensions.map, &physics_path);
-        renderer
-            .render_physics_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("physics-map", event);
-            })
-            .save(&physics_path)
-            .with_context(|| format!("writing {}", physics_path.display()))?;
-        record_file(
-            &mut files,
-            "physics-map",
-            physics_file,
-            physics_path.clone(),
-        );
-        reporter.wrote_file("physics-map", &physics_path);
-
-        reporter.render_start("density-map", dimensions.map, &density_path);
-        renderer
-            .render_density_map_with_progress(dimensions.map, execution_mode, |event| {
-                reporter.progress("density-map", event);
-            })
-            .save(&density_path)
-            .with_context(|| format!("writing {}", density_path.display()))?;
-        record_file(
-            &mut files,
-            "density-map",
-            density_file,
-            density_path.clone(),
-        );
-        reporter.wrote_file("density-map", &density_path);
-    }
-
-    if options.emit_raytrace_preview {
-        let trace_size = RenderSize {
-            width: options.trace_size,
-            height: options.trace_size,
-        };
-        reporter.render_start("raytrace-preview", trace_size, &raytrace_path);
-        let trace_image = render_cpu_trace_preview(&profile, &options, &mut reporter)?;
-        trace_image_to_rgba(&trace_image)
-            .save(&raytrace_path)
-            .with_context(|| format!("writing {}", raytrace_path.display()))?;
-        trace_preview = Some(trace_preview_json(&trace_image, &options));
-        record_file(
-            &mut files,
-            "raytrace-preview",
-            raytrace_file,
-            raytrace_path.clone(),
-        );
-        reporter.wrote_file("raytrace-preview", &raytrace_path);
-    }
-
     fs::write(&profile_path, serde_json::to_string_pretty(&profile)?)
         .with_context(|| format!("writing {}", profile_path.display()))?;
     record_file(&mut files, "profile", profile_file, profile_path.clone());
@@ -1172,13 +863,10 @@ fn main() -> anyhow::Result<()> {
             &banner_file,
             &night_icon_file,
             &night_banner_file,
-            &surface_file,
-            &reflection_file,
             &profile,
             options.preset,
             options.quality,
             options.planet_size,
-            options.renderer,
             dimensions,
         ),
     )
@@ -1194,9 +882,6 @@ fn main() -> anyhow::Result<()> {
             execution_mode,
             &manifest_file,
             &files,
-            icon_renderer,
-            night_icon_renderer,
-            trace_preview.as_ref(),
         )?;
         fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)
             .with_context(|| format!("writing {}", manifest_path.display()))?;
@@ -1229,10 +914,6 @@ fn parse_cli() -> anyhow::Result<Option<CliOptions>> {
                 let value = take_value(&args, &mut index, arg)?;
                 options.quality = QualityPreset::parse(value)?;
             }
-            "--renderer" => {
-                let value = take_value(&args, &mut index, arg)?;
-                options.renderer = RendererMode::parse(value)?;
-            }
             "--backend" | "--render-backend" => {
                 let value = take_value(&args, &mut index, arg)?;
                 options.backend_preference = parse_backend_preference(value)?;
@@ -1264,32 +945,15 @@ fn parse_cli() -> anyhow::Result<Option<CliOptions>> {
                 let value = take_value(&args, &mut index, arg)?;
                 options.output_dir = Some(parse_output_dir(value)?);
             }
-            "--emit-material-maps" => {
-                options.emit_material_maps = true;
-            }
-            "--emit-physics-maps" => {
-                options.emit_physics_maps = true;
-            }
             "--emit-manifest" => {
                 options.emit_manifest = true;
             }
             "--diagnostic-aovs-only" => {
                 options.diagnostic_aovs_only = true;
             }
-            "--emit-raytrace-preview" => {
-                options.emit_raytrace_preview = true;
-            }
             "--progress" => {
                 let value = take_value(&args, &mut index, arg)?;
                 options.progress = ProgressMode::parse(value)?;
-            }
-            "--trace-size" => {
-                let value = take_value(&args, &mut index, arg)?;
-                options.trace_size = parse_trace_size(value)?;
-            }
-            "--trace-samples" => {
-                let value = take_value(&args, &mut index, arg)?;
-                options.trace_samples = Some(parse_trace_samples(value)?);
             }
             "--threads" => {
                 let value = take_value(&args, &mut index, arg)?;
@@ -1303,9 +967,6 @@ fn parse_cli() -> anyhow::Result<Option<CliOptions>> {
             }
             _ if arg.starts_with("--quality=") => {
                 options.quality = QualityPreset::parse(&arg["--quality=".len()..])?;
-            }
-            _ if arg.starts_with("--renderer=") => {
-                options.renderer = RendererMode::parse(&arg["--renderer=".len()..])?;
             }
             _ if arg.starts_with("--backend=") => {
                 options.backend_preference = parse_backend_preference(&arg["--backend=".len()..])?;
@@ -1346,13 +1007,6 @@ fn parse_cli() -> anyhow::Result<Option<CliOptions>> {
             _ if arg.starts_with("--progress=") => {
                 options.progress = ProgressMode::parse(&arg["--progress=".len()..])?;
             }
-            _ if arg.starts_with("--trace-size=") => {
-                options.trace_size = parse_trace_size(&arg["--trace-size=".len()..])?;
-            }
-            _ if arg.starts_with("--trace-samples=") => {
-                options.trace_samples =
-                    Some(parse_trace_samples(&arg["--trace-samples=".len()..])?);
-            }
             _ if arg.starts_with("--threads=") => {
                 options.threads = Some(parse_threads(&arg["--threads=".len()..])?);
             }
@@ -1374,12 +1028,11 @@ Usage:
   cargo run -p game-planet-visuals --bin render_planet -- [options]
 
 Defaults:
-  --preset 1080p --quality standard --renderer hybrid --planet-size medium --seed 0x5EED_1208_0001 --progress human
+  --preset 1080p --quality standard --planet-size medium --seed 0x5EED_1208_0001 --progress human
 
 Options:
   --preset, --size <name>                 Output size preset.
   --quality <preview|standard|ultra>      Renderer quality preset.
-  --renderer <raster|hybrid|raytrace>     Main renderer. Hybrid/raytrace use CPU path tracing for planet icons.
   --backend <auto|cpu|wgpu|cuda|rocm>     Backend preference. GPU options report unavailable capability and fall back to CPU unless strict.
   --strict-backend                        Fail instead of falling back when a requested GPU backend is unavailable.
   --supersample <1..4>                    Override quality supersampling before native safety caps.
@@ -1388,14 +1041,9 @@ Options:
   --time-days <days>                      Advance the seeded planet simulation by this many days for currents, clouds, waves, densities, and magnetism.
   --archetype <key>                       Request a catalog archetype key for profile generation.
   --output-dir <path>                     Output directory. Defaults to assets/planet-rust-prototype under the workspace root.
-  --emit-material-maps                    Also emit normal, height, vegetation, roughness/wetness, AO, and horizon-occlusion maps.
-  --emit-physics-maps                     Also emit physics and density maps for currents, clouds, magnetism, and densities.
-  --emit-raytrace-preview                 Also emit a bounded CPU path-traced preview image.
   --emit-manifest                         Emit a JSON run manifest next to the generated files.
-  --diagnostic-aovs-only                  Emit 320x180 terrain/water/atmosphere/cloud diagnostic AOVs without beauty renders.
+  --diagnostic-aovs-only                  Emit 320x180 distance, water, sky and cloud layers of the surface view without beauty renders.
   --progress <human|json|quiet>           Live progress output mode.
-  --trace-size <px>                       Square CPU trace preview size. Default: 192.
-  --trace-samples <count>                 CPU trace preview samples per pixel. Default: preview settings.
   --threads <count>                       Request a specific worker count for threaded renderer phases.
 
 Planet sizes:
@@ -1452,35 +1100,6 @@ fn parse_threads(value: &str) -> anyhow::Result<usize> {
         bail!("--threads must be at least 1");
     }
     Ok(threads)
-}
-
-fn parse_trace_size(value: &str) -> anyhow::Result<u32> {
-    let size = value
-        .trim()
-        .parse::<u32>()
-        .with_context(|| format!("parsing --trace-size '{value}' as a positive integer"))?;
-    if size == 0 {
-        bail!("--trace-size must be at least 1");
-    }
-    let pixels = u64::from(size) * u64::from(size);
-    if pixels > TraceImage::MAX_PIXELS {
-        bail!(
-            "--trace-size {size} would render {pixels} pixels, above the CPU trace preview limit of {}",
-            TraceImage::MAX_PIXELS
-        );
-    }
-    Ok(size)
-}
-
-fn parse_trace_samples(value: &str) -> anyhow::Result<u32> {
-    let samples = value
-        .trim()
-        .parse::<u32>()
-        .with_context(|| format!("parsing --trace-samples '{value}' as a positive integer"))?;
-    if samples == 0 {
-        bail!("--trace-samples must be at least 1");
-    }
-    Ok(samples)
 }
 
 fn parse_snapshot_time_days(value: &str) -> anyhow::Result<f32> {
@@ -1567,54 +1186,12 @@ fn record_file(files: &mut Vec<OutputFile>, kind: &'static str, file_name: Strin
     });
 }
 
-fn render_icon_image(
-    renderer: &PlanetRenderer,
-    options: &CliOptions,
-    quality: RenderOptions,
-    execution_mode: RenderExecutionMode,
-    size: u32,
-    night: bool,
-    reporter: &mut ProgressReporter,
-) -> anyhow::Result<(RgbaImage, &'static str)> {
-    let output = if night { "night-icon" } else { "icon" };
-    if options.renderer.uses_raytraced_icons() {
-        let traced = if night {
-            renderer.try_render_raytraced_night_icon_with_progress(
-                size,
-                quality,
-                execution_mode,
-                |event| reporter.progress(output, event),
-            )
-        } else {
-            renderer.try_render_raytraced_icon_with_progress(
-                size,
-                quality,
-                execution_mode,
-                |event| reporter.progress(output, event),
-            )
-        };
+/// Banners smooth their own edges and take one sample of everything else.
+const BANNER_SUPERSAMPLE: u32 = 1;
 
-        match traced {
-            Ok(image) => return Ok((image, "cpu-pathtrace-main-icon")),
-            Err(error) if options.renderer == RendererMode::Hybrid => {
-                reporter.warning(&format!(
-                    "CPU pathtrace icon failed ({error:?}); falling back to raster icon"
-                ));
-            }
-            Err(error) => bail!("CPU pathtrace icon failed: {error:?}"),
-        }
-    }
-
-    let image = if night {
-        renderer.render_night_icon_with_progress(size, quality, execution_mode, |event| {
-            reporter.progress(output, event);
-        })
-    } else {
-        renderer.render_icon_with_progress(size, quality, execution_mode, |event| {
-            reporter.progress(output, event);
-        })
-    };
-    Ok((image, "raster-procedural-icon"))
+/// Samples along each pixel side that the icon really uses.
+fn icon_supersample(options: &CliOptions, icon: u32) -> u32 {
+    globe_supersample(icon, options.render_options())
 }
 
 fn print_human_summary(
@@ -1624,31 +1201,24 @@ fn print_human_summary(
     backend_report: RenderBackendConfigurationReport,
 ) {
     println!(
-        "seed {:#x}, time {} day(s), planet-size {}, preset {} quality {} renderer {} backend {} effective {}: icon {}x{}, banner {}x{}, maps {}x{}",
+        "seed {:#x}, time {} day(s), planet-size {}, preset {} quality {} backend {} effective {}: icon {}x{}, banner {}x{}",
         options.seed,
         options.snapshot_time_days,
         options.planet_size.label(),
         options.preset.label(),
         options.quality.label(),
-        options.renderer.label(),
         backend_preference_label(options.backend_preference),
         configured_backend_label(backend_report.selected),
         dimensions.icon,
         dimensions.icon,
         dimensions.banner.width,
-        dimensions.banner.height,
-        dimensions.map.width,
-        dimensions.map.height
+        dimensions.banner.height
     );
     let render_options = options.render_options();
-    let icon_scale = render_options.icon_supersample_for_size(RenderSize {
-        width: dimensions.icon,
-        height: dimensions.icon,
-    });
-    let banner_scale = render_options.native_supersample_for_size(dimensions.banner);
+    let icon_scale = icon_supersample(options, dimensions.icon);
     println!(
         "supersampling request {}x, effective icon {}x, banner {}x",
-        render_options.supersample, icon_scale, banner_scale
+        render_options.supersample, icon_scale, BANNER_SUPERSAMPLE
     );
     if let Some(archetype) = &options.archetype {
         println!("requested archetype {archetype}");
@@ -1662,21 +1232,6 @@ fn print_human_summary(
             backend_report
                 .unavailable_reason
                 .unwrap_or("requested GPU backend is unavailable")
-        );
-    }
-    if options.renderer.uses_raytraced_icons() {
-        println!("main icon renderer uses CPU path tracing");
-    }
-    if options.emit_material_maps {
-        println!("emitted material maps");
-    }
-    if options.emit_physics_maps {
-        println!("emitted physics maps");
-    }
-    if options.emit_raytrace_preview {
-        println!(
-            "emitted CPU raytrace preview {}x{}",
-            options.trace_size, options.trace_size
         );
     }
     if options.emit_manifest {
@@ -1723,7 +1278,6 @@ fn gpu_status_json(status: GpuBackendStatus) -> Value {
         "runtimeHintDetected": status.runtime_hint_detected,
         "crateIntegrationCompiled": status.crate_integration_compiled,
         "renderSupported": status.render_supported,
-        "pathTraceSupported": status.path_trace_supported,
         "activeHardwareAccelerated": status.capabilities().hardware_accelerated,
         "implementation": if status.render_supported { "compiled" } else { "unavailable" },
         "readiness": format!("{:?}", status.readiness),
@@ -1741,9 +1295,6 @@ fn manifest_json(
     execution_mode: RenderExecutionMode,
     manifest_file: &str,
     files: &[OutputFile],
-    icon_renderer: &'static str,
-    night_icon_renderer: &'static str,
-    trace_preview: Option<&Value>,
 ) -> anyhow::Result<Value> {
     let render_options = options.render_options();
     let gpu_report = game_planet_visuals::GpuBackendReport::current();
@@ -1767,7 +1318,6 @@ fn manifest_json(
         "archetypeStatus": archetype_status(options, profile),
         "preset": options.preset.label(),
         "quality": options.quality.label(),
-        "rendererMode": options.renderer.label(),
         "backendPreference": backend_preference_label(options.backend_preference),
         "allowCpuBackendFallback": options.allow_cpu_fallback,
         "selectedBackend": configured_backend_label(backend_report.selected),
@@ -1783,9 +1333,6 @@ fn manifest_json(
             "requestedGpuRenderSupported": backend_report
                 .gpu_status
                 .map(|status| status.render_supported),
-            "requestedGpuPathTraceSupported": backend_report
-                .gpu_status
-                .map(|status| status.path_trace_supported),
             "activeHardwareAccelerated": backend_report.capabilities.hardware_accelerated,
             "note": backend_resolution_note(backend_report),
         },
@@ -1794,31 +1341,22 @@ fn manifest_json(
             "hardwareAccelerated": backend_report.capabilities.hardware_accelerated,
             "supportsIcon": backend_report.capabilities.supports_icon,
             "supportsBanner": backend_report.capabilities.supports_banner,
-            "supportsSurfaceMap": backend_report.capabilities.supports_surface_map,
             "maxDimension": backend_report.capabilities.max_dimension,
         },
-        "mainIconRenderer": icon_renderer,
-        "mainNightIconRenderer": night_icon_renderer,
+        "globeRendererVersion": GLOBE_RENDERER_VERSION,
         "gpuBackends": serde_json::to_value(gpu_report.statuses.map(gpu_status_json))?,
         "snapshotTimeDays": profile.snapshot_time_days,
         "qualitySupersample": options.quality.options().supersample,
         "requestedSupersample": options.supersample,
         "renderSupersample": render_options.supersample,
         "effectiveSupersample": {
-            "icon": render_options.icon_supersample_for_size(RenderSize {
-                width: dimensions.icon,
-                height: dimensions.icon,
-            }),
-            "banner": render_options.native_supersample_for_size(dimensions.banner),
+            "icon": icon_supersample(options, dimensions.icon),
+            "banner": BANNER_SUPERSAMPLE,
         },
         "planetSize": options.planet_size.label(),
         "progress": options.progress.label(),
         "threadOverride": options.threads,
         "executionMode": execution_mode_label(execution_mode),
-        "emitMaterialMaps": options.emit_material_maps,
-        "emitPhysicsMaps": options.emit_physics_maps,
-        "emitRaytracePreview": options.emit_raytrace_preview,
-        "tracePreview": trace_preview.cloned(),
         "physics": serde_json::to_value(PlanetPhysicsModel::from_profile(profile).summary())?,
         "simulation": {
             "timeDays": profile.snapshot_time_days,
@@ -1843,277 +1381,10 @@ fn manifest_json(
                 "width": dimensions.banner.width,
                 "height": dimensions.banner.height,
             },
-            "maps": {
-                "width": dimensions.map.width,
-                "height": dimensions.map.height,
-            },
         },
         "profile": profile_json,
         "outputs": output_integrity,
     }))
-}
-
-fn render_cpu_trace_preview(
-    profile: &PlanetVisualProfile,
-    options: &CliOptions,
-    reporter: &mut ProgressReporter,
-) -> anyhow::Result<TraceImage> {
-    let mut settings = PathTraceSettings::preview();
-    settings.jitter_seed = options.seed;
-    if let Some(samples) = options.trace_samples {
-        settings.samples_per_pixel = samples;
-    }
-
-    let camera = Camera::look_at(Vec3::new(0.0, 0.0, 3.15), Vec3::ZERO, Vec3::Y, 42.0, 1.0);
-    let (scene, surface) = trace_scene_for_profile(profile);
-    let kernel = CpuTraceKernel::new_with_surface(scene, surface);
-    let plan = kernel
-        .plan(options.trace_size, options.trace_size, settings)
-        .map_err(|error| anyhow::anyhow!("planning CPU raytrace preview failed: {error:?}"))?;
-    if plan.total_pixels > TraceImage::MAX_PIXELS {
-        bail!(
-            "CPU raytrace preview would render {} pixels, above the preview limit of {}",
-            plan.total_pixels,
-            TraceImage::MAX_PIXELS
-        );
-    }
-
-    let pixel_len = (plan.image_width as usize)
-        .checked_mul(plan.image_height as usize)
-        .context("CPU raytrace preview dimensions overflowed usize")?;
-    let mut pixels = vec![Vec3::ZERO; pixel_len];
-    let mut stats = TraceStats::default();
-    let mut completed_tiles = 0u32;
-    let mut completed_pixels = 0u64;
-
-    emit_trace_preview_progress(reporter, &plan, RenderPhase::Planning, 0, 0, None);
-    emit_trace_preview_progress(
-        reporter,
-        &plan,
-        RenderPhase::Planning,
-        plan.tile_count().min(u32::MAX as usize) as u32,
-        plan.total_pixels,
-        None,
-    );
-    emit_trace_preview_progress(reporter, &plan, RenderPhase::Planet, 0, 0, None);
-
-    for tile in plan.tiles.iter().copied() {
-        let output = kernel
-            .trace_tile(
-                camera,
-                plan.image_width,
-                plan.image_height,
-                tile,
-                plan.settings,
-            )
-            .map_err(|error| anyhow::anyhow!("rendering CPU raytrace preview failed: {error:?}"))?;
-
-        for local_y in 0..output.height {
-            for local_x in 0..output.width {
-                let src_index = local_y as usize * output.width as usize + local_x as usize;
-                let dst_x = output.tile.x + local_x;
-                let dst_y = output.tile.y + local_y;
-                let dst_index = dst_y as usize * plan.image_width as usize + dst_x as usize;
-                pixels[dst_index] = output.pixels[src_index];
-            }
-        }
-
-        stats.merge(output.stats);
-        completed_tiles = completed_tiles.saturating_add(1);
-        completed_pixels = completed_pixels.saturating_add(output.tile.pixel_count());
-        emit_trace_preview_progress(
-            reporter,
-            &plan,
-            RenderPhase::Planet,
-            completed_tiles,
-            completed_pixels,
-            Some(output.tile),
-        );
-    }
-
-    emit_trace_preview_progress(
-        reporter,
-        &plan,
-        RenderPhase::Planet,
-        plan.tile_count().min(u32::MAX as usize) as u32,
-        plan.total_pixels,
-        None,
-    );
-    emit_trace_preview_progress(
-        reporter,
-        &plan,
-        RenderPhase::Complete,
-        plan.tile_count().min(u32::MAX as usize) as u32,
-        plan.total_pixels,
-        None,
-    );
-
-    Ok(TraceImage {
-        width: plan.image_width,
-        height: plan.image_height,
-        pixels,
-        stats,
-        plan,
-    })
-}
-
-fn emit_trace_preview_progress(
-    reporter: &mut ProgressReporter,
-    plan: &TracePlan,
-    phase: RenderPhase,
-    completed_tiles: u32,
-    completed_pixels: u64,
-    tile: Option<Tile>,
-) {
-    reporter.progress(
-        "raytrace-preview",
-        RenderProgressEvent {
-            progress: RenderProgress {
-                phase,
-                completed_tiles,
-                total_tiles: plan.tile_count().min(u32::MAX as usize) as u32,
-                completed_pixels,
-                total_pixels: plan.total_pixels,
-            },
-            tile: tile.map(render_tile_from_trace_tile),
-            execution_mode: RenderExecutionMode::Serial,
-            worker_threads: 1,
-        },
-    );
-}
-
-fn render_tile_from_trace_tile(tile: Tile) -> RenderTile {
-    RenderTile {
-        x: tile.x,
-        y: tile.y,
-        width: tile.width,
-        height: tile.height,
-    }
-}
-
-fn trace_scene_for_profile(profile: &PlanetVisualProfile) -> (TraceScene, TraceSurfaceControls) {
-    let gas = profile.render_model.contains("gas") || profile.class_key.contains("gas");
-    let ocean = profile.ocean_fraction > 0.70 || profile.class_key == "ocean-world";
-    let albedo = if gas {
-        Vec3::new(0.90, 0.74, 0.48)
-    } else if ocean {
-        Vec3::new(0.05, 0.22, 0.62)
-    } else {
-        Vec3::new(0.32, 0.42, 0.25).lerp(Vec3::new(0.55, 0.42, 0.26), 1.0 - profile.ocean_fraction)
-    };
-    let roughness = if ocean {
-        0.18
-    } else if gas {
-        0.72
-    } else {
-        0.46
-    };
-    let metallic = if ocean { 0.08 } else { 0.0 };
-
-    let light = DistantLight::solar_default();
-    let scene = TraceScene {
-        planet: Sphere::new(
-            Vec3::ZERO,
-            1.0,
-            MaterialSample {
-                albedo,
-                roughness,
-                metallic,
-                transmission: 0.0,
-                opacity: 1.0,
-                ..MaterialSample::default()
-            },
-        ),
-        atmosphere_radius: 1.055 + profile.atmosphere_density * 0.055,
-        atmosphere_density: profile.atmosphere_density.max(0.02),
-        light_direction: Vec3::new(light.direction[0], light.direction[1], light.direction[2]),
-        sky_color: Vec3::new(0.008, 0.014, 0.040),
-        horizon_color: if gas {
-            Vec3::new(0.90, 0.72, 0.44)
-        } else {
-            Vec3::new(0.34, 0.55, 0.95)
-        },
-    };
-
-    let surface_model = if gas {
-        TraceSurfaceModel::BandedGasGiant
-    } else if ocean {
-        TraceSurfaceModel::Ocean
-    } else {
-        TraceSurfaceModel::Terrestrial
-    };
-    let surface = TraceSurfaceControls {
-        seed: profile.seed,
-        time_days: profile.snapshot_time_days,
-        surface_model,
-        ocean_fraction: profile.ocean_fraction.clamp(0.0, 1.0),
-        band_frequency: if gas { 18.0 } else { 8.0 },
-        band_contrast: if gas { 0.95 } else { 0.30 },
-        cloud_coverage: if gas {
-            0.18
-        } else {
-            profile.cloud_density.clamp(0.0, 1.0)
-        },
-        cloud_opacity: if gas {
-            0.12
-        } else {
-            (0.22 + profile.cloud_density * 0.46).clamp(0.0, 0.82)
-        },
-        atmosphere_color: scene.horizon_color,
-        atmosphere_strength: profile.atmosphere_density.clamp(0.0, 1.0),
-    };
-
-    (scene, surface)
-}
-
-fn trace_image_to_rgba(trace: &TraceImage) -> RgbaImage {
-    let mut image = RgbaImage::new(trace.width, trace.height);
-    for y in 0..trace.height {
-        for x in 0..trace.width {
-            let color = trace.pixel_at(x, y).unwrap_or(Vec3::ZERO);
-            image.put_pixel(x, y, image::Rgba(tone_map_trace_color(color)));
-        }
-    }
-    image
-}
-
-fn tone_map_trace_color(color: Vec3) -> [u8; 4] {
-    let mapped = Vec3::new(
-        color.x.max(0.0) / (1.0 + color.x.max(0.0)),
-        color.y.max(0.0) / (1.0 + color.y.max(0.0)),
-        color.z.max(0.0) / (1.0 + color.z.max(0.0)),
-    );
-    [
-        (mapped.x.powf(1.0 / 2.2).clamp(0.0, 1.0) * 255.0).round() as u8,
-        (mapped.y.powf(1.0 / 2.2).clamp(0.0, 1.0) * 255.0).round() as u8,
-        (mapped.z.powf(1.0 / 2.2).clamp(0.0, 1.0) * 255.0).round() as u8,
-        255,
-    ]
-}
-
-fn trace_preview_json(trace: &TraceImage, options: &CliOptions) -> Value {
-    json!({
-        "backend": "cpu-pathtrace-preview",
-        "width": trace.width,
-        "height": trace.height,
-        "samplesPerPixel": trace.plan.settings.samples_per_pixel,
-        "requestedTraceSize": options.trace_size,
-        "requestedTraceSamples": options.trace_samples,
-        "tiles": trace.plan.tile_count(),
-        "totalPixels": trace.plan.total_pixels,
-        "totalSamples": trace.plan.total_samples,
-        "stats": {
-            "tilesCompleted": trace.stats.tiles_completed,
-            "samplesCompleted": trace.stats.samples_completed,
-            "raysTraced": trace.stats.rays_traced,
-            "primaryRays": trace.stats.primary_rays,
-            "shadowRays": trace.stats.shadow_rays,
-            "reflectionRays": trace.stats.reflection_rays,
-            "refractionRays": trace.stats.refraction_rays,
-            "atmosphereSamples": trace.stats.atmosphere_samples,
-            "maxBounceDepth": trace.stats.max_bounce_depth,
-        }
-    })
 }
 
 fn archetype_status(options: &CliOptions, profile: &PlanetVisualProfile) -> &'static str {
@@ -2127,22 +1398,8 @@ fn archetype_status(options: &CliOptions, profile: &PlanetVisualProfile) -> &'st
 fn render_phase_label(phase: RenderPhase) -> &'static str {
     match phase {
         RenderPhase::Planning => "planning",
-        RenderPhase::Background => "background",
         RenderPhase::Planet => "planet",
-        RenderPhase::Rings => "rings",
-        RenderPhase::Moon => "moon",
         RenderPhase::TerrainOverview => "terrain-overview",
-        RenderPhase::SurfaceMap => "surface-map",
-        RenderPhase::ReflectionMap => "reflection-map",
-        RenderPhase::NormalMap => "normal-map",
-        RenderPhase::HeightMap => "height-map",
-        RenderPhase::VegetationMap => "vegetation-map",
-        RenderPhase::RoughnessMap => "roughness-map",
-        RenderPhase::AmbientOcclusionMap => "ambient-occlusion-map",
-        RenderPhase::HorizonOcclusionMap => "horizon-occlusion-map",
-        RenderPhase::PhysicsMap => "physics-map",
-        RenderPhase::DensityMap => "density-map",
-        RenderPhase::Sharpen => "sharpen",
         RenderPhase::Downscale => "downscale",
         RenderPhase::Complete => "complete",
     }
@@ -2164,13 +1421,10 @@ fn preview_html(
     banner: &str,
     night_icon: &str,
     night_banner: &str,
-    surface: &str,
-    reflection: &str,
     profile: &PlanetVisualProfile,
     preset: SizePreset,
     quality: QualityPreset,
     planet_size: PlanetSize,
-    renderer: RendererMode,
     dimensions: OutputDimensions,
 ) -> String {
     format!(
@@ -2233,17 +1487,6 @@ p {{
   height: 190px;
   background: radial-gradient(circle, rgba(74,145,205,.14), transparent 65%);
 }}
-.map {{
-  width: 100%;
-  margin-top: 14px;
-  border: 1px solid rgba(159, 205, 232, .16);
-}}
-.maps {{
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-top: 14px;
-}}
 code {{
   color: #9fd4ff;
 }}
@@ -2253,7 +1496,7 @@ code {{
     <img src="{banner}" alt="Procedurally generated overview banner for New Terra">
     <div class="caption">
       <h1>New Terra</h1>
-      <p>{planet_class} - {planet_size} planet, {radius_km} km radius - Rust {renderer} renderer - {preset} / {quality} - time {time_days} day(s) - seed <code>{seed}</code></p>
+      <p>{planet_class} - {planet_size} planet, {radius_km} km radius - Rust renderer - {preset} / {quality} - time {time_days} day(s) - seed <code>{seed}</code></p>
     </div>
   </section>
   <section class="banner" aria-label="Generated night overview banner">
@@ -2262,11 +1505,7 @@ code {{
   <div class="row">
     <img class="icon" src="{icon}" alt="Procedurally generated planet icon">
     <img class="icon" src="{night_icon}" alt="Procedurally generated night planet icon">
-    <p>Rust renderer: seeded terrain maps, CPU path-traced icon mode, relief normals, cloud shadows, ocean Fresnel/specular, reflection map sampling, atmospheric Rayleigh/Mie approximation, time-evolved currents/clouds/magnetism, city lights, rings, ACES tone mapping, and quality-controlled downscale. Outputs: icon <code>{icon_size}x{icon_size}</code>, banner <code>{banner_width}x{banner_height}</code>, maps <code>{map_width}x{map_height}</code>.</p>
-  </div>
-  <div class="maps">
-    <img class="map" src="{surface}" alt="Generated equirectangular surface texture map">
-    <img class="map" src="{reflection}" alt="Generated reflection environment map">
+    <p>Drawn from the seed: globe with relief, clouds, air and city lights, and the view from the ground by day and by night. Outputs: icon <code>{icon_size}x{icon_size}</code>, banner <code>{banner_width}x{banner_height}</code>.</p>
   </div>
 </main>
 "#,
@@ -2274,8 +1513,6 @@ code {{
         icon = icon,
         night_banner = night_banner,
         night_icon = night_icon,
-        surface = surface,
-        reflection = reflection,
         planet_class = profile.planet_class,
         planet_size = planet_size.label(),
         radius_km = profile.radius_km,
@@ -2283,11 +1520,8 @@ code {{
         time_days = profile.snapshot_time_days,
         preset = preset.label(),
         quality = quality.label(),
-        renderer = renderer.label(),
         icon_size = dimensions.icon,
         banner_width = dimensions.banner.width,
-        banner_height = dimensions.banner.height,
-        map_width = dimensions.map.width,
-        map_height = dimensions.map.height
+        banner_height = dimensions.banner.height
     )
 }

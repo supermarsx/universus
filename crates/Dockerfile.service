@@ -95,6 +95,8 @@ token sms-worker app-sms-api communications.dispatch,communications.global \
     echo "AUTH_JWT_ISSUER=$AUTH_JWT_ISSUER"
     echo "$keys"
     echo "AUTH_SESSION_DIGEST_KEY=$(b64 48)"
+    echo "AUTH_ACTION_TOKEN_KEY=$(b64 48)"
+    echo "AUTH_SECOND_FACTOR_KEYS=local:$(b64 32)"
     publish API_GATEWAY_REALTIME_PUBLISH_TOKEN api-gateway
     echo "BOT_WORKER_SERVICE_TOKEN=$(token bot-worker app-bot-api bot.process)"
     publish BOT_WORKER_REALTIME_PUBLISH_TOKEN bot-worker

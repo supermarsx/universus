@@ -25,41 +25,10 @@ pub struct ScheduledTaskCreateInput {
 }
 
 impl Database {
-    async fn ensure_scheduler_schema(&self) -> DbResult<()> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS scheduled_tasks (
-                    id BIGSERIAL PRIMARY KEY,
-                    task_type TEXT NOT NULL,
-                    payload JSONB NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'queued',
-                    run_at TIMESTAMPTZ NOT NULL,
-                    task_key TEXT,
-                    attempt_count INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT,
-                    lease_owner TEXT,
-                    lease_until TIMESTAMPTZ,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    completed_at TIMESTAMPTZ
-                );
-                CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_due
-                    ON scheduled_tasks (status, run_at);
-                CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_lease
-                    ON scheduled_tasks (lease_until);
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_tasks_task_key
-                    ON scheduled_tasks (task_key);",
-            )
-            .await
-            .map_err(|error| error.to_string())
-    }
-
     pub async fn enqueue_scheduled_task(
         &self,
         input: ScheduledTaskCreateInput,
     ) -> DbResult<ScheduledTaskRow> {
-        self.ensure_scheduler_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_one(
@@ -98,7 +67,6 @@ impl Database {
         limit: i64,
         lease_seconds: i64,
     ) -> DbResult<Vec<ScheduledTaskRow>> {
-        self.ensure_scheduler_schema().await?;
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let safe_lease = lease_seconds.max(5);
@@ -152,7 +120,6 @@ impl Database {
     /// Complete by id for legacy callers that do not participate in leases.
     /// Lease-based workers must use `complete_scheduled_task_for_owner`.
     pub async fn complete_scheduled_task(&self, task_id: i64) -> DbResult<bool> {
-        self.ensure_scheduler_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
@@ -179,7 +146,6 @@ impl Database {
         task_id: i64,
         lease_owner: &str,
     ) -> DbResult<bool> {
-        self.ensure_scheduler_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
@@ -210,7 +176,6 @@ impl Database {
         retry_delay_secs: i64,
         max_attempts: i32,
     ) -> DbResult<bool> {
-        self.ensure_scheduler_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let delay_secs = retry_delay_secs.max(1);
         let attempts = max_attempts.max(1);
@@ -249,7 +214,6 @@ impl Database {
         retry_delay_secs: i64,
         max_attempts: i32,
     ) -> DbResult<bool> {
-        self.ensure_scheduler_schema().await?;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let delay_secs = retry_delay_secs.max(1);
         let attempts = max_attempts.max(1);

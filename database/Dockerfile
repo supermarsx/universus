@@ -9,7 +9,10 @@ COPY scripts /opt/universus/database/scripts
 COPY sql /opt/universus/database/sql
 COPY tests /opt/universus/database/tests
 
-RUN chmod +x /docker-entrypoint-initdb.d/00-init-db.sh \
+# A Windows checkout may hold the scripts with CRLF, which /bin/sh cannot start.
+RUN sed -i 's/\r$//' /docker-entrypoint-initdb.d/00-init-db.sh \
+    /opt/universus/database/scripts/*.sh \
+    && chmod +x /docker-entrypoint-initdb.d/00-init-db.sh \
     /opt/universus/database/scripts/*.sh
 
 EXPOSE 5432

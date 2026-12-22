@@ -29,6 +29,15 @@ impl Database {
         validate_job_lease(&job, worker_id, "privacy.erasure.invalidate_access")?;
         validate_request_for_job(&request, "privacy.erasure.invalidate_access")?;
         transaction
+            .query_opt(
+                "SELECT id FROM users WHERE universe_id = $1 AND id = $2 FOR UPDATE",
+                &[&job.universe_id, &job.user_id],
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(PrivacyError::NotFound)?;
+        refuse_while_account_is_held(&transaction, job.universe_id, job.user_id).await?;
+        transaction
             .execute(
                 "UPDATE users
                  SET privacy_erasure_pending = TRUE,
@@ -111,6 +120,8 @@ impl Database {
             });
         }
 
+        refuse_while_account_is_held(&transaction, job.universe_id, job.user_id).await?;
+
         let mut subject_material = Zeroizing::new(format!(
             "{}\0{}\0{}\0{}\0{}",
             job.universe_id,
@@ -191,6 +202,8 @@ impl Database {
             ("chat_messages", "user_id"),
             ("notifications", "user_id"),
             ("user_activity_logs", "user_id"),
+            ("espionage_reports", "spy_id"),
+            ("espionage_reports", "target_owner_id"),
         ] {
             personal_content_deleted = personal_content_deleted.saturating_add(
                 delete_subject_rows_if_present(
@@ -219,6 +232,25 @@ impl Database {
                     "DELETE FROM shard_chat_messages
                      WHERE sender_id = $1 OR recipient_id = $1",
                     &[&job.user_id],
+                )
+                .await
+                .map_err(database_error)?,
+        );
+
+        // A battle is also the opponent's record. It names accounts by number only,
+        // so it stays under the pseudonym until both sides are erased.
+        personal_content_deleted = personal_content_deleted.saturating_add(
+            transaction
+                .execute(
+                    "DELETE FROM combat_reports AS report
+                     WHERE report.universe_id = $1
+                       AND (report.attacker_id = $2 OR report.defender_id = $2)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM users AS other
+                           WHERE other.id IN (report.attacker_id, report.defender_id)
+                             AND other.id <> $2
+                             AND other.privacy_erased_at IS NULL)",
+                    &[&job.universe_id, &job.user_id],
                 )
                 .await
                 .map_err(database_error)?,
@@ -415,6 +447,28 @@ impl Database {
             contact_evidence_redacted,
         })
     }
+}
+
+/// A hold on any request of the account stops its erasure. The caller holds the
+/// account row lock that a new hold also needs, so the answer stays true until
+/// the erasure commits.
+async fn refuse_while_account_is_held(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    user_id: i32,
+) -> Result<(), PrivacyError> {
+    let held: bool = transaction
+        .query_one(
+            "SELECT privacy_subject_has_active_legal_hold($1, $2)",
+            &[&universe_id, &user_id],
+        )
+        .await
+        .map_err(database_error)?
+        .get(0);
+    if held {
+        return Err(PrivacyError::LegalHold);
+    }
+    Ok(())
 }
 
 async fn erasure_execution_result(

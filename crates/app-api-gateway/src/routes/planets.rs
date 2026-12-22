@@ -2,12 +2,15 @@ use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{Database, GameplayPlanetRow, GameplayResearchRow};
+use game_economy::Building;
+use platform_db::{
+    rules_display_name, Database, GameplayCompletionKind, GameplayPlanetRow, GameplayResearchRow,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    building_api_id, building_level, building_name, building_quote, map_write_error,
-    parse_building, CanonicalQuote, CatalogError, GatewayGameplayError, BUILDINGS,
+    building_level, building_quote, camel_case, map_order_error, map_write_error, parse_building,
+    planet_buildings, CancelledOrderPayload, CanonicalQuote, CatalogError, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -158,6 +161,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     ),
     rule!(
         "POST",
+        "/api/planets/:planet_id/build-queue/:order_id/cancel",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
         "/api/planets/:planet_id/rename",
         ActorPolicy::Player
     ),
@@ -187,6 +195,10 @@ pub fn router() -> Router {
         .route(
             "/api/planets/:planet_id/build-queue",
             get(get_construction_queue_handler),
+        )
+        .route(
+            "/api/planets/:planet_id/build-queue/:order_id/cancel",
+            post(cancel_construction_handler),
         )
         .route(
             "/api/planets/:planet_id/rename",
@@ -307,21 +319,14 @@ async fn get_building_catalog_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    let catalog = BUILDINGS
-        .into_iter()
+    let catalog = planet_buildings()
         .map(|building| {
             let current_level = building_level(&planet, building);
             let next_level = current_level.saturating_add(1);
-            match building_quote(
-                &user.user_id,
-                &planet,
-                &research,
-                building_api_id(building),
-                speed,
-            ) {
+            match building_quote(&user.user_id, &planet, &research, building, speed) {
                 Ok(quote) => BuildingCatalogItem {
-                    building_type: building_api_id(building).to_string(),
-                    name: building_name(building).to_string(),
+                    building_type: camel_case(building.key()),
+                    name: rules_display_name(building.key()),
                     current_level,
                     next_level,
                     available: true,
@@ -329,8 +334,8 @@ async fn get_building_catalog_handler(
                     unavailable_reason: None,
                 },
                 Err(error) => BuildingCatalogItem {
-                    building_type: building_api_id(building).to_string(),
-                    name: building_name(building).to_string(),
+                    building_type: camel_case(building.key()),
+                    name: rules_display_name(building.key()),
                     current_level,
                     next_level,
                     available: false,
@@ -364,13 +369,7 @@ async fn get_building_quote_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    match building_quote(
-        &user.user_id,
-        &planet,
-        &research,
-        building_api_id(building),
-        speed,
-    ) {
+    match building_quote(&user.user_id, &planet, &research, building, speed) {
         Ok(quote) => success(building_quote_payload(&planet, building, &quote)),
         Err(error) => catalog_error(error),
     }
@@ -409,13 +408,11 @@ async fn get_construction_queue_handler(
                     queue_id: item.id,
                     planet_id: item.planet_id,
                     building_type: building
-                        .map(building_api_id)
-                        .unwrap_or(item.item_type.as_str())
-                        .to_string(),
+                        .map(|building| camel_case(building.key()))
+                        .unwrap_or_else(|| item.item_type.clone()),
                     name: building
-                        .map(building_name)
-                        .unwrap_or("Unknown building")
-                        .to_string(),
+                        .map(|building| rules_display_name(building.key()))
+                        .unwrap_or_else(|| "Unknown building".to_string()),
                     level_target: item.target_level.unwrap_or_default(),
                     finishes_in_seconds: item.finishes_in_seconds,
                     status: item.status,
@@ -438,36 +435,18 @@ async fn build_planet_handler(
     if input.building_type.trim().is_empty() {
         return bad_request("Building type is required");
     }
-    if parse_building(&input.building_type).is_none() {
+    let Some(building) = parse_building(&input.building_type) else {
         return bad_request("Building type not found");
-    }
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let planet = match database
-        .gameplay_planet_for_user(&user.user_id, &planet_id)
-        .await
+    let (planet, research, speed) = match building_state(&database, &user.user_id, &planet_id).await
     {
-        Ok(Some(planet)) => planet,
-        Ok(None) => return not_found("Planet not found"),
-        Err(_) => return repository_unavailable(),
+        Ok(state) => state,
+        Err(response) => return response,
     };
-    let research = match database.gameplay_research_for_user(&user.user_id).await {
-        Ok(Some(research)) => research,
-        Ok(None) => return service_unavailable("Gameplay state is unavailable"),
-        Err(_) => return repository_unavailable(),
-    };
-    let speed = match database.gameplay_universe_speed(planet.universe_id).await {
-        Ok(Some(speed)) => speed,
-        _ => return repository_unavailable(),
-    };
-    let quote = match building_quote(
-        &user.user_id,
-        &planet,
-        &research,
-        &input.building_type,
-        speed,
-    ) {
+    let quote = match building_quote(&user.user_id, &planet, &research, building, speed) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -480,7 +459,32 @@ async fn build_planet_handler(
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,
         }),
-        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
+        Err(error) => gameplay_error(
+            map_order_error(error, &planet, &quote.input),
+            "Planet not found",
+        ),
+    }
+}
+
+async fn cancel_construction_handler(
+    Path((planet_id, order_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Building,
+            &user.user_id,
+            Some(&planet_id),
+            &order_id,
+        )
+        .await
+    {
+        Ok(order) => success(CancelledOrderPayload::from(order)),
+        Err(error) => gameplay_error(map_write_error(error), "Order not found"),
     }
 }
 
@@ -526,13 +530,13 @@ async fn building_state(
 
 fn building_quote_payload(
     planet: &GameplayPlanetRow,
-    building: game_domain::BuildingType,
+    building: Building,
     quote: &CanonicalQuote,
 ) -> BuildingQuotePayload {
     BuildingQuotePayload {
         planet_id: planet.id.clone(),
         building_type: quote.api_id.to_string(),
-        name: building_name(building).to_string(),
+        name: rules_display_name(building.key()),
         current_level: building_level(planet, building),
         next_level: quote.input.target_level.unwrap_or_default(),
         metal: quote.input.metal_cost,

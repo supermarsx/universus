@@ -1,13 +1,83 @@
-use axum::response::Response;
-use axum::routing::get;
-use axum::{Extension, Router};
-use platform_db::Database;
-use serde::Serialize;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
+use axum::extract::rejection::JsonRejection;
+use axum::extract::ConnectInfo;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use platform_db::{
+    normalize_account_email, AuthActionPurpose, AuthAttemptScope, AuthPasswordChange,
+    AuthRegistrationThrottlePolicy, AuthSessionError, Database,
+};
+use serde::{Deserialize, Serialize};
+
+use super::auth::{
+    admit, clear_attempts, client_block, confirm_password, hash_password_off_thread, identity_keys,
+    issue_auth_payload, kdf_error, session_repository_error, session_security, valid_email,
+};
 use crate::accounts::{AccountRepository, RepositoryError};
-use crate::auth_guard::AuthUser;
+use crate::auth_guard::{refusal, AuthUser, AuthenticatedClaims};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{internal_error, service_unavailable, success, unauthorized};
+use crate::response::{
+    bad_request, internal_error, service_unavailable, success, unauthorized, Rejection,
+};
+
+/// Reset requests from one address, whatever accounts they name.
+const RECOVERY_IP_LIMIT: AuthRegistrationThrottlePolicy = hourly(10);
+/// Reset messages to one address, whether or not it has an account.
+const RECOVERY_ACCOUNT_LIMIT: AuthRegistrationThrottlePolicy = hourly(3);
+/// Verification and address change messages asked for by one account.
+const VERIFICATION_LIMIT: AuthRegistrationThrottlePolicy = hourly(5);
+
+/// A reset request is answered no sooner than this, which hides whether a
+/// message had to be written.
+const RECOVERY_ANSWER_TIME: Duration = Duration::from_millis(400);
+
+const fn hourly(attempt_limit: i32) -> AuthRegistrationThrottlePolicy {
+    AuthRegistrationThrottlePolicy {
+        window_seconds: 3_600,
+        attempt_limit,
+        block_seconds: 3_600,
+    }
+}
+
+// None of these derive `Debug`: they hold passwords and tokens.
+
+#[derive(Deserialize)]
+struct ForgotPasswordRequest {
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct ResetPasswordRequest {
+    token: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
+}
+
+#[derive(Deserialize)]
+struct ChangeEmailRequest {
+    email: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct LinkRequest {
+    token: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Notice {
+    message: &'static str,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,12 +101,368 @@ struct AccountResources {
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/account/profile", ActorPolicy::Player),
     rule!("GET", "/api/account/resources", ActorPolicy::Player),
+    rule!("POST", "/api/auth/password/forgot", ActorPolicy::Public),
+    rule!("POST", "/api/auth/password/reset", ActorPolicy::Public),
+    rule!("POST", "/api/auth/password/change", ActorPolicy::Player),
+    rule!("POST", "/api/auth/email/verification", ActorPolicy::Player),
+    rule!("POST", "/api/auth/email/verify", ActorPolicy::Public),
+    rule!("POST", "/api/auth/email/change", ActorPolicy::Player),
+    rule!("POST", "/api/auth/email/confirm", ActorPolicy::Public),
+    rule!("POST", "/api/auth/email/undo", ActorPolicy::Public),
 ];
 
 pub fn router() -> Router {
     Router::new()
         .route("/api/account/profile", get(account_profile_handler))
         .route("/api/account/resources", get(account_resources_handler))
+        .route("/api/auth/password/forgot", post(forgot_password_handler))
+        .route("/api/auth/password/reset", post(reset_password_handler))
+        .route("/api/auth/password/change", post(change_password_handler))
+        .route(
+            "/api/auth/email/verification",
+            post(resend_verification_handler),
+        )
+        .route("/api/auth/email/verify", post(verify_email_handler))
+        .route("/api/auth/email/change", post(change_email_handler))
+        .route("/api/auth/email/confirm", post(confirm_email_handler))
+        .route("/api/auth/email/undo", post(undo_email_handler))
+}
+
+fn finish(result: Result<Response, Rejection>) -> Response {
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// The same answer, after the same time, for every address.
+async fn forgot_password_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    payload: Result<Json<ForgotPasswordRequest>, JsonRejection>,
+) -> Response {
+    let started = Instant::now();
+    let Ok(Json(input)) = payload else {
+        return bad_request("A valid email address is required");
+    };
+    let email = normalize_account_email(&input.email);
+    if !valid_email(&email) {
+        return bad_request("A valid email address is required");
+    }
+    let result = async {
+        let security = session_security()?;
+        let keys = identity_keys()?;
+        let client = client_block(connect_info.as_ref());
+        admit(
+            &accounts,
+            AuthAttemptScope::RecoveryIp,
+            &security.digest_registration_ip(client.as_deref()),
+            RECOVERY_IP_LIMIT,
+        )
+        .await?;
+        admit(
+            &accounts,
+            AuthAttemptScope::RecoveryAccount,
+            &security.digest_account(&email),
+            RECOVERY_ACCOUNT_LIMIT,
+        )
+        .await?;
+        let seed = keys
+            .action_tokens
+            .generate(AuthActionPurpose::PasswordReset.as_str());
+        accounts
+            .durable()
+            .map_err(session_repository_error)?
+            .request_password_reset(&email, &seed, &keys.evidence)
+            .await
+            .map_err(session_repository_error)?;
+        Ok(notice(
+            StatusCode::ACCEPTED,
+            "If this address has an account, a link to set a new password is on its way.",
+        ))
+    }
+    .await;
+    tokio::time::sleep(RECOVERY_ANSWER_TIME.saturating_sub(started.elapsed())).await;
+    finish(result)
+}
+
+async fn reset_password_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    payload: Result<Json<ResetPasswordRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The link and a new password are required");
+    };
+    finish(
+        async {
+            check_new_password(&input.password)?;
+            let security = session_security()?;
+            let keys = identity_keys()?;
+            let database = accounts.durable().map_err(session_repository_error)?;
+            let digest = link_digest(&input.token)?;
+            // Hashing is slow; do not spend it on links that cannot work.
+            if !database
+                .auth_action_token_is_open(AuthActionPurpose::PasswordReset, &digest)
+                .await
+                .map_err(link_error)?
+            {
+                return Err(link_error(AuthSessionError::InvalidToken).into());
+            }
+            let hash = hash_password_off_thread(input.password)
+                .await
+                .map_err(kdf_error)?;
+            let email = database
+                .complete_password_reset(&digest, &hash, &keys.evidence)
+                .await
+                .map_err(link_error)?;
+            // Failed logins are often why somebody resets a password.
+            clear_attempts(
+                &accounts,
+                AuthAttemptScope::Account,
+                &security.digest_account(&normalize_account_email(&email)),
+            )
+            .await?;
+            Ok(notice(
+                StatusCode::OK,
+                "Your password was changed and every session has ended. Sign in again.",
+            ))
+        }
+        .await,
+    )
+}
+
+async fn change_password_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthenticatedClaims(claims): AuthenticatedClaims,
+    payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The current and the new password are required");
+    };
+    finish(
+        async {
+            check_new_password(&input.new_password)?;
+            let security = session_security()?;
+            let keys = identity_keys()?;
+            let database = accounts.durable().map_err(session_repository_error)?;
+            let session_id = claims
+                .sid
+                .clone()
+                .ok_or_else(|| unauthorized("Unauthorized"))?;
+            let account =
+                confirm_password(&accounts, &security, &claims.sub, &input.current_password)
+                    .await?;
+            let new_password_hash = hash_password_off_thread(input.new_password)
+                .await
+                .map_err(kdf_error)?;
+            let refresh_token = platform_auth::generate_opaque_refresh_token();
+            let issue = database
+                .change_account_password(
+                    AuthPasswordChange {
+                        account_id: claims.sub,
+                        session_id,
+                        checked_password_hash: account.password_hash,
+                        new_password_hash,
+                        replacement_session_id: platform_auth::generate_secure_id(),
+                        replacement_family_id: platform_auth::generate_secure_id(),
+                        replacement_refresh_digest: platform_auth::refresh_token_digest(
+                            &refresh_token,
+                        )
+                        .to_vec(),
+                    },
+                    &keys.evidence,
+                )
+                .await
+                .map_err(|error| match error {
+                    // Another change won, which ended this session.
+                    AuthSessionError::InvalidToken => unauthorized("Unauthorized"),
+                    error => session_repository_error(error),
+                })?;
+            Ok(issue_auth_payload(issue, refresh_token, &security, None))
+        }
+        .await,
+    )
+}
+
+async fn resend_verification_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    finish(
+        async {
+            let security = session_security()?;
+            let keys = identity_keys()?;
+            let database = accounts.durable().map_err(session_repository_error)?;
+            admit_message(&accounts, &security.digest_account_id(&user.user_id)).await?;
+            let seed = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailVerification.as_str());
+            let queued = database
+                .request_email_verification(&user.user_id, &seed, &keys.evidence)
+                .await
+                .map_err(session_repository_error)?;
+            Ok(if queued {
+                notice(StatusCode::ACCEPTED, "A verification link is on its way.")
+            } else {
+                notice(StatusCode::OK, "Your address is already verified.")
+            })
+        }
+        .await,
+    )
+}
+
+async fn verify_email_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    payload: Result<Json<LinkRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The link is incomplete");
+    };
+    finish(
+        async {
+            let keys = identity_keys()?;
+            accounts
+                .durable()
+                .map_err(session_repository_error)?
+                .confirm_email_verification(&link_digest(&input.token)?, &keys.evidence)
+                .await
+                .map_err(link_error)?;
+            Ok(notice(StatusCode::OK, "Your address is verified."))
+        }
+        .await,
+    )
+}
+
+async fn change_email_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthUser(user): AuthUser,
+    payload: Result<Json<ChangeEmailRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The new address and your password are required");
+    };
+    finish(
+        async {
+            let email = normalize_account_email(&input.email);
+            if !valid_email(&email) {
+                return Err(bad_request("A valid email address is required").into());
+            }
+            let security = session_security()?;
+            let keys = identity_keys()?;
+            let database = accounts.durable().map_err(session_repository_error)?;
+            let account =
+                confirm_password(&accounts, &security, &user.user_id, &input.password).await?;
+            if normalize_account_email(&account.email) == email {
+                return Err(bad_request("This is already your address").into());
+            }
+            admit_message(&accounts, &security.digest_account_id(&user.user_id)).await?;
+            let seed = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailChange.as_str());
+            database
+                .request_email_change(&user.user_id, &email, &seed, &keys.evidence)
+                .await
+                .map_err(session_repository_error)?;
+            Ok(notice(
+                StatusCode::ACCEPTED,
+                "If the address can be used, a confirmation link is on its way to it.",
+            ))
+        }
+        .await,
+    )
+}
+
+async fn confirm_email_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    payload: Result<Json<LinkRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The link is incomplete");
+    };
+    finish(
+        async {
+            let keys = identity_keys()?;
+            let undo = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailChangeUndo.as_str());
+            accounts
+                .durable()
+                .map_err(session_repository_error)?
+                .confirm_email_change(&link_digest(&input.token)?, &undo, &keys.evidence)
+                .await
+                .map_err(link_error)?;
+            Ok(notice(
+                StatusCode::OK,
+                "Your address was changed and every session has ended. Sign in again.",
+            ))
+        }
+        .await,
+    )
+}
+
+async fn undo_email_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    payload: Result<Json<LinkRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("The link is incomplete");
+    };
+    finish(
+        async {
+            let keys = identity_keys()?;
+            accounts
+                .durable()
+                .map_err(session_repository_error)?
+                .undo_email_change(&link_digest(&input.token)?, &keys.evidence)
+                .await
+                .map_err(link_error)?;
+            Ok(notice(
+                StatusCode::OK,
+                "Your previous address is back and every session has ended. Set a new password if you did not ask for the change.",
+            ))
+        }
+        .await,
+    )
+}
+
+async fn admit_message(accounts: &AccountRepository, digest: &[u8]) -> Result<(), Rejection> {
+    admit(
+        accounts,
+        AuthAttemptScope::VerificationAccount,
+        digest,
+        VERIFICATION_LIMIT,
+    )
+    .await
+}
+
+fn check_new_password(password: &str) -> Result<(), Rejection> {
+    if password.len() > 1024 {
+        return Err(bad_request("Password is too long").into());
+    }
+    platform_auth::validate_password_strength(password)
+        .map_err(|error| bad_request(&error.to_string()).into())
+}
+
+fn link_digest(token: &str) -> Result<Vec<u8>, Rejection> {
+    if token.len() > 256 {
+        return Err(link_error(AuthSessionError::InvalidToken).into());
+    }
+    Ok(platform_auth::refresh_token_digest(token).to_vec())
+}
+
+/// One answer for links that are wrong, used, replaced or expired.
+fn link_error(error: AuthSessionError) -> Response {
+    match error {
+        AuthSessionError::InvalidToken => refusal(
+            StatusCode::BAD_REQUEST,
+            "link_invalid",
+            "This link is not valid any more. Ask for a new one.",
+        ),
+        error => session_repository_error(error),
+    }
+}
+
+fn notice(status: StatusCode, message: &'static str) -> Response {
+    let mut response = success(Notice { message });
+    *response.status_mut() = status;
+    response
 }
 
 async fn account_profile_handler(

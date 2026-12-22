@@ -1,0 +1,199 @@
+//! Notification routes on PostgreSQL.
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::http::StatusCode;
+use serde_json::json;
+use signed_in::{call, router, sign_in};
+
+use platform_testkit::TestDatabase;
+
+const LIST: &str = "/api/notifications";
+
+#[tokio::test]
+async fn a_notification_is_created_listed_and_read_once_across_instances() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
+
+    let message = json!({
+        "userId": player.id, "type": "under_attack", "title": "Attack", "message": "Incoming."
+    });
+    let (status, _) = call(&app, "POST", LIST, &player, Some(message.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(&app, "POST", LIST, &admin, Some(message)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["delivered"], true);
+    let created = &body["data"]["notification"];
+    assert_eq!(created["type"], "under_attack");
+    assert_eq!(created["category"], "combat");
+    assert_eq!(created["priority"], 5);
+    let read = format!("{LIST}/{}/read", created["id"]);
+
+    // A second gateway, or the same one after a restart.
+    let app = router(&db);
+    let (_, body) = call(&app, "GET", LIST, &player, None).await;
+    assert_eq!(body["data"][0], *created);
+    let (_, body) = call(&app, "GET", LIST, &other, None).await;
+    assert_eq!(body["data"], json!([]));
+
+    let (status, _) = call(&app, "POST", &read, &other, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for already_read in [false, true] {
+        let (status, body) = call(&app, "POST", &read, &player, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["alreadyRead"], already_read);
+    }
+    let count = format!("{LIST}/unread-count");
+    let (_, body) = call(&app, "GET", &count, &player, None).await;
+    assert_eq!(body["data"]["unreadCount"], 0);
+    let (_, body) = call(
+        &app,
+        "GET",
+        &format!("{LIST}?unreadOnly=true"),
+        &player,
+        None,
+    )
+    .await;
+    assert_eq!(body["data"], json!([]));
+
+    for (payload, expected) in [
+        (
+            json!({ "userId": player.id, "type": "no_such_type", "title": "T", "message": "M" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "userId": player.id, "type": "under_attack", "title": " ", "message": "M" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "userId": 999_999, "type": "under_attack", "title": "T", "message": "M" }),
+            StatusCode::NOT_FOUND,
+        ),
+        (json!({ "title": "T" }), StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = call(&app, "POST", LIST, &admin, Some(payload.clone())).await;
+        assert_eq!(status, expected, "{payload}");
+    }
+}
+
+#[tokio::test]
+async fn a_type_that_is_switched_off_is_not_delivered() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
+    let preferences = format!("{LIST}/preferences");
+
+    let (_, body) = call(&app, "GET", &preferences, &player, None).await;
+    let returned = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["type"] == "fleet_returned")
+        .unwrap()
+        .clone();
+    assert_eq!(returned["group"], "fleet_and_combat");
+    assert_eq!(returned["inApp"], true);
+    for channel in ["sound", "browser", "email", "sms"] {
+        assert_eq!(returned[channel], false, "{channel}");
+    }
+
+    let own = format!("{preferences}/fleet_returned");
+    let (status, body) = call(&app, "PUT", &own, &player, Some(json!({ "inApp": false }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["inApp"], false);
+    let message = json!({
+        "userId": player.id, "type": "fleet_returned", "title": "Home", "message": "Back."
+    });
+    let (status, body) = call(&app, "POST", LIST, &admin, Some(message)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["data"],
+        json!({ "delivered": false, "reason": "preferences" })
+    );
+    let (_, body) = call(&app, "GET", LIST, &player, None).await;
+    assert_eq!(body["data"], json!([]));
+
+    for (type_name, payload, expected) in [
+        (
+            "security_notice",
+            json!({ "inApp": false }),
+            StatusCode::CONFLICT,
+        ),
+        ("combat", json!({ "inApp": false }), StatusCode::NOT_FOUND),
+        (
+            "fleet_returned",
+            json!({ "minPriority": 6 }),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("fleet_returned", json!({}), StatusCode::BAD_REQUEST),
+    ] {
+        let uri = format!("{preferences}/{type_name}");
+        let (status, _) = call(&app, "PUT", &uri, &player, Some(payload.clone())).await;
+        assert_eq!(status, expected, "{type_name} {payload}");
+    }
+}
+
+/// Named by `scripts/rust/run-cutover-validation.ps1`.
+#[tokio::test]
+async fn notifications_high_volume_create_flow_stays_consistent() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
+
+    // The router is not `Sync`, so the writers share this thread.
+    let writers = tokio::task::LocalSet::new();
+    for writer in 0..10 {
+        let (app, admin, user_id) = (app.clone(), admin.clone(), player.id);
+        writers.spawn_local(async move {
+            for number in 0..10 {
+                let message = json!({
+                    "userId": user_id, "type": "system_announcement",
+                    "title": format!("Notice {writer}.{number}"), "message": "Load"
+                });
+                let (status, _) = call(&app, "POST", LIST, &admin, Some(message)).await;
+                assert_eq!(status, StatusCode::OK);
+            }
+        });
+    }
+    writers.await;
+    let count = format!("{LIST}/unread-count");
+    let (_, body) = call(&app, "GET", &count, &player, None).await;
+    assert_eq!(body["data"]["unreadCount"], 100);
+
+    // Two windows mark everything read at the same time: each row once.
+    let read_all = format!("{LIST}/read-all");
+    let ((_, one), (_, two)) = tokio::join!(
+        call(&app, "POST", &read_all, &player, None),
+        call(&app, "POST", &read_all, &player, None)
+    );
+    let updated = |body: &serde_json::Value| body["data"]["updated"].as_u64().unwrap();
+    assert_eq!(updated(&one) + updated(&two), 100);
+}
+
+#[tokio::test]
+async fn a_failing_query_is_a_503() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    db.client()
+        .await
+        .batch_execute("ALTER TABLE notifications RENAME TO notifications_away")
+        .await
+        .unwrap();
+    for (method, uri) in [
+        ("GET", LIST.to_string()),
+        ("GET", format!("{LIST}/unread-count")),
+        ("POST", format!("{LIST}/1/read")),
+        ("POST", format!("{LIST}/read-all")),
+    ] {
+        let (status, body) = call(&app, method, &uri, &player, None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+        assert!(body.get("data").is_none());
+    }
+}

@@ -10,7 +10,6 @@
     "cpuFallback": false,
     "note": "CPU renderer is active",
     "requestedGpuBackend": null,
-    "requestedGpuPathTraceSupported": null,
     "requestedGpuRenderSupported": null,
     "selectedBackend": "cpu",
     "unavailableReason": null
@@ -24,10 +23,6 @@
       "height": 480,
       "width": 480
     },
-    "maps": {
-      "height": 480,
-      "width": 960
-    },
     "nightBanner": {
       "height": 480,
       "width": 854
@@ -38,13 +33,11 @@
     }
   },
   "effectiveSupersample": {
-    "banner": 3,
+    "banner": 1,
     "icon": 4
   },
-  "emitMaterialMaps": false,
-  "emitPhysicsMaps": false,
-  "emitRaytracePreview": false,
   "executionMode": "automatic",
+  "globeRendererVersion": 32,
   "gpuBackends": [
     {
       "activeHardwareAccelerated": false,
@@ -55,7 +48,6 @@
       "kind": "wgpu",
       "label": "wgpu open-standards GPU",
       "openStandard": true,
-      "pathTraceSupported": false,
       "readiness": "MissingCrateIntegration",
       "renderSupported": false,
       "requiresExternalSdk": false,
@@ -72,7 +64,6 @@
       "kind": "cuda",
       "label": "NVIDIA CUDA",
       "openStandard": false,
-      "pathTraceSupported": false,
       "readiness": "MissingCrateIntegration",
       "renderSupported": false,
       "requiresExternalSdk": true,
@@ -89,7 +80,6 @@
       "kind": "rocm-hip",
       "label": "AMD ROCm/HIP",
       "openStandard": false,
-      "pathTraceSupported": false,
       "readiness": "MissingCrateIntegration",
       "renderSupported": false,
       "requiresExternalSdk": true,
@@ -98,45 +88,31 @@
       "unavailableReason": "ROCm/HIP path tracing is not available: this crate does not compile a ROCm/HIP backend or link ROCm SDKs"
     }
   ],
-  "mainIconRenderer": "raster-procedural-icon",
-  "mainNightIconRenderer": "raster-procedural-icon",
   "manifestFile": "new-terra-rust-480p-manifest.json",
   "outputs": [
     {
-      "byteLength": 194560,
+      "byteLength": 315526,
       "fileName": "new-terra-rust-480p-icon.png",
       "kind": "icon",
-      "sha256": "5a33f3d69af1c0ea64b12b734ae6576c045b76c6e9732a9c009073966bac303f"
+      "sha256": "38ec1f663ef462ab9ec49278d3dc61737d068ef2d26eefde46a926d41e4c4e9c"
     },
     {
-      "byteLength": 177977,
+      "byteLength": 293067,
       "fileName": "new-terra-rust-480p-night-icon.png",
       "kind": "night-icon",
-      "sha256": "ba82fa512a24fc64aca2b5e12f21ac4ae87dd8871262ff8efa1ef5ee010aeca3"
+      "sha256": "c9c13ad611a13df39fd9992a25e8a301099111f7b86624afdcb8a7e26e61bac1"
     },
     {
-      "byteLength": 404747,
+      "byteLength": 684105,
       "fileName": "new-terra-rust-480p-overview-banner.png",
       "kind": "banner",
-      "sha256": "bbe5ee7ef6996d7e0f184bb8a0bb62938e0f607d48567e259bcd96aa5dff2524"
+      "sha256": "99ddc99831249a3fbfb498ba1ee9fde3059864d38ccf93ba382789581336ced4"
     },
     {
-      "byteLength": 437256,
+      "byteLength": 812016,
       "fileName": "new-terra-rust-480p-night-overview-banner.png",
       "kind": "night-banner",
-      "sha256": "7035641f1cb974b1bb45b2b16434d1cdd16de79f9a0f3404318ef94d6babb185"
-    },
-    {
-      "byteLength": 484044,
-      "fileName": "new-terra-rust-480p-surface-map.png",
-      "kind": "surface-map",
-      "sha256": "6356e87316104447f3792c9fb0450426aab3cdee4d54af3458dd28f9298a916c"
-    },
-    {
-      "byteLength": 138716,
-      "fileName": "new-terra-rust-480p-reflection-map.png",
-      "kind": "reflection-map",
-      "sha256": "c777a2eda70ac7ba3ea402f2b59ce7aee1e8f3241b8c210721558528823737db"
+      "sha256": "ba733270071270b2aeed084e116993efbffa3c9129a5986a5a332718e369196d"
     },
     {
       "byteLength": 962,
@@ -145,10 +121,10 @@
       "sha256": "d5e646c32befd2abd3583bd80df17d0e5e7c86ede1bb488c21059073b4b1615f"
     },
     {
-      "byteLength": 2796,
+      "byteLength": 2145,
       "fileName": "preview-rust-480p.html",
       "kind": "preview",
-      "sha256": "6e3591386a39122d3f8f4e48be4fcc6290f5803f0198aa5940cc515c962233ea"
+      "sha256": "54d0e369acbb73ebaa2f7115ad31f170b9f4a1a37be00d3c4de4b711995e1d6a"
     }
   ],
   "physics": {
@@ -204,7 +180,6 @@
   "qualitySupersample": 2,
   "renderSupersample": 3,
   "renderer": "game-planet-visuals/render_planet",
-  "rendererMode": "raster",
   "requestedArchetype": null,
   "requestedSupersample": 3,
   "schema": "universus.planet-render-manifest.v1",
@@ -215,8 +190,7 @@
     "maxDimension": 7680,
     "name": "cpu-planet-renderer",
     "supportsBanner": true,
-    "supportsIcon": true,
-    "supportsSurfaceMap": true
+    "supportsIcon": true
   },
   "selectedBackendCpuFallback": false,
   "selectedBackendUnavailableReason": null,
@@ -226,6 +200,5 @@
     "timeDays": 0.0
   },
   "snapshotTimeDays": 0.0,
-  "threadOverride": null,
-  "tracePreview": null
+  "threadOverride": null
 }

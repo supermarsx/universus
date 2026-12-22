@@ -1,14 +1,12 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
-use axum::extract::{Path, Query};
+use axum::extract::{rejection::JsonRejection, Path, Query};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::Extension;
-use axum::{Json, Router};
-use game_notifications::{NewNotification, Notification, NotificationStore};
+use axum::routing::{get, post, put};
+use axum::{Extension, Json, Router};
+use game_notifications::{Notification, NotificationGroup};
 use platform_db::{
-    Database, NotificationCreateInput, NotificationPreferenceUpsert, NotificationRow,
+    Database, MarkReadOutcome, NotificationCreateError, NotificationInput,
+    NotificationPreferenceChange, NotificationPreferenceError, NotificationPreferenceRow,
+    NotificationRow, NotifyError, NotifyOutcome,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,29 +14,15 @@ use crate::auth_guard::{AuthUser, BearerToken};
 use crate::authorization::{
     effective_numeric_user_id, numeric_subject, rule, ActorPolicy, RouteAuthorization,
 };
-use crate::response::{bad_request, success};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
-fn store() -> &'static Mutex<NotificationStore> {
-    static STORE: OnceLock<Mutex<NotificationStore>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(NotificationStore::default()))
-}
-
-#[derive(Clone, Copy)]
-struct PreferenceState {
-    enabled: bool,
-    min_priority: u8,
-}
-
-fn preference_store() -> &'static Mutex<HashMap<(i64, String), PreferenceState>> {
-    static PREFS: OnceLock<Mutex<HashMap<(i64, String), PreferenceState>>> = OnceLock::new();
-    PREFS.get_or_init(|| Mutex::new(HashMap::new()))
-}
+const UNAVAILABLE: &str = "Notifications are unavailable";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListQuery {
     unread_only: Option<bool>,
-    limit: Option<usize>,
+    limit: Option<i64>,
     user_id: Option<i64>,
 }
 
@@ -46,33 +30,39 @@ struct ListQuery {
 #[serde(rename_all = "camelCase")]
 struct CreateNotificationRequest {
     user_id: Option<i64>,
+    #[serde(rename = "type")]
+    type_name: String,
     title: String,
     message: String,
-    category: String,
-    priority: Option<u8>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnreadCount {
-    unread_count: usize,
+    priority: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PreferenceUpdateRequest {
     user_id: Option<i64>,
-    enabled: bool,
-    min_priority: Option<u8>,
+    in_app: Option<bool>,
+    sound: Option<bool>,
+    browser: Option<bool>,
+    email: Option<bool>,
+    sms: Option<bool>,
+    min_priority: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreferencePayload {
-    user_id: i64,
-    category: String,
-    enabled: bool,
-    min_priority: u8,
+    #[serde(rename = "type")]
+    type_name: String,
+    group: NotificationGroup,
+    description: Option<String>,
+    mandatory: bool,
+    in_app: bool,
+    sound: bool,
+    browser: bool,
+    email: bool,
+    sms: bool,
+    min_priority: i32,
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
@@ -85,7 +75,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/notifications/preferences", ActorPolicy::Player),
     rule!(
         "PUT",
-        "/api/notifications/preferences/:category",
+        "/api/notifications/preferences/:type_name",
         ActorPolicy::Player
     ),
     rule!("POST", "/api/notifications/read-all", ActorPolicy::Player),
@@ -113,8 +103,8 @@ pub fn router() -> Router {
             get(list_preferences_handler),
         )
         .route(
-            "/api/notifications/preferences/:category",
-            axum::routing::put(update_preference_handler),
+            "/api/notifications/preferences/:type_name",
+            put(update_preference_handler),
         )
         .route(
             "/api/notifications/:notification_id/read",
@@ -123,32 +113,50 @@ pub fn router() -> Router {
         .route("/api/notifications/read-all", post(mark_all_read_handler))
 }
 
+/// The account a player request is about, and the database.
+fn target(
+    user: &platform_auth::AuthUser,
+    requested: Option<i64>,
+    db: Option<Database>,
+) -> Result<(i32, Database), Rejection> {
+    let user_id = effective_numeric_user_id(user, requested)?;
+    let user_id = account_id(user_id)?;
+    let database = db.ok_or_else(|| Rejection::from(service_unavailable(UNAVAILABLE)))?;
+    Ok((user_id, database))
+}
+
+fn account_id(user_id: i64) -> Result<i32, Rejection> {
+    i32::try_from(user_id)
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| bad_request("Invalid user id").into())
+}
+
+fn unavailable(error: &dyn std::fmt::Display) -> Response {
+    tracing::error!(%error, "notification database error");
+    service_unavailable(UNAVAILABLE)
+}
+
 async fn list_notifications_handler(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, query.user_id) {
-        Ok(user_id) => user_id,
+    let (user_id, database) = match target(&user, query.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
+    match database
+        .list_notifications(
+            user_id,
+            query.unread_only.unwrap_or(false),
+            query.limit.unwrap_or(50),
+        )
+        .await
+    {
+        Ok(rows) => success(rows.into_iter().map(to_notification).collect::<Vec<_>>()),
+        Err(error) => unavailable(&error),
     }
-    let unread_only = query.unread_only.unwrap_or(false);
-    let limit = query.limit.unwrap_or(50);
-
-    if let Some(database) = db {
-        if let Ok(rows) = database
-            .list_notifications(user_id, unread_only, limit as i64)
-            .await
-        {
-            return success(rows.into_iter().map(to_notification).collect::<Vec<_>>());
-        }
-    }
-
-    let mut state = store().lock().expect("notifications store poisoned");
-    success(state.list_user_notifications(user_id, unread_only, limit))
 }
 
 async fn unread_count_handler(
@@ -156,129 +164,91 @@ async fn unread_count_handler(
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, query.user_id) {
-        Ok(user_id) => user_id,
+    let (user_id, database) = match target(&user, query.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
+    match database.notification_unread_count(user_id).await {
+        Ok(count) => success(serde_json::json!({ "unreadCount": count })),
+        Err(error) => unavailable(&error),
     }
-
-    if let Some(database) = db {
-        if let Ok(unread_count) = database.notification_unread_count(user_id).await {
-            return success(UnreadCount {
-                unread_count: unread_count.max(0) as usize,
-            });
-        }
-    }
-
-    let mut state = store().lock().expect("notifications store poisoned");
-    success(UnreadCount {
-        unread_count: state.unread_count(user_id),
-    })
 }
 
+/// `delivered: false` is a normal answer: the player switched the type off.
 async fn create_notification_handler(
     BearerToken(subject): BearerToken,
     Extension(db): Extension<Option<Database>>,
-    Json(input): Json<CreateNotificationRequest>,
+    payload: Result<Json<CreateNotificationRequest>, JsonRejection>,
 ) -> Response {
-    if input.title.trim().is_empty()
-        || input.message.trim().is_empty()
-        || input.category.trim().is_empty()
-    {
-        return bad_request("Title, message and category are required");
-    }
-    let user_id = input.user_id.unwrap_or_else(|| numeric_subject(&subject));
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
-    }
-    let priority = input.priority.unwrap_or(1);
-    let category = input.category.trim().to_string();
-
-    if !is_preference_allowed(db.as_ref(), user_id, &category, priority).await {
-        return bad_request("Notification blocked by user preferences");
-    }
-
-    if let Some(database) = db {
-        if let Ok(row) = database
-            .create_notification(NotificationCreateInput {
-                user_id,
-                title: input.title.trim().to_string(),
-                message: input.message.trim().to_string(),
-                category: category.clone(),
-                priority: priority as i16,
-            })
-            .await
-        {
-            let created = to_notification(row);
-            publish_realtime_notification(user_id, "created", &created).await;
-            return success(created);
-        }
-    }
-
-    let created = {
-        let mut state = store().lock().expect("notifications store poisoned");
-        state.create_notification(
-            user_id,
-            NewNotification {
-                title: input.title.trim().to_string(),
-                message: input.message.trim().to_string(),
-                category,
-                priority,
-            },
-        )
+    let Ok(Json(input)) = payload else {
+        return bad_request("Type, title and message are required");
     };
-    publish_realtime_notification(user_id, "created", &created).await;
-    success(created)
+    let user_id = input.user_id.unwrap_or_else(|| numeric_subject(&subject));
+    let user_id = match account_id(user_id) {
+        Ok(user_id) => user_id,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    let created = database
+        .create_notification(&NotificationInput {
+            priority: input.priority,
+            ..NotificationInput::new(
+                user_id,
+                input.type_name.trim(),
+                &input.title,
+                &input.message,
+            )
+        })
+        .await;
+    match created {
+        Ok(NotifyOutcome::Stored(row)) => {
+            let notification = to_notification(row);
+            publish_realtime_notification(user_id, "created", &notification).await;
+            success(serde_json::json!({ "delivered": true, "notification": notification }))
+        }
+        Ok(NotifyOutcome::Suppressed) => {
+            success(serde_json::json!({ "delivered": false, "reason": "preferences" }))
+        }
+        Err(NotificationCreateError::Notify(
+            error @ (NotifyError::UnknownType(_) | NotifyError::Invalid(_)),
+        )) => bad_request(&error.to_string()),
+        Err(NotificationCreateError::Notify(NotifyError::UnknownUser(_))) => {
+            not_found("Player not found")
+        }
+        Err(error) => unavailable(&error),
+    }
 }
 
 async fn mark_read_handler(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
-    Path(notification_id): Path<i64>,
+    Path(notification_id): Path<i32>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, query.user_id) {
-        Ok(user_id) => user_id,
+    let (user_id, database) = match target(&user, query.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 || notification_id <= 0 {
-        return bad_request("Invalid user id or notification id");
-    }
-
-    if let Some(database) = db {
-        if let Ok(updated) = database
-            .mark_notification_read(user_id, notification_id)
-            .await
-        {
-            if !updated {
-                return bad_request("Notification not found");
-            }
-            publish_realtime_notification(
-                user_id,
-                "read",
-                &serde_json::json!({ "notificationId": notification_id }),
-            )
-            .await;
-            return success(serde_json::json!({ "success": true }));
-        }
-    }
-
-    let updated = {
-        let mut state = store().lock().expect("notifications store poisoned");
-        state.mark_read(user_id, notification_id)
+    let already_read = match database
+        .mark_notification_read(user_id, notification_id)
+        .await
+    {
+        Ok(MarkReadOutcome::Marked) => false,
+        Ok(MarkReadOutcome::AlreadyRead) => true,
+        Ok(MarkReadOutcome::NotFound) => return not_found("Notification not found"),
+        Err(error) => return unavailable(&error),
     };
-    if !updated {
-        return bad_request("Notification not found");
+    if !already_read {
+        publish_realtime_notification(
+            user_id,
+            "read",
+            &serde_json::json!({ "notificationId": notification_id }),
+        )
+        .await;
     }
-    publish_realtime_notification(
-        user_id,
-        "read",
-        &serde_json::json!({ "notificationId": notification_id }),
-    )
-    .await;
-    success(serde_json::json!({ "success": true }))
+    success(serde_json::json!({ "success": true, "alreadyRead": already_read }))
 }
 
 async fn mark_all_read_handler(
@@ -286,51 +256,19 @@ async fn mark_all_read_handler(
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, query.user_id) {
-        Ok(user_id) => user_id,
+    let (user_id, database) = match target(&user, query.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
-    }
-
-    if let Some(database) = db {
-        if let Ok(updated) = database.mark_all_notifications_read(user_id).await {
-            publish_realtime_notification(
-                user_id,
-                "read_all",
-                &serde_json::json!({ "updated": updated }),
-            )
-            .await;
-            return success(serde_json::json!({ "updated": updated }));
-        }
-    }
-
-    let updated = {
-        let mut state = store().lock().expect("notifications store poisoned");
-        state.mark_all_read(user_id)
+    let updated = match database.mark_all_notifications_read(user_id).await {
+        Ok(updated) => updated,
+        Err(error) => return unavailable(&error),
     };
-    publish_realtime_notification(
-        user_id,
-        "read_all",
-        &serde_json::json!({ "updated": updated }),
-    )
-    .await;
-    success(serde_json::json!({ "updated": updated }))
-}
-
-fn to_notification(row: NotificationRow) -> Notification {
-    Notification {
-        id: row.id,
-        user_id: row.user_id,
-        title: row.title,
-        message: row.message,
-        category: row.category,
-        priority: row.priority.clamp(0, u8::MAX as i16) as u8,
-        is_read: row.is_read,
-        created_at: format!("unix:{}", row.created_at_unix),
-        read_at: row.read_at_unix.map(|value| format!("unix:{value}")),
+    let payload = serde_json::json!({ "updated": updated });
+    if updated > 0 {
+        publish_realtime_notification(user_id, "read_all", &payload).await;
     }
+    success(payload)
 }
 
 async fn list_preferences_handler(
@@ -338,131 +276,96 @@ async fn list_preferences_handler(
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, query.user_id) {
-        Ok(user_id) => user_id,
+    let (user_id, database) = match target(&user, query.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
+    match database.list_notification_preferences(user_id).await {
+        Ok(rows) => success(rows.into_iter().map(to_preference).collect::<Vec<_>>()),
+        Err(error) => unavailable(&error),
     }
-
-    if let Some(database) = db {
-        if let Ok(rows) = database.list_notification_preferences(user_id).await {
-            let payload = rows
-                .into_iter()
-                .map(|row| PreferencePayload {
-                    user_id: row.user_id,
-                    category: row.category,
-                    enabled: row.enabled,
-                    min_priority: row.min_priority.clamp(0, u8::MAX as i16) as u8,
-                })
-                .collect::<Vec<_>>();
-            return success(payload);
-        }
-    }
-
-    let prefs = preference_store()
-        .lock()
-        .expect("notification preferences store poisoned");
-    let payload = prefs
-        .iter()
-        .filter(|((pref_user_id, _), _)| *pref_user_id == user_id)
-        .map(|((pref_user_id, category), value)| PreferencePayload {
-            user_id: *pref_user_id,
-            category: category.clone(),
-            enabled: value.enabled,
-            min_priority: value.min_priority,
-        })
-        .collect::<Vec<_>>();
-    success(payload)
 }
 
 async fn update_preference_handler(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
-    Path(category): Path<String>,
-    Json(input): Json<PreferenceUpdateRequest>,
+    Path(type_name): Path<String>,
+    payload: Result<Json<PreferenceUpdateRequest>, JsonRejection>,
 ) -> Response {
-    let user_id = match effective_numeric_user_id(&user, input.user_id) {
-        Ok(user_id) => user_id,
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid notification preference");
+    };
+    let (user_id, database) = match target(&user, input.user_id, db) {
+        Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
+    let change = NotificationPreferenceChange {
+        in_app: input.in_app,
+        sound: input.sound,
+        browser: input.browser,
+        email: input.email,
+        sms: input.sms,
+        min_priority: input.min_priority,
+    };
+    if change == NotificationPreferenceChange::default() {
+        return bad_request("No preference given");
     }
-    let category = category.trim().to_string();
-    if category.is_empty() {
-        return bad_request("Category is required");
+    match database
+        .update_notification_preference(user_id, &type_name, change)
+        .await
+    {
+        Ok(row) => success(to_preference(row)),
+        Err(NotificationPreferenceError::UnknownType) => not_found("Notification type not found"),
+        Err(error @ NotificationPreferenceError::Mandatory) => conflict(&error.to_string()),
+        Err(error @ NotificationPreferenceError::Invalid(_)) => bad_request(&error.to_string()),
+        Err(error @ NotificationPreferenceError::Database(_)) => unavailable(&error),
     }
-    let min_priority = input.min_priority.unwrap_or(1);
-
-    if let Some(database) = db {
-        if let Ok(row) = database
-            .upsert_notification_preference(NotificationPreferenceUpsert {
-                user_id,
-                category: category.clone(),
-                enabled: input.enabled,
-                min_priority: min_priority as i16,
-            })
-            .await
-        {
-            return success(PreferencePayload {
-                user_id: row.user_id,
-                category: row.category,
-                enabled: row.enabled,
-                min_priority: row.min_priority.clamp(0, u8::MAX as i16) as u8,
-            });
-        }
-    }
-
-    let mut prefs = preference_store()
-        .lock()
-        .expect("notification preferences store poisoned");
-    prefs.insert(
-        (user_id, category.clone()),
-        PreferenceState {
-            enabled: input.enabled,
-            min_priority,
-        },
-    );
-    success(PreferencePayload {
-        user_id,
-        category,
-        enabled: input.enabled,
-        min_priority,
-    })
 }
 
-async fn is_preference_allowed(
-    db: Option<&Database>,
-    user_id: i64,
-    category: &str,
-    priority: u8,
-) -> bool {
-    if let Some(database) = db {
-        if let Ok(Some(pref)) = database.notification_preference(user_id, category).await {
-            return pref.enabled && priority as i16 >= pref.min_priority;
-        }
+fn to_notification(row: NotificationRow) -> Notification {
+    Notification {
+        id: row.id,
+        user_id: row.user_id,
+        type_name: row.type_name,
+        category: row.category,
+        title: row.title,
+        message: row.message,
+        priority: row.priority,
+        is_read: row.is_read,
+        reference_type: row.reference_type,
+        reference_id: row.reference_id,
+        metadata: row.metadata,
+        created_at: format!("unix:{}", row.created_at_unix),
+        read_at: row.read_at_unix.map(|value| format!("unix:{value}")),
     }
-
-    let prefs = preference_store()
-        .lock()
-        .expect("notification preferences store poisoned");
-    if let Some(pref) = prefs.get(&(user_id, category.to_string())) {
-        return pref.enabled && priority >= pref.min_priority;
-    }
-    true
 }
 
-async fn publish_realtime_notification<T: Serialize>(user_id: i64, event_type: &str, payload: &T) {
-    let base = std::env::var("REALTIME_GATEWAY_URL")
+fn to_preference(row: NotificationPreferenceRow) -> PreferencePayload {
+    PreferencePayload {
+        group: NotificationGroup::of_category(&row.category),
+        type_name: row.type_name,
+        description: row.description,
+        mandatory: row.mandatory,
+        in_app: row.in_app,
+        sound: row.sound,
+        browser: row.browser,
+        email: row.email,
+        sms: row.sms,
+        min_priority: row.min_priority,
+    }
+}
+
+/// A hint for open windows. The stored state counts (RTM-005), so a failure is
+/// logged and does not undo the change.
+async fn publish_realtime_notification<T: Serialize>(user_id: i32, event_type: &str, payload: &T) {
+    let Some(base_url) = std::env::var("REALTIME_GATEWAY_URL")
         .ok()
-        .filter(|value| !value.trim().is_empty());
-    let Some(base_url) = base else {
+        .filter(|value| !value.trim().is_empty())
+    else {
         return;
     };
     let envelope = platform_events::build_event(event_type, payload);
-    let channel = platform_events::user_notification_channel(user_id);
+    let channel = platform_events::user_notification_channel(i64::from(user_id));
     if let Err(error) = platform_events::publish_http(&base_url, &channel, &envelope).await {
         tracing::warn!(
             %error,

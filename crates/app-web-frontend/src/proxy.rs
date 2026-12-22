@@ -1,21 +1,26 @@
 //! Same-origin bridge from the browser to the API gateway.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Extension, OriginalUri, Path};
+use axum::extract::{ConnectInfo, Extension, OriginalUri, Path};
 use axum::http::{
     header::{
         ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST,
-        ORIGIN, PRAGMA, SET_COOKIE,
+        ORIGIN, PRAGMA,
     },
     HeaderMap, Method, StatusCode,
 };
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use crate::session::{bearer_value, expired_session_cookie, session_cookie_for_response};
+use crate::session::{
+    add_cookies, bearer_value, client_address, expired_session_cookies,
+    session_cookies_for_response,
+};
 use crate::AppState;
+
 const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
 
 /// Relays the gateway's existing `/api/*` contract through the frontend
@@ -25,11 +30,17 @@ pub(crate) async fn gateway_proxy_handler(
     Path(path): Path<String>,
     OriginalUri(uri): OriginalUri,
     Extension(state): Extension<Arc<AppState>>,
+    peer: Option<ConnectInfo<SocketAddr>>,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if path != "health" && path != "ready" && !path.starts_with("api/") {
+        return proxy_error(StatusCode::NOT_FOUND, "Gateway path is not available");
+    }
+    // This site renews sessions itself. Browsers never hold a refresh token
+    // that their scripts could send.
+    if path == "api/auth/refresh" {
         return proxy_error(StatusCode::NOT_FOUND, "Gateway path is not available");
     }
     if path.split('/').any(|segment| segment == "..") {
@@ -59,6 +70,10 @@ pub(crate) async fn gateway_proxy_handler(
         Err(_) => return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Invalid method"),
     };
     let mut request = state.http_client.request(upstream_method, upstream_url);
+    // Replaces whatever the browser sent, so the gateway can rely on it.
+    if let Some(client) = client_address(&state, peer.as_ref(), &headers).await {
+        request = request.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
+    }
     if let Some(value) = headers.get(ACCEPT).and_then(|value| value.to_str().ok()) {
         request = request.header(reqwest::header::ACCEPT, value);
     }
@@ -93,14 +108,13 @@ pub(crate) async fn gateway_proxy_handler(
                 "The game API is temporarily unavailable",
             );
             if path == "api/auth/logout" {
-                if let Ok(value) = expired_session_cookie(state.secure_cookies).parse() {
-                    response.headers_mut().insert(SET_COOKIE, value);
-                }
+                add_cookies(&mut response, expired_session_cookies(state.secure_cookies));
             }
             return response;
         }
     };
     let status = upstream.status();
+    let upstream_headers = upstream.headers().clone();
     let content_type = upstream
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -125,8 +139,12 @@ pub(crate) async fn gateway_proxy_handler(
         }
     };
 
-    let session_cookie =
-        session_cookie_for_response(&path, status, bytes.as_ref(), state.secure_cookies);
+    let session_cookies = session_cookies_for_response(
+        &path,
+        &upstream_headers,
+        bytes.as_ref(),
+        state.secure_cookies,
+    );
     let mut response = (status, bytes.to_vec()).into_response();
     if let Some(content_type) = content_type {
         if let Ok(value) = content_type.to_str().unwrap_or_default().parse() {
@@ -148,11 +166,7 @@ pub(crate) async fn gateway_proxy_handler(
             response.headers_mut().insert(CONTENT_DISPOSITION, value);
         }
     }
-    if let Some(cookie) = session_cookie {
-        if let Ok(value) = cookie.parse() {
-            response.headers_mut().insert(SET_COOKIE, value);
-        }
-    }
+    add_cookies(&mut response, session_cookies);
     response
 }
 
@@ -217,7 +231,7 @@ mod tests {
     use crate::build_router_with_state;
     use crate::test_support::*;
     use axum::body::Body;
-    use axum::http::Request;
+    use axum::http::{header::SET_COOKIE, Request};
     use axum::routing::get;
     use axum::Router;
     use tower::ServiceExt;
@@ -237,7 +251,10 @@ mod tests {
                     .header("Host", "universus.test")
                     .header("Origin", "http://universus.test")
                     .header("Sec-Fetch-Site", "same-origin")
-                    .header("Cookie", "universus_token=signed.jwt.token")
+                    .header(
+                        "Cookie",
+                        "universus_token=signed.jwt.token; universus_refresh=r",
+                    )
                     .header("Content-Type", "application/json")
                     .body(Body::from("{}"))
                     .unwrap(),
@@ -246,6 +263,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(resp.headers().get_all(SET_COOKIE).iter().count(), 2);
         let cookie = resp
             .headers()
             .get(SET_COOKIE)
@@ -425,6 +443,63 @@ mod tests {
             response.headers().get(CACHE_CONTROL).unwrap(),
             "no-store, max-age=0"
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn login_tokens_become_cookies_and_reach_no_script() {
+        let upstream = Router::new().route(
+            "/api/auth/login",
+            axum::routing::post(|| async {
+                (
+                    [
+                        (platform_auth::ACCESS_TOKEN_HEADER, "signed.jwt.token"),
+                        (platform_auth::REFRESH_TOKEN_HEADER, "opaque-refresh"),
+                    ],
+                    Json(serde_json::json!({"success": true, "data": {
+                        "sessionId": "s", "refreshExpiresInSeconds": 600
+                    }})),
+                )
+            }),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = axum::Server::from_tcp(listener)
+            .unwrap()
+            .serve(upstream.into_make_service());
+        let server = tokio::spawn(async move {
+            let _ = server.await;
+        });
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        let app = build_router_with_state(state);
+        let post = |path: &str| {
+            Request::post(path)
+                .header(HOST, "universus.test")
+                .header(ORIGIN, "http://universus.test")
+                .body(Body::from("{}"))
+                .unwrap()
+        };
+        let response = app
+            .clone()
+            .oneshot(post("/game-api/api/auth/login"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        assert!(headers.get(platform_auth::ACCESS_TOKEN_HEADER).is_none());
+        assert!(headers.get(platform_auth::REFRESH_TOKEN_HEADER).is_none());
+        assert_eq!(headers.get_all(SET_COOKIE).iter().count(), 2);
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(!body.contains("signed.jwt.token") && !body.contains("opaque-refresh"));
+
+        let refresh = app
+            .oneshot(post("/game-api/api/auth/refresh"))
+            .await
+            .unwrap();
+        assert_eq!(refresh.status(), StatusCode::NOT_FOUND);
         server.abort();
     }
 

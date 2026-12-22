@@ -556,3 +556,137 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
     assert_eq!(queue["data"][0]["shipType"], "smallCargo");
     assert_eq!(queue["data"][0]["count"], 2);
 }
+
+/// Defences, waiting orders and cancellation as a player sees them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn defences_are_ordered_and_cancelled_through_the_routes() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = database
+        .register_account_with_starting_state(account_input("Commander", "one@example.com"))
+        .await
+        .unwrap();
+    let rival = database
+        .register_account_with_starting_state(account_input("Rival", "two@example.com"))
+        .await
+        .unwrap();
+    let planet = database
+        .gameplay_planets_for_user(&player.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let app = build_router_with_dependencies(
+        "defence-test",
+        Some(database.clone()),
+        AccountRepository::from_environment(Some(database.clone())),
+    );
+    let player_token = token(&database, &player).await;
+    let rival_token = token(&database, &rival).await;
+    let call = |method: &'static str, path: String, token: String, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(request(method, &path, &token, body))
+                .await
+                .unwrap();
+            (response.status(), json_body(response).await)
+        }
+    };
+    let order = |unit: &str, quantity: i64| {
+        call(
+            "POST",
+            "/api/shipyard/build".to_string(),
+            player_token.clone(),
+            Some(json!({"planetId": planet.id, "shipType": unit, "quantity": quantity})),
+        )
+    };
+
+    let (status, body) = order("rocketLauncher", 1).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Missing prerequisite: Shipyard level 1 (current 0)"
+    );
+    client
+        .batch_execute(
+            "UPDATE planets SET shipyard = 1, metal = 15000, crystal = 15000;
+             UPDATE research SET shielding_technology = 2;",
+        )
+        .await
+        .unwrap();
+
+    let options = format!("/api/shipyard/{}/build-options", planet.id);
+    let (_, body) = call("GET", options, player_token.clone(), None).await;
+    let options = body["data"].as_array().unwrap();
+    let dome = options
+        .iter()
+        .find(|option| option["shipType"] == "smallShieldDome")
+        .unwrap();
+    assert_eq!(dome["class"], "defence");
+    assert_eq!(dome["maxPerPlanet"], 1);
+    assert!(options
+        .iter()
+        .all(|option| option["shipType"] != "ionCannon"));
+
+    let (status, body) = order("smallShieldDome", 1).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let dome = body["data"]["orderId"].as_str().unwrap().to_string();
+    let (status, body) = order("smallShieldDome", 1).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = order("rocketLauncher", 3).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "Insufficient resources or available energy. Missing: 1000 metal"
+    );
+    let (status, _) = order("rocketLauncher", 100_001).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = order("rocketLauncher", 2).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let queue = format!("/api/shipyard/{}/queue", planet.id);
+    let (_, body) = call("GET", queue.clone(), player_token.clone(), None).await;
+    assert_eq!(body["data"][0]["status"], "queued");
+    assert_eq!(body["data"][1]["shipType"], "rocketLauncher");
+    assert_eq!(body["data"][1]["status"], "waiting");
+
+    let cancel = format!("{queue}/{dome}/cancel");
+    let (status, _) = call("POST", cancel.clone(), rival_token.clone(), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call("POST", cancel.clone(), player_token.clone(), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["cancelled"], true);
+    assert_eq!(body["data"]["refundedMetal"], 10_000);
+    assert_eq!(body["data"]["refundedCrystal"], 10_000);
+    assert_eq!(body["data"]["delivered"], 0);
+    let (status, _) = call("POST", cancel, player_token.clone(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let build = format!("/api/planets/{}/build", planet.id);
+    let mine = Some(json!({"buildingType": "metalMine"}));
+    let (_, body) = call("POST", build, player_token.clone(), mine).await;
+    let mine = body["data"]["queueId"].as_str().unwrap().to_string();
+    let cancel = format!("/api/planets/{}/build-queue/{mine}/cancel", planet.id);
+    let (status, body) = call("POST", cancel, player_token.clone(), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["refundedMetal"], 60);
+    assert!(body["data"].get("delivered").is_none());
+
+    client
+        .batch_execute("UPDATE planets SET research_lab = 1, crystal = 5000, deuterium = 5000")
+        .await
+        .unwrap();
+    let start = "/api/research/start".to_string();
+    let technology = Some(json!({"technologyType": "computerTechnology"}));
+    let (status, body) = call("POST", start, player_token.clone(), technology).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let research = body["data"]["queueId"].as_str().unwrap().to_string();
+    let cancel = format!("/api/research/queue/{research}/cancel");
+    let (status, _) = call("POST", cancel.clone(), rival_token, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call("POST", cancel, player_token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["refundedCrystal"], 400);
+    assert_eq!(body["data"]["refundedDeuterium"], 600);
+}

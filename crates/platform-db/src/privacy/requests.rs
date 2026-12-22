@@ -27,6 +27,8 @@ impl Database {
                     AND to_regclass('public.privacy_erasure_executions') IS NOT NULL
                     AND to_regclass('public.privacy_execution_events') IS NOT NULL
                     AND to_regclass('public.privacy_retention_runs') IS NOT NULL
+                    AND to_regclass('public.privacy_restriction_events') IS NOT NULL
+                    AND to_regclass('public.privacy_retention_settings') IS NOT NULL
                     AND to_regclass('public.idx_gdpr_requests_idempotency') IS NOT NULL
                     AND to_regclass('public.idx_privacy_outbox_claim') IS NOT NULL
                     AND EXISTS (
@@ -104,16 +106,17 @@ impl Database {
         // Serialize request creation per tenant subject. The exact
         // idempotency replay is resolved before the active-request bound so a
         // retried network request always receives its original durable row.
-        transaction
+        let already_restricted: bool = transaction
             .query_opt(
-                "SELECT id FROM users
+                "SELECT privacy_restriction_active FROM users
                  WHERE universe_id = $1 AND id = $2
                  FOR UPDATE",
                 &[&input.universe_id, &input.user_id],
             )
             .await
             .map_err(database_error)?
-            .ok_or(PrivacyError::NotFound)?;
+            .ok_or(PrivacyError::NotFound)?
+            .get("privacy_restriction_active");
         if let Some(row) = transaction
             .query_opt(
                 "SELECT id, universe_id, user_id, request_type, status,
@@ -171,18 +174,21 @@ impl Database {
             ));
         }
 
+        if input.request_type == PrivacyRequestType::Restriction && already_restricted {
+            return Err(PrivacyError::Conflict("a restriction is already active"));
+        }
+
         let inserted = transaction
             .query_opt(
                 "INSERT INTO gdpr_requests (
                     universe_id, user_id, request_type, status, idempotency_key,
                     request_source, requester_ip_digest, request_payload_ciphertext,
                     payload_key_id, payload_nonce, payload_sha256,
-                    cooling_off_until, retention_until
+                    cooling_off_until
                  ) VALUES (
                     $1, $2, $3::TEXT, $4::TEXT, $5, $6, $7, $8, $9, $10, $11,
                     CASE WHEN $3::TEXT = 'erasure'
-                        THEN now() + ($12::BIGINT * interval '1 second') ELSE NULL END,
-                    now() + interval '6 years'
+                        THEN now() + ($12::BIGINT * interval '1 second') ELSE NULL END
                  )
                  ON CONFLICT (universe_id, user_id, idempotency_key) DO NOTHING
                  RETURNING id, universe_id, user_id, request_type, status,

@@ -2,7 +2,7 @@
 
 use tokio_postgres::Transaction;
 
-use super::types::{ArrivalDisposition, ClaimedMission};
+use super::types::{db_error_text, ArrivalDisposition, ClaimedMission};
 use crate::DbResult;
 
 pub(crate) async fn resolve_harvest(
@@ -22,7 +22,7 @@ pub(crate) async fn resolve_harvest(
             ],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     let Some(row) = row else {
         return Ok(ArrivalDisposition::Returning(serde_json::json!({
             "mission": "harvest", "collected": {"metal": 0, "crystal": 0, "deuterium": 0}
@@ -53,7 +53,7 @@ pub(crate) async fn resolve_harvest(
             ],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     transaction
         .execute(
             "UPDATE fleets SET cargo_metal = cargo_metal + $2,
@@ -63,7 +63,7 @@ pub(crate) async fn resolve_harvest(
             &[&mission.id, &take_metal, &take_crystal, &take_deuterium],
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(db_error_text)?;
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": "harvest",
         "collected": {"metal": take_metal, "crystal": take_crystal, "deuterium": take_deuterium}

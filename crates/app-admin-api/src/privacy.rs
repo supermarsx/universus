@@ -6,13 +6,14 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Extension, Json, Router,
 };
 use platform_db::{
     Database, PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyAdminRequestDetail,
     PrivacyAdminRequestFilter, PrivacyError, PrivacyExecutionEventRow, PrivacyRequestEventRow,
-    PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType, PrivacyRetentionAudit,
+    PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType, PrivacyRestrictionReleaseActor,
+    PrivacyRestrictionState, PrivacyRetentionAudit, PrivacyRetentionSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,26 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new(
         "POST",
         "/api/admin/privacy/retention/run",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/retention/settings",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "PUT",
+        "/api/admin/privacy/retention/settings",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/restrictions/:user_id",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/restrictions/:user_id/release",
         AdminPolicy::LiveTenantAdmin,
     ),
 ];
@@ -65,6 +86,22 @@ pub fn router(database: Database) -> Router {
             post(record_decision),
         )
         .route("/api/admin/privacy/retention/run", post(run_retention))
+        .route(
+            "/api/admin/privacy/retention/settings",
+            get(retention_settings),
+        )
+        .route(
+            "/api/admin/privacy/retention/settings",
+            put(update_retention_settings),
+        )
+        .route(
+            "/api/admin/privacy/restrictions/:user_id",
+            get(restriction_state),
+        )
+        .route(
+            "/api/admin/privacy/restrictions/:user_id/release",
+            post(release_restriction),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_live_tenant_admin,
@@ -258,6 +295,117 @@ async fn run_retention(
         "requestPayloadsRedacted": result.request_payloads_redacted,
         "outboxRowsDeleted": result.outbox_rows_deleted
     }))
+}
+
+async fn retention_settings(
+    State(state): State<PrivacyAdminState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+) -> Response {
+    match state
+        .database
+        .privacy_retention_settings(admin.universe_id)
+        .await
+    {
+        Ok(settings) => success(&retention_settings_payload(settings)),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetentionSettingsBody {
+    evidence_retention_months: i32,
+    reason_code: String,
+}
+
+async fn update_retention_settings(
+    State(state): State<PrivacyAdminState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Json(body): Json<RetentionSettingsBody>,
+) -> Response {
+    match state
+        .database
+        .set_privacy_evidence_retention(
+            admin.universe_id,
+            admin.user_id,
+            body.evidence_retention_months,
+            &body.reason_code,
+        )
+        .await
+    {
+        Ok(settings) => success(&retention_settings_payload(settings)),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+async fn restriction_state(
+    State(state): State<PrivacyAdminState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Path(user_id): Path<i32>,
+) -> Response {
+    match state
+        .database
+        .privacy_restriction_state(admin.universe_id, user_id)
+        .await
+    {
+        Ok(restriction) => success(&restriction_payload(user_id, &restriction)),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReleaseRestrictionBody {
+    reason_code: String,
+}
+
+async fn release_restriction(
+    State(state): State<PrivacyAdminState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<ReleaseRestrictionBody>,
+) -> Response {
+    match state
+        .database
+        .release_privacy_restriction(
+            admin.universe_id,
+            user_id,
+            PrivacyRestrictionReleaseActor::Admin {
+                user_id: admin.user_id,
+            },
+            &body.reason_code,
+        )
+        .await
+    {
+        Ok(restriction) => success(&restriction_payload(user_id, &restriction)),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+fn retention_settings_payload(settings: PrivacyRetentionSettings) -> serde_json::Value {
+    serde_json::json!({
+        "evidenceRetentionMonths": settings.evidence_retention_months,
+        "changedByAdminId": settings.changed_by_admin_id,
+        "changedAtUnix": settings.changed_at_unix
+    })
+}
+
+fn restriction_payload(user_id: i32, state: &PrivacyRestrictionState) -> serde_json::Value {
+    serde_json::json!({
+        "userId": user_id,
+        "active": state.active,
+        "restrictedAtUnix": state.restricted_at_unix,
+        "releaseAllowed": state.release_allowed,
+        "events": state.events.iter().map(|event| serde_json::json!({
+            "id": event.id,
+            "requestId": event.request_id,
+            "action": event.action,
+            "actorType": event.actor_type,
+            "actorUserId": event.actor_user_id,
+            "reasonCode": event.reason_code,
+            "createdAtUnix": event.created_at_unix
+        })).collect::<Vec<_>>()
+    })
 }
 
 fn request_payload(request: &PrivacyRequestRow) -> serde_json::Value {
