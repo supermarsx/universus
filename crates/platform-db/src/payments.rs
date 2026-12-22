@@ -81,7 +81,13 @@ impl From<NotifyError> for PurchaseError {
 
 impl From<PremiumShopError> for PurchaseError {
     fn from(error: PremiumShopError) -> Self {
-        Self::Database(error.to_string())
+        match error {
+            // Codes and sales refuse in the same words as in the shop.
+            PremiumShopError::Conflict(code) => Self::Refused(code),
+            PremiumShopError::EmailUnverified => Self::EmailUnverified,
+            PremiumShopError::NotFound(_) => Self::NotFound,
+            error => Self::Database(error.to_string()),
+        }
     }
 }
 

@@ -13,6 +13,7 @@ mod holdings;
 mod mutes;
 mod payments;
 mod players;
+mod promotions;
 mod settings;
 mod views;
 
@@ -30,6 +31,7 @@ pub use cases::*;
 pub use figures::*;
 pub use payments::*;
 pub use players::*;
+pub use promotions::*;
 pub use settings::*;
 pub use views::*;
 
@@ -210,6 +212,8 @@ pub enum StaffChange {
     },
     /// The shop and payments with money.
     Payment(PaymentChange),
+    /// Codes, sales, cosmetics and the Matrix.
+    Promotion(PromotionChange),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,6 +290,7 @@ impl StaffChange {
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
             Self::Payment(change) => change.name(),
+            Self::Promotion(change) => change.name(),
         }
     }
 
@@ -319,6 +324,7 @@ impl StaffChange {
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
             Self::Payment(change) => change.permission(),
+            Self::Promotion(change) => change.permission(),
         }
     }
 
@@ -358,6 +364,8 @@ impl StaffChange {
                 )
             }
             Self::Payment(change) => change.is_destructive(),
+            // Each changes prices or what is given away.
+            Self::Promotion(_) => true,
             _ => false,
         }
     }
@@ -533,6 +541,7 @@ impl StaffChange {
                 owned("view", view_id.to_string(), row)
             }
             Self::Payment(change) => change.target(&**client).await,
+            Self::Promotion(change) => change.target(&**client).await,
         }
     }
 
@@ -628,6 +637,7 @@ impl StaffChange {
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
             Self::Payment(change) => change.apply(work).await,
+            Self::Promotion(change) => change.apply(work).await,
         }
     }
 }
@@ -715,7 +725,7 @@ impl Database {
         match done {
             Ok(Ok(done)) => {
                 // Known only now for something that was just created.
-                for created in ["incidentId", "createdUniverseId"] {
+                for created in ["incidentId", "createdUniverseId", "saleId"] {
                     if let Some(id) = done.answer.get(created) {
                         action.set_target_id(id);
                     }

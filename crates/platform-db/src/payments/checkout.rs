@@ -13,7 +13,8 @@ use super::{
     mode_key, parse_provider, read_record, PaymentOrderRow, PaymentSettings, PurchaseError,
     ORDER_COLUMNS, SETTINGS,
 };
-use crate::{email_is_verified, Database};
+use crate::promotions::{quote, record_use, running_sales, Priced, SaleTarget, UsedFor};
+use crate::{email_is_verified, Database, RunningSale};
 
 /// How long an unpaid page at the gateway is valid, where it can be set.
 const CHECKOUT_SECONDS: i64 = 2 * 3600;
@@ -43,7 +44,10 @@ pub struct PaymentLimit {
 
 #[derive(Debug, Clone)]
 pub struct PaymentOffer {
+    /// With the prices of now.
     pub packs: Vec<PaymentPack>,
+    /// The sales behind those prices.
+    pub sales: Vec<RunningSale>,
     pub limits: Vec<PaymentLimit>,
     /// Gateways that can be used now. Empty: nothing can be bought.
     pub providers: Vec<(Provider, Mode)>,
@@ -64,6 +68,15 @@ pub struct PaymentOrderInput {
     pub accepts_immediate_delivery: bool,
     pub is_old_enough: bool,
     pub locale: Locale,
+}
+
+/// What a buyer adds to an order to pay less.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PaymentOrderDiscount {
+    pub promo_code: Option<String>,
+    /// The price that the buyer saw. It decides nothing; if the real one is
+    /// another, the order is refused with `price_changed`.
+    pub shown_minor: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -187,7 +200,18 @@ impl Database {
                 .retain(|(currency, _)| limits.iter().any(|limit| limit.currency == *currency));
         }
         packs.retain(|pack| !pack.prices.is_empty());
+        let sales = running_sales(&**client, &[SaleTarget::Pack]).await?;
+        for sale in &sales {
+            for pack in packs.iter_mut().filter(|pack| pack.code == sale.code) {
+                for (currency, price) in &mut pack.prices {
+                    if sale.currency.as_deref() == Some(currency.as_str()) {
+                        *price = sale.price;
+                    }
+                }
+            }
+        }
         Ok(PaymentOffer {
+            sales,
             providers: gateways
                 .available()
                 .filter(|gateway| usable(gateways, gateway.provider(), &settings).is_ok())
@@ -209,6 +233,46 @@ impl Database {
         user_id: i32,
         input: &PaymentOrderInput,
     ) -> Result<PaymentCheckout, PurchaseError> {
+        let discount = PaymentOrderDiscount::default();
+        self.create_discounted_payment_order(
+            gateways, site_url, shard_id, user_id, input, &discount,
+        )
+        .await
+    }
+
+    /// [`Self::create_payment_order`] with a promotion code. The code, or a
+    /// piece of a sale, is held until the order is paid or given up.
+    pub async fn create_discounted_payment_order(
+        &self,
+        gateways: &Gateways,
+        site_url: &str,
+        shard_id: &str,
+        user_id: i32,
+        input: &PaymentOrderInput,
+        discount: &PaymentOrderDiscount,
+    ) -> Result<PaymentCheckout, PurchaseError> {
+        let work = self.place_payment_order(gateways, shard_id, user_id, input, discount);
+        let order_id =
+            if discount.promo_code.is_some() {
+                self.with_code_attempt(user_id, work, |error| {
+                matches!(error, PurchaseError::Refused(code) if code.starts_with("code_"))
+            })
+            .await?
+            } else {
+                work.await?
+            };
+        self.open_payment_checkout(gateways, site_url, user_id, order_id, input.locale)
+            .await
+    }
+
+    async fn place_payment_order(
+        &self,
+        gateways: &Gateways,
+        shard_id: &str,
+        user_id: i32,
+        input: &PaymentOrderInput,
+        discount: &PaymentOrderDiscount,
+    ) -> Result<i64, PurchaseError> {
         if !(8..=64).contains(&input.command_id.len()) || !input.command_id.is_ascii() {
             return Err(PurchaseError::Invalid("command_id"));
         }
@@ -249,14 +313,13 @@ impl Database {
                     shard_id,
                     user_id,
                     input,
+                    discount,
                 )
                 .await?
             }
         };
         transaction.commit().await?;
-        drop(client);
-        self.open_payment_checkout(gateways, site_url, user_id, order_id, input.locale)
-            .await
+        Ok(order_id)
     }
 
     /// Leads the buyer to the gateway's page, for a new order or again for one
@@ -465,6 +528,7 @@ async fn insert_order(
     shard_id: &str,
     user_id: i32,
     input: &PaymentOrderInput,
+    discount: &PaymentOrderDiscount,
 ) -> Result<i64, PurchaseError> {
     if !email_is_verified(transaction, user_id).await? {
         return Err(PurchaseError::EmailUnverified);
@@ -506,7 +570,20 @@ async fn insert_order(
         .await?
         .ok_or(PurchaseError::NotFound)?;
     let dark_matter: i32 = pack.get("dark_matter");
-    let amount_minor: i64 = pack.get("amount_minor");
+    let priced = Priced {
+        target: SaleTarget::Pack,
+        code: &input.pack,
+        currency: Some(&input.currency),
+        regular: pack.get("amount_minor"),
+    };
+    let quote = quote(transaction, user_id, priced, discount.promo_code.as_deref()).await?;
+    let amount_minor = quote.price;
+    if discount
+        .shown_minor
+        .is_some_and(|shown| shown != amount_minor)
+    {
+        return Err(PurchaseError::Refused("price_changed"));
+    }
     let amount = input
         .currency
         .parse()
@@ -593,6 +670,7 @@ async fn insert_order(
         )
         .await?
         .get("id");
+    record_use(transaction, user_id, &quote, UsedFor::Order(id)).await?;
     Ok(id)
 }
 

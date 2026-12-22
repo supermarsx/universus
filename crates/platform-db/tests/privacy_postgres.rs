@@ -3021,3 +3021,79 @@ async fn an_erasure_covers_battle_and_espionage_reports() {
         assert_eq!(left.get::<_, i64>(1), spying_left);
     }
 }
+
+/// COS-002: nobody sees what an erased account wore, and a code that it used
+/// does not become good again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn erasure_takes_cosmetics_and_matrix_progress() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let subject = actors.subject;
+    client
+        .batch_execute(&format!(
+            "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, worn)
+             VALUES ({subject}, 'matrix-badge', 'badge', 'promotion', TRUE);
+             INSERT INTO matrix_progress (user_id, source, points) VALUES ({subject}, 'visit', 10);
+             INSERT INTO matrix_claims (user_id, level) VALUES ({subject}, 1);
+             INSERT INTO promotion_attempts (user_id) VALUES ({subject});
+             INSERT INTO promotion_codes (code, kind, amount, starts_at, ends_at, max_uses)
+             VALUES ('ONCE', 'dark_matter', 5, now(), now() + INTERVAL '1 day', 1);
+             INSERT INTO shop_discount_uses (user_id, code_id, command_id, state)
+             SELECT {subject}, id, 'command-1', 'used' FROM promotion_codes;"
+        ))
+        .await
+        .unwrap();
+    let worn = database
+        .worn_cosmetics(actors.admin_one, &[subject])
+        .await
+        .unwrap();
+    assert_eq!(worn.len(), 1);
+
+    queue_approved_erasure(&database, &actors, "erasure-cosmetics").await;
+    let claimed = database
+        .claim_privacy_jobs("cosmetics-worker", Some(1), 1, 30)
+        .await
+        .unwrap();
+    database
+        .complete_privacy_erasure_job(
+            claimed[0].id,
+            "cosmetics-worker",
+            &CommunicationEvidenceKey::new(vec![90; 32]).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(subject_erased(&client, subject).await);
+    assert!(database
+        .worn_cosmetics(actors.admin_one, &[subject])
+        .await
+        .unwrap()
+        .is_empty());
+    for table in [
+        "player_cosmetics",
+        "matrix_progress",
+        "matrix_claims",
+        "promotion_attempts",
+        "shop_discount_uses",
+    ] {
+        let left: i64 = client
+            .query_one(
+                &format!("SELECT COUNT(*) FROM {table} WHERE user_id = $1"),
+                &[&subject],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(left, 0, "{table}");
+    }
+    let uses: i64 = client
+        .query_one(
+            "SELECT COUNT(*) FROM shop_discount_uses WHERE state = 'used'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(uses, 1, "the code stays used up");
+}

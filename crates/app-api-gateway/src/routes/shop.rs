@@ -56,7 +56,7 @@ pub(super) fn email_unverified() -> Rejection {
     .into()
 }
 
-fn failed(error: PremiumShopError) -> Rejection {
+pub(super) fn failed(error: PremiumShopError) -> Rejection {
     match error {
         PremiumShopError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PremiumShopError::NotFound(what) => not_found(&format!("Unknown {what}")),
@@ -65,6 +65,11 @@ fn failed(error: PremiumShopError) -> Rejection {
             StatusCode::CONFLICT,
             "insufficient_funds",
             "Not enough Dark Matter",
+        ),
+        PremiumShopError::Conflict("too_many_attempts") => refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "Too many codes were tried; wait an hour",
         ),
         PremiumShopError::Conflict(code) => refusal(
             StatusCode::CONFLICT,
@@ -76,6 +81,11 @@ fn failed(error: PremiumShopError) -> Rejection {
                 "too_long" => "It is already active for the longest time possible",
                 "not_as_a_gift" => "This cannot be a gift",
                 "too_many_gifts" => "Too many gifts are waiting for an answer",
+                "already_owned" => "You own this already",
+                "matrix_level_too_low" => "Your Matrix level is too low for this",
+                "level_not_reached" => "This level is not reached yet",
+                other if other.starts_with("code_") => code_message(other),
+                "discount_needs_a_purchase" => "Enter this code when you buy something",
                 "gift_closed" => "This gift was already answered or has expired",
                 _ => "This is not possible now",
             },
@@ -88,6 +98,17 @@ fn failed(error: PremiumShopError) -> Rejection {
     .into()
 }
 
+/// Why a promotion code was refused, for purchases in Dark Matter and money.
+pub(super) fn code_message(code: &str) -> &'static str {
+    match code {
+        "code_expired" => "This code has expired",
+        "code_used_up" => "This code has been used up",
+        "code_already_used" => "You have used this code already",
+        "code_not_applicable" => "This code is not for this purchase",
+        _ => "This code is not valid",
+    }
+}
+
 async fn shop_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
@@ -98,7 +119,15 @@ async fn shop_handler(
         .map_err(failed)?;
     Ok(success(json!({
         "balance": view.balance,
-        "items": view.items.iter().map(|item| item.as_json()).collect::<Vec<_>>(),
+        "items": view.items.iter().map(|item| {
+            let mut shown = item.as_json();
+            if let Some(sale) = view.sales.iter().find(|sale| sale.code == item.code) {
+                shown["regularPrice"] = sale.regular_price.into();
+                shown["saleEndsAt"] = sale.ends_at_unix.into();
+                shown["stockLeft"] = json!(sale.stock_left);
+            }
+            shown
+        }).collect::<Vec<_>>(),
         "effects": view.effects.iter().map(|effect| json!({
             "item": effect.item_code,
             "group": effect.group,
@@ -153,6 +182,7 @@ struct PurchaseRequest {
     price: i32,
     planet_id: Option<i32>,
     gift_to: Option<String>,
+    promo_code: Option<String>,
 }
 
 async fn purchase_handler(
@@ -162,7 +192,7 @@ async fn purchase_handler(
 ) -> Handled {
     let Json(input) = body.map_err(|_| bad_request("Invalid purchase"))?;
     let answer = connected(database)?
-        .buy_premium_item(
+        .buy_premium_item_with_code(
             player(&user)?,
             &PremiumPurchaseInput {
                 command_id: input.command_id,
@@ -171,6 +201,7 @@ async fn purchase_handler(
                 planet_id: input.planet_id,
                 gift_to: input.gift_to,
             },
+            input.promo_code.as_deref(),
         )
         .await
         .map_err(failed)?;
