@@ -102,6 +102,7 @@ impl Database {
             &transaction,
             account_id,
             input.max_active_sessions.saturating_sub(1),
+            proof.staff_site,
         )
         .await?;
 
@@ -110,11 +111,11 @@ impl Database {
                 "INSERT INTO auth_sessions (
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
                     device_label, ip_digest, user_agent_digest, expires_at,
-                    authenticated_at, second_factor_at
+                    authenticated_at, second_factor_at, staff_site
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                            now() + ($9::BIGINT * interval '1 second'),
                            CASE WHEN NOT $11 THEN now() END,
-                           CASE WHEN $10 THEN now() END)
+                           CASE WHEN $10 THEN now() END, $12)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
@@ -128,6 +129,7 @@ impl Database {
                     &input.refresh_expiry_seconds,
                     &proof.second_factor,
                     &proof.needs_step_up,
+                    &proof.staff_site,
                 ],
             )
             .await
@@ -363,6 +365,7 @@ impl Database {
                         factor.user_id IS NOT NULL AS second_factor_enrolled,
                         COALESCE(session.second_factor_at >= factor.confirmed_at, FALSE)
                             AS second_factor_verified,
+                        session.staff_site,
                         session.last_used_at <= now() - ($5::BIGINT * interval '1 second')
                             AS touch
                  FROM auth_sessions AS session
@@ -423,6 +426,7 @@ impl Database {
                         minimum_age: row.get("minimum_age"),
                     }),
             },
+            staff_site: row.get("staff_site"),
         }))
     }
 
@@ -465,7 +469,7 @@ impl Database {
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let rows = client
             .query(
-                "SELECT session_id, device_label,
+                "SELECT session_id, device_label, staff_site,
                         EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
                         EXTRACT(EPOCH FROM last_used_at)::BIGINT AS last_used_at_unix,
                         EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix,
@@ -659,15 +663,17 @@ async fn cap_active_sessions(
     transaction: &Transaction<'_>,
     account_id: i32,
     sessions_to_keep: usize,
+    staff_site: bool,
 ) -> Result<(), AuthSessionError> {
     let keep = i64::try_from(sessions_to_keep).unwrap_or(i64::MAX);
     let rows = transaction
         .query(
             "SELECT session_id FROM auth_sessions
              WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+               AND staff_site = $3
              ORDER BY last_used_at DESC, created_at DESC, session_id DESC
              OFFSET $2",
-            &[&account_id, &keep],
+            &[&account_id, &keep, &staff_site],
         )
         .await
         .map_err(database_error)?;
@@ -745,5 +751,6 @@ fn map_session_view(row: &Row) -> AuthSessionView {
         last_used_at_unix: row.get("last_used_at_unix"),
         expires_at_unix: row.get("expires_at_unix"),
         revoked_at_unix: row.get("revoked_at_unix"),
+        staff_site: row.get("staff_site"),
     }
 }

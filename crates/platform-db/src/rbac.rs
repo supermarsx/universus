@@ -10,6 +10,7 @@ mod audit_log;
 mod host;
 mod provider_roles;
 mod roles;
+mod site_address;
 
 pub use access::*;
 pub use action::*;

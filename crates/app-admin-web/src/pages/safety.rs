@@ -1,5 +1,5 @@
-//! Moderation, anti-cheat and appeals. No pages yet.
+//! Reports, cases and approvals.
 
-use super::AdminRoute;
+use super::AdminPage;
 
-pub(crate) const ROUTES: &[AdminRoute] = &[];
+pub(crate) const PAGES: &[AdminPage] = &[];

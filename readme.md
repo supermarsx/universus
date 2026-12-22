@@ -13,6 +13,7 @@ This repository now hosts the fully Rust-based Universus platform. All runtime s
 - `rust-api-gateway` (`crates/app-api-gateway`): replaces the old `backend` REST surface.
 - `rust-realtime-gateway` (`crates/app-realtime-gateway`): websocket/realtime endpoints, chat moderation.
 - `rust-web-frontend` (`crates/app-web-frontend`): server-rendered UI listening on port `8080`.
+- `rust-admin-web` (`crates/app-admin-web`): the admin site at a secret address, on a port of its own or on that of the player site.
 - `rust-admin-api`, `rust-bot-api`, `rust-sms-api`: scoped admin, bot, and SMS APIs.
 - Worker fleet (`rust-scheduler-worker`, `rust-sharding-worker`, `rust-privacy-worker`, `rust-analytics-worker`, `rust-email-worker`, `rust-bot-worker`): asynchronous schedulers, durable GDPR/export processing, analytics, email, and bot loops.
 - Shared platform crates (`platform-*`, `game-*`, `adapter-*`): persistence, domain logic, adapter integration.
@@ -30,7 +31,8 @@ You need Docker with Compose 2.24.4 or later, and nothing else. Run these from t
    docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build --wait
    ```
 3. Open http://localhost:8080 and register. Use `localhost`, not `127.0.0.1`: live updates accept only that origin.
-4. Stop. Add `-v` to delete the data as well:
+4. For the admin site, see "First administrator" in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+5. Stop. Add `-v` to delete the data as well:
    ```
    docker compose -f docker-compose.yml -f docker-compose.local.yml down
    ```
@@ -42,13 +44,14 @@ You need Docker with Compose 2.24.4 or later, and nothing else. Run these from t
 | Game | http://localhost:8080 | `WEB_PORT` |
 | API gateway | http://localhost:3300 | `API_PORT` |
 | Admin API | http://localhost:4302 | `ADMIN_PORT` |
+| Admin site | shown by `docker compose exec rust-admin-api service staff address` | `ADMIN_WEB_PORT` |
 | Bot API | http://localhost:4301 | `BOT_PORT` |
 | SMS API | http://localhost:4303 | `SMS_PORT` |
 | Realtime gateway | http://localhost:4304 | `REALTIME_PORT` |
 
 With the local file every port is published on `127.0.0.1` only. PostgreSQL, Redis, RabbitMQ and monitoring always are. Locally, email and SMS have no provider, so messages queue and are never delivered.
 
-If you already have a `postgres_data` volume from an earlier `.env`, its old password still applies: remove the volume, if you do not need the data, or keep the old `.env`.
+If you already have a `postgres_data` volume from an earlier `.env`, its old password still applies: remove the volume, if you do not need the data, or keep the old `.env`. An `.env` from before the admin site also needs `DATABASE_SERVICE_PASSWORD`; see "Database roles" in docs/DEPLOYMENT.md.
 
 ## Local development & validation
 - Run `scripts/rust/run-cutover-validation.ps1` (workspace `cargo check`, parity tests, scheduler/shard stress tests).

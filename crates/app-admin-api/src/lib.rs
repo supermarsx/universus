@@ -23,6 +23,7 @@ pub mod promotions;
 pub mod rbac;
 pub mod response;
 pub mod shards;
+pub mod site_address;
 pub mod state;
 pub mod universes;
 
@@ -36,6 +37,7 @@ pub const PUBLIC_POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("GET", "/health", AdminPolicy::Public),
     RoutePolicy::new("GET", "/ready", AdminPolicy::Public),
     RoutePolicy::new("GET", "/status", AdminPolicy::Public),
+    RoutePolicy::new("GET", site_address::DIGEST_PATH, AdminPolicy::Public),
 ];
 
 /// The authorization table of the whole service, assembled from the modules.
@@ -59,6 +61,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         promotions::POLICIES,
         rbac::POLICIES,
         shards::POLICIES,
+        site_address::POLICIES,
         universes::POLICIES,
     ]
     .concat()
@@ -83,6 +86,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(promotions::router())
         .merge(rbac::router())
         .merge(shards::router())
+        .merge(site_address::router())
         .merge(universes::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -95,6 +99,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(service_status))
         .route("/ready", get(service_status))
         .route("/status", get(service_status))
+        .route("/api/admin/site-address", get(site_address::digest))
         .merge(admin_router)
         .with_state(state)
         .merge(privacy_router)

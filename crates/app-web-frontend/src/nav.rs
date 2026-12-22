@@ -377,9 +377,7 @@ mod tests {
     /// give it away, not even to an admin.
     #[tokio::test]
     async fn no_player_page_reveals_the_admin_address() {
-        let mut state = test_state();
-        state.admin_base_path = "/ops-7f3a".to_string();
-        let app = crate::build_router_with_state(state);
+        let app = test_router();
         let mut paths: Vec<_> = pages::routes().iter().map(|entry| entry.path).collect();
         paths.extend(["/api/nav", "/nowhere", "/health"]);
         for token in [user_token(), admin_token()] {
@@ -397,27 +395,13 @@ mod tests {
                 let headers = format!("{:?}", response.headers());
                 let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
                 let body = String::from_utf8_lossy(&body).to_lowercase();
-                assert!(!body.contains("ops-7f3a"), "{path}");
                 assert!(!body.contains("/admin"), "{path}");
-                assert!(!headers.contains("ops-7f3a"), "{path}");
+                assert!(!headers.to_lowercase().contains("/admin"), "{path}");
             }
         }
         for script in [&*crate::client::CLIENT_JS, &*crate::client::GALLERY_JS] {
             assert!(!script.to_lowercase().contains("/admin"));
         }
-        // Admin pages do link to each other.
-        let response = app
-            .oneshot(
-                Request::get("/ops-7f3a/dashboard")
-                    .header("Authorization", format!("Bearer {}", admin_token()))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
-        assert!(String::from_utf8_lossy(&body).contains(r#"href="/ops-7f3a/users""#));
     }
 
     #[tokio::test]

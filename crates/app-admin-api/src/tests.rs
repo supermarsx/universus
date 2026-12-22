@@ -54,7 +54,10 @@ struct Site {
 impl Site {
     async fn open() -> Self {
         let db = TestDatabase::create().await;
-        let app = build_router(AppState::new(db.database()));
+        let database = db.database();
+        // As the service does at its start.
+        database.ensure_admin_site_address().await.unwrap();
+        let app = build_router(AppState::new(database));
         Self { db, app }
     }
 
@@ -260,6 +263,7 @@ fn only_known_routes_need_no_permission() {
             "GET /health",
             "GET /ready",
             "GET /status",
+            "GET /api/admin/site-address",
             "GET /api/admin/session",
             "POST /api/admin/session",
             "DELETE /api/admin/session",

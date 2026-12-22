@@ -261,18 +261,21 @@ async fn unknown_pages_are_404_with_the_site_around_them() {
     }
 }
 
+/// The admin site is at a secret address or nowhere: `tests/admin-security`.
 #[tokio::test]
-async fn shared_admin_pages_need_an_admin() {
+async fn the_old_admin_addresses_are_unknown_pages_for_everybody() {
     let site = site();
+    let unknown = open(&site, "/nowhere", None, "en-US").await;
     for path in ADMIN {
-        for (role, expected) in [
-            (None, StatusCode::NOT_FOUND),
-            (Some("player"), StatusCode::NOT_FOUND),
-            (Some("admin"), StatusCode::OK),
-            (Some("superadmin"), StatusCode::OK),
-        ] {
+        for role in [None, Some("player"), Some("admin"), Some("superadmin")] {
             let answer = open(&site, path, role, "en-US").await;
-            assert_eq!(answer.status, expected, "{path} {role:?}");
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path} {role:?}");
         }
+        let answer = open(&site, path, None, "en-US").await;
+        assert_eq!(
+            answer.html.replace(path, "/nowhere"),
+            unknown.html,
+            "{path}"
+        );
     }
 }

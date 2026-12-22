@@ -1024,6 +1024,7 @@ impl AccountRepository {
                     second_factor_verified: false,
                     second_factor_enrolled: false,
                     conditions: Default::default(),
+                    staff_site: false,
                 }))
             }
             AccountBackend::Unavailable(message) => {
@@ -1082,6 +1083,7 @@ impl AccountRepository {
                     .values()
                     .filter(|session| session.user_id == account_id)
                     .map(|session| AuthSessionView {
+                        staff_site: false,
                         session_id: session.session_id.clone(),
                         device_label: session.device_label.clone(),
                         created_at_unix: session.created_at_unix,

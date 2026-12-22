@@ -64,7 +64,7 @@
 5. **Build and run Rust services**:
    ```bash
    cargo build --workspace
-   docker compose up -d rust-api-gateway rust-realtime-gateway rust-web-frontend rust-admin-api rust-bot-api rust-sms-api
+   docker compose up -d rust-api-gateway rust-realtime-gateway rust-web-frontend rust-admin-api rust-admin-web rust-bot-api rust-sms-api
    ```
 
 6. **Access the game**:
@@ -82,7 +82,7 @@ DATABASE_URL=postgres://postgres:<url-encoded-password>@localhost:5432/universus
 POSTGRES_DB=universus_rpg
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=<long-random-password>
-DATABASE_URL_INTERNAL=postgres://postgres:<url-encoded-password>@database:5432/universus_rpg
+DATABASE_SERVICE_PASSWORD=<openssl rand -hex 24>
 
 # Redis
 REDIS_URL=redis://localhost:6379
@@ -98,8 +98,27 @@ WEB_PORT=8080
 COOKIE_SECURE=true
 ```
 
-The password represented in both URLs must be the URL-encoded form of
+The password in `DATABASE_URL` must be the URL-encoded form of
 `POSTGRES_PASSWORD`.
+
+### Database roles
+
+`POSTGRES_USER` owns the tables. Only `database-migrate` and your own tools use
+it. The services sign in as `universus_service`, a member of `universus_app`:
+they can read and write rows, but cannot change tables, migration records or
+existing entries of the staff audit log. `database-migrate` creates that role
+after the migrations, and sets its password to `DATABASE_SERVICE_PASSWORD` at
+every start. To change the password, change the setting and run
+`docker compose up -d`.
+
+An installation from before this setting needs one step: add
+`DATABASE_SERVICE_PASSWORD` to `.env`, with letters and digits only, before the
+next `docker compose up -d`. Compose does not start without it. The old
+`DATABASE_URL_INTERNAL` is no longer read; remove it. No data moves.
+
+If your database is not the one from the Compose file, run
+`database/scripts/migrate-db.sh` and then `database/scripts/service-role.sh` as
+the owner, and give the services a `DATABASE_URL` with `universus_service`.
 
 The frontend rejects `COOKIE_SECURE=false` in production or staging unless
 `UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE=true` is also set. That override is
@@ -134,12 +153,14 @@ AUTH_JWT_PRIVATE_KEY_BASE64=<private-seed> # API gateway only
 AUTH_JWT_VERIFICATION_KEYS=primary-2026-07:<public-key>
 ```
 
-User access tokens carry all intentional user-facing audiences
-(`app-api-gateway`, `app-web-frontend`, `app-admin-api`, `app-bot-api`,
-`app-realtime-gateway`, `app-privacy-worker`, and `app-admin-web`; the
-privacy worker's is used by the gateway-forwarded export delivery flow, and
-`app-admin-web` by an admin site on an address of its own). Every verifier still requires its own
-audience.
+The gateway issues two kinds of access tokens. Those of players carry
+`AUTH_TOKEN_AUDIENCES`: `app-api-gateway`, `app-web-frontend`, `app-bot-api`,
+`app-realtime-gateway` and `app-privacy-worker` (for the gateway-forwarded export
+delivery flow). Those of the admin site carry `AUTH_STAFF_TOKEN_AUDIENCES`:
+`app-api-gateway`, `app-admin-api`, `app-admin-web` and `app-bot-api`. A player's
+token therefore opens nothing at the admin API, and the gateway refuses a token
+of the admin site on the routes of the game. Every verifier still requires its
+own audience.
 Refresh tokens have `purpose=refresh` and are accepted only by the refresh
 flow; API, admin, bot, and realtime authorization reject them.
 
@@ -203,13 +224,69 @@ now only follows the superadmin role. Create the first superadmin on the server:
 docker compose exec rust-admin-api service staff superadmin <username>
 ```
 
-It prints a code that works once, for one hour. Sign in to the game as that
-player, turn on two-step login, enter the code on the admin site and open an
-admin session. Later, `service staff list` shows all staff,
+It prints a code that works once, for one hour. Then show the address of the
+admin site, which is secret and appears nowhere else:
+
+```bash
+docker compose exec rust-admin-api service staff address
+```
+
+Open it and sign in with the email and password of that player. The site asks
+for the rest in turn: it turns on two-step sign-in with your authenticator app,
+shows recovery codes to keep, and asks for the code from the first command. An
+account without a password, made through Google or another provider, needs one
+first: use "Forgot password" in the game.
+
+Later, `service staff list` shows all staff,
 `service staff code <username>` prints a new code,
 `service staff reset-second-factor <username>` helps somebody who lost the
 authenticator, and `service staff allow-all-addresses` undoes an address list
 that locks everyone out.
+
+### Users of the containers
+
+The services run as user 10001 without any privileges, on a read-only file
+system. They keep nothing in files: planet pictures and the secret address of the
+admin site are in the database, so no volume of theirs needs a new owner.
+
+The token files of the email and SMS workers must be readable for that user.
+Compose mounts them with the owner and mode they have on the host. On Linux,
+also when you upgrade, run this once:
+
+```bash
+chmod 0700 secrets && chmod 0444 secrets/*.jwt
+```
+
+Only you can enter the directory then, so the files stay private on the host.
+
+### The admin site
+
+The admin site has a random address, `/<32 characters>`, made at the first start
+of the admin API. Every other address answers like a page that does not exist.
+The address is an extra layer. What protects the site are the staff role, the
+approved second factor, sessions that end after 15 minutes without use, and a new
+confirmation before dangerous changes.
+
+It runs in two ways, which can be on at the same time:
+
+- **On a port of its own** (`rust-admin-web`, `ADMIN_WEB_PORT`, 4305). Set
+  `ADMIN_SITE_URL` to the https address that your reverse proxy forwards to it.
+- **On the port of the player site**: set `ADMIN_SITE_SHARED_PORT=true`. It is
+  then below `PUBLIC_SITE_URL`.
+
+The reverse proxy must keep the `Host` header, and add TLS. A request that names
+another host gets an unknown page, and `rust-admin-web` says so in its log. A
+proxy that logs paths also logs the secret address: turn that off for the admin
+site, and keep those logs private in any case.
+
+If somebody may know the address, replace it, on the security page of the admin
+site or on the server:
+
+```bash
+docker compose exec rust-admin-api service staff rotate-address
+```
+
+The old address stops working at once, and all staff are signed out.
 
 ### Upgrading to migration 117
 

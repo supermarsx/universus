@@ -4,7 +4,7 @@
 use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 
-use app_admin_web::{AdminConfig, AdminMode};
+use app_admin_web::{AdminSite, AdminSiteConfig, SiteUrl};
 use platform_db::AuthSessionCreateInput;
 use platform_testkit::TestDatabase;
 
@@ -80,11 +80,39 @@ async fn sign_in(db: &TestDatabase, name: &str, role: Option<&str>) -> Account {
     Account { id, token }
 }
 
+/// The admin site on a port of its own. Returns the address of a page.
+async fn serve_admin_site(db: &TestDatabase, gateway: &str) -> String {
+    let database = db.database();
+    database.ensure_admin_site_address().await.unwrap();
+    let slug = database.host_admin_site_address().await.unwrap();
+    let admin_api = serve(app_admin_api::build_router(
+        app_admin_api::state::AppState::new(database),
+    ));
+    let (listener, address) = listen();
+    let site = AdminSite::new(AdminSiteConfig {
+        site_url: SiteUrl::parse("ADMIN_SITE_URL", &format!("http://{address}")).unwrap(),
+        admin_api_url: admin_api,
+        gateway_url: gateway.to_string(),
+        auth: platform_auth::AuthConfig::from_env(),
+        proxies: Default::default(),
+    });
+    while !site.ready().await {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let server = axum::Server::from_tcp(listener)
+        .unwrap()
+        .serve(app_admin_web::own_port_router(site).into_make_service());
+    tokio::spawn(async move { server.await.unwrap() });
+    format!("http://{address}/{slug}/security")
+}
+
 /// One admin route of each service.
 struct Services {
     admin: Vec<(&'static str, reqwest::Method, String)>,
     gateway: String,
     realtime: SocketAddr,
+    /// A page of the admin site that every staff member may open.
+    staff_page: String,
 }
 
 impl Services {
@@ -102,11 +130,7 @@ impl Services {
         ));
         std::env::set_var("API_GATEWAY_URL", &gateway);
         let bots = serve(app_bot_api::build_router());
-        let mode = AdminMode::OwnPort(Box::new(platform_auth::AuthConfig::from_env()));
-        let pages = serve(app_admin_web::router(
-            AdminConfig::new("/admin", mode).unwrap(),
-        ));
-        let page = app_admin_web::nav_links("/admin").next().unwrap().0;
+        let staff_page = serve_admin_site(db, &gateway).await;
         let running = tokio::spawn(app_realtime_gateway::serve());
         while tokio::net::TcpStream::connect(realtime).await.is_err() {
             assert!(!running.is_finished(), "realtime did not start");
@@ -125,13 +149,27 @@ impl Services {
                 Method::GET,
                 format!("http://{realtime}/api/realtime/events/recent"),
             ),
-            ("admin web", Method::GET, format!("{pages}{page}")),
         ];
         Self {
             admin,
             gateway,
             realtime,
+            staff_page,
         }
+    }
+
+    /// Whether the admin site lets the account in, with the token in its cookie.
+    async fn is_staff(&self, account: &Account) -> bool {
+        let status = reqwest::Client::new()
+            .get(&self.staff_page)
+            .header("cookie", format!("universus_staff={}", account.token))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16();
+        assert!([200, 401, 403].contains(&status), "admin web: {status}");
+        status == 200
     }
 
     /// Whether each service lets the account past its role check.
@@ -207,6 +245,14 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
     assert_eq!(services.admit(&flagged).await, services.all(false));
     // These services know admins only, so lower staff are players there.
     assert_eq!(services.admit(&moderator).await, services.all(false));
+    for (account, staff) in [
+        (&owner, true),
+        (&second, true),
+        (&flagged, false),
+        (&moderator, true),
+    ] {
+        assert_eq!(services.is_staff(account).await, staff, "{}", account.id);
+    }
 
     // A view of a player's account opens the game at the gateway, and nothing
     // anywhere else (ACT-011).
@@ -241,6 +287,7 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
     };
     assert_eq!(services.answers(&view.token).await, [200, 401, 401]);
     assert_eq!(services.admit(&view).await, services.all(false));
+    assert!(!services.is_staff(&view).await);
 
     // A change at the bot API is recorded before it begins, and needs a proof of
     // the last minutes (ADM-009, ADM-014).
@@ -294,6 +341,7 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
         .await
         .unwrap();
     assert_eq!(services.admit(&owner).await, services.all(false));
+    assert!(!services.is_staff(&owner).await);
 
     db.client()
         .await
@@ -304,4 +352,5 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
         .await
         .unwrap();
     assert_eq!(services.admit(&second).await, services.all(false));
+    assert!(!services.is_staff(&second).await);
 }

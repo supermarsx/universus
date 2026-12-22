@@ -20,6 +20,7 @@ mod live_session;
 mod permission;
 mod second_factor;
 mod site_url;
+mod staff_site;
 
 pub use action_token::*;
 pub use client_address::*;
@@ -27,6 +28,7 @@ pub use live_session::*;
 pub use permission::*;
 pub use second_factor::*;
 pub use site_url::*;
+pub use staff_site::*;
 
 // ---------------------------------------------------------------------------
 // AuthError

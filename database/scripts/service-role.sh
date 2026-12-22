@@ -1,0 +1,41 @@
+#!/bin/sh
+# Creates or updates universus_service, the login role of the services. It is a
+# member of universus_app, so it owns no table: it cannot change the staff audit
+# log, a table or a migration record. Run it after the migrations, as the owner:
+#
+#   DATABASE_SERVICE_PASSWORD=... PGDATABASE=... PGUSER=... database/scripts/service-role.sh
+#
+# It can run any number of times; the password is then the new one.
+set -eu
+
+role=universus_service
+: "${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set}"
+export DATABASE_SERVICE_PASSWORD
+case "$DATABASE_SERVICE_PASSWORD" in
+    *[!A-Za-z0-9._~-]*)
+        echo "DATABASE_SERVICE_PASSWORD may contain letters, digits and . _ ~ - only, because it becomes part of an address" >&2
+        exit 1
+        ;;
+esac
+if [ "${#DATABASE_SERVICE_PASSWORD}" -lt 16 ]; then
+    echo "DATABASE_SERVICE_PASSWORD must have at least 16 characters" >&2
+    exit 1
+fi
+if [ "${PGUSER:-}" = "$role" ]; then
+    echo "run this as the owner of the tables, not as $role" >&2
+    exit 1
+fi
+
+psql -X -q -v ON_ERROR_STOP=1 -v role="$role" <<'SQL'
+\getenv password DATABASE_SERVICE_PASSWORD
+BEGIN;
+SET client_min_messages = warning;
+SELECT pg_advisory_xact_lock(hashtext('universus_service')) \g /dev/null
+SELECT format('CREATE ROLE %I', :'role')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
+ALTER ROLE :"role" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
+    PASSWORD :'password';
+GRANT universus_app TO :"role";
+COMMIT;
+SQL
+echo "The services sign in as $role"

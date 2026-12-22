@@ -58,6 +58,9 @@ pub struct LiveSession {
     pub second_factor_enrolled: bool,
     #[serde(default)]
     pub conditions: AccountConditions,
+    /// Opened at the admin site. Such a session does not play.
+    #[serde(default)]
+    pub staff_site: bool,
 }
 
 impl LiveSession {
@@ -342,6 +345,7 @@ mod tests {
             second_factor_verified: false,
             second_factor_enrolled: false,
             conditions: AccountConditions::default(),
+            staff_site: false,
         }
     }
 

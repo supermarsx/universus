@@ -1,5 +1,5 @@
-//! Privacy requests and retention. No pages yet.
+//! Privacy requests.
 
-use super::AdminRoute;
+use super::AdminPage;
 
-pub(crate) const ROUTES: &[AdminRoute] = &[];
+pub(crate) const PAGES: &[AdminPage] = &[];

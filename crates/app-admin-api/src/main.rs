@@ -16,6 +16,9 @@ usage: app-admin-api staff <command>
                                    for the next one
   allow-all-addresses              empty the list of allowed addresses
   list                             show who holds which role
+  address                          print the secret address of the admin site
+  rotate-address                   replace that address; the old one stops
+                                   working at once and everybody is signed out
 
 Needs DATABASE_URL. Every command is written to the audit log.";
 
@@ -67,6 +70,11 @@ async fn staff(command: &[&str]) -> Result<()> {
             database().await?.host_clear_allowed_networks().await?;
             println!("Every address can reach the admin site again.");
         }
+        ["address"] => print_address(&database().await?.host_admin_site_address().await?),
+        ["rotate-address"] => {
+            print_address(&database().await?.host_rotate_admin_site_address().await?);
+            println!("The old address no longer works. Everybody has to sign in again.");
+        }
         ["list"] => {
             for grant in database().await?.list_staff_grants().await? {
                 println!(
@@ -92,6 +100,25 @@ async fn staff(command: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// The only place that shows the address.
+fn print_address(slug: &str) {
+    let setting = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty())
+    };
+    println!("The admin site is at this path. Keep it to yourself:\n\n  /{slug}\n");
+    if let Some(site) = setting("ADMIN_SITE_URL") {
+        println!("On its own port:\n\n  {site}/{slug}\n");
+    }
+    if setting("ADMIN_SITE_SHARED_PORT").is_some_and(|value| value.eq_ignore_ascii_case("true")) {
+        if let Some(site) = setting("PUBLIC_SITE_URL") {
+            println!("On the port of the player site:\n\n  {site}/{slug}\n");
+        }
+    }
+}
+
 fn print_code(code: String) {
     println!("Activation code, valid for one hour and usable once:\n\n  {code}\n");
     println!("Sign in, turn on a second factor, then enter this code on the admin site.");
@@ -110,6 +137,10 @@ async fn serve() -> Result<()> {
         .privacy_repository_ready()
         .await
         .context("validating GDPR administration schema")?;
+    database
+        .ensure_admin_site_address()
+        .await
+        .context("creating the address of the admin site")?;
     let app = build_router(AppState::new(database).with_proxies(proxies));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
