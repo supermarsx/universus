@@ -20,5 +20,6 @@ platform-db = { path = "../platform-db" }
 platform-testkit = { path = "../platform-testkit" }
 hyper = { version = "0.14", features = ["client", "http1", "tcp"] }
 serde_json = "1.0"
+tokio-postgres = "0.7"
 tokio-tungstenite = "0.20"
 tower = "0.4"

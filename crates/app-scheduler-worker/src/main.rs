@@ -1,10 +1,9 @@
 mod jobs;
 mod shards;
 
-use jobs::queues::{gameplay_completion_kind, gameplay_completion_payload};
 use jobs::{active_jobs, process_task, JobContext, JOBS};
 use platform_consensus::LeaseCoordinator;
-use platform_db::{Database, GameplayCompletion, GameplayCompletionKind, ScheduledTaskRow};
+use platform_db::{Database, ScheduledTaskRow};
 use platform_scheduler::{JobConfig, JobHandler, JobKind, Scheduler};
 use platform_sharding::{ShardConfig, ShardingCatalog};
 use platform_tenant_routing::{TenantRouteConfig, TenantRouter, TenantRoutingDecision};
@@ -485,10 +484,6 @@ async fn process_claimed_task(
         }
     };
 
-    if let Some(url) = realtime_url {
-        publish_completion_notifications(url, task, &processed.completions).await;
-    }
-
     match database
         .complete_scheduled_task_for_owner(task.id, lease_owner)
         .await
@@ -527,6 +522,7 @@ async fn process_claimed_task(
         task_id = task.id,
         task_type = %task.task_type,
         result = %processed.result,
+        completions = processed.completions.len(),
         "scheduled task completed"
     );
     if let Some(url) = realtime_url {
@@ -571,54 +567,6 @@ async fn record_task_failure(
             "failed to persist retry state for scheduled task {}: {error}",
             task.id
         )),
-    }
-}
-
-fn completion_notification_event(
-    completion: &GameplayCompletion,
-) -> platform_events::EventEnvelope {
-    let kind = gameplay_completion_kind(completion.kind);
-    let title = match completion.kind {
-        GameplayCompletionKind::Building => "Construction completed",
-        GameplayCompletionKind::Research => "Research completed",
-        GameplayCompletionKind::Shipyard => "Ship production completed",
-    };
-    let outcome = match (completion.target_level, completion.quantity) {
-        (Some(level), _) => format!("{} reached level {level}", completion.item_type),
-        (_, Some(quantity)) => format!("{quantity} × {} completed", completion.item_type),
-        _ => format!("{} completed", completion.item_type),
-    };
-    platform_events::build_event(
-        "notification.created",
-        &serde_json::json!({
-            "idempotencyKey": format!("gameplay:{kind}:{}", completion.queue_id),
-            "category": "gameplay",
-            "priority": "normal",
-            "title": title,
-            "message": outcome,
-            "completion": gameplay_completion_payload(completion)
-        }),
-    )
-}
-
-async fn publish_completion_notifications(
-    base_url: &str,
-    task: &ScheduledTaskRow,
-    completions: &[GameplayCompletion],
-) {
-    for completion in completions {
-        let channel = platform_events::user_notification_channel(&completion.user_id);
-        let event = completion_notification_event(completion);
-        if let Err(error) = platform_events::publish_http(base_url, &channel, &event).await {
-            tracing::warn!(
-                service = SERVICE_NAME,
-                task_id = task.id,
-                queue_id = %completion.queue_id,
-                user_id = %completion.user_id,
-                %error,
-                "failed to publish gameplay completion notification"
-            );
-        }
     }
 }
 
@@ -686,8 +634,8 @@ fn scheduler_task_key(task_type: &str, run_at_unix: i64, cadence_secs: u64) -> S
 #[cfg(test)]
 mod tests {
     use super::{
-        active_jobs, completion_notification_event, parse_bounded_value, process_claimed_task,
-        scheduler_task_key, JobContext, JOBS,
+        active_jobs, parse_bounded_value, process_claimed_task, scheduler_task_key, JobContext,
+        JOBS,
     };
     use crate::jobs::queues::gameplay_process_payload;
     use crate::jobs::ProcessedTask;
@@ -851,20 +799,6 @@ mod tests {
         assert_eq!(payload["completions"][0]["targetLevel"], 4);
         assert_eq!(payload["completions"][0]["scoreDelta"], 12);
         assert_eq!(payload["scheduled"]["cadenceBucket"], 11);
-    }
-
-    #[test]
-    fn gameplay_completion_notification_uses_canonical_user_contract() {
-        let completion = completion(GameplayCompletionKind::Research);
-        let channel = platform_events::user_notification_channel(&completion.user_id);
-        let event = completion_notification_event(&completion);
-
-        assert_eq!(channel, "notifications:user-3");
-        assert_eq!(event.event_type, "notification.created");
-        assert_eq!(event.payload["category"], "gameplay");
-        assert_eq!(event.payload["title"], "Research completed");
-        assert_eq!(event.payload["idempotencyKey"], "gameplay:research:queue-7");
-        assert_eq!(event.payload["completion"]["queueId"], "queue-7");
     }
 
     #[tokio::test]

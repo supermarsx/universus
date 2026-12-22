@@ -1,7 +1,10 @@
+//! The WebSocket at `/ws`: who may open it, how long it stays open, and the
+//! frames of the client.
+//!
+//! A socket listens. Whatever changes something goes over HTTP, chat lines
+//! included, where the checks for changes are.
+
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -11,185 +14,28 @@ use axum::http::{
     HeaderMap, StatusCode, Uri,
 };
 use axum::response::{IntoResponse, Response};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use platform_auth::SessionLookup;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
-use crate::bridge::BusEvent;
-use crate::channels::{authorize_channel_inner, ChannelError};
+use crate::channels::{may_listen, Channel, ChannelError};
+use crate::hub::CloseCause;
 use crate::state::AppState;
 use crate::{auth_failure, session_failure};
 
 const MAX_INBOUND_MESSAGE_BYTES: usize = 16 * 1024;
 const MAX_PROTOCOL_ERRORS: u8 = 3;
-
-#[derive(Clone, Default)]
-pub(crate) struct ConnectionHub {
-    inner: Arc<Mutex<HubState>>,
-    pub(crate) dropped_events: Arc<AtomicU64>,
-    pub(crate) backpressure_disconnects: Arc<AtomicU64>,
-}
-
-#[derive(Default)]
-struct HubState {
-    next_connection_id: u64,
-    connections: HashMap<u64, ConnectionEntry>,
-}
-
-struct ConnectionEntry {
-    user: platform_auth::AuthUser,
-    subscriptions: HashSet<String>,
-    outbound: mpsc::Sender<ServerFrame>,
-    disconnect: watch::Sender<bool>,
-}
-
-struct ConnectionHandle {
-    id: u64,
-    outbound: mpsc::Receiver<ServerFrame>,
-    disconnect: watch::Receiver<bool>,
-    initial_subscriptions: Vec<String>,
-}
-
-impl ConnectionHub {
-    fn register(&self, user: platform_auth::AuthUser, queue_capacity: usize) -> ConnectionHandle {
-        let (outbound_tx, outbound_rx) = mpsc::channel(queue_capacity);
-        let (disconnect_tx, disconnect_rx) = watch::channel(false);
-        let mut subscriptions = HashSet::from([
-            format!("player:{}", user.user_id),
-            platform_events::user_notification_channel(&user.user_id),
-        ]);
-        if let Some(universe_id) = user.universe_id {
-            subscriptions.insert(format!("universe:{universe_id}"));
-        }
-        subscriptions.insert("global".to_string());
-
-        let mut state = self.inner.lock().expect("realtime hub lock poisoned");
-        state.next_connection_id = state.next_connection_id.saturating_add(1);
-        let id = state.next_connection_id;
-        let mut initial_subscriptions = subscriptions.iter().cloned().collect::<Vec<_>>();
-        initial_subscriptions.sort();
-        state.connections.insert(
-            id,
-            ConnectionEntry {
-                user,
-                subscriptions,
-                outbound: outbound_tx,
-                disconnect: disconnect_tx,
-            },
-        );
-
-        ConnectionHandle {
-            id,
-            outbound: outbound_rx,
-            disconnect: disconnect_rx,
-            initial_subscriptions,
-        }
-    }
-
-    fn remove(&self, connection_id: u64) {
-        self.inner
-            .lock()
-            .expect("realtime hub lock poisoned")
-            .connections
-            .remove(&connection_id);
-    }
-
-    fn subscribe(
-        &self,
-        connection_id: u64,
-        channel: &str,
-        max_subscriptions: usize,
-    ) -> Result<String, ChannelError> {
-        let mut state = self.inner.lock().expect("realtime hub lock poisoned");
-        let entry = state
-            .connections
-            .get_mut(&connection_id)
-            .ok_or(ChannelError::Disconnected)?;
-        let channel = authorize_channel_inner(&entry.user, channel)?;
-        if entry.subscriptions.len() >= max_subscriptions && !entry.subscriptions.contains(&channel)
-        {
-            return Err(ChannelError::TooManySubscriptions);
-        }
-        entry.subscriptions.insert(channel.clone());
-        Ok(channel)
-    }
-
-    fn unsubscribe(&self, connection_id: u64, channel: &str) -> Result<String, ChannelError> {
-        let mut state = self.inner.lock().expect("realtime hub lock poisoned");
-        let entry = state
-            .connections
-            .get_mut(&connection_id)
-            .ok_or(ChannelError::Disconnected)?;
-        let channel = authorize_channel_inner(&entry.user, channel)?;
-        entry.subscriptions.remove(&channel);
-        Ok(channel)
-    }
-
-    pub(crate) fn dispatch(&self, event: BusEvent) -> usize {
-        let mut state = self.inner.lock().expect("realtime hub lock poisoned");
-        let mut delivered = 0;
-        let mut disconnect = Vec::new();
-
-        for (connection_id, entry) in &state.connections {
-            if !entry.subscriptions.contains(&event.channel) {
-                continue;
-            }
-            match entry.outbound.try_send(ServerFrame::Event {
-                event_id: event.event_id.clone(),
-                channel: event.channel.clone(),
-                event: event.event.clone(),
-                sequence: event.sequence,
-            }) {
-                Ok(()) => delivered += 1,
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    self.dropped_events.fetch_add(1, Ordering::Relaxed);
-                    self.backpressure_disconnects
-                        .fetch_add(1, Ordering::Relaxed);
-                    let _ = entry.disconnect.send(true);
-                    disconnect.push(*connection_id);
-                }
-                Err(mpsc::error::TrySendError::Closed(_)) => disconnect.push(*connection_id),
-            }
-        }
-
-        for connection_id in disconnect {
-            state.connections.remove(&connection_id);
-        }
-        delivered
-    }
-
-    pub(crate) fn subscriber_count(&self, channel: &str) -> usize {
-        self.inner
-            .lock()
-            .expect("realtime hub lock poisoned")
-            .connections
-            .values()
-            .filter(|entry| entry.subscriptions.contains(channel))
-            .count()
-    }
-
-    pub(crate) fn active_connections(&self) -> usize {
-        self.inner
-            .lock()
-            .expect("realtime hub lock poisoned")
-            .connections
-            .len()
-    }
-
-    pub(crate) fn channel_snapshot(&self) -> Vec<(String, usize)> {
-        let state = self.inner.lock().expect("realtime hub lock poisoned");
-        let mut channels = HashMap::<String, usize>::new();
-        for entry in state.connections.values() {
-            for channel in &entry.subscriptions {
-                *channels.entry(channel.clone()).or_default() += 1;
-            }
-        }
-        let mut channels = channels.into_iter().collect::<Vec<_>>();
-        channels.sort_by(|left, right| left.0.cmp(&right.0));
-        channels
-    }
-}
+/// Frames of a client within [`FRAME_WINDOW`]. The page sends one in 25 seconds.
+const MAX_FRAMES_PER_WINDOW: u32 = 60;
+const FRAME_WINDOW: Duration = Duration::from_secs(10);
+/// How long one frame may take to leave. A window that takes nothing for longer
+/// is gone or too slow.
+const WRITE_LIMIT: Duration = Duration::from_secs(5);
+const CHECK_LIMIT: Duration = Duration::from_secs(5);
+/// Over how long the checks of a whole universe are spread.
+const SPREAD_MILLIS: u64 = 4_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -217,12 +63,6 @@ enum ServerFrame {
     Pong {
         nonce: Option<String>,
     },
-    Event {
-        event_id: String,
-        channel: String,
-        event: String,
-        sequence: u64,
-    },
     Error {
         code: &'static str,
         message: &'static str,
@@ -234,17 +74,23 @@ pub(crate) async fn upgrade(
     websocket: WebSocketUpgrade,
     headers: HeaderMap,
 ) -> Response {
-    let (token, claims, source) = match authenticate_upgrade(&state, &headers).await {
+    let (token, user, claims, source) = match authenticate_upgrade(&state, &headers).await {
         Ok(authenticated) => authenticated,
         Err(rejection) => return session_failure(rejection),
     };
+    if !state.journal_is_live() {
+        return auth_failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Live updates are unavailable",
+        );
+    }
     if !upgrade_origin_allowed(&headers, source) {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden origin");
     }
     websocket
         .max_message_size(MAX_INBOUND_MESSAGE_BYTES)
         .max_frame_size(MAX_INBOUND_MESSAGE_BYTES)
-        .on_upgrade(move |socket| connection_loop(socket, state, token, claims))
+        .on_upgrade(move |socket| connection_loop(socket, state, token, user, claims))
         .into_response()
 }
 
@@ -257,7 +103,15 @@ enum AuthSource {
 async fn authenticate_upgrade(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<(String, platform_auth::Claims, AuthSource), platform_auth::SessionRejection> {
+) -> Result<
+    (
+        String,
+        platform_auth::AuthUser,
+        platform_auth::Claims,
+        AuthSource,
+    ),
+    platform_auth::SessionRejection,
+> {
     let text = |name| {
         headers
             .get(name)
@@ -282,23 +136,74 @@ async fn authenticate_upgrade(
         platform_auth::SessionRequirement::default(),
     )
     .await?;
-    platform_auth::require_role(&accepted.user(), platform_auth::UserRole::Player)
+    let user = accepted.user();
+    platform_auth::require_role(&user, platform_auth::UserRole::Player)
         .map_err(|_| platform_auth::SessionRejection::Unauthenticated)?;
-    Ok((token.to_string(), accepted.claims, source))
+    Ok((token.to_string(), user, accepted.claims, source))
 }
 
-/// Whether an open connection may stay. A failed lookup ends it as well: the
-/// client reconnects once sessions can be checked again. The token may expire
-/// meanwhile; what counts is the session it belongs to.
-async fn session_still_live(state: &AppState, token: &str, claims: &platform_auth::Claims) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Live,
+    Ended,
+    /// The sessions cannot be asked.
+    Unknown,
+}
+
+/// Whether an open connection may stay as it is. The token may expire meanwhile;
+/// what counts is the session it belongs to, and that it still has the role the
+/// connection was opened with.
+async fn standing(
+    state: &AppState,
+    token: &str,
+    claims: &platform_auth::Claims,
+    role: &str,
+) -> Standing {
     if claims.sid.is_none() {
-        return state.accepts_sessionless_tokens();
+        return if state.accepts_sessionless_tokens() {
+            Standing::Live
+        } else {
+            Standing::Ended
+        };
     }
-    matches!(
-        state.live_session(token, claims).await,
-        Ok(Some(session))
-            if session.satisfies(&platform_auth::SessionRequirement::default()).is_ok()
-    )
+    match tokio::time::timeout(CHECK_LIMIT, state.live_session(token, claims)).await {
+        Ok(Ok(Some(session)))
+            if session.role == role
+                && session
+                    .satisfies(&platform_auth::SessionRequirement::default())
+                    .is_ok() =>
+        {
+            Standing::Live
+        }
+        Ok(Ok(_)) => Standing::Ended,
+        Ok(Err(error)) => {
+            tracing::error!(%error, "session check of an open connection failed");
+            Standing::Unknown
+        }
+        Err(_) => {
+            tracing::error!("session check of an open connection timed out");
+            Standing::Unknown
+        }
+    }
+}
+
+/// When to look again because the session runs out by itself.
+async fn session_end(state: &AppState, claims: &platform_auth::Claims) -> Option<Instant> {
+    let (database, session_id) = (state.database.as_ref()?, claims.sid.as_deref()?);
+    let left =
+        tokio::time::timeout(CHECK_LIMIT, database.auth_session_seconds_left(session_id)).await;
+    match left {
+        Ok(Ok(seconds)) => Some(Instant::now() + Duration::from_secs(seconds.unwrap_or(0) + 1)),
+        // The regular check finds out.
+        _ => None,
+    }
+}
+
+async fn reached(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => tokio::time::sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
 }
 
 fn upgrade_origin_allowed(headers: &HeaderMap, source: AuthSource) -> bool {
@@ -337,141 +242,268 @@ fn upgrade_origin_allowed(headers: &HeaderMap, source: AuthSource) -> bool {
     matches!(uri.scheme_str(), Some("http" | "https")) && origin_host == request_host
 }
 
+type CloseReason = (u16, &'static str);
+/// The window checks its session and signs out if that is over.
+const SESSION_ENDED: CloseReason = (close_code::POLICY, "session ended");
+/// The others make the window connect again.
+const SESSION_UNKNOWN: CloseReason = (close_code::AGAIN, "session cannot be checked");
+const TOO_SLOW: CloseReason = (close_code::AGAIN, "outbound backpressure");
+const EVENTS_UNAVAILABLE: CloseReason = (close_code::AGAIN, "live updates unavailable");
+const TOO_MANY_CONNECTIONS: CloseReason = (close_code::AGAIN, "too many connections");
+const IDLE: CloseReason = (close_code::AWAY, "idle timeout");
+const TOO_MANY_FRAMES: CloseReason = (close_code::POLICY, "too many frames");
+const MALFORMED: CloseReason = (close_code::POLICY, "too many malformed frames");
+
+/// Why a connection ends: with a reason for the client, or because it is gone.
+type Ending = Option<CloseReason>;
+
+struct Outgoing(SplitSink<WebSocket, Message>);
+
+impl Outgoing {
+    async fn send(&mut self, message: Message) -> Result<(), Ending> {
+        match tokio::time::timeout(WRITE_LIMIT, self.0.send(message)).await {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(None),
+        }
+    }
+
+    async fn frame(&mut self, frame: &ServerFrame) -> Result<(), Ending> {
+        let text = serde_json::to_string(frame).map_err(|_| None)?;
+        self.send(Message::Text(text)).await
+    }
+
+    async fn error(&mut self, code: &'static str) -> Result<(), Ending> {
+        self.frame(&ServerFrame::Error {
+            code,
+            message: "WebSocket frame rejected",
+        })
+        .await
+    }
+}
+
 async fn connection_loop(
     socket: WebSocket,
     state: AppState,
     token: String,
+    user: platform_auth::AuthUser,
     claims: platform_auth::Claims,
 ) {
-    let runtime = state.runtime.clone();
-    let user = platform_auth::AuthUser::from(&claims);
-    let mut handle = runtime
-        .inner
-        .hub
-        .register(user.clone(), runtime.queue_capacity());
-    let connection_id = handle.id;
-    let (mut sink, mut stream) = socket.split();
-    if send_server_frame(
-        &mut sink,
-        ServerFrame::Ready {
-            connection_id,
-            user_id: user.user_id,
-            transport: runtime.transport_name(),
-            subscriptions: handle.initial_subscriptions,
-        },
-    )
-    .await
-    .is_err()
-    {
-        runtime.inner.hub.remove(connection_id);
-        return;
+    let (sink, stream) = socket.split();
+    let mut outgoing = Outgoing(sink);
+    let hub = &state.runtime.inner.hub;
+    let ending = match hub.register(&user, state.runtime.queue_capacity()) {
+        Some(mut handle) => {
+            let connection = Connection {
+                state: &state,
+                token: &token,
+                user: &user,
+                claims: &claims,
+                id: handle.id,
+            };
+            let ending = connection.run(&mut outgoing, stream, &mut handle).await;
+            hub.remove(handle.id);
+            ending.err().flatten()
+        }
+        None => Some(TOO_MANY_CONNECTIONS),
+    };
+    if let Some((code, reason)) = ending {
+        let _ = outgoing
+            .send(Message::Close(Some(CloseFrame {
+                code,
+                reason: Cow::Borrowed(reason),
+            })))
+            .await;
     }
+}
 
-    let mut protocol_errors = 0_u8;
-    let mut last_activity = tokio::time::Instant::now();
-    let heartbeat_period = runtime
-        .inner
-        .heartbeat_interval
-        .min(runtime.inner.idle_timeout);
-    let mut heartbeat = tokio::time::interval(heartbeat_period);
-    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    heartbeat.tick().await;
-    loop {
-        tokio::select! {
-            _ = heartbeat.tick() => {
-                if idle_expired(last_activity, tokio::time::Instant::now(), runtime.inner.idle_timeout) {
-                    let _ = sink.send(Message::Close(Some(CloseFrame {
-                        code: close_code::AWAY,
-                        reason: Cow::Borrowed("idle timeout"),
-                    }))).await;
-                    break;
-                }
-                if !session_still_live(&state, &token, &claims).await {
-                    let _ = sink.send(Message::Close(Some(CloseFrame {
-                        code: close_code::POLICY,
-                        reason: Cow::Borrowed("session ended"),
-                    }))).await;
-                    break;
-                }
-                if sink.send(Message::Ping(Vec::new())).await.is_err() { break; }
-            }
-            outbound = handle.outbound.recv() => {
-                let Some(frame) = outbound else { break; };
-                if send_server_frame(&mut sink, frame).await.is_err() { break; }
-            }
-            changed = handle.disconnect.changed() => {
-                if changed.is_err() || *handle.disconnect.borrow() {
-                    let _ = sink.send(Message::Close(Some(CloseFrame {
-                        code: close_code::AGAIN,
-                        reason: Cow::Borrowed("outbound backpressure"),
-                    }))).await;
-                    break;
-                }
-            }
-            incoming = stream.next() => {
-                let Some(incoming) = incoming else { break; };
-                let Ok(message) = incoming else { break; };
-                last_activity = tokio::time::Instant::now();
-                match message {
-                    Message::Text(text) => {
-                        match serde_json::from_str::<ClientFrame>(&text) {
-                            Ok(ClientFrame::Subscribe { channel }) => {
-                                match runtime.inner.hub.subscribe(connection_id, &channel, runtime.max_subscriptions()) {
-                                    Ok(channel) => {
-                                        if send_server_frame(&mut sink, ServerFrame::Subscribed { channel }).await.is_err() { break; }
-                                    }
-                                    Err(error) => {
-                                        if send_protocol_error(&mut sink, error.code()).await.is_err() { break; }
-                                    }
-                                }
-                            }
-                            Ok(ClientFrame::Unsubscribe { channel }) => {
-                                match runtime.inner.hub.unsubscribe(connection_id, &channel) {
-                                    Ok(channel) => {
-                                        if send_server_frame(&mut sink, ServerFrame::Unsubscribed { channel }).await.is_err() { break; }
-                                    }
-                                    Err(error) => {
-                                        if send_protocol_error(&mut sink, error.code()).await.is_err() { break; }
-                                    }
-                                }
-                            }
-                            Ok(ClientFrame::Ping { nonce }) => {
-                                if send_server_frame(&mut sink, ServerFrame::Pong { nonce }).await.is_err() { break; }
-                            }
-                            Err(_) => {
-                                protocol_errors = protocol_errors.saturating_add(1);
-                                if send_protocol_error(&mut sink, "malformed_frame").await.is_err() { break; }
-                                if protocol_errors >= MAX_PROTOCOL_ERRORS {
-                                    let _ = sink.send(Message::Close(Some(CloseFrame {
-                                        code: close_code::POLICY,
-                                        reason: Cow::Borrowed("too many malformed frames"),
-                                    }))).await;
-                                    break;
-                                }
-                            }
+struct Connection<'a> {
+    state: &'a AppState,
+    token: &'a str,
+    user: &'a platform_auth::AuthUser,
+    claims: &'a platform_auth::Claims,
+    id: u64,
+}
+
+impl Connection<'_> {
+    /// Ends with an error in every case: the reason why.
+    async fn run(
+        &self,
+        outgoing: &mut Outgoing,
+        mut stream: futures_util::stream::SplitStream<WebSocket>,
+        handle: &mut crate::hub::ConnectionHandle,
+    ) -> Result<std::convert::Infallible, Ending> {
+        let runtime = &self.state.runtime;
+        // What ended the session after the first check, but before this
+        // connection was known, asked nobody to look again.
+        self.check().await?;
+        outgoing
+            .frame(&ServerFrame::Ready {
+                connection_id: handle.id,
+                user_id: self.user.user_id.clone(),
+                transport: runtime.transport_name(),
+                subscriptions: std::mem::take(&mut handle.initial_subscriptions),
+            })
+            .await?;
+
+        let idle_timeout = runtime.inner.idle_timeout;
+        let mut heartbeat =
+            tokio::time::interval(runtime.inner.heartbeat_interval.min(idle_timeout));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        heartbeat.tick().await;
+        let mut ends_at = session_end(self.state, self.claims).await;
+        let mut last_activity = Instant::now();
+        let mut protocol_errors = 0_u8;
+        let mut window = (Instant::now(), 0_u32);
+        let (mut checks, mut spread_checks) = (0, 0);
+        loop {
+            tokio::select! {
+                // Whether the connection may go on comes before what it is sent.
+                biased;
+                changed = handle.control.changed() => {
+                    let control = *handle.control.borrow_and_update();
+                    match control.close {
+                        Some(CloseCause::TooSlow) => return Err(Some(TOO_SLOW)),
+                        Some(CloseCause::EventsUnavailable) => {
+                            return Err(Some(EVENTS_UNAVAILABLE));
                         }
+                        None if changed.is_err() => return Err(None),
+                        None => {}
                     }
-                    Message::Ping(payload) => {
-                        if sink.send(Message::Pong(payload)).await.is_err() { break; }
+                    if control.spread_checks != spread_checks {
+                        spread_checks = control.spread_checks;
+                        let turn = Instant::now()
+                            + Duration::from_millis(self.id.wrapping_mul(619) % SPREAD_MILLIS);
+                        ends_at = Some(ends_at.map_or(turn, |end| end.min(turn)));
                     }
-                    Message::Pong(_) => {}
-                    Message::Close(_) => break,
-                    Message::Binary(_) => {
-                        protocol_errors = protocol_errors.saturating_add(1);
-                        if send_protocol_error(&mut sink, "binary_not_supported").await.is_err() { break; }
+                    if control.checks != checks {
+                        checks = control.checks;
+                        self.check().await?;
+                        ends_at = session_end(self.state, self.claims).await;
+                    }
+                }
+                () = reached(ends_at) => {
+                    self.check().await?;
+                    // Used meanwhile, so it lasts longer.
+                    ends_at = session_end(self.state, self.claims).await;
+                }
+                _ = heartbeat.tick() => {
+                    if idle_expired(last_activity, Instant::now(), idle_timeout) {
+                        return Err(Some(IDLE));
+                    }
+                    self.check().await?;
+                    outgoing.send(Message::Ping(Vec::new())).await?;
+                }
+                frame = handle.outbound.recv() => {
+                    let frame = frame.ok_or(None)?;
+                    outgoing.send(Message::Text(frame.to_string())).await?;
+                }
+                incoming = stream.next() => {
+                    let message = incoming.and_then(Result::ok).ok_or(None)?;
+                    last_activity = Instant::now();
+                    if window.0.elapsed() >= FRAME_WINDOW {
+                        window = (last_activity, 0);
+                    }
+                    window.1 += 1;
+                    if window.1 > MAX_FRAMES_PER_WINDOW {
+                        return Err(Some(TOO_MANY_FRAMES));
+                    }
+                    if !self.answer(outgoing, message).await? {
+                        protocol_errors += 1;
                         if protocol_errors >= MAX_PROTOCOL_ERRORS {
-                            let _ = sink.send(Message::Close(Some(CloseFrame {
-                                code: close_code::POLICY,
-                                reason: Cow::Borrowed("too many malformed frames"),
-                            }))).await;
-                            break;
+                            return Err(Some(MALFORMED));
                         }
                     }
                 }
             }
         }
     }
-    runtime.inner.hub.remove(connection_id);
+
+    async fn check(&self) -> Result<(), Ending> {
+        match standing(self.state, self.token, self.claims, &self.user.role).await {
+            Standing::Live => Ok(()),
+            Standing::Ended => Err(Some(SESSION_ENDED)),
+            Standing::Unknown => Err(Some(SESSION_UNKNOWN)),
+        }
+    }
+
+    /// `false` for a frame that breaks the protocol.
+    async fn answer(&self, outgoing: &mut Outgoing, message: Message) -> Result<bool, Ending> {
+        let text = match message {
+            Message::Text(text) => text,
+            Message::Ping(payload) => {
+                outgoing.send(Message::Pong(payload)).await?;
+                return Ok(true);
+            }
+            Message::Pong(_) => return Ok(true),
+            Message::Close(_) => return Err(None),
+            Message::Binary(_) => {
+                outgoing.error("binary_not_supported").await?;
+                return Ok(false);
+            }
+        };
+        let answer = match serde_json::from_str::<ClientFrame>(&text) {
+            Ok(ClientFrame::Subscribe { channel }) => {
+                let channel = channel.trim().to_string();
+                self.subscribe(&channel)
+                    .await
+                    .map(|()| ServerFrame::Subscribed { channel })
+            }
+            Ok(ClientFrame::Unsubscribe { channel }) => {
+                let channel = channel.trim().to_string();
+                let runtime = &self.state.runtime;
+                may_listen(self.user, &channel)
+                    .and_then(|_| {
+                        runtime.inner.hub.unsubscribe(
+                            self.id,
+                            &channel,
+                            runtime.max_subscriptions(),
+                        )
+                    })
+                    .map(|()| ServerFrame::Unsubscribed { channel })
+            }
+            Ok(ClientFrame::Ping { nonce }) => Ok(ServerFrame::Pong { nonce }),
+            Err(_) => {
+                outgoing.error("malformed_frame").await?;
+                return Ok(false);
+            }
+        };
+        match answer {
+            Ok(frame) => outgoing.frame(&frame).await?,
+            Err(error) => outgoing.error(error.code()).await?,
+        }
+        Ok(true)
+    }
+
+    async fn subscribe(&self, name: &str) -> Result<(), ChannelError> {
+        let runtime = &self.state.runtime;
+        if let Channel::Chat { channel_id, .. } = may_listen(self.user, name)? {
+            // Only tells the client now what each delivery decides again.
+            let database = self
+                .state
+                .database
+                .as_ref()
+                .ok_or(ChannelError::Unavailable)?;
+            let user_id = self
+                .user
+                .user_id
+                .parse()
+                .map_err(|_| ChannelError::Forbidden)?;
+            let open = tokio::time::timeout(CHECK_LIMIT, database.chat_channels(user_id))
+                .await
+                .map_err(|_| ChannelError::Unavailable)?
+                .map_err(|error| {
+                    tracing::error!(%error, "chat channels cannot be read");
+                    ChannelError::Unavailable
+                })?;
+            if !open.iter().any(|channel| channel.id == channel_id) {
+                return Err(ChannelError::Forbidden);
+            }
+        }
+        runtime
+            .inner
+            .hub
+            .subscribe(self.id, name, runtime.max_subscriptions())
+    }
 }
 
 fn idle_expired(
@@ -480,28 +512,6 @@ fn idle_expired(
     idle_timeout: Duration,
 ) -> bool {
     now.saturating_duration_since(last_activity) >= idle_timeout
-}
-
-async fn send_server_frame<S>(sink: &mut S, frame: ServerFrame) -> Result<(), ()>
-where
-    S: futures_util::Sink<Message> + Unpin,
-{
-    let text = serde_json::to_string(&frame).map_err(|_| ())?;
-    sink.send(Message::Text(text)).await.map_err(|_| ())
-}
-
-async fn send_protocol_error<S>(sink: &mut S, code: &'static str) -> Result<(), ()>
-where
-    S: futures_util::Sink<Message> + Unpin,
-{
-    send_server_frame(
-        sink,
-        ServerFrame::Error {
-            code,
-            message: "WebSocket frame rejected",
-        },
-    )
-    .await
 }
 
 #[cfg(test)]
@@ -521,36 +531,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::player;
     use super::*;
-
-    #[tokio::test]
-    async fn bounded_queue_disconnects_slow_consumers() {
-        let hub = ConnectionHub::default();
-        let handle = hub.register(player("slow"), 1);
-        assert_eq!(hub.active_connections(), 1);
-        assert_eq!(
-            hub.dispatch(BusEvent {
-                event_id: "event-1".into(),
-                channel: "global".into(),
-                event: "one".into(),
-                sequence: 1,
-            }),
-            1
-        );
-        assert_eq!(
-            hub.dispatch(BusEvent {
-                event_id: "event-2".into(),
-                channel: "global".into(),
-                event: "two".into(),
-                sequence: 2,
-            }),
-            0
-        );
-        assert_eq!(hub.active_connections(), 0);
-        assert_eq!(hub.dropped_events.load(Ordering::Relaxed), 1);
-        assert!(*handle.disconnect.borrow());
-    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_open_connection_ends_with_its_session() {
@@ -599,14 +580,22 @@ mod tests {
             Some(database),
             true,
         );
-        assert!(session_still_live(&state, &token, &claims).await);
+        let check = |state: AppState| {
+            let (token, claims) = (token.clone(), claims.clone());
+            async move { standing(&state, &token, &claims, "player").await }
+        };
+        assert_eq!(check(state.clone()).await, Standing::Live);
+        assert_eq!(
+            standing(&state, &token, &claims, "superadmin").await,
+            Standing::Ended
+        );
         client
             .execute("UPDATE users SET is_banned = TRUE WHERE id = $1", &[&user])
             .await
             .unwrap();
-        assert!(!session_still_live(&state, &token, &claims).await);
+        assert_eq!(check(state).await, Standing::Ended);
         let offline = AppState::default();
-        assert!(!session_still_live(&offline, &token, &claims).await);
+        assert_eq!(check(offline).await, Standing::Unknown);
     }
 
     #[test]

@@ -9,8 +9,8 @@ use futures_util::StreamExt;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 
-use crate::channels::authorize_channel;
-use crate::sessions::ConnectionHub;
+use crate::channels::may_publish;
+use crate::hub::ConnectionHub;
 use crate::state::{AppState, RecentEventItem};
 use crate::{Envelope, ErrorEnvelope, SERVICE_NAME};
 
@@ -68,13 +68,10 @@ impl RealtimeRuntime {
         Self::with_backend(FanoutBackend::RedisUnavailable, false)
     }
 
-    pub(crate) async fn redis(url: &str, require_initial_connection: bool) -> Result<Self, String> {
+    /// Keeps trying to connect, so a broker that is down now is used later.
+    pub(crate) async fn redis(url: &str) -> Result<Self, String> {
         let client = redis::Client::open(url).map_err(|error| error.to_string())?;
         let initial = prepare_pubsub(&client).await;
-        if require_initial_connection && initial.is_err() {
-            return Err("Redis pub/sub is unavailable".to_string());
-        }
-
         let runtime = Self::with_backend(FanoutBackend::Redis(client.clone()), initial.is_ok());
         let hub = runtime.inner.hub.clone();
         let connected = runtime.inner.redis_connected.clone();
@@ -123,7 +120,8 @@ impl RealtimeRuntime {
         self.inner.redis_connected.load(Ordering::Acquire)
     }
 
-    pub(crate) fn is_ready(&self) -> bool {
+    /// Whether events of the publishing route reach every instance.
+    pub(crate) fn bus_is_ready(&self) -> bool {
         !self.redis_configured() || self.redis_connected()
     }
 
@@ -166,7 +164,7 @@ impl RealtimeRuntime {
         match &self.inner.backend {
             FanoutBackend::Local => {
                 let local_subscribers = self.inner.hub.subscriber_count(&event.channel);
-                let delivered_to = self.inner.hub.dispatch(event);
+                let delivered_to = self.inner.hub.dispatch(&event);
                 Ok(PublishReceipt {
                     delivered_to: Some(delivered_to),
                     local_subscribers,
@@ -251,7 +249,7 @@ async fn redis_listener_loop(
                     Err(_) => continue,
                 };
                 if let Ok(event) = serde_json::from_str::<BusEvent>(&payload) {
-                    hub.dispatch(event);
+                    hub.dispatch(&event);
                 }
             }
         }
@@ -302,18 +300,16 @@ pub(crate) async fn publish(
             })),
         );
     }
-    let channel = match authorize_channel(&auth_user, &request.channel) {
-        Ok(channel) => channel,
-        Err(code) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!(ErrorEnvelope {
-                    status: "error",
-                    error: code.to_string(),
-                })),
-            )
-        }
-    };
+    let channel = request.channel.trim().to_string();
+    if let Err(error) = may_publish(&auth_user, &channel) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!(ErrorEnvelope {
+                status: "error",
+                error: error.code().to_string(),
+            })),
+        );
+    }
     if request.event.len() > 64 * 1024 {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,

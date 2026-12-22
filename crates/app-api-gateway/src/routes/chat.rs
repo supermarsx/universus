@@ -1,11 +1,198 @@
-//! Chat. Built by S3.
+//! Chat of the universe and of the alliance (CHT-001 to CHT-010).
+//!
+//! Lines are written by players: they are sent as stored and the page escapes
+//! them. New lines also reach open windows through the realtime gateway; after a
+//! gap a window asks for the lines `after` the last one it has.
 
-use axum::Router;
+use axum::extract::{Path, Query};
+use axum::http::{header, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use game_messaging::ReportReason;
+use platform_db::{ChatChannelRow, ChatError, ChatMute, ChatPage};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-use crate::authorization::RouteAuthorization;
+use super::messages::{body, caller, Body, Db, Handled};
+use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
-pub const POLICIES: &[RouteAuthorization] = &[];
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/chat/channels", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/chat/channels/:channel_id/lines",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/chat/channels/:channel_id/lines",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/chat/lines/:line_id/report",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/chat/channels", get(channels_handler))
+        .route("/api/chat/channels/:channel_id/lines", get(history_handler))
+        .route("/api/chat/channels/:channel_id/lines", post(send_handler))
+        .route("/api/chat/lines/:line_id/report", post(report_handler))
+}
+
+fn refuse(error: ChatError) -> Rejection {
+    let message = error.to_string();
+    let forbidden = |code: &str, mute: Option<&ChatMute>| {
+        let mut answer = json!({ "success": false, "error": message, "code": code });
+        if let Some(mute) = mute {
+            answer["mute"] = mute_payload(mute);
+        }
+        (StatusCode::FORBIDDEN, Json(answer)).into_response()
+    };
+    match &error {
+        ChatError::ChannelNotFound | ChatError::LineNotFound => not_found(&message),
+        ChatError::Muted(mute) => forbidden("muted", Some(mute)),
+        ChatError::EmailUnverified => forbidden("email_unverified", None),
+        ChatError::Restricted => forbidden("account_restricted", None),
+        ChatError::BlockedWord | ChatError::Invalid(_) => bad_request(&message),
+        ChatError::IdempotencyConflict => conflict(&message),
+        ChatError::RateLimited {
+            retry_after_seconds,
+        } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after_seconds.to_string())],
+            Json(json!({
+                "success": false,
+                "error": message,
+                "retryAfterSeconds": retry_after_seconds
+            })),
+        )
+            .into_response(),
+        ChatError::Retryable(_) => {
+            tracing::warn!(%message, "chat action rolled back");
+            service_unavailable("Chat is unavailable")
+        }
+        ChatError::Database(_) => {
+            tracing::error!(%message, "chat database error");
+            service_unavailable("Chat is unavailable")
+        }
+    }
+    .into()
+}
+
+/// `until` is a Unix time; null means for good.
+fn mute_payload(mute: &ChatMute) -> Value {
+    json!({ "reason": mute.reason, "until": mute.expires_at_unix })
+}
+
+fn channel_payload(channel: &ChatChannelRow) -> Value {
+    json!({
+        "id": channel.id,
+        "kind": channel.kind.key(),
+        "maxLength": channel.max_chars,
+        "secondsBetweenLines": channel.seconds_between_lines,
+        "mute": channel.mute.as_ref().map(mute_payload)
+    })
+}
+
+fn channel_id(value: &str) -> Result<i32, Rejection> {
+    value
+        .parse()
+        .map_err(|_| refuse(ChatError::ChannelNotFound))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    before: Option<i64>,
+    after: Option<i64>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendRequest {
+    command_id: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ReportRequest {
+    reason: String,
+    note: Option<String>,
+}
+
+async fn channels_handler(AuthUser(user): AuthUser, Extension(database): Db) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    let channels = database.chat_channels(user_id).await.map_err(refuse)?;
+    Ok(success(
+        channels.iter().map(channel_payload).collect::<Vec<_>>(),
+    ))
+}
+
+async fn history_handler(
+    AuthUser(user): AuthUser,
+    Path(channel): Path<String>,
+    Query(query): Query<HistoryQuery>,
+    Extension(database): Db,
+) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    let page = match (query.before, query.after) {
+        (None, None) => ChatPage::Latest,
+        (Some(id), None) => ChatPage::Before(id),
+        (None, Some(id)) => ChatPage::After(id),
+        (Some(_), Some(_)) => return Err(bad_request("Use before or after, not both").into()),
+    };
+    let history = database
+        .chat_history(user_id, channel_id(&channel)?, page, query.limit)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "lines": history.lines, "hasMore": history.has_more }),
+    ))
+}
+
+async fn send_handler(
+    AuthUser(user): AuthUser,
+    Path(channel): Path<String>,
+    Extension(database): Db,
+    payload: Body<SendRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let (user_id, database) = caller(&user, database)?;
+    let sent = database
+        .send_chat_line(
+            user_id,
+            channel_id(&channel)?,
+            &input.command_id,
+            &input.text,
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "line": sent.line, "alreadySent": sent.already_sent }),
+    ))
+}
+
+async fn report_handler(
+    AuthUser(user): AuthUser,
+    Path(line): Path<String>,
+    Extension(database): Db,
+    payload: Body<ReportRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let reason = ReportReason::parse(&input.reason).ok_or_else(|| bad_request("Unknown reason"))?;
+    let line_id = line.parse().map_err(|_| refuse(ChatError::LineNotFound))?;
+    let (user_id, database) = caller(&user, database)?;
+    database
+        .report_chat_line(user_id, line_id, reason, input.note.as_deref())
+        .await
+        .map_err(refuse)?;
+    // Without the number of the case: it would tell how many others there are.
+    Ok(success(json!({ "reported": true })))
 }

@@ -1,149 +1,411 @@
-//! Chat restrictions.
+//! Chat of a universe and of an alliance (CHT-001 to CHT-010), and mutes.
+//!
+//! Who may use a channel is asked for every action and every delivery, by the SQL
+//! function `chat_channel_is_open_to`. Lines of one channel are committed in the
+//! order of their ids, so "everything after line n" is never incomplete.
 
-use crate::{Database, DbResult};
+use std::collections::BTreeMap;
+use std::fmt;
 
-#[derive(Clone)]
-pub struct ChatRestrictionRow {
-    pub id: i64,
-    pub user_id: i64,
-    pub channel_id: Option<i64>,
-    pub restriction_type: String,
-    pub reason: String,
-    pub restricted_by: i64,
-    pub expires_at_unix: Option<i64>,
-    pub created_at_unix: i64,
+use game_chat::{
+    check_line, FilterAction, WordFilter, HISTORY_PAGE, MAX_HISTORY_PAGE, REPORT_CONTEXT_LINES,
+};
+use game_messaging::{check_command_id, ReportReason};
+use sha2::{Digest, Sha256};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::{GenericClient, Row, Transaction};
+
+pub use game_chat::{ChatChannelKind, ChatLine};
+
+use crate::{file_player_report, Database, DbResult, MessagingError, PlayerReport, ReportedKind};
+
+/// First key of the advisory lock on a channel; the second is its id.
+const CHANNEL_LOCK: i32 = 0x43_48_41_54;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatError {
+    /// Unknown, or not open to this player; the caller does not learn which.
+    ChannelNotFound,
+    LineNotFound,
+    Muted(ChatMute),
+    /// The keyword filter refused the line. The word is not named.
+    BlockedWord,
+    /// The account is restricted or banned.
+    Restricted,
+    /// Reading is allowed before the email address is confirmed, sending is not
+    /// (IDN-005).
+    EmailUnverified,
+    /// The key was used for another line.
+    IdempotencyConflict,
+    Invalid(String),
+    RateLimited {
+        retry_after_seconds: i64,
+    },
+    /// Rolled back because of a concurrent change. The same call may succeed.
+    Retryable(String),
+    Database(String),
 }
 
-#[derive(Clone)]
-pub struct ChatRestrictionUpsert {
-    pub user_id: i64,
-    pub channel_id: Option<i64>,
-    pub restriction_type: String,
-    pub reason: String,
-    pub restricted_by: i64,
-    pub expires_at_unix: Option<i64>,
+impl fmt::Display for ChatError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ChannelNotFound => formatter.write_str("Chat channel not found"),
+            Self::LineNotFound => formatter.write_str("Chat line not found"),
+            Self::Muted(_) => formatter.write_str("You are muted in this chat"),
+            Self::BlockedWord => {
+                formatter.write_str("The line contains a word that is not allowed here")
+            }
+            Self::Restricted => formatter.write_str("This account is restricted"),
+            Self::EmailUnverified => {
+                formatter.write_str("Confirm your email address before you write in the chat")
+            }
+            Self::IdempotencyConflict => {
+                formatter.write_str("commandId was already used for another line")
+            }
+            Self::Invalid(message) => formatter.write_str(message),
+            Self::RateLimited {
+                retry_after_seconds,
+            } => write!(
+                formatter,
+                "Too many at once; try again in {retry_after_seconds} seconds"
+            ),
+            Self::Retryable(error) => write!(formatter, "concurrent change: {error}"),
+            Self::Database(error) => write!(formatter, "chat database error: {error}"),
+        }
+    }
 }
+
+impl std::error::Error for ChatError {}
+
+impl From<tokio_postgres::Error> for ChatError {
+    fn from(error: tokio_postgres::Error) -> Self {
+        let text = error
+            .as_db_error()
+            .map_or_else(|| error.to_string(), |error| error.message().to_string());
+        match error.code() {
+            Some(
+                &SqlState::T_R_DEADLOCK_DETECTED
+                | &SqlState::T_R_SERIALIZATION_FAILURE
+                | &SqlState::LOCK_NOT_AVAILABLE,
+            ) => Self::Retryable(text),
+            _ => Self::Database(text),
+        }
+    }
+}
+
+impl From<deadpool_postgres::PoolError> for ChatError {
+    fn from(error: deadpool_postgres::PoolError) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+impl From<MessagingError> for ChatError {
+    fn from(error: MessagingError) -> Self {
+        match error {
+            MessagingError::Restricted => Self::Restricted,
+            MessagingError::Invalid(message) => Self::Invalid(message),
+            MessagingError::RateLimited {
+                retry_after_seconds,
+            } => Self::RateLimited {
+                retry_after_seconds,
+            },
+            MessagingError::Retryable(message) => Self::Retryable(message),
+            other => Self::Database(other.to_string()),
+        }
+    }
+}
+
+type ChatResult<T> = Result<T, ChatError>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatChannelRow {
+    pub id: i32,
+    pub kind: ChatChannelKind,
+    pub max_chars: i32,
+    pub seconds_between_lines: i32,
+    /// The mute that keeps this player from writing here, if any.
+    pub mute: Option<ChatMute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatSendResult {
+    pub line: ChatLine,
+    /// This was a retry; the line had been stored before.
+    pub already_sent: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatPage {
+    Latest,
+    /// Older lines, for scrolling back.
+    Before(i64),
+    /// Newer lines, for a window that was disconnected (CHT-009).
+    After(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatHistory {
+    /// Oldest first.
+    pub lines: Vec<ChatLine>,
+    /// There are more in the direction asked for.
+    pub has_more: bool,
+}
+
+/// Text of a timestamp column in the form of the API.
+const SENT_AT: &str =
+    "to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at";
 
 impl Database {
-    /// Set a restriction, replacing one of the same type in the same scope.
-    pub async fn upsert_chat_restriction(
-        &self,
-        input: ChatRestrictionUpsert,
-    ) -> DbResult<ChatRestrictionRow> {
-        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let transaction = client
-            .transaction()
-            .await
-            .map_err(|error| error.to_string())?;
-        // Serializes changes for one player. A scope without a channel is not
-        // covered by the unique constraint.
-        transaction
-            .query_opt(
-                "SELECT id FROM users WHERE id = $1::BIGINT FOR NO KEY UPDATE",
-                &[&input.user_id],
+    /// The channels this player can use now, the universe's first.
+    pub async fn chat_channels(&self, user_id: i32) -> ChatResult<Vec<ChatChannelRow>> {
+        let client = self.pool.get().await?;
+        let mutes = active_chat_mutes(&**client, user_id).await?;
+        client
+            .query(
+                "SELECT channel.id, channel.channel_type, channel.max_message_length,
+                        channel.rate_limit_seconds
+                 FROM users AS player
+                 LEFT JOIN alliance_members AS member ON member.user_id = player.id
+                 JOIN chat_channels AS channel
+                   ON channel.universe_id = player.universe_id
+                   OR channel.alliance_id = member.alliance_id
+                 WHERE player.id = $1 AND chat_channel_is_open_to(channel.id, player.id)
+                 ORDER BY channel.alliance_id NULLS FIRST, channel.id",
+                &[&user_id],
             )
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "chat restriction names an unknown user".to_string())?;
+            .await?
+            .iter()
+            .map(|row| channel_row(row, &mutes))
+            .collect()
+    }
+
+    /// Stores one line. `Ok` means stored.
+    pub async fn send_chat_line(
+        &self,
+        user_id: i32,
+        channel_id: i32,
+        command_id: &str,
+        text: &str,
+    ) -> ChatResult<ChatSendResult> {
+        let command_id = check_command_id(command_id).map_err(ChatError::Invalid)?;
+        let fingerprint = send_fingerprint(channel_id, text);
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        // One send of a player at a time, so that retries, mutes and the limit hold.
+        let account = transaction
+            .query_opt(
+                "SELECT universe_id, privacy_restriction_active OR is_banned AS restricted
+                 FROM users WHERE id = $1 AND privacy_erased_at IS NULL FOR NO KEY UPDATE",
+                &[&user_id],
+            )
+            .await?
+            .ok_or(ChatError::Restricted)?;
+        if account.get("restricted") {
+            return Err(ChatError::Restricted);
+        }
+        let earlier = transaction
+            .query_opt(
+                &format!(
+                    "SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
+                            {SENT_AT}, line.request_fingerprint
+                     FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
+                     WHERE line.user_id = $1 AND line.command_id = $2"
+                ),
+                &[&user_id, &command_id],
+            )
+            .await?;
+        if let Some(row) = earlier {
+            if row
+                .get::<_, Option<&[u8]>>("request_fingerprint")
+                .is_none_or(|stored| stored != fingerprint)
+            {
+                return Err(ChatError::IdempotencyConflict);
+            }
+            return Ok(ChatSendResult {
+                line: chat_line(&row),
+                already_sent: true,
+            });
+        }
+        // Leaving the alliance, or being thrown out, comes first or waits.
         transaction
             .execute(
-                "DELETE FROM chat_restrictions
-                 WHERE user_id = $1::BIGINT
-                   AND restriction_type = $2
-                   AND channel_id IS NOT DISTINCT FROM $3::BIGINT",
-                &[&input.user_id, &input.restriction_type, &input.channel_id],
+                "SELECT 1 FROM alliance_members WHERE user_id = $1 FOR SHARE",
+                &[&user_id],
             )
-            .await
-            .map_err(|error| error.to_string())?;
+            .await?;
+        let mutes = active_chat_mutes(&*transaction, user_id).await?;
+        let channel = transaction
+            .query_opt(
+                "SELECT id, channel_type, max_message_length, rate_limit_seconds
+                 FROM chat_channels
+                 WHERE id = $1 AND chat_channel_is_open_to(id, $2)",
+                &[&channel_id, &user_id],
+            )
+            .await?
+            .ok_or(ChatError::ChannelNotFound)?;
+        if !email_is_verified(&*transaction, user_id).await? {
+            return Err(ChatError::EmailUnverified);
+        }
+        let channel = channel_row(&channel, &mutes)?;
+        if let Some(mute) = channel.mute {
+            return Err(ChatError::Muted(mute));
+        }
+        let max_chars = usize::try_from(channel.max_chars).unwrap_or_default();
+        let text = check_line(text, max_chars).map_err(ChatError::Invalid)?;
+        ensure_pause(
+            &transaction,
+            user_id,
+            channel_id,
+            channel.seconds_between_lines,
+        )
+        .await?;
+
+        let (filter, action) = keyword_filter(&transaction).await?;
+        let blocked = filter.matches(&text);
+        let text = match action {
+            FilterAction::Refuse if blocked => return Err(ChatError::BlockedWord),
+            FilterAction::Hide if blocked => filter.hide(&text),
+            _ => text,
+        };
+        // Held until the commit: ids follow the order in which lines appear.
+        transaction
+            .execute(
+                "SELECT pg_advisory_xact_lock($1, $2)",
+                &[&CHANNEL_LOCK, &channel_id],
+            )
+            .await?;
         let row = transaction
             .query_one(
-                "INSERT INTO chat_restrictions
-                    (user_id, channel_id, restriction_type, reason, restricted_by, expires_at)
-                 VALUES ($1::BIGINT, $2::BIGINT, $3, $4, $5::BIGINT,
-                         TIMESTAMPTZ 'epoch' + ($6::BIGINT * INTERVAL '1 second'))
-                 RETURNING
-                    id::BIGINT AS id,
-                    user_id::BIGINT AS user_id,
-                    channel_id::BIGINT AS channel_id,
-                    restriction_type,
-                    COALESCE(reason, '') AS reason,
-                    restricted_by::BIGINT AS restricted_by,
-                    EXTRACT(EPOCH FROM expires_at::TIMESTAMPTZ)::BIGINT AS expires_at_unix,
-                    COALESCE(EXTRACT(EPOCH FROM created_at::TIMESTAMPTZ), 0)::BIGINT AS created_at_unix",
-                &[
-                    &input.user_id,
-                    &input.channel_id,
-                    &input.restriction_type,
-                    &input.reason,
-                    &input.restricted_by,
-                    &input.expires_at_unix,
-                ],
+                &format!(
+                    "WITH line AS (
+                        INSERT INTO chat_messages
+                            (channel_id, user_id, message, command_id, request_fingerprint, sent_at)
+                        VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+                        RETURNING *
+                     )
+                     SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
+                            {SENT_AT}
+                     FROM line JOIN users AS author ON author.id = line.user_id"
+                ),
+                &[&channel_id, &user_id, &text, &command_id, &&fingerprint[..]],
             )
-            .await
-            .map_err(|error| error.to_string())?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_chat_restriction_row(&row))
+            .await?;
+        let line = chat_line(&row);
+        if blocked && action == FilterAction::Report {
+            transaction
+                .execute(
+                    "INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                     VALUES ($1, 'chat_line', $2, $3)",
+                    &[&account.get::<_, i64>("universe_id"), &line.id, &user_id],
+                )
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok(ChatSendResult {
+            line,
+            already_sent: false,
+        })
     }
 
-    pub async fn remove_chat_restriction(
+    /// Lines of a channel this player can use, without those of players they
+    /// have blocked (CHT-003, CHT-008).
+    pub async fn chat_history(
         &self,
-        user_id: i64,
-        channel_id: Option<i64>,
-        restriction_type: &str,
-    ) -> DbResult<bool> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
-            .execute(
-                "DELETE FROM chat_restrictions
-                 WHERE user_id = $1::BIGINT
-                   AND restriction_type = $2
-                   AND channel_id IS NOT DISTINCT FROM $3::BIGINT",
-                &[&user_id, &restriction_type, &channel_id],
+        user_id: i32,
+        channel_id: i32,
+        page: ChatPage,
+        limit: Option<i64>,
+    ) -> ChatResult<ChatHistory> {
+        let limit = limit.unwrap_or(HISTORY_PAGE).clamp(1, MAX_HISTORY_PAGE);
+        let client = self.pool.get().await?;
+        if !client
+            .query_one(
+                "SELECT chat_channel_is_open_to($1, $2) AS open",
+                &[&channel_id, &user_id],
             )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected > 0)
-    }
-
-    pub async fn list_chat_restrictions(
-        &self,
-        user_id: Option<i64>,
-        channel_id: Option<i64>,
-        limit: i64,
-    ) -> DbResult<Vec<ChatRestrictionRow>> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let safe_limit = limit.clamp(1, 500);
+            .await?
+            .get::<_, bool>("open")
+        {
+            return Err(ChatError::ChannelNotFound);
+        }
+        let back = format!(
+            "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT}
+             FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
+             WHERE line.channel_id = $1 AND NOT line.is_deleted
+               AND NOT player_has_blocked($2, line.user_id, 'chat')
+               AND line.id < $3::BIGINT
+             ORDER BY line.id DESC LIMIT $4"
+        );
+        let forward = format!(
+            "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT}
+             FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
+             WHERE line.channel_id = $1 AND NOT line.is_deleted
+               AND NOT player_has_blocked($2, line.user_id, 'chat')
+               AND line.id > $3::BIGINT
+             ORDER BY line.id ASC LIMIT $4"
+        );
+        let (statement, bound) = match page {
+            ChatPage::Latest => (back, i64::MAX),
+            ChatPage::Before(id) => (back, id),
+            ChatPage::After(id) => (forward, id),
+        };
         let rows = client
-            .query(
-                "SELECT
-                    id::BIGINT AS id,
-                    user_id::BIGINT AS user_id,
-                    channel_id::BIGINT AS channel_id,
-                    restriction_type,
-                    COALESCE(reason, '') AS reason,
-                    restricted_by::BIGINT AS restricted_by,
-                    EXTRACT(EPOCH FROM expires_at::TIMESTAMPTZ)::BIGINT AS expires_at_unix,
-                    COALESCE(EXTRACT(EPOCH FROM created_at::TIMESTAMPTZ), 0)::BIGINT AS created_at_unix
-                 FROM chat_restrictions
-                 WHERE ($1::BIGINT IS NULL OR user_id = $1)
-                   AND ($2::BIGINT IS NULL OR channel_id = $2)
-                   AND (expires_at IS NULL OR expires_at > now())
-                 ORDER BY id DESC
-                 LIMIT $3",
-                &[&user_id, &channel_id, &safe_limit],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-
-        Ok(rows
-            .into_iter()
-            .map(|row| map_chat_restriction_row(&row))
-            .collect())
+            .query(&statement, &[&channel_id, &user_id, &bound, &(limit + 1)])
+            .await?;
+        let wanted = usize::try_from(limit).unwrap_or_default();
+        let mut lines = rows.iter().take(wanted).map(chat_line).collect::<Vec<_>>();
+        lines.sort_unstable_by_key(|line| line.id);
+        Ok(ChatHistory {
+            lines,
+            has_more: rows.len() > wanted,
+        })
     }
 
+    /// Reports a line that this player can see. Returns the number of the case.
+    pub async fn report_chat_line(
+        &self,
+        reporter_id: i32,
+        line_id: i64,
+        reason: ReportReason,
+        note: Option<&str>,
+    ) -> ChatResult<i64> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        let line = transaction
+            .query_opt(
+                "SELECT line.user_id, line.message, channel.alliance_id IS NULL AS public
+                 FROM chat_messages AS line
+                 JOIN chat_channels AS channel ON channel.id = line.channel_id
+                 WHERE line.id = $1::BIGINT AND NOT line.is_deleted
+                   AND chat_channel_is_open_to(line.channel_id, $2)
+                 FOR KEY SHARE OF line",
+                &[&line_id, &reporter_id],
+            )
+            .await?
+            .ok_or(ChatError::LineNotFound)?;
+        let author_id = line.get::<_, i32>("user_id");
+        if author_id == reporter_id {
+            return Err(ChatError::Invalid("You cannot report yourself".to_string()));
+        }
+        let case_id = file_player_report(
+            &transaction,
+            &PlayerReport {
+                reporter_id,
+                kind: ReportedKind::ChatLine,
+                subject_id: line_id,
+                accused_id: Some(author_id),
+                reason,
+                note,
+                // Alliance chat is not public; staff opens it through the case.
+                reported_text: line.get::<_, bool>("public").then(|| line.get("message")),
+            },
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(case_id)
+    }
+
+    /// Deletes mutes that are over. They have no effect any more (CHT-007).
     pub async fn cleanup_expired_chat_restrictions(&self, now_unix: i64) -> DbResult<i64> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
@@ -159,15 +421,379 @@ impl Database {
     }
 }
 
-fn map_chat_restriction_row(row: &tokio_postgres::Row) -> ChatRestrictionRow {
-    ChatRestrictionRow {
-        id: row.get::<_, i64>("id"),
-        user_id: row.get::<_, i64>("user_id"),
-        channel_id: row.get::<_, Option<i64>>("channel_id"),
-        restriction_type: row.get::<_, String>("restriction_type"),
-        reason: row.get::<_, String>("reason"),
-        restricted_by: row.get::<_, i64>("restricted_by"),
-        expires_at_unix: row.get::<_, Option<i64>>("expires_at_unix"),
-        created_at_unix: row.get::<_, i64>("created_at_unix"),
+// ---------------------------------------------------------------------------
+// For staff. The caller checks the permission and writes the audit entry.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMute {
+    pub id: i32,
+    pub user_id: i32,
+    /// `None`: in every channel.
+    pub channel_id: Option<i32>,
+    pub reason: String,
+    /// `None`: for good.
+    pub expires_at_unix: Option<i64>,
+}
+
+const MUTE_COLUMNS: &str = "id, user_id, channel_id, COALESCE(reason, '') AS reason,
+    EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix";
+
+/// Mutes a player, in place of a mute for the same channel (CHT-006). A line that
+/// is being sent at this moment comes first or is refused.
+pub async fn set_chat_mute(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    channel_id: Option<i32>,
+    reason: &str,
+    muted_by: Option<i32>,
+    expires_at_unix: Option<i64>,
+) -> Result<ChatMute, tokio_postgres::Error> {
+    transaction
+        .execute(
+            "SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE",
+            &[&user_id],
+        )
+        .await?;
+    transaction
+        .query_one(
+            &format!(
+                "INSERT INTO chat_restrictions
+                    (user_id, channel_id, restriction_type, reason, restricted_by, expires_at)
+                 VALUES ($1, $2, 'mute', $3, $4,
+                         TIMESTAMPTZ 'epoch' + $5::BIGINT * INTERVAL '1 second')
+                 ON CONFLICT (user_id, (COALESCE(channel_id, 0)), restriction_type) DO UPDATE
+                 SET reason = EXCLUDED.reason, restricted_by = EXCLUDED.restricted_by,
+                     expires_at = EXCLUDED.expires_at, created_at = now()
+                 RETURNING {MUTE_COLUMNS}"
+            ),
+            &[&user_id, &channel_id, &reason, &muted_by, &expires_at_unix],
+        )
+        .await
+        .map(|row| chat_mute(&row))
+}
+
+/// Ends a running mute. `None` if there was none for this channel.
+pub async fn lift_chat_mute(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    channel_id: Option<i32>,
+) -> Result<Option<ChatMute>, tokio_postgres::Error> {
+    let lifted = transaction
+        .query_opt(
+            &format!(
+                "DELETE FROM chat_restrictions
+                 WHERE user_id = $1 AND channel_id IS NOT DISTINCT FROM $2::INTEGER
+                   AND restriction_type = 'mute'
+                   AND (expires_at IS NULL OR expires_at > now())
+                 RETURNING {MUTE_COLUMNS}"
+            ),
+            &[&user_id, &channel_id],
+        )
+        .await?;
+    Ok(lifted.map(|row| chat_mute(&row)))
+}
+
+/// The running mutes of a player, the one that lasts longest first.
+pub async fn active_chat_mutes<C>(
+    client: &C,
+    user_id: i32,
+) -> Result<Vec<ChatMute>, tokio_postgres::Error>
+where
+    C: GenericClient + Sync,
+{
+    Ok(client
+        .query(
+            &format!(
+                "SELECT {MUTE_COLUMNS} FROM chat_restrictions
+                 WHERE user_id = $1 AND restriction_type = 'mute'
+                   AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                 ORDER BY expires_at DESC NULLS FIRST, id"
+            ),
+            &[&user_id],
+        )
+        .await?
+        .iter()
+        .map(chat_mute)
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeletedChatLine {
+    pub universe_id: i64,
+    pub author_id: i32,
+}
+
+/// Takes a line out of the chat and of open windows. It stays stored until the
+/// retention period ends. `None` if it is unknown or already deleted.
+pub async fn delete_chat_line(
+    transaction: &Transaction<'_>,
+    line_id: i64,
+) -> Result<Option<DeletedChatLine>, tokio_postgres::Error> {
+    let deleted = transaction
+        .query_opt(
+            "UPDATE chat_messages AS line SET is_deleted = TRUE, deleted_at = now()
+             FROM users AS author, chat_channels AS channel
+             WHERE line.id = $1::BIGINT AND NOT line.is_deleted
+               AND author.id = line.user_id AND channel.id = line.channel_id
+             RETURNING COALESCE(channel.universe_id, author.universe_id) AS universe_id,
+                       line.user_id",
+            &[&line_id],
+        )
+        .await?;
+    Ok(deleted.map(|row| DeletedChatLine {
+        universe_id: row.get("universe_id"),
+        author_id: row.get("user_id"),
+    }))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChatLogSearch<'a> {
+    pub channel: Option<ChatChannelKind>,
+    pub author_id: Option<i32>,
+    /// Anywhere in the line, in any case.
+    pub text: Option<&'a str>,
+    /// Continues after the last id of the previous page.
+    pub before: Option<i64>,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLogLine {
+    pub id: i64,
+    pub channel_id: i32,
+    pub author_id: i32,
+    /// `None` for an erased account.
+    pub author: Option<String>,
+    pub text: String,
+    pub sent_at: String,
+    pub deleted: bool,
+}
+
+/// The public channels of a universe, newest line first, deleted ones included
+/// (CHT-010). Alliance chat is never part of it.
+pub async fn search_chat_log<C>(
+    client: &C,
+    universe_id: i64,
+    search: &ChatLogSearch<'_>,
+) -> Result<Vec<ChatLogLine>, tokio_postgres::Error>
+where
+    C: GenericClient + Sync,
+{
+    let kind = search.channel.map(ChatChannelKind::key);
+    let limit = search.limit.clamp(1, MAX_HISTORY_PAGE);
+    Ok(client
+        .query(
+            &format!(
+                "SELECT {LOG_COLUMNS}
+                 FROM chat_messages AS line
+                 JOIN chat_channels AS channel ON channel.id = line.channel_id
+                 JOIN users AS author ON author.id = line.user_id
+                 WHERE channel.universe_id = $1
+                   AND ($2::TEXT IS NULL OR channel.channel_type = $2)
+                   AND ($3::INTEGER IS NULL OR line.user_id = $3)
+                   AND ($4::TEXT IS NULL OR strpos(lower(line.message), lower($4)) > 0)
+                   AND ($5::BIGINT IS NULL OR line.id < $5)
+                 ORDER BY line.id DESC LIMIT $6",
+                LOG_COLUMNS = log_columns()
+            ),
+            &[
+                &universe_id,
+                &kind,
+                &search.author_id,
+                &search.text,
+                &search.before,
+                &limit,
+            ],
+        )
+        .await?
+        .iter()
+        .map(log_line)
+        .collect())
+}
+
+/// A reported line and those before it in its channel, oldest first: the only way
+/// for staff to read alliance chat. Who opened the case is recorded in the same
+/// transaction, so nothing may be shown unless that commits. `None` for cases
+/// about anything else; empty once the line was erased.
+pub async fn open_reported_chat_line(
+    transaction: &Transaction<'_>,
+    case_id: i64,
+    staff_id: i32,
+) -> Result<Option<Vec<ChatLogLine>>, tokio_postgres::Error> {
+    let Some(case) = transaction
+        .query_opt(
+            "SELECT subject_id FROM moderation_cases WHERE id = $1 AND subject_kind = 'chat_line'",
+            &[&case_id],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    transaction
+        .execute(
+            "INSERT INTO moderation_case_openings (case_id, opened_by) VALUES ($1, $2)",
+            &[&case_id, &staff_id],
+        )
+        .await?;
+    let mut lines = transaction
+        .query(
+            &format!(
+                "SELECT {}
+                 FROM chat_messages AS reported
+                 JOIN chat_messages AS line
+                   ON line.channel_id = reported.channel_id AND line.id <= reported.id
+                 JOIN users AS author ON author.id = line.user_id
+                 WHERE reported.id = $1::BIGINT
+                 ORDER BY line.id DESC LIMIT $2",
+                log_columns()
+            ),
+            &[
+                &case.get::<_, i64>("subject_id"),
+                &(REPORT_CONTEXT_LINES + 1),
+            ],
+        )
+        .await?
+        .iter()
+        .map(log_line)
+        .collect::<Vec<_>>();
+    lines.reverse();
+    Ok(Some(lines))
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// To be replaced by `platform_db::email_is_verified` of `auth/verification.rs`
+/// (ID2), which has the same signature.
+async fn email_is_verified<C>(client: &C, user_id: i32) -> Result<bool, tokio_postgres::Error>
+where
+    C: GenericClient + Sync,
+{
+    client
+        .query_one(
+            "SELECT email_verified FROM users WHERE id = $1",
+            &[&user_id],
+        )
+        .await?
+        .try_get(0)
+}
+
+/// One line per player, channel and pause. The caller holds the lock on the
+/// player. Deleted lines count too, as their rows stay.
+async fn ensure_pause(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    channel_id: i32,
+    seconds: i32,
+) -> ChatResult<()> {
+    let wait = transaction
+        .query_opt(
+            "SELECT CEIL(EXTRACT(EPOCH FROM
+                        sent_at + $3::INTEGER * INTERVAL '1 second' - clock_timestamp()
+                    ))::BIGINT AS wait
+             FROM chat_messages WHERE user_id = $1 AND channel_id = $2
+             ORDER BY id DESC LIMIT 1",
+            &[&user_id, &channel_id, &seconds],
+        )
+        .await?
+        .map_or(0, |row| row.get::<_, i64>("wait"));
+    if wait > 0 {
+        return Err(ChatError::RateLimited {
+            retry_after_seconds: wait,
+        });
+    }
+    Ok(())
+}
+
+/// Read for every line, so a change of the setting counts at once.
+async fn keyword_filter(transaction: &Transaction<'_>) -> ChatResult<(WordFilter, FilterAction)> {
+    let row = transaction
+        .query_one(
+            "SELECT
+                (SELECT current_value FROM config_parameters
+                 WHERE parameter_key = 'chat.blocked_words') AS words,
+                (SELECT current_value FROM config_parameters
+                 WHERE parameter_key = 'chat.filter_action') AS action",
+            &[],
+        )
+        .await?;
+    let words = row
+        .get::<_, Option<&str>>("words")
+        .and_then(|value| serde_json::from_str::<BTreeMap<String, Vec<String>>>(value).ok());
+    let action = row
+        .get::<_, Option<&str>>("action")
+        .and_then(FilterAction::parse);
+    match (words, action) {
+        (Some(words), Some(action)) => Ok((WordFilter::new(&words), action)),
+        _ => Err(ChatError::Database(
+            "setting chat.blocked_words or chat.filter_action is missing or malformed".to_string(),
+        )),
+    }
+}
+
+fn send_fingerprint(channel_id: i32, text: &str) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(channel_id.to_be_bytes())
+        .chain_update(text.as_bytes())
+        .finalize()
+        .into()
+}
+
+fn channel_row(row: &Row, mutes: &[ChatMute]) -> ChatResult<ChatChannelRow> {
+    let id = row.get("id");
+    let kind = row.get::<_, &str>("channel_type");
+    Ok(ChatChannelRow {
+        id,
+        kind: ChatChannelKind::parse(kind)
+            .ok_or_else(|| ChatError::Database(format!("unknown chat channel type {kind}")))?,
+        max_chars: row.get("max_message_length"),
+        seconds_between_lines: row.get("rate_limit_seconds"),
+        mute: mutes
+            .iter()
+            .find(|mute| mute.channel_id.is_none_or(|channel| channel == id))
+            .cloned(),
+    })
+}
+
+/// Needs the columns id, channel_id, user_id, username, message and sent_at.
+pub(crate) fn chat_line(row: &Row) -> ChatLine {
+    ChatLine {
+        id: i64::from(row.get::<_, i32>("id")),
+        channel_id: row.get("channel_id"),
+        author_id: row.get("user_id"),
+        author: row.get("username"),
+        text: row.get("message"),
+        sent_at: row.get("sent_at"),
+    }
+}
+
+fn chat_mute(row: &Row) -> ChatMute {
+    ChatMute {
+        id: row.get("id"),
+        user_id: row.get("user_id"),
+        channel_id: row.get("channel_id"),
+        reason: row.get("reason"),
+        expires_at_unix: row.get("expires_at_unix"),
+    }
+}
+
+fn log_columns() -> String {
+    format!(
+        "line.id, line.channel_id, line.user_id, line.message, line.is_deleted, {SENT_AT},
+         CASE WHEN author.privacy_erased_at IS NULL THEN author.username END AS username"
+    )
+}
+
+fn log_line(row: &Row) -> ChatLogLine {
+    ChatLogLine {
+        id: i64::from(row.get::<_, i32>("id")),
+        channel_id: row.get("channel_id"),
+        author_id: row.get("user_id"),
+        author: row.get("username"),
+        text: row.get("message"),
+        sent_at: row.get("sent_at"),
+        deleted: row.get("is_deleted"),
     }
 }
