@@ -1,59 +1,146 @@
+
+  // --- Overview -------------------------------------------------------------
+
   async function loadOverview(root) {
     const reload = () => loadOverview(root);
-    clearLiveTimers(root);
-    loading(root, 'Synchronizing command center…');
+    loading(root, t('gameplay.loading'));
     try {
-      const [planets, profile, resources] = await Promise.all([
-        api('/api/planets'), api('/api/account/profile'), api('/api/account/resources')
+      const { planet, planets } = await chosenPlanet(root);
+      const at = `/api/planets/${id(planet.id)}`;
+      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks] = await Promise.all([
+        api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
+        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks()
       ]);
-      const active = planets.find((planet) => String(planet.id) === root.dataset.selectedPlanet) || planets[0];
-      if (!active) {
-        root.innerHTML = '<div class="empty-state">No colonized planets are assigned to this account.</div>';
-        finish(root);
-        return;
-      }
-      root.dataset.selectedPlanet = String(active.id);
-      const projection = await api(`/api/planets/${encodeURIComponent(active.id)}/resources`);
-      const banner = pictures.html(active, 'bannerUrl', { alt: `${active.name} seen from orbit`, width: 1280, height: 480, wide: 'bannerLargeUrl', className: 'planet-banner', sizes: '(min-width: 900px) calc(100vw - 18rem), 100vw' });
+      const moon = moons.find((item) => String(item.planetId) === String(planet.id));
+      const under = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
+      const saved = presentUnits(dock.ships);
       root.innerHTML = `
-        <div class="progression-toolbar">
-          ${planetPicker(planets, active.id, 'overview-planet-select')}
-          <button type="button" class="secondary" id="overview-refresh">Refresh telemetry</button>
-        </div>
-        <section class="hero-panel planet-hero">
-          ${banner || '<div class="planet-banner asset-missing" role="img" aria-label="Planet visual unavailable"></div>'}
-          <div class="hero-overlay"><span class="eyebrow">Selected colony · [${formatNumber(active.galaxy)}:${formatNumber(active.system)}:${formatNumber(active.position)}]</span><h2>${escapeHtml(active.name)}</h2></div>
-        </section>
-        <section class="metric-grid" aria-label="Resource reserves">
-          ${[['Metal', resources.metal], ['Crystal', resources.crystal], ['Deuterium', resources.deuterium], ['Dark matter', resources.darkMatter]].map(([label, value]) => `<article class="metric-card"><span>${label}</span><strong>${formatNumber(value)}</strong></article>`).join('')}
-        </section>
-        <div id="overview-resources">${resourceTelemetry(active, projection)}</div>
-        <section class="dashboard-grid">
-          <article class="panel"><div class="panel-heading"><div><span class="eyebrow">Commander profile</span><h2>${escapeHtml(profile.username)}</h2></div><span class="rank-badge">#${formatNumber(profile.rank)}</span></div><dl class="detail-list"><div><dt>Alliance</dt><dd>${escapeHtml(profile.allianceTag || 'Unaligned')}</dd></div><div><dt>Email</dt><dd>${escapeHtml(profile.email)}</dd></div></dl><form id="rename-planet-form" class="inline-form"><label for="planet-name">Rename selected colony<input id="planet-name" name="name" value="${escapeHtml(active.name)}" maxlength="100" required></label><button type="submit">Rename planet</button><p class="form-feedback" role="status" aria-live="polite"></p></form></article>
-          <article class="panel"><div class="panel-heading"><div><span class="eyebrow">Empire</span><h2>Colonies</h2></div><span class="count-badge">${planets.length}</span></div><div class="planet-list">${planets.map((planet) => `<a class="planet-row" href="/galaxy?galaxy=${encodeURIComponent(numeric(planet.galaxy))}&system=${encodeURIComponent(numeric(planet.system))}">${pictures.html(planet, 'iconUrl', { width: 40, height: 40, className: 'planet-dot', lazy: true })}<span><strong>${escapeHtml(planet.name)}</strong><small>[${formatNumber(planet.galaxy)}:${formatNumber(planet.system)}:${formatNumber(planet.position)}]</small></span><span>${formatNumber(numeric(planet.metal) + numeric(planet.crystal) + numeric(planet.deuterium))}</span></a>`).join('')}</div></article>
-        </section>`;
-      $('#overview-planet-select', root)?.addEventListener('change', (event) => {
-        root.dataset.selectedPlanet = event.currentTarget.value;
-        reload();
-      });
-      $('#overview-refresh', root)?.addEventListener('click', reload);
-      const renameForm = $('#rename-planet-form', root);
-      renameForm?.addEventListener('submit', (event) => {
+        ${planetHero(planet, moon)}
+        ${vacation.active ? `<p class="callout">${escapeHtml(t('gameplay.vacation.on'))} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></p>` : ''}
+        <div class="play-columns">
+          <div class="play-main">
+            ${incomingPanel(attacks)}
+            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6)) : emptyState(t('gameplay.overview.no_fleets'))}</section>
+            <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
+            ${saved.length ? `<section class="panel" id="space-dock"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.dock.title'))}</h2><button type="button" id="claim-dock">${escapeHtml(t('gameplay.dock.claim'))}</button></div><p>${escapeHtml(t('gameplay.dock.text', { time: formatDuration(dock.expiresInSeconds) }))}</p>${unitTiles(dock.ships, '')}</section>` : ''}
+            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2><a href="/shipyard">${escapeHtml(t('page.shipyard'))}</a></div>${unitTiles({ ...planet.ships, ...planet.defences }, t('gameplay.overview.none_stationed'))}</section>
+          </div>
+          <div class="play-side">
+            ${productionPanel(projection)}
+            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small></span></button></li>`).join('')}</ul></section>
+            <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
+          </div>
+        </div>`;
+      $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
+      const claim = $('#claim-dock', root);
+      claim?.addEventListener('click', () => withButtonLock(claim, async () => {
+        try {
+          const answer = await send(`${at}/space-dock/claim`);
+          notify({ tone: 'good', id: 'dock', text: t('gameplay.dock.claimed', { count: sum(answer.ships) }) });
+          reload();
+        } catch (error) { notify({ tone: 'danger', id: 'dock', text: error.message }); }
+      }));
+      const rename = $('#rename-planet-form', root);
+      rename.addEventListener('submit', (event) => {
         event.preventDefault();
-        const submit = $('button[type="submit"]', renameForm);
-        withButtonLock(submit, async () => {
-          feedback(renameForm, 'Renaming colony…');
+        if (!validateForm(rename)) return;
+        withButtonLock($('[type="submit"]', rename), async () => {
           try {
-            const result = await api(`/api/planets/${encodeURIComponent(active.id)}/rename`, {
-              method: 'POST', body: jsonBody({ name: String(new FormData(renameForm).get('name') || '') })
-            });
-            feedback(renameForm, `${result.oldName} renamed to ${result.newName}.`);
-            await reload();
-          } catch (error) { feedback(renameForm, error.message, true); }
+            const answer = await send(`${at}/rename`, { name: rename.elements.name.value });
+            notify({ tone: 'good', id: 'rename', text: t('gameplay.rename.done', { name: answer.newName }) });
+            shell.refresh();
+            reload();
+          } catch (error) { feedback(rename, error.message, true); }
         });
       });
-      installResourcePolling(root, active.id, '#overview-resources');
+      const abandon = $('#abandon-open', root);
+      abandon.addEventListener('click', () => withButtonLock(abandon, () => openAbandon(planet)));
+      startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
 
+  function planetHero(planet, moon) {
+    const banner = pictures.html(planet, 'bannerUrl', { alt: t('gameplay.overview.picture', { name: planet.name }), width: 1280, height: 480, wide: 'bannerLargeUrl', className: 'planet-banner', sizes: '(min-width: 900px) calc(100vw - 18rem), 100vw' });
+    const facts = [
+      ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) })],
+      ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) })],
+      ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]
+    ];
+    return `<section class="planet-hero" aria-labelledby="planet-title">${banner}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div></section>`;
+  }
+
+  function workList(builds, research, units) {
+    const rows = [
+      ['/buildings', 'buildings', builds.filter(isRunning).map((order) => [t('gameplay.to_level', { name: buildingName(order.buildingType), level: numeric(order.levelTarget) }), order.finishesInSeconds])],
+      ['/research', 'research', research.filter(isRunning).map((order) => [t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }), order.finishesInSeconds])],
+      ['/shipyard', 'shipyard', units.filter(isRunning).map((order) => [t('gameplay.count_of', { amount: numeric(order.count), name: unitName(order.shipType) }), order.completesInSeconds])]
+    ];
+    const titles = { '/buildings': t('page.buildings'), '/research': t('page.research'), '/shipyard': t('page.shipyard') };
+    return `<ul class="work-list">${rows.map(([path, symbol, [first]]) => `<li>${icon(symbol)}<a href="${path}">${escapeHtml(titles[path])}</a>${first ? `<span>${escapeHtml(first[0])}</span><time class="queue-time" data-ends="${Date.now() + numeric(first[1]) * 1000}">${escapeHtml(formatDuration(first[1]))}</time>` : `<span class="idle">${escapeHtml(t('gameplay.idle'))}</span>`}</li>`).join('')}</ul>`;
+  }
+
+  /** Where production comes from. The amounts in stock are in the bar at the top. */
+  function productionPanel(projection) {
+    const { productionPerHour: rate, productionBreakdown: parts, storageCap: cap, energy, productionFactor } = projection;
+    const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${formatCompact(cap[name])}</td></tr>`;
+    const notes = [];
+    if (numeric(energy.net) < 0) notes.push(t('gameplay.production.short', { percent: Math.round(numeric(productionFactor) * 100) }));
+    if (numeric(parts.fusionFuelPerHour) > 0) notes.push(t('gameplay.production.fusion', { amount: numeric(parts.fusionFuelPerHour) }));
+    if (projection.onVacation) notes.push(t('gameplay.production.vacation'));
+    return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}</section>`;
+  }
+
+  // --- Abandoning a colony ---------------------------------------------------
+
+  const BLOCKERS = {
+    home_planet: () => t('gameplay.abandon.home_planet'),
+    fleets_in_flight: () => t('gameplay.abandon.fleets_in_flight'),
+    open_trade: () => t('gameplay.abandon.open_trade'),
+    research_running: () => t('gameplay.abandon.research_running'),
+    universe_in_maintenance: () => t('gameplay.abandon.universe_in_maintenance')
+  };
+
+  /** Shows everything that would be lost, and only then asks for the password. */
+  async function openAbandon(planet) {
+    let preview;
+    try { preview = await api(`/api/planets/${id(planet.id)}/abandon`); }
+    catch (error) { return notify({ tone: 'danger', id: 'abandon', text: error.message }); }
+    const { losses, blockers } = preview;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'wide-dialog';
+    dialog.setAttribute('aria-labelledby', 'abandon-title');
+    const facts = [
+      ['buildings', t('gameplay.abandon.buildings', { count: sum(losses.buildings) })],
+      ['moons', preview.moonName ? t('gameplay.abandon.moon', { name: preview.moonName, count: sum(losses.moonBuildings) }) : ''],
+      ['clock', numeric(losses.openOrders) ? t('gameplay.abandon.orders', { count: numeric(losses.openOrders) }) : ''],
+      ['ranking', numeric(losses.points) ? t('gameplay.abandon.points', { count: numeric(losses.points) }) : '']
+    ].filter(([, text]) => text);
+    const refusals = blockers.map((blocker) => `<li>${icon('warning')}<span>${escapeHtml(BLOCKERS[blocker.kind]?.() ?? blocker.message)}</span></li>`).join('');
+    dialog.innerHTML = `<h2 id="abandon-title" dir="auto">${escapeHtml(t('gameplay.abandon.title', { name: preview.name }))}</h2><p>${escapeHtml(t('gameplay.abandon.text', { place: place(preview) }))}</p>
+      <h3>${escapeHtml(t('gameplay.abandon.losses'))}</h3>${costList({ metal: losses.metal, crystal: losses.crystal, deuterium: losses.deuterium })}<ul class="fact-list">${facts.map(([symbol, text]) => `<li>${icon(symbol)}<span dir="auto">${escapeHtml(text)}</span></li>`).join('')}</ul>${unitTiles({ ...losses.ships, ...losses.defences, ...losses.missiles }, t('gameplay.abandon.no_units'))}
+      ${preview.canAbandon ? `<form novalidate><div class="field"><label for="abandon-password">${escapeHtml(t('gameplay.abandon.password'))}</label><input id="abandon-password" name="password" type="password" autocomplete="current-password" required aria-describedby="abandon-password-error"><p class="field-error" id="abandon-password-error" hidden></p></div><p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit" class="danger">${escapeHtml(t('gameplay.abandon.submit'))}</button></div></form>` : `<div class="callout"><strong>${escapeHtml(t('gameplay.abandon.blocked'))}</strong><ul class="fact-list">${refusals}</ul></div><div class="dialog-actions"><button type="button" class="secondary" data-close autofocus>${escapeHtml(t('shell.close'))}</button></div>`}`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    const form = $('form', dialog);
+    form?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!validateForm(form)) return;
+      withButtonLock($('[type="submit"]', form), async () => {
+        try {
+          await send(`/api/planets/${id(planet.id)}/abandon`, { password: form.elements.password.value });
+        } catch (error) {
+          form.elements.password.value = '';
+          return error.code === 'password_incorrect'
+            ? (fieldError(form.elements.password, t('gameplay.abandon.wrong_password')), form.elements.password.focus())
+            : feedback(form, error.message, true);
+        }
+        dialog.close();
+        notify({ tone: 'good', id: 'abandon', text: t('gameplay.abandon.done', { name: preview.name }) });
+        // The shell chooses another colony, and the page follows it.
+        await shell.refresh();
+        reloadView();
+      });
+    });
+    openDialog(dialog);
+  }

@@ -3,6 +3,8 @@
 mod fleet_support;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use fleet_support::{Player, World};
 use game_economy::{Building, Unit};
@@ -1146,4 +1148,62 @@ async fn an_existing_database_keeps_its_history() {
         reports
     );
     assert_eq!(reports.len(), 2);
+}
+
+/// The list of planets is read before their rows are locked, so a read can wait
+/// for a planet that is gone when the wait ends. It then answers without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reads_of_the_account_go_on_while_a_colony_is_given_up() {
+    const COLONIES: usize = 100;
+    const READERS: usize = 4;
+    let mut scene = Scene::create().await;
+    let home = scene.owner().planet_id;
+    let (mut reads, mut failures) = (0, Vec::new());
+    for _ in 0..COLONIES {
+        let owner = scene.owner().id.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let readers = (0..READERS)
+            .map(|reader| {
+                let (database, owner) = (scene.world.database.clone(), owner.clone());
+                let done = done.clone();
+                tokio::spawn(async move {
+                    let (mut reads, mut failures) = (0, Vec::new());
+                    while !done.load(Ordering::Relaxed) {
+                        let failure = if reader % 2 == 0 {
+                            match database.gameplay_planets_for_user(&owner).await {
+                                Ok(planets) => {
+                                    assert!(planets.iter().any(|p| p.id == home.to_string()));
+                                    None
+                                }
+                                Err(error) => Some(format!("planets: {error}")),
+                            }
+                        } else {
+                            database
+                                .gameplay_account_resources(&owner)
+                                .await
+                                .err()
+                                .map(|error| format!("resources: {error}"))
+                        };
+                        reads += 1;
+                        failures.extend(failure);
+                    }
+                    (reads, failures)
+                })
+            })
+            .collect::<Vec<_>>();
+        let given_up = scene.abandon().await;
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            let (count, failed) = reader.await.unwrap();
+            reads += count;
+            failures.extend(failed);
+        }
+        given_up.unwrap();
+        scene.colony = settle(&scene.world, scene.owner(), scene.place).await;
+    }
+    println!(
+        "{reads} reads during {COLONIES} abandonments, {} failed",
+        failures.len()
+    );
+    assert_eq!(failures, Vec::<String>::new());
 }

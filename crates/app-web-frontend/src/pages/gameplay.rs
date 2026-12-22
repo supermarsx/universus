@@ -87,26 +87,68 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         nav_section: Some("game"),
         nav_order: 60,
     },
+    RouteEntry {
+        path: "/defences",
+        title: "Defences",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 45,
+    },
+    RouteEntry {
+        path: "/moons",
+        title: "Moons",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 62,
+    },
+    RouteEntry {
+        path: "/missiles",
+        title: "Missiles",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 64,
+    },
+    RouteEntry {
+        path: "/reports",
+        title: "Reports",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 66,
+    },
+    RouteEntry {
+        path: "/vacation",
+        title: "Vacation",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("account"),
+        nav_order: 135,
+    },
 ];
 
+/// The scripts fill these pages. `data-view` names the view.
 pub(crate) fn body_for(title: &str) -> Option<String> {
-    let body = match title {
-        "Overview" => r#"<div id="terrain-level-banner" data-view="overview"><div id="resources" class="loading-state"><span class="spinner" aria-hidden="true"></span>Synchronizing resources…</div><div id="planet-info" class="sr-only">Planet profile pending</div></div>"#.to_string(),
-        "Buildings" => r#"<div id="building-list" data-view="buildings"><div id="build-queue" class="loading-state"><span class="spinner" aria-hidden="true"></span>Preparing construction controls…</div></div>"#.to_string(),
-        "Research" => r#"<div id="research-tree" data-view="research"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Resolving technology matrix…</div></div>"#.to_string(),
-        "Shipyard" => r#"<div id="ship-list" data-view="shipyard"><div id="defense-list" class="sr-only">Defense production uses the shared shipyard catalogue.</div><div id="shipyard-queue" class="loading-state"><span class="spinner" aria-hidden="true"></span>Opening orbital shipyard…</div></div>"#.to_string(),
-        "Fleet" => r#"<div id="fleet-movements" data-view="fleet"><div id="fleet-dispatch" class="loading-state"><span class="spinner" aria-hidden="true"></span>Connecting to fleet telemetry…</div></div>"#.to_string(),
-        "Galaxy" => r#"<div id="galaxy-view" class="galaxy-shell" data-view="galaxy"><form id="galaxy-controls" class="toolbar"><button type="button" id="galaxy-prev" class="secondary" aria-label="Previous system">←</button><label>Galaxy <input type="number" name="galaxy" id="galaxy-num" min="1" max="9" value="1" required></label><label>System <input type="number" name="system" id="system-num" min="1" max="499" value="120" required></label><button type="submit" id="galaxy-go">Scan</button><button type="button" id="galaxy-next" class="secondary" aria-label="Next system">→</button><span id="galaxy-status" role="status" aria-live="polite"></span></form><div id="galaxy-slot-thumbnails" class="galaxy-slot-grid" role="group" aria-label="Galaxy slot thumbnails"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Scanning system…</div></div></div>"#.to_string(),
+    let view = match title {
+        "Overview" => "overview",
+        "Buildings" => "buildings",
+        "Research" => "research",
+        "Shipyard" => "shipyard",
+        "Defences" => "defences",
+        "Fleet" => "fleet",
+        "Galaxy" => "galaxy",
+        "Moons" => "moons",
+        "Missiles" => "missiles",
+        "Reports" => "reports",
+        "Vacation" => "vacation",
         _ => return None,
     };
-    Some(body)
+    Some(format!(
+        r#"<div data-view="{view}"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{gameplay.loading}}}}</div></div>"#
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::build_router_with_state;
     use crate::client::CLIENT_JS;
-    use crate::pages::page_body_for;
     use crate::test_support::*;
     use axum::body::Body;
     use axum::http::{
@@ -115,134 +157,71 @@ mod tests {
     };
     use axum::response::IntoResponse;
     use axum::{Json, Router};
+    use game_economy::units::{Unit, UnitClass};
+    use game_economy::{Building, Technology};
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn overview_requires_auth() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/overview").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    async fn every_page_needs_a_player_and_names_its_view() {
+        for entry in super::ROUTES {
+            let open = |token: Option<String>| {
+                let mut request = Request::get(entry.path);
+                if let Some(token) = token {
+                    request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+                }
+                test_router().oneshot(request.body(Body::empty()).unwrap())
+            };
+            let refused = open(None).await.unwrap();
+            assert_eq!(refused.status(), StatusCode::SEE_OTHER, "{}", entry.path);
+            let page = open(Some(user_token())).await.unwrap();
+            assert_eq!(page.status(), StatusCode::OK, "{}", entry.path);
+            let html = hyper::body::to_bytes(page.into_body()).await.unwrap();
+            let html = String::from_utf8_lossy(&html);
+            let view = entry.title.to_lowercase();
+            assert!(html.contains(&format!("data-view=\"{view}\"")), "{view}");
+            assert!(
+                CLIENT_JS.contains(&format!("registerView('{view}'")),
+                "{view}"
+            );
+        }
     }
 
-    #[tokio::test]
-    async fn overview_with_valid_token() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/overview")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("Overview"));
-        assert!(html.contains("player1"));
-        assert!(html.contains("resources"));
-        assert!(html.contains("terrain-level-banner"));
-    }
-
-    #[tokio::test]
-    async fn buildings_with_valid_token() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/buildings")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("Buildings"));
-        assert!(html.contains("build-queue"));
-    }
-
-    #[tokio::test]
-    async fn galaxy_with_valid_token() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/galaxy")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("galaxy-view"));
-        assert!(html.contains("galaxy-controls"));
-        assert!(html.contains("galaxy-slot-thumbnails"));
-    }
-
-    #[tokio::test]
-    async fn fleet_with_valid_token() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/fleet")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("fleet-movements"));
-    }
-
-    #[tokio::test]
-    async fn html_extension_route_works() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/buildings.html")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("Buildings"));
-    }
-
+    /// A building, technology or unit that is added to the rules needs a name
+    /// and an icon here, or players see its key.
     #[test]
-    fn page_body_for_overview() {
-        let body = page_body_for("Overview");
-        assert!(body.contains("resources"));
-        assert!(body.contains("planet-info"));
-        assert!(body.contains("terrain-level-banner"));
-    }
-
-    #[test]
-    fn page_body_for_galaxy() {
-        let body = page_body_for("Galaxy");
-        assert!(body.contains("galaxy-view"));
-        assert!(body.contains("galaxy-controls"));
-        assert!(body.contains("galaxy-slot-thumbnails"));
-        assert!(body.contains("galaxy-slot-thumbnail"));
+    fn everything_in_the_rules_has_a_name_and_an_icon() {
+        let texts: serde_json::Value =
+            serde_json::from_str(include_str!("../../locales/en-US/gameplay.json")).unwrap();
+        let icons = include_str!("../../static/icons.svg");
+        let buildings = Building::ALL.iter().map(|item| ("building", item.key()));
+        let technologies = Technology::ALL.iter().map(|item| ("tech", item.key()));
+        let units = Unit::ALL.iter().map(|item| ("unit", item.key()));
+        for (kind, key) in buildings.chain(technologies).chain(units) {
+            let name = format!("gameplay.{kind}.{key}");
+            assert!(texts[&name].is_string(), "{name}");
+            let about = format!("gameplay.{kind}_about.{key}");
+            assert!(texts[&about].is_string(), "{about}");
+            let icon = format!("id=\"{}-{key}\"", &kind[..1]);
+            assert!(icons.contains(&icon), "{icon}");
+        }
+        for (list, class, extra) in [
+            ("FLYING", UnitClass::Ship, Some("solar_satellite")),
+            ("DEFENCES", UnitClass::Defence, None),
+            ("MISSILES", UnitClass::Missile, None),
+        ] {
+            let listed = CLIENT_JS
+                .split(&format!("const {list} = ["))
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .unwrap();
+            let mut listed: Vec<_> = listed
+                .split(", ")
+                .map(|key| key.trim_matches('\''))
+                .collect();
+            listed.extend(extra);
+            let rules: Vec<_> = Unit::of_class(class).map(Unit::key).collect();
+            assert_eq!(listed, rules, "{list}");
+        }
     }
 
     #[tokio::test]
@@ -396,8 +375,6 @@ mod tests {
         let page = hyper::body::to_bytes(page.into_body()).await.unwrap();
         let page = String::from_utf8(page.to_vec()).unwrap();
         assert!(page.contains("data-view=\"buildings\""));
-        assert!(crate::client::CLIENT_JS
-            .contains("/api/planets/${encodeURIComponent(planet.id)}/build-quote"));
 
         let catalogue = app
             .clone()
@@ -451,92 +428,5 @@ mod tests {
         assert_eq!(queued["data"]["queueId"], "q-1");
         assert_eq!(queued["data"]["queued"], true);
         server.abort();
-    }
-
-    #[test]
-    fn fleet_dispatch_reuses_idempotency_key_and_exposes_runtime_controls() {
-        for contract in [
-            "let pendingFleetLaunch = null",
-            "pendingFleetLaunch.fingerprint !== launchFingerprint",
-            "commandId: pendingFleetLaunch.commandId",
-            "pendingFleetLaunch = null",
-            "Retrying unchanged orders will reuse the same command",
-            "/api/fleet/${encodeURIComponent(fleetId)}/events",
-            "/api/fleet/${encodeURIComponent(fleetId)}/recall",
-            "fleet.status === 'outbound'",
-            "withButtonLock(recall",
-            "Mission timeline",
-        ] {
-            assert!(
-                CLIENT_JS.contains(contract),
-                "missing fleet UI contract {contract}"
-            );
-        }
-    }
-
-    #[test]
-    fn gameplay_views_are_progressive_and_contract_wired() {
-        for (title, view) in [
-            ("Overview", "overview"),
-            ("Buildings", "buildings"),
-            ("Research", "research"),
-            ("Shipyard", "shipyard"),
-            ("Fleet", "fleet"),
-            ("Galaxy", "galaxy"),
-        ] {
-            let body = page_body_for(title);
-            assert!(
-                body.contains(&format!("data-view=\"{view}\"")),
-                "{title} must declare its progressive view"
-            );
-            assert!(!body.contains("Content for"));
-        }
-
-        for endpoint in [
-            "/api/planets",
-            "/api/planets/${encodeURIComponent(active.id)}/resources",
-            "/api/planets/${encodeURIComponent(planet.id)}/buildings",
-            "/api/planets/${encodeURIComponent(planet.id)}/build-quote",
-            "/api/planets/${encodeURIComponent(planet.id)}/build-queue",
-            "/api/planets/${encodeURIComponent(active.id)}/rename",
-            "/api/account/resources",
-            "/api/research/${encodeURIComponent(tech.techId)}/cost",
-            "/api/research/queue",
-            "/api/research/start",
-            "/api/shipyard/${encodeURIComponent(planet.id)}/build-options",
-            "/api/shipyard/${encodeURIComponent(planet.id)}/build-preview",
-            "/api/shipyard/${encodeURIComponent(planet.id)}/queue",
-            "/api/shipyard/build",
-            "/api/fleet/send",
-            "/api/galaxy/",
-        ] {
-            assert!(
-                CLIENT_JS.contains(endpoint),
-                "missing UI contract {endpoint}"
-            );
-        }
-        let ship_catalog = CLIENT_JS
-            .split("const SHIP_CATALOG = [")
-            .nth(1)
-            .and_then(|catalog| catalog.split("].map").next())
-            .expect("ship completeness index");
-        assert_eq!(ship_catalog.matches("['").count(), 14);
-        for contract in [
-            "catalog.map((building)",
-            "levels.map((tech)",
-            "SHIP_CATALOG.map((ship)",
-            "data-countdown",
-            "storageCap",
-            "deuteriumGrossPerHour",
-            "fusionFuelPerHour",
-            "productionFactor",
-            "aria-live=\"polite\"",
-            "The durable repository permits one active construction order",
-        ] {
-            assert!(
-                CLIENT_JS.contains(contract),
-                "missing UI behavior {contract}"
-            );
-        }
     }
 }

@@ -1,38 +1,102 @@
+
+  // --- Research -------------------------------------------------------------
+
+  const TECH_GROUPS = [
+    [() => t('gameplay.research.basic'), ['energy_technology', 'laser_technology', 'ion_technology', 'hyperspace_technology', 'plasma_technology']],
+    [() => t('gameplay.research.drives'), ['combustion_drive', 'impulse_drive', 'hyperspace_drive']],
+    [() => t('gameplay.research.combat'), ['weapons_technology', 'shielding_technology', 'armour_technology']],
+    [() => t('gameplay.research.advanced'), null]
+  ];
+  let researchTab = 'list';
+  let treeChoice = '';
+
   async function loadResearch(root) {
     const reload = () => loadResearch(root);
-    clearLiveTimers(root);
-    loading(root, 'Resolving research network…');
+    loading(root, t('gameplay.loading'));
     try {
-      const [levels, queue] = await Promise.all([api('/api/research'), api('/api/research/queue')]);
-      const quotes = await Promise.all(levels.map((tech) => captureApi(
-        `/api/research/${encodeURIComponent(tech.techId)}/cost`, { method: 'POST' }
-      )));
-      const technologies = levels.map((tech, index) => ({ ...tech, quote: quotes[index] }));
-      root.innerHTML = `<div class="progression-toolbar"><p class="contract-note"><strong>Account-global research:</strong> the gateway authoritatively selects your highest-level research lab for both quote and enqueue.</p><button type="button" class="secondary" id="research-refresh">Refresh queue and quotes</button></div><section class="progression-layout"><article class="panel progression-catalog"><div class="panel-heading"><div><span class="eyebrow">Technology matrix</span><h2>All research disciplines</h2></div><span class="count-badge">${technologies.length}</span></div><div class="card-grid" id="research-cards">${technologies.map((tech) => `<article class="tech-card ${tech.quote.ok ? '' : 'is-locked'}"><div class="panel-heading"><h3>${escapeHtml(tech.name)}</h3><span class="level-chip">Lv ${formatNumber(tech.level)} → ${formatNumber(numeric(tech.level) + 1)}</span></div>${tech.quote.ok ? `<p class="quote-context">Research lab planet ${escapeHtml(tech.quote.value.planetId)}</p>${costMarkup(tech.quote.value)}` : `<p class="unavailable-reason" role="note">${escapeHtml(tech.quote.error)}</p>`}<button type="button" class="research-start" data-tech="${escapeHtml(tech.techId)}" ${tech.quote.ok && !queue.length ? '' : 'disabled'}>${queue.length ? 'Research queue occupied' : tech.quote.ok ? 'Research next level' : 'Prerequisites unmet'}</button><div class="inline-result" role="status" aria-live="polite"></div></article>`).join('')}</div></article><aside class="progression-sidebar"><section class="panel"><div class="panel-heading"><div><span class="eyebrow">Active queue</span><h2>Research in progress</h2></div><button type="button" class="secondary compact-button" id="research-queue-refresh">Refresh</button></div>${queue.length ? queue.map((item) => `<div class="queue-item"><strong>${escapeHtml(pretty(item.techId))} → level ${formatNumber(item.levelTarget)}</strong><span>Lab planet ${escapeHtml(item.planetId)} · ${queueCountdown(item.finishesInSeconds)}</span></div>`).join('') : '<div class="empty-state compact">The research queue is idle.</div>'}</section></aside></section>`;
-      $('#research-refresh', root)?.addEventListener('click', reload);
-      $('#research-queue-refresh', root)?.addEventListener('click', reload);
-      $$('.research-start:not(:disabled)', root).forEach((button) => button.addEventListener('click', () => {
-        const result = $('.inline-result', button.closest('.tech-card'));
-        withButtonLock(button, async () => {
-          result.textContent = 'Revalidating authoritative research quote…';
-          const quote = await captureApi(`/api/research/${encodeURIComponent(button.dataset.tech)}/cost`, { method: 'POST' });
-          if (!quote.ok) {
-            result.textContent = quote.error;
-            result.classList.add('is-error');
-            return;
-          }
-          try {
-            const queued = await api('/api/research/start', { method: 'POST', body: jsonBody({ technologyType: button.dataset.tech }) });
-            result.textContent = `Level ${queued.levelTarget} queued at lab ${queued.planetId} · ${formatDuration(queued.finishesInSeconds)}.`;
-            await reload();
-          } catch (error) {
-            result.textContent = error.message;
-            result.classList.add('is-error');
-          }
+      const { planet, planets } = await chosenPlanet(root);
+      const [levels, queue, tree] = await Promise.all([
+        api('/api/research'), api('/api/research/queue'), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
+      ]);
+      const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
+      const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
+      const quotes = new Map(await Promise.all(levels.filter(isOpen).map(async (tech) => [ruleKey(tech.techId), await captureApi(`/api/research/${id(tech.techId)}/cost`, { method: 'POST' })])));
+      const wanted = query().get('for');
+      if (wanted && !treeChoice) { treeChoice = ruleKey(wanted); researchTab = 'tree'; }
+      const grouped = TECH_GROUPS.flatMap(([, keys]) => keys || []);
+      const card = (tech) => {
+        const key = ruleKey(tech.techId);
+        const quote = quotes.get(key);
+        const node = nodes.get(key);
+        if (!isOpen(tech)) return lockedCard(`t-${key}`, node, techName(key), aboutTech(key));
+        if (!quote.ok) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, locked: true, badge: levelChip(tech.level), body: `<p class="order-reason">${icon('info')}${escapeHtml(quote.error)}</p>` });
+        const payer = planets.find((item) => String(item.id) === String(quote.value.planetId)) || planet;
+        const cost = priceOf(quote.value);
+        const enough = affordable(cost, payer);
+        return orderCard({
+          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, badge: levelChip(tech.level), cost, stock: stockOf(payer), seconds: quote.value.timeSeconds,
+          body: payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`,
+          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.value.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.value.nextLevel) }))}</button>`
         });
-      }));
-      wireCountdowns(root);
+      };
+      const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;
+      root.innerHTML = `
+        ${queuePanel({
+          title: t('gameplay.research.queue'), empty: t('gameplay.research.queue_empty'),
+          items: queue.map((order) => ({
+            title: t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }),
+            detail: order.status === 'paused' ? t('gameplay.paused') : t('gameplay.research.at', { name: planets.find((item) => String(item.id) === String(order.planetId))?.name ?? '' }),
+            remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds,
+            action: cancelButton(order.queueId, techName(order.techId))
+          }))
+        })}
+        <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.research'))}">${tab('list', t('gameplay.research.list'))}${tab('tree', t('gameplay.research.tree'))}</div>
+        <div id="panel-list" role="tabpanel" aria-labelledby="tab-list"${researchTab === 'list' ? '' : ' hidden'}>${TECH_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${levels.filter((tech) => (keys ? keys.includes(ruleKey(tech.techId)) : !grouped.includes(ruleKey(tech.techId)))).map(card).join('')}</ul></section>`).join('')}</div>
+        <div id="panel-tree" role="tabpanel" aria-labelledby="tab-tree"${researchTab === 'tree' ? '' : ' hidden'}></div>`;
+      drawTree($('#panel-tree', root), nodes);
+      wireTabs($('.tabs', root), (chosen) => { researchTab = chosen.dataset.tab; });
+      wireOrder(root, '[data-research]', async (button) => {
+        const answer = await send('/api/research/start', { technologyType: button.dataset.research });
+        return t('gameplay.research.started', { name: techName(answer.technologyType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) });
+      }, reload);
+      wireCancel(root, (order) => `/api/research/queue/${id(order)}/cancel`, reload);
+      startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
 
+  const NODE_KINDS = [
+    ['technology', 't', () => t('page.research'), techName],
+    ['building', 'b', () => t('page.buildings'), buildingName],
+    ['unit', 'u', () => t('gameplay.research.units'), unitName]
+  ];
+  const nodeKind = (node) => NODE_KINDS.find(([kind]) => kind === node.kind) || NODE_KINDS[2];
+  const nodeName = (node) => nodeKind(node)[3](node.id);
+
+  /** Everything on one side; on the other, all that the chosen thing needs, down to the first step. */
+  function drawTree(panel, nodes) {
+    const all = [...nodes.values()];
+    if (!nodes.has(treeChoice)) treeChoice = ruleKey((all.find((node) => node.kind === 'unit' && node.requirements.some((item) => !item.met)) || all[0]).id);
+    const isOpen = (node) => node.requirements.every((item) => item.met);
+    const branch = (node, path) => {
+      if (!node.requirements.length) return '';
+      return `<ul>${node.requirements.map((item) => {
+        const key = ruleKey(item.id);
+        const next = nodes.get(key);
+        // A thing already on the way down is not opened again.
+        const below = next && !path.includes(key) ? branch(next, [...path, key]) : '';
+        const symbol = next ? `${nodeKind(next)[1]}-${key}` : 'info';
+        return `<li><span class="tree-node${item.met ? ' is-met' : ''}">${icon(symbol)}<span>${escapeHtml(requirementName(item))}</span><span class="tree-level">${escapeHtml(t('gameplay.of', { amount: numeric(item.currentLevel), total: numeric(item.level) }))}</span>${icon(item.met ? 'check' : 'lock')}<span class="sr-only">${escapeHtml(item.met ? t('gameplay.research.met') : t('gameplay.research.unmet'))}</span></span>${below}</li>`;
+      }).join('')}</ul>`;
+    };
+    const chosen = nodes.get(treeChoice);
+    panel.innerHTML = `<div class="tree-layout"><div class="tree-list">${NODE_KINDS.map(([kind, prefix, title]) => `<section><h3>${escapeHtml(title())}</h3><ul>${all.filter((node) => node.kind === kind).map((node) => `<li><button type="button" class="tree-choice" data-node="${escapeHtml(ruleKey(node.id))}"${ruleKey(node.id) === treeChoice ? ' aria-current="true"' : ''}>${icon(`${prefix}-${ruleKey(node.id)}`)}<span>${escapeHtml(nodeName(node))}</span>${isOpen(node) ? '' : `${icon('lock')}<span class="sr-only">${escapeHtml(t('gameplay.locked'))}</span>`}</button></li>`).join('')}</ul></section>`).join('')}</div>
+      <section class="panel tree-panel" aria-live="polite"><div class="panel-heading"><h2>${escapeHtml(nodeName(chosen))}</h2><span class="status-chip ${isOpen(chosen) ? 'good' : 'locked'}">${escapeHtml(isOpen(chosen) ? t('gameplay.research.unlocked') : t('gameplay.locked'))}</span></div>${chosen.requirements.length ? `<div class="tech-tree">${branch(chosen, [treeChoice])}</div>` : emptyState(t('gameplay.research.no_needs'))}</section></div>`;
+    $$('[data-node]', panel).forEach((button) => button.addEventListener('click', () => {
+      treeChoice = button.dataset.node;
+      const top = $('.tree-list', panel).scrollTop;
+      drawTree(panel, nodes);
+      $('.tree-list', panel).scrollTop = top;
+      $(`[data-node="${treeChoice}"]`, panel).focus({ preventScroll: true });
+    }));
+  }

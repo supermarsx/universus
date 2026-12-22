@@ -4,6 +4,7 @@
 //! alone, and only its own robotics and nanite factories make it faster.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use game_economy::{Building, Location};
 use game_moon::mechanics::{moon_fields, MoonRules};
@@ -29,11 +30,53 @@ pub struct MoonOrderContext {
     pub orders: GameplayOrderContext,
 }
 
+/// Why a building cannot be ordered on a moon, whatever it costs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoonBuildingRefusal {
+    OnVacation,
+    NeedsLunarBase,
+    /// The lunar base stands, or is ordered, up to its highest level.
+    LunarBaseComplete {
+        max: i32,
+    },
+    NoFreeField {
+        total: i32,
+    },
+}
+
+impl MoonBuildingRefusal {
+    /// Names the reason to programs. It never changes.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::OnVacation => "on_vacation",
+            Self::NeedsLunarBase => "needs_lunar_base",
+            Self::LunarBaseComplete { .. } => "lunar_base_complete",
+            Self::NoFreeField { .. } => "no_free_field",
+        }
+    }
+}
+
+impl fmt::Display for MoonBuildingRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OnVacation => formatter.write_str(ON_VACATION),
+            Self::NeedsLunarBase => formatter.write_str("This moon needs a lunar base first"),
+            Self::LunarBaseComplete { max } => {
+                write!(formatter, "A lunar base has at most level {max}")
+            }
+            Self::NoFreeField { total } => write!(
+                formatter,
+                "All {total} building fields of this moon are in use"
+            ),
+        }
+    }
+}
+
 impl MoonOrderContext {
     /// Why no order can be given for `building`, whatever it costs.
-    pub fn building_refusal(&self, building: Building) -> Option<String> {
+    pub fn building_refusal(&self, building: Building) -> Option<MoonBuildingRefusal> {
         if self.orders.on_vacation {
-            return Some(ON_VACATION.to_string());
+            return Some(MoonBuildingRefusal::OnVacation);
         }
         moon_building_refusal(
             building.key(),
@@ -61,29 +104,25 @@ pub(crate) fn moon_building_refusal(
     levels: &BTreeMap<String, i32>,
     open: &BTreeMap<String, i32>,
     rules: &MoonRules,
-) -> Option<String> {
+) -> Option<MoonBuildingRefusal> {
     let lunar_base = Building::LunarBase.key();
     let of = |counts: &BTreeMap<String, i32>| counts.get(lunar_base).copied().unwrap_or(0);
     let built = of(levels);
     if building != lunar_base && built < 1 {
-        return Some("This moon needs a lunar base first".to_string());
+        return Some(MoonBuildingRefusal::NeedsLunarBase);
     }
     if building == lunar_base && built.saturating_add(of(open)) >= rules.max_lunar_base {
-        return Some(format!(
-            "A lunar base has at most level {}",
-            rules.max_lunar_base
-        ));
+        return Some(MoonBuildingRefusal::LunarBaseComplete {
+            max: rules.max_lunar_base,
+        });
     }
     let used = levels
         .values()
         .chain(open.values())
         .fold(0_i32, |sum, levels| sum.saturating_add(*levels));
     let fields = moon_fields(built, used, rules);
-    (fields.free() == 0).then(|| {
-        format!(
-            "All {} building fields of this moon are in use",
-            fields.total
-        )
+    (fields.free() == 0).then_some(MoonBuildingRefusal::NoFreeField {
+        total: fields.total,
     })
 }
 
@@ -227,7 +266,11 @@ mod tests {
             .collect()
     }
 
-    fn refusal(building: &str, built: &[(&str, i32)], open: &[(&str, i32)]) -> Option<String> {
+    fn refusal(
+        building: &str,
+        built: &[(&str, i32)],
+        open: &[(&str, i32)],
+    ) -> Option<MoonBuildingRefusal> {
         moon_building_refusal(
             building,
             &levels(built),
@@ -259,6 +302,37 @@ mod tests {
         let full = [base, ("robotics_factory", 3)];
         assert!(refusal("shipyard", &full, &[]).is_some());
         assert!(refusal("lunar_base", &full, &[]).is_some());
+    }
+
+    #[test]
+    fn a_refusal_names_its_reason_and_the_limit() {
+        use MoonBuildingRefusal::{LunarBaseComplete, NeedsLunarBase, NoFreeField, OnVacation};
+        assert_eq!(refusal("shipyard", &[], &[]), Some(NeedsLunarBase));
+        assert_eq!(
+            refusal("lunar_base", &[("lunar_base", 10)], &[]),
+            Some(LunarBaseComplete { max: 10 })
+        );
+        let full = [("lunar_base", 1), ("robotics_factory", 3)];
+        assert_eq!(
+            refusal("shipyard", &full, &[]),
+            Some(NoFreeField { total: 4 })
+        );
+        let codes = [
+            OnVacation,
+            NeedsLunarBase,
+            LunarBaseComplete { max: 10 },
+            NoFreeField { total: 4 },
+        ]
+        .map(MoonBuildingRefusal::code);
+        assert_eq!(
+            codes,
+            [
+                "on_vacation",
+                "needs_lunar_base",
+                "lunar_base_complete",
+                "no_free_field"
+            ]
+        );
     }
 
     #[test]

@@ -74,8 +74,13 @@ fn nav_icon(path: &str) -> &'static str {
         "/buildings" => "buildings",
         "/research" => "research",
         "/shipyard" => "shipyard",
+        "/defences" => "defences",
         "/fleet" => "fleet",
         "/galaxy" => "galaxy",
+        "/moons" => "moons",
+        "/missiles" => "missiles",
+        "/reports" => "reports",
+        "/vacation" => "vacation",
         "/leaderboard" => "ranking",
         "/messages" => "messages",
         "/notifications" => "alerts",
@@ -159,7 +164,8 @@ impl Shell<'_> {
     pub(crate) fn render(&self) -> String {
         let locale = self.locale;
         let is_player_page = self.admin_links.is_none();
-        let nav = self.nav_html();
+        let rail = self.nav_html(true);
+        let menu = self.nav_html(false);
         let resources = if is_player_page {
             self.resources_html()
         } else {
@@ -178,7 +184,7 @@ impl Shell<'_> {
             .replace("@brand", &brand("/overview"))
             .replace("@colony", &colony)
             .replace("@resources", &resources)
-            .replace("@nav", &nav)
+            .replace("@nav", &rail)
             .replace("@icon-planet", &icon("overview"))
             .replace("@icon-switch", &icon("chevron"))
             .replace("@icon-alerts", &icon("alerts"))
@@ -192,7 +198,7 @@ impl Shell<'_> {
             .replace("@icon-close", &icon("close"))
             .replace("@icon-menu", &icon("menu"))
             .replace("@tabs", &self.tab_bar_html())
-            .replace("@nav", &nav)
+            .replace("@nav", &menu)
             .replace("@footer", &footer(locale, self.path, self.developer));
         let body = [&before, self.body, &after].concat();
         Document {
@@ -217,7 +223,9 @@ impl Shell<'_> {
         .render()
     }
 
-    fn nav_html(&self) -> String {
+    /// With `fold`, sections that are seldom needed are closed, so that the
+    /// rail fits a laptop screen without scrolling.
+    fn nav_html(&self, fold: bool) -> String {
         if let Some(links) = &self.admin_links {
             let items: String = links
                 .iter()
@@ -226,6 +234,13 @@ impl Shell<'_> {
             return format!(r#"<ul class="nav-group">{items}</ul>"#);
         }
         let entries = nav_entries();
+        // One folded section is open: that of the page, or else the messages.
+        let here = entries
+            .iter()
+            .find(|entry| is_current(entry, self.path))
+            .and_then(|entry| entry.nav_section)
+            .filter(|section| *section != "game")
+            .unwrap_or("social");
         SECTIONS
             .iter()
             .map(|(section, heading)| {
@@ -241,9 +256,16 @@ impl Shell<'_> {
                         )
                     })
                     .collect();
+                let heading = escape(self.locale.text(heading));
+                if !fold || *section == "game" {
+                    return format!(
+                        r#"<p class="nav-heading">{heading}</p><ul class="nav-group">{items}</ul>"#
+                    );
+                }
+                let open = if *section == here { " open" } else { "" };
                 format!(
-                    r#"<p class="nav-heading">{}</p><ul class="nav-group">{items}</ul>"#,
-                    escape(self.locale.text(heading))
+                    r#"<details class="nav-fold"{open}><summary class="nav-heading">{heading}{icon}</summary><ul class="nav-group">{items}</ul></details>"#,
+                    icon = icon("chevron")
                 )
             })
             .collect()

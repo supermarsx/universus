@@ -153,12 +153,26 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
             "{building}"
         );
     }
+    let of = |catalogue: &Value, kind: &str| {
+        let items = catalogue["data"].as_array().unwrap();
+        items
+            .iter()
+            .find(|item| item["buildingType"] == kind)
+            .unwrap()
+            .clone()
+    };
+    let bare = world.get(&world.owner, &world.path("buildings")).await.1;
+    assert_eq!(of(&bare, "shipyard")["refusalCode"], "needs_lunar_base");
+    assert!(of(&bare, "lunarBase").get("refusalCode").is_none());
     let build = |building: &str| {
         let (path, body) = (world.path("build"), json!({ "buildingType": building }));
         let world = &world;
         async move { world.post(&world.owner, &path, body).await }
     };
-    assert_eq!(build("roboticsFactory").await.0, StatusCode::CONFLICT);
+    let (status, refused) = build("roboticsFactory").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "needs_lunar_base");
+    assert_eq!(refused["error"], "This moon needs a lunar base first");
     let (status, order) = build("lunarBase").await;
     assert_eq!(status, StatusCode::OK, "{order}");
     assert_eq!(order["data"]["levelTarget"], 1);
@@ -174,6 +188,41 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
     let (status, refund) = world.post(&world.owner, &cancel, json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(refund["data"]["refundedMetal"], 20_000);
+
+    world
+        .set_moon("lunar_base = 2, moon_robotics_factory = 1")
+        .await;
+    let (_, some) = world.get(&world.owner, &world.path("buildings")).await;
+    let shipyard = of(&some, "shipyard");
+    assert_eq!(shipyard["refusalCode"], "missing_requirements");
+    assert_eq!(
+        shipyard["missingRequirements"],
+        json!([{ "id": "roboticsFactory", "level": 2, "currentLevel": 1 }])
+    );
+    let (status, refused) = build("shipyard").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["code"], "missing_requirements");
+    assert_eq!(
+        refused["missingRequirements"],
+        shipyard["missingRequirements"]
+    );
+    world
+        .set_moon("lunar_base = 1, moon_robotics_factory = 3")
+        .await;
+    let (status, refused) = build("lunarBase").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        (&refused["code"], &refused["limit"]),
+        (&json!("no_free_field"), &json!(4))
+    );
+    world
+        .set_moon("lunar_base = 10, moon_robotics_factory = 0")
+        .await;
+    let (_, refused) = build("lunarBase").await;
+    assert_eq!(
+        (&refused["code"], &refused["limit"]),
+        (&json!("lunar_base_complete"), &json!(10))
+    );
 
     // A moon's own factories count, not those of its planet.
     world.set_moon("lunar_base = 3, moon_shipyard = 1").await;
@@ -260,4 +309,70 @@ async fn the_chance_to_destroy_a_moon_is_shown_before_the_launch() {
     world.set_moon("destroyed_at = now()").await;
     let (status, _) = world.get(&world.stranger, &chance).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Units are a secret: others learn of them by espionage only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn units_of_a_planet_and_its_moon_are_apart_and_shown_to_the_owner_only() {
+    use game_economy::units::{Unit, UnitClass};
+
+    let world = World::create().await;
+    world
+        .client
+        .batch_execute(&format!(
+            "UPDATE planets SET cruiser = 7311, rocket_launcher = 7312,
+                    interplanetary_missile = 7313 WHERE id = {}",
+            world.planet
+        ))
+        .await
+        .unwrap();
+    world
+        .set_moon("cruiser = 7321, rocket_launcher = 7322")
+        .await;
+
+    let one = format!("/api/planets/{}", world.planet);
+    let (_, list) = world.get(&world.owner, "/api/planets").await;
+    let (_, single) = world.get(&world.owner, &one).await;
+    for planet in [&list["data"][0], &single["data"]] {
+        assert_eq!(planet["ships"]["cruiser"], 7311, "{planet}");
+        assert_eq!(planet["defences"]["rocketLauncher"], 7312);
+        assert_eq!(planet["missiles"]["interplanetaryMissile"], 7313);
+        for (field, class) in [
+            ("ships", UnitClass::Ship),
+            ("defences", UnitClass::Defence),
+            ("missiles", UnitClass::Missile),
+        ] {
+            let shown = planet[field].as_object().unwrap();
+            assert_eq!(shown.len(), Unit::of_class(class).count(), "{field}");
+            for key in shown.keys() {
+                assert_eq!(Unit::parse(key).unwrap().class(), class, "{key}");
+            }
+        }
+    }
+    let (_, moon) = world
+        .get(&world.owner, &format!("/api/moons/id/{}", world.moon))
+        .await;
+    assert_eq!(moon["data"]["ships"]["cruiser"], 7321, "{moon}");
+    assert_eq!(moon["data"]["defences"]["rocketLauncher"], 7322);
+
+    let (status, refused) = world.get(&world.stranger, &one).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let (galaxy, system) = {
+        let planet = &single["data"];
+        (planet["galaxy"].clone(), planet["system"].clone())
+    };
+    let position = &single["data"]["position"];
+    for path in [
+        "/api/planets".to_string(),
+        one,
+        format!("/api/galaxy/{galaxy}/{system}"),
+        format!("/api/galaxy/{galaxy}/{system}/{position}"),
+        format!("/api/moons/public/{}", world.moon),
+    ] {
+        let (_, body) = world.get(&world.stranger, &path).await;
+        let body = body.to_string();
+        for count in ["7311", "7312", "7313", "7321", "7322"] {
+            assert!(!body.contains(count), "{path} shows units: {body}");
+        }
+    }
 }

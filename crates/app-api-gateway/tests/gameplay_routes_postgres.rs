@@ -627,7 +627,25 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     assert_eq!(dome["maxPerPlanet"], 1);
     assert!(options
         .iter()
-        .all(|option| option["shipType"] != "ionCannon"));
+        .all(|option| option["shipType"] != "ionCannon" && option["available"] == true));
+    let open = options.len();
+    let every = format!("/api/shipyard/{}/build-options?locked=true", planet.id);
+    let (_, body) = call("GET", every, player_token.clone(), None).await;
+    let every = body["data"].as_array().unwrap();
+    assert_eq!(every.len(), game_economy::Unit::ALL.len());
+    assert_eq!(every[..open], options[..]);
+    for option in &every[open..] {
+        let unit = game_economy::Unit::parse(option["shipType"].as_str().unwrap()).unwrap();
+        let cost = unit.spec().cost;
+        assert_eq!(option["available"], false, "{unit}");
+        assert_eq!(option["metal"], cost.metal, "{unit}");
+        assert_eq!(option["crystal"], cost.crystal, "{unit}");
+        assert_eq!(option["deuterium"], cost.deuterium, "{unit}");
+        assert!(option.get("buildTimeSeconds").is_none(), "{unit}");
+    }
+    let wrong = format!("/api/shipyard/{}/build-options?locked=maybe", planet.id);
+    let (status, _) = call("GET", wrong, player_token.clone(), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let (status, body) = order("smallShieldDome", 1).await;
     assert_eq!(status, StatusCode::OK, "{body}");
