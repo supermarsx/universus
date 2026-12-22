@@ -1,0 +1,112 @@
+// What the page for apps that ask for access shows and sends
+// (src/client/account/assistant.js). Run by tests/assistant.rs, or with
+// `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const source = readFileSync(new URL('../../src/client/account/assistant.js', import.meta.url), 'utf8');
+
+const ASKED = {
+  client: { name: '<b>App</b>', publishedBy: null }, returnsTo: 'app.example', local: false,
+  scopes: [{ scope: 'empire:read', description: 'Planets' }, { scope: 'messages:read', description: 'Messages' }],
+  cancelUrl: 'https://app.example/back?error=access_denied'
+};
+
+/** Opens the page. `approve` is called for each consent that is sent. */
+async function open({ request = 'client_id=x', asked = ASKED, approve = () => ({ redirectUrl: 'https://app.example/back?code=1' }), links, proof = true } = {}) {
+  const seen = { sent: [], left: [], feedback: '', proofs: 0, provider: null };
+  const listeners = {};
+  const boxes = () => asked.scopes.map(({ scope }) => ({ value: scope, checked: !seen.unticked?.includes(scope) }));
+  const node = (name) => ({ addEventListener: (type, listener) => { listeners[`${name}:${type}`] = listener; } });
+  const root = { dataset: { request }, innerHTML: '' };
+  const helpers = {
+    $: (selector) => node(selector),
+    $$: () => boxes(),
+    t: (key, values) => `${key}${values ? JSON.stringify(values) : ''}`,
+    escapeHtml: (value) => String(value).replaceAll('<', '&lt;'),
+    jsonBody: (value) => value,
+    loading() {}, finish() {}, registerView() {},
+    failure: (_, error) => { seen.failure = error.message; },
+    feedback: (_, text) => { seen.feedback = text; },
+    submitForm: (_, __, task) => { seen.done = task().catch((error) => { seen.feedback = error.message; }); },
+    confirmPassword: async () => { seen.proofs += 1; return proof; },
+    confirmAction: async () => true,
+    openProvider: async (...values) => { seen.provider = values; },
+    api: async (path, { body } = {}) => {
+      if (path === '/api/mcp/oauth/check') { assert.deepEqual(body, { request }); return asked; }
+      if (path === '/api/auth/oauth/links') return links;
+      seen.sent.push(body);
+      return approve(seen.sent.length);
+    },
+    window: { location: { pathname: '/assistants/connect', assign: (url) => seen.left.push(url) } }
+  };
+  await new Function(...Object.keys(helpers), `${source}\nreturn loadAssistant;`)(...Object.values(helpers))(root);
+  seen.html = root.innerHTML;
+  seen.allow = async () => { listeners['form:submit']({ preventDefault() {} }); await seen.done; };
+  seen.refuse = () => listeners['[data-cancel]:click']();
+  return seen;
+}
+
+const stepUp = (times) => (attempt) => {
+  if (attempt <= times) throw Object.assign(new Error('proof'), { code: 'step_up_required' });
+  return { redirectUrl: 'https://app.example/back?code=2' };
+};
+
+test('the player sees who asks, where the answer goes and that data leaves', async () => {
+  const seen = await open();
+  for (const shown of ['&lt;b>App', 'app.example', 'assistant.unverified', 'assistant.data_leaves', 'Planets', 'Messages']) {
+    assert.ok(seen.html.includes(shown), shown);
+  }
+  assert.ok(!seen.html.includes('<b>App'));
+  assert.ok(!seen.html.includes('assistant.local'));
+  assert.deepEqual(seen.left, [], 'nothing leaves by itself');
+  const local = await open({ asked: { ...ASKED, local: true } });
+  assert.ok(local.html.includes('assistant.local'));
+});
+
+test('only what is ticked is allowed', async () => {
+  const seen = await open();
+  seen.unticked = ['messages:read'];
+  await seen.allow();
+  assert.deepEqual(seen.sent, [{ request: 'client_id=x', clientName: '<b>App</b>', scopes: ['empire:read'] }]);
+  assert.deepEqual(seen.left, ['https://app.example/back?code=1']);
+  const none = await open();
+  none.unticked = ['messages:read', 'empire:read'];
+  await none.allow();
+  assert.deepEqual([none.sent, none.feedback], [[], 'assistant.choose']);
+});
+
+test('refusing goes back without asking the API', async () => {
+  const seen = await open();
+  seen.refuse();
+  assert.deepEqual([seen.sent, seen.left], [[], [ASKED.cancelUrl]]);
+});
+
+test('an old sign-in is confirmed first', async () => {
+  const seen = await open({ approve: stepUp(1), links: { linked: [], hasPassword: true } });
+  await seen.allow();
+  assert.deepEqual([seen.proofs, seen.sent.length, seen.left.length], [1, 2, 1]);
+  const stopped = await open({ approve: stepUp(1), links: { linked: [], hasPassword: true }, proof: false });
+  await stopped.allow();
+  assert.deepEqual([stopped.sent.length, stopped.left.length], [1, 0]);
+  const provider = await open({ approve: stepUp(1), links: { linked: [{ id: 'p', label: 'P', available: true }], hasPassword: false } });
+  await provider.allow();
+  assert.deepEqual(provider.provider, ['/api/auth/oauth/confirm', 'p', '/assistants/connect']);
+  assert.deepEqual(provider.left, []);
+});
+
+test('nothing but a web address is opened', async () => {
+  const seen = await open({ approve: () => ({ redirectUrl: 'javascript:alert(1)' }) });
+  await seen.allow();
+  assert.deepEqual([seen.left, seen.feedback], [[], 'assistant.invalid']);
+});
+
+test('a request that cannot be answered allows nothing', async () => {
+  const broken = await open({ asked: { problem: 'invalid_scope', returnsTo: 'app.example', cancelUrl: 'https://app.example/back?error=invalid_scope' } });
+  assert.ok(broken.html.includes('assistant.invalid') && !broken.html.includes('<form'));
+  assert.deepEqual(broken.left, []);
+  const none = await open({ request: '' });
+  assert.ok(none.html.includes('assistant.nothing'));
+});

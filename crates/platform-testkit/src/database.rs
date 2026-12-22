@@ -82,6 +82,24 @@ impl TestDatabase {
         grant_staff_role(&self.client().await, user_id, role).await;
     }
 
+    /// Lets a member of staff use tokens of their own on the staff MCP server,
+    /// with a role that allows nothing else.
+    pub async fn allow_staff_mcp_tokens(&self, user_id: i32) {
+        self.client()
+            .await
+            .batch_execute(
+                "INSERT INTO roles (name, description, protected)
+                 VALUES ('mcp_user', 'test', FALSE) ON CONFLICT (name) DO NOTHING;
+                 INSERT INTO role_permissions (role_id, permission_id)
+                 SELECT roles.id, permissions.id FROM roles, permissions
+                 WHERE roles.name = 'mcp_user' AND permissions.name = 'mcp:use'
+                 ON CONFLICT DO NOTHING",
+            )
+            .await
+            .expect("make a role for MCP tokens");
+        self.grant_staff_role(user_id, "mcp_user").await;
+    }
+
     /// Opens the admin site for a session, as if its owner had just signed in
     /// with an approved second factor.
     pub async fn open_staff_session(&self, session_id: &str) {

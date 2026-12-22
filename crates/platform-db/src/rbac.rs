@@ -13,6 +13,7 @@ mod roles;
 
 pub use access::*;
 pub use action::*;
+pub(crate) use audit_log::write_mcp_token_entry;
 pub use audit_log::*;
 pub(crate) use provider_roles::remove_provider_roles;
 pub use provider_roles::{ProviderRoles, PROVIDER_ROLE_HOURS};

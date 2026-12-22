@@ -1,0 +1,427 @@
+//! Counts calls in a sliding window, in Redis and in this process.
+//!
+//! Both must agree. While Redis answers, every instance shares one count. When
+//! it does not, each instance goes on with its own count, which already holds
+//! what it let through before: a limit never disappears, it only becomes one
+//! per instance (SEC-010).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use redis::aio::MultiplexedConnection;
+use redis::Script;
+
+const PREFIX: &str = "universus:limit:";
+const REDIS_TIMEOUT: Duration = Duration::from_millis(250);
+/// After a failure Redis is left alone for this long, so that an outage does
+/// not slow every request down.
+const REDIS_PAUSE: Duration = Duration::from_secs(1);
+const SWEEP_ABOVE: usize = 10_000;
+
+/// Times come from Redis, so the clocks of the instances do not matter.
+const TAKE: &str = r"
+local time = redis.call('TIME')
+local now = time[1] * 1000 + math.floor(time[2] / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+local used = redis.call('ZCARD', KEYS[1])
+if used >= limit then
+    local entry = redis.call('ZRANGE', KEYS[1], used - limit, used - limit, 'WITHSCORES')
+    return {0, entry[2] + window - now}
+end
+if ARGV[3] ~= '' then
+    redis.call('ZADD', KEYS[1], now, ARGV[3])
+    redis.call('PEXPIRE', KEYS[1], window)
+end
+return {1, 0}
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub calls: u32,
+    pub seconds: u32,
+}
+
+/// A counted call. Give it back if it turns out that it should not count.
+#[derive(Debug)]
+#[must_use]
+pub struct Receipt {
+    key: String,
+    id: String,
+}
+
+#[derive(Debug)]
+pub enum Taken {
+    Granted(Receipt),
+    /// How many seconds until the next call can pass, at least 1.
+    Refused {
+        retry_after: u64,
+    },
+}
+
+#[derive(Clone)]
+pub struct RateLimiter {
+    redis: Option<Arc<RedisCounter>>,
+    local: Arc<Mutex<LocalCounter>>,
+    instance: Arc<str>,
+    next: Arc<AtomicU64>,
+}
+
+struct RedisCounter {
+    client: redis::Client,
+    take: Script,
+    link: tokio::sync::Mutex<Link>,
+}
+
+#[derive(Default)]
+struct Link {
+    connection: Option<MultiplexedConnection>,
+    paused_until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct LocalCounter {
+    calls: HashMap<String, LocalCalls>,
+    sweep_at: usize,
+}
+
+struct LocalCalls {
+    window: Duration,
+    /// Oldest first.
+    entries: VecDeque<(Instant, String)>,
+}
+
+impl RateLimiter {
+    /// Counts in this process only.
+    pub fn local() -> Self {
+        let started = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        // Unique among instances and among limiters of one process.
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
+        Self {
+            redis: None,
+            local: Arc::default(),
+            instance: format!("{:x}-{started:x}-{made:x}", std::process::id()).into(),
+            next: Arc::default(),
+        }
+    }
+
+    pub fn with_redis(url: &str) -> Result<Self, String> {
+        // The address may hold a password: say only what kind of error it is.
+        let client = redis::Client::open(url)
+            .map_err(|error| format!("REDIS_URL is not valid: {:?}", error.kind()))?;
+        Ok(Self {
+            redis: Some(Arc::new(RedisCounter {
+                client,
+                take: Script::new(TAKE),
+                link: tokio::sync::Mutex::default(),
+            })),
+            ..Self::local()
+        })
+    }
+
+    /// From `REDIS_URL`. A URL that cannot be used is an error at start, not a
+    /// silent change to counting per instance.
+    pub fn from_env() -> Result<Self, String> {
+        match std::env::var("REDIS_URL") {
+            Ok(url) if !url.trim().is_empty() => Self::with_redis(url.trim()),
+            _ => {
+                tracing::warn!("REDIS_URL is not set: rate limits count in this process only");
+                Ok(Self::local())
+            }
+        }
+    }
+
+    pub fn shares_counts(&self) -> bool {
+        self.redis.is_some()
+    }
+
+    /// Counts a call before it runs, so that simultaneous ones cannot exceed
+    /// the limit together.
+    pub async fn take(&self, key: &str, limit: Limit) -> Taken {
+        let id = format!(
+            "{}-{}",
+            self.instance,
+            self.next.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Err(retry_after) = self.locally().take(key, limit, Some(&id)) {
+            return Taken::Refused { retry_after };
+        }
+        if let Some(Err(retry_after)) = self.ask_redis(key, limit, &id).await {
+            self.locally().give_back(key, &id);
+            return Taken::Refused { retry_after };
+        }
+        Taken::Granted(Receipt {
+            key: key.to_string(),
+            id,
+        })
+    }
+
+    /// Takes one of each, or none.
+    pub async fn take_all(&self, wanted: &[(String, Limit)]) -> Result<Vec<Receipt>, u64> {
+        let mut receipts = Vec::with_capacity(wanted.len());
+        for (key, limit) in wanted {
+            match self.take(key, *limit).await {
+                Taken::Granted(receipt) => receipts.push(receipt),
+                Taken::Refused { retry_after } => {
+                    self.give_back(receipts).await;
+                    return Err(retry_after);
+                }
+            }
+        }
+        Ok(receipts)
+    }
+
+    /// What [`take_all`](Self::take_all) would answer, without counting.
+    pub async fn would_refuse(&self, wanted: &[(String, Limit)]) -> Option<u64> {
+        for (key, limit) in wanted {
+            if let Err(retry_after) = self.locally().take(key, *limit, None) {
+                return Some(retry_after);
+            }
+            if let Some(Err(retry_after)) = self.ask_redis(key, *limit, "").await {
+                return Some(retry_after);
+            }
+        }
+        None
+    }
+
+    pub async fn give_back(&self, receipts: impl IntoIterator<Item = Receipt>) {
+        for Receipt { key, id } in receipts {
+            self.locally().give_back(&key, &id);
+            if let Some(redis) = &self.redis {
+                let mut command = redis::cmd("ZREM");
+                command.arg(format!("{PREFIX}{key}")).arg(&id);
+                redis
+                    .run(|mut link| async move { command.query_async::<i64>(&mut link).await })
+                    .await;
+            }
+        }
+    }
+
+    fn locally(&self) -> std::sync::MutexGuard<'_, LocalCounter> {
+        self.local.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `None` if Redis is not used or does not answer.
+    async fn ask_redis(&self, key: &str, limit: Limit, id: &str) -> Option<Result<(), u64>> {
+        let redis = self.redis.as_ref()?;
+        let mut call = redis.take.key(format!("{PREFIX}{key}"));
+        call.arg(u64::from(limit.seconds) * 1_000)
+            .arg(limit.calls)
+            .arg(id);
+        let (granted, wait): (i64, i64) = redis
+            .run(|mut link| async move { call.invoke_async(&mut link).await })
+            .await?;
+        Some(if granted == 1 {
+            Ok(())
+        } else {
+            Err(u64::try_from(wait).unwrap_or(0).div_ceil(1_000).max(1))
+        })
+    }
+}
+
+impl RedisCounter {
+    async fn run<T, F, R>(&self, work: F) -> Option<T>
+    where
+        F: FnOnce(MultiplexedConnection) -> R,
+        R: std::future::Future<Output = redis::RedisResult<T>>,
+    {
+        let link = tokio::time::timeout(REDIS_TIMEOUT, self.connection())
+            .await
+            .unwrap_or_else(|_| Err("no connection in time".to_string()));
+        let outcome = match link {
+            Ok(None) => return None,
+            Ok(Some(link)) => tokio::time::timeout(REDIS_TIMEOUT, work(link))
+                .await
+                .map_err(|_| "no answer in time".to_string())
+                .and_then(|answer| answer.map_err(|error| error.to_string())),
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let mut link = self.link.lock().await;
+                link.connection = None;
+                link.paused_until = Some(Instant::now() + REDIS_PAUSE);
+                drop(link);
+                tracing::warn!(%error, "Redis does not answer: rate limits count per instance");
+                None
+            }
+        }
+    }
+
+    /// `Ok(None)` shortly after a failure.
+    async fn connection(&self) -> Result<Option<MultiplexedConnection>, String> {
+        let mut link = self.link.lock().await;
+        if link
+            .paused_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return Ok(None);
+        }
+        if link.connection.is_none() {
+            // Until this succeeds, others go on without Redis.
+            link.paused_until = Some(Instant::now() + REDIS_PAUSE);
+            let connection = self
+                .client
+                .get_multiplexed_async_connection()
+                .await
+                .map_err(|error| error.to_string())?;
+            link.connection = Some(connection);
+            link.paused_until = None;
+        }
+        Ok(link.connection.clone())
+    }
+}
+
+impl LocalCounter {
+    fn take(&mut self, key: &str, limit: Limit, id: Option<&str>) -> Result<(), u64> {
+        let now = Instant::now();
+        let window = Duration::from_secs(limit.seconds.into());
+        if self.calls.len() > self.sweep_at.max(SWEEP_ABOVE) {
+            self.calls.retain(|_, calls| {
+                calls.forget_old(now);
+                !calls.entries.is_empty()
+            });
+            self.sweep_at = self.calls.len() * 2;
+        }
+        if let Some(calls) = self.calls.get_mut(key) {
+            calls.window = window;
+            calls.forget_old(now);
+            let (used, limit) = (calls.entries.len(), limit.calls as usize);
+            if used >= limit {
+                let wait = calls
+                    .entries
+                    .get(used - limit)
+                    .map_or(window, |(taken, _)| (*taken + window).duration_since(now));
+                return Err(wait.as_millis().div_ceil(1_000).max(1) as u64);
+            }
+        }
+        if let Some(id) = id {
+            self.calls
+                .entry(key.to_string())
+                .or_insert_with(|| LocalCalls {
+                    window,
+                    entries: VecDeque::new(),
+                })
+                .entries
+                .push_back((now, id.to_string()));
+        }
+        Ok(())
+    }
+
+    fn give_back(&mut self, key: &str, id: &str) {
+        if let Some(calls) = self.calls.get_mut(key) {
+            calls.entries.retain(|(_, taken)| taken != id);
+        }
+    }
+}
+
+impl LocalCalls {
+    fn forget_old(&mut self, now: Instant) {
+        while self
+            .entries
+            .front()
+            .is_some_and(|(taken, _)| now.duration_since(*taken) >= self.window)
+        {
+            self.entries.pop_front();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TWO: Limit = Limit {
+        calls: 2,
+        seconds: 1,
+    };
+
+    fn granted(taken: Taken) -> Receipt {
+        match taken {
+            Taken::Granted(receipt) => receipt,
+            Taken::Refused { retry_after } => panic!("refused for {retry_after} s"),
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_give_back_and_forget() {
+        let limiter = RateLimiter::local();
+        let _first = granted(limiter.take("a", TWO).await);
+        let second = granted(limiter.take("a", TWO).await);
+        assert!(matches!(
+            limiter.take("a", TWO).await,
+            Taken::Refused { retry_after: 1 }
+        ));
+        assert!(matches!(limiter.take("b", TWO).await, Taken::Granted(_)));
+        limiter.give_back([second]).await;
+        let wanted = [("a".to_string(), TWO)];
+        assert_eq!(limiter.would_refuse(&wanted).await, None);
+        assert_eq!(limiter.would_refuse(&wanted).await, None);
+        let _again = granted(limiter.take("a", TWO).await);
+        assert_eq!(limiter.would_refuse(&wanted).await, Some(1));
+        tokio::time::sleep(Duration::from_millis(1_050)).await;
+        assert!(matches!(limiter.take("a", TWO).await, Taken::Granted(_)));
+    }
+
+    #[tokio::test]
+    async fn a_refused_part_takes_nothing() {
+        let limiter = RateLimiter::local();
+        let one = Limit { calls: 1, ..TWO };
+        let wanted = [("wide".to_string(), one), ("narrow".to_string(), one)];
+        let _taken = granted(limiter.take("narrow", one).await);
+        assert_eq!(limiter.take_all(&wanted).await.unwrap_err(), 1);
+        assert_eq!(limiter.would_refuse(&wanted[..1]).await, None);
+    }
+
+    #[tokio::test]
+    async fn simultaneous_calls_never_exceed_the_limit() {
+        let limiter = RateLimiter::local();
+        let limit = Limit {
+            calls: 7,
+            seconds: 60,
+        };
+        let calls: Vec<_> = (0..50)
+            .map(|_| {
+                let limiter = limiter.clone();
+                tokio::spawn(
+                    async move { matches!(limiter.take("a", limit).await, Taken::Granted(_)) },
+                )
+            })
+            .collect();
+        let mut passed = 0;
+        for call in calls {
+            passed += usize::from(call.await.unwrap());
+        }
+        assert_eq!(passed, 7);
+    }
+
+    /// Nothing listens on this port.
+    #[tokio::test]
+    async fn without_redis_the_limit_holds_in_this_process() {
+        let limiter = RateLimiter::with_redis("redis://127.0.0.1:1").unwrap();
+        let limit = Limit {
+            calls: 2,
+            seconds: 60,
+        };
+        let _one = granted(limiter.take("a", limit).await);
+        let _two = granted(limiter.take("a", limit).await);
+        assert!(matches!(
+            limiter.take("a", limit).await,
+            Taken::Refused { .. }
+        ));
+    }
+
+    #[test]
+    fn the_password_in_a_bad_url_is_not_repeated() {
+        let error = RateLimiter::with_redis("http://user:hunter2@host").err();
+        assert!(!error.unwrap().contains("hunter2"));
+    }
+}

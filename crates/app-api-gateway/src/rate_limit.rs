@@ -1,13 +1,423 @@
-//! Request rate limits. Passes everything through until X1 adds the limits.
+//! Request rate limits (SEC-008, SEC-009), shared by all instances through
+//! Redis, and with the MCP gateway, which sends its requests through here too.
 //!
 //! Runs after authorization, so validated claims are in the request extensions,
 //! and before shard selection, so a refused request never touches a shard.
+//!
+//! What must hold even when nothing but PostgreSQL is there is counted in
+//! PostgreSQL: failed logins, registrations, probes, listings and messages that
+//! were sent. The limits here come on top. When Redis is away, each instance
+//! goes on with a count of its own (SEC-010).
 
-use axum::body::Body;
-use axum::http::Request;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, FromRequest, MatchedPath};
+use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use platform_auth::Claims;
+use platform_db::{Database, RepeatableCommand, StaffError};
+use platform_policy::{Limit, RateLimiter};
+use serde_json::{json, Value};
 
-pub async fn enforce_rate_limits(request: Request<Body>, next: Next<Body>) -> Response {
-    next.run(request).await
+use crate::accounts::AccountRepository;
+use crate::response::service_unavailable;
+
+/// SEC-007. Routes with another need set their own limit.
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// How long a changed setting takes to count.
+const SETTINGS_FOR: Duration = Duration::from_secs(10);
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Watched by machines, which must never be refused.
+const UNLIMITED: &[&str] = &["/health", "/api/health", "/metrics", "/ready"];
+
+const LAUNCHES: &str = "fleet.launches_per_hour";
+const MESSAGES: &str = "messages.per_minute";
+const CHAT: &str = "chat.attempts_per_minute";
+const REQUESTS: &str = "limits.requests_per_minute";
+const CHANGES: &str = "limits.changes_per_minute";
+const PUBLIC: &str = "limits.public_requests_per_minute";
+const SIGN_IN: &str = "limits.sign_in_requests_per_minute";
+
+/// Settings with the values that count until the database has answered.
+const DEFAULTS: &[(&str, u32)] = &[
+    (LAUNCHES, 30),
+    (MESSAGES, 10),
+    (CHAT, 30),
+    (REQUESTS, 600),
+    (CHANGES, 120),
+    (PUBLIC, 3_000),
+    (SIGN_IN, 60),
+];
+
+type Values = Arc<HashMap<String, u32>>;
+/// By shard, because each has its own settings, and when they were read.
+type KnownValues = HashMap<Option<String>, (Instant, Values)>;
+
+#[derive(Clone)]
+pub struct RateLimits {
+    limiter: RateLimiter,
+    settings: Arc<Mutex<KnownValues>>,
+}
+
+impl RateLimits {
+    pub fn new(limiter: RateLimiter) -> Self {
+        Self {
+            limiter,
+            settings: Arc::default(),
+        }
+    }
+
+    /// Counts in Redis if `REDIS_URL` is set. Does not start with an address
+    /// that cannot be one.
+    pub fn from_environment() -> Self {
+        Self::new(RateLimiter::from_env().expect("invalid rate limit configuration"))
+    }
+
+    pub(crate) fn limiter(&self) -> &RateLimiter {
+        &self.limiter
+    }
+
+    async fn values(&self, accounts: Option<&AccountRepository>) -> Values {
+        let shard = accounts
+            .and_then(AccountRepository::shard)
+            .map(|shard| shard.shard_id().to_string());
+        let known = {
+            let mut settings = self.locked();
+            match settings.get_mut(&shard) {
+                Some((read_at, values)) if read_at.elapsed() < SETTINGS_FOR => {
+                    return values.clone();
+                }
+                Some((read_at, values)) => {
+                    // The others go on with these while this request asks.
+                    *read_at = Instant::now();
+                    values.clone()
+                }
+                None => Arc::default(),
+            }
+        };
+        let database = accounts.and_then(|accounts| {
+            accounts
+                .durable()
+                .or_else(|_| accounts.directory())
+                .ok()
+                .cloned()
+        });
+        let Some(database) = database else {
+            return known;
+        };
+        let values = match read_settings(&database).await {
+            Ok(values) => Arc::new(values),
+            Err(error) => {
+                tracing::warn!(%error, "rate limit settings not read: the last known ones count");
+                known
+            }
+        };
+        self.locked()
+            .insert(shard, (Instant::now(), values.clone()));
+        values
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, KnownValues> {
+        self.settings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+async fn read_settings(database: &Database) -> Result<HashMap<String, u32>, String> {
+    let keys: Vec<&str> = DEFAULTS.iter().map(|(key, _)| *key).collect();
+    tokio::time::timeout(SETTINGS_TIMEOUT, database.whole_settings(&keys))
+        .await
+        .map_err(|_| "no answer in time".to_string())?
+        .map_err(|error| error.to_string())
+}
+
+/// What a request counts towards: a name, who, and the setting with its window.
+struct Counted {
+    key: String,
+    setting: &'static str,
+    seconds: u32,
+}
+
+/// A request that counts as an attempt of one kind of action.
+#[derive(Clone, Copy)]
+struct Action {
+    command: RepeatableCommand,
+    setting: &'static str,
+    seconds: u32,
+    /// Whether an attempt that the game refused counts. One that was only
+    /// repeated, that failed with 503, or that was no valid request in the
+    /// first place never does.
+    counts_refusals: bool,
+    /// Says in the answer that nothing new happened.
+    replay_flag: &'static str,
+    /// What the route says when the database does not answer.
+    unavailable: &'static str,
+}
+
+fn action_of(method: &Method, path: &str) -> Option<Action> {
+    if *method != Method::POST {
+        return None;
+    }
+    match path {
+        "/api/fleet/send" => Some(Action {
+            command: RepeatableCommand::FleetLaunch,
+            setting: LAUNCHES,
+            seconds: 3_600,
+            counts_refusals: false,
+            replay_flag: "idempotentReplay",
+            unavailable: "Fleet repository is unavailable",
+        }),
+        "/api/messages/send" => Some(Action {
+            command: RepeatableCommand::Message,
+            setting: MESSAGES,
+            seconds: 60,
+            counts_refusals: true,
+            replay_flag: "alreadySent",
+            unavailable: "Messages are unavailable",
+        }),
+        "/api/chat/channels/:channel_id/lines" => Some(Action {
+            command: RepeatableCommand::ChatLine,
+            setting: CHAT,
+            seconds: 60,
+            counts_refusals: true,
+            replay_flag: "alreadySent",
+            unavailable: "Chat is unavailable",
+        }),
+        _ => None,
+    }
+}
+
+fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
+    let changes = !matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    if let Some(claims) = request.extensions().get::<Claims>() {
+        if claims.is_service_token() {
+            return Vec::new();
+        }
+        let who = person(claims);
+        let mut counted = vec![Counted {
+            key: format!("requests:{who}"),
+            setting: REQUESTS,
+            seconds: 60,
+        }];
+        if changes {
+            counted.push(Counted {
+                key: format!("changes:{who}"),
+                setting: CHANGES,
+                seconds: 60,
+            });
+        }
+        return counted;
+    }
+    let address = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or_else(|| "unknown".to_string(), |peer| network(&peer.0));
+    let mut counted = vec![Counted {
+        key: format!("public:{address}"),
+        setting: PUBLIC,
+        seconds: 60,
+    }];
+    // Every open page refreshes its session by itself.
+    if changes && path.starts_with("/api/auth/") && path != "/api/auth/refresh" {
+        counted.push(Counted {
+            key: format!("sign-in:{address}"),
+            setting: SIGN_IN,
+            seconds: 60,
+        });
+    }
+    counted
+}
+
+/// Account numbers repeat between shards, so the universe is part of the name.
+fn person(claims: &Claims) -> String {
+    format!("{}:{}", claims.universe_id.unwrap_or_default(), claims.sub)
+}
+
+/// One household has a /64 of IPv6 addresses to itself.
+fn network(address: &SocketAddr) -> String {
+    match address.ip().to_canonical() {
+        std::net::IpAddr::V4(address) => address.to_string(),
+        std::net::IpAddr::V6(address) => {
+            let parts = address.segments();
+            format!(
+                "{:x}:{:x}:{:x}:{:x}",
+                parts[0], parts[1], parts[2], parts[3]
+            )
+        }
+    }
+}
+
+pub async fn enforce_rate_limits(mut request: Request<Body>, next: Next<Body>) -> Response {
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str().to_string())
+        .unwrap_or_default();
+    if UNLIMITED.contains(&path.as_str()) {
+        return next.run(request).await;
+    }
+    // One that does not say how long it is ends at the limit of the router.
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<usize>().ok());
+    if declared.is_some_and(|length| length > MAX_BODY_BYTES) {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"success": false, "error": "The request is larger than 1 MiB"})),
+        )
+            .into_response();
+    }
+    let Some(limits) = request.extensions().get::<RateLimits>().cloned() else {
+        tracing::error!("the router has no rate limits");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let counted = counted(&request, &path);
+    if counted.is_empty() {
+        return next.run(request).await;
+    }
+    let accounts = request.extensions().get::<AccountRepository>().cloned();
+    let values = limits.values(accounts.as_ref()).await;
+    let limit = |setting: &str, seconds: u32| {
+        let default = DEFAULTS
+            .iter()
+            .find(|(key, _)| *key == setting)
+            .map_or(1, |(_, value)| *value);
+        Limit {
+            calls: values.get(setting).copied().unwrap_or(default),
+            seconds,
+        }
+    };
+    let wanted: Vec<_> = counted
+        .into_iter()
+        .map(|counted| (counted.key, limit(counted.setting, counted.seconds)))
+        .collect();
+    let mut receipts = match limits.limiter.take_all(&wanted).await {
+        Ok(receipts) => receipts,
+        Err(retry_after) => return too_many(retry_after),
+    };
+
+    let person = request.extensions().get::<Claims>().map(person);
+    let action = action_of(request.method(), &path).zip(person);
+    let mut attempt = None;
+    if let Some((action, person)) = &action {
+        let key = format!("{}:{person}", action.setting);
+        match limits
+            .limiter
+            .take(&key, limit(action.setting, action.seconds))
+            .await
+        {
+            platform_policy::Taken::Granted(receipt) => attempt = Some(receipt),
+            platform_policy::Taken::Refused { retry_after } => {
+                // Somebody whose connection broke may ask again for the answer
+                // to what was already done.
+                match was_done_before(action.command, request, accounts).await {
+                    Ok(Some(same)) => request = same,
+                    Ok(None) => return too_many(retry_after),
+                    Err(error) => {
+                        tracing::error!(%error, "a repeated command was not looked up");
+                        return service_unavailable(action.unavailable);
+                    }
+                }
+            }
+        }
+    }
+
+    let response = next.run(request).await;
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+        receipts.extend(attempt);
+        limits.limiter.give_back(receipts).await;
+        return response;
+    }
+    let (Some((action, _)), Some(attempt)) = (action, attempt) else {
+        return response;
+    };
+    let (happened, response) = if response.status().is_success() {
+        did_something_new(response, action.replay_flag).await
+    } else {
+        let malformed = matches!(
+            response.status(),
+            StatusCode::BAD_REQUEST
+                | StatusCode::PAYLOAD_TOO_LARGE
+                | StatusCode::UNSUPPORTED_MEDIA_TYPE
+                | StatusCode::UNPROCESSABLE_ENTITY
+        );
+        (action.counts_refusals && !malformed, response)
+    };
+    if !happened {
+        limits.limiter.give_back([attempt]).await;
+    }
+    response
+}
+
+/// The request again if the command in its body was carried out before.
+async fn was_done_before(
+    command: RepeatableCommand,
+    request: Request<Body>,
+    accounts: Option<AccountRepository>,
+) -> Result<Option<Request<Body>>, StaffError> {
+    let (parts, body) = request.into_parts();
+    let Ok(body) = Bytes::from_request(Request::new(body), &()).await else {
+        return Ok(None);
+    };
+    let command_id = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|body| Some(body.get("commandId")?.as_str()?.trim().to_string()));
+    let person = parts
+        .extensions
+        .get::<Claims>()
+        .and_then(|claims| Some((claims.universe_id?, claims.sub.parse().ok()?)));
+    let database = accounts.and_then(|accounts| accounts.durable().ok().cloned());
+    let (Some(command_id), Some((universe_id, user_id)), Some(database)) =
+        (command_id, person, database)
+    else {
+        return Ok(None);
+    };
+    let done = database
+        .command_was_accepted(command, universe_id, user_id, &command_id)
+        .await?;
+    Ok(done.then(|| Request::from_parts(parts, Body::from(body))))
+}
+
+/// Reads the answer of an action, which is small, and hands it on unchanged.
+async fn did_something_new(response: Response, replay_flag: &str) -> (bool, Response) {
+    let (parts, body) = response.into_parts();
+    match Bytes::from_request(Request::new(body), &()).await {
+        Ok(bytes) => {
+            let replayed = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|body| body.get("data")?.get(replay_flag)?.as_bool())
+                .unwrap_or(false);
+            let body = axum::body::boxed(Body::from(bytes));
+            (!replayed, Response::from_parts(parts, body))
+        }
+        Err(rejection) => (true, rejection.into_response()),
+    }
+}
+
+pub(crate) fn too_many(retry_after: u64) -> Response {
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({
+            "success": false,
+            "code": "rate_limited",
+            "error": format!("Too many requests. Try again in {retry_after} seconds."),
+            "retryAfterSeconds": retry_after,
+        })),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
+    response
 }

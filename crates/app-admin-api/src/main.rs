@@ -110,7 +110,12 @@ async fn serve() -> Result<()> {
         .privacy_repository_ready()
         .await
         .context("validating GDPR administration schema")?;
-    let app = build_router(AppState::new(database).with_proxies(proxies));
+    let limiter = platform_policy::RateLimiter::from_env().map_err(anyhow::Error::msg)?;
+    let app = build_router(
+        AppState::new(database)
+            .with_proxies(proxies)
+            .with_limiter(limiter),
+    );
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");

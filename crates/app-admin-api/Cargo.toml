@@ -10,6 +10,8 @@ game-chat = { path = "../game-chat" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
+platform-mcp = { path = "../platform-mcp" }
+platform-policy = { path = "../platform-policy" }
 serde = { workspace = true }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

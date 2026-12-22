@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 pub(crate) mod account;
 pub(crate) mod ads;
+pub(crate) mod assistant;
 pub(crate) mod commerce;
 pub(crate) mod errors;
 pub(crate) mod gallery;

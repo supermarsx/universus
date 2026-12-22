@@ -425,6 +425,8 @@ impl Game {
 
 /// Refusals that are what the setting is for.
 const MEANT: &[(&str, &str, &str)] = &[
+    ("fleet.launches_per_hour = 1", "", "Too many requests"),
+    ("limits.changes_per_minute = 10", "", "Too many requests"),
     (
         "buildings.max_queue_size = 1",
         "solar plant",
