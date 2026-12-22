@@ -983,11 +983,9 @@ fn action_error(error: MoonActionError) -> Response {
         MoonActionError::Waiting { reason, seconds } => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, seconds.to_string())],
-            Json(serde_json::json!({
-                "success": false,
-                "error": format!("{reason}. Try again in {seconds} seconds"),
-                "retryAfterSeconds": seconds
-            })),
+            Json(crate::refusals::body(&format!(
+                "{reason}. Try again in {seconds} seconds"
+            ))),
         )
             .into_response(),
         MoonActionError::Database(_) => unavailable(),

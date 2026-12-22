@@ -551,11 +551,7 @@ pub(super) fn fleet_error_response(error: FleetWriteError) -> Response {
         } => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, retry_after_seconds.to_string())],
-            Json(serde_json::json!({
-                "success": false,
-                "error": error.to_string(),
-                "retryAfterSeconds": retry_after_seconds
-            })),
+            Json(crate::refusals::body(&error.to_string())),
         )
             .into_response(),
         FleetWriteError::UniverseMerging(ref merge) => {

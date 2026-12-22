@@ -1,0 +1,162 @@
+// Parts of the social and shop pages that decide something without a page.
+// Run by tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const texts = Object.assign({}, ...['social', 'commerce', 'shell', 'gameplay'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+
+/** Functions of the scripts by name, with the parts of the page they use. */
+function functions(files, names, given = {}) {
+  const t = (key, values = {}) => {
+    assert.ok(key in texts, key);
+    const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+    return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+  };
+  const known = {
+    window: {}, document: { addEventListener: () => {} }, t, texts, language: 'en-US', id: (value) => encodeURIComponent(value), jsonBody: JSON.stringify,
+    escapeHtml: (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
+    icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, formatNumber: String, pretty: String,
+    named: (key, value) => (texts[key] ? t(key) : value), place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`, ...given
+  };
+  return new Function(...Object.keys(known), `return (() => {\n${files.map((file) => read(`src/client/${file}`)).join('\n')}\nreturn { ${names.join(', ')} };\n})();`)(...Object.values(known));
+}
+
+test('an order that is sent again keeps its key until it is done', () => {
+  const { orderKeys } = functions(['social/shared.js'], ['orderKeys']);
+  const keys = orderKeys();
+  const first = keys.sign({ body: 'Hello' }).commandId;
+  assert.match(first, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.equal(keys.sign({ body: 'Hello' }).commandId, first);
+  assert.notEqual(keys.sign({ body: 'Hello again' }).commandId, first);
+  const last = keys.sign({ body: 'Hello' }).commandId;
+  keys.done();
+  assert.notEqual(keys.sign({ body: 'Hello' }).commandId, last);
+});
+
+test('ten of one kind within a minute become one entry, fewer do not', () => {
+  const { groupNotices } = functions(['social/shared.js', 'social/notifications.js'], ['groupNotices']);
+  const notices = (count, type, start, step) => Array.from({ length: count }, (_, index) => ({ id: `${type}${index}`, type, createdAt: `unix:${start - index * step}` }));
+  const sizes = (list) => groupNotices(list).map((entry) => entry.items.length);
+  assert.deepEqual(sizes(notices(12, 'fleet_arrived', 5000, 5)), [12]);
+  assert.deepEqual(sizes(notices(9, 'fleet_arrived', 5000, 5)), Array(9).fill(1));
+  assert.deepEqual(sizes(notices(12, 'fleet_arrived', 5000, 60)), Array(12).fill(1));
+  const mixed = [{ id: 'x', type: 'under_attack', createdAt: 'unix:5001' }, ...notices(10, 'fleet_arrived', 5000, 1)];
+  assert.deepEqual(sizes(mixed), [1, 10]);
+});
+
+test('a notice leads to its report, invitation or order', () => {
+  const { noticeAddress } = functions(['social/shared.js', 'social/notifications.js'], ['noticeAddress']);
+  const address = (type, metadata) => noticeAddress({ type, metadata });
+  assert.equal(address('combat_report', { event: 'combat_report', combatReportId: '7' }), '/reports?battle=7');
+  assert.equal(address('espionage_report', { event: 'espionage_report', espionageReportId: 8 }), '/reports?spy=8');
+  assert.equal(address('joint_attack_invitation', { event: 'joint_attack_invitation', groupId: '9' }), '/fleet?join=9');
+  assert.equal(address('purchase_notice', { event: 'order_changed', orderId: 3 }), '/shop?order=3');
+  assert.equal(address('something_new', null), '');
+});
+
+test('a notice of an order says what was finished and where', () => {
+  const names = { unitName: (key) => texts[`gameplay.unit.${key}`], buildingName: (key) => texts[`gameplay.building.${key}`], techName: (key) => texts[`gameplay.tech.${key}`], ruleKey: String, amountsText: (missing) => JSON.stringify(missing) };
+  const { noticeText, noticeAddress } = functions(['social/shared.js', 'social/notifications.js'], ['noticeText', 'noticeAddress'], names);
+  const target = { kind: 'planet', galaxy: 1, system: 2, position: 3 };
+  const told = (event, facts) => noticeText({ message: 'Server', title: 'Title', metadata: { event, target, ...facts } });
+  assert.equal(told('building_complete', { item: 'metal_mine', level: 4 }), 'Metal mine level 4 at [1:2:3]');
+  assert.equal(told('research_complete', { item: 'energy_technology', level: 2 }), `${texts['gameplay.tech.energy_technology']} level 2 at [1:2:3]`);
+  assert.equal(told('shipyard_complete', { item: 'cruiser', quantity: 5 }), '5 × Cruiser at [1:2:3]');
+  assert.match(told('order_not_started', { item: 'metal_mine', level: 5, missing: { metal: 7 } }), /\[1:2:3\]\. Missing: \{"metal":7\}/);
+  assert.equal(noticeText({ message: 'Server', title: 'Title', metadata: { event: 'building_complete' } }), 'Server');
+  assert.equal(noticeAddress({ type: 'fleet_arrived', metadata: { event: 'ally_holding', target } }), '/alliance/depot');
+  assert.equal(noticeAddress({ type: 'building_complete', metadata: { event: 'building_complete', moonId: 4 } }), '/moons');
+});
+
+test('the mark of a computer player becomes a chip, and names stay text', () => {
+  const { playerName, markBots } = functions(['components.js'], ['playerName', 'markBots'], { $: () => null, $$: () => [], apiPrefix: '' });
+  assert.match(playerName('Zed [BOT]'), /^<bdi>Zed<\/bdi> <span class="bot-chip"/);
+  assert.equal(playerName('<img>'), '<bdi>&lt;img></bdi>');
+  assert.match(markBots('Attack by Zed [BOT] and <b>'), /Attack by Zed <span class="bot-chip".*<\/span> and &lt;b>$/);
+});
+
+const checkout = () => functions(['commerce/shared.js', 'commerce/checkout.js'], ['orderState', 'orderStatus', 'packList', 'countries', 'money'], {
+  statusChip: String, orderCard: ({ title, body }) => `${title}${body}`, isMoment: () => false
+});
+
+test('a payment counts as done only when it is credited', () => {
+  const { orderState, orderStatus } = checkout();
+  assert.equal(orderState({ status: 'paid', credited: false, review: 'none' }), 'paid_waiting');
+  assert.match(orderStatus({ status: 'paid', credited: false, review: 'none' }), /not credited yet/);
+  assert.equal(orderState({ status: 'paid', credited: true, review: 'none' }), 'paid');
+  assert.equal(orderState({ status: 'created', review: 'waiting' }), 'review');
+});
+
+test('without a payment provider nothing is for sale', () => {
+  const { packList, money } = checkout();
+  const packs = [{ code: 'dm-500', darkMatter: 500, prices: [{ currency: 'USD', amountMinor: 299, amount: '2.99' }] }];
+  assert.match(packList({ providers: [], packs }), /Not available/);
+  const sold = packList({ providers: [{ provider: 'mollie', isTest: true }], packs });
+  assert.match(sold, /Test mode/);
+  assert.match(sold, /\$2\.99/);
+  assert.match(money({ currency: 'JPY', amount: '500' }), /500$/);
+});
+
+test('countries have names, and only the served ones are offered', () => {
+  const { countries } = checkout();
+  assert.deepEqual(countries(['PT', 'DE']), [['DE', 'Germany'], ['PT', 'Portugal']]);
+  const all = countries(null);
+  assert.ok(all.length > 230 && all.length < 260, String(all.length));
+});
+
+test('what leaves the treasury has a minus, what comes in a plus', () => {
+  const { costSigned } = functions(['social/shared.js', 'social/diplomacy.js'], ['costSigned'], {
+    registerView: () => {}, RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium' }, TRADE_GOODS: ['metal', 'crystal', 'deuterium'],
+    signed: (value) => (value > 0 ? `+${value}` : `−${-value}`)
+  });
+  for (const [kind, sign] of [['deposit', '+'], ['refund', '+'], ['withdrawal', '−'], ['payout', '−']]) {
+    assert.ok(costSigned({ kind, metal: 500, crystal: 0, deuterium: 0 }).includes(`>${sign}500<`) || costSigned({ kind, metal: 500 }).includes(`</span>${sign}500`), kind);
+  }
+});
+
+test('a cosmetic on sale strikes out the price from before the sale', () => {
+  const { cosmeticCard } = functions(['social/shared.js', 'commerce/shared.js', 'commerce/matrix-shop.js'], ['cosmeticCard'], {
+    orderCard: ({ body }) => body, moment: () => '', unitName: String, statusChip: String
+  });
+  const card = cosmeticCard({ code: 'x', kind: 'theme', rarity: 'rare', price: 1100, unlocked: true, owned: false, sale: { price: 1100, regularPrice: 1500, endsAt: 1, stockLeft: null } });
+  assert.match(card, /<s>[^/]*1500/);
+  assert.doesNotMatch(card, /<s>[^/]*1100/);
+});
+
+test('a gift is named, as the server sends its item', () => {
+  const { giftList } = functions(['social/shared.js', 'commerce/shared.js', 'commerce/shop.js'], ['giftList'], {
+    registerView: () => {}, moment: () => '', playerName: String, panelHead: String, statusChip: String, emptyState: String
+  });
+  const row = giftList([{ id: 1, isOwn: true, to: 'Odo', from: 'Iris', state: 'accepted', item: { code: 'officer-geologist', name: 'Geologist' }, createdAt: 1 }]);
+  assert.match(row, /<strong>Geologist<\/strong>/);
+});
+
+test('mail of the game does not say "From" twice', () => {
+  const { messageRow } = functions(['social/shared.js', 'social/messages.js'], ['messageRow'], { registerView: () => {}, moment: () => '', playerName: String, shortOf: () => '', shortTime: () => '' });
+  const row = messageRow({ id: 1, kind: 'battle', subject: 'Battle', from: null, unread: false, createdAt: 1 }, 'inbox');
+  assert.match(row, /<small>From the game<\/small>/);
+});
+
+test('a joint battle shows everyone who fought, and all that is left', () => {
+  const { partiesOf } = functions(['gameplay/reports.js'], ['partiesOf']);
+  const report = { attacker: { username: 'A' }, defender: { username: 'D' }, participants: [{ side: 'attacker', username: 'A' }, { side: 'defender', username: 'D' }, { side: 'attacker', username: 'B' }] };
+  assert.deepEqual(partiesOf(report, 'attacker').map((party) => party.username), ['A', 'B']);
+  assert.deepEqual(partiesOf({ ...report, participants: undefined }, 'attacker'), [report.attacker]);
+  assert.deepEqual(partiesOf({}, 'defender'), [{}]);
+});
+
+test('tabs that share one panel keep it in sight', () => {
+  const panel = { hidden: false };
+  const tab = (name) => {
+    const heard = {}; const attributes = { 'aria-controls': 'room', 'aria-selected': String(name === 'one') };
+    return { heard, getAttribute: (key) => attributes[key], setAttribute: (key, value) => { attributes[key] = value; }, addEventListener: (type, call) => { heard[type] = call; }, focus() {}, getBoundingClientRect: () => ({ right: 0 }) };
+  };
+  const tabs = [tab('one'), tab('two'), tab('three')];
+  const { wireTabs } = functions(['components.js'], ['wireTabs'], { document: { addEventListener() {}, getElementById: () => panel }, $$: () => tabs, $: () => null });
+  wireTabs({ scrollLeft: 0, getBoundingClientRect: () => ({ right: 0 }) });
+  tabs[1].heard.click();
+  assert.equal(panel.hidden, false);
+});

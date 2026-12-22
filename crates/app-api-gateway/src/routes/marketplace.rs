@@ -190,8 +190,7 @@ fn listing_id(value: &str) -> Result<i64, Rejection> {
 
 fn refuse(error: MarketError) -> Rejection {
     let message = error.to_string();
-    let refusal =
-        |status: StatusCode| (status, Json(json!({ "success": false, "error": &message })));
+    let refusal = |status: StatusCode| (status, Json(crate::refusals::body(&message)));
     match error {
         MarketError::NotFound(_) => not_found(&message),
         MarketError::EmailUnverified => {

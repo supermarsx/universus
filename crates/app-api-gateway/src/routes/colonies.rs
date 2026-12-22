@@ -236,6 +236,7 @@ fn abandon_error(error: AbandonError) -> Response {
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
                     "success": false,
+                    "code": "planet_not_abandonable",
                     "error": format!("The planet cannot be given up. {reasons}"),
                     "blockers": blockers
                 })),

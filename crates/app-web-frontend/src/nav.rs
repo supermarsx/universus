@@ -87,6 +87,12 @@ fn nav_icon(path: &str) -> &'static str {
         "/messages" => "messages",
         "/notifications" => "alerts",
         "/chat" => "chat",
+        "/marketplace" => "market",
+        "/achievements" => "trophy",
+        "/players" => "account",
+        "/alliance/treasury" => "treasury",
+        "/alliance/depot" => "b-alliance_depot",
+        "/alliance/find" => "search",
         "/shop" => "shop",
         "/matrix-shop" => "matrix",
         "/account/security" | "/account/2fa" | "/account/password" => "lock",
@@ -474,7 +480,7 @@ mod tests {
             r#"id="colony-switcher""#,
             r#"id="notices""#,
             "player1",
-            "message-folders",
+            r#"data-view="messages""#,
             r#"href="/messages" class="nav-link active" aria-current="page""#,
         ] {
             assert!(html.contains(part), "{part}");

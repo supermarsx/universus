@@ -277,6 +277,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .battle-head .button-row { margin-block-start: var(--space-3); }
 .battle-head .versus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text); font-weight: 600; }
 .versus .icon { color: var(--danger); }
+.battle-side { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
 .battle-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--gap); margin-block-end: var(--gap); }
 .battle-facts .panel { margin: 0; }
 .battle-facts dt { color: var(--muted); font-size: var(--text-s); }

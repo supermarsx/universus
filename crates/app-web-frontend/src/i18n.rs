@@ -33,7 +33,7 @@ pub(crate) const COOKIE_NAME: &str = "universus_lang";
 /// Only where developer pages are on.
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
-const AREAS: usize = 9;
+const AREAS: usize = 10;
 
 struct Source {
     tag: &'static str,
@@ -44,7 +44,7 @@ struct Source {
 
 macro_rules! source {
     ($tag:literal, $name:literal) => {
-        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads")
+        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals")
     };
     (@areas $tag:literal, $name:literal, $($area:literal),+) => {
         Source {
@@ -580,7 +580,7 @@ mod tests {
     /// The pages of each area are checked once they are translated (L1).
     #[test]
     fn the_shell_has_no_hardcoded_text() {
-        const FILES: [&str; 33] = [
+        const FILES: [&str; 48] = [
             "nav.rs",
             "layout.rs",
             "language.rs",
@@ -614,6 +614,21 @@ mod tests {
             "client/account/appeal.js",
             "client/account/assistant.js",
             "pages/account.rs",
+            "client/social/shared.js",
+            "client/social/leaderboard.js",
+            "client/social/players.js",
+            "client/social/messages.js",
+            "client/social/chat.js",
+            "client/social/market.js",
+            "client/social/notifications.js",
+            "client/social/alliance.js",
+            "client/social/diplomacy.js",
+            "client/social/manage.js",
+            "client/social/depot.js",
+            "client/commerce/shared.js",
+            "client/commerce/shop.js",
+            "client/commerce/checkout.js",
+            "client/commerce/matrix-shop.js",
         ];
         // Names of keys, headers and browser functions.
         const NAMES: [&str; 11] = [

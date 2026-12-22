@@ -20,6 +20,7 @@ fn browser_script_tests_pass() {
             "privacy.test.mjs",
             "email.test.mjs",
             "account.test.mjs",
+            "social.test.mjs",
         ])
         .current_dir(folder)
         .output()

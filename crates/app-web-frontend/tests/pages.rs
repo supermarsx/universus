@@ -25,7 +25,7 @@ const PUBLIC: [(&str, &str); 12] = [
     ("/privacy-policy", "Privacy policy"),
 ];
 
-const SIGNED_IN: [(&str, &str); 44] = [
+const SIGNED_IN: [(&str, &str); 50] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -51,12 +51,18 @@ const SIGNED_IN: [(&str, &str); 44] = [
     ("/notifications.html", "Notifications"),
     ("/chat", "Chat"),
     ("/chat.html", "Chat"),
+    ("/marketplace", "Marketplace"),
+    ("/achievements", "Achievements"),
+    ("/players", "Player profile"),
     ("/shop", "Shop"),
     ("/shop.html", "Shop"),
     ("/matrix-shop", "Matrix shop"),
     ("/matrix-shop.html", "Matrix shop"),
     ("/alliance", "Alliance"),
     ("/alliance/dashboard", "Alliance"),
+    ("/alliance/treasury", "Treasury"),
+    ("/alliance/depot", "Alliance depot"),
+    ("/alliance/find", "Find alliances"),
     ("/alliance/wars", "Wars"),
     ("/alliance/diplomacy", "Diplomacy"),
     ("/alliance/manage", "Manage alliance"),

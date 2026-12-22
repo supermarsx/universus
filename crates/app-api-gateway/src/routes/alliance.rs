@@ -26,7 +26,9 @@ use serde_json::{json, Value};
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
+use crate::response::{
+    bad_request, conflict, not_found, refused, service_unavailable, success, Rejection,
+};
 
 const UNAVAILABLE: &str = "Alliances are unavailable";
 
@@ -235,11 +237,7 @@ fn caller(
 }
 
 fn forbidden(message: &str) -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({ "success": false, "error": message })),
-    )
-        .into_response()
+    refused(StatusCode::FORBIDDEN, message)
 }
 
 fn refuse(error: AllianceError) -> Rejection {

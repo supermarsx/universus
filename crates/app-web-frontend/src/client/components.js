@@ -6,6 +6,19 @@
 
   /** `tone`: good, warn, danger or nothing. */
   const statusChip = (text, tone = '') => `<span class="status-chip ${escapeHtml(tone)}">${escapeHtml(text)}</span>`;
+  const BOT_MARK = ' [BOT]';
+  /**
+   * The name of a player as HTML. The server ends the names of computer
+   * players with a mark; here it becomes a chip that everybody sees. Use this
+   * wherever another player is named.
+   */
+  function playerName(name) {
+    const text = String(name ?? '');
+    const isBot = text.endsWith(BOT_MARK);
+    return `<bdi>${escapeHtml(isBot ? text.slice(0, -BOT_MARK.length) : text)}</bdi>${isBot ? ` <span class="bot-chip" title="${escapeHtml(t('shell.bot_about'))}">${escapeHtml(t('shell.bot'))}</span>` : ''}`;
+  }
+  /** A text that may name players: their marks become chips as well. */
+  const markBots = (text) => escapeHtml(text).replaceAll(BOT_MARK, ` <span class="bot-chip" title="${escapeHtml(t('shell.bot_about'))}">${escapeHtml(t('shell.bot'))}</span>`);
   const emptyState = (text) => `<div class="empty-state compact">${escapeHtml(text)}</div>`;
 
   /** The picture of a planet or moon, or an icon if there is none. The name stands beside it. */
@@ -95,6 +108,9 @@
         const panel = document.getElementById(item.getAttribute('aria-controls'));
         if (panel) panel.hidden = !chosen;
       });
+      // All tabs may share one panel, as the channels of the chat do.
+      const shown = document.getElementById(tab.getAttribute('aria-controls'));
+      if (shown) shown.hidden = false;
       if (focus) tab.focus();
       onChange(tab);
     };
@@ -182,7 +198,7 @@
   function fieldProblem(input) {
     const { validity } = input;
     if (validity.valid) return '';
-    if (validity.valueMissing) return t('shell.field.required');
+    if (validity.valueMissing) return t(input.type === 'checkbox' ? 'shell.field.tick' : 'shell.field.required');
     if (validity.tooShort) return t('shell.field.too_short', { min: input.minLength });
     if (validity.typeMismatch && input.type === 'email') return t('shell.field.email');
     return t('shell.field.format');

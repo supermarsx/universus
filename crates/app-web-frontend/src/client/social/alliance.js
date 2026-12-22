@@ -1,9 +1,171 @@
+  // --- Alliance: page of one, finding, founding ---------------------------------------
+
+  const RANKS = ['founder', 'leader', 'officer', 'member', 'recruit'];
+  const rankName = (rank) => named(`social.rank_name.${rank}`, rank);
+  const rightName = (right) => named(`social.right.${right}`, right);
+  /** Rights the server knows but nothing uses yet: a switch for them would be a promise. */
+  const IDLE_RIGHTS = ['manage_resources', 'manage_territory'];
+
+  function allianceLogo(alliance) {
+    const own = /^\/api\/alliances\/\d+\/logo$/.test(alliance.logoUrl || '');
+    return `<span class="alliance-logo">${own ? `<img src="${escapeHtml(`${apiPrefix}${alliance.logoUrl}`)}?v=${Date.now()}" alt="" width="72" height="72">` : icon(`l-${alliance.logoPreset || 'star'}`)}</span>`;
+  }
+
+  const allianceHead = (alliance, actions = '') => `<section class="panel alliance-head">${allianceLogo(alliance)}<div><h2><bdi>[${escapeHtml(alliance.tag)}] ${escapeHtml(alliance.name)}</bdi></h2><p>${escapeHtml(t('social.alliance.members', { count: numeric(alliance.memberCount) }))} · ${escapeHtml(t('social.alliance.score', { points: numeric(alliance.score) }))}${alliance.rank ? ` · ${escapeHtml(t('social.alliance.place', { rank: numeric(alliance.rank) }))}` : ''}</p><p class="field-hint">${escapeHtml(t('social.alliance.founded_by'))} ${playerLink(alliance.founderId, alliance.founderName)} · ${momentOf(alliance.createdAt)}</p></div><div class="button-row">${actions}</div></section>`;
+  const allianceWords = (alliance) => (alliance.description ? `<div class="mail-body" dir="auto">${escapeHtml(alliance.description)}</div>` : emptyState(t('social.alliance.no_description')));
+
+  /** The own alliance, or null. */
+  async function ownAlliance() {
+    try { return await api('/api/alliance'); }
+    catch (error) { if (error.status === 404) return null; throw error; }
+  }
+  const mayDo = (alliance, right) => Boolean(alliance?.myRights?.includes(right));
+
+  /** Pages for members only: calls `show` with the alliance, or says how to get one. */
+  async function loadForMembers(root, show) {
+    const reload = () => loadForMembers(root, show);
+    loading(root, t('gameplay.loading'));
+    try {
+      const alliance = await ownAlliance();
+      if (alliance) await show(root, alliance, reload);
+      else root.innerHTML = `<section class="panel empty-page">${icon('alliance')}<h2>${escapeHtml(t('social.alliance.none'))}</h2><p>${escapeHtml(t('social.alliance.none_text'))}</p><a class="button" href="/alliance">${escapeHtml(t('social.alliance.find'))}</a></section>`;
+      finish(root);
+    } catch (error) { failure(root, error, reload); }
+  }
+
   async function loadAlliance(root) {
     const reload = () => loadAlliance(root);
-    loading(root, 'Opening alliance command net…');
+    loading(root, t('gameplay.loading'));
     try {
-      const [alliance, members, diplomacy] = await Promise.all([api('/api/alliance'), api('/api/alliance/members'), api('/api/alliance/diplomacy')]);
-      root.innerHTML = `<section class="hero-panel alliance-hero"><span class="eyebrow">Alliance rank #${formatNumber(alliance.rank)}</span><h2>[${escapeHtml(alliance.tag)}] ${escapeHtml(alliance.name)}</h2><p>${formatNumber(alliance.memberCount)} active members</p></section><section class="dashboard-grid"><article class="panel"><div class="panel-heading"><h2>Roster</h2><span class="count-badge">${members.length}</span></div><table><thead><tr><th>Commander</th><th>Role</th><th class="number">Points</th></tr></thead><tbody>${members.map((member) => `<tr><td>${escapeHtml(member.username)}</td><td>${escapeHtml(pretty(member.role))}</td><td class="number">${formatNumber(member.points)}</td></tr>`).join('')}</tbody></table></article><article class="panel"><h2>Diplomatic relations</h2><div class="relation-list">${diplomacy.relations.map((relation) => { const relationClass = relation.relation === 'pact' ? 'ally' : relation.relation === 'war' ? 'war' : ''; return `<div class="relation-row"><strong>[${escapeHtml(relation.allyTag)}]</strong><span class="status-chip ${relationClass}">${escapeHtml(pretty(relation.relation))}</span></div>`; }).join('')}</div></article></section>`;
+      const wanted = query().get('id');
+      const own = await ownAlliance();
+      if (wanted && String(own?.id) !== wanted) await showOtherAlliance(root, wanted, own, reload);
+      else if (own) await showOwnAlliance(root, own, reload);
+      else await showAllianceSearch(root, own, reload);
+      finish(root);
+    } catch (error) { failure(root, error, reload); }
+  }
+
+  async function showOwnAlliance(root, alliance, reload) {
+    const [members, me] = await Promise.all([api('/api/alliance/members'), api('/api/users/me')]);
+    const isFounder = alliance.myRank === 'founder';
+    root.innerHTML = `${allianceHead(alliance, `<a class="button secondary" href="/chat?channel=alliance">${escapeHtml(t('page.chat'))}</a>${isFounder ? '' : `<button type="button" class="danger" data-leave>${escapeHtml(t('social.alliance.leave'))}</button>`}`)}
+      <div class="play-columns"><div class="play-main"><section class="panel">${panelHead(t('social.members'), members.length)}${dataTable({
+        caption: t('social.alliance.members_caption'), rows: members, empty: t('social.alliance.no_members'), isOwn: (member) => String(member.userId) === String(me.id), columns: [
+          { label: t('social.player'), html: (member) => `${playerLink(member.userId, member.username)}${member.online ? ` ${statusChip(t('social.online'), 'good')}` : ''}` },
+          { label: t('social.alliance.rank'), value: (member) => rankName(member.role) },
+          { label: t('social.points'), number: true, value: (member) => formatNumber(member.points) },
+          { label: t('social.alliance.joined'), html: (member) => momentOf(member.joinedAt) }
+        ]
+      })}</section></div><div class="play-side"><section class="panel"><h2>${escapeHtml(t('social.alliance.about'))}</h2>${allianceWords(alliance)}</section><section class="panel"><h2>${escapeHtml(t('social.alliance.my_rank'))}</h2><p><strong>${escapeHtml(rankName(alliance.myRank))}</strong></p>${alliance.myRights.filter((right) => !IDLE_RIGHTS.includes(right)).length ? `<ul class="fact-list">${alliance.myRights.filter((right) => !IDLE_RIGHTS.includes(right)).map((right) => `<li>${icon('check')}<span>${escapeHtml(rightName(right))}</span></li>`).join('')}</ul>` : emptyState(t('social.alliance.no_rights'))}</section></div></div>`;
+    wireDeeds(root, '[data-leave]', async () => {
+      const sure = await confirmAction({ title: t('social.alliance.leave_title', { name: alliance.name }), text: t('social.alliance.leave_text'), confirm: t('social.alliance.leave'), danger: true });
+      if (!sure) return '';
+      await send('/api/alliance/leave');
+      return t('social.alliance.left', { name: alliance.name });
+    }, reload);
+  }
+
+  async function showOtherAlliance(root, wanted, own, reload) {
+    const [alliance, members] = await Promise.all([api(`/api/alliances/${id(wanted)}`), api(`/api/alliances/${id(wanted)}/members`)]);
+    const [applied, relations] = await Promise.all([own ? [] : api('/api/alliance/my-applications'), mayDo(own, 'manage_diplomacy') || mayDo(own, 'declare_war') ? api('/api/alliance/diplomacy') : null]);
+    const waiting = applied.find((item) => String(item.allianceId) === String(alliance.id));
+    const same = (item) => String(item.allianceId) === String(alliance.id);
+    const atWar = relations?.wars.some((war) => same(war) && !war.endedAt);
+    const hasPact = relations?.pacts.some(same);
+    const actions = [
+      !own && waiting ? `<span class="status-chip">${escapeHtml(t('social.alliance.applied'))}</span>` : '',
+      !own && !waiting && alliance.applicationsOpen ? `<button type="button" data-apply>${escapeHtml(t('social.alliance.apply'))}</button>` : '',
+      !own && !waiting && !alliance.applicationsOpen ? `<span class="status-chip locked">${escapeHtml(t('social.alliance.closed'))}</span>` : '',
+      hasPact ? statusChip(t('social.pact.have'), 'good') : '', atWar ? statusChip(t('social.war.have'), 'danger') : '',
+      mayDo(own, 'manage_diplomacy') && !hasPact && !atWar ? `<button type="button" class="secondary" data-pact>${escapeHtml(t('social.pact.offer'))}</button>` : '',
+      mayDo(own, 'declare_war') && !hasPact && !atWar ? `<button type="button" class="danger" data-war>${escapeHtml(t('social.war.declare'))}</button>` : '',
+      `<button type="button" class="secondary" data-report>${escapeHtml(t('social.report.open'))}</button>`
+    ].join('');
+    root.innerHTML = `<p class="back-link"><a href="/alliance/find">${escapeHtml(t('social.alliance.back'))}</a></p>${allianceHead(alliance, actions)}<div class="columns"><section class="panel"><h2>${escapeHtml(t('social.alliance.about'))}</h2>${allianceWords(alliance)}</section><section class="panel">${panelHead(t('social.members'), members.length)}${dataTable({
+      caption: t('social.alliance.members_caption'), rows: members, empty: t('social.alliance.no_members'), columns: [
+        { label: t('social.player'), html: (member) => playerLink(member.userId, member.username) },
+        { label: t('social.alliance.rank'), value: (member) => rankName(member.role) },
+        { label: t('social.points'), number: true, value: (member) => formatNumber(member.points) }
+      ]
+    })}</section></div>`;
+    $('[data-apply]', root)?.addEventListener('click', () => openApplication(alliance, reload));
+    $('[data-report]', root).addEventListener('click', () => openReport({ title: t('social.report.alliance_title', { name: alliance.name }), address: '/api/player-reports', target: { kind: 'alliance_text', targetId: alliance.id } }));
+    wireDeeds(root, '[data-pact]', async () => {
+      await send('/api/alliance/diplomacy/pacts', { allianceId: alliance.id });
+      return t('social.pact.offered', { name: alliance.name });
+    }, reload);
+    $('[data-war]', root)?.addEventListener('click', () => openWar(alliance, reload));
+  }
+
+  function openApplication(alliance, done) {
+    formDialog({
+      title: t('social.alliance.apply_title', { name: alliance.name }), submit: t('social.alliance.apply'),
+      fields: fieldHtml({ fieldId: 'apply-text', name: 'message', label: t('social.alliance.apply_text'), kind: 'textarea', max: 1000, required: false }),
+      task: async (fields) => {
+        await send(`/api/alliances/${id(alliance.id)}/applications`, { message: fields.message.value.trim() });
+        done();
+        return t('social.alliance.apply_done', { name: alliance.name });
+      }
+    });
+  }
+
+  function openWar(alliance, done) {
+    formDialog({
+      title: t('social.war.declare_title', { name: alliance.name }), text: t('social.war.declare_text'), submit: t('social.war.declare'), danger: true,
+      fields: fieldHtml({ fieldId: 'war-text', name: 'message', label: t('social.war.message'), kind: 'textarea', max: 500, required: false }),
+      task: async (fields) => {
+        await send('/api/alliance/diplomacy/wars', { allianceId: alliance.id, message: fields.message.value.trim() });
+        done();
+        return t('social.war.declared', { name: alliance.name });
+      }
+    });
+  }
+
+  /** Finding an alliance; without one also the invitations, the own applications and founding. */
+  async function showAllianceSearch(root, own, reload) {
+    const [invitations, applications, home] = own ? [[], [], null] : await Promise.all([api('/api/alliance/my-invitations'), api('/api/alliance/my-applications'), chosenPlanet(root)]);
+    root.innerHTML = `${invitations.length ? `<section class="panel">${panelHead(t('social.alliance.invitations'), invitations.length)}<ul class="plain-list">${invitations.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}${item.message ? `<small dir="auto">${escapeHtml(item.message)}</small>` : ''}<small>${escapeHtml(t('social.alliance.until'))} ${momentOf(item.expiresAt)}</small></span><span class="button-row"><button type="button" class="compact-button" data-accept="${escapeHtml(item.id)}" data-name="${escapeHtml(item.allianceName)}">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-decline="${escapeHtml(item.id)}">${escapeHtml(t('social.decline'))}</button></span></li>`).join('')}</ul></section>` : ''}
+      ${applications.length ? `<section class="panel">${panelHead(t('social.alliance.my_applications'), applications.length)}<ul class="plain-list">${applications.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}<small>${momentOf(item.createdAt)}</small></span><button type="button" class="secondary compact-button" data-retract="${escapeHtml(item.id)}">${escapeHtml(t('social.alliance.retract'))}</button></li>`).join('')}</ul></section>` : ''}
+      <div class="${own ? '' : 'play-columns'}"><section class="panel">${panelHead(t('social.alliance.find'))}<form id="alliance-search" class="rename-form" role="search" novalidate>${fieldHtml({ fieldId: 'search-text', name: 'search', label: t('social.alliance.search'), required: false, max: 50 })}<button type="submit" class="secondary">${escapeHtml(t('social.alliance.search_go'))}</button></form><div id="alliance-results"></div></section>
+      ${own ? '' : `<section class="panel"><h2>${escapeHtml(t('social.alliance.found_title'))}</h2><p>${escapeHtml(t('social.alliance.found_text'))}</p><form id="found-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'found-name', name: 'name', label: t('social.alliance.name'), min: 3, max: 50 })}${fieldHtml({ fieldId: 'found-tag', name: 'tag', label: t('social.alliance.tag'), min: 2, max: 8, hint: t('social.alliance.tag_hint'), more: 'pattern="[A-Za-z0-9]+" autocapitalize="characters" spellcheck="false"' })}${fieldHtml({ fieldId: 'found-text', name: 'description', label: t('social.alliance.description'), kind: 'textarea', rows: 4, max: 5000, required: false })}${choiceHtml({ fieldId: 'found-from', name: 'from', label: t('social.alliance.paid_from'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })}<p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.alliance.found'))}</button></form></section>`}</div>`;
+    const results = $('#alliance-results', root);
+    const search = $('#alliance-search', root);
+    const state = { text: '', page: 1 };
+    const draw = async () => {
+      loading(results, t('gameplay.loading'));
+      const { text, page: wantedPage } = state;
+      try {
+        const found = await api(`/api/alliances?search=${id(text)}&page=${wantedPage}`);
+        if (text !== state.text || wantedPage !== state.page) return;
+        const pages = Math.max(1, Math.ceil(numeric(found.total) / Math.max(1, numeric(found.pageSize))));
+        results.innerHTML = `${found.alliances.length ? `<ul class="alliance-list">${found.alliances.map((item) => `<li>${allianceLogo(item)}<span>${allianceLink(item.id, item.tag, item.name)}<small>${escapeHtml(t('social.alliance.members', { count: numeric(item.memberCount) }))} · ${escapeHtml(t('social.alliance.score', { points: numeric(item.score) }))}</small></span>${item.applicationsOpen ? statusChip(t('social.alliance.open'), 'good') : `<span class="status-chip locked">${escapeHtml(t('social.alliance.closed'))}</span>`}</li>`).join('')}</ul>` : emptyState(t('social.alliance.nothing_found'))}${pages > 1 ? `<nav class="pager" aria-label="${escapeHtml(t('social.rank.pages'))}"><button type="button" class="secondary compact-button" data-page="${wantedPage - 1}"${wantedPage <= 1 ? ' disabled' : ''}>${escapeHtml(t('social.previous'))}</button><span>${escapeHtml(t('social.page_of', { page: wantedPage, pages }))}</span><button type="button" class="secondary compact-button" data-page="${wantedPage + 1}"${wantedPage >= pages ? ' disabled' : ''}>${escapeHtml(t('social.next'))}</button></nav>` : ''}`;
+        $$('[data-page]', results).forEach((button) => button.addEventListener('click', () => { state.page = numeric(button.dataset.page); draw(); }));
+        finish(results);
+      } catch (error) { failure(results, error, draw); }
+    };
+    whenSent(search, async (fields) => { state.text = fields.search.value.trim(); state.page = 1; await draw(); });
+    wireDeeds(root, '[data-accept]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.accept)}/accept`); return t('social.alliance.welcome', { name: button.dataset.name }); }, reload);
+    wireDeeds(root, '[data-decline]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.decline)}/decline`); return t('social.alliance.declined'); }, reload);
+    wireDeeds(root, '[data-retract]', async (button) => { await api(`/api/alliance/my-applications/${id(button.dataset.retract)}`, { method: 'DELETE' }); return t('social.alliance.retracted'); }, reload);
+    const found = $('#found-form', root);
+    if (found) {
+      whenSent(found, async (fields) => {
+        await send('/api/alliances', { name: fields.name.value.trim(), tag: fields.tag.value.trim(), description: fields.description.value.trim(), planetId: numeric(fields.from.value) });
+        notify({ tone: 'good', id: 'order', text: t('social.alliance.welcome', { name: fields.name.value.trim() }) });
+        page.edited = false;
+        shell.refresh();
+        reload();
+      });
+    }
+    await draw();
+  }
+
+  async function loadAllianceSearch(root) {
+    const reload = () => loadAllianceSearch(root);
+    loading(root, t('gameplay.loading'));
+    try {
+      await showAllianceSearch(root, await ownAlliance(), reload);
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
