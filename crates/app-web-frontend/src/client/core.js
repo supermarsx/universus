@@ -143,7 +143,7 @@
         // Other pages than those of the account make no sense until it opens.
         if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
         if (CONDITION_CODES.includes(code)) openConditions();
-        const error = requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')));
+        const error = requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')), payload);
         error.challenge = payload?.challenge;
         throw error;
       }
