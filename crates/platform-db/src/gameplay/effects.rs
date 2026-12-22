@@ -10,7 +10,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 use super::score::change_score;
-use super::settle::lock_planet;
+use super::settle::{finish_read, lock_planet};
 use super::types::{map_write_db_error, parse_id, GameplayCompletionKind, GameplayWriteError};
 use crate::Database;
 
@@ -499,7 +499,9 @@ impl Database {
         )
         .await?;
         let dock = open_wrecks(&transaction, planet_id).await?.0;
-        transaction.commit().await.map_err(map_write_db_error)?;
+        finish_read(transaction)
+            .await
+            .map_err(GameplayWriteError::Database)?;
         Ok(GameplayDockRow {
             level: planet.current_level.unwrap_or(0),
             ..dock

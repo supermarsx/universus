@@ -38,7 +38,8 @@ impl Database {
     }
 }
 
-/// Turns an outbound fleet round. `recalled_by` is shown to the player, so staff
+/// Turns an outbound fleet round, or ends the stay of one that holds for an ally
+/// (FLT-016). `recalled_by` is shown to the player, so staff
 /// are left out.
 pub(crate) async fn turn_fleet_round(
     transaction: &Transaction<'_>,
@@ -49,7 +50,7 @@ pub(crate) async fn turn_fleet_round(
 ) -> Result<(), FleetWriteError> {
     let row = transaction
         .query_opt(
-            "SELECT id, status,
+            "SELECT id, status, mission_type, duration_seconds,
                     EXTRACT(EPOCH FROM departed_at)::BIGINT AS departed_at_unix,
                     EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix,
                     EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix,
@@ -62,7 +63,9 @@ pub(crate) async fn turn_fleet_round(
         .await
         .map_err(map_fleet_db_error)?
         .ok_or(FleetWriteError::NotFound)?;
-    if row.get::<_, String>("status") != "outbound" {
+    let status = row.get::<_, String>("status");
+    let holds = status == "holding" && row.get::<_, String>("mission_type") == "acs_defend";
+    if status != "outbound" && !holds {
         return Err(FleetWriteError::Invalid(
             "only an outbound fleet can be recalled".to_string(),
         ));
@@ -70,8 +73,12 @@ pub(crate) async fn turn_fleet_round(
     let departed_at = row.get::<_, i64>("departed_at_unix");
     let arrives_at = row.get::<_, i64>("arrives_at_unix");
     let now = row.get::<_, i64>("now_unix");
-    let duration = recall_return_duration_seconds(departed_at, arrives_at, now)
-        .map_err(|error| FleetWriteError::Invalid(error.0))?;
+    let duration = if holds {
+        row.get("duration_seconds")
+    } else {
+        recall_return_duration_seconds(departed_at, arrives_at, now)
+            .map_err(|error| FleetWriteError::Invalid(error.0))?
+    };
     let return_at = now
         .checked_add(duration)
         .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
@@ -81,6 +88,7 @@ pub(crate) async fn turn_fleet_round(
         .execute(
             "UPDATE fleets
              SET status = 'returning',
+                 hold_resolved_at = CASE WHEN status = 'holding' THEN clock_timestamp() END,
                  recalled_at = to_timestamp(($4::BIGINT)::DOUBLE PRECISION),
                  returns_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
                  phase_due_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
@@ -88,7 +96,8 @@ pub(crate) async fn turn_fleet_round(
                                AT TIME ZONE 'UTC',
                  phase_generation = $6,
                  resolution_owner = NULL, resolution_expires_at = NULL
-             WHERE universe_id = $1 AND user_id = $2 AND id = $3 AND status = 'outbound'",
+             WHERE universe_id = $1 AND user_id = $2 AND id = $3
+               AND status IN ('outbound', 'holding')",
             &[
                 &universe_id,
                 &user_id,

@@ -1,7 +1,7 @@
 //! Combat and moon destruction arrivals (section 8 of the game rules, sections
 //! 2 and 5 of the moon mechanics).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use game_combat::{
     basis_points, resolve_battle, strength_multiplier_milli, Battle, BattleOutcome, BattleReport,
@@ -23,25 +23,43 @@ use super::types::{
     SOLAR_SATELLITE,
 };
 use crate::{
-    change_score, load_balance_settings, record_alliance_war_battle, save_ships_in_dock,
-    CombatSettings, DbResult, GameplayCompletionKind,
+    change_score, load_balance_settings, premium_bonuses, record_alliance_war_battle,
+    save_ships_in_dock, CombatSettings, DbResult, GameplayCompletionKind,
 };
 
 type Losses = BTreeMap<Unit, i64>;
 
+/// Fight one battle and save all of it (CMB-016): losses, debris, loot, the moon,
+/// scores, the report and what becomes of each fleet.
+///
+/// `attackers` is not empty and starts with the leader, whose seed decides the
+/// battle. `holders` are the ships of allies at the target. The end of every
+/// attacker comes back, and that of each holder that was destroyed; the others
+/// go on holding.
 pub(crate) async fn resolve_combat_arrival(
     transaction: &Transaction<'_>,
-    mission: &ClaimedMission,
+    attackers: Vec<ClaimedMission>,
+    holders: Vec<ClaimedMission>,
     target: &LocationState,
     destroy_moon: bool,
-) -> DbResult<ArrivalDisposition> {
+) -> DbResult<Vec<(ClaimedMission, ArrivalDisposition)>> {
+    let Some(lead) = attackers.first() else {
+        return Err("a battle needs an attacker".to_string());
+    };
     // One snapshot for the whole battle, and stored with it.
     let settings = load_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?;
-    let rules = combat_rules(&settings.combat).map_err(|error| error.to_string())?;
-    let battle = Battle {
-        attackers: vec![attacking_fleet(transaction, mission).await?],
+    let mut rules = combat_rules(&settings.combat).map_err(|error| error.to_string())?;
+    // PRM-004: what the owner of the target has, and only once. Guests lose nothing
+    // to a raid, so theirs does not count.
+    let protection = premium_bonuses(transaction, target.owner_id)
+        .await
+        .map_err(db_error_text)?
+        .protection_percent;
+    rules.loot_share = (f64::from(rules.loot_share) / (1.0 + protection.max(0.0) / 100.0)) as u32;
+    let mut battle = Battle {
+        attackers: Vec::with_capacity(attackers.len()),
         defenders: vec![garrison(transaction, target).await?],
         stock: PlanetStock {
             metal: target.metal,
@@ -49,18 +67,37 @@ pub(crate) async fn resolve_combat_arrival(
             deuterium: target.deuterium,
         },
     };
-    let battle_seed = derive_phase_seed(mission, b"combat");
+    for mission in &attackers {
+        battle
+            .attackers
+            .push(fleet_in_battle(transaction, mission).await?);
+    }
+    for mission in &holders {
+        battle
+            .defenders
+            .push(fleet_in_battle(transaction, mission).await?);
+    }
+    let battle_seed = derive_phase_seed(lead, b"combat");
     let report =
         resolve_battle(&battle, &rules, &battle_seed).map_err(|error| error.to_string())?;
-    let (Some(attacker), Some(defender)) = (report.attackers.first(), report.defenders.first())
-    else {
+    let Some((defender, guests)) = report.defenders.split_first() else {
         return Err("battle report lacks a side".to_string());
     };
+    if report.attackers.len() != attackers.len() || guests.len() != holders.len() {
+        return Err("battle report lacks a participant".to_string());
+    }
 
-    set_fleet_survivors(transaction, mission.id, attacker).await?;
+    for (mission, outcome) in attackers
+        .iter()
+        .zip(&report.attackers)
+        .chain(holders.iter().zip(guests))
+    {
+        set_fleet_survivors(transaction, mission.id, outcome).await?;
+    }
     set_location_after_battle(transaction, target, defender, &report).await?;
-    // Ships that the space dock keeps do not become debris (BLD-011).
-    let saved = match mission.target_kind {
+    // Ships that the space dock keeps do not become debris (BLD-011). It is for
+    // those of the planet, not for guests.
+    let saved = match lead.target_kind {
         FleetTargetKind::Planet => {
             let lost = losses(defender, |unit| unit.lost)
                 .into_iter()
@@ -72,24 +109,33 @@ pub(crate) async fn resolve_combat_arrival(
         _ => Vec::new(),
     };
     let debris = report.debris_without(&saved, &rules);
-    add_debris(transaction, mission, &debris).await?;
+    add_debris(transaction, lead, &debris).await?;
 
     // Units rebuilt for free were not lost for good.
-    let mut attacker_losses = losses(attacker, |unit| unit.lost);
-    let mut defender_losses = losses(defender, |unit| unit.lost - unit.rebuilt);
-    let mut survivors = attacker
-        .units
+    let mut attacker_losses = report
+        .attackers
         .iter()
-        .map(|(unit, outcome)| (unit.key().to_string(), outcome.survived))
-        .collect::<BTreeMap<_, _>>();
+        .map(|fleet| losses(fleet, |unit| unit.lost))
+        .collect::<Vec<_>>();
+    let mut defender_losses = report
+        .defenders
+        .iter()
+        .map(|side| losses(side, |unit| unit.lost - unit.rebuilt))
+        .collect::<Vec<_>>();
+    let mut survivors = report
+        .attackers
+        .iter()
+        .map(surviving_ships)
+        .collect::<Vec<_>>();
 
-    let moon_creation = match mission.target_kind {
+    let moon_creation = match lead.target_kind {
         FleetTargetKind::Planet => {
-            roll_for_moon(transaction, mission, target, &debris, &settings.moon).await?
+            roll_for_moon(transaction, lead, target, &debris, &settings.moon).await?
         }
         _ => None,
     };
-    let deathstars = survivors
+    // A moon destruction mission is always alone (ACS-010).
+    let deathstars = survivors[0]
         .get(Unit::Deathstar.key())
         .copied()
         .unwrap_or_default();
@@ -105,25 +151,25 @@ pub(crate) async fn resolve_combat_arrival(
         let attempt = resolve_destruction(
             deathstars,
             diameter,
-            short_phase_seed(mission, b"moon-destruction"),
+            short_phase_seed(lead, b"moon-destruction"),
             &settings.moon,
         );
         if attempt.moon_destroyed {
             buildings_lost = raze_moon(transaction, moon_id).await?;
             // Whatever still stood on the moon goes down with it.
             for (unit, outcome) in &defender.units {
-                *defender_losses.entry(*unit).or_default() += outcome.survived + outcome.rebuilt;
+                *defender_losses[0].entry(*unit).or_default() += outcome.survived + outcome.rebuilt;
             }
         }
         if attempt.deathstars_lost > 0 {
-            survivors.insert(
+            survivors[0].insert(
                 Unit::Deathstar.key().to_string(),
                 deathstars - attempt.deathstars_lost,
             );
-            *attacker_losses.entry(Unit::Deathstar).or_default() += attempt.deathstars_lost;
+            *attacker_losses[0].entry(Unit::Deathstar).or_default() += attempt.deathstars_lost;
             set_fleet_count(
                 transaction,
-                mission.id,
+                lead.id,
                 Unit::Deathstar,
                 deathstars - attempt.deathstars_lost,
             )
@@ -135,29 +181,34 @@ pub(crate) async fn resolve_combat_arrival(
             "destroyChancePercent": attempt.destroy_chance_percent,
             "lossChancePercent": attempt.loss_chance_percent,
             "moonDestroyed": attempt.moon_destroyed,
-            "fleetDestroyed": survivors.values().all(|count| *count == 0)
+            "fleetDestroyed": survivors[0].values().all(|count| *count == 0)
         }));
     }
 
     // Cargo goes down with the ships that carried it, first in the battle and
     // then with deathstars lost at the moon.
-    let loaded = [
-        mission.cargo_metal,
-        mission.cargo_crystal,
-        mission.cargo_deuterium,
-    ];
-    let [metal, crystal, deuterium] = cargo_that_fits(loaded, attacker.cargo_capacity);
-    let cargo = [
-        metal + report.loot.metal,
-        crystal + report.loot.crystal,
-        deuterium + report.loot.deuterium,
-    ];
-    set_fleet_cargo(
-        transaction,
-        mission.id,
-        cargo_that_fits(cargo, hold_of(mission, &survivors)?),
-    )
-    .await?;
+    for ((mission, fleet), left) in attackers.iter().zip(&report.attackers).zip(&survivors) {
+        let [metal, crystal, deuterium] = cargo_that_fits(loaded(mission), fleet.cargo_capacity);
+        let cargo = [
+            metal + fleet.loot.metal,
+            crystal + fleet.loot.crystal,
+            deuterium + fleet.loot.deuterium,
+        ];
+        set_fleet_cargo(
+            transaction,
+            mission.id,
+            cargo_that_fits(cargo, hold_of(mission, left)?),
+        )
+        .await?;
+    }
+    for (mission, fleet) in holders.iter().zip(guests) {
+        set_fleet_cargo(
+            transaction,
+            mission.id,
+            cargo_that_fits(loaded(mission), fleet.cargo_capacity),
+        )
+        .await?;
+    }
 
     let winner = match report.outcome {
         BattleOutcome::Attacker => "attacker",
@@ -166,7 +217,7 @@ pub(crate) async fn resolve_combat_arrival(
     };
     let report_id = store_report(
         transaction,
-        mission,
+        lead,
         target,
         BattleRecord {
             battle: &battle,
@@ -176,7 +227,7 @@ pub(crate) async fn resolve_combat_arrival(
             report: &report,
             debris: &debris,
             saved_in_dock: &saved,
-            attacker,
+            attacker: &report.attackers[0],
             defender,
             winner,
             moon_creation: &moon_creation,
@@ -184,32 +235,66 @@ pub(crate) async fn resolve_combat_arrival(
         },
     )
     .await?;
+    let attacking = attackers
+        .iter()
+        .map(|mission| (mission.user_id, Some(mission)))
+        .zip(&report.attackers);
+    let defending = std::iter::once((target.owner_id, None))
+        .chain(
+            holders
+                .iter()
+                .map(|mission| (mission.user_id, Some(mission))),
+        )
+        .zip(&report.defenders);
+    for (slot, ((user_id, mission), outcome)) in attacking.enumerate() {
+        store_participant(
+            transaction,
+            report_id,
+            "attacker",
+            slot,
+            user_id,
+            mission,
+            outcome,
+        )
+        .await?;
+    }
+    for (slot, ((user_id, mission), outcome)) in defending.enumerate() {
+        store_participant(
+            transaction,
+            report_id,
+            "defender",
+            slot,
+            user_id,
+            mission,
+            outcome,
+        )
+        .await?;
+    }
 
-    let mut scores = [
-        (
-            mission.user_id,
-            attacker_losses.into_iter().collect::<Vec<_>>(),
-        ),
-        (target.owner_id, defender_losses.into_iter().collect()),
-    ];
-    record_alliance_war_battle(
+    let attacking_players = attackers
+        .iter()
+        .map(|mission| mission.user_id)
+        .collect::<Vec<_>>();
+    let defending_players = std::iter::once(target.owner_id)
+        .chain(holders.iter().map(|mission| mission.user_id))
+        .collect::<Vec<_>>();
+    record_war_losses(
         transaction,
         report_id,
-        mission.user_id,
-        target.owner_id,
-        &scores[0].1,
-        &scores[1].1,
+        &per_player(&attacking_players, &attacker_losses),
+        &per_player(&defending_players, &defender_losses),
     )
-    .await
-    .map_err(|error| error.to_string())?;
-    // Several players: always in the order of their ids.
-    scores.sort_by_key(|(user_id, _)| *user_id);
-    for (user_id, lost) in &scores {
-        take_points(transaction, *user_id, lost).await?;
-        if *user_id == target.owner_id && buildings_lost > 0 {
+    .await?;
+    // Several players: always in the order of their ids. A player with two
+    // fleets in the battle loses the points of both at once.
+    let everyone = [attacking_players.as_slice(), defending_players.as_slice()].concat();
+    attacker_losses.append(&mut defender_losses);
+    for (user_id, lost) in per_player(&everyone, &attacker_losses) {
+        take_points(transaction, user_id, &lost.into_iter().collect::<Vec<_>>()).await?;
+        if user_id == target.owner_id && buildings_lost > 0 {
             change_score(
                 transaction,
-                *user_id,
+                user_id,
                 GameplayCompletionKind::Building,
                 -buildings_lost,
             )
@@ -218,11 +303,20 @@ pub(crate) async fn resolve_combat_arrival(
         }
     }
 
-    for (user_id, role) in [(mission.user_id, "attacker"), (target.owner_id, "defender")] {
+    let mut told = BTreeSet::new();
+    for (place, user_id) in everyone.iter().enumerate() {
+        if !told.insert(*user_id) {
+            continue;
+        }
+        let role = if place < attacking_players.len() {
+            "attacker"
+        } else {
+            "defender"
+        };
         try_notify_player(
             transaction,
             Notice {
-                user_id,
+                user_id: *user_id,
                 kind: "combat_report",
                 title: "Battle report",
                 message: "A battle has been fought. The report is ready.",
@@ -233,7 +327,7 @@ pub(crate) async fn resolve_combat_arrival(
                     "combatReportId": report_id,
                     "role": role,
                     "winner": winner,
-                    "target": mission_target_json(mission),
+                    "target": mission_target_json(lead),
                     "moonCreation": moon_creation,
                     "moonDestruction": moon_destruction
                 }),
@@ -241,30 +335,136 @@ pub(crate) async fn resolve_combat_arrival(
         )
         .await?;
     }
-    if let Some(group_id) = mission.acs_group_id {
-        transaction
-            .execute(
-                "UPDATE acs_groups SET status = 'arrived'
-                 WHERE universe_id = $1 AND id = $2 AND status IN ('forming', 'launched')",
-                &[&mission.universe_id, &group_id],
-            )
-            .await
-            .map_err(db_error_text)?;
-    }
+
     // The battle itself is in the report; the timeline only points to it.
-    let result = serde_json::json!({
-        "mission": mission.mission_type.as_str(),
-        "combatReportId": report_id,
-        "winner": winner,
-        "loot": report.loot,
-        "moonCreation": moon_creation,
-        "moonDestruction": moon_destruction
-    });
-    if survivors.values().all(|count| *count == 0) {
-        Ok(ArrivalDisposition::Destroyed(result))
-    } else {
-        Ok(ArrivalDisposition::Returning(result))
+    let mut ends = Vec::with_capacity(attackers.len());
+    let destroyed_guests = holders
+        .into_iter()
+        .zip(guests)
+        .filter(|(_, fleet)| fleet.units.values().all(|unit| unit.survived == 0))
+        .map(|(mission, _)| {
+            let result = serde_json::json!({
+                "mission": mission.mission_type.as_str(),
+                "combatReportId": report_id,
+                "winner": winner
+            });
+            (mission, ArrivalDisposition::Destroyed(result))
+        })
+        .collect::<Vec<_>>();
+    for ((mission, fleet), left) in attackers.into_iter().zip(&report.attackers).zip(&survivors) {
+        let result = serde_json::json!({
+            "mission": mission.mission_type.as_str(),
+            "combatReportId": report_id,
+            "winner": winner,
+            "loot": fleet.loot,
+            "moonCreation": moon_creation,
+            "moonDestruction": moon_destruction
+        });
+        let end = if left.values().all(|count| *count == 0) {
+            ArrivalDisposition::Destroyed(result)
+        } else {
+            ArrivalDisposition::Returning(result)
+        };
+        ends.push((mission, end));
     }
+    ends.extend(destroyed_guests);
+    Ok(ends)
+}
+
+fn surviving_ships(fleet: &CombatantReport) -> BTreeMap<String, i64> {
+    fleet
+        .units
+        .iter()
+        .map(|(unit, outcome)| (unit.key().to_string(), outcome.survived))
+        .collect()
+}
+
+fn loaded(mission: &ClaimedMission) -> [i64; 3] {
+    [
+        mission.cargo_metal,
+        mission.cargo_crystal,
+        mission.cargo_deuterium,
+    ]
+}
+
+/// Losses added up per player, who may have several fleets in one battle.
+fn per_player(players: &[i32], lost: &[Losses]) -> BTreeMap<i32, Losses> {
+    let mut sums = BTreeMap::<i32, Losses>::new();
+    for (user_id, lost) in players.iter().zip(lost) {
+        let sum = sums.entry(*user_id).or_default();
+        for (unit, count) in lost {
+            *sum.entry(*unit).or_default() += count;
+        }
+    }
+    sums
+}
+
+/// Count the battle for every war between an alliance on one side and one on the
+/// other: once per war, with all that the members of each lost in it.
+async fn record_war_losses(
+    transaction: &Transaction<'_>,
+    report_id: i32,
+    attackers: &BTreeMap<i32, Losses>,
+    defenders: &BTreeMap<i32, Losses>,
+) -> DbResult<()> {
+    let players = attackers
+        .keys()
+        .chain(defenders.keys())
+        .copied()
+        .collect::<Vec<_>>();
+    let alliances = transaction
+        .query(
+            "SELECT id, alliance_id FROM users WHERE id = ANY($1) AND alliance_id IS NOT NULL",
+            &[&players],
+        )
+        .await
+        .map_err(db_error_text)?
+        .iter()
+        .map(|row| (row.get::<_, i32>("id"), row.get::<_, i32>("alliance_id")))
+        .collect::<BTreeMap<_, _>>();
+    // One player speaks for the alliance.
+    let by_alliance = |side: &BTreeMap<i32, Losses>| {
+        let mut sums = BTreeMap::<i32, (i32, Losses)>::new();
+        for (user_id, lost) in side {
+            if let Some(alliance_id) = alliances.get(user_id) {
+                let (_, sum) = sums
+                    .entry(*alliance_id)
+                    .or_insert_with(|| (*user_id, Losses::new()));
+                for (unit, count) in lost {
+                    *sum.entry(*unit).or_default() += count;
+                }
+            }
+        }
+        sums
+    };
+    let (attacking, defending) = (by_alliance(attackers), by_alliance(defenders));
+    let mut pairs = attacking
+        .iter()
+        .flat_map(|(one, by)| {
+            defending
+                .iter()
+                .map(move |(other, to)| (one, by, other, to))
+        })
+        .collect::<Vec<_>>();
+    // Two battles lock the same wars in the same order.
+    pairs.sort_by_key(|(one, _, other, _)| (**one.min(other), **one.max(other)));
+    for (_, (attacker_id, attacker_lost), _, (defender_id, defender_lost)) in pairs {
+        record_alliance_war_battle(
+            transaction,
+            report_id,
+            *attacker_id,
+            *defender_id,
+            &units(attacker_lost),
+            &units(defender_lost),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn units(lost: &Losses) -> Vec<(Unit, i64)> {
+    lost.iter().map(|(unit, count)| (*unit, *count)).collect()
 }
 
 fn combat_rules(settings: &CombatSettings) -> Result<CombatRules, CombatError> {
@@ -283,7 +483,8 @@ fn combat_rules(settings: &CombatSettings) -> Result<CombatRules, CombatError> {
     })
 }
 
-async fn attacking_fleet(
+/// A fleet as it arrived, or as it holds.
+async fn fleet_in_battle(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
 ) -> DbResult<Combatant> {
@@ -300,20 +501,39 @@ async fn attacking_fleet(
     .map_err(|error| error.to_string())?;
     fleet.cargo_multiplier_milli = u32::try_from(mission.cargo_multiplier_milli)
         .map_err(|_| "persisted cargo multiplier is negative".to_string())?;
+    apply_officers(transaction, mission.user_id, &mut fleet).await?;
     Ok(fleet)
 }
 
 /// Ships at rest, satellites and defences of the target.
 async fn garrison(transaction: &Transaction<'_>, target: &LocationState) -> DbResult<Combatant> {
     let satellites = BTreeMap::from([(SOLAR_SATELLITE.to_string(), target.solar_satellites)]);
-    Combatant::from_names(
+    let mut garrison = Combatant::from_names(
         combat_technology(transaction, target.owner_id).await?,
         present(&target.ships)
             .chain(present(&target.defenses))
             .chain(present(&satellites)),
         0,
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    apply_officers(transaction, target.owner_id, &mut garrison).await?;
+    Ok(garrison)
+}
+
+/// Admiral and engineer (PRM-004). Stored with the battle, so a replay needs
+/// no officer.
+async fn apply_officers(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    side: &mut Combatant,
+) -> DbResult<()> {
+    let bonuses = premium_bonuses(transaction, user_id)
+        .await
+        .map_err(db_error_text)?;
+    side.defence_multiplier_milli =
+        1_000 + (bonuses.defence_percent.clamp(0.0, 900.0) * 10.0).round() as u32;
+    side.ships_saved = (bonuses.ship_losses_percent.clamp(0.0, 100.0) * 100.0).round() as u32;
+    Ok(())
 }
 
 /// Units there are any of. A negative count is passed on, to be refused.
@@ -540,18 +760,6 @@ async fn store_report(
     target: &LocationState,
     record: BattleRecord<'_>,
 ) -> DbResult<i32> {
-    let counted = |side: &CombatantReport, count: fn(&UnitOutcome) -> i64| {
-        let mut counts = losses(side, count);
-        counts.retain(|_, count| *count > 0);
-        Json(counts)
-    };
-    let technology = |side: &CombatantReport| {
-        Json(serde_json::json!({
-            "weapons_technology": side.technology.weapons,
-            "shielding_technology": side.technology.shielding,
-            "armor_technology": side.technology.armour
-        }))
-    };
     let report = record.report;
     transaction
         .query_one(
@@ -607,5 +815,65 @@ async fn store_report(
         )
         .await
         .map(|row| row.get("id"))
+        .map_err(db_error_text)
+}
+
+/// Units with a count above zero.
+fn counted(side: &CombatantReport, count: fn(&UnitOutcome) -> i64) -> Json<Losses> {
+    let mut counts = losses(side, count);
+    counts.retain(|_, count| *count > 0);
+    Json(counts)
+}
+
+fn technology(side: &CombatantReport) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "weapons_technology": side.technology.weapons,
+        "shielding_technology": side.technology.shielding,
+        "armor_technology": side.technology.armour
+    }))
+}
+
+/// One fleet of the battle, or the garrison, which is no fleet. It puts the
+/// report into the inbox of a player who is not named in it.
+async fn store_participant(
+    transaction: &Transaction<'_>,
+    report_id: i32,
+    side: &str,
+    slot: usize,
+    user_id: i32,
+    mission: Option<&ClaimedMission>,
+    outcome: &CombatantReport,
+) -> DbResult<()> {
+    let slot = i32::try_from(slot).map_err(|_| "too many participants".to_string())?;
+    let kept = mission.map_or(0, |mission| {
+        cargo_that_fits(loaded(mission), outcome.cargo_capacity)
+            .iter()
+            .sum::<i64>()
+    });
+    transaction
+        .execute(
+            "INSERT INTO combat_report_participants
+                (report_id, side, slot, user_id, fleet_id, technology, forces, losses, rebuilt,
+                 cargo_capacity, cargo_kept, loot_metal, loot_crystal, loot_deuterium)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+            &[
+                &report_id,
+                &side,
+                &slot,
+                &user_id,
+                &mission.map(|mission| mission.id),
+                &technology(outcome),
+                &counted(outcome, |unit| unit.start),
+                &counted(outcome, |unit| unit.lost),
+                &counted(outcome, |unit| unit.rebuilt),
+                &outcome.cargo_capacity,
+                &kept,
+                &outcome.loot.metal,
+                &outcome.loot.crystal,
+                &outcome.loot.deuterium,
+            ],
+        )
+        .await
+        .map(|_| ())
         .map_err(db_error_text)
 }

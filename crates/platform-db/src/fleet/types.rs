@@ -83,6 +83,8 @@ pub enum FleetWriteError {
     NotFound,
     IdempotencyConflict,
     Restricted,
+    /// IDN-005: joint attacks and help for others need a verified address.
+    EmailUnverified,
     VacationMode,
     Invalid(String),
     TargetProtected,
@@ -111,6 +113,9 @@ impl fmt::Display for FleetWriteError {
                 formatter.write_str("command id was already used with a different launch request")
             }
             Self::Restricted => formatter.write_str("account is restricted from fleet actions"),
+            Self::EmailUnverified => {
+                formatter.write_str("verify your email address before you join others")
+            }
             Self::VacationMode => formatter.write_str("vacation mode blocks fleet actions"),
             Self::Invalid(message) | Self::Retryable(message) | Self::Database(message) => {
                 formatter.write_str(message)
@@ -206,6 +211,9 @@ pub struct FleetPreview {
     pub arrives_at_unix: i64,
     /// `None` for a mission that does not come back.
     pub returns_at_unix: Option<i64>,
+    /// For a joint attack: the last moment at which this fleet is still accepted
+    /// (ACS-003).
+    pub latest_departure_unix: Option<i64>,
     pub distance: i32,
     pub fleet_speed: i64,
     pub duration_seconds: i64,

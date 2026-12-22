@@ -112,8 +112,8 @@ async fn arrivals_returns_recalls_and_battles_reach_open_windows() {
     let mut target = Window::open(realtime, &settler).await;
     let mut other = Window::open(realtime, &bystander).await;
 
-    // An attack that is called back. The target hears of the launch, as its
-    // inbox does, and of nothing more: no page tells it about the recall.
+    // An attack that is called back. The target hears of the launch, as its inbox
+    // does, and that the attack is off the list again.
     let flight = raider.flight("one", "attack", settler.coordinates, "battleship", 200);
     let sent = raider.order("/api/fleet/send", &flight).await;
     let fleet = sent["fleet"]["fleetId"].as_str().unwrap().to_string();
@@ -124,7 +124,10 @@ async fn arrivals_returns_recalls_and_battles_reach_open_windows() {
     let recall = format!("/api/fleet/{fleet}/recall");
     raider.order(&recall, &json!({})).await;
     has(&own.heard().await, "fleet.changed returning");
-    assert_eq!(target.heard().await, BTreeSet::new());
+    assert_eq!(
+        target.heard().await,
+        BTreeSet::from(["incoming.changed".to_string()])
+    );
     finish_phase(&db, &client).await;
     has(&own.heard().await, "fleet.changed completed");
     assert_eq!(target.heard().await, BTreeSet::new());

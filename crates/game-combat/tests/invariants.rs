@@ -51,6 +51,7 @@ impl Cases {
             units,
             cargo_loaded: self.below(100_000) as i64,
             cargo_multiplier_milli: 1_000,
+            ..Combatant::default()
         }
     }
 

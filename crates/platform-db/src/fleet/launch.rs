@@ -14,6 +14,10 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
+use super::acs::{
+    add_member, check_holding_places, ensure_verified, join_schedule, lock_group_to_join,
+    validate_join,
+};
 use super::config::{load_fleet_server_config, FleetServerConfig};
 use super::moon_hooks::ensure_destroy_pause;
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
@@ -23,7 +27,8 @@ use super::types::{
     FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
 use crate::{
-    alliance_attack_rule, alliance_may_fight_together, AllianceError, AttackRule, Database,
+    alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
+    Database,
 };
 
 const MAX_COMMAND_ID_BYTES: usize = 128;
@@ -66,17 +71,26 @@ impl Database {
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
+        lock_group_to_join(&transaction, &normalized).await?;
         let (account, target_owner) = lock_launch_players(&transaction, &normalized).await?;
         let launch = prepare_launch(&transaction, &normalized, &account, target_owner).await?;
         let now_unix = launch_time(&transaction).await?;
-        transaction.rollback().await.map_err(map_fleet_db_error)?;
         let plan = &launch.plan;
-        let arrives_at_unix = now_unix + plan.travel_time_seconds;
+        let schedule = join_schedule(
+            &transaction,
+            &normalized,
+            now_unix,
+            now_unix + plan.travel_time_seconds,
+        )
+        .await?;
+        transaction.rollback().await.map_err(map_fleet_db_error)?;
+        let arrives_at_unix = schedule.arrival;
         Ok(FleetPreview {
             now_unix,
             arrives_at_unix,
             returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
                 .then(|| arrives_at_unix + plan.applied_hold_seconds + plan.travel_time_seconds),
+            latest_departure_unix: schedule.latest_departure,
             distance: plan.distance,
             fleet_speed: plan.fleet_speed,
             duration_seconds: plan.travel_time_seconds,
@@ -115,6 +129,7 @@ impl Database {
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
+        lock_group_to_join(&transaction, &normalized).await?;
         let (account, target_owner) = lock_launch_players(&transaction, &normalized).await?;
 
         if let Some(existing) = find_idempotent_mission(
@@ -165,14 +180,9 @@ impl Database {
         let unadjusted_arrival = departure
             .checked_add(plan.travel_time_seconds)
             .ok_or_else(|| FleetWriteError::Invalid("fleet arrival overflow".to_string()))?;
-        let (arrival, acs_schedule_generation) = reconcile_acs_rendezvous(
-            &transaction,
-            &normalized,
-            &account,
-            mission_type,
-            unadjusted_arrival,
-        )
-        .await?;
+        let schedule =
+            join_schedule(&transaction, &normalized, departure, unadjusted_arrival).await?;
+        let arrival = schedule.arrival;
         let one_way = mission_type == FleetMissionType::Deploy;
         let return_at = if one_way {
             arrival
@@ -200,7 +210,7 @@ impl Database {
                     normalized.target_position,
                 ),
                 acs_group_id: normalized.acs_group_id,
-                acs_schedule_generation,
+                acs_schedule_generation: schedule.generation,
                 ships: &normalized.ships,
                 cargo: &cargo,
                 plan: &plan,
@@ -236,26 +246,7 @@ impl Database {
             }
         }
         if mission_type == FleetMissionType::AcsJoin {
-            let assigned = transaction
-                .execute(
-                    "UPDATE acs_group_members
-                     SET fleet_id = $4
-                     WHERE universe_id = $1 AND group_id = $2 AND user_id = $3
-                       AND fleet_id IS NULL",
-                    &[
-                        &account.universe_id,
-                        &normalized.acs_group_id,
-                        &account.user_id,
-                        &fleet_id,
-                    ],
-                )
-                .await
-                .map_err(map_fleet_db_error)?;
-            if assigned != 1 {
-                return Err(FleetWriteError::Invalid(
-                    "ACS membership launch slot is no longer available".to_string(),
-                ));
-            }
+            add_member(&transaction, &normalized, &account, fleet_id).await?;
         }
         transaction.commit().await.map_err(map_fleet_db_error)?;
         // Reading the mission takes a connection of its own. Many launches that
@@ -477,12 +468,9 @@ async fn prepare_launch(
     let config = load_fleet_server_config(transaction, account.universe_id).await?;
     let source = lock_source_location(transaction, input, account).await?;
     let mission_type = parse_player_mission(&input.mission_type)?;
-    if matches!(
-        mission_type,
-        FleetMissionType::AcsAttack | FleetMissionType::AcsDefend | FleetMissionType::AcsJoin
-    ) {
+    if mission_type == FleetMissionType::AcsAttack {
         return Err(FleetWriteError::Invalid(
-            "ACS launch is disabled until group-atomic combat resolution is available".to_string(),
+            "a joint attack is opened from an attack that is already on its way".to_string(),
         ));
     }
     let target_kind = input
@@ -534,6 +522,13 @@ async fn prepare_launch(
         input.cargo_crystal,
         input.cargo_deuterium,
     );
+    let mut movement = config.movement(input.speed_percent, input.hold_seconds);
+    let faster = premium_bonuses(transaction, account.user_id)
+        .await
+        .map_err(map_fleet_db_error)?
+        .fleet_speed_percent;
+    movement.fleet_speed_multiplier_milli =
+        (f64::from(movement.fleet_speed_multiplier_milli) * (1.0 + faster.max(0.0) / 100.0)) as i32;
     let plan = plan_mission(
         MissionRequest {
             mission_type,
@@ -548,7 +543,7 @@ async fn prepare_launch(
             cargo: &cargo,
         },
         account.drives,
-        config.movement(input.speed_percent, input.hold_seconds),
+        movement,
     )
     .map_err(|error| FleetWriteError::Invalid(error.0))?
     .base;
@@ -724,7 +719,15 @@ pub(crate) async fn lock_launch_account(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
 ) -> Result<AccountState, FleetWriteError> {
-    let user_id = parse_i32(&input.user_id)?;
+    lock_account(transaction, parse_i32(&input.user_id)?, input.universe_id).await
+}
+
+/// The row of a player who may give orders to fleets now.
+pub(crate) async fn lock_account(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    universe_id: i64,
+) -> Result<AccountState, FleetWriteError> {
     let row = transaction
         .query_opt(
             "SELECT users.id, users.universe_id,
@@ -752,7 +755,7 @@ pub(crate) async fn lock_launch_account(
              LEFT JOIN research ON research.user_id = users.id
              WHERE users.id = $1 AND users.universe_id = $2
              FOR NO KEY UPDATE OF users",
-            &[&user_id, &input.universe_id],
+            &[&user_id, &universe_id],
         )
         .await
         .map_err(map_fleet_db_error)?
@@ -886,14 +889,11 @@ async fn lock_and_validate_target(
     target_kind: FleetTargetKind,
     config: &FleetServerConfig,
 ) -> Result<Option<LocationState>, FleetWriteError> {
-    if matches!(
-        mission_type,
-        FleetMissionType::AcsAttack | FleetMissionType::AcsDefend | FleetMissionType::AcsJoin
-    ) {
-        validate_acs_launch(transaction, input, account, mission_type, target_kind).await?;
+    if mission_type == FleetMissionType::AcsJoin {
+        validate_join(transaction, input, account).await?;
     } else if input.acs_group_id.is_some() {
         return Err(FleetWriteError::Invalid(
-            "ACS group is only valid for ACS missions".to_string(),
+            "only a fleet that joins an attack names its group".to_string(),
         ));
     }
     let coordinates = Coordinates::new(
@@ -991,15 +991,19 @@ async fn lock_and_validate_target(
                 "deploy missions require a self-owned destination".to_string(),
             ));
         }
-        if matches!(mission_type, FleetMissionType::AcsDefend)
-            && target.owner_id != account.user_id
-            && !alliance_may_fight_together(transaction, account.user_id, target.owner_id)
-                .await
-                .map_err(alliance_rule_error)?
-        {
-            return Err(FleetWriteError::Invalid(
-                "ACS defend destination must belong to self or an ally".to_string(),
-            ));
+        if matches!(mission_type, FleetMissionType::AcsDefend) {
+            if target.owner_id != account.user_id {
+                ensure_verified(transaction, account.user_id).await?;
+                if !alliance_may_fight_together(transaction, account.user_id, target.owner_id)
+                    .await
+                    .map_err(alliance_rule_error)?
+                {
+                    return Err(FleetWriteError::Invalid(
+                        "ships can only hold at your own planets and those of allies".to_string(),
+                    ));
+                }
+            }
+            check_holding_places(transaction, target.planet_id).await?;
         }
     }
     Ok(location)
@@ -1069,135 +1073,11 @@ pub(crate) async fn admit_attack(
     })
 }
 
-fn alliance_rule_error(error: AllianceError) -> FleetWriteError {
+pub(crate) fn alliance_rule_error(error: AllianceError) -> FleetWriteError {
     match error {
         AllianceError::Retryable(message) => FleetWriteError::Retryable(message),
         other => FleetWriteError::Database(other.to_string()),
     }
-}
-
-async fn validate_acs_launch(
-    transaction: &Transaction<'_>,
-    input: &FleetLaunchInput,
-    account: &AccountState,
-    mission_type: FleetMissionType,
-    target_kind: FleetTargetKind,
-) -> Result<(), FleetWriteError> {
-    let group_id = input
-        .acs_group_id
-        .ok_or_else(|| FleetWriteError::Invalid("ACS mission requires an ACS group".to_string()))?;
-    let row = transaction
-        .query_opt(
-            "SELECT acs.mission_type, acs.target_kind, acs.target_galaxy,
-                    acs.target_system, acs.target_position, acs.status,
-                    acs.departure_window_start <= now()
-                        AND acs.departure_window_end >= now() AS window_open,
-                    member.user_id IS NOT NULL AS is_member,
-                    member.fleet_id IS NULL AS launch_slot_available
-             FROM acs_groups AS acs
-             LEFT JOIN acs_group_members AS member
-               ON member.universe_id = acs.universe_id
-              AND member.group_id = acs.id AND member.user_id = $3
-             WHERE acs.universe_id = $1 AND acs.id = $2
-             FOR UPDATE OF acs",
-            &[&account.universe_id, &group_id, &account.user_id],
-        )
-        .await
-        .map_err(map_fleet_db_error)?
-        .ok_or(FleetWriteError::NotFound)?;
-    let expected_type = if mission_type == FleetMissionType::AcsDefend {
-        "defend"
-    } else {
-        "attack"
-    };
-    if row.get::<_, String>("mission_type") != expected_type
-        || row.get::<_, String>("target_kind") != target_kind.as_str()
-        || row.get::<_, i32>("target_galaxy") != input.target_galaxy
-        || row.get::<_, i32>("target_system") != input.target_system
-        || row.get::<_, i32>("target_position") != input.target_position
-        || row.get::<_, String>("status") != "forming"
-        || !row.get::<_, bool>("window_open")
-        || !row.get::<_, bool>("is_member")
-        || (mission_type == FleetMissionType::AcsJoin
-            && !row.get::<_, bool>("launch_slot_available"))
-    {
-        return Err(FleetWriteError::Invalid(
-            "ACS group does not authorize this launch".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-async fn reconcile_acs_rendezvous(
-    transaction: &Transaction<'_>,
-    input: &FleetLaunchInput,
-    account: &AccountState,
-    mission_type: FleetMissionType,
-    candidate_arrival: i64,
-) -> Result<(i64, i32), FleetWriteError> {
-    if !matches!(
-        mission_type,
-        FleetMissionType::AcsAttack | FleetMissionType::AcsJoin
-    ) {
-        return Ok((candidate_arrival, 0));
-    }
-    let group_id = input
-        .acs_group_id
-        .ok_or_else(|| FleetWriteError::Invalid("ACS attack requires an ACS group".to_string()))?;
-    let schedule = transaction
-        .query_opt(
-            "UPDATE acs_groups
-             SET schedule_generation = schedule_generation +
-                    CASE WHEN rendezvous_at IS NULL
-                                   OR rendezvous_at <
-                                      to_timestamp(($3::BIGINT)::DOUBLE PRECISION)
-                         THEN 1 ELSE 0 END,
-                 rendezvous_at = GREATEST(
-                    COALESCE(rendezvous_at,
-                             to_timestamp(($3::BIGINT)::DOUBLE PRECISION)),
-                    to_timestamp(($3::BIGINT)::DOUBLE PRECISION))
-             WHERE universe_id = $1 AND id = $2 AND mission_type = 'attack'
-               AND status = 'forming'
-               AND departure_window_start <= clock_timestamp()
-               AND departure_window_end >= clock_timestamp()
-             RETURNING EXTRACT(EPOCH FROM rendezvous_at)::BIGINT AS rendezvous_unix,
-                       schedule_generation",
-            &[&account.universe_id, &group_id, &candidate_arrival],
-        )
-        .await
-        .map_err(map_fleet_db_error)?
-        .ok_or_else(|| {
-            FleetWriteError::Invalid("ACS group launch window is no longer open".to_string())
-        })?;
-    let rendezvous = schedule.get::<_, i64>("rendezvous_unix");
-    let generation = schedule.get::<_, i32>("schedule_generation");
-
-    // A later, slower participant moves every still-forming attack forward in
-    // the same transaction. The migration trigger permits only this monotonic
-    // update to the locked group's exact rendezvous timestamp/generation.
-    transaction
-        .execute(
-            "UPDATE fleets
-             SET arrives_at = to_timestamp(($3::BIGINT)::DOUBLE PRECISION),
-                 arrival_time = to_timestamp(($3::BIGINT)::DOUBLE PRECISION)
-                                AT TIME ZONE 'UTC',
-                 returns_at = to_timestamp(($3::BIGINT)::DOUBLE PRECISION) +
-                              make_interval(secs => duration_seconds::DOUBLE PRECISION),
-                 return_time = (to_timestamp(($3::BIGINT)::DOUBLE PRECISION) +
-                                make_interval(secs => duration_seconds::DOUBLE PRECISION))
-                               AT TIME ZONE 'UTC',
-                 phase_due_at = to_timestamp(($3::BIGINT)::DOUBLE PRECISION),
-                 acs_schedule_generation = $4
-             WHERE universe_id = $1 AND acs_group_id = $2
-               AND mission_type IN ('acs_attack', 'acs_join')
-               AND status = 'outbound' AND arrival_resolved_at IS NULL
-               AND recalled_at IS NULL
-               AND arrives_at < to_timestamp(($3::BIGINT)::DOUBLE PRECISION)",
-            &[&account.universe_id, &group_id, &rendezvous, &generation],
-        )
-        .await
-        .map_err(map_fleet_db_error)?;
-    Ok((rendezvous, generation))
 }
 
 pub(crate) async fn lock_target_planet(
@@ -1348,7 +1228,11 @@ pub(crate) async fn ensure_fleet_slots(
         )
         .await
         .map_err(map_fleet_db_error)?;
-    let user_limit = 1_i64 + i64::from(account.computer_technology.max(0));
+    let more = premium_bonuses(transaction, account.user_id)
+        .await
+        .map_err(map_fleet_db_error)?
+        .fleet_slots;
+    let user_limit = 1_i64 + i64::from(account.computer_technology.max(0)) + i64::from(more.max(0));
     if counts.get::<_, i64>("user_active") >= user_limit
         || counts.get::<_, i64>("location_active") >= config.rules.max_active_per_location
     {

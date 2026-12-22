@@ -52,12 +52,15 @@
 
   const routeEnd = (text, kind) => `<span class="route-end">${icon(kind === 'moon' ? 'moons' : kind === 'debris' ? 'debris' : 'planet')}<span class="sr-only">${escapeHtml(placeKind(kind))}</span>${escapeHtml(text)}</span>`;
 
+  /** Staff who look at a player do not see the notices, but the rest. */
+  const hiddenFromStaff = (error) => { if (error.code === 'read_only_view') return []; throw error; };
+
   /**
    * Hostile fleets and missiles on their way here. A fleet that turns back
    * leaves the list. Missiles cannot, so their notice stays true.
    */
   async function incomingAttacks() {
-    const [incoming, notices] = await Promise.all([api('/api/fleet/incoming'), api('/api/notifications?limit=100')]);
+    const [incoming, notices] = await Promise.all([api('/api/fleet/incoming'), api('/api/notifications?limit=100').catch(hiddenFromStaff)]);
     const fleets = incoming.attacks.map((attack) => ({ ...attack, at: numeric(attack.arrivesAt), origins: attack.fleets.map((fleet) => fleet.origin) }));
     const missiles = notices.map((notice) => notice.metadata).filter((notice) => notice?.event === 'incoming_missiles' && numeric(notice.arrivesAt) > numeric(incoming.now))
       .map((notice) => ({ missiles: true, target: notice.target, ownTarget: true, at: numeric(notice.arrivesAt), origins: [notice.origin] }));

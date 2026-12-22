@@ -162,6 +162,52 @@ impl Database {
                        WHERE report.universe_id = $1
                          AND (report.attacker_id = $2 OR report.defender_id = $2)) AS row_data",
             ),
+            // The player's own fleets in battles, also those led by others. Nothing
+            // of the other players, not even that they took part.
+            (
+                "battleParticipations",
+                "combat_report_participants",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data)
+                                           ORDER BY row_data.report_id, row_data.side,
+                                                    row_data.slot), '[]'::jsonb) AS data
+                 FROM (SELECT part.report_id, part.side, part.slot, part.fleet_id,
+                              report.winner, report.fought_at, report.target_kind,
+                              report.planet_galaxy AS galaxy, report.planet_system AS system,
+                              report.planet_position AS position,
+                              part.technology, part.forces, part.losses, part.rebuilt,
+                              part.cargo_capacity, part.cargo_kept, part.loot_metal,
+                              part.loot_crystal, part.loot_deuterium
+                       FROM combat_report_participants AS part
+                       JOIN combat_reports AS report ON report.id = part.report_id
+                       WHERE report.universe_id = $1 AND part.user_id = $2) AS row_data",
+            ),
+            // Whom the player invited is the other's data.
+            (
+                "jointAttackInvitations",
+                "acs_invitations",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT invitation.id, invitation.group_id, invitation.status,
+                              CASE WHEN invitation.user_id = $2 THEN 'received' ELSE 'sent' END
+                                  AS direction,
+                              invitation.created_at, invitation.answered_at
+                       FROM acs_invitations AS invitation
+                       JOIN acs_groups AS acs ON acs.id = invitation.group_id
+                       WHERE acs.universe_id = $1
+                         AND $2 IN (invitation.user_id, invitation.invited_by)) AS row_data",
+            ),
+            (
+                "depotSupplies",
+                "alliance_depot_supplies",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(row_data) ORDER BY row_data.id), '[]'::jsonb) AS data
+                 FROM (SELECT supply.id,
+                              CASE WHEN supply.host_user_id = $2 THEN 'given' ELSE 'received' END
+                                  AS direction,
+                              supply.deuterium, supply.hold_seconds, supply.supplied_at
+                       FROM alliance_depot_supplies AS supply
+                       JOIN fleets AS fleet ON fleet.id = supply.fleet_id
+                       WHERE fleet.universe_id = $1
+                         AND $2 IN (supply.host_user_id, supply.guest_user_id)) AS row_data",
+            ),
             // Only the player's own missions, without what they revealed about the
             // target. A target is not told of the report, as in the game.
             (

@@ -12,7 +12,8 @@ use super::buildings::open_building_levels;
 use super::effects::{load_work_speeds, GameplayWorkSpeeds};
 use super::research::{map_research_row, network_laboratories, research_select_sql, Laboratory};
 use super::settle::{
-    finish_read, lock_planet, map_planet_row, planet_select_sql, read_materialization_error, ON_VACATION,
+    finish_read, lock_planet, map_planet_row, planet_select_sql, read_materialization_error,
+    ON_VACATION,
 };
 use super::site::Site;
 use super::types::{

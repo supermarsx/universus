@@ -211,7 +211,7 @@ mod tests {
             assert!(!headers.contains_key("set-cookie"));
             assert!(!headers.contains_key("access-control-allow-origin"));
             let text = hyper::body::to_bytes(answer.into_body()).await.unwrap();
-            let mut expected = vec![
+            let mut expected = [
                 format!("{method} {path}"),
                 "authorization=Bearer umcp".into(),
                 "host=universus.test".into(),

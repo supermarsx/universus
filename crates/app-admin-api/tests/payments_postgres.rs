@@ -305,16 +305,6 @@ async fn settings_items_and_differences() {
         )
         .await;
     assert_eq!(status, 200);
-    assert_eq!(
-        office
-            .change(
-                "PATCH /api/admin/shop/items/officer-admiral",
-                &boss,
-                json!({"active": true}),
-            )
-            .await,
-        (409, json!("effect_not_built"))
-    );
     let (status, answer) = office
         .change(
             "PUT /api/admin/payments/packs/dm-500",

@@ -48,6 +48,14 @@ pub struct Combatant {
     /// it was when the fleet was launched.
     #[serde(default = "neutral_milli")]
     pub cargo_multiplier_milli: u32,
+    /// Weapons, shields and hulls of this participant's defences, in
+    /// thousandths, on top of [`CombatRules`].
+    #[serde(default = "neutral_milli")]
+    pub defence_multiplier_milli: u32,
+    /// Basis points of the lost ships that come through after all, if anything
+    /// of this participant is left.
+    #[serde(default)]
+    pub ships_saved: u32,
 }
 
 const fn neutral_milli() -> u32 {
@@ -61,6 +69,8 @@ impl Default for Combatant {
             units: BTreeMap::new(),
             cargo_loaded: 0,
             cargo_multiplier_milli: NEUTRAL_MILLI,
+            defence_multiplier_milli: NEUTRAL_MILLI,
+            ships_saved: 0,
         }
     }
 }
@@ -430,6 +440,8 @@ const NO_LOOT: Loot = Loot {
 struct Lineup {
     technologies: Vec<CombatTechnology>,
     cargo_multipliers: Vec<u32>,
+    defence_multipliers: Vec<u32>,
+    ships_saved: Vec<u32>,
     /// Combatant index, unit and count, in firing order.
     entries: Vec<(usize, Unit, i64)>,
 }
@@ -450,6 +462,14 @@ impl Lineup {
             }
             if !(1..=MAX_CARGO_MULTIPLIER_MILLI).contains(&combatant.cargo_multiplier_milli) {
                 return Err(CombatError::InvalidSetting("cargo_multiplier"));
+            }
+            if !(NEUTRAL_MILLI..=MAX_STRENGTH_MULTIPLIER_MILLI)
+                .contains(&combatant.defence_multiplier_milli)
+            {
+                return Err(CombatError::InvalidSetting("defence_multiplier"));
+            }
+            if combatant.ships_saved > WHOLE {
+                return Err(CombatError::InvalidSetting("ships_saved"));
             }
             for (&unit, &count) in &combatant.units {
                 if count < 0 {
@@ -474,6 +494,11 @@ impl Lineup {
                 .iter()
                 .map(|c| c.cargo_multiplier_milli)
                 .collect(),
+            defence_multipliers: combatants
+                .iter()
+                .map(|c| c.defence_multiplier_milli)
+                .collect(),
+            ships_saved: combatants.iter().map(|c| c.ships_saved).collect(),
             entries,
         })
     }
@@ -484,18 +509,22 @@ impl Lineup {
             .map(|&(owner, unit, count)| {
                 let spec = unit.spec();
                 let technology = &self.technologies[owner];
+                let own = match unit.class() {
+                    UnitClass::Defence => self.defence_multipliers[owner],
+                    _ => NEUTRAL_MILLI,
+                };
                 Group {
                     count: count as u64,
                     weapon: scaled(
-                        strength(spec.weapon, technology.weapons),
+                        scaled(strength(spec.weapon, technology.weapons), own),
                         rules.weapon_multiplier_milli,
                     ),
                     shield: scaled(
-                        strength(spec.shield, technology.shielding),
+                        scaled(strength(spec.shield, technology.shielding), own),
                         rules.shield_multiplier_milli,
                     ),
                     hull: scaled(
-                        strength(spec.hull(), technology.armour),
+                        scaled(strength(spec.hull(), technology.armour), own),
                         rules.hull_multiplier_milli,
                     ),
                     rapid_fire: enemies
@@ -526,9 +555,19 @@ impl Lineup {
                 loot: NO_LOOT,
             })
             .collect();
+        let mut remains = vec![false; self.technologies.len()];
+        for (&(owner, _, _), left) in self.entries.iter().zip(left) {
+            remains[owner] |= *left > 0;
+        }
         for (&(owner, unit, start), left) in self.entries.iter().zip(left) {
-            let survived = *left as i64;
-            let lost = start - survived;
+            let mut survived = *left as i64;
+            let mut lost = start - survived;
+            if remains[owner] && unit.spec().is_mobile() {
+                let share = i128::from(self.ships_saved[owner]);
+                let saved = (i128::from(lost) * share / i128::from(WHOLE)) as i64;
+                survived += saved;
+                lost -= saved;
+            }
             let rebuilt = match &mut rebuild {
                 Some((chance, rng)) if unit.class() == UnitClass::Defence => {
                     rng.binomial(lost as u64, u128::from(*chance), u128::from(WHOLE)) as i64

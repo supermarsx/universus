@@ -14,14 +14,6 @@ use crate::premium::tell;
 use crate::{PaymentLimit, PaymentPack, PaymentSettings, StaffError, StaffTarget};
 
 const LARGEST_PRICE: i32 = 1_000_000;
-/// Effects that no game code reads yet. Nobody may pay for them (PRM-006).
-const UNUSED_EFFECTS: [&str; 5] = [
-    "fleet_slots",
-    "fleet_speed",
-    "ship_losses",
-    "defence",
-    "protection",
-];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaymentChange {
@@ -493,13 +485,6 @@ async fn save_item(
         }
     }
     let effects = effects.unwrap_or(&old_effects);
-    if active == Some(true)
-        && effects
-            .keys()
-            .any(|key| UNUSED_EFFECTS.contains(&key.as_str()))
-    {
-        return Err(StaffError::Conflict("effect_not_built"));
-    }
     let as_json = |price: i32,
                    hours: Option<i32>,
                    effects: &BTreeMap<String, f64>,

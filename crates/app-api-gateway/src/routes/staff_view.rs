@@ -70,6 +70,8 @@ const READABLE: &[&str] = &[
     "/api/research/queue",
     "/api/research/tech-tree",
     "/api/fleet",
+    "/api/fleet/incoming",
+    "/api/acs",
     "/api/fleet/:fleet_id",
     "/api/fleet/:fleet_id/events",
     "/api/missiles",

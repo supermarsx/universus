@@ -72,6 +72,12 @@ pub struct FleetSettings {
     pub espionage_launches_per_minute: i64,
     /// Espionage launches of one player at one other in 24 hours; 0 is no limit.
     pub espionage_launches_per_target: i64,
+    /// Players in a new joint attack (ACS-002).
+    pub acs_max_participants: i32,
+    /// Part of the remaining time by which a joining fleet may delay (ACS-004).
+    pub acs_max_delay_percent: i64,
+    /// What one level of an alliance depot hands out in an hour (ACS-011).
+    pub depot_deuterium_per_hour: i64,
     pub expedition_weights: ExpeditionWeights,
     pub expedition_max_metal: i64,
 }
@@ -168,7 +174,10 @@ const BALANCE_KEYS: &[&str] = &[
     "combat.rapid_fire_enabled",
     "combat.shield_absorption",
     "defense.rebuild_chance",
+    "fleet.acs_max_delay_percent",
+    "fleet.acs_max_participants",
     "fleet.cargo_multiplier",
+    "fleet.depot_deuterium_per_hour",
     "fleet.espionage_launches_per_minute",
     "fleet.espionage_launches_per_target",
     "fleet.expedition_max_metal",
@@ -297,6 +306,9 @@ impl BalanceValues {
                     .milli("combat.noob_protection_multiplier")?,
                 espionage_launches_per_minute: self.get("fleet.espionage_launches_per_minute")?,
                 espionage_launches_per_target: self.get("fleet.espionage_launches_per_target")?,
+                acs_max_participants: self.get("fleet.acs_max_participants")?,
+                acs_max_delay_percent: self.get("fleet.acs_max_delay_percent")?,
+                depot_deuterium_per_hour: self.get("fleet.depot_deuterium_per_hour")?,
                 expedition_weights: ExpeditionWeights::parse(
                     &self.get::<String>("fleet.expedition_outcomes")?,
                 )

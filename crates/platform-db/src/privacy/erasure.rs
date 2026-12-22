@@ -205,6 +205,10 @@ impl Database {
             ("user_activity_logs", "user_id"),
             ("espionage_reports", "spy_id"),
             ("espionage_reports", "target_owner_id"),
+            ("acs_invitations", "user_id"),
+            ("acs_invitations", "invited_by"),
+            ("alliance_depot_supplies", "host_user_id"),
+            ("alliance_depot_supplies", "guest_user_id"),
         ] {
             personal_content_deleted = personal_content_deleted.saturating_add(
                 delete_subject_rows_if_present(
@@ -239,16 +243,20 @@ impl Database {
         );
 
         // A battle is also the opponent's record. It names accounts by number only,
-        // so it stays under the pseudonym until both sides are erased.
+        // so it stays under the pseudonym until all who fought are erased.
         personal_content_deleted = personal_content_deleted.saturating_add(
             transaction
                 .execute(
                     "DELETE FROM combat_reports AS report
                      WHERE report.universe_id = $1
-                       AND (report.attacker_id = $2 OR report.defender_id = $2)
+                       AND (report.attacker_id = $2 OR report.defender_id = $2
+                            OR EXISTS (SELECT 1 FROM combat_report_participants AS part
+                                       WHERE part.report_id = report.id AND part.user_id = $2))
                        AND NOT EXISTS (
                            SELECT 1 FROM users AS other
-                           WHERE other.id IN (report.attacker_id, report.defender_id)
+                           WHERE (other.id IN (report.attacker_id, report.defender_id)
+                                  OR other.id IN (SELECT user_id FROM combat_report_participants
+                                                  WHERE report_id = report.id))
                              AND other.id <> $2
                              AND other.privacy_erased_at IS NULL)",
                     &[&job.universe_id, &job.user_id],

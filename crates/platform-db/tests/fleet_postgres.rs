@@ -314,11 +314,24 @@ async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
 
     let inventory_before_acs = inventory(&client, sender_planet_id).await;
     let mut acs = launch.clone();
-    acs.command_id = "fleet-acs-disabled".to_string();
+    acs.command_id = "fleet-acs-without-group".to_string();
     acs.mission_type = "acs_attack".to_string();
     let acs_error = database.launch_fleet(acs).await.unwrap_err();
     assert!(
-        matches!(acs_error, FleetWriteError::Invalid(message) if message.contains("ACS launch is disabled"))
+        matches!(acs_error, FleetWriteError::Invalid(message) if message.contains("already on its way"))
+    );
+    // Joining needs a group that has invited the player.
+    let mut join = launch.clone();
+    join.command_id = "fleet-acs-uninvited".to_string();
+    join.mission_type = "acs_join".to_string();
+    assert!(matches!(
+        database.launch_fleet(join.clone()).await.unwrap_err(),
+        FleetWriteError::Invalid(message) if message.contains("must name the group")
+    ));
+    join.acs_group_id = Some(1);
+    assert_eq!(
+        database.launch_fleet(join).await.unwrap_err(),
+        FleetWriteError::NotFound
     );
     assert_eq!(
         inventory(&client, sender_planet_id).await,

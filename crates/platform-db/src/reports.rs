@@ -1,7 +1,8 @@
 //! Combat and espionage reports, as their readers may see them.
 //!
 //! Every query is bound to the reader. A report that belongs to someone else is
-//! the same as one that does not exist. Two things stay in the database: the
+//! the same as one that does not exist. Who may read a battle is decided by the
+//! database function `combat_reports_readable_by`, for the inbox as well. Two things stay in the database: the
 //! battle seed (CMB-013), and the counter-espionage chance of a spy report,
 //! from which the spy could work out the target's espionage level.
 
@@ -20,11 +21,33 @@ pub struct CombatReportSide {
     pub losses: serde_json::Value,
 }
 
+/// One fleet of a battle, or the garrison (CMB-017).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombatReportParticipant {
+    /// `attacker` or `defender`.
+    pub side: String,
+    /// Place in the forces per round of that side.
+    pub slot: i32,
+    /// `None` for an erased account.
+    pub user_id: Option<i32>,
+    pub username: Option<String>,
+    pub technology: serde_json::Value,
+    pub forces: serde_json::Value,
+    pub losses: serde_json::Value,
+    pub rebuilt: serde_json::Value,
+    /// Metal, crystal and deuterium that the reader's own fleet took. `None` for
+    /// others, and where one attacker took all the loot of the report.
+    pub own_loot: Option<[i64; 3]>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CombatReportRow {
     pub summary: CombatReportSummaryRow,
     pub attacker: CombatReportSide,
     pub defender: CombatReportSide,
+    /// Everyone who fought, the leader and the garrison first on their side. Empty
+    /// for battles fought before the server recorded them.
+    pub participants: Vec<CombatReportParticipant>,
     pub rounds: serde_json::Value,
     pub defense_rebuilt: Option<serde_json::Value>,
     /// The roll for a new moon. `None` if there was none.
@@ -71,8 +94,8 @@ pub struct EspionageReportRow {
 }
 
 const COMBAT_SUMMARY: &str = "report.id, report.winner,
-    CASE WHEN report.attacker_id = $2 THEN 'attacker' ELSE 'defender' END AS role,
-    CASE WHEN report.attacker_id = $2 THEN defender.username
+    reader.side AS role,
+    CASE WHEN reader.side = 'attacker' THEN defender.username
          ELSE attacker.username END AS opponent,
     EXTRACT(EPOCH FROM report.fought_at)::BIGINT AS fought_at_unix,
     report.target_kind, report.planet_galaxy, report.planet_system, report.planet_position,
@@ -83,9 +106,12 @@ const COMBAT_SUMMARY: &str = "report.id, report.winner,
     COALESCE(report.debris_crystal, 0) AS debris_crystal";
 
 const COMBAT_SOURCE: &str = "FROM combat_reports AS report
-    JOIN users AS attacker ON attacker.id = report.attacker_id
-    LEFT JOIN users AS defender ON defender.id = report.defender_id
-    WHERE report.universe_id = $1 AND (report.attacker_id = $2 OR report.defender_id = $2)";
+    CROSS JOIN LATERAL (SELECT combat_report_side(report.id, $2) AS side) AS reader
+    LEFT JOIN users AS attacker
+        ON attacker.id = report.attacker_id AND attacker.privacy_erased_at IS NULL
+    LEFT JOIN users AS defender
+        ON defender.id = report.defender_id AND defender.privacy_erased_at IS NULL
+    WHERE report.universe_id = $1 AND report.id IN (SELECT combat_reports_readable_by($2))";
 
 const ESPIONAGE_SELECT: &str = "SELECT report.id, target.username, report.target_kind,
         EXTRACT(EPOCH FROM report.created_at)::BIGINT AS created_at_unix,
@@ -145,8 +171,8 @@ impl Database {
             .query_opt(
                 &format!(
                     "SELECT {COMBAT_SUMMARY},
-                            report.attacker_id, attacker.username AS attacker_name,
-                            report.defender_id, defender.username AS defender_name,
+                            attacker.id AS attacker_id, attacker.username AS attacker_name,
+                            defender.id AS defender_id, defender.username AS defender_name,
                             report.attacker_technology, report.defender_technology,
                             report.attacker_forces, report.defender_forces,
                             report.attacker_losses, report.defender_losses,
@@ -158,11 +184,32 @@ impl Database {
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| CombatReportRow {
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let participants = client
+            .query(
+                "SELECT part.side, part.slot, player.id AS user_id, player.username,
+                        part.technology, part.forces, part.losses, part.rebuilt,
+                        part.user_id = $2 AND part.side = 'attacker'
+                            AND EXISTS (SELECT 1 FROM combat_report_participants AS other
+                                        WHERE other.report_id = part.report_id
+                                          AND other.side = 'attacker'
+                                          AND other.slot <> part.slot) AS shares_loot,
+                        part.loot_metal, part.loot_crystal, part.loot_deuterium
+                 FROM combat_report_participants AS part
+                 LEFT JOIN users AS player
+                     ON player.id = part.user_id AND player.privacy_erased_at IS NULL
+                 WHERE part.report_id = $1 ORDER BY part.side, part.slot",
+                &[&report_id, &user_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Some(CombatReportRow {
             summary: map_combat_summary(&row),
             attacker: CombatReportSide {
-                user_id: Some(row.get("attacker_id")),
-                username: Some(row.get("attacker_name")),
+                user_id: row.get("attacker_id"),
+                username: row.get("attacker_name"),
                 technology: row.get("attacker_technology"),
                 forces: row.get("attacker_forces"),
                 losses: row.get("attacker_losses"),
@@ -174,6 +221,7 @@ impl Database {
                 forces: row.get("defender_forces"),
                 losses: row.get("defender_losses"),
             },
+            participants: participants.iter().map(map_participant).collect(),
             rounds: row.get("rounds"),
             defense_rebuilt: row.get("defense_rebuilt"),
             moon_creation: row.get("moon_creation"),
@@ -250,6 +298,26 @@ fn map_combat_summary(row: &tokio_postgres::Row) -> CombatReportSummaryRow {
         loot_deuterium: row.get("loot_deuterium"),
         debris_metal: row.get("debris_metal"),
         debris_crystal: row.get("debris_crystal"),
+    }
+}
+
+fn map_participant(row: &tokio_postgres::Row) -> CombatReportParticipant {
+    CombatReportParticipant {
+        side: row.get("side"),
+        slot: row.get("slot"),
+        user_id: row.get("user_id"),
+        username: row.get("username"),
+        technology: row.get("technology"),
+        forces: row.get("forces"),
+        losses: row.get("losses"),
+        rebuilt: row.get("rebuilt"),
+        own_loot: row.get::<_, bool>("shares_loot").then(|| {
+            [
+                row.get("loot_metal"),
+                row.get("loot_crystal"),
+                row.get("loot_deuterium"),
+            ]
+        }),
     }
 }
 

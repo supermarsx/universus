@@ -92,7 +92,7 @@ fn concrete_path(template: &str) -> String {
             ":target_identifier" => "blocked-user",
             ":tech_id" => "energyTechnology",
             ":category" => "general",
-            ":galaxy" | ":system" | ":position" | ":id" => "1",
+            ":galaxy" | ":system" | ":position" | ":id" | ":group_id" => "1",
             ":key" => "universe.speed",
             other => other,
         })

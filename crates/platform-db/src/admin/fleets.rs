@@ -49,7 +49,9 @@ async fn lock_fleet(work: &Work<'_>, fleet_id: i32) -> Result<Fleet, StaffError>
 
 pub(super) async fn recall(work: &Work<'_>, fleet_id: i32) -> Result<Done, StaffError> {
     let fleet = lock_fleet(work, fleet_id).await?;
-    if fleet.status != "outbound" {
+    // As the owner may (FLT-016): also a fleet that holds for an ally.
+    let holds = fleet.status == "holding" && fleet.mission == "acs_defend";
+    if fleet.status != "outbound" && !holds {
         return Err(StaffError::Conflict("fleet_not_outbound"));
     }
     turn_fleet_round(
@@ -79,7 +81,7 @@ pub(super) async fn recall(work: &Work<'_>, fleet_id: i32) -> Result<Done, Staff
     )
     .await?;
     Ok(Done::new(
-        json!({"fleetId": fleet_id, "status": "outbound"}),
+        json!({"fleetId": fleet_id, "status": fleet.status}),
         json!({"fleetId": fleet_id, "status": "returning", "returnsAtUnix": returns_at}),
     ))
 }
