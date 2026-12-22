@@ -325,15 +325,15 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
     assert_eq!(first.universe_id, Some(1));
     assert_eq!(second.universe_id, Some(1));
     assert_eq!(database.gameplay_universe_speed(1).await.unwrap(), Some(1));
-    assert_eq!(
-        database
-            .gameplay_profile_meta_for_user(&first.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .rank,
-        Some(1)
-    );
+    // Equal scores have an order: who reached the score first (RNK-005). The
+    // player of the legacy database was there before both.
+    let mut ranks = Vec::new();
+    for player in [&first, &second] {
+        let meta = database.gameplay_profile_meta_for_user(&player.id).await;
+        ranks.push(meta.unwrap().unwrap().rank);
+    }
+    ranks.sort();
+    assert_eq!(ranks, [Some(2), Some(3)]);
     let first_planet = database
         .gameplay_planets_for_user(&first.id)
         .await

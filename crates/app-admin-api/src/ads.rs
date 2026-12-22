@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -52,7 +52,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/ads/placements/:code", put(save_placement))
         .route("/api/admin/ads/networks", post(create_network))
         .route("/api/admin/ads/networks/:id", put(save_network))
-        .route("/api/admin/ads/images", post(add_image))
+        .route(
+            "/api/admin/ads/images",
+            post(add_image).layer(DefaultBodyLimit::max(LARGEST_UPLOAD)),
+        )
         .route("/api/admin/ads/images/:id", get(show_image))
         .route("/api/admin/ads/images/:id/delete", post(delete_image))
         .route("/api/admin/ads/campaigns", post(create_campaign))
@@ -203,6 +206,8 @@ struct ImageBody {
 /// Fits the largest place, 300 x 250, on a sharp screen with room to spare.
 const LONGEST_SIDE: u32 = 2_000;
 const LARGEST_FILE: usize = 1_000_000;
+/// The same as base64 in JSON, with room for the reason.
+const LARGEST_UPLOAD: usize = LARGEST_FILE / 3 * 4 + 16_384;
 
 /// Decodes the file and writes the picture anew, so that nothing else that was
 /// in it (metadata, a script, another file) reaches a player.

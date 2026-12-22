@@ -174,6 +174,15 @@ async fn staff_changes_reach_players_at_once() {
             .0,
         400
     );
+    // A file of the largest size arrives and is looked at.
+    let full = upload(&vec![0; 1_000_000]);
+    assert_eq!(
+        office
+            .change("POST /api/admin/ads/images", &staff, full)
+            .await
+            .0,
+        400
+    );
     let (status, image) = office
         .change("POST /api/admin/ads/images", &staff, upload(file.get_ref()))
         .await;

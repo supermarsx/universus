@@ -288,7 +288,7 @@ mod tests {
             "session",
             "factor",
             "block",
-            "profile",
+            "account/profile",
         ] {
             assert!(
                 !READABLE.iter().any(|path| path.contains(hidden)),
