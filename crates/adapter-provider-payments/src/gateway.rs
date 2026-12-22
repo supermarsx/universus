@@ -258,6 +258,8 @@ pub(crate) enum Subject {
     Payment(String),
     /// The notice itself says everything (Adyen).
     Facts(Box<Facts>),
+    /// A report file is ready (Adyen).
+    Report(String),
 }
 
 /// A webhook that passed verification. It holds only ids and amounts, so it
@@ -287,6 +289,15 @@ impl Notice {
     /// [`PaymentGateway::resolve`] finds out more.
     pub fn lookup(&self) -> &Lookup {
         &self.lookup
+    }
+
+    /// The report that is ready, for notices that announce one. Read it with
+    /// [`PaymentGateway::report`] instead of calling `resolve`.
+    pub fn report(&self) -> Option<&str> {
+        match &self.subject {
+            Subject::Report(name) => Some(name),
+            _ => None,
+        }
     }
 }
 
@@ -338,6 +349,17 @@ pub trait PaymentGateway: Send + Sync + fmt::Debug {
         record: &PaymentRecord,
         request: &RefundRequest,
     ) -> Result<Update, PaymentError>;
+
+    /// Downloads a report and turns its lines into updates. Only Adyen has
+    /// reports that say more than `refresh`.
+    async fn report(&self, _name: &str) -> Result<Vec<Update>, PaymentError> {
+        Err(PaymentError::Unsupported)
+    }
+
+    /// The same for a report file that staff downloaded themselves.
+    fn read_report(&self, _file: &[u8]) -> Result<Vec<Update>, PaymentError> {
+        Err(PaymentError::Unsupported)
+    }
 }
 
 pub(crate) fn seconds(time: SystemTime) -> i64 {

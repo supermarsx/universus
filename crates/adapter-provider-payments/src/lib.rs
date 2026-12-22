@@ -85,7 +85,8 @@
 //! - PayPal forgets orders that were never approved and answers
 //!   [`PaymentError::NotFound`]. Then call [`PaymentRecord::mark_expired`].
 //! - Adyen reports refunds and disputes only by webhook, so `refresh` cannot
-//!   find a lost one. Compare with Adyen's reports for those.
+//!   find a lost one. [`PaymentGateway::report`] reads Adyen's daily report for
+//!   those; a notice with [`Notice::report`] says that one is ready.
 //!
 //! # Settings
 //!
@@ -101,6 +102,7 @@
 //! | `ADYEN_API_KEY`, `ADYEN_MERCHANT_ACCOUNT` | Checkout API credential |
 //! | `ADYEN_HMAC_KEYS` | HMAC key in hexadecimal, or two |
 //! | `ADYEN_WEBHOOK_USERNAME`, `ADYEN_WEBHOOK_PASSWORD` | optional, recommended |
+//! | `ADYEN_REPORT_API_KEY` | optional, recommended: key of the report user, for finding lost notices |
 //! | `ADYEN_LIVE_URL_PREFIX` | needed in live mode |
 //! | `MOLLIE_API_KEY` | `test_` or `live_` key; its prefix sets the mode |
 //! | `*_TEST_BASE_URL` | a local fake; refused in production |
@@ -110,6 +112,7 @@
 #![forbid(unsafe_code)]
 
 mod adyen;
+mod adyen_report;
 mod catalog;
 mod config;
 mod error;

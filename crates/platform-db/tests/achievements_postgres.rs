@@ -267,10 +267,7 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         };
         let posted = count(
             "dark_matter_ledger",
-            format!(
-                "kind = 'achievement' AND 'achievement:{code}'
-                 IN (reason, to_jsonb(dark_matter_ledger) ->> 'reference')"
-            ),
+            format!("kind = 'achievement' AND reference = 'achievement:{code}'"),
         );
         let boosters = world.number_owned(format!(
             "SELECT COUNT(*) FROM gameplay_modifiers WHERE source = 'achievement:{code}'"

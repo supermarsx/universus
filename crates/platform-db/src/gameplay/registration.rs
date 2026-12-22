@@ -11,9 +11,9 @@ use crate::auth::{insert_terms_acceptance, mark_address_verified};
 use crate::config::load_balance_settings;
 use crate::oauth::insert_provider_identity;
 use crate::{
-    normalize_account_email, registration_universe, AccountCreateError, AccountCreateInput,
-    AccountRow, CommunicationEvidenceKey, Database, DbResult, GameplayStartingStock,
-    ProviderPerson, RegistrationUniverseError,
+    normalize_account_email, post_dark_matter, registration_universe, AccountCreateError,
+    AccountCreateInput, AccountRow, CommunicationEvidenceKey, Database, DbResult,
+    GameplayStartingStock, ProviderPerson, RegistrationUniverseError,
 };
 
 pub const STARTING_DARK_MATTER: i64 = 1_500;
@@ -100,9 +100,9 @@ impl Database {
         let account_row = match transaction
             .query_one(
                 "INSERT INTO users
-                    (username, email, password_hash, dark_matter, universe_id,
+                    (username, email, password_hash, universe_id,
                      is_admin, is_banned)
-                 VALUES ($1, $2, $3, $4, $5, FALSE, FALSE)
+                 VALUES ($1, $2, $3, $4, FALSE, FALSE)
                  RETURNING id::TEXT AS id, username, email, password_hash,
                            CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
                            universe_id, is_banned",
@@ -110,7 +110,6 @@ impl Database {
                     &input.username,
                     &input.email,
                     &input.password_hash,
-                    &(STARTING_DARK_MATTER as i32),
                     &universe_id,
                 ],
             )
@@ -128,6 +127,16 @@ impl Database {
             .parse::<i32>()
             .map_err(|_| AccountCreateError::Database("invalid created account id".to_string()))?;
 
+        post_dark_matter(
+            &transaction,
+            universe_id,
+            account_id,
+            STARTING_DARK_MATTER,
+            "registration",
+            "registration",
+        )
+        .await
+        .map_err(AccountCreateError::Database)?;
         let stock = load_starting_stock(&*transaction)
             .await
             .map_err(AccountCreateError::Database)?;

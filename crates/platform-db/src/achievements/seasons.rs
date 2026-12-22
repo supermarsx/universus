@@ -5,8 +5,8 @@ use serde_json::json;
 use tokio_postgres::types::Json;
 use tokio_postgres::Row;
 
-use super::{lock_account, post_dark_matter, text};
-use crate::{notify, Database, DbResult, NotificationInput};
+use super::{lock_account, text};
+use crate::{notify, post_dark_matter, Database, DbResult, NotificationInput};
 
 /// Rewards paid in one run. The next one goes on.
 const REWARDS_AT_ONCE: i64 = 500;

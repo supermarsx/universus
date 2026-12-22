@@ -20,7 +20,8 @@ use serde_json::json;
 use tokio_postgres::{Row, Transaction};
 
 use crate::{
-    notify, start_modifier, Database, DbResult, ModifierEffect, ModifierScope, NotificationInput,
+    notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect, ModifierScope,
+    NotificationInput,
 };
 
 /// Players per look for work, and how long one run looks for more.
@@ -638,51 +639,6 @@ async fn pay_reward(
         }
         None => {}
     }
-    Ok(true)
-}
-
-/// INTEGRATOR: replace this private function by `crate::post_dark_matter` of
-/// `premium.rs` (C2) and delete it; the signature is the same. One ledger entry and the balance together, once for each
-/// player, reason and reference. The caller holds the account.
-async fn post_dark_matter(
-    transaction: &Transaction<'_>,
-    universe_id: i64,
-    user_id: i32,
-    amount: i64,
-    reason: &str,
-    reference: &str,
-) -> DbResult<bool> {
-    let amount = i32::try_from(amount).map_err(text)?;
-    let row = transaction
-        .query_opt(
-            "UPDATE users SET dark_matter = COALESCE(dark_matter, 0) + $3
-             WHERE id = $2 AND universe_id = $1 AND $3 <> 0 AND NOT EXISTS (
-                 SELECT 1 FROM dark_matter_ledger
-                 WHERE user_id = $2 AND kind = $4 AND reason = $5)
-             RETURNING dark_matter",
-            &[&universe_id, &user_id, &amount, &reason, &reference],
-        )
-        .await
-        .map_err(text)?;
-    let Some(row) = row else {
-        return Ok(false);
-    };
-    transaction
-        .execute(
-            "INSERT INTO dark_matter_ledger
-                 (universe_id, user_id, amount, balance_after, kind, reason)
-             VALUES ($1, $2, $3, $4, $5, $6)",
-            &[
-                &universe_id,
-                &user_id,
-                &amount,
-                &row.get::<_, i32>("dark_matter"),
-                &reason,
-                &reference,
-            ],
-        )
-        .await
-        .map_err(text)?;
     Ok(true)
 }
 

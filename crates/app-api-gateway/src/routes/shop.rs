@@ -1,120 +1,223 @@
+//! What Dark Matter buys: boosters, officers and resource packs, also as
+//! gifts. The player's own entries of the ledger too.
+
 use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use axum::{Extension, Json, Router};
+use platform_db::{Database, PremiumPurchaseInput, PremiumShopError};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
+use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, success};
+use crate::response::{bad_request, not_found, service_unavailable, success, Rejection};
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ShopOffer {
-    offer_id: &'static str,
-    item: &'static str,
-    price_dark_matter: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ShopPackage {
-    package_id: &'static str,
-    resources: ResourceTriplet,
-    price_dark_matter: i64,
-}
-
-#[derive(Debug, Serialize)]
-struct ResourceTriplet {
-    metal: i64,
-    crystal: i64,
-    deuterium: i64,
-}
-
-#[derive(Debug, Deserialize)]
-struct PurchasePreviewRequest {
-    package_id: String,
-    quantity: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PurchasePreview {
-    package_id: String,
-    quantity: i64,
-    total_dark_matter: i64,
-}
+const UNAVAILABLE: &str = "The shop is unavailable";
+const PAGE: i64 = 50;
 
 pub const POLICIES: &[RouteAuthorization] = &[
-    rule!("GET", "/api/shop/offers", ActorPolicy::Public),
-    rule!("GET", "/api/shop/packages", ActorPolicy::Public),
-    rule!("POST", "/api/shop/purchase-preview", ActorPolicy::Public),
+    rule!("GET", "/api/shop", ActorPolicy::Player),
+    rule!("GET", "/api/shop/dark-matter", ActorPolicy::Player),
+    rule!("POST", "/api/shop/purchases", ActorPolicy::Player),
+    rule!("GET", "/api/shop/gifts", ActorPolicy::Player),
+    rule!("POST", "/api/shop/gifts/:id", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
-        .route("/api/shop/offers", get(list_offers_handler))
-        .route("/api/shop/packages", get(list_packages_handler))
-        .route("/api/shop/purchase-preview", post(purchase_preview_handler))
+        .route("/api/shop", get(shop_handler))
+        .route("/api/shop/dark-matter", get(ledger_handler))
+        .route("/api/shop/purchases", post(purchase_handler))
+        .route("/api/shop/gifts", get(gifts_handler))
+        .route("/api/shop/gifts/:id", post(answer_gift_handler))
 }
 
-async fn list_offers_handler() -> Response {
-    success(vec![
-        ShopOffer {
-            offer_id: "of-001",
-            item: "Commander",
-            price_dark_matter: 2500,
-        },
-        ShopOffer {
-            offer_id: "of-002",
-            item: "Merchant",
-            price_dark_matter: 1800,
-        },
-    ])
+type Handled = Result<Response, Rejection>;
+
+fn connected(database: Option<Database>) -> Result<Database, Rejection> {
+    database.ok_or_else(|| service_unavailable(UNAVAILABLE).into())
 }
 
-async fn list_packages_handler() -> Response {
-    success(vec![
-        ShopPackage {
-            package_id: "pkg-small",
-            resources: ResourceTriplet {
-                metal: 100_000,
-                crystal: 50_000,
-                deuterium: 20_000,
+pub(super) fn player(user: &platform_auth::AuthUser) -> Result<i32, Rejection> {
+    user.user_id
+        .parse()
+        .map_err(|_| bad_request("The account id is not valid").into())
+}
+
+pub(super) fn email_unverified() -> Rejection {
+    refusal(
+        StatusCode::FORBIDDEN,
+        "email_unverified",
+        "Confirm your email address first",
+    )
+    .into()
+}
+
+fn failed(error: PremiumShopError) -> Rejection {
+    match error {
+        PremiumShopError::Invalid(what) => bad_request(&format!("Invalid {what}")),
+        PremiumShopError::NotFound(what) => not_found(&format!("Unknown {what}")),
+        PremiumShopError::EmailUnverified => return email_unverified(),
+        PremiumShopError::InsufficientFunds { .. } => refusal(
+            StatusCode::CONFLICT,
+            "insufficient_funds",
+            "Not enough Dark Matter",
+        ),
+        PremiumShopError::Conflict(code) => refusal(
+            StatusCode::CONFLICT,
+            code,
+            match code {
+                "price_changed" => "The price has changed",
+                "once_per_day" => "This pack can be bought once in 24 hours",
+                "no_effect" => "Something stronger is already active for that time",
+                "too_long" => "It is already active for the longest time possible",
+                "not_as_a_gift" => "This cannot be a gift",
+                "too_many_gifts" => "Too many gifts are waiting for an answer",
+                "gift_closed" => "This gift was already answered or has expired",
+                _ => "This is not possible now",
             },
-            price_dark_matter: 900,
-        },
-        ShopPackage {
-            package_id: "pkg-large",
-            resources: ResourceTriplet {
-                metal: 500_000,
-                crystal: 250_000,
-                deuterium: 120_000,
-            },
-            price_dark_matter: 3900,
-        },
-    ])
-}
-
-async fn purchase_preview_handler(
-    payload: Result<Json<PurchasePreviewRequest>, JsonRejection>,
-) -> Response {
-    let Json(input) = match payload {
-        Ok(value) => value,
-        Err(_) => return bad_request("Invalid purchase preview payload"),
-    };
-    if input.quantity <= 0 {
-        return bad_request("Quantity must be greater than zero");
+        ),
+        PremiumShopError::Database(error) => {
+            tracing::error!(%error, "a request of the shop failed");
+            service_unavailable(UNAVAILABLE)
+        }
     }
+    .into()
+}
 
-    let price = match input.package_id.as_str() {
-        "pkg-small" => 900,
-        "pkg-large" => 3900,
-        _ => return bad_request("Package not found"),
-    };
+async fn shop_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Handled {
+    let view = connected(database)?
+        .premium_shop(player(&user)?)
+        .await
+        .map_err(failed)?;
+    Ok(success(json!({
+        "balance": view.balance,
+        "items": view.items.iter().map(|item| item.as_json()).collect::<Vec<_>>(),
+        "effects": view.effects.iter().map(|effect| json!({
+            "item": effect.item_code,
+            "group": effect.group,
+            "effects": effect.effects,
+            "startsAt": effect.starts_at_unix,
+            "endsAt": effect.ends_at_unix,
+        })).collect::<Vec<_>>(),
+        "resourcePacks": view.resource_packs.iter().map(|(code, next)| json!({
+            "item": code,
+            "availableAt": next,
+        })).collect::<Vec<_>>(),
+    })))
+}
 
-    success(PurchasePreview {
-        package_id: input.package_id,
-        quantity: input.quantity,
-        total_dark_matter: price * input.quantity,
-    })
+#[derive(Deserialize)]
+pub(super) struct Page {
+    /// The lowest id of the page before.
+    pub before: Option<i64>,
+}
+
+async fn ledger_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Query(page): Query<Page>,
+) -> Handled {
+    let entries = connected(database)?
+        .dark_matter_entries(player(&user)?, page.before, PAGE)
+        .await
+        .map_err(failed)?;
+    Ok(success(
+        entries
+            .iter()
+            .map(|entry| {
+                json!({
+                    "id": entry.id,
+                    "amount": entry.amount,
+                    "balanceAfter": entry.balance_after,
+                    "kind": entry.kind,
+                    "origin": entry.origin,
+                    "createdAt": entry.created_at_unix,
+                })
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PurchaseRequest {
+    command_id: String,
+    item: String,
+    price: i32,
+    planet_id: Option<i32>,
+    gift_to: Option<String>,
+}
+
+async fn purchase_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    body: Result<Json<PurchaseRequest>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid purchase"))?;
+    let answer = connected(database)?
+        .buy_premium_item(
+            player(&user)?,
+            &PremiumPurchaseInput {
+                command_id: input.command_id,
+                item_code: input.item,
+                price: input.price,
+                planet_id: input.planet_id,
+                gift_to: input.gift_to,
+            },
+        )
+        .await
+        .map_err(failed)?;
+    Ok(success(answer))
+}
+
+async fn gifts_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Handled {
+    let gifts = connected(database)?
+        .premium_gifts(player(&user)?)
+        .await
+        .map_err(failed)?;
+    let gifts: Vec<Value> = gifts
+        .iter()
+        .map(|gift| {
+            json!({
+                "id": gift.id,
+                "from": gift.sender,
+                "to": gift.recipient,
+                "isOwn": gift.is_own,
+                "item": gift.item,
+                "state": gift.state,
+                "createdAt": gift.created_at_unix,
+                "expiresAt": gift.expires_at_unix,
+            })
+        })
+        .collect();
+    Ok(success(gifts))
+}
+
+#[derive(Deserialize)]
+struct GiftAnswer {
+    accept: bool,
+}
+
+async fn answer_gift_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(gift): Path<i64>,
+    body: Result<Json<GiftAnswer>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid answer"))?;
+    let answer = connected(database)?
+        .answer_premium_gift(player(&user)?, gift, input.accept)
+        .await
+        .map_err(failed)?;
+    Ok(success(answer))
 }
