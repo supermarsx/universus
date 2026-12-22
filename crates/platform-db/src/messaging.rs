@@ -1,8 +1,8 @@
 //! Private messages, the inbox and reports to moderators (MSG-001 to MSG-009).
 //!
-//! The inbox is the table `messages`. Battle and espionage reports are in it as a
+//! The inbox is the table `messages`. Battle, missile and espionage reports are in it as a
 //! reference to their own tables, written by triggers on those tables; they are
-//! read here only through the same conditions as in `reports.rs`.
+//! read here only through the same conditions as in `reports.rs` and `missiles.rs`.
 //!
 //! Staff have no access to messages except [`open_reported_message`].
 
@@ -129,16 +129,28 @@ pub struct MessageParty {
     pub username: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageReportKind {
+    Battle,
+    Missiles,
+    Espionage,
+}
+
 /// Where the reader finds the report itself, and the outcome in short.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageReportRef {
+    pub kind: MessageReportKind,
+    /// Each kind counts its own reports.
     pub report_id: i32,
     pub galaxy: i32,
     pub system: i32,
     pub position: i32,
-    /// Battles only: `attacker` or `defender`.
+    /// Battles and missiles: `attacker` or `defender`.
     pub role: Option<String>,
+    /// Battles only.
     pub winner: Option<String>,
+    /// Missiles only, for example `hit` or `target_gone`.
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,19 +180,24 @@ const MESSAGE_COLUMNS: &str = "message.id, message.message_type, message.subject
     message.to_user_id <> $1 AS sent_by_reader,
     other.id AS other_id,
     CASE WHEN other.privacy_erased_at IS NULL THEN other.username END AS other_name,
-    COALESCE(battle.id, spy.id) AS report_id,
-    COALESCE(battle.planet_galaxy, spy.target_galaxy) AS galaxy,
-    COALESCE(battle.planet_system, spy.target_system) AS system,
-    COALESCE(battle.planet_position, spy.target_position) AS position,
-    CASE WHEN battle.id IS NULL THEN NULL
-         WHEN battle.attacker_id = $1 THEN 'attacker' ELSE 'defender' END AS role,
-    battle.winner";
+    COALESCE(battle.id, strike.id, spy.id) AS report_id,
+    CASE WHEN battle.id IS NOT NULL THEN 'battle'
+         WHEN strike.id IS NOT NULL THEN 'missiles' ELSE 'espionage' END AS report_kind,
+    COALESCE(battle.planet_galaxy, strike.target_galaxy, spy.target_galaxy) AS galaxy,
+    COALESCE(battle.planet_system, strike.target_system, spy.target_system) AS system,
+    COALESCE(battle.planet_position, strike.target_position, spy.target_position) AS position,
+    CASE WHEN COALESCE(battle.id, strike.id) IS NULL THEN NULL
+         WHEN COALESCE(battle.attacker_id, strike.attacker_id) = $1 THEN 'attacker'
+         ELSE 'defender' END AS role,
+    battle.winner, strike.outcome";
 
 const MESSAGE_SOURCE: &str = "FROM messages AS message
     LEFT JOIN users AS other ON other.id = CASE WHEN message.to_user_id = $1
         THEN message.from_user_id ELSE message.to_user_id END
     LEFT JOIN combat_reports AS battle ON battle.id = message.combat_report_id
         AND (battle.attacker_id = $1 OR battle.defender_id = $1)
+    LEFT JOIN missile_attacks AS strike ON strike.id = message.missile_attack_id
+        AND $1 IN (SELECT missile_report_readers(strike))
     LEFT JOIN espionage_reports AS spy ON spy.id = message.espionage_report_id
         AND spy.spy_id = $1";
 
@@ -921,12 +938,18 @@ fn message_row(row: &Row) -> MessagingResult<MessageRow> {
         report: row
             .get::<_, Option<i32>>("report_id")
             .map(|report_id| MessageReportRef {
+                kind: match row.get("report_kind") {
+                    "battle" => MessageReportKind::Battle,
+                    "missiles" => MessageReportKind::Missiles,
+                    _ => MessageReportKind::Espionage,
+                },
                 report_id,
                 galaxy: row.get("galaxy"),
                 system: row.get("system"),
                 position: row.get("position"),
                 role: row.get("role"),
                 winner: row.get("winner"),
+                outcome: row.get("outcome"),
             }),
     })
 }

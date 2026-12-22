@@ -7,8 +7,8 @@
 //! The recording stays as it was made. The intended changes since are listed in
 //! `INTENDED_SCRIPT_CHANGES`: the state shown when the API answers 501, a login
 //! that no longer expects a token in the response body, the password an erasure
-//! request needs, and the present answers for diplomacy and for debris without
-//! a planet.
+//! request needs, the present answers for diplomacy and for debris without a
+//! planet, and the key that a private message needs.
 //!
 //! This test guards the split only. Once pages change on purpose, delete it
 //! together with `tests/snapshots`.
@@ -143,6 +143,12 @@ const INTENDED_SCRIPT_CHANGES: &[(&str, &str)] = &[
     (
         r#"${view.slots.length} occupied"#,
         r#"${view.slots.filter((slot) => slot.planetName).length} occupied"#,
+    ),
+    (
+        r#"    form.addEventListener('submit', async (event) => { event.preventDefault(); const data = Object.fromEntries(new FormData(form)); try { const result = await api('/api/messages/send', { method: 'POST', body: jsonBody(data) }); feedback(form, `Message queued as ${result.messageId}.`); form.reset(); } catch (error) { feedback(form, error.message, true); } });"#,
+        r#"    // One key for one message, so that sending the same again after an error stores it once.
+    let pending = null;
+    form.addEventListener('submit', async (event) => { event.preventDefault(); const data = Object.fromEntries(new FormData(form)); const written = JSON.stringify(data); if (pending?.written !== written) pending = { written, commandId: globalThis.crypto?.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}` }; try { await api('/api/messages/send', { method: 'POST', body: jsonBody({ ...data, commandId: pending.commandId }) }); pending = null; feedback(form, 'Message sent.'); form.reset(); } catch (error) { feedback(form, error.message, true); } });"#,
     ),
 ];
 

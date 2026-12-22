@@ -870,3 +870,121 @@ pub(crate) async fn destroy_fleet_ships(
     let unit = Unit::parse(ship_type).map_err(|error| error.to_string())?;
     take_points(transaction, mission.user_id, &[(unit, lost)]).await
 }
+
+#[cfg(test)]
+mod tests {
+    use platform_testkit::TestDatabase;
+
+    use crate::{AccountCreateInput, Database, FleetLaunchInput, FleetSourceKind};
+
+    /// A worker that was too slow holds a claim on a fleet that another one has
+    /// brought home, to a colony that is given up since.
+    #[tokio::test]
+    async fn a_stale_claim_on_a_fleet_from_an_abandoned_colony_does_no_harm() {
+        let db = TestDatabase::create().await;
+        let client = db.client().await;
+        let database = Database::from_database_url(&db.connection_url()).unwrap();
+        let account = database
+            .register_account_with_starting_state(AccountCreateInput {
+                username: "Raider".to_string(),
+                email: "raider@example.test".to_string(),
+                password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+            })
+            .await
+            .unwrap();
+        let universe_id = account.universe_id.unwrap();
+        let user_id = account.id.parse::<i32>().unwrap();
+        let colony = client
+            .query_one(
+                "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position,
+                                      deuterium, small_cargo)
+                 SELECT user_id, universe_id, 'Colony', galaxy, system, position % 15 + 1,
+                        1000000, 5
+                 FROM planets WHERE user_id = $1 RETURNING id",
+                &[&user_id],
+            )
+            .await
+            .unwrap()
+            .get::<_, i32>("id");
+        let home = client
+            .query_one(
+                "SELECT galaxy, system, position FROM planets WHERE user_id = $1 AND id <> $2",
+                &[&user_id, &colony],
+            )
+            .await
+            .unwrap();
+        client
+            .execute(
+                "INSERT INTO research (user_id, combustion_drive) VALUES ($1, 2)
+                 ON CONFLICT (user_id) DO UPDATE SET combustion_drive = 2",
+                &[&user_id],
+            )
+            .await
+            .unwrap();
+        database
+            .launch_fleet(FleetLaunchInput {
+                user_id: account.id.clone(),
+                universe_id,
+                command_id: "home".to_string(),
+                mission_type: "transport".to_string(),
+                source_kind: FleetSourceKind::Planet,
+                origin_planet_id: colony.to_string(),
+                origin_moon_id: None,
+                target_kind: "planet".to_string(),
+                target_galaxy: home.get("galaxy"),
+                target_system: home.get("system"),
+                target_position: home.get("position"),
+                acs_group_id: None,
+                ships: [("small_cargo".to_string(), 1)].into(),
+                cargo_metal: 0,
+                cargo_crystal: 0,
+                cargo_deuterium: 0,
+                speed_percent: 100,
+                hold_seconds: 0,
+            })
+            .await
+            .unwrap();
+        let due = || async {
+            client
+                .batch_execute(
+                    "UPDATE fleets SET phase_due_at = departed_at,
+                            resolution_expires_at = resolution_expires_at - INTERVAL '1 hour'",
+                )
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        };
+        due().await;
+        let result = database
+            .process_due_fleet_missions("quick", 10, 30)
+            .await
+            .unwrap();
+        assert_eq!((result.arrivals, result.failed), (1, 0), "{result:?}");
+        due().await;
+        let claims = database
+            .claim_due_fleet_missions("slow", 10, 30)
+            .await
+            .unwrap();
+        assert_eq!(claims[0].phase, "returning");
+        database.accrue_fleet_origin(&claims[0]).await.unwrap();
+        due().await;
+        let result = database
+            .process_due_fleet_missions("quick", 10, 30)
+            .await
+            .unwrap();
+        assert_eq!((result.returns, result.failed), (1, 0), "{result:?}");
+        database
+            .abandon_colony(&account.id, &colony.to_string())
+            .await
+            .unwrap();
+
+        // The slow worker goes on where it was.
+        database.accrue_fleet_origin(&claims[0]).await.unwrap();
+        assert_eq!(
+            database
+                .process_claimed_fleet_mission("slow", &claims[0])
+                .await,
+            Ok(None)
+        );
+    }
+}

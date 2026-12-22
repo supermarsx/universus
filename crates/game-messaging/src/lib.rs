@@ -48,7 +48,8 @@ impl MessageKind {
     pub fn stored_types(self) -> &'static [&'static str] {
         match self {
             Self::Player => &["player_message"],
-            Self::Battle => &["combat_report"],
+            // Missiles are an attack too.
+            Self::Battle => &["combat_report", "missile_report"],
             Self::Espionage => &["espionage_report"],
             Self::Alliance => &["alliance_message", "alliance_circular"],
             Self::System => &["system_notification"],

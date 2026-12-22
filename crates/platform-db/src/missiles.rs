@@ -98,9 +98,8 @@ const REPORT_SELECT: &str = "SELECT attack.id, attack.outcome, attack.missiles,
     FROM missile_attacks AS attack
     JOIN users AS attacker ON attacker.id = attack.attacker_id
     JOIN users AS defender ON defender.id = attack.defender_id
-    WHERE attack.universe_id = $1 AND attack.status = 'resolved'
-      AND (attack.attacker_id = $2
-           OR (attack.defender_id = $2 AND attack.outcome IN ('hit', 'intercepted')))";
+    WHERE attack.universe_id = $1 AND (attack.attacker_id = $2 OR attack.defender_id = $2)
+      AND $2 IN (SELECT missile_report_readers(attack))";
 
 impl Database {
     /// The player's own missiles in flight, the next impact first.

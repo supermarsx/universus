@@ -967,15 +967,21 @@ async fn an_existing_database_keeps_its_history() {
     db.migrate_through(219).await;
     let database = db.database();
     let client = db.client().await;
-    // Step 222 was released before 220 and 221.
-    let step = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../database/sql/steps/222_production_history_and_payment_at_start.sql"
-    );
-    client
-        .batch_execute(&std::fs::read_to_string(step).unwrap())
-        .await
-        .unwrap();
+    // Step 222 was released before 220 and 221. Registering reads the settings
+    // of step 224, which adds rows only.
+    for step in [
+        "222_production_history_and_payment_at_start.sql",
+        "224_missile_settings.sql",
+    ] {
+        let path = format!(
+            "{}/../../database/sql/steps/{step}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        client
+            .batch_execute(&std::fs::read_to_string(path).unwrap())
+            .await
+            .unwrap();
+    }
     let mut players = Vec::new();
     for name in ["Raider", "Settler"] {
         let account = database

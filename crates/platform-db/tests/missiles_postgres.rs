@@ -1002,7 +1002,7 @@ async fn an_impact_counts_once_in_a_war() {
     }
 }
 
-/// Steps 223 and 224 on a database in use, and a second time after that.
+/// Steps 223 to 225 on a database in use, and a second time after that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_missile_steps_upgrade_a_database_in_use() {
     let world = scene().await;
@@ -1010,6 +1010,8 @@ async fn the_missile_steps_upgrade_a_database_in_use() {
         .client
         .batch_execute(
             "ALTER TABLE war_battles DROP COLUMN missile_attack_id;
+             ALTER TABLE messages DROP COLUMN missile_attack_id;
+             DROP FUNCTION missile_report_readers;
              DROP TABLE missile_attacks;
              DELETE FROM config_parameters WHERE parameter_key LIKE 'missiles.%'",
         )
@@ -1019,6 +1021,7 @@ async fn the_missile_steps_upgrade_a_database_in_use() {
         for step in [
             include_str!("../../../database/sql/steps/223_missile_attacks.sql"),
             include_str!("../../../database/sql/steps/224_missile_settings.sql"),
+            include_str!("../../../database/sql/steps/225_missile_reports_in_inbox.sql"),
         ] {
             world.client.batch_execute(step).await.unwrap();
         }

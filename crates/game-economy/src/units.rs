@@ -686,7 +686,7 @@ const UNITS: &[UnitSpec] = &[
         max_per_location: Some(1),
     },
     // --- Missiles ----------------------------------------------------------
-    // From the live game. No database column stores these yet.
+    // From the live game.
     UnitSpec {
         unit: Unit::AntiBallisticMissile,
         class: UnitClass::Missile,

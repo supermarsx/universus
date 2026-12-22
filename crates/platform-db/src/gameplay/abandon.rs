@@ -7,14 +7,17 @@
 //! * The first planet of a player cannot be given up. It is where fleets,
 //!   listings and payouts go that have lost their own planet.
 //! * Own fleets to or from the planet or its moon block it, whatever their
-//!   mission, and so do open trades and research that uses its laboratory.
+//!   mission, and so do own missiles in flight from it, open trades and research
+//!   that uses its laboratory.
 //! * Fleets of other players do not, or a single probe could hold a planet, and
 //!   the refusal would tell of a spy. They find nothing and fly home with all
-//!   they carry, also if the place has been settled again.
+//!   they carry, also if the place has been settled again. Their missiles cannot
+//!   turn round and are lost.
 //! * Finished fleets and battle reports stay. They know the coordinates; only
 //!   their reference to the planet is cleared.
 //!
-//! Lock order: fleets under way to the planet, the player, the planet, its moon.
+//! Lock order: fleets and missiles under way to the planet, the player, the
+//! planet, its moon.
 //! Whoever attacks, trades with or launches from the planet locks its owner, so
 //! none of them can begin while the player is locked here.
 
@@ -65,7 +68,7 @@ pub struct ColonyLosses {
 pub enum AbandonBlocker {
     /// The player's first planet, which may also be the last.
     HomePlanet,
-    /// Own fleets to or from the planet or its moon.
+    /// Own fleets to or from the planet or its moon, and own missiles from it.
     FleetsInFlight(Vec<GameplayBlockingFleet>),
     /// An open listing or a running delivery.
     OpenTrade,
@@ -182,12 +185,22 @@ impl Database {
             .await?
             .ok_or(AbandonError::NotFound)?
             .get::<_, i64>("universe_id");
-        // An arrival holds its fleet while it waits for the player. It must end
-        // first, because the fleet's reference to the planet is changed below.
+        // An arrival holds its fleet, and an impact its missiles, while it waits
+        // for the player. It must end first, because their references to the
+        // planet are changed below.
         transaction
             .query(
                 "SELECT id FROM fleets
                  WHERE status IN ('outbound', 'holding', 'returning')
+                   AND (origin_planet_id = $1 OR target_planet_id = $1)
+                 ORDER BY id FOR UPDATE",
+                &[&planet_id],
+            )
+            .await?;
+        transaction
+            .query(
+                "SELECT id FROM missile_attacks
+                 WHERE status = 'in_flight'
                    AND (origin_planet_id = $1 OR target_planet_id = $1)
                  ORDER BY id FOR UPDATE",
                 &[&planet_id],
@@ -385,7 +398,7 @@ async fn find_blockers(
 }
 
 /// A fleet from or to a moon names the planet below as well. Trade and treasury
-/// deliveries are fleets too.
+/// deliveries are fleets too. Missiles are listed after the fleets.
 async fn own_fleets(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -395,10 +408,18 @@ async fn own_fleets(
         .query(
             "SELECT id::TEXT AS id, mission_type, status,
                     target_galaxy, target_system, target_position
-             FROM fleets
-             WHERE user_id = $1 AND status IN ('outbound', 'holding', 'returning')
-               AND (origin_planet_id = $2 OR target_planet_id = $2)
-             ORDER BY fleets.id",
+             FROM (SELECT id, mission_type, status, FALSE AS is_missile,
+                          target_galaxy, target_system, target_position
+                   FROM fleets
+                   WHERE user_id = $1 AND status IN ('outbound', 'holding', 'returning')
+                     AND (origin_planet_id = $2 OR target_planet_id = $2)
+                   UNION ALL
+                   SELECT id, 'missile_attack', 'outbound', TRUE,
+                          target_galaxy, target_system, target_position
+                   FROM missile_attacks
+                   WHERE attacker_id = $1 AND status = 'in_flight'
+                     AND origin_planet_id = $2) AS moving
+             ORDER BY is_missile, moving.id",
             &[&user_id, &planet_id],
         )
         .await?;

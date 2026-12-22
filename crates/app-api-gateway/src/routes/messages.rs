@@ -12,7 +12,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use game_messaging::{MessageKind, ReportReason};
-use platform_db::{Database, MessageBox, MessageRow, MessageSendInput, MessagingError};
+use platform_db::{
+    Database, MessageBox, MessageReportKind, MessageRow, MessageSendInput, MessagingError,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -364,9 +366,12 @@ fn message_payload(message: &MessageRow) -> Value {
         payload["body"] = json!(body);
     }
     if let Some(report) = &message.report {
-        let (title, path) = match message.kind {
-            MessageKind::Espionage => ("Espionage report", "espionage"),
-            _ => ("Battle report", "combat"),
+        let (kind, title, path) = match report.kind {
+            MessageReportKind::Battle => ("battle", "Battle report", "/api/reports/combat"),
+            MessageReportKind::Missiles => ("missiles", "Missile report", "/api/missiles/reports"),
+            MessageReportKind::Espionage => {
+                ("espionage", "Espionage report", "/api/reports/espionage")
+            }
         };
         let place = format!("{}:{}:{}", report.galaxy, report.system, report.position);
         payload["subject"] = json!(format!("{title} {place}"));
@@ -374,13 +379,15 @@ fn message_payload(message: &MessageRow) -> Value {
             payload["body"] = json!(format!("{title} for {place}. The report has the details."));
         }
         payload["report"] = json!({
+            "kind": kind,
             "id": report.report_id,
-            "url": format!("/api/reports/{path}/{}", report.report_id),
+            "url": format!("{path}/{}", report.report_id),
             "galaxy": report.galaxy,
             "system": report.system,
             "position": report.position,
             "role": report.role,
-            "winner": report.winner
+            "winner": report.winner,
+            "outcome": report.outcome
         });
     }
     payload

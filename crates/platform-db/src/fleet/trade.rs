@@ -249,7 +249,8 @@ pub struct StuckFleetRow {
     pub ships: BTreeMap<String, i64>,
     pub market_listing_id: Option<i64>,
     /// Set for a treasury transport. `treasury_reserve` is what the treasury
-    /// holds back for it: metal, crystal and deuterium.
+    /// holds back for it: metal, crystal and deuterium. That is only for a
+    /// withdrawal not loaded yet; a deposit is in the cargo.
     pub treasury_alliance_id: Option<i32>,
     pub treasury_reserve: [i64; 3],
 }
@@ -269,15 +270,17 @@ impl Database {
                         (SELECT COALESCE(jsonb_object_agg(ship_type, current_count), '{}')
                          FROM fleet_mission_ships WHERE fleet_id = fleet.id) AS ships,
                         listing.id AS listing_id, treasury.alliance_id,
-                        COALESCE(treasury.metal, 0) AS reserve_metal,
-                        COALESCE(treasury.crystal, 0) AS reserve_crystal,
-                        COALESCE(treasury.deuterium, 0) AS reserve_deuterium
+                        COALESCE(reserve.metal, 0) AS reserve_metal,
+                        COALESCE(reserve.crystal, 0) AS reserve_crystal,
+                        COALESCE(reserve.deuterium, 0) AS reserve_deuterium
                  FROM fleets AS fleet
                  LEFT JOIN market_listings AS listing
                    ON listing.goods_fleet_id = fleet.id OR listing.payment_fleet_id = fleet.id
                  LEFT JOIN alliance_treasury_deliveries AS treasury
-                   ON treasury.fleet_id = fleet.id AND treasury.status = 'under_way'
-                  AND treasury.direction = 'withdrawal'
+                   ON treasury.fleet_id = fleet.id
+                 LEFT JOIN alliance_treasury_deliveries AS reserve
+                   ON reserve.id = treasury.id AND reserve.status = 'under_way'
+                  AND reserve.direction = 'withdrawal'
                  WHERE fleet.status IN ('outbound', 'holding', 'returning')
                    AND fleet.failed_attempts >= $1
                    AND ($2::BIGINT IS NULL OR fleet.universe_id = $2)

@@ -223,7 +223,6 @@ The specification uses the value in the third column until someone with authorit
 | Explosion chance | Current combat crate: `1 - hull / (0.7 * full hull)`. OGame, and the old text's "proportional to damage": `1 - hull / full hull` | The second (CMB-006) |
 | Alliance treasury | Rights and columns exist, but no executor owns it | Specified as ALL-014; needs an owner |
 | Username | Registration: 3 to 32 characters with `-`. `platform-common`: 3 to 20 without `-` | 3 to 32 with `-` (IDN-001) |
-| Missiles | Units exist, but no executor owns a missile attack and there is no storage column | Specified as SHP-008; needs an owner |
 | Rewarded ads | Old text: "consider". The plan does not mention them | Not included (ADS-014) |
 | Gifts | A `shop_gifts` table exists; no text or executor covers gifts | Not included |
 | Secret achievement | "Secret expedition" has no trigger | A trigger is proposed (ACH-012) |

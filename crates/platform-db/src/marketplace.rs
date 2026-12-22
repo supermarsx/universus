@@ -30,7 +30,10 @@ use crate::fleet::notices::notify_fleet_owner;
 use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDelivery};
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
 use crate::gameplay::lock_planet;
-use crate::{notify, CargoShips, Database, DbResult, GameplayWriteError, NotificationInput};
+use crate::{
+    notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult, GameplayWriteError,
+    NotificationInput,
+};
 
 const COMMAND_ID_MAX_BYTES: usize = 64;
 pub const MARKET_PAGE_MAX: i64 = 100;
@@ -446,7 +449,7 @@ impl Database {
         lock_players(&transaction, &[user_id, listing.seller_id]).await?;
         let buyer_site = delivery_site(user_id, universe_id, input.planet_id);
         let buyer = lock_launch_account(&transaction, &buyer_site).await?;
-        if players_blocked(&transaction, user_id, listing.seller_id).await? {
+        if either_has_blocked(&transaction, user_id, listing.seller_id).await? {
             return Err(MarketError::Conflict(
                 "Trade with this player is not possible",
             ));
@@ -940,24 +943,15 @@ async fn ensure_not_under_attack(
 }
 
 /// In either direction. The refusal does not say who blocked whom (MSG-005).
-async fn players_blocked(
+async fn either_has_blocked(
     transaction: &Transaction<'_>,
     one: i32,
     other: i32,
 ) -> MarketResult<bool> {
-    Ok(transaction
-        .query_one(
-            "SELECT EXISTS (
-                 SELECT 1 FROM player_blocks
-                 WHERE block_scope = 'all'
-                   AND (expires_at IS NULL OR expires_at > now())
-                   AND ((user_id = $1 AND blocked_user_id = $2)
-                        OR (user_id = $2 AND blocked_user_id = $1))
-             ) AS blocked",
-            &[&one, &other],
-        )
-        .await?
-        .get("blocked"))
+    Ok(
+        player_has_blocked(transaction, one, other, BlockArea::Invitations).await?
+            || player_has_blocked(transaction, other, one, BlockArea::Invitations).await?,
+    )
 }
 
 /// Lock and settle both planets, in the order of their ids. `None` if the
