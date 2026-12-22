@@ -35,6 +35,39 @@ fn service_block(compose: &str, service: &str) -> String {
     block
 }
 
+/// Whether the service merges this shared block, alone or in a list.
+fn inherits(block: &str, anchor: &str) -> bool {
+    block.lines().any(|line| {
+        line.trim_start().strip_prefix("<<:").is_some_and(|merged| {
+            merged
+                .split([' ', ',', '[', ']'])
+                .any(|name| name.strip_prefix('*') == Some(anchor))
+        })
+    })
+}
+
+/// The keys of the payment providers stay with those who talk to them.
+#[test]
+fn only_three_services_get_the_keys_of_the_payment_providers() {
+    let compose = read_repo_file("docker-compose.yml");
+    let with_keys: Vec<_> = compose
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.starts_with(' ') && name.starts_with("rust-"))
+        .filter(|name| inherits(&service_block(&compose, name), "payments-environment"))
+        .collect();
+    assert_eq!(
+        with_keys,
+        [
+            "rust-api-gateway",
+            "rust-admin-api",
+            "rust-scheduler-worker"
+        ]
+    );
+    let secrets = |text: &str| text.matches("STRIPE_SECRET_KEY:").count();
+    assert_eq!(secrets(&compose), 1, "nowhere outside the shared block");
+}
+
 #[test]
 fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
     let compose = read_repo_file("docker-compose.yml");
@@ -70,7 +103,7 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
     for (service, audience) in verifier_services {
         let block = service_block(&compose, service);
         assert!(
-            block.contains("<<: *auth-verifier-environment"),
+            inherits(&block, "auth-verifier-environment"),
             "{service} must inherit public verification keys"
         );
         assert!(
@@ -192,7 +225,7 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
     ] {
         assert!(
             block.contains("<<: *database-dependencies")
-                && block.contains("<<: *auth-verifier-environment")
+                && inherits(block, "auth-verifier-environment")
                 && block.contains(&format!("AUTH_EXPECTED_AUDIENCE: {audience}"))
                 && block.contains("DATABASE_URL: \"${DATABASE_URL_INTERNAL:?"),
             "{service} must be migration-gated, PostgreSQL-backed, and audience-bound"

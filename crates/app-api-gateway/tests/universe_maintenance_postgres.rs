@@ -64,6 +64,7 @@ async fn maintenance_blocks_play_and_not_staff_or_account_routes() {
         "/api/users/me",
         "/api/privacy/requests",
         "/api/privacy/consents",
+        "/api/mcp/tokens",
     ] {
         let (status, body) = call(&app, "GET", uri, &ada, None).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
@@ -225,12 +226,17 @@ async fn no_route_of_play_is_open_while_the_universe_is_not() {
             rule.policy == ActorPolicy::Player
                 || matches!(rule.policy, ActorPolicy::SelfOrAdminPath { .. })
         })
-        // Signing in and out, privacy requests, the list that shows the state
-        // and the account itself.
+        // Signing in and out, privacy requests, the list that shows the state,
+        // the access of apps and the account itself.
         .filter(|rule| {
-            !["/api/auth/", "/api/privacy/", "/api/universe"]
-                .iter()
-                .any(|open| rule.path.starts_with(open))
+            ![
+                "/api/auth/",
+                "/api/mcp/tokens",
+                "/api/privacy/",
+                "/api/universe",
+            ]
+            .iter()
+            .any(|open| rule.path.starts_with(open))
                 && rule.path != "/api/users/me"
         })
         .collect();

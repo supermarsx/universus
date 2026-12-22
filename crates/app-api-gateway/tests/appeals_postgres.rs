@@ -2,6 +2,7 @@
 //! any answer that somebody else was flagged.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use app_api_gateway::accounts::AccountRepository;
 use app_api_gateway::auth_guard::with_client_address;
@@ -23,6 +24,8 @@ struct Site {
     database: Database,
     sql: tokio_postgres::Client,
     _db: TestDatabase,
+    /// Each appeal comes from another address: one may send five an hour.
+    appeals: AtomicU8,
 }
 
 struct Player {
@@ -55,10 +58,16 @@ impl Site {
             database,
             sql: db.client().await,
             _db: db,
+            appeals: AtomicU8::new(1),
         }
     }
 
     async fn send(&self, route: &str, token: Option<&str>, body: Value) -> (u16, Value, String) {
+        let host = match route {
+            "POST /api/appeals" => self.appeals.fetch_add(1, Ordering::Relaxed),
+            _ => 1,
+        };
+        let address = &format!("198.51.100.{host}");
         let ((status, access), body) =
             platform_testkit::solving_challenges(body, |body| async move {
                 let (method, path) = route.split_once(' ').unwrap();
@@ -66,7 +75,7 @@ impl Site {
                     .method(method)
                     .uri(path)
                     .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-forwarded-for", "198.51.100.1");
+                    .header("x-forwarded-for", address);
                 if let Some(token) = token {
                     request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
                 }

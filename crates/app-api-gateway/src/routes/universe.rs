@@ -96,11 +96,13 @@ pub fn router() -> Router {
 // ---------------------------------------------------------------------------
 
 /// What works in every state of a universe: signing in and out, privacy
-/// requests, the list that shows the state, unsubscribing and the reports of
-/// providers.
+/// requests, the list that shows the state, unsubscribing, taking an app its
+/// access away and the reports of providers. Payments wait: what was paid
+/// arrives by the report of the provider.
 const ALWAYS_OPEN: &[&str] = &[
     "/api/auth/",
     "/api/communications/unsubscribe",
+    "/api/mcp/tokens",
     "/api/privacy/",
     "/api/universe",
     "/api/webhooks/",

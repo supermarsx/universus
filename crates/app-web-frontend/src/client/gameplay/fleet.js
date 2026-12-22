@@ -2,8 +2,8 @@
   // --- Fleets ---------------------------------------------------------------
 
   /**
-   * Missions a player can order alone, with the targets they can have. Joint
-   * attacks get an entry here, and their groups a panel, once their routes exist.
+   * Missions a player can choose, with the targets they can have. Several
+   * players attack together from the panel of joint attacks (joint.js).
    */
   const MISSIONS = {
     transport: { kinds: ['planet', 'moon'] },
@@ -13,7 +13,8 @@
     harvest: { kinds: ['debris'], needs: 'recycler' },
     colonize: { kinds: ['empty_coordinate'], needs: 'colony_ship' },
     expedition: { kinds: ['expedition_slot'] },
-    destroy: { kinds: ['moon'], needs: 'deathstar' }
+    destroy: { kinds: ['moon'], needs: 'deathstar' },
+    acs_defend: { kinds: ['planet', 'moon'], holds: true }
   };
   const isFlying = (fleet) => ['outbound', 'holding', 'returning'].includes(fleet.status);
   const placeKind = (kind) => named(`gameplay.kind.${kind}`, kind);
@@ -52,19 +53,23 @@
   const routeEnd = (text, kind) => `<span class="route-end">${icon(kind === 'moon' ? 'moons' : kind === 'debris' ? 'debris' : 'planet')}<span class="sr-only">${escapeHtml(placeKind(kind))}</span>${escapeHtml(text)}</span>`;
 
   /**
-   * Hostile fleets and missiles on their way here, from the notices the player
-   * got at their launch: no route lists them. A recall is not told.
+   * Hostile fleets and missiles on their way here. A fleet that turns back
+   * leaves the list. Missiles cannot, so their notice stays true.
    */
   async function incomingAttacks() {
-    const notices = await api('/api/notifications?limit=100');
-    return notices.filter((notice) => ['incoming_attack', 'incoming_missiles'].includes(notice.metadata?.event) && numeric(notice.metadata.arrivesAt) * 1000 > Date.now())
-      .map((notice) => ({ ...notice.metadata, at: numeric(notice.metadata.arrivesAt) })).sort((a, b) => a.at - b.at);
+    const [incoming, notices] = await Promise.all([api('/api/fleet/incoming'), api('/api/notifications?limit=100')]);
+    const fleets = incoming.attacks.map((attack) => ({ ...attack, at: numeric(attack.arrivesAt), origins: attack.fleets.map((fleet) => fleet.origin) }));
+    const missiles = notices.map((notice) => notice.metadata).filter((notice) => notice?.event === 'incoming_missiles' && numeric(notice.arrivesAt) > numeric(incoming.now))
+      .map((notice) => ({ missiles: true, target: notice.target, ownTarget: true, at: numeric(notice.arrivesAt), origins: [notice.origin] }));
+    return [...fleets, ...missiles].sort((a, b) => a.at - b.at);
   }
   function incomingItem(attack) {
-    const missiles = attack.event === 'incoming_missiles';
-    return `<li class="movement is-incoming"><span class="order-icon mission-attack">${icon(missiles ? 'missiles' : 'm-attack')}</span><div class="movement-text"><strong>${escapeHtml(missiles ? t('gameplay.direction.missiles') : t('gameplay.direction.hostile'))}</strong> ${directionChip('incoming')}</div><div class="movement-route">${routeEnd(place(attack.origin), attack.origin.kind)}<span class="route-line" aria-hidden="true"></span>${routeEnd(place(attack.target), attack.target.kind)}</div><div class="movement-time"><time class="queue-time" data-ends="${attack.at * 1000}">${escapeHtml(formatDuration(Math.max(0, attack.at - Date.now() / 1000)))}</time><small>${escapeHtml(t('gameplay.fleet.there_at', { time: shortMoment(attack.at) }))}</small></div></li>`;
+    const { missiles } = attack;
+    const count = attack.origins.length;
+    const title = missiles ? t('gameplay.direction.missiles') : count > 1 ? t('gameplay.direction.hostile_joint', { count }) : t('gameplay.direction.hostile');
+    return `<li class="movement is-incoming"><span class="order-icon mission-attack">${icon(missiles ? 'missiles' : 'm-attack')}</span><div class="movement-text"><strong>${escapeHtml(title)}</strong> ${directionChip('incoming')}${attack.ownTarget ? '' : `<small>${escapeHtml(t('gameplay.direction.at_ally'))}</small>`}</div><div class="movement-route"><span class="route-ends">${attack.origins.map((origin) => routeEnd(place(origin), origin.kind)).join('')}</span><span class="route-line" aria-hidden="true"></span>${routeEnd(place(attack.target), attack.target.kind)}</div><div class="movement-time"><time class="queue-time" data-ends="${attack.at * 1000}">${escapeHtml(formatDuration(Math.max(0, attack.at - Date.now() / 1000)))}</time><small>${escapeHtml(t('gameplay.fleet.there_at', { time: shortMoment(attack.at) }))}</small></div></li>`;
   }
-  const incomingPanel = (attacks) => (attacks.length ? `<section class="panel incoming"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.direction.title'))}</h2><span class="count-badge">${formatNumber(attacks.length)}</span></div><ul class="movements">${attacks.map(incomingItem).join('')}</ul><p class="field-hint">${escapeHtml(t('gameplay.direction.note'))}</p></section>` : '');
+  const incomingPanel = (attacks) => (attacks.length ? `<section class="panel incoming"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.direction.title'))}</h2><span class="count-badge">${formatNumber(attacks.length)}</span></div><ul class="movements">${attacks.map(incomingItem).join('')}</ul></section>` : '');
 
   function movementItem(fleet) {
     const back = fleet.status === 'returning';
@@ -72,7 +77,7 @@
     const total = Math.max(1, numeric(fleet.phaseDueAt) - numeric(from));
     const left = Math.max(0, numeric(fleet.etaSeconds));
     const name = missionName(fleet.mission);
-    return `<li class="movement${back ? ' is-back' : ''}" data-fleet="${escapeHtml(fleet.fleetId)}"><span class="order-icon mission-${escapeHtml(fleet.mission)}">${icon(MISSIONS[fleet.mission] ? `m-${fleet.mission}` : 'fleet')}</span><div class="movement-text"><strong>${escapeHtml(name)}</strong> ${directionChip(fleet.status)}<small>${escapeHtml(t('gameplay.fleet.ships', { count: numeric(fleet.totalShips) }))}</small></div><div class="movement-route">${routeEnd(fleet.origin, fleet.originKind)}<progress max="100" value="${Math.min(100, (1 - left / total) * 100)}" aria-hidden="true"></progress>${routeEnd(fleet.destination, fleet.targetKind)}</div><div class="movement-time"><time class="queue-time" data-ends="${Date.now() + left * 1000}">${escapeHtml(formatDuration(left))}</time><small>${escapeHtml(t({ outbound: 'gameplay.fleet.there_at', holding: 'gameplay.fleet.leaves_at', returning: 'gameplay.fleet.home_at' }[fleet.status], { time: shortMoment(fleet.phaseDueAt) }))}</small></div><div class="movement-actions"><button type="button" class="secondary compact-button" data-details="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.details_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.details'))}</button>${fleet.status === 'outbound' ? `<button type="button" class="secondary compact-button" data-recall="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.recall_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.fleet.recall'))}</button>` : ''}</div></li>`;
+    return `<li class="movement${back ? ' is-back' : ''}" data-fleet="${escapeHtml(fleet.fleetId)}"><span class="order-icon mission-${escapeHtml(fleet.mission)}">${icon(missionIcon(fleet.mission))}</span><div class="movement-text"><strong>${escapeHtml(name)}</strong> ${directionChip(fleet.status)}<small>${escapeHtml(t('gameplay.fleet.ships', { count: numeric(fleet.totalShips) }))}</small></div><div class="movement-route">${routeEnd(fleet.origin, fleet.originKind)}<progress max="100" value="${Math.min(100, (1 - left / total) * 100)}" aria-hidden="true"></progress>${routeEnd(fleet.destination, fleet.targetKind)}</div><div class="movement-time"><time class="queue-time" data-ends="${Date.now() + left * 1000}">${escapeHtml(formatDuration(left))}</time><small>${escapeHtml(t({ outbound: 'gameplay.fleet.there_at', holding: 'gameplay.fleet.leaves_at', returning: 'gameplay.fleet.home_at' }[fleet.status], { time: shortMoment(fleet.phaseDueAt) }))}</small></div><div class="movement-actions"><button type="button" class="secondary compact-button" data-details="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.details_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.details'))}</button>${fleet.status === 'outbound' && fleet.mission === 'attack' ? `<button type="button" class="secondary compact-button" data-together="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.joint.open_named', { place: fleet.destination }))}">${escapeHtml(t('gameplay.joint.open'))}</button>` : ''}${fleet.status === 'outbound' || (fleet.status === 'holding' && fleet.mission === 'acs_defend') ? `<button type="button" class="secondary compact-button" data-recall="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.recall_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.fleet.recall'))}</button>` : ''}</div></li>`;
   }
   const movementList = (fleets) => `<ul class="movements">${fleets.map(movementItem).join('')}</ul>`;
 
@@ -132,18 +137,18 @@
   }
 
   async function fleetState() {
-    const [planets, moons, fleets, attacks] = await Promise.all([api('/api/planets'), api('/api/moons'), api('/api/fleet'), incomingAttacks()]);
+    const [planets, moons, fleets, attacks, groups] = await Promise.all([api('/api/planets'), api('/api/moons'), api('/api/fleet'), incomingAttacks(), api('/api/acs')]);
     const places = planets.flatMap((planet) => {
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       return [{ ...planet, key: `planet-${planet.id}`, kind: 'planet', planetId: planet.id }, ...(moon ? [{ ...moon, key: `moon-${moon.id}`, kind: 'moon', planetId: planet.id }] : [])];
     });
-    return { places, fleets, attacks };
+    return { places, fleets, attacks, groups };
   }
 
-  const movementPanels = ({ fleets, attacks }) => {
+  const movementPanels = ({ fleets, attacks, groups }) => {
     const flying = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
     const past = fleets.filter((fleet) => !isFlying(fleet)).slice(0, 10);
-    return `${incomingPanel(attacks)}<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.fleet.under_way'))}</h2>${flying.length ? `<span class="count-badge">${formatNumber(flying.length)}</span>` : ''}</div>${flying.length ? movementList(flying) : emptyState(t('gameplay.fleet.none'))}</section>
+    return `${incomingPanel(attacks)}${jointPanel(groups)}<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.fleet.under_way'))}</h2>${flying.length ? `<span class="count-badge">${formatNumber(flying.length)}</span>` : ''}</div>${flying.length ? movementList(flying) : emptyState(t('gameplay.fleet.none'))}</section>
       ${past.length ? `<details class="panel past-flights"><summary><h2>${escapeHtml(t('gameplay.fleet.past'))}</h2></summary>${dataTable({
         caption: t('gameplay.fleet.past_caption'), rows: past, empty: '', columns: [
           { label: t('gameplay.fleet.mission'), value: (fleet) => missionName(fleet.mission) },
@@ -161,6 +166,7 @@
     try {
       const state = await fleetState();
       root._fleet.places = state.places;
+      root._fleet.groups = state.groups;
       const panel = $('#fleet-movements', root);
       const wasOpen = $('details', panel)?.open;
       panel._focus = describeFocus(panel);
@@ -168,6 +174,7 @@
       if (wasOpen) $('details', panel)?.setAttribute('open', '');
       restoreFocus(panel);
       startCountdowns(panel, soon(() => refreshFleet(root)));
+      root._fleet.checkGroup();
       root._fleet.drawCounts();
     } catch (error) { notify({ tone: 'warn', id: 'fleet-refresh', text: error.message }); }
   }
@@ -195,21 +202,24 @@
               <div class="field origin-field"><label for="fleet-origin">${escapeHtml(t('gameplay.fleet.from'))}</label><select id="fleet-origin" name="origin">${places.map((item) => `<option value="${escapeHtml(item.key)}"${item === from ? ' selected' : ''}>${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('')}</select></div>
               <ul class="ship-grid" id="ship-grid"></ul><p class="field-hint" id="no-ships" hidden>${escapeHtml(t('gameplay.fleet.none_here'))} <a href="/shipyard">${escapeHtml(t('page.shipyard'))}</a></p></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.fleet.where'))}</h2>
-              <fieldset><legend>${escapeHtml(t('gameplay.fleet.mission'))}</legend><div class="mission-grid">${Object.keys(MISSIONS).map((name) => `<label class="mission-choice mission-${name}"><input type="radio" name="mission" value="${name}"${name === mission ? ' checked' : ''}>${icon(`m-${name}`)}<span>${escapeHtml(missionName(name))}</span></label>`).join('')}</div></fieldset>
+              <div id="joined-target" class="callout" role="status" hidden></div>
+              <div id="free-target"><fieldset><legend>${escapeHtml(t('gameplay.fleet.mission'))}</legend><div class="mission-grid">${Object.keys(MISSIONS).map((name) => `<label class="mission-choice mission-${name}"><input type="radio" name="mission" value="${name}"${name === mission ? ' checked' : ''}>${icon(missionIcon(name))}<span>${escapeHtml(missionName(name))}</span></label>`).join('')}</div></fieldset>
               <p class="mission-about" id="mission-about" aria-live="polite"></p>
               <div class="target-row">${number('galaxy', t('gameplay.galaxy.galaxy'), target?.galaxy ?? from.galaxy, 'required')}${number('system', t('gameplay.galaxy.system'), target?.system ?? from.system, 'required')}${number('position', t('gameplay.galaxy.position'), target?.position ?? '', 'required')}<div class="field own-target"><label for="fleet-own">${escapeHtml(t('gameplay.fleet.own_target'))}</label><select id="fleet-own"><option value="">${escapeHtml(t('gameplay.fleet.choose'))}</option>${targets}</select></div></div>
-              <fieldset id="kind-choice" class="segmented"><legend>${escapeHtml(t('gameplay.fleet.target'))}</legend>${['planet', 'moon'].map((kind) => `<label><input type="radio" name="kind" value="${kind}"${(wanted.get('kind') === 'moon') === (kind === 'moon') ? ' checked' : ''}><span>${icon(kind === 'moon' ? 'moons' : 'planet')}${escapeHtml(placeKind(kind))}</span></label>`).join('')}</fieldset></section>
+              <fieldset id="kind-choice" class="segmented"><legend>${escapeHtml(t('gameplay.fleet.target'))}</legend>${['planet', 'moon'].map((kind) => `<label><input type="radio" name="kind" value="${kind}"${(wanted.get('kind') === 'moon') === (kind === 'moon') ? ' checked' : ''}><span>${icon(kind === 'moon' ? 'moons' : 'planet')}${escapeHtml(placeKind(kind))}</span></label>`).join('')}</fieldset>
+              <div class="field hold-field" id="hold-choice" hidden><label for="fleet-hold">${escapeHtml(t('gameplay.fleet.hold'))}</label><input id="fleet-hold" name="hold" type="number" inputmode="numeric" min="1" max="48" step="1" value="1"></div></div></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.fleet.cargo'))}</h2><div class="cargo-row">${['metal', 'crystal', 'deuterium'].map((name) => `<div class="field resource-${name}"><label for="fleet-${name}">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</label><div class="with-button"><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><button type="button" class="secondary compact-button" data-load="${name}" aria-label="${escapeHtml(t('gameplay.fleet.load_named', { name: RESOURCE_LABELS[name]() }))}">${escapeHtml(t('gameplay.fleet.load'))}</button></div></div>`).join('')}</div>
               <div class="field speed-field"><label for="fleet-speed">${escapeHtml(t('gameplay.fleet.speed'))} <output for="fleet-speed" id="fleet-speed-text"></output></label><input id="fleet-speed" name="speed" type="range" min="10" max="100" step="10" value="100"></div></section>
           </div>
           <aside class="panel fleet-summary" aria-labelledby="summary-title"><h2 id="summary-title">${escapeHtml(t('gameplay.fleet.summary'))}</h2><div id="flight-plan"></div><p class="form-feedback" role="status"></p><button type="submit" class="wide">${icon('fleet')}<span>${escapeHtml(t('gameplay.fleet.send'))}</span></button></aside>
         </form>`;
       const form = $('#fleet-form', root);
-      const state = { places, outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
+      const state = { places, groups: movements.groups, group: null, outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
       root._fleet = state;
       wireFleetForm(root, form, state);
       startCountdowns($('#fleet-movements', root), soon(() => refreshFleet(root)));
       finish(root);
+      if (wanted.get('join')) state.joinIn(wanted.get('join'));
     } catch (error) { failure(root, error, reload); }
   }
 
@@ -226,23 +236,33 @@
       return kinds.length > 1 ? fields.kind.value : kinds[0];
     };
 
-    /** The order as the server wants it, without its id. */
+    const missionOf = () => (state.group ? 'acs_join' : fields.mission.value);
+
+    /** The order as the server wants it, without its id. A joint attack knows its target. */
     function order() {
       const from = origin();
-      return {
-        mission: fields.mission.value,
+      const fleet = {
         sourceKind: from.kind, originPlanetId: String(from.planetId), ...(from.kind === 'moon' ? { originMoonId: String(from.id) } : {}),
-        targetKind: kindOf(), targetGalaxy: Math.floor(numeric(fields.galaxy.value)), targetSystem: Math.floor(numeric(fields.system.value)), targetPosition: Math.floor(numeric(fields.position.value)),
         ships: counts().map((ship) => ({ shipType: camel(ship.key), count: ship.count })),
         cargo: Object.fromEntries(['metal', 'crystal', 'deuterium'].map((name) => [name, Math.floor(numeric(fields[name].value))])),
-        speedPercent: numeric(fields.speed.value), holdSeconds: 0
+        speedPercent: numeric(fields.speed.value)
+      };
+      if (state.group) return fleet;
+      const mission = missionOf();
+      return {
+        ...fleet, mission,
+        targetKind: kindOf(), targetGalaxy: Math.floor(numeric(fields.galaxy.value)), targetSystem: Math.floor(numeric(fields.system.value)), targetPosition: Math.floor(numeric(fields.position.value)),
+        holdSeconds: MISSIONS[mission].holds ? Math.floor(numeric(fields.hold.value)) * 3600 : 0
       };
     }
+    const path = (action) => (state.group ? `/api/acs/${id(state.group.groupId)}/${action === 'send' ? 'join' : action}` : `/api/fleet/${action}`);
 
     /** What is still missing before the server can be asked. */
     function problem(wanted) {
-      const { needs } = MISSIONS[wanted.mission];
       if (!wanted.ships.length) return t('gameplay.fleet.pick_ships');
+      if (state.group) return '';
+      const { needs, holds } = MISSIONS[wanted.mission];
+      if (holds && !(wanted.holdSeconds >= 3600 && wanted.holdSeconds <= 48 * 3600)) return t('gameplay.fleet.pick_hold');
       if (needs && !counts().some((ship) => ship.key === needs)) return t('gameplay.fleet.needs_ship', { name: unitName(needs) });
       if (!wanted.targetGalaxy || !wanted.targetSystem || !wanted.targetPosition) return t('gameplay.fleet.pick_target');
       return '';
@@ -271,7 +291,7 @@
       plan.setAttribute('aria-busy', 'true');
       const chance = wanted.mission === 'destroy'
         ? captureApi(`/api/moons/destroy-chance?galaxy=${wanted.targetGalaxy}&system=${wanted.targetSystem}&position=${wanted.targetPosition}&deathstars=${counts().find((ship) => ship.key === 'deathstar')?.count ?? 1}`) : null;
-      const [answer, odds] = await Promise.all([captureApi('/api/fleet/preview', { method: 'POST', body: jsonBody(wanted) }), chance]);
+      const [answer, odds] = await Promise.all([captureApi(path('preview'), { method: 'POST', body: jsonBody(wanted) }), chance]);
       if (mine !== round) return;
       plan.setAttribute('aria-busy', 'false');
       if (!answer.ok) {
@@ -282,7 +302,7 @@
       const trip = answer.value;
       flight = { ...trip, offset: numeric(trip.now) - Date.now() / 1000, returnAfter: trip.returnsAt ? trip.returnsAt - trip.now : 0 };
       const row = (symbol, label, value) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`;
-      plan.innerHTML = `<p class="arrival"><span>${escapeHtml(t('gameplay.fleet.arrives'))}</span><strong data-arrival></strong><small>${escapeHtml(t('gameplay.fleet.after', { time: formatDuration(trip.durationSeconds) }))}</small></p><dl class="plan-facts">${trip.returnsAt ? row('m-return', t('gameplay.fleet.back_at'), '<span data-return></span>') : row('m-deploy', t('gameplay.fleet.back_at'), escapeHtml(t('gameplay.fleet.stays')))}${row('deuterium', t('gameplay.fleet.fuel'), formatNumber(trip.fuelRequired))}${row('m-transport', t('gameplay.fleet.free_cargo'), escapeHtml(t('gameplay.of', { amount: numeric(trip.freeCargo), total: numeric(trip.cargoCapacity) })))}${row('galaxy', t('gameplay.fleet.distance'), formatNumber(trip.distance))}${odds?.ok ? row('m-destroy', t('gameplay.fleet.destroy_chance'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.destroyChancePercent) }))) + row('u-deathstar', t('gameplay.fleet.deathstar_risk'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.deathstarLossPercent) }))) : ''}</dl>`;
+      plan.innerHTML = `<p class="arrival"><span>${escapeHtml(t('gameplay.fleet.arrives'))}</span><strong data-arrival></strong><small>${escapeHtml(t('gameplay.fleet.after', { time: formatDuration(trip.durationSeconds) }))}</small></p><dl class="plan-facts">${trip.returnsAt ? row('m-return', t('gameplay.fleet.back_at'), '<span data-return></span>') : row('m-deploy', t('gameplay.fleet.back_at'), escapeHtml(t('gameplay.fleet.stays')))}${trip.latestDepartureAt ? row('clock', t('gameplay.joint.latest_departure'), escapeHtml(shortMoment(trip.latestDepartureAt))) : ''}${row('deuterium', t('gameplay.fleet.fuel'), formatNumber(trip.fuelRequired))}${row('m-transport', t('gameplay.fleet.free_cargo'), escapeHtml(t('gameplay.of', { amount: numeric(trip.freeCargo), total: numeric(trip.cargoCapacity) })))}${row('galaxy', t('gameplay.fleet.distance'), formatNumber(trip.distance))}${odds?.ok ? row('m-destroy', t('gameplay.fleet.destroy_chance'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.destroyChancePercent) }))) + row('u-deathstar', t('gameplay.fleet.deathstar_risk'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.deathstarLossPercent) }))) : ''}</dl>`;
       plan.dataset.ready = 'true';
       drawClock();
     }
@@ -306,10 +326,36 @@
       const mission = fields.mission.value;
       $('#mission-about', form).textContent = described(`gameplay.mission_about.${mission}`);
       $('#kind-choice', form).hidden = MISSIONS[mission].kinds.length < 2;
+      $('#hold-choice', form).hidden = !MISSIONS[mission].holds;
       // The place behind the last planet belongs to expeditions alone.
       if (mission === 'expedition') { fields.position.value = state.outside; } else if (numeric(fields.position.value) === state.outside) fields.position.value = '';
       fields.position.readOnly = mission === 'expedition';
     }
+    /** The form for a fleet that joins, or the usual one again. */
+    function drawGroup() {
+      const { group } = state;
+      const joined = $('#joined-target', form);
+      $('#free-target', form).hidden = Boolean(group);
+      joined.hidden = !group;
+      joined.innerHTML = group ? `<p><strong>${escapeHtml(t('gameplay.joint.joining', { place: place(group.target), kind: placeKind(group.target.kind) }))}</strong><br>${escapeHtml(t('gameplay.joint.joining_text', { time: shortMoment(group.arrivesAt), latest: shortMoment(group.latestArrivalAt) }))}</p><button type="button" class="secondary compact-button" data-leave>${escapeHtml(t('gameplay.joint.leave_form'))}</button>` : '';
+      $('[type="submit"] span', form).textContent = group ? t('gameplay.joint.join') : t('gameplay.fleet.send');
+      plansSoon();
+    }
+    state.joinIn = (wanted) => {
+      state.group = state.groups.find((group) => String(group.groupId) === String(wanted) && group.role === 'invited') || null;
+      drawGroup();
+      if (!state.group) return notify({ tone: 'warn', id: 'joint', text: t('gameplay.joint.over') });
+      form.scrollIntoView({ block: 'start' });
+      fields.origin.focus({ preventScroll: true });
+    };
+    /** Times of the group can have moved, and it can be over. */
+    state.checkGroup = () => {
+      if (!state.group) return;
+      const { groupId } = state.group;
+      state.group = state.groups.find((group) => group.groupId === groupId && group.role === 'invited') || null;
+      if (!state.group) notify({ tone: 'warn', id: 'joint', text: t('gameplay.joint.over') });
+      drawGroup();
+    };
     const drawSpeed = () => { $('#fleet-speed-text', form).textContent = t('gameplay.percent', { percent: numeric(fields.speed.value) }); };
 
     form.addEventListener('input', (event) => {
@@ -339,6 +385,7 @@
       if (button.dataset.all) fill($(`[data-ship="${button.dataset.all}"]`, form), true);
       else if (button.id === 'fleet-all' || button.id === 'fleet-none') $$('[data-ship]', form).forEach((input) => fill(input, button.id === 'fleet-all'));
       else if (button.dataset.load) loadCargo(button.dataset.load);
+      else if (button.hasAttribute('data-leave')) { state.group = null; drawGroup(); }
       else return;
       plansSoon();
     });
@@ -362,14 +409,15 @@
       withButtonLock($('[type="submit"]', form), async () => {
         feedback(form, '');
         try {
-          const answer = await send('/api/fleet/send', { ...wanted, commandId: commands.idFor(wanted) });
+          const answer = await send(path('send'), { ...wanted, commandId: commands.idFor({ ...wanted, group: state.group?.groupId }) });
           commands.settled();
-          notify({ tone: 'good', id: 'fleet', title: t('gameplay.fleet.sent'), text: t('gameplay.fleet.sent_text', { mission: missionName(wanted.mission), place: answer.fleet.destination, time: shortMoment(answer.fleet.arrivesAt) }) });
+          notify({ tone: 'good', id: 'fleet', title: t('gameplay.fleet.sent'), text: t('gameplay.fleet.sent_text', { mission: missionName(answer.fleet.mission), place: answer.fleet.destination, time: shortMoment(answer.fleet.arrivesAt) }) });
         } catch (error) {
           commands.settled(error);
           return feedback(form, error.message, true);
         }
         [...$$('[data-ship]', form), fields.metal, fields.crystal, fields.deuterium].forEach((input) => { input.value = ''; });
+        if (state.group) { state.group = null; drawGroup(); }
         shell.refresh();
         await refreshFleet(root);
       });

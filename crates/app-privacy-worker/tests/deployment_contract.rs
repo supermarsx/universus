@@ -76,7 +76,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
 
     for required in [
         "rust-privacy-worker:\n        condition: service_healthy",
-        "<<: *auth-verifier-environment",
+        "<<: [*auth-verifier-environment, *payments-environment]",
         "AUTH_EXPECTED_AUDIENCE: app-api-gateway",
         "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker",
         "AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?",
@@ -95,7 +95,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
 
     for required in [
         "<<: *database-dependencies",
-        "<<: *auth-verifier-environment",
+        "<<: [*auth-verifier-environment, *payments-environment]",
         "AUTH_EXPECTED_AUDIENCE: app-admin-api",
         "PORT: 3001",
         "DATABASE_URL: \"${DATABASE_URL_INTERNAL:?",

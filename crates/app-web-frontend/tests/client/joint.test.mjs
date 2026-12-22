@@ -1,0 +1,81 @@
+// Joint attacks and incoming fleets as src/client/gameplay shows them. Run by
+// tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const texts = JSON.parse(read('locales/en-US/gameplay.json'));
+
+/** The functions of the fleet page, with the answers of the API as given. */
+function page(answers) {
+  const t = (key, values = {}) => {
+    assert.ok(key in texts, key);
+    const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+    return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+  };
+  const known = {
+    document: { addEventListener: () => {} }, window: {}, t, texts,
+    api: async (path) => { assert.ok(path in answers, path); return structuredClone(answers[path]); },
+    icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, escapeHtml: (value) => String(value).replaceAll('<', '&lt;'),
+    pretty: String, formatNumber: String, formatDuration: (value) => `${Math.round(value)}s`,
+    language: 'en-US', shortMoment: (value) => `at ${value}`, listFormat: new Intl.ListFormat('en-US')
+  };
+  const place = (at) => `[${at.galaxy}:${at.system}:${at.position}]`;
+  const named = (key, value) => (texts[key] ? t(key) : value);
+  const names = { ...known, place, named, missionName: (value) => named(`gameplay.mission.${value}`, value) };
+  return new Function(...Object.keys(names), `${read('src/client/gameplay/fleet.js')}\n${read('src/client/gameplay/joint.js')}
+    return { incomingAttacks, incomingPanel, jointPanel, movementItem };`)(...Object.values(names));
+}
+
+const at = (position, kind = 'planet') => ({ kind, galaxy: 3, system: 77, position });
+const missiles = (arrivesAt) => ({ metadata: { event: 'incoming_missiles', arrivesAt, origin: at(4), target: at(7) } });
+
+test('the list of incoming fleets is that of the route, not of old notices', async () => {
+  const stale = { metadata: { event: 'incoming_attack', arrivesAt: 5000, origin: at(5), target: at(7) } };
+  const answers = {
+    '/api/fleet/incoming': { now: 1000, attacks: [{ arrivesAt: 3000, target: at(7), ownTarget: true, fleets: [{ fleetId: '1', origin: at(5) }, { fleetId: '2', origin: at(6, 'moon') }] }] },
+    '/api/notifications?limit=100': [stale, missiles(2000), missiles(900), { metadata: null }]
+  };
+  const { incomingAttacks, incomingPanel } = page(answers);
+  const shown = await incomingAttacks();
+  assert.deepEqual(shown.map((attack) => [attack.at, Boolean(attack.missiles)]), [[2000, true], [3000, false]]);
+  const html = incomingPanel(shown);
+  assert.match(html, /2 hostile fleets together/);
+  assert.match(html, /\[3:77:5\]/);
+  assert.match(html, /\[3:77:6\]/);
+  // The attack was recalled: nothing of it is left, whatever the notices say.
+  answers['/api/fleet/incoming'].attacks = [];
+  answers['/api/notifications?limit=100'] = [stale];
+  assert.equal(incomingPanel(await incomingAttacks()), '');
+});
+
+test('each role in a joint attack has its own buttons', () => {
+  const { jointPanel } = page({});
+  const group = (role) => ({
+    groupId: '9', role, target: at(7), now: 1000, arrivesAt: 1500, latestArrivalAt: 1600, maxParticipants: 5,
+    members: [{ username: '<b>Lead', leads: true, takingPart: true }, { username: 'Gone', leads: false, takingPart: false }],
+    ...(role === 'leader' ? { invitations: [{ username: 'Asked', status: 'open' }, { username: 'No', status: 'declined' }] } : {})
+  });
+  const buttons = (role) => [...jointPanel([group(role)]).matchAll(/data-joint-(\w+)=/g)].map((found) => found[1]);
+  assert.deepEqual(buttons('leader'), ['invite']);
+  assert.deepEqual(buttons('member'), []);
+  assert.deepEqual(buttons('invited'), ['join', 'decline']);
+  const html = jointPanel([group('leader')]);
+  assert.match(html, /&lt;b>Lead<\/span> <small>leads/);
+  assert.match(html, /Gone<\/span> <small>turned back/);
+  assert.match(html, /Invited: Asked</);
+  assert.equal(jointPanel([]), '');
+});
+
+test('a single attack can become a joint one, and a holding defence be recalled', () => {
+  const { movementItem } = page({});
+  const fleet = (mission, status) => movementItem({ fleetId: '1', mission, status, origin: '[1:1:1]', destination: '[1:1:2]', departedAt: 1, arrivesAt: 2, phaseDueAt: 3, etaSeconds: 1, totalShips: 1 });
+  const has = (html) => [html.includes('data-together'), html.includes('data-recall')];
+  assert.deepEqual(has(fleet('attack', 'outbound')), [true, true]);
+  assert.deepEqual(has(fleet('attack', 'returning')), [false, false]);
+  assert.deepEqual(has(fleet('acs_attack', 'outbound')), [false, true]);
+  assert.deepEqual(has(fleet('acs_defend', 'holding')), [false, true]);
+  assert.deepEqual(has(fleet('expedition', 'holding')), [false, false]);
+});

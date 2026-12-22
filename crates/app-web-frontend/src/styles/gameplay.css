@@ -129,7 +129,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .movement + .movement { border-block-start: 1px solid var(--line); }
 .movement .order-icon { width: 2.5rem; height: 2.5rem; }
 .movement .order-icon .icon { width: 1.35rem; height: 1.35rem; }
-:is(.mission-attack, .mission-destroy) { --tone: var(--danger); }
+:is(.mission-attack, .mission-destroy, .mission-acs_attack, .mission-acs_join) { --tone: var(--danger); }
 .mission-espionage { --tone: var(--ice); }
 .mission-harvest { --tone: var(--metal); }
 .mission-colonize { --tone: var(--good); }
@@ -139,6 +139,14 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .incoming { border-block-start-color: var(--danger); }
 .route-line { border-block-start: 2px dashed var(--danger); }
 .movement-text small { display: block; }
+.route-ends { display: grid; }
+.joint-attack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-4); padding: .65rem 0; }
+.joint-attack + .joint-attack { border-block-start: 1px solid var(--line); }
+.joint-attack .movement-actions { grid-column: 2 / 4; }
+.joint-attack .movement-actions:empty { display: none; }
+.joint-members { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); margin: var(--space-1) 0 0; padding: 0; list-style: none; font-size: var(--text-s); }
+.joint-members small { display: inline; color: var(--muted); }
+.hold-field { max-width: 16rem; margin-block-start: var(--space-3); }
 .movement-text .status-chip { vertical-align: 1px; }
 .movement-route { display: grid; grid-template-columns: auto minmax(2rem, 1fr) auto; align-items: center; gap: var(--space-2); font-size: var(--text-s); }
 .movement-route progress { height: 2px; }

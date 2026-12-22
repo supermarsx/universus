@@ -8,6 +8,7 @@ pub(super) const VIEWS: &str = concat!(
     include_str!("research.js"),
     include_str!("shipyard.js"),
     include_str!("fleet.js"),
+    include_str!("joint.js"),
     include_str!("galaxy.js"),
     include_str!("moons.js"),
     include_str!("missiles.js"),
