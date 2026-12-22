@@ -23,15 +23,6 @@ try {
   Invoke-CommandStep -Cmd 'cargo test -p platform-scheduler -- --test-threads 1' -Label 'platform-scheduler routing failover'
   Invoke-CommandStep -Cmd 'cargo test -p platform-worker-runtime -- --test-threads 1' -Label 'worker-runtime caps'
 
-  if (-not $NoDocker) {
-    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-      throw 'Docker CLI is required for the adapter-db SQL parity tests.'
-    }
-    Invoke-CommandStep -Cmd 'cargo test -p adapter-db --test sql_adapters -- --test-threads 1' -Label 'adapter-db SQL parity'
-  } else {
-    Write-Host "[step] Skipping adapter-db SQL parity tests (--NoDocker set)"
-  }
-
   Write-Host "Consensus + worker validation completed."
 }
 finally {

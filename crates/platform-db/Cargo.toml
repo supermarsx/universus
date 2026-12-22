@@ -27,6 +27,7 @@ platform-auth = { path = "../platform-auth" }
 adapter-provider-payments = { path = "../adapter-provider-payments" }
 adapter-provider-bot = { path = "../adapter-provider-bot" }
 base64 = "0.22"
+futures-util = { version = "0.3", features = ["sink"] }
 hmac = "0.12"
 rand = "0.8"
 sha2 = "0.10"

@@ -489,7 +489,7 @@ pub(super) async fn read_settings(
 }
 
 /// The permissions of each grant, by universe. `None` is everywhere.
-async fn held_grants(
+pub(super) async fn held_grants(
     client: &impl GenericClient,
     user_id: i32,
 ) -> Result<Vec<(Option<i64>, Vec<String>)>, StaffError> {

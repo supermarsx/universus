@@ -4,13 +4,15 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
-tracing = { workspace = true }
+axum = { workspace = true }
 platform-db = { path = "../platform-db" }
 platform-events = { path = "../platform-events" }
-platform-consensus = { path = "../platform-consensus" }
-platform-sharding = { path = "../platform-sharding" }
 platform-observability = { path = "../platform-observability" }
-platform-worker-runtime = { path = "../platform-worker-runtime" }
-platform-tenancy = { path = "../platform-tenancy" }
 serde_json = "1.0"
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+platform-testkit = { path = "../platform-testkit" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-postgres = "0.7"

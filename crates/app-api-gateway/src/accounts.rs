@@ -22,8 +22,8 @@ use platform_db::{
     AuthAttemptScope, AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy,
     AuthSessionCreateInput, AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView,
     AuthThrottlePolicy, AuthThrottleStatus, CommunicationEvidenceKey, Database, DirectoryError,
-    RegistrationDetails, RegistrationUniverseError, ReservationError, Shard, ShardConnection,
-    ShardRouter, REGISTRATION_TIMEOUT,
+    RegistrationDetails, RegistrationUniverseError, ReservationError, Shard, ShardRouter,
+    ShardSettings, REGISTRATION_TIMEOUT,
 };
 
 /// How long a shard may take to look up a session.
@@ -52,92 +52,24 @@ struct Sharded {
 
 pub type ChosenShard = Arc<OnceLock<Arc<Shard>>>;
 
-/// The databases of the shards, from the environment.
-struct ShardSettings {
-    first: String,
-    others: Vec<ShardConnection>,
-    directory_url: Option<String>,
-}
-
-impl ShardSettings {
-    fn from_environment() -> Result<Self, String> {
-        Self::read(|name| std::env::var(name).ok())
-    }
-
-    fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let text = |name: &str| {
-            variable(name)
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        };
-        let mut others = Vec::new();
-        for entry in text("SHARD_DATABASES")
-            .unwrap_or_default()
-            .split(';')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-        {
-            // Not quoted in the error: it holds a password.
-            let (shard_id, database_url) = entry
-                .split_once('=')
-                .ok_or("SHARD_DATABASES must be a list like shard-2=postgres://...;shard-3=...")?;
-            others.push(ShardConnection {
-                shard_id: shard_id.trim().to_string(),
-                database_url: database_url.trim().to_string(),
-            });
-        }
-        let directory_url = text("DIRECTORY_DATABASE_URL");
-        if !others.is_empty() {
-            if text("SHARDS_EXPERIMENTAL").as_deref() != Some("true") {
-                return Err(
-                    "SHARD_DATABASES names further shards, but only this gateway supports them so \
-                     far: background workers, the admin API and the realtime gateway serve the \
-                     first shard only, so fleets on other shards never arrive and players there \
-                     get no messages, mails or data exports. Remove SHARD_DATABASES, or set \
-                     SHARDS_EXPERIMENTAL=true to try it without real players"
-                        .to_string(),
-                );
-            }
-            if directory_url.is_none() {
-                return Err(
-                    "DIRECTORY_DATABASE_URL is required with SHARD_DATABASES; it may be the same \
-                     as DATABASE_URL"
-                        .to_string(),
-                );
-            }
-        }
-        Ok(Self {
-            first: text("SHARD_ID").unwrap_or_else(|| "shard-1".to_string()),
-            others,
-            directory_url,
-        })
-    }
-
-    /// With one shard only the upkeep of the directory needs the key; without
-    /// it that waits, and signing in says what is missing.
-    fn router(self, first: Database) -> Result<ShardRouter, String> {
-        let email_key = SessionSecurityConfig::from_environment()
-            .map(|security| security.digest_labelled("directory", ""));
-        if self.others.is_empty() && self.directory_url.is_none() {
-            let maintained = email_key.is_ok();
-            let router = ShardRouter::single(&self.first, first, email_key.unwrap_or_default());
-            if maintained {
-                router.spawn_maintenance();
-            }
-            return Ok(router);
-        }
-        let email_key = email_key?;
-        let database_url = std::env::var("DATABASE_URL")
-            .map_err(|_| "DATABASE_URL is required for the first shard".to_string())?;
-        let mut shards = vec![ShardConnection {
-            shard_id: self.first,
-            database_url: database_url.trim().to_string(),
-        }];
-        shards.extend(self.others);
-        let router = ShardRouter::connect(self.directory_url.as_deref(), &shards, email_key)?;
+/// The shards of a service that signs people in. With one shard only the upkeep
+/// of the directory needs the key; without it that waits, and signing in says
+/// what is missing.
+fn shard_router(first: Database) -> Result<ShardRouter, String> {
+    let settings = ShardSettings::from_environment()?;
+    let email_key = SessionSecurityConfig::from_environment()
+        .map(|security| security.digest_labelled("directory", ""));
+    let maintained = email_key.is_ok();
+    let email_key = if settings.is_single() {
+        email_key.unwrap_or_default()
+    } else {
+        email_key?
+    };
+    let router = settings.router(first, email_key)?;
+    if maintained {
         router.spawn_maintenance();
-        Ok(router)
     }
+    Ok(router)
 }
 
 #[derive(Default)]
@@ -421,8 +353,7 @@ impl AccountRepository {
     pub fn from_environment(database: Option<Database>) -> Self {
         match database {
             Some(database) => {
-                match ShardSettings::from_environment().and_then(|settings| settings.router(database))
-                {
+                match shard_router(database) {
                     Ok(router) => Self::sharded(router),
                     Err(error) => {
                         tracing::error!(%error, "invalid shard configuration");
@@ -474,7 +405,7 @@ impl AccountRepository {
         }
     }
 
-    /// Whether this is the shard that the realtime gateway and the workers serve.
+    /// Whether this is the shard that `DATABASE_URL` names.
     pub fn is_first_shard(&self) -> bool {
         match &self.backend {
             AccountBackend::Postgres(sharded) => sharded
@@ -1769,10 +1700,10 @@ pub async fn validate_runtime_configuration() -> Result<(), String> {
     platform_auth::TrustedProxies::from_env()?;
     crate::providers::SignInProviders::from_environment()?;
     crate::terms::TermsSettings::from_environment()?.warn_operator();
-    let shards = ShardSettings::from_environment()?;
+    ShardSettings::from_environment()?;
     match Database::try_from_env()? {
         Some(database) => {
-            let router = shards.router(database)?;
+            let router = shard_router(database)?;
             if let Some(shard) = router.only_shard() {
                 database_ready(shard.database()).await?;
             }
@@ -1862,41 +1793,6 @@ mod tests {
                 .await,
             Err(RepositoryError::Duplicate)
         );
-    }
-
-    #[test]
-    fn a_second_shard_needs_the_experimental_setting_and_a_directory() {
-        let read = |settings: &[(&str, &str)]| {
-            ShardSettings::read(|name| {
-                settings
-                    .iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| value.to_string())
-            })
-        };
-        let single = read(&[]).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(single.first, "shard-1");
-        assert!(single.others.is_empty() && single.directory_url.is_none());
-
-        let second = ("SHARD_DATABASES", " shard-2 = postgres://u:p=w@b/two ; ");
-        let directory = ("DIRECTORY_DATABASE_URL", "postgres://u@a/one");
-        for flag in ["", "false", "1"] {
-            let refused = read(&[second, directory, ("SHARDS_EXPERIMENTAL", flag)]);
-            let message = refused.err().expect("refused");
-            assert!(message.contains("SHARDS_EXPERIMENTAL"), "{message}");
-            assert!(!message.contains("p=w"), "{message}");
-        }
-        let flag = ("SHARDS_EXPERIMENTAL", "true");
-        assert!(read(&[second, flag])
-            .err()
-            .is_some_and(|message| message.contains("DIRECTORY_DATABASE_URL")));
-        let several = read(&[second, directory, flag]).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(several.others.len(), 1);
-        assert_eq!(several.others[0].shard_id, "shard-2");
-        assert_eq!(several.others[0].database_url, "postgres://u:p=w@b/two");
-        assert!(read(&[("SHARD_DATABASES", "secret")])
-            .err()
-            .is_some_and(|message| !message.contains("secret")));
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@
 //! Only a message that can never be stored is dropped: one that is not a valid
 //! event. It is counted and logged without its content.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +21,7 @@ use lapin::options::{
 };
 use lapin::types::FieldTable;
 use lapin::{Channel, Connection, ConnectionProperties, Consumer};
-use platform_db::{AnalyticsEvent, Database};
+use platform_db::{AnalyticsEvent, AnalyticsStoreResult, Database, ShardRouter};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
@@ -100,6 +101,17 @@ pub async fn run(
     config: &ConsumerConfig,
     database: &Database,
     metrics: &WorkerMetrics,
+    stop: watch::Receiver<bool>,
+) {
+    run_on_shards(config, &database.clone().into(), metrics, stop).await;
+}
+
+/// The same with several shards. An event is stored where its universe is by
+/// then, so those in the queue of a shard follow a universe that has moved.
+pub async fn run_on_shards(
+    config: &ConsumerConfig,
+    database: &ShardRouter,
+    metrics: &WorkerMetrics,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut backoff = Backoff::new(config);
@@ -135,7 +147,7 @@ async fn unless_stopped<T>(
 /// One connection. `Ok` when the worker is to stop.
 async fn consume(
     config: &ConsumerConfig,
-    database: &Database,
+    database: &ShardRouter,
     metrics: &WorkerMetrics,
     stop: &mut watch::Receiver<bool>,
     backoff: &mut Backoff,
@@ -221,7 +233,7 @@ async fn next_batch(
 
 async fn store_batch(
     config: &ConsumerConfig,
-    database: &Database,
+    database: &ShardRouter,
     metrics: &WorkerMetrics,
     stop: &mut watch::Receiver<bool>,
     channel: &Channel,
@@ -267,7 +279,7 @@ async fn store_batch(
     let mut backoff = Backoff::new(config);
     let mut announced = false;
     let result = loop {
-        match database.store_analytics_events(&events).await {
+        match store(database, &events).await {
             Ok(result) => break result,
             Err(error) => {
                 metrics.store_failures.fetch_add(1, Ordering::Relaxed);
@@ -309,6 +321,39 @@ async fn store_batch(
         .map_err(|error| error.to_string())?;
     tracing::debug!(service = SERVICE_NAME, %metrics, "stored a batch");
     Ok(())
+}
+
+async fn store(
+    shards: &ShardRouter,
+    events: &[AnalyticsEvent],
+) -> Result<AnalyticsStoreResult, String> {
+    if let Some(only) = shards.only_shard() {
+        return only.database().store_analytics_events(events).await;
+    }
+    let mut total = AnalyticsStoreResult::default();
+    let mut places: BTreeMap<String, (Database, Vec<AnalyticsEvent>)> = BTreeMap::new();
+    for event in events {
+        let shard = shards
+            .shard_of_universe(event.universe_id())
+            .await
+            .map_err(|error| error.to_string())?;
+        match shard {
+            Some(shard) => places
+                .entry(shard.shard_id().to_string())
+                .or_insert_with(|| (shard.database().clone(), Vec::new()))
+                .1
+                .push(event.clone()),
+            // As for a player who is not there any more.
+            None => total.refused += 1,
+        }
+    }
+    for (database, events) in places.into_values() {
+        let result = database.store_analytics_events(&events).await?;
+        total.stored += result.stored;
+        total.duplicates += result.duplicates;
+        total.refused += result.refused;
+    }
+    Ok(total)
 }
 
 async fn announce(config: &ConsumerConfig, event_type: &str, payload: serde_json::Value) {

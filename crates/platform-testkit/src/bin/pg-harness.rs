@@ -25,7 +25,7 @@ const DEFAULT_COMMAND: &[&str] = &[
     "-p",
     "app-scheduler-worker",
     "-p",
-    "adapter-db",
+    "app-sharding-worker",
 ];
 
 fn main() -> ExitCode {

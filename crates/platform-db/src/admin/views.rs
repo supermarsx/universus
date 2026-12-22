@@ -35,6 +35,10 @@ fn digest(code: &str) -> Vec<u8> {
 
 pub(super) async fn start(work: &Work<'_>, user_id: i32) -> Result<Done, StaffError> {
     let session_id = work.actor.session_id().ok_or(StaffError::SessionRequired)?;
+    // Whether a view is open depends on the admin session, which is there.
+    if work.actor.is_visitor() {
+        return Err(StaffError::Conflict("account_on_another_shard"));
+    }
     // One at a time, so that the banner is never about somebody else.
     let running = work
         .transaction

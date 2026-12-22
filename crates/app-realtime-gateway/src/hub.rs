@@ -43,6 +43,8 @@ struct HubState {
 
 struct ConnectionEntry {
     player: Player,
+    /// Whose journal it is told from. Empty without a database.
+    shard_id: String,
     /// For events of the publishing route.
     subscriptions: HashSet<String>,
     /// Channels of the journal that the window does not want. What it may have
@@ -108,6 +110,7 @@ impl ConnectionHub {
     pub(crate) fn register(
         &self,
         user: &AuthUser,
+        shard_id: &str,
         queue_capacity: usize,
     ) -> Option<ConnectionHandle> {
         let (outbound_tx, outbound) = mpsc::channel(queue_capacity);
@@ -137,6 +140,7 @@ impl ConnectionHub {
             id,
             ConnectionEntry {
                 player,
+                shard_id: shard_id.to_string(),
                 subscriptions,
                 silenced: HashSet::new(),
                 outbound: outbound_tx,
@@ -283,15 +287,20 @@ impl ConnectionHub {
         }
     }
 
-    pub(crate) fn close_all(&self, cause: CloseCause) {
+    pub(crate) fn close_shard(&self, shard_id: &str, cause: CloseCause) {
         let mut state = self.state();
-        for entry in state.connections.values() {
-            entry
+        let ended = state
+            .connections
+            .iter()
+            .filter(|(_, entry)| entry.shard_id == shard_id)
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        for id in ended {
+            state.connections[&id]
                 .control
                 .send_modify(|control| control.close = Some(cause));
+            state.remove(id);
         }
-        state.connections.clear();
-        state.by_player.clear();
     }
 
     fn send(&self, state: &mut HubState, listeners: Vec<u64>, frame: &Frame) -> usize {
@@ -536,8 +545,8 @@ mod tests {
     #[test]
     fn bounded_queue_disconnects_slow_consumers() {
         let hub = ConnectionHub::default();
-        let handle = hub.register(&player("1"), 1).unwrap();
-        let mut healthy = hub.register(&player("2"), 8).unwrap();
+        let handle = hub.register(&player("1"), "", 1).unwrap();
+        let mut healthy = hub.register(&player("2"), "", 8).unwrap();
         assert_eq!(hub.active_connections(), 2);
         assert_eq!(hub.dispatch(&bus("global", "one")), 2);
         assert_eq!(hub.dispatch(&bus("global", "two")), 1);
@@ -550,11 +559,11 @@ mod tests {
     #[test]
     fn events_go_to_the_audience_and_to_no_other_universe() {
         let hub = ConnectionHub::default();
-        let mut own = hub.register(&player("1"), 8).unwrap();
-        let mut other = hub.register(&player("2"), 8).unwrap();
+        let mut own = hub.register(&player("1"), "", 8).unwrap();
+        let mut other = hub.register(&player("2"), "", 8).unwrap();
         let mut abroad = player("1");
         abroad.universe_id = Some(8);
-        let mut abroad = hub.register(&abroad, 8).unwrap();
+        let mut abroad = hub.register(&abroad, "", 8).unwrap();
         hub.deliver(vec![hint(1, 7, 1, "fleet.changed")], 8);
         assert_eq!(received(&mut own), ["fleet.changed"]);
 
@@ -578,7 +587,7 @@ mod tests {
     #[test]
     fn a_flood_becomes_one_hint_and_checks_are_never_shown() {
         let hub = ConnectionHub::default();
-        let mut own = hub.register(&player("1"), 8).unwrap();
+        let mut own = hub.register(&player("1"), "", 8).unwrap();
         let events = (1..100)
             .map(|id| hint(id, 7, 1, "fleet.changed"))
             .chain([hint(100, 7, 1, SESSION_CHECK)])
@@ -604,10 +613,10 @@ mod tests {
     #[test]
     fn the_same_id_elsewhere_is_somebody_else() {
         let hub = ConnectionHub::default();
-        let here = hub.register(&player("1"), 8).unwrap();
+        let here = hub.register(&player("1"), "", 8).unwrap();
         let mut abroad = player("1");
         abroad.universe_id = Some(8);
-        let there = hub.register(&abroad, 8).unwrap();
+        let there = hub.register(&abroad, "", 8).unwrap();
         let checks = |handle: &ConnectionHandle| handle.control.borrow().checks;
         hub.deliver(vec![hint(1, 7, 1, SESSION_CHECK)], 8);
         assert_eq!((checks(&here), checks(&there)), (1, 0));
@@ -621,10 +630,10 @@ mod tests {
     #[test]
     fn a_whole_universe_is_told_once() {
         let hub = ConnectionHub::default();
-        let mut own = hub.register(&player("1"), 8).unwrap();
+        let mut own = hub.register(&player("1"), "", 8).unwrap();
         let mut abroad = player("2");
         abroad.universe_id = Some(8);
-        let mut abroad = hub.register(&abroad, 8).unwrap();
+        let mut abroad = hub.register(&abroad, "", 8).unwrap();
         let mut event = hint(1, 7, 1, "universe.changed");
         event.audience = LiveAudience::Universe { universe_id: 7 };
         hub.deliver(vec![event], 8);
@@ -635,14 +644,30 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_shard_ends_only_its_own_connections() {
+        let hub = ConnectionHub::default();
+        let here = hub.register(&player("1"), "shard-1", 8).unwrap();
+        let mut abroad = player("1");
+        abroad.universe_id = Some(8);
+        let there = hub.register(&abroad, "shard-2", 8).unwrap();
+        hub.close_shard("shard-2", CloseCause::EventsUnavailable);
+        assert_eq!(here.control.borrow().close, None);
+        assert_eq!(
+            there.control.borrow().close,
+            Some(CloseCause::EventsUnavailable)
+        );
+        assert_eq!(hub.active_connections(), 1);
+    }
+
+    #[test]
     fn a_player_has_a_limited_number_of_connections() {
         let hub = ConnectionHub::default();
         let handles = (0..MAX_CONNECTIONS_PER_PLAYER)
-            .map(|_| hub.register(&player("1"), 1).unwrap())
+            .map(|_| hub.register(&player("1"), "", 1).unwrap())
             .collect::<Vec<_>>();
-        assert!(hub.register(&player("1"), 1).is_none());
-        assert!(hub.register(&player("2"), 1).is_some());
+        assert!(hub.register(&player("1"), "", 1).is_none());
+        assert!(hub.register(&player("2"), "", 1).is_some());
         hub.remove(handles[0].id);
-        assert!(hub.register(&player("1"), 1).is_some());
+        assert!(hub.register(&player("1"), "", 1).is_some());
     }
 }

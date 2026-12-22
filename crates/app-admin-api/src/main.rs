@@ -134,6 +134,9 @@ async fn serve() -> Result<()> {
     let proxies = platform_auth::TrustedProxies::from_env().map_err(anyhow::Error::msg)?;
 
     let database = database().await?;
+    let shards = platform_db::ShardRouter::from_environment()
+        .map_err(anyhow::Error::msg)
+        .context("reading the settings of the databases")?;
     database
         .privacy_repository_ready()
         .await
@@ -144,7 +147,7 @@ async fn serve() -> Result<()> {
         .context("creating the address of the admin site")?;
     let limiter = platform_policy::RateLimiter::from_env().map_err(anyhow::Error::msg)?;
     let app = build_router(
-        AppState::new(database)
+        AppState::sharded(shards)
             .with_proxies(proxies)
             .with_limiter(limiter)
             .with_review(Review::from_environment()),

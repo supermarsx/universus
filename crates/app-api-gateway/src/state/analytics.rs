@@ -12,7 +12,7 @@ use lapin::options::{BasicPublishOptions, ConfirmSelectOptions, QueueDeclareOpti
 use lapin::publisher_confirm::Confirmation;
 use lapin::types::FieldTable;
 use lapin::{BasicProperties, Channel, Connection, ConnectionProperties};
-use platform_db::{AnalyticsEvent, ANALYTICS_QUEUE_NAME};
+use platform_db::{analytics_queue_of_shard, AnalyticsEvent, ANALYTICS_QUEUE_NAME};
 use tokio::time::{timeout, Instant};
 
 use super::AppState;
@@ -50,10 +50,13 @@ impl Default for AnalyticsState {
 }
 
 impl AnalyticsState {
-    /// The worker behind the broker stores in the first shard only, so events
-    /// of players on other shards are stored directly.
-    pub(super) fn without_broker() -> Self {
-        Self { publisher: None }
+    /// Every shard has a queue of its own.
+    pub(super) fn of_shard(shard_id: &str) -> Self {
+        let mut state = Self::default();
+        if let Some(publisher) = state.publisher.as_mut().and_then(Arc::get_mut) {
+            publisher.queue = analytics_queue_of_shard(&publisher.queue, shard_id, false);
+        }
+        state
     }
 }
 

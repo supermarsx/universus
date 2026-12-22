@@ -32,6 +32,15 @@ impl fmt::Display for AnalyticsEventError {
 
 impl std::error::Error for AnalyticsEventError {}
 
+/// The queue with the events of one shard. The first keeps the plain name.
+pub fn analytics_queue_of_shard(queue_name: &str, shard_id: &str, first: bool) -> String {
+    if first {
+        queue_name.to_string()
+    } else {
+        format!("{queue_name}.{shard_id}")
+    }
+}
+
 /// A checked event. Both ways to make one apply the same rules, so what the
 /// queue delivers is no less strict than what the API accepts.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +54,10 @@ pub struct AnalyticsEvent {
 }
 
 impl AnalyticsEvent {
+    pub fn universe_id(&self) -> i64 {
+        self.universe_id
+    }
+
     /// A new event, happening now.
     pub fn new(
         universe_id: i64,

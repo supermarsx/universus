@@ -1,12 +1,15 @@
 //! Writes the emails of the outbox and hands them to the mail provider.
 
+use std::sync::Arc;
+
 use adapter_provider_email::{EmailDispatch, EmailProvider, Failure};
 use platform_auth::ActionTokenKey;
 use platform_db::{CommunicationChannel, CommunicationJob, Delivery};
 use platform_messages::{write_email, Carrier, EmailText, FailureKind, SendFailure};
 
+#[derive(Clone)]
 pub struct EmailCarrier {
-    pub provider: EmailProvider,
+    pub provider: Arc<EmailProvider>,
     /// The configured public address of the site.
     pub site: String,
     /// The key of the gateway for links. The database holds only digests of the
@@ -44,7 +47,7 @@ impl EmailCarrier {
         .and_then(|key| ActionTokenKey::new(key.as_bytes().to_vec()).ok())
         .ok_or("action_token_key_invalid")?;
         Ok(Self {
-            provider,
+            provider: Arc::new(provider),
             site,
             token_key,
             shard_id: platform_messages::setting("SHARD_ID").unwrap_or_else(|| "shard-1".into()),

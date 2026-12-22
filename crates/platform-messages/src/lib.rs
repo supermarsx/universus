@@ -19,7 +19,10 @@ pub use dispatcher::{
     FailureKind, SendFailure,
 };
 pub use email::{write_email, write_unsubscribe_page, EmailText, UnsubscribePage};
-pub use service::{number, secret, setting, shutdown_signal, token_authority, Health};
+pub use service::{
+    dispatchers, number, run_dispatchers, secret, setting, shutdown_signal, token_authority,
+    Health, ShardDispatchers,
+};
 pub use signatures::{form_signature_is_valid, report_signature_is_valid};
 pub use sms::{sms_parts, write_sms};
 pub use tokens::{

@@ -15,6 +15,7 @@ const ONLINE_SECONDS: i64 = 900;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllianceProfileRow {
     pub id: i32,
+    pub universe_id: i64,
     pub name: String,
     pub tag: String,
     /// Text of a player: escape it where it is shown.
@@ -164,7 +165,7 @@ impl Database {
                         COALESCE(alliance.description, '') AS description,
                         alliance.logo_preset, alliance.is_recruiting,
                         EXISTS (SELECT 1 FROM alliance_logos AS logo
-                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo,
+                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo, alliance.universe_id,
                         alliance.founder_id, founder.username AS founder_name,
                         ranked.member_count, ranked.score, ranked.rank,
                         EXTRACT(EPOCH FROM alliance.created_at::TIMESTAMPTZ)::BIGINT
@@ -213,7 +214,7 @@ impl Database {
                         COALESCE(alliance.description, '') AS description,
                         alliance.logo_preset, alliance.is_recruiting,
                         EXISTS (SELECT 1 FROM alliance_logos AS logo
-                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo,
+                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo, alliance.universe_id,
                         alliance.founder_id, founder.username AS founder_name,
                         ranked.member_count, ranked.score, ranked.rank,
                         EXTRACT(EPOCH FROM alliance.created_at::TIMESTAMPTZ)::BIGINT
@@ -575,6 +576,7 @@ fn map_profile(row: &Row) -> AllianceProfileRow {
         tag: row.get("tag"),
         description: row.get("description"),
         logo_preset: row.get("logo_preset"),
+        universe_id: row.get("universe_id"),
         has_uploaded_logo: row.get("has_uploaded_logo"),
         applications_open: row.get("is_recruiting"),
         founder_id: row.get("founder_id"),

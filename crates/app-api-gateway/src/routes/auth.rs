@@ -22,7 +22,7 @@ use super::oauth::AlreadyRegistered;
 use crate::accounts::{
     AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
 };
-use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
+use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken, universe_is_moving};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
 use crate::providers::SignInProviders;
@@ -1300,7 +1300,8 @@ pub(crate) fn session_repository_error(error: AuthSessionError) -> Response {
         }
         AuthSessionError::AccountDisabled => unauthorized(INVALID_CREDENTIALS),
         AuthSessionError::InvalidInput => bad_request("Invalid authentication session request"),
-        AuthSessionError::Database(_) => service_unavailable("Account service is unavailable"),
+        AuthSessionError::Database(cause) => universe_is_moving(&cause)
+            .unwrap_or_else(|| service_unavailable("Account service is unavailable")),
     }
 }
 

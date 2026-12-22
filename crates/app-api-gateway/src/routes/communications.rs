@@ -245,10 +245,27 @@ async fn unsubscribe_handler(
             .map(|shard| shard.database().clone())
             .ok_or_else(|| service_unavailable(UNAVAILABLE))?,
     };
-    let done = database
+    let mut done = database
         .unsubscribe_from_message(message)
         .await
         .map_err(failed)?;
+    if let (false, Some(router)) = (done, accounts.several_shards()) {
+        // The universe of the message may have moved since.
+        let moved_to = router.shards_reached_from(&shard_id).await.map_err(|error| {
+            tracing::warn!(%error, "a link of a moved universe cannot be followed");
+            service_unavailable(UNAVAILABLE)
+        })?;
+        for shard in moved_to {
+            done = shard
+                .database()
+                .unsubscribe_from_message(message)
+                .await
+                .map_err(failed)?;
+            if done {
+                break;
+            }
+        }
+    }
     Ok(if done {
         unsubscribe_page(&headers, StatusCode::OK, UnsubscribePage::Done)
     } else {

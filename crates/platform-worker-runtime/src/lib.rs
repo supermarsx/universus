@@ -14,14 +14,14 @@ use anyhow::Result;
 use platform_consensus::LeaseCoordinator;
 use platform_tenancy::TenantContext;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use thiserror::Error;
 use tokio::runtime::Handle;
-use tokio::sync::{Mutex, Notify, RwLock};
-use tokio::time::{Duration, Instant};
-use tracing::{info, span, Instrument, Level};
+use tokio::sync::Notify;
+use tokio::time::Duration;
+use tracing::{span, Instrument, Level};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -174,35 +174,146 @@ pub struct WorkerStats {
 // WorkerRuntime
 // ---------------------------------------------------------------------------
 
+/// Finished jobs that can still be looked up, and tasks that failed for good.
+const REMEMBERED: usize = 1_000;
+/// A task without an end would keep its place for ever.
+pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(15 * 60);
+
 /// Tenant-aware worker runtime that tracks concurrency, instrumentation, and graceful shutdown.
+///
+/// A task that panics or takes too long fails like any other: it gives its place
+/// back, and the worker goes on.
 pub struct WorkerRuntime {
-    handle: Arc<Handle>,
+    handle: Handle,
     max_inflight: usize,
-    inflight: Arc<AtomicUsize>,
-    tenant_counts: Arc<Mutex<HashMap<String, usize>>>,
-    shutting_down: Arc<AtomicBool>,
-    notify: Arc<Notify>,
-    next_job_id: Arc<AtomicU64>,
-    jobs: Arc<RwLock<HashMap<u64, JobRecord>>>,
-    dead_letter: Arc<RwLock<Vec<DeadLetterEntry>>>,
-    completed_count: Arc<AtomicU64>,
-    failed_count: Arc<AtomicU64>,
+    time_limit: Duration,
+    shutting_down: AtomicBool,
+    next_job_id: AtomicU64,
+    state: Arc<RuntimeState>,
+}
+
+#[derive(Default)]
+struct RuntimeState {
+    inflight: AtomicUsize,
+    idle: Notify,
+    completed: AtomicU64,
+    failed: AtomicU64,
+    books: Mutex<Books>,
+}
+
+#[derive(Default)]
+struct Books {
+    tenants: HashMap<String, usize>,
+    jobs: HashMap<u64, JobRecord>,
+    /// Oldest first, to forget them in this order.
+    finished: VecDeque<u64>,
+    dead_letters: VecDeque<DeadLetterEntry>,
+}
+
+impl RuntimeState {
+    fn books(&self) -> MutexGuard<'_, Books> {
+        self.books.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, job_id: u64, change: impl FnOnce(&mut JobRecord)) {
+        if let Some(record) = self.books().jobs.get_mut(&job_id) {
+            change(record);
+        }
+    }
+
+    fn finish(&self, job_id: u64, status: JobStatus) {
+        match status {
+            JobStatus::Completed => &self.completed,
+            _ => &self.failed,
+        }
+        .fetch_add(1, Ordering::SeqCst);
+        let mut books = self.books();
+        if let Some(record) = books.jobs.get_mut(&job_id) {
+            record.status = status;
+        }
+        books.finished.push_back(job_id);
+        while books.finished.len() > REMEMBERED {
+            if let Some(oldest) = books.finished.pop_front() {
+                books.jobs.remove(&oldest);
+            }
+        }
+    }
+}
+
+/// A place among the running tasks, given back whatever happens to the task.
+struct Place {
+    state: Arc<RuntimeState>,
+    tenant_id: Option<String>,
+}
+
+impl Place {
+    fn count_for(&mut self, tenant_id: &str) {
+        *self
+            .state
+            .books()
+            .tenants
+            .entry(tenant_id.to_string())
+            .or_insert(0) += 1;
+        self.tenant_id = Some(tenant_id.to_string());
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(tenant_id) = &self.tenant_id {
+            let mut books = self.state.books();
+            if let Some(count) = books.tenants.get_mut(tenant_id) {
+                *count = count.saturating_sub(1);
+            }
+        }
+        if self.state.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.state.idle.notify_waiters();
+        }
+    }
+}
+
+/// Ends the task with the future that waits for it.
+struct Running(tokio::task::JoinHandle<Result<()>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn guarded<F>(time_limit: Duration, work: F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    let mut running = Running(tokio::spawn(work.in_current_span()));
+    match tokio::time::timeout(time_limit, &mut running.0).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) if error.is_panic() => {
+            let cause = error.into_panic();
+            let message = cause
+                .downcast_ref::<&str>()
+                .map(ToString::to_string)
+                .or_else(|| cause.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            Err(anyhow::anyhow!("the task panicked: {message}"))
+        }
+        Ok(Err(error)) => Err(error.into()),
+        Err(_) => Err(anyhow::anyhow!(
+            "the task was stopped after {} seconds",
+            time_limit.as_secs_f64()
+        )),
+    }
 }
 
 impl WorkerRuntime {
     pub fn from_handle(handle: Handle, max_inflight: usize) -> Self {
         Self {
-            handle: Arc::new(handle),
+            handle,
             max_inflight,
-            inflight: Arc::new(AtomicUsize::new(0)),
-            tenant_counts: Arc::new(Mutex::new(HashMap::new())),
-            shutting_down: Arc::new(AtomicBool::new(false)),
-            notify: Arc::new(Notify::new()),
-            next_job_id: Arc::new(AtomicU64::new(1)),
-            jobs: Arc::new(RwLock::new(HashMap::new())),
-            dead_letter: Arc::new(RwLock::new(Vec::new())),
-            completed_count: Arc::new(AtomicU64::new(0)),
-            failed_count: Arc::new(AtomicU64::new(0)),
+            time_limit: DEFAULT_TIME_LIMIT,
+            shutting_down: AtomicBool::new(false),
+            next_job_id: AtomicU64::new(1),
+            state: Arc::default(),
         }
     }
 
@@ -210,24 +321,49 @@ impl WorkerRuntime {
         Self::from_handle(Handle::current(), max_inflight)
     }
 
-    fn can_schedule(&self) -> Result<(), RuntimeError> {
+    /// How long one attempt of a task may take.
+    pub fn with_time_limit(self, time_limit: Duration) -> Self {
+        Self { time_limit, ..self }
+    }
+
+    fn take_place(&self) -> Result<Place, RuntimeError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(RuntimeError::ShuttingDown);
         }
-        self.inflight
+        self.state
+            .inflight
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
-                if current >= self.max_inflight {
-                    None
-                } else {
-                    Some(current + 1)
-                }
+                (current < self.max_inflight).then_some(current + 1)
             })
-            .map(|_| ())
-            .map_err(|_| RuntimeError::MaxInflight)
+            .map_err(|_| RuntimeError::MaxInflight)?;
+        Ok(Place {
+            state: Arc::clone(&self.state),
+            tenant_id: None,
+        })
     }
 
-    fn allocate_job_id(&self) -> u64 {
-        self.next_job_id.fetch_add(1, Ordering::SeqCst)
+    fn register(
+        &self,
+        place: &mut Place,
+        context: &TenantContext,
+        description: String,
+        max_attempts: u32,
+    ) -> u64 {
+        let job_id = self.next_job_id.fetch_add(1, Ordering::SeqCst);
+        place.count_for(&context.tenant_id);
+        self.state.books().jobs.insert(
+            job_id,
+            JobRecord {
+                job_id,
+                tenant_id: context.tenant_id.clone(),
+                description,
+                status: JobStatus::Running,
+                attempt: 1,
+                max_attempts,
+                error_message: None,
+            },
+        );
+        job_id
     }
 
     /// Spawn a tenant-aware task. The provided future runs with instrumentation and leak counters.
@@ -235,86 +371,9 @@ impl WorkerRuntime {
     where
         F: std::future::Future<Output = Result<()>> + Send + 'static,
     {
-        self.can_schedule()?;
-        let job_id = self.allocate_job_id();
-        let inflight = self.inflight.clone();
-        let counts = Arc::clone(&self.tenant_counts);
-        let notify = Arc::clone(&self.notify);
-        let jobs = Arc::clone(&self.jobs);
-        let completed_count = Arc::clone(&self.completed_count);
-        let failed_count = Arc::clone(&self.failed_count);
-        let tenant_id = context.tenant_id.clone();
-        let span = span!(Level::INFO, "worker_task", tenant = %tenant_id, job_id = %job_id);
-
-        // Register job.
-        {
-            let job_record = JobRecord {
-                job_id,
-                tenant_id: tenant_id.clone(),
-                description: String::new(),
-                status: JobStatus::Running,
-                attempt: 1,
-                max_attempts: 1,
-                error_message: None,
-            };
-            // We need to block_on to write the job record synchronously.
-            // Instead, let's use a sync approach—write inside the async block.
-            let jobs_inner = Arc::clone(&jobs);
-            self.handle.spawn({
-                let job_record = job_record.clone();
-                async move {
-                    let mut map = jobs_inner.write().await;
-                    map.insert(job_id, job_record);
-                }
-            });
-        }
-
-        let work = async move {
-            {
-                let mut map = counts.lock().await;
-                let counter = map.entry(tenant_id.clone()).or_insert(0);
-                *counter += 1;
-            }
-            info!(
-                tenant = %tenant_id,
-                job_id = %job_id,
-                "scheduling tenant task in worker runtime"
-            );
-            let res = work.await;
-            {
-                let mut job_map = jobs.write().await;
-                if let Some(record) = job_map.get_mut(&job_id) {
-                    match &res {
-                        Ok(_) => {
-                            record.status = JobStatus::Completed;
-                            completed_count.fetch_add(1, Ordering::SeqCst);
-                        }
-                        Err(e) => {
-                            record.status = JobStatus::Failed;
-                            record.error_message = Some(e.to_string());
-                            failed_count.fetch_add(1, Ordering::SeqCst);
-                        }
-                    }
-                }
-            }
-            {
-                let mut map = counts.lock().await;
-                if let Some(value) = map.get_mut(&tenant_id) {
-                    *value = value.saturating_sub(1);
-                }
-            }
-            if inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-                notify.notify_waiters();
-            }
-            res
-        }
-        .instrument(span);
-
-        self.handle.spawn(async move {
-            if let Err(err) = work.await {
-                tracing::error!(error = %err, "worker task reported error");
-            }
-        });
+        let mut place = self.take_place()?;
+        let job_id = self.register(&mut place, &context, String::new(), 1);
+        self.start(place, job_id, &context.tenant_id, work, async {});
         Ok(job_id)
     }
 
@@ -330,95 +389,48 @@ impl WorkerRuntime {
     where
         F: std::future::Future<Output = Result<()>> + Send + 'static,
     {
-        self.can_schedule()?;
+        let mut place = self.take_place()?;
         let lease = coordinator
             .acquire(&resource, &context.tenant_id, ttl)
             .await
             .map_err(|error| RuntimeError::LeaseAcquire(error.to_string()))?;
-
-        let job_id = self.allocate_job_id();
-        let inflight = self.inflight.clone();
-        let counts = Arc::clone(&self.tenant_counts);
-        let notify = Arc::clone(&self.notify);
-        let jobs = Arc::clone(&self.jobs);
-        let completed_count = Arc::clone(&self.completed_count);
-        let failed_count = Arc::clone(&self.failed_count);
-        let tenant_id = context.tenant_id.clone();
-        let span = span!(
-            Level::INFO,
-            "worker_task_leased",
-            tenant = %tenant_id,
-            resource = %lease.resource,
-            job_id = %job_id
-        );
-
-        // Register job record.
-        {
-            let jobs_inner = Arc::clone(&self.jobs);
-            let record = JobRecord {
-                job_id,
-                tenant_id: tenant_id.clone(),
-                description: format!("leased:{}", resource),
-                status: JobStatus::Running,
-                attempt: 1,
-                max_attempts: 1,
-                error_message: None,
-            };
-            self.handle.spawn(async move {
-                let mut map = jobs_inner.write().await;
-                map.insert(job_id, record);
-            });
-        }
-
-        let work = async move {
-            {
-                let mut map = counts.lock().await;
-                let counter = map.entry(tenant_id.clone()).or_insert(0);
-                *counter += 1;
-            }
-            info!(
-                tenant = %tenant_id,
-                resource = %lease.resource,
-                job_id = %job_id,
-                "scheduling tenant task with consensus lease"
-            );
-            let res = work.await;
+        let job_id = self.register(&mut place, &context, format!("leased:{resource}"), 1);
+        self.start(place, job_id, &context.tenant_id, work, async move {
             coordinator.release(&lease.resource, &lease.owner).await;
-            {
-                let mut job_map = jobs.write().await;
-                if let Some(record) = job_map.get_mut(&job_id) {
-                    match &res {
-                        Ok(_) => {
-                            record.status = JobStatus::Completed;
-                            completed_count.fetch_add(1, Ordering::SeqCst);
-                        }
-                        Err(e) => {
-                            record.status = JobStatus::Failed;
-                            record.error_message = Some(e.to_string());
-                            failed_count.fetch_add(1, Ordering::SeqCst);
-                        }
-                    }
-                }
-            }
-            {
-                let mut map = counts.lock().await;
-                if let Some(value) = map.get_mut(&tenant_id) {
-                    *value = value.saturating_sub(1);
-                }
-            }
-            if inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-                notify.notify_waiters();
-            }
-            res
-        }
-        .instrument(span);
-
-        self.handle.spawn(async move {
-            if let Err(err) = work.await {
-                tracing::error!(error = %err, "leased worker task reported error");
-            }
         });
         Ok(job_id)
+    }
+
+    fn start<F, After>(
+        &self,
+        place: Place,
+        job_id: u64,
+        tenant_id: &str,
+        work: F,
+        afterwards: After,
+    ) where
+        F: std::future::Future<Output = Result<()>> + Send + 'static,
+        After: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let span = span!(Level::INFO, "worker_task", tenant = %tenant_id, job_id = %job_id);
+        let time_limit = self.time_limit;
+        let task = async move {
+            tracing::debug!("task started");
+            let result = guarded(time_limit, work).await;
+            afterwards.await;
+            match result {
+                Ok(()) => place.state.finish(job_id, JobStatus::Completed),
+                Err(error) => {
+                    tracing::error!(%error, "worker task reported error");
+                    place.state.update(job_id, |record| {
+                        record.error_message = Some(error.to_string());
+                    });
+                    place.state.finish(job_id, JobStatus::Failed);
+                }
+            }
+            drop(place);
+        };
+        self.handle.spawn(task.instrument(span));
     }
 
     /// Spawn a task with a retry policy. On permanent failure, the job is dead-lettered.
@@ -433,173 +445,103 @@ impl WorkerRuntime {
         Fac: Fn() -> F + Send + Sync + 'static,
         F: std::future::Future<Output = Result<()>> + Send + 'static,
     {
-        self.can_schedule()?;
-        let job_id = self.allocate_job_id();
-        let inflight = self.inflight.clone();
-        let counts = Arc::clone(&self.tenant_counts);
-        let notify = Arc::clone(&self.notify);
-        let jobs = Arc::clone(&self.jobs);
-        let dead_letter = Arc::clone(&self.dead_letter);
-        let completed_count = Arc::clone(&self.completed_count);
-        let failed_count = Arc::clone(&self.failed_count);
-        let tenant_id = context.tenant_id.clone();
-        let desc = description.to_string();
-        let max_attempts = policy.max_attempts();
+        let mut place = self.take_place()?;
+        let description = description.to_string();
+        let job_id = self.register(
+            &mut place,
+            &context,
+            description.clone(),
+            policy.max_attempts(),
+        );
+        let tenant_id = context.tenant_id;
         let span = span!(
             Level::INFO,
             "worker_task_retry",
             tenant = %tenant_id,
             job_id = %job_id,
-            description = %desc
+            description = %description
         );
-
-        // Register job record.
-        {
-            let jobs_inner = Arc::clone(&self.jobs);
-            let record = JobRecord {
-                job_id,
-                tenant_id: tenant_id.clone(),
-                description: desc.clone(),
-                status: JobStatus::Running,
-                attempt: 1,
-                max_attempts,
-                error_message: None,
-            };
-            self.handle.spawn(async move {
-                let mut map = jobs_inner.write().await;
-                map.insert(job_id, record);
-            });
-        }
-
-        let work = async move {
-            {
-                let mut map = counts.lock().await;
-                *map.entry(tenant_id.clone()).or_insert(0) += 1;
-            }
-
-            let mut last_error;
-            let mut attempt = 0u32;
-
+        let time_limit = self.time_limit;
+        let task = async move {
+            let state = Arc::clone(&place.state);
+            let mut attempt = 0_u32;
             loop {
-                let fut = factory();
-                match fut.await {
-                    Ok(_) => {
-                        let mut job_map = jobs.write().await;
-                        if let Some(record) = job_map.get_mut(&job_id) {
-                            record.status = JobStatus::Completed;
-                            record.attempt = attempt + 1;
-                        }
-                        completed_count.fetch_add(1, Ordering::SeqCst);
-                        break;
-                    }
-                    Err(e) => {
-                        last_error = e.to_string();
-                        attempt += 1;
-                        {
-                            let mut job_map = jobs.write().await;
-                            if let Some(record) = job_map.get_mut(&job_id) {
-                                record.attempt = attempt;
-                                record.error_message = Some(last_error.clone());
-                            }
-                        }
-                        if let Some(delay) = policy.delay_for_attempt(attempt) {
-                            tracing::warn!(
-                                tenant = %tenant_id,
-                                job_id = %job_id,
-                                attempt = %attempt,
-                                error = %last_error,
-                                "retrying after delay"
-                            );
-                            tokio::time::sleep(delay).await;
-                        } else {
-                            // Exhausted retries — dead letter.
-                            {
-                                let mut job_map = jobs.write().await;
-                                if let Some(record) = job_map.get_mut(&job_id) {
-                                    record.status = JobStatus::DeadLettered;
-                                }
-                            }
-                            {
-                                let mut dl = dead_letter.write().await;
-                                dl.push(DeadLetterEntry {
-                                    job_id,
-                                    tenant_id: tenant_id.clone(),
-                                    description: desc.clone(),
-                                    error_message: last_error.clone(),
-                                    attempts: attempt,
-                                });
-                            }
-                            failed_count.fetch_add(1, Ordering::SeqCst);
-                            tracing::error!(
-                                tenant = %tenant_id,
-                                job_id = %job_id,
-                                attempts = %attempt,
-                                error = %last_error,
-                                "task exhausted retries, dead-lettered"
-                            );
-                            break;
-                        }
-                    }
+                attempt += 1;
+                let Err(error) = guarded(time_limit, factory()).await else {
+                    state.update(job_id, |record| record.attempt = attempt);
+                    state.finish(job_id, JobStatus::Completed);
+                    break;
+                };
+                state.update(job_id, |record| {
+                    record.attempt = attempt;
+                    record.error_message = Some(error.to_string());
+                });
+                if let Some(delay) = policy.delay_for_attempt(attempt) {
+                    tracing::warn!(attempt, %error, "retrying after delay");
+                    tokio::time::sleep(delay).await;
+                    continue;
                 }
-            }
-
-            {
-                let mut map = counts.lock().await;
-                if let Some(value) = map.get_mut(&tenant_id) {
-                    *value = value.saturating_sub(1);
+                tracing::error!(attempt, %error, "task exhausted retries, dead-lettered");
+                state.finish(job_id, JobStatus::DeadLettered);
+                let mut books = state.books();
+                books.dead_letters.push_back(DeadLetterEntry {
+                    job_id,
+                    tenant_id,
+                    description,
+                    error_message: error.to_string(),
+                    attempts: attempt,
+                });
+                if books.dead_letters.len() > REMEMBERED {
+                    books.dead_letters.pop_front();
                 }
+                break;
             }
-            if inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-                notify.notify_waiters();
-            }
-        }
-        .instrument(span);
-
-        self.handle.spawn(work);
+            drop(place);
+        };
+        self.handle.spawn(task.instrument(span));
         Ok(job_id)
     }
 
     /// Returns a snapshot of runtime statistics.
     pub async fn stats(&self) -> WorkerStats {
-        let per_tenant = self.tenant_counts.lock().await.clone();
-        let dead_letter_count = self.dead_letter.read().await.len();
+        let books = self.state.books();
         WorkerStats {
-            total_inflight: self.inflight.load(Ordering::SeqCst),
-            per_tenant,
-            total_completed: self.completed_count.load(Ordering::SeqCst),
-            total_failed: self.failed_count.load(Ordering::SeqCst),
-            dead_letter_count,
+            total_inflight: self.state.inflight.load(Ordering::SeqCst),
+            per_tenant: books.tenants.clone(),
+            total_completed: self.state.completed.load(Ordering::SeqCst),
+            total_failed: self.state.failed.load(Ordering::SeqCst),
+            dead_letter_count: books.dead_letters.len(),
         }
     }
 
-    /// Get the record for a specific job.
+    /// Get the record for a specific job. Only the latest finished ones are kept.
     pub async fn job_record(&self, job_id: u64) -> Option<JobRecord> {
-        let map = self.jobs.read().await;
-        map.get(&job_id).cloned()
+        self.state.books().jobs.get(&job_id).cloned()
     }
 
     /// List all job records.
     pub async fn all_jobs(&self) -> Vec<JobRecord> {
-        let map = self.jobs.read().await;
-        map.values().cloned().collect()
+        self.state.books().jobs.values().cloned().collect()
     }
 
     /// Get all dead letter entries.
     pub async fn dead_letter_queue(&self) -> Vec<DeadLetterEntry> {
-        self.dead_letter.read().await.clone()
+        self.state.books().dead_letters.iter().cloned().collect()
     }
 
     /// Clear dead letter queue.
     pub async fn clear_dead_letters(&self) {
-        let mut dl = self.dead_letter.write().await;
-        dl.clear();
+        self.state.books().dead_letters.clear();
     }
 
-    /// Replay a dead-lettered job (re-submit). Returns a new job_id if found.
+    /// Takes a dead-lettered job out of the queue, for whoever submits it again.
     pub async fn replay_dead_letter(&self, dead_letter_job_id: u64) -> Option<DeadLetterEntry> {
-        let mut dl = self.dead_letter.write().await;
-        let idx = dl.iter().position(|e| e.job_id == dead_letter_job_id);
-        idx.map(|i| dl.remove(i))
+        let mut books = self.state.books();
+        let index = books
+            .dead_letters
+            .iter()
+            .position(|entry| entry.job_id == dead_letter_job_id)?;
+        books.dead_letters.remove(index)
     }
 
     /// Check if the runtime is shutting down.
@@ -607,19 +549,22 @@ impl WorkerRuntime {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Gracefully stop the runtime by waiting for all tasks to finish.
+    /// Gracefully stop the runtime by waiting for all tasks to finish, but not
+    /// longer than `timeout`.
     pub async fn shutdown(&self, timeout: Duration) {
         self.shutting_down.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + timeout;
-        loop {
-            if self.inflight.load(Ordering::SeqCst) == 0 {
-                return;
+        let all_done = async {
+            loop {
+                let idle = self.state.idle.notified();
+                tokio::pin!(idle);
+                idle.as_mut().enable();
+                if self.state.inflight.load(Ordering::SeqCst) == 0 {
+                    return;
+                }
+                idle.await;
             }
-            if Instant::now() >= deadline {
-                return;
-            }
-            self.notify.notified().await;
-        }
+        };
+        let _ = tokio::time::timeout(timeout, all_done).await;
     }
 }
 
@@ -631,6 +576,7 @@ impl WorkerRuntime {
 mod tests {
     use super::*;
     use platform_tenancy::TenantAccessLevel;
+    use tokio::sync::Mutex;
     use tokio::time::Duration;
 
     fn ctx(id: &str) -> TenantContext {

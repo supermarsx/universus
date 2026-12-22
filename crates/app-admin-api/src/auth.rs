@@ -41,12 +41,13 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{Permission, SessionRejection, SessionRequirement, FORWARDED_FOR_HEADER};
 use platform_db::{
-    StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings, StaffSessionState,
+    Database, StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings, StaffSessionState,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::response::{error, ok, staff_error};
+use crate::routing::HomeShard;
 use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -205,8 +206,8 @@ pub(crate) async fn authorize(
         Some(_) => return Err(error(StatusCode::FORBIDDEN, "permission_denied")),
         None => actor_of_session(state, request).await?,
     };
-    let access = state
-        .database
+    let (home_shard, home) = home_of(state, request);
+    let access = home
         .staff_access(&actor)
         .await
         .map_err(staff_error)?
@@ -214,6 +215,16 @@ pub(crate) async fn authorize(
     if !access.is_staff() {
         return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
     }
+    let actor = if home_shard == state.shard_id {
+        actor
+    } else {
+        // What happens there is on record there, under this name.
+        actor
+            .introduce(&home, &state.database)
+            .await
+            .map_err(staff_error)?;
+        actor.visiting(&home_shard, &home)
+    };
     if let Some(refusal) = refusal(policy, &access) {
         // Refused either way, also when it cannot be recorded.
         if let Err(cause) = state
@@ -233,6 +244,14 @@ pub(crate) async fn authorize(
             .map_err(staff_error)?;
     }
     Ok(Staff { actor, access })
+}
+
+/// The shard of the account, whose rights and session count everywhere.
+fn home_of(state: &AppState, request: &Request<Body>) -> (String, Database) {
+    match request.extensions().get::<HomeShard>() {
+        Some(home) => (home.shard_id.clone(), home.database.clone()),
+        None => (state.shard_id.clone(), state.database.clone()),
+    }
 }
 
 /// Who the bearer token of a request stands for.
@@ -260,7 +279,7 @@ async fn actor_of_session(
         .collect();
     let accepted = platform_auth::authenticate_session(
         &platform_auth::AuthConfig::from_env(),
-        &state.database,
+        &home_of(state, request).1,
         &token,
         SessionRequirement::default(),
     )

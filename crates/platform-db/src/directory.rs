@@ -8,6 +8,13 @@
 //! The game never asks the directory while playing: the place of a universe is
 //! remembered, so players who are signed in go on while the directory is down.
 
+mod ids;
+mod loops;
+mod settings;
+
+pub(crate) use settings::named_databases;
+pub use settings::ShardSettings;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
@@ -34,6 +41,14 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest time a known place of a universe is used without asking again.
 const PLACEMENTS_FRESH: Duration = Duration::from_secs(15);
 const RELOAD_PAUSE: Duration = Duration::from_secs(1);
+/// The same for a universe that is about to move, whose place is not used
+/// without an answer from the directory.
+const MOVING_FRESH: Duration = Duration::from_millis(500);
+/// How long the directory shows a move before the universe may leave its shard,
+/// so that every service has read it: [`PLACEMENTS_FRESH`] and an answer.
+pub(crate) const MOVE_NOTICE: Duration = Duration::from_secs(25);
+/// The same between closing the universe and moving its rows.
+pub(crate) const CLOSED_NOTICE: Duration = Duration::from_secs(4);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(5);
 const SYNC_BATCH: i64 = 500;
 const UNIVERSES_PER_SHARD: i64 = 1_000_000;
@@ -53,12 +68,18 @@ pub enum DirectoryError {
     /// The settings and the databases contradict each other. Somebody has to
     /// correct that; serving the shard could mix up accounts.
     Refused(String),
+    /// The universe is on its way to another shard. It takes seconds.
+    Moving,
 }
+
+/// What [`DirectoryError::Moving`] says, for those who only get the text.
+pub const UNIVERSE_MOVING: &str = "the universe is moving to another shard";
 
 impl std::fmt::Display for DirectoryError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(message) | Self::Refused(message) => formatter.write_str(message),
+            Self::Moving => formatter.write_str(UNIVERSE_MOVING),
         }
     }
 }
@@ -104,6 +125,7 @@ pub struct Shard {
     down_until: Mutex<Option<Instant>>,
     probing: AtomicBool,
     requeued: AtomicBool,
+    numbers_checked: Mutex<Option<Instant>>,
 }
 
 impl Shard {
@@ -116,6 +138,7 @@ impl Shard {
             down_until: Mutex::new(None),
             probing: AtomicBool::new(false),
             requeued: AtomicBool::new(false),
+            numbers_checked: Mutex::new(None),
         }
     }
 
@@ -190,8 +213,15 @@ struct Registered {
     ordinals: HashMap<String, i32>,
 }
 
+#[derive(Clone)]
+struct Place {
+    shard_id: String,
+    moving: bool,
+    closed: bool,
+}
+
 struct Placements {
-    shard_of: HashMap<i64, String>,
+    shard_of: HashMap<i64, Place>,
     loaded_at: Instant,
 }
 
@@ -200,7 +230,8 @@ struct Inner {
     /// The directory is the database of the first shard.
     embedded: bool,
     shards: Vec<Arc<Shard>>,
-    email_key: Vec<u8>,
+    /// Without one the router only reads the directory.
+    email_key: Option<Vec<u8>>,
     registered: tokio::sync::Mutex<Option<Arc<Registered>>>,
     placements: RwLock<Option<Placements>>,
     reload: tokio::sync::Mutex<Option<Instant>>,
@@ -213,6 +244,13 @@ pub struct ShardRouter {
     inner: Arc<Inner>,
 }
 
+impl From<Database> for ShardRouter {
+    /// For a service or a test with one database.
+    fn from(database: Database) -> Self {
+        Self::single("shard-1", database, Vec::new())
+    }
+}
+
 impl ShardRouter {
     /// One shard, which also holds the directory.
     pub fn single(shard_id: &str, database: Database, email_key: Vec<u8>) -> Self {
@@ -220,7 +258,7 @@ impl ShardRouter {
             database.clone(),
             true,
             vec![Shard::new(shard_id.to_string(), database.clone(), database)],
-            email_key,
+            Some(email_key),
         )
     }
 
@@ -230,6 +268,23 @@ impl ShardRouter {
         directory_url: Option<&str>,
         shards: &[ShardConnection],
         email_key: Vec<u8>,
+    ) -> DbResult<Self> {
+        Self::connect_with(directory_url, shards, Some(email_key))
+    }
+
+    /// For services that only need to know where things are. Shards that no
+    /// gateway has entered into the directory yet are not available to them.
+    pub fn connect_reader(
+        directory_url: Option<&str>,
+        shards: &[ShardConnection],
+    ) -> DbResult<Self> {
+        Self::connect_with(directory_url, shards, None)
+    }
+
+    fn connect_with(
+        directory_url: Option<&str>,
+        shards: &[ShardConnection],
+        email_key: Option<Vec<u8>>,
     ) -> DbResult<Self> {
         let Some(first) = shards.first() else {
             return Err("no shard is configured".to_string());
@@ -285,7 +340,7 @@ impl ShardRouter {
         directory: Database,
         embedded: bool,
         shards: Vec<Shard>,
-        email_key: Vec<u8>,
+        email_key: Option<Vec<u8>>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -313,7 +368,14 @@ impl ShardRouter {
         }
     }
 
-    /// The shard that services without shard support work on.
+    /// The shard with this name.
+    pub fn shard(&self, shard_id: &str) -> Option<&Arc<Shard>> {
+        self.shards()
+            .iter()
+            .find(|shard| shard.shard_id == shard_id)
+    }
+
+    /// The original of everything that is the same on all shards.
     pub fn first_shard(&self) -> &Arc<Shard> {
         &self.inner.shards[0]
     }
@@ -385,16 +447,21 @@ impl ShardRouter {
                 place = self.remembered(universe_id);
             }
         }
+        if place.as_ref().is_some_and(|place| place.moving) {
+            place = self.place_while_moving(universe_id).await?;
+        }
         let Some(place) = place else {
             return Ok(None);
         };
-        let shard = self
-            .shards()
-            .iter()
-            .find(|shard| shard.shard_id == place)
-            .ok_or_else(|| {
-                DirectoryError::Unavailable(format!("shard {place} is not configured here"))
-            })?;
+        if place.closed {
+            return Err(DirectoryError::Moving);
+        }
+        let shard = self.shard(&place.shard_id).ok_or_else(|| {
+            DirectoryError::Unavailable(format!(
+                "shard {} is not configured here",
+                place.shard_id
+            ))
+        })?;
         self.ready(shard).await?;
         Ok(Some(shard.clone()))
     }
@@ -480,7 +547,15 @@ impl ShardRouter {
         failure.map_or(Ok(None), Err)
     }
 
-    /// Whether the shard may be used now.
+    /// Whether the shard may be used now: it answers, and it is the database
+    /// that the directory means.
+    pub async fn usable(&self, shard: &Arc<Shard>) -> DirectoryResult<()> {
+        if self.only_shard().is_some() {
+            return shard.admit().await;
+        }
+        self.ready(shard).await
+    }
+
     async fn ready(&self, shard: &Arc<Shard>) -> DirectoryResult<()> {
         shard.admit().await?;
         match shard.readiness() {
@@ -493,7 +568,20 @@ impl ShardRouter {
         }
     }
 
-    fn remembered(&self, universe_id: i64) -> Option<String> {
+    /// Old knowledge would send a player to the shard that the universe has
+    /// left, so this waits for the directory.
+    async fn place_while_moving(&self, universe_id: i64) -> DirectoryResult<Option<Place>> {
+        if self.placements_age() > MOVING_FRESH {
+            let mut last = self.inner.reload.lock().await;
+            if self.placements_age() > MOVING_FRESH {
+                self.reload_placements().await?;
+                *last = Some(Instant::now());
+            }
+        }
+        Ok(self.remembered(universe_id))
+    }
+
+    fn remembered(&self, universe_id: i64) -> Option<Place> {
         read(&self.inner.placements)
             .as_ref()
             .and_then(|placements| placements.shard_of.get(&universe_id).cloned())
@@ -535,14 +623,25 @@ impl ShardRouter {
         let rows = within(DIRECTORY_TIMEOUT, async {
             let client = self.inner.directory.pool.get().await.map_err(fault)?;
             client
-                .query("SELECT universe_id, shard_id FROM directory_universes", &[])
+                .query(
+                    "SELECT universe_id, shard_id, move_id IS NOT NULL AS moving, closed_for_move
+                     FROM directory_universes",
+                    &[],
+                )
                 .await
                 .map_err(fault)
         })
         .await?;
         let shard_of = rows
             .iter()
-            .map(|row| (row.get("universe_id"), row.get("shard_id")))
+            .map(|row| {
+                let place = Place {
+                    shard_id: row.get("shard_id"),
+                    moving: row.get("moving"),
+                    closed: row.get("closed_for_move"),
+                };
+                (row.get("universe_id"), place)
+            })
             .collect();
         *self
             .inner
@@ -579,6 +678,18 @@ impl ShardRouter {
         let mut registered = self.inner.registered.lock().await;
         if let Some(registered) = registered.as_ref() {
             return Ok(registered.clone());
+        }
+        if self.inner.email_key.is_none() {
+            let entry = within(DIRECTORY_TIMEOUT, self.read_registered()).await?;
+            // A shard that was added is entered soon; look again until then.
+            if self
+                .shards()
+                .iter()
+                .all(|shard| entry.ordinals.contains_key(&shard.shard_id))
+            {
+                *registered = Some(entry.clone());
+            }
+            return Ok(entry);
         }
         let key_check = self.key_check();
         let entry = within(DIRECTORY_TIMEOUT, async {
@@ -663,6 +774,71 @@ impl ShardRouter {
         Ok(entry)
     }
 
+    async fn read_registered(&self) -> DirectoryResult<Arc<Registered>> {
+        let client = self.inner.directory.pool.get().await.map_err(fault)?;
+        let directory_id = client
+            .query_opt(
+                "SELECT directory_id::TEXT AS directory_id FROM directory_identity",
+                &[],
+            )
+            .await
+            .map_err(fault)?
+            .ok_or_else(|| {
+                DirectoryError::Unavailable("no gateway has set up the directory yet".to_string())
+            })?
+            .get("directory_id");
+        let ordinals: HashMap<String, i32> = client
+            .query("SELECT shard_id, ordinal FROM directory_shards", &[])
+            .await
+            .map_err(fault)?
+            .iter()
+            .map(|row| (row.get("shard_id"), row.get("ordinal")))
+            .collect();
+        Ok(Arc::new(Registered {
+            directory_id,
+            ordinals,
+        }))
+    }
+
+    /// The check of a service that only reads: the gateway has bound the shard.
+    async fn recognise(&self, shard: &Shard, registered: &Registered) -> DirectoryResult<()> {
+        if !registered.ordinals.contains_key(&shard.shard_id) {
+            return Err(DirectoryError::Unavailable(format!(
+                "no gateway has entered shard {} into the directory yet",
+                shard.shard_id
+            )));
+        }
+        let client = shard.database.pool.get().await.map_err(fault)?;
+        let row = client
+            .query_opt(
+                "SELECT shard_id, directory_id::TEXT AS directory_id FROM shard_registration",
+                &[],
+            )
+            .await
+            .map_err(fault)?
+            .ok_or_else(|| {
+                DirectoryError::Unavailable(format!(
+                    "no gateway has set up shard {} yet",
+                    shard.shard_id
+                ))
+            })?;
+        let recorded: String = row.get("shard_id");
+        if recorded != shard.shard_id {
+            return Err(DirectoryError::Refused(format!(
+                "the database configured as shard {} is shard {recorded}",
+                shard.shard_id
+            )));
+        }
+        // A single database that becomes the first of several changes this.
+        if row.get::<_, String>("directory_id") != registered.directory_id {
+            return Err(DirectoryError::Unavailable(format!(
+                "shard {} belongs to another directory",
+                shard.shard_id
+            )));
+        }
+        Ok(())
+    }
+
     /// Makes sure that a database is the shard it is configured as, and enters
     /// its universes.
     async fn prepare(&self, shard: &Arc<Shard>) -> DirectoryResult<()> {
@@ -675,8 +851,12 @@ impl ShardRouter {
         let registered = self.registered().await?;
         shard.admit().await?;
         let result = within(PREPARE_TIMEOUT, async {
+            if self.inner.email_key.is_none() {
+                return self.recognise(shard, &registered).await;
+            }
             self.bind(shard, &registered).await?;
-            self.place_universes(shard, &registered).await
+            self.place_universes(shard, &registered).await?;
+            self.give_numbers(shard, &registered).await
         })
         .await;
         match &result {
@@ -685,7 +865,7 @@ impl ShardRouter {
                 tracing::error!(shard_id = %shard.shard_id, %error, "shard refused");
                 *lock(&shard.readiness) = Readiness::Refused;
             }
-            Err(DirectoryError::Unavailable(_)) => shard.suspect().await,
+            Err(DirectoryError::Unavailable(_) | DirectoryError::Moving) => shard.suspect().await,
         }
         result
     }
@@ -748,8 +928,12 @@ impl ShardRouter {
         let range_start = i64::from(ordinal) * UNIVERSES_PER_SHARD;
         let universes = universe_ids(shard).await?;
         for universe_id in universes {
-            let holder = self.place(universe_id, &shard.shard_id).await?;
-            if holder == shard.shard_id {
+            let Some(holder) = self.place(universe_id, &shard.shard_id).await? else {
+                // Whoever moves it says where it is.
+                continue;
+            };
+            // It may also have left since the list was read.
+            if holder == shard.shard_id || !universe_ids(shard).await?.contains(&universe_id) {
                 continue;
             }
             // Every new database comes with universe 1. While it is untouched it
@@ -775,8 +959,8 @@ impl ShardRouter {
         Ok(())
     }
 
-    /// Returns the shard that has the universe.
-    async fn place(&self, universe_id: i64, shard_id: &str) -> DirectoryResult<String> {
+    /// Returns the shard that has the universe, or nothing while it is moving.
+    async fn place(&self, universe_id: i64, shard_id: &str) -> DirectoryResult<Option<String>> {
         let client = self.inner.directory.pool.get().await.map_err(fault)?;
         client
             .execute(
@@ -788,12 +972,13 @@ impl ShardRouter {
             .map_err(fault)?;
         Ok(client
             .query_one(
-                "SELECT shard_id FROM directory_universes WHERE universe_id = $1",
+                "SELECT CASE WHEN move_id IS NULL THEN shard_id END AS holder
+                 FROM directory_universes WHERE universe_id = $1",
                 &[&universe_id],
             )
             .await
             .map_err(fault)?
-            .get("shard_id"))
+            .get("holder"))
     }
 
     // ----- Names and addresses ---------------------------------------------
@@ -996,7 +1181,8 @@ impl ShardRouter {
             // This directory has not seen all accounts, whatever an earlier one
             // had. The row that is there already is due as well.
             game.execute(
-                "INSERT INTO directory_sync_queue (user_id) SELECT id FROM users
+                "INSERT INTO directory_sync_queue (user_id)
+                 SELECT id FROM users WHERE universe_id > 0
                  ON CONFLICT (user_id) DO UPDATE SET next_attempt_at = now()",
                 &[],
             )
@@ -1237,7 +1423,8 @@ impl ShardRouter {
     }
 
     fn keyed(&self, domain: &str, value: &str) -> [u8; 32] {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.inner.email_key).expect("any key fits");
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.inner.email_key.as_deref().unwrap_or_default())
+            .expect("any key fits");
         mac.update(format!("universus-directory:{domain}:{value}").as_bytes());
         mac.finalize().into_bytes().into()
     }
@@ -1419,7 +1606,7 @@ async fn lock_email(transaction: &Transaction<'_>, digest: &[u8]) -> DirectoryRe
 async fn universe_ids(shard: &Shard) -> DirectoryResult<Vec<i64>> {
     let client = shard.database.pool.get().await.map_err(fault)?;
     Ok(client
-        .query("SELECT id FROM universes ORDER BY id", &[])
+        .query("SELECT id FROM universes WHERE id > 0 ORDER BY id", &[])
         .await
         .map_err(fault)?
         .iter()

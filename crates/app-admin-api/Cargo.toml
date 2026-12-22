@@ -21,6 +21,7 @@ platform-policy = { path = "../platform-policy" }
 serde = { workspace = true }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tower = { version = "0.4", features = ["util"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
@@ -37,5 +38,4 @@ tokio-tungstenite = "0.20"
 hyper = "0.14"
 tokio-postgres = "0.7"
 reqwest = { version = "0.11", default-features = false }
-tower = "0.4"
 platform-testkit = { path = "../platform-testkit" }

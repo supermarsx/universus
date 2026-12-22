@@ -78,19 +78,23 @@ pub(crate) async fn upgrade(
         Ok(authenticated) => authenticated,
         Err(rejection) => return session_failure(rejection),
     };
-    if !state.journal_is_live() {
-        return auth_failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Live updates are unavailable",
-        );
-    }
+    let shard = match state.shard_of(user.universe_id).await {
+        Ok(shard) if state.journal_is_live(shard.as_deref()) => shard,
+        _ => {
+            return auth_failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Live updates are unavailable",
+            )
+        }
+    };
+    let shard_id = shard.map_or_else(String::new, |shard| shard.shard_id().to_string());
     if !upgrade_origin_allowed(&headers, source) {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden origin");
     }
     websocket
         .max_message_size(MAX_INBOUND_MESSAGE_BYTES)
         .max_frame_size(MAX_INBOUND_MESSAGE_BYTES)
-        .on_upgrade(move |socket| connection_loop(socket, state, token, user, claims))
+        .on_upgrade(move |socket| connection_loop(socket, state, shard_id, token, user, claims))
         .into_response()
 }
 
@@ -189,7 +193,9 @@ async fn standing(
 
 /// When to look again because the session runs out by itself.
 async fn session_end(state: &AppState, claims: &platform_auth::Claims) -> Option<Instant> {
-    let (database, session_id) = (state.database.as_ref()?, claims.sid.as_deref()?);
+    let session_id = claims.sid.as_deref()?;
+    let shard = state.shard_of(claims.universe_id).await.ok()??;
+    let database = shard.database();
     let left =
         tokio::time::timeout(CHECK_LIMIT, database.auth_session_seconds_left(session_id)).await;
     match left {
@@ -284,6 +290,7 @@ impl Outgoing {
 async fn connection_loop(
     socket: WebSocket,
     state: AppState,
+    shard_id: String,
     token: String,
     user: platform_auth::AuthUser,
     claims: platform_auth::Claims,
@@ -291,10 +298,11 @@ async fn connection_loop(
     let (sink, stream) = socket.split();
     let mut outgoing = Outgoing(sink);
     let hub = &state.runtime.inner.hub;
-    let ending = match hub.register(&user, state.runtime.queue_capacity()) {
+    let ending = match hub.register(&user, &shard_id, state.runtime.queue_capacity()) {
         Some(mut handle) => {
             let connection = Connection {
                 state: &state,
+                shard_id: &shard_id,
                 token: &token,
                 user: &user,
                 claims: &claims,
@@ -318,6 +326,7 @@ async fn connection_loop(
 
 struct Connection<'a> {
     state: &'a AppState,
+    shard_id: &'a str,
     token: &'a str,
     user: &'a platform_auth::AuthUser,
     claims: &'a platform_auth::Claims,
@@ -419,6 +428,18 @@ impl Connection<'_> {
     }
 
     async fn check(&self) -> Result<(), Ending> {
+        // A universe that has moved is told of by another journal. The window
+        // connects again, and loads what it may have missed.
+        match self.state.shard_of(self.user.universe_id).await {
+            Ok(Some(shard)) if shard.shard_id() != self.shard_id => {
+                return Err(Some(EVENTS_UNAVAILABLE));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "the shard of an open connection is not available");
+                return Err(Some(SESSION_UNKNOWN));
+            }
+        }
         match standing(self.state, self.token, self.claims, &self.user.role).await {
             Standing::Live => Ok(()),
             Standing::Ended => Err(Some(SESSION_ENDED)),
@@ -478,17 +499,19 @@ impl Connection<'_> {
         let runtime = &self.state.runtime;
         if let Channel::Chat { channel_id, .. } = may_listen(self.user, name)? {
             // Only tells the client now what each delivery decides again.
-            let database = self
+            let shard = self
                 .state
-                .database
-                .as_ref()
+                .shard_of(self.user.universe_id)
+                .await
+                .ok()
+                .flatten()
                 .ok_or(ChannelError::Unavailable)?;
             let user_id = self
                 .user
                 .user_id
                 .parse()
                 .map_err(|_| ChannelError::Forbidden)?;
-            let open = tokio::time::timeout(CHECK_LIMIT, database.chat_channels(user_id))
+            let open = tokio::time::timeout(CHECK_LIMIT, shard.database().chat_channels(user_id))
                 .await
                 .map_err(|_| ChannelError::Unavailable)?
                 .map_err(|error| {
@@ -577,7 +600,7 @@ mod tests {
         let claims = platform_auth::validate_token(&config, &token).unwrap();
         let state = AppState::with_dependencies(
             crate::bridge::RealtimeRuntime::local(),
-            Some(database),
+            Some(database.into()),
             true,
         );
         let check = |state: AppState| {

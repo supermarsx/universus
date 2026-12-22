@@ -138,11 +138,28 @@ pub fn require_recent_proof(session: Option<&LiveSession>) -> Result<(), Rejecti
 }
 
 pub fn session_rejection_response(rejection: &SessionRejection) -> Response {
+    if let SessionRejection::Unavailable(cause) = rejection {
+        if let Some(moving) = universe_is_moving(cause) {
+            return moving;
+        }
+    }
     refusal(
         StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
         rejection.code(),
         rejection.message(),
     )
+}
+
+/// For somebody whose universe is on its way to another shard: the same answer
+/// as in any other maintenance.
+pub(crate) fn universe_is_moving(cause: &str) -> Option<Response> {
+    cause.contains(platform_db::UNIVERSE_MOVING).then(|| {
+        refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "universe_maintenance",
+            "The universe is in maintenance",
+        )
+    })
 }
 
 /// A refusal with a code that pages can act on.

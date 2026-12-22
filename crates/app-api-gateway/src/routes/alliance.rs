@@ -411,7 +411,7 @@ impl From<AllianceProfileRow> for ProfilePayload {
         Self {
             logo_url: row
                 .has_uploaded_logo
-                .then(|| format!("/api/alliances/{}/logo", row.id)),
+                .then(|| format!("/api/alliances/{}/logo?universe={}", row.id, row.universe_id)),
             id: row.id,
             name: row.name,
             tag: row.tag,
