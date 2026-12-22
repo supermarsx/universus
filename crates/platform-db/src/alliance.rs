@@ -29,8 +29,8 @@ use game_alliance::{AllianceRank, AllianceRight};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{GenericClient, Transaction};
 
-use crate::fleet::types::UNIVERSE_MERGING;
-use crate::MergeAnnouncement;
+use crate::fleet::types::{UNIVERSE_MERGING, UNIVERSE_NOT_ONLINE};
+use crate::{MergeAnnouncement, UniversePlayAccess};
 
 use crate::{notify, GameplayWriteError, NotificationInput, NotifyError};
 
@@ -46,6 +46,8 @@ pub enum AllianceError {
     Conflict(&'static str),
     /// A merge of the universe is announced: no new transports.
     UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Invalid(String),
     InsufficientResources,
     /// More than the daily limit. Holds what is still possible today.
@@ -64,6 +66,7 @@ impl fmt::Display for AllianceError {
             Self::NotMember => formatter.write_str("You are not in an alliance"),
             Self::Forbidden(message) | Self::Conflict(message) => formatter.write_str(message),
             Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
+            Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
             Self::Invalid(message) => formatter.write_str(message),
             Self::InsufficientResources => formatter.write_str("Not enough resources"),
             Self::LimitReached { remaining } => write!(

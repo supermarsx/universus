@@ -1084,12 +1084,15 @@ async fn uni_006_and_010_maintenance_holds_trades_and_a_merge_keeps_listings() {
     let refused = database
         .create_market_listing(world.attacker.user_id, &offer(&world, "new"))
         .await;
-    assert!(refused.is_err());
-    conflict(
-        database
-            .cancel_market_listing(world.attacker.user_id, open.id)
-            .await,
-    );
+    let kept = database
+        .cancel_market_listing(world.attacker.user_id, open.id)
+        .await;
+    for refused in [refused, kept] {
+        assert!(
+            matches!(refused, Err(MarketError::UniverseNotOnline(_))),
+            "{refused:?}"
+        );
+    }
     assert_eq!(everything(&world).await, start);
 
     // A running trade is two fleets in flight, which stop a merge.

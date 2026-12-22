@@ -674,7 +674,7 @@ async fn vacation_maintenance_and_phalanx_with_trade_treasury_and_missiles() {
         )
         .await;
     assert!(
-        matches!(&refused, Err(AllianceError::Invalid(message)) if message.contains("online")),
+        matches!(&refused, Err(AllianceError::UniverseNotOnline(_))),
         "{refused:?}"
     );
 

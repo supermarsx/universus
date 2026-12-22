@@ -13,7 +13,8 @@ use super::{
     MissileNotice, MissilePreview,
 };
 use crate::fleet::{
-    admit_attack, fingerprint_field, lock_players, map_fleet_db_error, parse_i32, position_json,
+    admit_attack, fingerprint_field, lock_players, map_fleet_db_error, parse_i32,
+    player_is_elsewhere, position_json,
 };
 use crate::{load_balance_settings, Database, FleetWriteError};
 
@@ -245,8 +246,10 @@ async fn prepare(
             &[&order.origin_planet_id, &order.user_id, &input.universe_id],
         )
         .await
-        .map_err(map_fleet_db_error)?
-        .ok_or(FleetWriteError::NotFound)?;
+        .map_err(map_fleet_db_error)?;
+    let Some(silo) = silo else {
+        return Err(player_is_elsewhere(transaction, order.user_id, input.universe_id).await);
+    };
     let origin = Coordinates::new(silo.get("galaxy"), silo.get("system"), silo.get("position"));
     let admitted =
         admit_attack(transaction, order.user_id, input.universe_id, &order.target).await?;

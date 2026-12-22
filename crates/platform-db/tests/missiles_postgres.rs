@@ -896,7 +896,9 @@ async fn maintenance_holds_missiles_and_a_merge_waits_for_them() {
         state(id, UniverseState::Maintenance).await;
     }
     let refused = launch(&world, order(&world, "closed", 1)).await;
-    assert!(refused.unwrap_err().contains("not online"));
+    assert!(refused
+        .unwrap_err()
+        .starts_with("UniverseNotOnline(Maintenance"));
     make_due(&world).await;
     assert_eq!(tick(&world).await, MissileProcessResult::default());
 

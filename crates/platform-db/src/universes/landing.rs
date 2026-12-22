@@ -400,7 +400,10 @@ impl Database {
                 )
                 .await;
                 match turned {
-                    Ok(()) => transaction.commit().await?,
+                    Ok(()) if still_lands(&transaction, open).await? => {
+                        transaction.commit().await?;
+                    }
+                    Ok(()) => return Ok(None),
                     // It was recalled or has arrived since the list was read.
                     Err(FleetWriteError::NotFound | FleetWriteError::Invalid(_)) => {}
                     Err(error) => problem = Some(format!("fleet {last_id}: {error}")),
@@ -410,7 +413,8 @@ impl Database {
                 break;
             }
         }
-        client
+        let transaction = client.transaction().await?;
+        transaction
             .execute(
                 "UPDATE fleets SET phase_due_at = clock_timestamp()
                  WHERE id IN (
@@ -425,7 +429,7 @@ impl Database {
             )
             .await?;
         // Missiles cannot turn round.
-        client
+        transaction
             .execute(
                 "UPDATE missile_attacks SET retry_at = clock_timestamp()
                  WHERE id IN (
@@ -438,8 +442,31 @@ impl Database {
                 &[&open.source_id, &open.target_id],
             )
             .await?;
+        if still_lands(&transaction, open).await? {
+            transaction.commit().await?;
+        }
         Ok(problem)
     }
+}
+
+/// Whether the landing still runs. Asked after the rows of fleets are locked, as
+/// a launch does, and it holds until the commit: a cancel waits for it. After a
+/// cancel no fleet is turned round any more.
+async fn still_lands(
+    transaction: &Transaction<'_>,
+    merge: &UniverseMergeProgress,
+) -> Result<bool, UniverseMergeError> {
+    let landing = transaction
+        .query(
+            "SELECT landing_until FROM universes WHERE id IN ($1, $2) ORDER BY id FOR SHARE",
+            &[&merge.source_id, &merge.target_id],
+        )
+        .await?;
+    Ok(landing.iter().all(|universe| {
+        universe
+            .get::<_, Option<std::time::SystemTime>>("landing_until")
+            .is_some()
+    }))
 }
 
 /// Leaves the blockers that do not end by themselves.

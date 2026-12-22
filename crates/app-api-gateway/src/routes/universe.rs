@@ -131,38 +131,45 @@ pub(crate) async fn check_universe_is_playable(
     if role != "player" || ALWAYS_OPEN.iter().any(|prefix| path.starts_with(prefix)) {
         return Ok(());
     }
-    let refuse = |status: StatusCode, code: &str, error: &str, notice: Option<Value>| {
-        Err((
-            status,
-            Json(json!({
-                "success": false, "code": code, "error": error, "notice": notice,
-            })),
-        )
-            .into_response()
-            .into())
-    };
     match database.universe_play_access(universe_id).await {
         Ok(UniversePlayAccess::Open) => Ok(()),
-        Ok(UniversePlayAccess::Maintenance { notice }) => refuse(
+        Ok(access) => Err(not_playable(access).into()),
+        Err(error) => Err(fault(error).into()),
+    }
+}
+
+/// The answer to a player in a universe that is not online. Requests that were
+/// let in just before it left play get the same.
+pub(super) fn not_playable(access: UniversePlayAccess) -> Response {
+    let (status, code, error, notice) = match access {
+        // An open universe has left this state again: the next try can work.
+        UniversePlayAccess::Open => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "universe_maintenance",
+            "The universe was in maintenance",
+            None,
+        ),
+        UniversePlayAccess::Maintenance { notice } => (
             StatusCode::SERVICE_UNAVAILABLE,
             "universe_maintenance",
             "The universe is in maintenance",
             notice,
         ),
-        Ok(UniversePlayAccess::NotOpenYet) => refuse(
+        UniversePlayAccess::NotOpenYet => (
             StatusCode::FORBIDDEN,
             "universe_not_open",
             "The universe is not open yet",
             None,
         ),
-        Ok(UniversePlayAccess::Closed | UniversePlayAccess::Unknown) => refuse(
+        UniversePlayAccess::Closed | UniversePlayAccess::Unknown => (
             StatusCode::FORBIDDEN,
             "universe_closed",
             "The universe is closed",
             None,
         ),
-        Err(error) => Err(fault(error).into()),
-    }
+    };
+    let body = json!({"success": false, "code": code, "error": error, "notice": notice});
+    (status, Json(body)).into_response()
 }
 
 // ---------------------------------------------------------------------------

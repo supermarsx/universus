@@ -561,6 +561,7 @@ pub(super) fn fleet_error_response(error: FleetWriteError) -> Response {
         FleetWriteError::UniverseMerging(ref merge) => {
             super::universe::merging_refusal(merge, &error.to_string())
         }
+        FleetWriteError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         FleetWriteError::EmailUnverified => crate::auth_guard::refusal(
             StatusCode::FORBIDDEN,
             "email_unverified",
