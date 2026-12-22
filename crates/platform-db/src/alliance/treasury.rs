@@ -582,6 +582,7 @@ fn refused_launch(error: FleetWriteError) -> AllianceError {
             AllianceError::Conflict("Not enough cargo ships on this planet")
         }
         FleetWriteError::InsufficientResources => AllianceError::InsufficientResources,
+        FleetWriteError::UniverseMerging(merge) => AllianceError::UniverseMerging(merge),
         FleetWriteError::Invalid(message) => AllianceError::Invalid(message),
         FleetWriteError::Retryable(error) => AllianceError::Retryable(error),
         other => AllianceError::Database(other.to_string()),

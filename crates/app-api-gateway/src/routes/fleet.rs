@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::Path;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -21,6 +22,10 @@ use crate::helpers::{
     harvest_collection_handler, helper_movement_handler, mission_cargo_transfer_handler,
 };
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
+
+/// Entries on one page of past flights.
+const DEFAULT_PAST_FLIGHTS: i64 = 20;
+const MAX_PAST_FLIGHTS: i64 = 100;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -77,6 +82,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/combat/simulate", ActorPolicy::Player),
     rule!("GET", "/api/fleet", ActorPolicy::Player),
     rule!("GET", "/api/fleet/incoming", ActorPolicy::Player),
+    rule!("GET", "/api/fleet/past", ActorPolicy::Player),
     rule!("GET", "/api/fleet/:fleet_id", ActorPolicy::Player),
     rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
     rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
@@ -119,6 +125,7 @@ pub fn router() -> Router {
         .route("/api/fleet/move", post(fleet_move_handler))
         .route("/api/fleet", get(list_fleets_handler))
         .route("/api/fleet/incoming", get(incoming_handler))
+        .route("/api/fleet/past", get(past_fleets_handler))
         .route("/api/fleet/:fleet_id", get(get_fleet_handler))
         .route("/api/fleet/:fleet_id/events", get(get_fleet_events_handler))
         .route("/api/fleet/:fleet_id/recall", post(recall_fleet_handler))
@@ -168,6 +175,7 @@ async fn fleet_move_handler(Json(input): Json<FleetMovementInput>) -> Json<Fleet
     Json(calculate_movement(&input))
 }
 
+/// Fleets under way. The others are at `/api/fleet/past`.
 async fn list_fleets_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
@@ -193,6 +201,54 @@ async fn list_fleets_handler(
         }
         Err(_) => repository_unavailable(),
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PastPage {
+    before: Option<i32>,
+    limit: Option<i64>,
+}
+
+/// Finished flights, the latest launch first. `nextBefore` asks for the next
+/// page, and is null on the last one.
+async fn past_fleets_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    page: Result<Query<PastPage>, QueryRejection>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return bad_request("Fleet actions require a universe-scoped session");
+    };
+    let Ok(Query(page)) = page else {
+        return bad_request("before and limit must be whole numbers");
+    };
+    let limit = page.limit.unwrap_or(DEFAULT_PAST_FLIGHTS);
+    if !(1..=MAX_PAST_FLIGHTS).contains(&limit) || page.before.is_some_and(|id| id < 1) {
+        return bad_request("limit must be 1 to 100, and before the id of a fleet");
+    }
+    // One more than asked for tells whether there is another page.
+    let mut fleets = match database
+        .past_fleet_missions_for_user(&user.user_id, universe_id, page.before, limit + 1)
+        .await
+    {
+        Ok(fleets) => fleets,
+        Err(_) => return repository_unavailable(),
+    };
+    let more = fleets.len() as i64 > limit;
+    fleets.truncate(limit as usize);
+    let next = fleets.last().filter(|_| more).map(|fleet| fleet.id.clone());
+    let now = unix_now();
+    success(serde_json::json!({
+        "fleets": fleets
+            .into_iter()
+            .map(|fleet| fleet_payload(fleet, now, false))
+            .collect::<Vec<_>>(),
+        "nextBefore": next
+    }))
 }
 
 /// Hostile fleets on their way (FLT-021), without ships, cargo, mission or sender.
@@ -502,6 +558,9 @@ pub(super) fn fleet_error_response(error: FleetWriteError) -> Response {
             })),
         )
             .into_response(),
+        FleetWriteError::UniverseMerging(ref merge) => {
+            super::universe::merging_refusal(merge, &error.to_string())
+        }
         FleetWriteError::EmailUnverified => crate::auth_guard::refusal(
             StatusCode::FORBIDDEN,
             "email_unverified",

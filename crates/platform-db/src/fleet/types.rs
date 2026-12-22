@@ -8,7 +8,7 @@ use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 
-use crate::DbResult;
+use crate::{DbResult, MergeAnnouncement};
 
 pub(crate) const SHIP_TYPES: [&str; 13] = [
     "small_cargo",
@@ -86,6 +86,8 @@ pub enum FleetWriteError {
     /// IDN-005: joint attacks and help for others need a verified address.
     EmailUnverified,
     VacationMode,
+    /// A merge of the universe is announced: nothing new starts.
+    UniverseMerging(Box<MergeAnnouncement>),
     Invalid(String),
     TargetProtected,
     FleetSlotsExhausted,
@@ -98,6 +100,10 @@ pub enum FleetWriteError {
     Retryable(String),
     Database(String),
 }
+
+/// Said by fleets, trades, the treasury and missiles alike.
+pub(crate) const UNIVERSE_MERGING: &str =
+    "This universe will be merged soon. No new fleets, trades or missiles can start";
 
 impl FleetWriteError {
     pub fn is_retryable(&self) -> bool {
@@ -116,6 +122,7 @@ impl fmt::Display for FleetWriteError {
             Self::EmailUnverified => {
                 formatter.write_str("verify your email address before you join others")
             }
+            Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
             Self::VacationMode => formatter.write_str("vacation mode blocks fleet actions"),
             Self::Invalid(message) | Self::Retryable(message) | Self::Database(message) => {
                 formatter.write_str(message)

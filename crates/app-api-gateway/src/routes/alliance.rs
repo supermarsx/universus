@@ -248,6 +248,7 @@ fn refuse(error: AllianceError) -> Rejection {
         AllianceError::NotFound(_) | AllianceError::NotMember => not_found(&message),
         AllianceError::Forbidden(_) => forbidden(&message),
         AllianceError::Invalid(_) => bad_request(&message),
+        AllianceError::UniverseMerging(merge) => super::universe::merging_refusal(&merge, &message),
         AllianceError::Conflict(_)
         | AllianceError::InsufficientResources
         | AllianceError::LimitReached { .. } => conflict(&message),

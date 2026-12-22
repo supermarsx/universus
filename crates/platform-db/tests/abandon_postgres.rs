@@ -640,11 +640,19 @@ async fn finished_fleets_and_reports_of_all_players_stay_readable() {
     assert_eq!(fleets.len(), 7);
     let attacker = &world.attacker;
     let seen = |player: String| async move {
-        world
+        let mut fleets = world
             .database
             .fleet_missions_for_user(&player, world.universe_id)
             .await
-            .unwrap()
+            .unwrap();
+        fleets.extend(
+            world
+                .database
+                .past_fleet_missions_for_user(&player, world.universe_id, None, 100)
+                .await
+                .unwrap(),
+        );
+        fleets
     };
     let raids = battles(world, attacker).await;
     let defended = battles(world, owner).await;
@@ -984,12 +992,14 @@ async fn an_existing_database_keeps_its_history() {
             .await
             .unwrap();
     }
-    // Reading a planet asks for these of step 227, which adds what is missing.
+    // Reading a planet asks for these of steps 227 and 251, which add what is missing.
     client
         .batch_execute(
             "ALTER TABLE planets ADD COLUMN merge_id BIGINT;
              ALTER TABLE universe_merges ADD COLUMN switched_at TIMESTAMPTZ,
-                 ADD COLUMN source_speed INTEGER, ADD COLUMN target_speed INTEGER;",
+                 ADD COLUMN source_speed INTEGER, ADD COLUMN target_speed INTEGER;
+             ALTER TABLE universes ADD COLUMN landing_until TIMESTAMPTZ,
+                 ADD COLUMN landing_notice JSONB;",
         )
         .await
         .unwrap();

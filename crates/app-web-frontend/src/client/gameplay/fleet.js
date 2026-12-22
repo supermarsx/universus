@@ -140,17 +140,16 @@
   }
 
   async function fleetState() {
-    const [planets, moons, fleets, attacks, groups] = await Promise.all([api('/api/planets'), api('/api/moons'), api('/api/fleet'), incomingAttacks(), api('/api/acs')]);
+    const [planets, moons, fleets, past, attacks, groups] = await Promise.all([api('/api/planets'), api('/api/moons'), api('/api/fleet'), api('/api/fleet/past?limit=10'), incomingAttacks(), api('/api/acs')]);
     const places = planets.flatMap((planet) => {
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       return [{ ...planet, key: `planet-${planet.id}`, kind: 'planet', planetId: planet.id }, ...(moon ? [{ ...moon, key: `moon-${moon.id}`, kind: 'moon', planetId: planet.id }] : [])];
     });
-    return { places, fleets, attacks, groups };
+    return { places, fleets, past: past.fleets, attacks, groups };
   }
 
-  const movementPanels = ({ fleets, attacks, groups }) => {
+  const movementPanels = ({ fleets, past, attacks, groups }) => {
     const flying = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
-    const past = fleets.filter((fleet) => !isFlying(fleet)).slice(0, 10);
     return `${incomingPanel(attacks)}${jointPanel(groups)}<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.fleet.under_way'))}</h2>${flying.length ? `<span class="count-badge">${formatNumber(flying.length)}</span>` : ''}</div>${flying.length ? movementList(flying) : emptyState(t('gameplay.fleet.none'))}</section>
       ${past.length ? `<details class="panel past-flights"><summary><h2>${escapeHtml(t('gameplay.fleet.past'))}</h2></summary>${dataTable({
         caption: t('gameplay.fleet.past_caption'), rows: past, empty: '', columns: [
