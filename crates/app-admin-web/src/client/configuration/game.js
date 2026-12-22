@@ -1,0 +1,607 @@
+  // --- Settings of the game ---------------------------------------------------
+
+  // The server decides again. This only leaves out what it would refuse.
+  const SETTING_RIGHTS = {
+    economy: 'game:config:economy', resources: 'game:config:economy', buildings: 'game:config:economy', research: 'game:config:economy',
+    combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat',
+    universe: 'game:config:universe',
+    alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
+    notifications: 'config:write'
+  };
+  const PROTECTIVE_SETTING = /^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]/;
+  const mayChangeCategory = (category) => can('game:config') && can(SETTING_RIGHTS[category] || 'game:config:write');
+  const mayChangeSetting = (setting) => setting.editable && mayChangeCategory(setting.category)
+    && (!(setting.secret || PROTECTIVE_SETTING.test(setting.key)) || can('security:manage'));
+
+  const settingValue = (setting, value) => {
+    if (value === null || value === undefined) return t('configuration.settings.hidden_value');
+    if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
+    if (value === '') return t('configuration.none');
+    if (setting?.dataType === 'number' && String(Number(value)).length <= 15) return new Intl.NumberFormat(language, { maximumFractionDigits: 12 }).format(value);
+    return value;
+  };
+
+  function settingField(setting) {
+    const base = { name: 'value', label: setting.name };
+    if (setting.secret) return { ...base, type: 'text', max: 2000, hint: t('configuration.settings.secret_hint') };
+    const range = setting.minValue !== null && setting.maxValue !== null
+      ? t('configuration.settings.range', { min: settingValue(setting, setting.minValue), max: settingValue(setting, setting.maxValue) })
+      : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
+        : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
+    const hint = [range, t('configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
+    if (setting.dataType !== 'number') return { ...base, type: 'area', max: 20000, rows: setting.value.length > 200 ? 10 : 3, optional: true, hint };
+    return {
+      ...base,
+      type: 'text',
+      hint,
+      check: (value) => {
+        // Stays text on its way, so no digit is lost.
+        if (!(setting.integer ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/).test(value)) return t(setting.integer ? 'configuration.settings.whole' : 'configuration.settings.number');
+        if (setting.minValue !== null && Number(value) < Number(setting.minValue)) return range;
+        if (setting.maxValue !== null && Number(value) > Number(setting.maxValue)) return range;
+        return '';
+      }
+    };
+  }
+
+  const readSetting = async (key, category) => (await staffApi(`/api/admin/settings?category=${encodeURIComponent(category)}`)).settings.find((setting) => setting.key === key);
+
+  function showSettings(target, category) {
+    return loadPanel(target, () => staffApi(`/api/admin/settings?category=${encodeURIComponent(category.category)}`), ({ settings }, seen, reload) => {
+      const find = (key) => settings.find((setting) => setting.key === key);
+      const modified = settings.filter((setting) => setting.modified && !setting.secret);
+      target.innerHTML = section(category.displayName, dataTable({
+        caption: t('configuration.settings.caption'),
+        rows: settings,
+        empty: t('configuration.settings.none'),
+        columns: [
+          { label: t('configuration.settings.setting'), html: (setting) => `<span class="row-title">${escapeHtml(setting.name)}</span><span class="row-note">${escapeHtml(setting.description)}</span><code>${escapeHtml(setting.key)}</code>` },
+          { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(setting.secret ? t('configuration.settings.hidden_value') : settingValue(setting, setting.value))}</strong>${setting.modified ? ` ${statusChip(t('configuration.settings.changed'), 'warn')}` : ''}` },
+          { label: t('configuration.settings.default'), html: (setting) => `<span class="long-text">${escapeHtml(setting.secret ? '–' : settingValue(setting, setting.defaultValue))}</span>` },
+          { label: t('configuration.settings.limits'), value: (setting) => setting.minValue === null && setting.maxValue === null ? '–' : `${setting.minValue === null ? '' : settingValue(setting, setting.minValue)} – ${setting.maxValue === null ? '' : settingValue(setting, setting.maxValue)}` },
+          { label: t('configuration.actions'), html: (setting) => actions(
+            mayChangeSetting(setting) && actButton('edit', setting.key, t('configuration.change'), setting.name),
+            mayChangeSetting(setting) && setting.modified && actButton('reset', setting.key, t('configuration.settings.use_default'), setting.name),
+            actButton('history', setting.key, t('configuration.history'), setting.name)
+          ) }
+        ]
+      }), {
+        text: category.description,
+        action: modified.length && mayChangeCategory(category.category) ? `<button type="button" class="secondary compact-button" data-act="reset-all">${escapeHtml(t('configuration.settings.reset_all'))}</button>` : ''
+      });
+      wireActions(target, {
+        edit: (key) => {
+          const setting = find(key);
+          return changeSomething({
+            title: setting.name, text: setting.description, seen, command: true, reload,
+            fields: [settingField(setting)],
+            values: { value: setting.secret ? '' : setting.value },
+            request: ({ value }) => ({ path: '/api/admin/settings', method: 'PATCH', body: { key, value: value ?? '' } }),
+            current: async () => ({ value: (await readSetting(key, setting.category)).value ?? '' }),
+            wrong: (error) => error.code === 'value_not_accepted' ? 'value' : null
+          });
+        },
+        reset: (key) => {
+          const setting = find(key);
+          return changeSomething({
+            title: t('configuration.settings.use_default'), text: setting.name, seen, command: true, reload,
+            confirm: t('configuration.settings.use_default'),
+            rows: [[setting.name, settingValue(setting, setting.value), settingValue(setting, setting.defaultValue)]],
+            request: () => ({ path: '/api/admin/settings/reset', body: { key } }),
+            current: async () => ({ [setting.name]: settingValue(setting, (await readSetting(key, setting.category)).value) })
+          });
+        },
+        'reset-all': () => changeSomething({
+          title: t('configuration.settings.reset_all'), text: t('configuration.settings.reset_all_text', { count: modified.length }), seen, command: true, reload,
+          confirm: t('configuration.settings.reset_all'), danger: true,
+          rows: modified.map((setting) => [setting.name, settingValue(setting, setting.value), settingValue(setting, setting.defaultValue)]),
+          request: () => ({ path: '/api/admin/settings/reset', body: { category: category.category } })
+        }),
+        history: (key) => showSettingHistory(find(key), seen, reload)
+      });
+    });
+  }
+
+  async function showSettingHistory(setting, seen, reload) {
+    let changes;
+    try { ({ changes } = await staffApi(`/api/admin/settings/history?key=${encodeURIComponent(setting.key)}&limit=50`)); }
+    catch (error) { return notify({ tone: 'danger', text: error.message }); }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'editor';
+    dialog.setAttribute('aria-labelledby', 'history-title');
+    dialog.innerHTML = `<h2 id="history-title">${escapeHtml(t('configuration.settings.history_of', { name: setting.name }))}</h2>${dataTable({
+      caption: t('configuration.settings.history_caption'),
+      rows: changes,
+      empty: t('configuration.settings.no_history'),
+      columns: [
+        { label: t('configuration.when'), value: (change) => formatDateTime(change.changedAtUnix * 1000) },
+        { label: t('configuration.compare.old'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(setting, change.oldValue))}</span>` },
+        { label: t('configuration.compare.new'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(setting, change.newValue))}</span>` },
+        { label: t('configuration.who'), value: (change) => change.changedByUsername || t('configuration.system') },
+        { label: t('admin.field.reason'), value: (change) => change.reason || '–' },
+        { label: t('configuration.actions'), html: (change) => mayChangeSetting(setting) && change.oldValue !== null && change.oldValue !== setting.value ? actButton('restore', change.changeId, t('configuration.settings.restore'), settingValue(setting, change.oldValue)) : '–' }
+      ]
+    })}<div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('configuration.close'))}</button></div>`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-act="restore"]');
+      if (!button) return;
+      const change = changes.find(({ changeId }) => String(changeId) === button.dataset.id);
+      dialog.close();
+      changeSomething({
+        title: t('configuration.settings.restore'), text: setting.name, seen, command: true, reload,
+        rows: [[setting.name, settingValue(setting, setting.value), settingValue(setting, change.oldValue)]],
+        request: () => ({ path: `/api/admin/settings/history/${change.changeId}/restore` }),
+        current: async () => ({ [setting.name]: settingValue(setting, (await readSetting(setting.key, setting.category)).value) })
+      });
+    });
+    openDialog(dialog);
+  }
+
+  registerView('settings', async (root) => {
+    loading(root, t('configuration.loading'));
+    let categories;
+    try { ({ categories } = await staffApi('/api/admin/settings')); }
+    catch (error) { return failure(root, error); }
+    const shown = categories.filter((category) => category.settings > 0);
+    tabbedView(root, t('configuration.settings.categories'), shown.map((category) => ({
+      name: category.category,
+      title: category.displayName,
+      load: (panel) => showSettings(panel, category)
+    })).concat({ name: 'recent', title: t('configuration.settings.recent'), load: showRecentChanges }));
+  });
+
+  function showRecentChanges(target) {
+    return loadPanel(target, () => staffApi('/api/admin/settings/history?limit=100'), ({ changes }) => {
+      target.innerHTML = section(t('configuration.settings.recent'), dataTable({
+        caption: t('configuration.settings.recent_caption'),
+        rows: changes,
+        empty: t('configuration.settings.no_history'),
+        columns: [
+          { label: t('configuration.settings.setting'), html: (change) => `<code>${escapeHtml(change.key)}</code>` },
+          { label: t('configuration.compare.old'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(null, change.oldValue))}</span>` },
+          { label: t('configuration.compare.new'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(null, change.newValue))}</span>` },
+          { label: t('configuration.when'), value: (change) => formatDateTime(change.changedAtUnix * 1000) },
+          { label: t('configuration.who'), value: (change) => change.changedByUsername || t('configuration.system') },
+          { label: t('admin.field.reason'), value: (change) => change.reason || '–' }
+        ]
+      }));
+    });
+  }
+
+  // --- Universes ----------------------------------------------------------------
+
+  const UNIVERSE_TONES = { online: 'good', maintenance: 'warn', closed: 'danger', creating: '' };
+  const NEXT_STATES = { creating: ['online', 'maintenance'], online: ['maintenance', 'closed'], maintenance: ['online', 'closed'], closed: ['online', 'maintenance'] };
+  const readUniverses = async () => (await staffApi('/api/admin/universes')).universes;
+
+  registerView('universes', (root) => tabbedView(root, t('configuration.universes.title'), [
+    { name: 'list', title: t('configuration.universes.title'), load: showUniverses },
+    { name: 'merge', title: t('configuration.merge.title'), needs: ['*'], load: showMerge },
+    { name: 'stuck', title: t('configuration.stuck.title'), needs: ['fleet:manage'], load: showStuckFleets }
+  ]));
+
+  function showUniverses(target) {
+    return loadPanel(target, readUniverses, (universes, seen, reload) => {
+      target.innerHTML = `${section(t('configuration.universes.title'), '', {
+        text: t('configuration.universes.text'),
+        action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
+      })}${universes.map((universe) => section(universe.name, `${facts([
+        [t('configuration.universes.state'), statusChip(t(`configuration.universes.state.${universe.state}`), UNIVERSE_TONES[universe.state])],
+        [t('configuration.universes.players'), escapeHtml(formatNumber(universe.players))],
+        [t('configuration.universes.speed'), escapeHtml(formatNumber(universe.speed))],
+        [t('configuration.universes.fleet_speed'), escapeHtml(fromUnits(universe.fleetSpeedMultiplierMilli, 3, true))],
+        [t('configuration.universes.registration'), escapeHtml(t(universe.registrationOpen ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed'))],
+        [t('configuration.universes.seed'), escapeHtml(String(universe.seed))]
+      ])}${universe.announcement?.['en-US'] ? `<p class="callout">${escapeHtml(universe.announcement['en-US'])}</p>` : ''}${universe.mergedInto ? `<p>${escapeHtml(t('configuration.universes.merged_into', { id: universe.mergedInto }))}</p>` : `<div class="button-row">${[
+        ...NEXT_STATES[universe.state].map((state) => actButton(`state-${state}`, universe.id, t(`configuration.universes.to.${state}`), universe.name, state === 'closed' ? 'danger' : 'secondary')),
+        actButton('speed', universe.id, t('configuration.universes.change_speed'), universe.name),
+        actButton('registration', universe.id, t(universe.registrationOpen ? 'configuration.universes.close_registration' : 'configuration.universes.open_registration'), universe.name),
+        actButton('announce', universe.id, t('configuration.universes.announce'), universe.name),
+        actButton('seed', universe.id, t('configuration.universes.change_seed'), universe.name)
+      ].join('')}</div>`}`)).join('')}`;
+      const find = (id) => universes.find((universe) => String(universe.id) === id);
+      const change = (id, options) => {
+        const universe = find(id);
+        return changeSomething({ seen, shard: shardOf(universe), command: true, reload, ...options, title: `${options.title}: ${universe.name}`, request: (values) => ({ path: `/api/admin/universes/${universe.id}`, method: 'PATCH', body: options.body(values) }) });
+      };
+      const now = (id) => async () => (await readUniverses()).find((universe) => String(universe.id) === id);
+      const toState = (state) => (id) => {
+        const universe = find(id);
+        const stateRow = (from) => t(`configuration.universes.state.${from}`);
+        const withText = state === 'maintenance' || state === 'closed';
+        return change(id, {
+          title: t(`configuration.universes.to.${state}`),
+          text: t(`configuration.universes.to.${state}_text`),
+          danger: state === 'closed',
+          rows: [[t('configuration.universes.state'), stateRow(universe.state), stateRow(state)]],
+          ...(withText ? {
+            fields: [{ name: 'text', label: t('configuration.universes.notice'), type: 'texts', optional: true, hint: t('configuration.universes.notice_hint') }],
+            values: { text: {} }
+          } : {}),
+          current: async () => ({ [t('configuration.universes.state')]: stateRow((await now(id)()).state), text: {} }),
+          body: (values) => ({ change: 'state', state, text: values.text || {} })
+        });
+      };
+      wireActions(target, {
+        create: () => changeSomething({
+          title: t('configuration.universes.create'), text: t('configuration.universes.create_text'), isNew: true, command: true, reload,
+          fields: [
+            { name: 'name', label: t('configuration.name'), max: 100 },
+            { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
+            { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
+            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
+          ],
+          values: { speed: 1, registrationOpen: true },
+          request: ({ seed, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed } })
+        }),
+        'state-online': toState('online'),
+        'state-maintenance': toState('maintenance'),
+        'state-closed': toState('closed'),
+        speed: (id) => {
+          const fields = [
+            { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
+            { name: 'fleetSpeedMultiplierMilli', label: t('configuration.universes.fleet_speed'), type: 'units', digits: 3, trim: true, min: 1, hint: t('configuration.universes.fleet_speed_hint') }
+          ];
+          const pick = ({ speed, fleetSpeedMultiplierMilli }) => ({ speed, fleetSpeedMultiplierMilli });
+          return change(id, { title: t('configuration.universes.change_speed'), text: t('configuration.universes.speed_text'), fields, values: pick(find(id)), current: async () => pick(await now(id)()), body: (values) => ({ change: 'speed', ...values }) });
+        },
+        registration: (id) => {
+          const name = t('configuration.universes.registration');
+          const word = (open) => t(open ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed');
+          const open = !find(id).registrationOpen;
+          return change(id, { title: name, rows: [[name, word(!open), word(open)]], current: async () => ({ [name]: word((await now(id)()).registrationOpen) }), body: () => ({ change: 'registration', open }) });
+        },
+        announce: (id) => change(id, {
+          title: t('configuration.universes.announce'), text: t('configuration.universes.announce_text'),
+          fields: [{ name: 'text', label: t('configuration.universes.announcement'), type: 'texts', optional: true, hint: t('configuration.universes.notice_hint') }],
+          values: { text: find(id).announcement || {} },
+          current: async () => ({ text: (await now(id)()).announcement || {} }),
+          body: ({ text }) => ({ change: 'announcement', text })
+        }),
+        seed: (id) => change(id, {
+          title: t('configuration.universes.change_seed'), text: t('configuration.universes.seed_text'),
+          fields: [{ name: 'seed', label: t('configuration.universes.seed'), type: 'whole' }],
+          values: { seed: find(id).seed }, current: async () => ({ seed: (await now(id)()).seed }),
+          body: ({ seed }) => ({ change: 'seed', seed })
+        })
+      });
+    });
+  }
+
+  // A merge has its own checks: the plan has a number, and the server refuses
+  // to start it once the universes have changed.
+
+  const RUNNING_PHASES = new Set(['done', 'cancelled']);
+  const mergeRunning = (progress) => progress && !RUNNING_PHASES.has(progress.phase);
+  /** `null` for a universe that was never part of a merge. */
+  async function mergeOf(id) {
+    try { return await staffApi(`/api/universe/${id}/merge`); }
+    catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  function showMerge(target) {
+    return loadPanel(target, async () => {
+      const universes = await readUniverses();
+      const merges = [];
+      for (const universe of universes) {
+        const merge = await mergeOf(universe.id);
+        if (merge && !merges.some(({ progress }) => progress.mergeId === merge.progress.mergeId)) merges.push(merge);
+      }
+      return { universes, merges };
+    }, ({ universes, merges }, seen, reload) => {
+      const nameOf = (id) => universes.find((universe) => universe.id === id)?.name || `#${id}`;
+      const possible = universes.filter((universe) => universe.state !== 'closed' && !universe.mergedInto);
+      const running = merges.filter(({ progress }) => mergeRunning(progress));
+      const options = (hint) => `<option value="">${escapeHtml(hint)}</option>${possible.map((universe) => `<option value="${universe.id}">${escapeHtml(universe.name)}</option>`).join('')}`;
+      target.innerHTML = `${merges.map(({ progress }) => mergeProgress(progress, nameOf)).join('')}
+        ${running.length ? '' : section(t('configuration.merge.plan'), possible.length < 2 ? emptyState(t('configuration.merge.one_universe')) : `<form class="stacked-form" method="post" novalidate data-plan>
+          <div class="field-grid"><div class="field"><label for="merge-source">${escapeHtml(t('configuration.merge.source'))}</label><select id="merge-source" name="source" required aria-describedby="merge-source-error">${options(t('configuration.merge.choose'))}</select><p class="field-error" id="merge-source-error" hidden></p></div>
+          <div class="field"><label for="merge-target">${escapeHtml(t('configuration.merge.target'))}</label><select id="merge-target" name="target" required aria-describedby="merge-target-error">${options(t('configuration.merge.choose'))}</select><p class="field-error" id="merge-target-error" hidden></p></div></div>
+          <div><button type="submit">${escapeHtml(t('configuration.merge.check'))}</button></div><p class="form-feedback" role="status"></p></form><div data-planned aria-live="polite"></div>`, { text: t('configuration.merge.text') })}`;
+      const form = $('[data-plan]', target);
+      form?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!validateForm(form)) return;
+        const { source, target: into } = form.elements;
+        if (source.value === into.value) return fieldError(into, t('configuration.merge.same'));
+        submitForm(form, t('configuration.merge.checking'), () => showMergePlan($('[data-planned]', target), Number(source.value), Number(into.value), reload));
+      });
+      const progressOf = (id) => merges.find(({ progress }) => String(progress.mergeId) === id).progress;
+      wireActions(target, {
+        refresh: () => reload(),
+        cancel: async (id) => {
+          const progress = progressOf(id);
+          if (!await confirmAction({ title: t('configuration.merge.cancel'), text: t('configuration.merge.cancel_text'), confirm: t('configuration.merge.cancel'), danger: true })) return;
+          try {
+            await staffApi(`/api/universe/${progress.sourceUniverseId}/merge`, { method: 'DELETE' });
+            notify({ tone: 'good', text: t('configuration.merge.cancelled') });
+          } catch (error) { notify({ tone: 'danger', text: error.message }); }
+          await reload();
+        },
+        start: (id) => {
+          const progress = progressOf(id);
+          return showMergePlan($(`[data-start="${id}"]`, target), progress.sourceUniverseId, progress.targetUniverseId, reload, true);
+        }
+      });
+    });
+  }
+
+  const seconds = (unix) => formatDateTime(unix * 1000);
+  const share = (done, total) => t('configuration.merge.of', { done, total });
+
+  function mergeProgress(progress, nameOf) {
+    const landing = progress.landing;
+    const step = (label, done, total) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(share(done, total))}<progress max="${Math.max(1, total)}" value="${total ? done : 0}" aria-label="${escapeHtml(label)}"></progress></dd></div>`;
+    const tone = { done: 'good', cancelled: '' }[progress.phase] ?? 'warn';
+    return section(t('configuration.merge.of_two', { source: nameOf(progress.sourceUniverseId), target: nameOf(progress.targetUniverseId) }), `
+      <p>${statusChip(wordFor('configuration.merge.phase', progress.phase), tone)}</p>
+      ${landing && mergeRunning(progress) ? `<p>${escapeHtml(landing.isOver ? t('configuration.merge.landing_over') : t('configuration.merge.landing_until', { time: seconds(landing.until) }))} ${escapeHtml(t(landing.startsAutomatically ? 'configuration.merge.starts_itself' : 'configuration.merge.starts_by_staff'))}</p>${landing.underWay ? underWay(landing.underWay) : ''}` : ''}
+      <dl class="figures">${step(t('configuration.merge.planets'), progress.planets.settled, progress.planets.total)}${step(t('configuration.merge.rows'), progress.rows.moved, progress.rows.total)}${step(t('configuration.merge.notices'), progress.notices.sent, progress.notices.total)}
+      <div><dt>${escapeHtml(t('configuration.merge.requested'))}</dt><dd>${escapeHtml(seconds(progress.requestedAtUnix))}</dd></div>${progress.completedAtUnix ? `<div><dt>${escapeHtml(t('configuration.merge.completed'))}</dt><dd>${escapeHtml(seconds(progress.completedAtUnix))}</dd></div>` : ''}${progress.cancelledAtUnix ? `<div><dt>${escapeHtml(t('configuration.merge.cancelled_at'))}</dt><dd>${escapeHtml(seconds(progress.cancelledAtUnix))}</dd></div>` : ''}</dl>
+      ${progress.lastError ? `<p class="callout">${escapeHtml(t('configuration.merge.last_error', { count: progress.failures || 0, error: progress.lastError }))}</p>` : ''}
+      ${progress.cancelReason ? `<p>${escapeHtml(progress.cancelReason)}</p>` : ''}
+      ${mergeRunning(progress) ? `<div class="button-row">${landing?.isOver && !landing.startsAutomatically ? actButton('start', progress.mergeId, t('configuration.merge.start')) : ''}${progress.canCancel ? actButton('cancel', progress.mergeId, t('configuration.merge.cancel'), '', 'danger') : ''}</div><div data-start="${progress.mergeId}"></div>` : ''}`, {
+      action: mergeRunning(progress) ? `<button type="button" class="secondary compact-button" data-act="refresh">${icon('refresh')}${escapeHtml(t('configuration.refresh'))}</button>` : ''
+    });
+  }
+
+  const underWay = (found) => `<h3>${escapeHtml(t('configuration.merge.under_way'))}</h3>${facts([
+    [t('configuration.merge.fleets'), escapeHtml(formatNumber(found.fleets))],
+    [t('configuration.merge.stuck_fleets'), `${escapeHtml(formatNumber(found.stuckFleets))}${found.stuckFleets ? ` ${statusChip(t('configuration.merge.needs_staff'), 'danger')}` : ''}`],
+    [t('configuration.merge.missiles'), escapeHtml(formatNumber(found.missiles))],
+    [t('configuration.merge.joint_attacks'), escapeHtml(formatNumber(found.jointAttacks))],
+    [t('configuration.merge.listings'), escapeHtml(formatNumber(found.listings))],
+    [t('configuration.merge.last_home'), escapeHtml(found.lastHomeAt ? seconds(found.lastHomeAt) : '–')]
+  ])}`;
+
+  /** Checks a merge without changing anything, then offers to announce or run it. */
+  async function showMergePlan(target, source, into, reload, isAnnounced = false) {
+    let announced = null;
+    let answer;
+    if (!isAnnounced) {
+      try { announced = await staffApi(`/api/universe/${source}/merge/announcement`, { method: 'POST', body: jsonBody({ targetUniverseId: into, dryRun: true }) }); }
+      catch (error) {
+        // A gateway without announcements knows the plan only.
+        if (error.status !== 404 || error.code === 'not_found') throw error;
+      }
+    }
+    try { answer = announced || await staffApi(`/api/universe/${source}/merge`, { method: 'PATCH', body: jsonBody({ targetUniverseId: into, dryRun: true }) }); }
+    catch (error) { target.innerHTML = ''; throw error; }
+    const { plan } = answer;
+    const place = ({ galaxy, system, position }) => `${galaxy}:${system}:${position}`;
+    target.innerHTML = `<h3>${escapeHtml(t('configuration.merge.of_two', { source: plan.source.name, target: plan.target.name }))}</h3>
+      ${plan.blockers.length ? `<ul class="attention">${plan.blockers.map((blocker) => `<li>${statusChip(blocker.count ? formatNumber(blocker.count) : '!', 'danger')}<span>${escapeHtml(blockerText(blocker))}</span></li>`).join('')}</ul>` : `<p class="all-clear">${icon('check')}<span>${escapeHtml(t('configuration.merge.can_run'))}</span></p>`}
+      ${facts([
+        [t('configuration.merge.players'), escapeHtml(formatNumber(plan.moving.players))],
+        [t('configuration.merge.planets'), escapeHtml(formatNumber(plan.moving.planets))],
+        [t('configuration.merge.moons'), escapeHtml(formatNumber(plan.moving.moons))],
+        [t('configuration.merge.speed'), escapeHtml(t('configuration.merge.from_to', { from: plan.speed.from, to: plan.speed.to }))],
+        [t('configuration.universes.fleet_speed'), escapeHtml(t('configuration.merge.from_to', { from: plan.fleetSpeedMultiplier.from, to: plan.fleetSpeedMultiplier.to }))],
+        [t('configuration.merge.sessions'), escapeHtml(formatNumber(plan.sessionsEnding))]
+      ])}
+      ${plan.relocatedPlanets.length ? dataTable({ caption: t('configuration.merge.relocated'), rows: plan.relocatedPlanets, empty: '', columns: [
+        { label: t('configuration.merge.planet'), value: (planet) => planet.name },
+        { label: t('configuration.merge.owner'), value: (planet) => planet.owner },
+        { label: t('configuration.merge.from'), value: (planet) => place(planet.from) },
+        { label: t('configuration.merge.to'), value: (planet) => place(planet.to) }
+      ] }) : ''}
+      ${plan.renamedAlliances.length ? dataTable({ caption: t('configuration.merge.renamed'), rows: plan.renamedAlliances, empty: '', columns: [
+        { label: t('configuration.merge.from'), value: (alliance) => `[${alliance.oldTag}] ${alliance.oldName}` },
+        { label: t('configuration.merge.to'), value: (alliance) => `[${alliance.newTag}] ${alliance.newName}` }
+      ] }) : ''}
+      ${announced?.underWay ? underWay(announced.underWay) : ''}
+      ${announced && announced.landingHours && plan.canRun ? `<form class="stacked-form" method="post" novalidate data-announce><h3>${escapeHtml(t('configuration.merge.announce'))}</h3><p>${escapeHtml(t('configuration.merge.announce_text'))}</p>
+        ${fieldHtml({ name: 'landingHours', label: t('configuration.merge.landing_hours'), type: 'whole', min: announced.landingHours.min, max: announced.landingHours.max, hint: t('configuration.merge.landing_hint', { min: announced.landingHours.min, max: announced.landingHours.max }) }, announced.landingHours.default, 'announce')}
+        ${fieldHtml({ name: 'startAutomatically', label: t('configuration.merge.automatic'), type: 'check', hint: t('configuration.merge.automatic_hint') }, true, 'announce')}
+        ${fieldHtml({ name: 'text', label: t('configuration.universes.notice'), type: 'texts', optional: true }, {}, 'announce')}
+        <div><button type="submit">${escapeHtml(t('configuration.merge.announce'))}</button></div><p class="form-feedback" role="status"></p></form>` : ''}
+      ${plan.canRun && !announced ? `<div class="button-row"><button type="button" class="danger" data-run>${escapeHtml(t('configuration.merge.start'))}</button></div>` : ''}`;
+    const run = $('[data-run]', target);
+    run?.addEventListener('click', () => withButtonLock(run, async () => {
+      if (!await confirmAction({ title: t('configuration.merge.start'), text: t('configuration.merge.start_text', { source: plan.source.name, target: plan.target.name }), confirm: t('configuration.merge.start'), danger: true })) return;
+      try {
+        await staffApi(`/api/universe/${source}/merge`, { method: 'PATCH', body: jsonBody({ targetUniverseId: into, dryRun: false, planId: plan.planId }) });
+        notify({ tone: 'good', text: t('configuration.merge.started') });
+      } catch (error) {
+        notify({ tone: 'danger', text: error.message });
+        if (error.code === 'merge_plan_changed') return showMergePlan(target, source, into, reload, isAnnounced);
+      }
+      await reload();
+    }));
+    const form = $('[data-announce]', target);
+    form?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const fields = [{ name: 'landingHours', type: 'whole' }, { name: 'startAutomatically', type: 'check' }, { name: 'text', type: 'texts', optional: true }];
+      const values = readFields(fields, 'announce');
+      if (!values) return;
+      submitForm(form, t('admin.saving'), async () => {
+        if (!await confirmAction({ title: t('configuration.merge.announce'), text: t('configuration.merge.announce_confirm', { source: plan.source.name, target: plan.target.name, count: values.landingHours }), confirm: t('configuration.merge.announce'), danger: true })) return;
+        await staffApi(`/api/universe/${source}/merge/announcement`, { method: 'POST', body: jsonBody({ targetUniverseId: into, dryRun: false, ...values }) });
+        notify({ tone: 'good', text: t('configuration.merge.announced') });
+        await reload();
+      });
+    });
+  }
+
+  const blockerText = ({ code, message, count }) => {
+    const key = `configuration.merge.blocker.${code}`;
+    return Object.prototype.hasOwnProperty.call(texts, key) ? t(key, { count }) : message;
+  };
+
+  function showStuckFleets(target) {
+    return loadPanel(target, () => staffApi('/api/admin/fleets/stuck'), ({ fleets }, seen, reload) => {
+      const about = (fleet) => t('configuration.stuck.fleet', { id: String(fleet.fleetId) });
+      target.innerHTML = section(t('configuration.stuck.title'), dataTable({
+        caption: t('configuration.stuck.caption'),
+        rows: fleets,
+        empty: t('configuration.stuck.none'),
+        columns: [
+          { label: t('configuration.stuck.fleet_column'), value: (fleet) => `#${fleet.fleetId}` },
+          { label: t('configuration.stuck.owner'), value: (fleet) => fleet.userId ? `#${fleet.userId}` : '–' },
+          { label: t('configuration.stuck.mission'), value: (fleet) => pretty(fleet.missionType) },
+          { label: t('configuration.stuck.tries'), number: true, value: (fleet) => formatNumber(fleet.failedAttempts) },
+          { label: t('configuration.stuck.due'), value: (fleet) => fleet.dueAtUnix ? seconds(fleet.dueAtUnix) : '–' },
+          { label: t('configuration.stuck.next'), value: (fleet) => fleet.nextAttemptAtUnix ? seconds(fleet.nextAttemptAtUnix) : '–' },
+          { label: t('configuration.actions'), html: (fleet) => actions(
+            actButton('retry', fleet.fleetId, t('configuration.stuck.retry'), about(fleet)),
+            actButton('send-home', fleet.fleetId, t('configuration.stuck.home'), about(fleet))
+          ) }
+        ]
+      }), { text: t('configuration.stuck.text') });
+      const act = (name, title) => (id) => changeSomething({
+        shard: shardOf(fleets.find((fleet) => String(fleet.fleetId) === id)),
+        title, text: t(`configuration.stuck.${name}_text`), command: true, reload, seen, confirm: title,
+        rows: [[t('configuration.stuck.fleet', { id }), t('configuration.stuck.waiting'), title]],
+        request: () => ({ path: `/api/admin/fleets/${id}/${name}` })
+      }, t('configuration.stuck.done'));
+      wireActions(target, { retry: act('retry', t('configuration.stuck.retry')), 'send-home': act('send-home', t('configuration.stuck.home')) });
+    });
+  }
+
+  // --- Bots -----------------------------------------------------------------------
+
+  const PERSONALITIES = ['aggressive', 'defensive', 'trader', 'explorer', 'miner', 'balanced'];
+  const personalityOptions = () => PERSONALITIES.map((name) => [name, t(`configuration.bots.personality.${name}`)]);
+  const botFields = () => [
+    { name: 'difficulty', label: t('configuration.bots.difficulty'), type: 'whole', min: 1, max: 10, hint: t('configuration.bots.difficulty_hint') },
+    { name: 'activeFromHour', label: t('configuration.bots.from_hour'), type: 'whole', min: 0, max: 23, hint: t('configuration.bots.from_hour_hint') },
+    { name: 'activeHours', label: t('configuration.bots.hours'), type: 'whole', min: 1, max: 24 },
+    { name: 'actionsPerHour', label: t('configuration.bots.pace'), type: 'whole', min: 1, max: 30, hint: t('configuration.bots.pace_hint') }
+  ];
+  const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
+
+  registerView('bots', (root) => {
+    root.innerHTML = '<div data-overview></div><div data-list></div>';
+    const filter = { universeId: '', state: '', after: null };
+    const list = $('[data-list]', root);
+    const both = () => Promise.all([overview(), bots()]);
+    const overview = () => loadPanel($('[data-overview]', root), () => staffApi('/api/admin/bots/overview'), ({ enabled, universes }, seen) => {
+      const target = $('[data-overview]', root);
+      const nameOf = (id) => universes.find((universe) => String(universe.universeId) === id).name;
+      target.innerHTML = section(t('configuration.bots.universes'), `${enabled ? '' : `<p class="callout">${escapeHtml(t('configuration.bots.off'))}</p>`}${dataTable({
+        caption: t('configuration.bots.universes_caption'),
+        rows: universes,
+        empty: t('configuration.bots.no_universe'),
+        columns: [
+          { label: t('configuration.bots.universe'), html: (one) => `${escapeHtml(one.name)}${one.paused ? ` ${statusChip(t('configuration.bots.state.paused'), 'warn')}` : ''}` },
+          { label: t('configuration.bots.state.active'), number: true, value: (one) => formatNumber(one.active) },
+          { label: t('configuration.bots.state.paused'), number: true, value: (one) => formatNumber(one.pausedBots) },
+          { label: t('configuration.bots.state.removing'), number: true, value: (one) => formatNumber(one.removing) },
+          { label: t('configuration.bots.failing'), number: true, value: (one) => formatNumber(one.failing) },
+          { label: t('configuration.bots.late'), number: true, value: (one) => formatNumber(one.late) },
+          { label: t('configuration.bots.turns'), number: true, value: (one) => formatNumber(one.turnsLastHour) },
+          { label: t('configuration.actions'), html: (one) => actions(
+            can('universe:generate_bots') && actButton('create', one.universeId, t('configuration.bots.create'), one.name),
+            actButton(one.paused ? 'resume' : 'pause', one.universeId, t(one.paused ? 'configuration.bots.resume' : 'configuration.bots.pause'), one.name),
+            one.active + one.pausedBots > 0 && actButton('remove', one.universeId, t('configuration.bots.remove_all'), one.name, 'danger')
+          ) }
+        ]
+      })}`, { text: t('configuration.bots.text') });
+      const pause = (paused) => (id) => changeSomething({
+        title: t(paused ? 'configuration.bots.pause' : 'configuration.bots.resume'), command: true, reload: both, seen,
+        rows: [[nameOf(id), t(paused ? 'configuration.bots.state.active' : 'configuration.bots.state.paused'), t(paused ? 'configuration.bots.state.paused' : 'configuration.bots.state.active')]],
+        request: () => ({ path: '/api/admin/bots/pause', body: { universeId: Number(id), paused } })
+      });
+      wireActions(target, {
+        create: (id) => changeSomething({
+          title: `${t('configuration.bots.create')}: ${nameOf(id)}`, isNew: true, command: true, reload: both, confirm: t('configuration.bots.create'),
+          fields: [
+            { name: 'count', label: t('configuration.bots.count'), type: 'whole', min: 1, max: 50 },
+            { name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions(), optional: true, none: t('configuration.bots.mixed') },
+            ...botFields()
+          ],
+          values: { count: 5, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
+          request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...values } })
+        }, t('configuration.bots.created')),
+        pause: pause(true),
+        resume: pause(false),
+        remove: (id) => changeSomething({
+          title: `${t('configuration.bots.remove_all')}: ${nameOf(id)}`, text: t('configuration.bots.remove_text'), command: true, reload: both, danger: true, confirm: t('configuration.bots.remove_all'),
+          rows: [[nameOf(id), t('configuration.bots.playing'), t('configuration.bots.state.removing')]],
+          request: () => ({ path: '/api/admin/bots/remove', body: { universeId: Number(id) } })
+        }, t('configuration.bots.removing'))
+      });
+    });
+    const bots = () => {
+      const query = new URLSearchParams({ limit: '50' });
+      if (filter.universeId) query.set('universeId', filter.universeId);
+      if (filter.state) query.set('state', filter.state);
+      if (filter.after) query.set('after', filter.after);
+      return loadPanel(list, async () => ({ ...await staffApi(`/api/admin/bots?${query}`), universes: (await staffApi('/api/admin/bots/overview')).universes }), ({ bots: found, nextAfter, universes }, seen, reload) => {
+        const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
+        list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${dataTable({
+          caption: t('configuration.bots.list_caption'),
+          rows: found,
+          empty: t('configuration.bots.none'),
+          columns: [
+            { label: t('configuration.name'), value: (bot) => bot.username },
+            { label: t('configuration.bots.state'), html: (bot) => statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state]) },
+            { label: t('configuration.bots.personality'), value: (bot) => t(`configuration.bots.personality.${bot.personality}`) },
+            { label: t('configuration.bots.difficulty'), number: true, value: (bot) => formatNumber(bot.difficulty) },
+            { label: t('configuration.bots.score'), number: true, value: (bot) => formatNumber(bot.score) },
+            { label: t('configuration.bots.next'), value: (bot) => bot.state === 'active' && bot.nextTurnAt ? seconds(bot.nextTurnAt) : '–' },
+            { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
+            { label: t('configuration.actions'), html: (bot) => actions(
+              actButton('turns', bot.id, t('configuration.bots.what'), bot.username),
+              can('bot:config') && ['active', 'paused'].includes(bot.state) && actButton('edit', bot.id, t('configuration.change'), bot.username),
+              bot.state === 'active' && actButton('pause', bot.id, t('configuration.bots.pause_one'), bot.username),
+              bot.state === 'paused' && actButton('resume', bot.id, t('configuration.bots.resume_one'), bot.username),
+              ['active', 'paused'].includes(bot.state) && actButton('remove', bot.id, t('configuration.bots.remove'), bot.username, 'danger')
+            ) }
+          ]
+        })}${nextAfter || filter.after ? `<div class="dialog-actions">${filter.after ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${nextAfter ? `<button type="button" class="secondary" data-act="next">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`);
+        $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; filter.after = null; bots(); }));
+        const find = (id) => found.find((bot) => String(bot.id) === id);
+        const pick = (bot) => ({ personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
+        const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
+          title: `${title}: ${find(id).username}`, command: true, seen, shard: shardOf(find(id)), reload: both, confirm: title,
+          rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
+          request: () => ({ path: `/api/admin/bots/${id}/${action}` }), ...extra
+        });
+        wireActions(list, {
+          first: () => { filter.after = null; return bots(); },
+          next: () => { filter.after = nextAfter; return bots(); },
+          turns: (id) => showBotTurns(find(id)),
+          edit: (id) => changeSomething({
+            title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
+            fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields()],
+            values: pick(find(id)),
+            request: (values) => ({ path: `/api/admin/bots/${id}`, method: 'PATCH', body: values }),
+            current: async () => {
+              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${Number(id) - 1}`);
+              return pick(now[0]);
+            }
+          }),
+          pause: stateChange('pause', t('configuration.bots.pause_one'), 'paused'),
+          resume: stateChange('resume', t('configuration.bots.resume_one'), 'active'),
+          remove: stateChange('remove', t('configuration.bots.remove'), 'removing', { danger: true, text: t('configuration.bots.remove_text') })
+        });
+      });
+    };
+    finish(root);
+    return both();
+  });
+
+  async function showBotTurns(bot) {
+    let turns;
+    try { ({ turns } = await staffApi(`/api/admin/bots/${bot.id}/turns`)); }
+    catch (error) { return notify({ tone: 'danger', text: error.message }); }
+    showDetails(t('configuration.bots.what_of', { name: bot.username }), dataTable({
+      caption: t('configuration.bots.turns_caption'),
+      rows: turns,
+      empty: t('configuration.bots.no_turns'),
+      columns: [
+        { label: t('configuration.when'), value: (turn) => seconds(turn.at) },
+        { label: t('configuration.bots.action'), value: (turn) => pretty(turn.kind) },
+        { label: t('configuration.bots.why'), value: (turn) => turn.why || '–' },
+        { label: t('configuration.bots.state'), value: (turn) => pretty(turn.state) },
+        { label: t('configuration.bots.detail'), html: (turn) => `<span class="long-text">${escapeHtml(turn.detail || '–')}</span>` }
+      ]
+    }));
+  }

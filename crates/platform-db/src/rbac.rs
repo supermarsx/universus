@@ -19,6 +19,7 @@ pub use audit_log::*;
 pub(crate) use provider_roles::remove_provider_roles;
 pub use provider_roles::{ProviderRoles, PROVIDER_ROLE_HOURS};
 pub use roles::*;
+pub(crate) use roles::{check_mapped_roles, refuse_staff_action};
 
 use tokio_postgres::error::SqlState;
 

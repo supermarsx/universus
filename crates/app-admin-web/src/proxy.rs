@@ -10,13 +10,19 @@ use axum::http::header::{
 use axum::http::{HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
-use platform_auth::{validate_token, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER, STAFF_SITE_HEADER};
+use platform_auth::{
+    validate_token, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER, SEEN_REVISION_HEADER,
+    STAFF_SITE_HEADER,
+};
 use serde_json::{json, Value};
 
 use crate::session::{cookie, expired_cookie, token};
 use crate::site::{Inner, Visit};
 
 /// The browser waits a little longer, so that it gets this answer.
+/// Which universe, or which shard, a request of staff is about.
+const UNIVERSE_HEADER: &str = "x-universus-universe";
+const SHARD_HEADER: &str = "x-universus-shard";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LOGIN: &str = "/api/auth/login";
 const LOGOUT: &str = "/api/auth/logout";
@@ -93,6 +99,11 @@ pub(crate) async fn forward(
     for name in [ACCEPT, CONTENT_TYPE, USER_AGENT] {
         if let Some(value) = visit.headers.get(&name) {
             upstream = upstream.header(name.as_str(), value.as_bytes());
+        }
+    }
+    for name in [SEEN_REVISION_HEADER, UNIVERSE_HEADER, SHARD_HEADER] {
+        if let Some(value) = visit.headers.get(name) {
+            upstream = upstream.header(name, value.as_bytes());
         }
     }
     if let Some(address) = &visit.client_address {

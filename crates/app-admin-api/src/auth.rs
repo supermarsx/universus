@@ -121,6 +121,7 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("POST", "/api/admin/session", AdminPolicy::Staff),
     RoutePolicy::new("DELETE", "/api/admin/session", AdminPolicy::Staff),
     RoutePolicy::new("POST", "/api/admin/session/activation", AdminPolicy::Staff),
+    RoutePolicy::new("GET", "/api/admin/revision", AdminPolicy::Staff),
     RoutePolicy::new(
         "GET",
         "/api/admin/security/settings",
@@ -140,6 +141,7 @@ pub fn router() -> Router<AppState> {
             get(session_state).post(open_session).delete(close_session),
         )
         .route("/api/admin/session/activation", post(approve_factor))
+        .route("/api/admin/revision", get(revision))
         .route(
             "/api/admin/security/settings",
             get(security_settings).put(change_security_settings),
@@ -291,7 +293,12 @@ async fn actor_of_session(
         ),
         None => None,
     };
-    Ok(StaffActor::session(user_id, session_id, address))
+    let seen = request
+        .headers()
+        .get(platform_auth::SEEN_REVISION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    Ok(StaffActor::session(user_id, session_id, address).having_seen(seen))
 }
 
 fn refusal(policy: AdminPolicy, access: &StaffAccess) -> Option<&'static str> {
@@ -339,6 +346,18 @@ async fn session_state(Extension(staff): Extension<Staff>) -> Response {
         "roles": if open { staff.access.roles.clone() } else { Vec::new() },
         "permissions": if open { staff.access.permission_names() } else { Vec::new() },
     }))
+}
+
+/// The state of the data now. A page reads it before its data and sends it back
+/// with a change, which is then refused if somebody else was faster.
+async fn revision(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    if let Some(step) = missing_step(&staff.access) {
+        return error(StatusCode::FORBIDDEN, step);
+    }
+    match state.database.staff_revision().await {
+        Ok(revision) => ok(json!({ "revision": revision })),
+        Err(refused) => staff_error(refused),
+    }
 }
 
 async fn open_session(

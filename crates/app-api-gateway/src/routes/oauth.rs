@@ -437,22 +437,26 @@ impl<'a> SignIn<'a> {
         person: &ProviderPerson,
     ) -> Result<(), Rejection> {
         let provider = self.provider(&flow.provider)?;
-        let mut wanted: Vec<String> = provider
-            .config()
-            .roles
+        let user_id = account
+            .id
+            .parse()
+            .map_err(|_| service_unavailable("Account service is unavailable"))?;
+        let durable = accounts.durable().map_err(session_repository_error)?;
+        // What staff set on the admin site counts instead of the settings.
+        let chosen = durable
+            .chosen_provider_roles(provider.config().id)
+            .await
+            .map_err(|error| storage_failed(error.to_string()))?;
+        let mut wanted: Vec<String> = chosen
+            .as_ref()
+            .unwrap_or(&provider.config().roles)
             .iter()
             .filter(|(group, _)| person.groups.contains(group))
             .map(|(_, role)| role.clone())
             .collect();
         wanted.sort();
         wanted.dedup();
-        let user_id = account
-            .id
-            .parse()
-            .map_err(|_| service_unavailable("Account service is unavailable"))?;
-        let roles = accounts
-            .durable()
-            .map_err(session_repository_error)?
+        let roles = durable
             .sync_provider_roles(user_id, provider.config().id, &wanted)
             .await;
         match roles {

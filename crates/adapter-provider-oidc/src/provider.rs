@@ -280,7 +280,9 @@ impl Provider {
 
         let wanted = |claims: &Map<String, Value>| {
             claims.contains_key("email")
-                && (self.config.roles.is_empty() || claims.contains_key(&self.config.groups_claim))
+                // Staff can map groups to roles without a map in the settings.
+                && (self.config.kind != ProviderKind::Oidc
+                    || claims.contains_key(&self.config.groups_claim))
         };
         if let (false, Some(address), Some(access)) = (
             wanted(&claims),

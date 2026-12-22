@@ -19,6 +19,7 @@ pub mod mcp_approvals;
 pub mod mcp_policy;
 pub mod moderation;
 pub mod payments;
+pub mod platform;
 pub mod players;
 pub mod privacy;
 pub mod promotions;
@@ -61,6 +62,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         mcp_policy::POLICIES,
         moderation::POLICIES,
         payments::POLICIES,
+        platform::POLICIES,
         players::POLICIES,
         privacy::POLICIES,
         promotions::POLICIES,
@@ -88,6 +90,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(mcp_policy::router())
         .merge(moderation::router())
         .merge(payments::router())
+        .merge(platform::router())
         .merge(players::router())
         .merge(promotions::router())
         .merge(rbac::router())
