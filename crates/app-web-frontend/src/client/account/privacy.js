@@ -10,14 +10,20 @@
   const privacyWord = (group, word) => texts[`account.privacy.${group}.${word}`] || pretty(word);
   const privacyStatus = (status) => statusChip(privacyWord('status', status), PRIVACY_TONES[status] || '');
 
-  /** Fetches the file itself. A refusal is a readable error, not a saved file. */
+  /** Fetches the files themselves; much data comes in several. */
   async function privacyDownload(requestId) {
     const path = `/api/privacy/requests/${encodeURIComponent(requestId)}`;
     const grant = await withIdentity(() => api(`${path}/delivery`, { method: 'POST' }), '/account/privacy');
     if (!grant) return false;
+    for (const part of grant.parts) await privacyFile(requestId, path, part, grant);
+    return true;
+  }
+
+  /** A refusal is a readable error, not a saved file. */
+  async function privacyFile(requestId, path, part, grant) {
     let response;
     try {
-      response = await fetch(`${apiPrefix}${path}/download`, {
+      response = await fetch(`${apiPrefix}${path}/download?part=${part}`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { Accept: 'application/json', 'x-privacy-delivery-token': grant.token }
@@ -28,8 +34,7 @@
       throw requestError(response.status, payload?.code, payload?.error, numeric(response.headers.get('retry-after')), payload);
     }
     const name = /filename="([A-Za-z0-9._-]+)"/.exec(response.headers.get('content-disposition') || '');
-    saveFile(await response.blob(), name?.[1] || `universus-data-export-${requestId}.json`);
-    return true;
+    saveFile(await response.blob(), name?.[1] || `universus-data-export-${requestId}-${part}.json`);
   }
 
   function privacyRequestHtml(request) {

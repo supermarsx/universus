@@ -10,6 +10,7 @@
   "ads.consent.what": "To show these ads, your browser contacts the companies below. They learn your internet address and what kind of browser you use, and they may store a cookie. We send them nothing about you or your game.",
   "ads.consent.where": "You can change your answer at any time, here or on the privacy page of your account. The game stays the same whatever you choose.",
   "ads.consent.companies": "Companies",
+  "ads.consent.no_companies": "No company shows ads here at the moment. If that changes, we ask you again.",
   "ads.consent.company": "{name} ({hosts})",
   "ads.consent.privacy": "Privacy notice",
   "ads.consent.refuse": "Do not allow",

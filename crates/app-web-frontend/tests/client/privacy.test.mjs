@@ -12,8 +12,8 @@ const WITH_PASSWORD = { linked: [], offered: [], hasPassword: true };
 const AT_PROVIDER = { linked: [{ id: 'p', label: 'P', available: true }], offered: [], hasPassword: false };
 
 /** Opens the page. The first `old` sensitive requests are refused. */
-async function open({ links = WITH_PASSWORD, old = 1, confirmed = true } = {}) {
-  const seen = { sent: [], proofs: 0, asked: 0, provider: null, feedback: '', failure: '' };
+async function open({ links = WITH_PASSWORD, old = 1, confirmed = true, gone = false } = {}) {
+  const seen = { sent: [], saved: [], proofs: 0, asked: 0, provider: null, feedback: '', failure: '' };
   let done;
   const listening = (node) => ({ ...node, addEventListener: (type, listener) => { node[type] = listener; } });
   const forms = Object.fromEntries(['export', 'erasure'].map((kind) => {
@@ -39,8 +39,13 @@ async function open({ links = WITH_PASSWORD, old = 1, confirmed = true } = {}) {
     withButtonLock: (_, task) => { done = task(); },
     confirmAction: async () => { seen.asked += 1; return confirmed; },
     openProvider: async (...values) => { seen.provider = values; },
-    fetch: async () => { seen.sent.push('download'); return { ok: false, status: 410, headers: new Map() }; },
-    window: { location: { pathname: '/account/privacy', search: '', hash: '' } },
+    fetch: async (path) => {
+      seen.sent.push(path);
+      return gone ? { ok: false, status: 410, headers: new Map(), json: async () => ({}) } : { ok: true, headers: new Map(), blob: async () => path };
+    },
+    URL: { createObjectURL: String, revokeObjectURL() {} },
+    document: { body: { append() {} }, createElement: () => ({ click() { seen.saved.push(this.download); }, remove() {} }) },
+    window: { setTimeout() {}, location: { pathname: '/account/privacy', search: '', hash: '' } },
     api: async (path, { method = 'GET', body } = {}) => {
       if (path === '/api/auth/oauth/links') return links;
       if (path === '/api/privacy/consents') return { consents: [], currentPolicyVersion: '1' };
@@ -48,7 +53,7 @@ async function open({ links = WITH_PASSWORD, old = 1, confirmed = true } = {}) {
       if (method === 'GET') return [];
       refuse();
       seen.sent.push(body || path);
-      return { token: 'grant' };
+      return { token: 'grant', parts: [1, 2] };
     }
   };
   const root = { dataset: {}, innerHTML: '' };
@@ -97,8 +102,13 @@ test('only an account with a password is asked for it in the erasure form', asyn
   assert.equal(provider.sent[0].password, undefined);
 });
 
-test('a download asks too', async () => {
+test('a download asks too, and fetches every file of the export', async () => {
+  const path = '/api/privacy/requests/7';
   const seen = await open();
   await seen.download();
-  assert.deepEqual([seen.proofs, seen.sent], [1, ['/api/privacy/requests/7/delivery', 'download']]);
+  assert.deepEqual([seen.proofs, seen.sent], [1, [`${path}/delivery`, `${path}/download?part=1`, `${path}/download?part=2`]]);
+  assert.equal(new Set(seen.saved).size, 2);
+  const refused = await open({ old: 0, gone: true });
+  await refused.download();
+  assert.deepEqual([refused.saved, refused.feedback], [[], '410']);
 });

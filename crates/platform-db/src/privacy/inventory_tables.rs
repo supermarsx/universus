@@ -1743,6 +1743,22 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("ad_settings", "Settings for advertisements.").staff(&["updated_by"])
         .codes(&["link_hosts"]),
     // --- Assistants, analytics, staff --------------------------------------------------------------------
+    table("mcp_commands", "What an assistant did for the player.")
+        .people(&["user_id"])
+        .personal(&["arguments", "answer", "client"])
+        .rows("assistantCommands", MINE, &["fingerprint", "call_id"])
+        .erase(&[Erase::Delete(MINE)])
+        .months(Category::Assistants, "created_at")
+        .codes(&["command_id", "tool", "fingerprint", "state"]),
+    table("mcp_approvals", "What an assistant of the staff asked for.")
+        .staff(&["user_id", "decided_by"])
+        .personal(&["client_address", "arguments", "answer", "client"])
+        .not_exported("Work of the staff, with data of other players.")
+        .erase(&[Erase::Kept(
+            "Proof of what staff did, for the period of the staff log.",
+        )])
+        .months(Category::StaffAudit, "created_at")
+        .codes(&["tool", "permission", "command_id", "status", "decision_reason", "outcome"]),
     table("mcp_calls", "What a program did with the access a player gave it.")
         .people(&["user_id"])
         .personal(&["arguments", "client"])
@@ -2058,7 +2074,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .personal(&["custom_css"])
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
-        .account(),
+        .account()
+        .codes(&["theme_key"]),
     table("live_events", "What open pages are told at once.")
         .people(&["user_id"])
         .personal(&["payload"])

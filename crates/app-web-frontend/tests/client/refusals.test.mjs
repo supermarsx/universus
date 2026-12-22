@@ -43,7 +43,9 @@ test('a refusal is told in the language of the page, with its facts', async () =
   assert.match(poor, /1,200 Metal and 5 Crystal/);
   const needs = await refused('missing_requirements', { missingRequirements: [{ id: 'roboticsFactory', level: 10, currentLevel: 2 }] });
   assert.match(needs, /Robotics Factory.*10.*2/i);
-  for (const [text, facts] of [[poor], [needs]]) assert.doesNotMatch(text, /\{|undefined|Server text/, facts);
+  const merging = await refused('universe_merging', { until: 1900000000, notice: {} });
+  assert.match(merging, /Until .*2030/);
+  for (const [text, facts] of [[poor], [needs], [merging]]) assert.doesNotMatch(text, /\{|undefined|Server text/, facts);
   assert.equal(await refused('code_of_tomorrow'), 'Server text');
 });
 
@@ -55,6 +57,9 @@ test('every fact in a text of a refusal is one the server or the page gives', ()
     facts.set(code, [...(facts.get(code) || []), names]);
   }
   assert.ok(facts.size > 150, String(facts.size));
+  // Every route answers this one through the same function, which adds the time.
+  assert.match(read('../app-api-gateway/src/routes/universe.rs'), /"code": "universe_merging"[^)]*"until": merge\.until_unix/);
+  facts.set('universe_merging', [['until']]);
   const made = { wait: ['seconds', 'wait', 'retryAfterSeconds', 'retry_after_seconds'], missingRequirements: ['missing', 'missingRequirements', 'requirements'], blockers: null };
   for (const [key, text] of Object.entries(texts)) {
     if (!key.startsWith('refusals.')) continue;

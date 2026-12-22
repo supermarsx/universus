@@ -17,7 +17,6 @@ use tokio_postgres::{GenericClient, Row, Transaction};
 
 pub use game_chat::{ChatChannelKind, ChatLine};
 
-use crate::waits::seconds_left;
 use crate::{
     email_is_verified, file_player_report, Database, DbResult, MessagingError, PlayerReport,
     ReportedKind,
@@ -679,12 +678,9 @@ async fn ensure_pause(
 ) -> ChatResult<()> {
     let wait = transaction
         .query_opt(
-            &format!(
-                "SELECT {} AS wait
-                 FROM chat_messages WHERE user_id = $1 AND channel_id = $2
-                 ORDER BY id DESC LIMIT 1",
-                seconds_left("sent_at", "$3::INTEGER")
-            ),
+            "SELECT seconds_left(sent_at, $3::INTEGER) AS wait
+             FROM chat_messages WHERE user_id = $1 AND channel_id = $2
+             ORDER BY id DESC LIMIT 1",
             &[&user_id, &channel_id, &seconds],
         )
         .await?

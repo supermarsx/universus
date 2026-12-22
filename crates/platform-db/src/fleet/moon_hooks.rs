@@ -6,7 +6,6 @@ use tokio_postgres::Transaction;
 
 use super::types::{db_error_text, map_fleet_db_error, FleetWriteError, LocationState, SHIP_TYPES};
 use super::types::{DEFENSE_TYPES, SOLAR_SATELLITE};
-use crate::waits::seconds_left;
 use crate::{
     drop_site_orders, load_balance_settings, moon_buildings, spent_on_buildings, DbResult, Site,
 };
@@ -35,12 +34,9 @@ pub(crate) async fn ensure_destroy_pause(
         .destroy_launch_pause_seconds;
     let wait = transaction
         .query_one(
-            &format!(
-                "SELECT {} AS seconds
-                 FROM fleets
-                 WHERE user_id = $1 AND target_moon_id = $2 AND mission_type = 'destroy'",
-                seconds_left("MAX(departed_at)", "$3::BIGINT")
-            ),
+            "SELECT seconds_left(MAX(departed_at), $3::BIGINT) AS seconds
+             FROM fleets
+             WHERE user_id = $1 AND target_moon_id = $2 AND mission_type = 'destroy'",
             &[&user_id, &moon_id, &pause],
         )
         .await

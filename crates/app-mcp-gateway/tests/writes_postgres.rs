@@ -1061,6 +1061,36 @@ async fn a_price_must_be_the_one_of_the_listing() {
     .await;
 }
 
+/// While a merge is announced the assistant learns why nothing starts and until
+/// when, and can send the same command again afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_announced_merge_is_told_with_its_code_and_time() {
+    let anna = Player::anna(&everything()).await;
+    let order = anna.fleet("transport", 1, "before-merge");
+    anna.world
+        .run(
+            "UPDATE universes SET landing_until = to_timestamp(4102444800),
+                 landing_notice = '{\"en-US\": \"Soon\"}'",
+        )
+        .await;
+    let result = call_tool(&anna.client, "send_fleet", order.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true), "{result:?}");
+    let told = &result.structured_content.expect("the answer of the route")["data"];
+    assert_eq!(told["httpStatus"], 409, "{told}");
+    assert_eq!(told["answer"]["code"], "universe_merging", "{told}");
+    assert_eq!(told["answer"]["until"], 4_102_444_800_i64, "{told}");
+    let kept = "SELECT COUNT(*) FROM mcp_commands WHERE command_id = 'before-merge'";
+    assert_eq!(anna.world.count(kept).await, 0);
+
+    anna.world
+        .run("UPDATE universes SET landing_until = NULL, landing_notice = NULL")
+        .await;
+    data(&anna.client, "send_fleet", order).await;
+    assert_eq!(anna.world.count(kept).await, 1);
+}
+
 /// MCP-018: what other players write is data, and nothing acts on it by itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_that_gives_orders_changes_nothing() {

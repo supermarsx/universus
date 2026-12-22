@@ -1817,9 +1817,14 @@ async fn premium_effects_count_for_their_owner_only_and_once() {
     world
         .stock(
             planet,
-            "heavy_laser = 300, metal = 300000, crystal = 0, deuterium = 0",
+            "heavy_laser = 530, metal = 300000, crystal = 0, deuterium = 0",
         )
         .await;
+    // The attackers win whatever the seed, and the leader always loses enough
+    // for the admiral to save some.
+    for player in [&world.attacker, &front.second] {
+        world.stock(player.planet_id, "cruiser = 200").await;
+    }
     buy(world, &world.attacker, "officer-admiral").await;
     for code in ["officer-engineer", "booster-protection"] {
         buy(world, &world.defender, code).await;
@@ -1827,7 +1832,7 @@ async fn premium_effects_count_for_their_owner_only_and_once() {
     for code in ["officer-admiral", "booster-protection"] {
         buy(world, &front.friend, code).await;
     }
-    front.joint(&[("cruiser", 100), ("large_cargo", 50)]).await;
+    front.joint(&[("cruiser", 200), ("large_cargo", 50)]).await;
     let before = front.all_holdings().await;
     front.arrive().await;
     assert_eq!(world.tick().await.arrivals, 1);

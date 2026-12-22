@@ -110,6 +110,7 @@
     if (facts.building) values.building = buildingName(facts.building);
     if (facts.technology) values.technology = techName(facts.technology);
     if (facts.retryAfterSeconds) values.wait = formatDuration(facts.retryAfterSeconds);
+    if (facts.until) values.until = formatDateTime(facts.until * 1000);
     if (facts.missing) values.missing = amountsText(facts.missing);
     if (facts.missingRequirements) values.missingRequirements = listFormat.format(facts.missingRequirements.map(requirementText));
     if (facts.blockers) {

@@ -11,7 +11,11 @@ use tracing_subscriber::EnvFilter;
 
 /// Initializes tracing with an env filter and logs startup metadata.
 pub fn init(service_name: &str) {
-    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // On debug the library writes the values of every query, e-mail addresses
+    // included.
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info"))
+        .add_directive("tokio_postgres=info".parse().expect("a valid directive"));
 
     let _ = tracing_subscriber::fmt()
         .with_env_filter(env_filter)
