@@ -1,42 +1,37 @@
+//! Behaviour without a database. `marketplace_postgres.rs` has the rest.
+
+use app_api_gateway::authorization::{ActorPolicy, ROUTE_AUTHORIZATION};
 use axum::http::StatusCode;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::*;
 
-fn listing(wanted_amount: Option<i64>) -> Value {
-    let mut payload = json!({
-        "planetId": 1,
-        "listingType": "resource",
-        "resourceType": "metal",
-        "quantity": 100,
-        "pricePerUnit": 2,
-        "totalPrice": 200,
-        "wantedType": "crystal"
+#[tokio::test]
+async fn marketplace_without_a_database_is_unavailable_and_invents_nothing() {
+    let app = build_router(TEST_SERVICE_NAME);
+    let order = json!({
+        "commandId": "one", "planetId": 1,
+        "offered": { "resource": "metal", "amount": 3 },
+        "wanted": { "resource": "crystal", "amount": 2 },
+        "ships": { "small_cargo": 1 }
     });
-    if let Some(amount) = wanted_amount {
-        payload["wantedAmount"] = json!(amount);
+    for uri in [
+        "/api/marketplace/listings",
+        "/api/marketplace/listings/quote",
+        "/api/marketplace/listings/1/accept",
+    ] {
+        let answer = post_as_commander(app.clone(), uri, order.clone()).await;
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert_eq!(response_json(answer).await["success"], false);
     }
-    payload
 }
 
-#[tokio::test]
-async fn marketplace_rejects_a_listing_without_wanted_amount_and_stays_usable() {
-    let app = build_router(TEST_SERVICE_NAME);
-    for wanted_amount in [None, Some(0), Some(-5)] {
-        // A panicking handler must fail the assertion, not this task.
-        let request = tokio::spawn(post_as_commander(
-            app.clone(),
-            "/api/marketplace/listings",
-            listing(wanted_amount),
-        ));
-        let rejected = request.await.expect("handler must not panic");
-        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(response_json(rejected).await["success"], false);
-    }
-
-    let accepted =
-        post_as_commander(app.clone(), "/api/marketplace/listings", listing(Some(75))).await;
-    assert_eq!(accepted.status(), StatusCode::OK);
-    let body = response_json(accepted).await;
-    assert_eq!(body["data"]["listing"]["wanted_amount"], 75);
+#[test]
+fn every_marketplace_route_needs_a_player() {
+    let routes = ROUTE_AUTHORIZATION
+        .iter()
+        .filter(|rule| rule.path.starts_with("/api/marketplace"))
+        .collect::<Vec<_>>();
+    assert_eq!(routes.len(), 9);
+    assert!(routes.iter().all(|rule| rule.policy == ActorPolicy::Player));
 }

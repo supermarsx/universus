@@ -6,6 +6,7 @@
 //! rolled back, so nothing was spent or handed over. A fleet on its way home
 //! has nowhere else to go; it is never dropped and is tried again every hour.
 
+use game_fleet::FleetMissionType;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
@@ -14,7 +15,7 @@ use super::types::{db_error_text, FleetMissionClaim, FleetProcessResult};
 use crate::{Database, DbResult};
 
 /// Attempts at one phase before the fleet is sent home.
-const MAX_FLEET_ATTEMPTS: i32 = 5;
+pub(crate) const MAX_FLEET_ATTEMPTS: i32 = 5;
 const FIRST_PAUSE_SECONDS: i64 = 30;
 const LONGEST_PAUSE_SECONDS: i64 = 3_600;
 const LOST_ATTEMPT: &str = "lease ran out before the attempt ended";
@@ -185,8 +186,13 @@ async fn record_failure(
     .map_err(|error| error.to_string())?;
 
     let returning = phase == "returning";
+    // Half of a trade must not come back while the other half is delivered. Such
+    // a fleet keeps its cargo and tries again every hour.
+    let agreed = mission_type
+        .parse::<FleetMissionType>()
+        .is_ok_and(|mission| !mission.is_player_order());
     let last = attempts >= MAX_FLEET_ATTEMPTS;
-    if last && !returning {
+    if last && !returning && !agreed {
         turn_back(
             transaction,
             fleet_id,
@@ -224,6 +230,8 @@ async fn record_failure(
                     &format!("Fleet {fleet_id} could not be resolved"),
                     &if returning {
                         "The fleet cannot land. It is kept and tried again every hour."
+                    } else if agreed {
+                        "The delivery cannot be completed. The fleet keeps its cargo and tries again every hour."
                     } else {
                         "The fleet was sent home with its ships and cargo."
                     },

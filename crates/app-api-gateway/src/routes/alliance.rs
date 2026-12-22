@@ -17,8 +17,9 @@ use axum::{Extension, Json, Router};
 use game_alliance::{AllianceRank, AllianceRight, LOGO_PRESETS};
 use platform_db::{
     AllianceApplicationRow, AllianceCircularInput, AllianceError, AllianceFoundInput,
-    AllianceInvitationRow, AllianceMemberRow, AlliancePageChange, AllianceProfileRow, Database,
-    TreasuryEntryRow, TreasuryMove, TreasuryMoveInput, ALLIANCE_PAGE_SIZE,
+    AllianceInvitationRow, AllianceMemberRow, AlliancePageChange, AllianceProfileRow, CargoShips,
+    Database, TreasuryDeliveryRow, TreasuryEntryRow, TreasuryMove, TreasuryMoveInput,
+    ALLIANCE_PAGE_SIZE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -373,6 +374,17 @@ struct TransferRequest {
     crystal: i64,
     #[serde(default)]
     deuterium: i64,
+    ships: TransferShips,
+}
+
+/// The cargo ships that fly to the treasury. Others are refused, not ignored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransferShips {
+    #[serde(default)]
+    small_cargo: i64,
+    #[serde(default)]
+    large_cargo: i64,
 }
 
 #[derive(Serialize)]
@@ -490,6 +502,20 @@ fn invitations(rows: Vec<AllianceInvitationRow>) -> Response {
             })
             .collect::<Vec<_>>(),
     )
+}
+
+fn treasury_delivery(row: TreasuryDeliveryRow) -> Value {
+    json!({
+        "id": row.id,
+        "direction": row.direction,
+        "status": row.status,
+        "userId": row.user_id,
+        "username": row.username,
+        "metal": row.metal,
+        "crystal": row.crystal,
+        "deuterium": row.deuterium,
+        "arrivesAt": row.arrives_at_unix
+    })
 }
 
 fn treasury_entry(row: TreasuryEntryRow) -> Value {
@@ -1149,6 +1175,8 @@ async fn treasury_handler(
         "mayWithdraw": view.may_withdraw,
         "depositRemaining": view.deposit_remaining,
         "withdrawalRemaining": view.withdrawal_remaining,
+        "place": { "galaxy": view.place.0, "system": view.place.1, "position": view.place.2 },
+        "deliveries": view.deliveries.into_iter().map(treasury_delivery).collect::<Vec<_>>(),
         "entries": entries
     })))
 }
@@ -1161,7 +1189,7 @@ async fn withdraw_handler(user: AuthUser, db: Db, payload: Body<TransferRequest>
     transfer_resources(user, db, payload, TreasuryMove::Withdrawal).await
 }
 
-/// A member who may not see the treasury learns only that the deposit is done.
+/// The fleet has left. A member who may not see the treasury learns no more.
 async fn transfer_resources(
     AuthUser(user): AuthUser,
     Extension(db): Db,
@@ -1170,7 +1198,7 @@ async fn transfer_resources(
 ) -> Handled {
     let (user_id, database) = caller(&user, db)?;
     let input = body(payload)?;
-    let entry = database
+    let delivery = database
         .move_alliance_treasury(
             user_id,
             direction,
@@ -1180,16 +1208,25 @@ async fn transfer_resources(
                 metal: input.metal,
                 crystal: input.crystal,
                 deuterium: input.deuterium,
+                ships: CargoShips {
+                    small_cargo: input.ships.small_cargo,
+                    large_cargo: input.ships.large_cargo,
+                },
             },
         )
         .await
         .map_err(refuse)?;
-    Ok(success(json!({
-        "id": entry.id,
-        "kind": entry.kind,
-        "metal": entry.metal,
-        "crystal": entry.crystal,
-        "deuterium": entry.deuterium,
-        "createdAt": entry.created_at_unix
-    })))
+    let own = json!({
+        "planetId": delivery.planet_id,
+        "fleetId": delivery.fleet_id,
+        "fuel": delivery.fuel_consumed,
+        "returnsAt": delivery.returns_at_unix,
+        "ships": {
+            "small_cargo": delivery.ships.small_cargo,
+            "large_cargo": delivery.ships.large_cargo
+        }
+    });
+    Ok(success(
+        json!({ "delivery": treasury_delivery(delivery), "fleet": own }),
+    ))
 }

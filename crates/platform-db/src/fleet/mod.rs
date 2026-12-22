@@ -6,21 +6,21 @@
 //! an append-only event timeline.
 
 mod acs;
-mod arrival;
+pub(crate) mod arrival;
 mod attempts;
 mod colonize;
 mod combat;
-mod config;
+pub(crate) mod config;
 mod espionage;
 mod expedition;
 mod harvest;
-mod launch;
+pub(crate) mod launch;
 mod missions;
 mod moon_hooks;
-mod notices;
+pub(crate) mod notices;
 mod returns;
-mod trade;
-mod types;
+pub(crate) mod trade;
+pub(crate) mod types;
 
 pub use types::*;
 

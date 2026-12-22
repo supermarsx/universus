@@ -7,9 +7,9 @@ use game_economy::Unit;
 use platform_db::{
     alliance_attack_rule, alliance_chat_membership, alliance_may_fight_together,
     record_alliance_war_battle, release_departed_member, AccountCreateInput, AllianceCircularInput,
-    AllianceError, AllianceFoundInput, AlliancePageChange, AttackRule, CommunicationEvidenceKey,
-    Database, PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyRequestCreateInput,
-    PrivacyRequestType, TreasuryMove, TreasuryMoveInput,
+    AllianceError, AllianceFoundInput, AlliancePageChange, AttackRule, CargoShips,
+    CommunicationEvidenceKey, Database, PrivacyAdminDecision, PrivacyAdminDecisionInput,
+    PrivacyRequestCreateInput, PrivacyRequestType, TreasuryMove, TreasuryMoveInput,
 };
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
@@ -61,13 +61,22 @@ impl World {
                  SET metal = $2, crystal = $2, deuterium = $2,
                      metal_mine = 0, crystal_mine = 0, deuterium_synthesizer = 0,
                      metal_production_remainder = 0, crystal_production_remainder = 0,
-                     deuterium_production_remainder = 0
+                     deuterium_production_remainder = 0, large_cargo = 1000
                  WHERE user_id = $1 RETURNING id",
                 &[&id, &STOCK],
             )
             .await
             .unwrap()
             .get(0);
+        self.client
+            .batch_execute(&format!(
+                "INSERT INTO research (user_id) VALUES ({id}) ON CONFLICT DO NOTHING;
+                 UPDATE research SET computer_technology = 50 WHERE user_id = {id};
+                 UPDATE config_parameters SET current_value = '100'
+                 WHERE parameter_key = 'fleet.max_active_per_planet';"
+            ))
+            .await
+            .unwrap();
         Player { id, planet }
     }
 
@@ -111,22 +120,58 @@ impl World {
         self.client.query_one(sql, &[]).await.unwrap().get(0)
     }
 
-    /// Metal, crystal and deuterium on all planets and in all treasuries.
-    async fn all_resources(&self) -> [i64; 3] {
+    /// Metal, crystal, deuterium and large cargo ships: on all planets, in all
+    /// treasuries, in fleets, and held for fleets that will collect them. Fuel
+    /// that was burnt counts too, so no transfer changes these numbers.
+    async fn all_resources(&self) -> [i64; 4] {
         let row = self
             .client
             .query_one(
-                "SELECT (SELECT SUM(metal) FROM planets)::BIGINT
-                            + (SELECT COALESCE(SUM(metal_treasury), 0) FROM alliances)::BIGINT,
-                        (SELECT SUM(crystal) FROM planets)::BIGINT
-                            + (SELECT COALESCE(SUM(crystal_treasury), 0) FROM alliances)::BIGINT,
-                        (SELECT SUM(deuterium) FROM planets)::BIGINT
-                            + (SELECT COALESCE(SUM(deuterium_treasury), 0) FROM alliances)::BIGINT",
+                "SELECT SUM(metal)::BIGINT, SUM(crystal)::BIGINT, SUM(deuterium)::BIGINT,
+                        SUM(ships)::BIGINT
+                 FROM (
+                     SELECT metal::NUMERIC, crystal::NUMERIC, deuterium::NUMERIC,
+                            large_cargo::NUMERIC AS ships FROM planets
+                     UNION ALL
+                     SELECT metal_treasury, crystal_treasury, deuterium_treasury, 0
+                     FROM alliances
+                     UNION ALL
+                     SELECT cargo_metal, cargo_crystal, cargo_deuterium + fuel_consumed,
+                            (SELECT SUM(current_count) FROM fleet_mission_ships
+                             WHERE fleet_id = fleets.id) FROM fleets
+                     UNION ALL
+                     SELECT metal, crystal, deuterium, 0 FROM alliance_treasury_deliveries
+                     WHERE direction = 'withdrawal' AND status = 'under_way'
+                 ) AS held",
                 &[],
             )
             .await
             .unwrap();
-        [row.get(0), row.get(1), row.get(2)]
+        [row.get(0), row.get(1), row.get(2), row.get(3)]
+    }
+
+    /// Every fleet reaches its target, or its home, now.
+    async fn finish_phase(&self) {
+        self.client
+            .batch_execute(
+                "UPDATE fleets SET phase_due_at = departed_at
+                 WHERE status IN ('outbound', 'returning')",
+            )
+            .await
+            .unwrap();
+        // Launch times are whole seconds, rounded, so up to half a second ahead.
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let result = self
+            .database
+            .process_due_fleet_missions("alliance-test", 200, 30)
+            .await
+            .unwrap();
+        assert_eq!(result.errors, Vec::<String>::new());
+    }
+
+    async fn treasury(&self) -> i64 {
+        self.number("SELECT SUM(metal_treasury)::BIGINT FROM alliances")
+            .await
     }
 
     async fn crystal(&self, player: Player) -> i64 {
@@ -246,6 +291,14 @@ fn transfer(player: Player, command: &str, amounts: [i64; 3]) -> TreasuryMoveInp
         metal: amounts[0],
         crystal: amounts[1],
         deuterium: amounts[2],
+        ships: CargoShips {
+            small_cargo: 0,
+            large_cargo: 1 + amounts
+                .iter()
+                .map(|amount| amount / 10_000)
+                .sum::<i64>()
+                .min(500),
+        },
     }
 }
 
@@ -959,6 +1012,8 @@ async fn a_battle_and_the_treasury_do_not_block_each_other() {
         assert_eq!(counted, Ok(true), "disband: {disband}");
         battle.commit().await.unwrap();
         assert_eq!(action.await.unwrap(), Ok(()), "disband: {disband}");
+        // Something is in the treasury when the alliance ends.
+        world.finish_phase().await;
     }
     let view = database.alliance_diplomacy(enemy.id).await.unwrap();
     assert_eq!((view.wars[0].battles, view.wars[0].won), (2, Some(false)));
@@ -1076,6 +1131,9 @@ async fn all_012_an_alliance_outlives_its_founder() {
         .await
         .unwrap();
 
+    world.finish_phase().await;
+    world.finish_phase().await;
+
     // Erasure as it is today, without a call to this module: the next page
     // view repairs the alliance.
     world.erase(founder).await;
@@ -1169,6 +1227,14 @@ async fn all_014_concurrent_withdrawals_take_out_only_what_is_there() {
         .await
         .unwrap();
     assert_eq!(world.all_resources().await, before);
+    assert_eq!(
+        world.treasury().await,
+        0,
+        "nothing before the fleet arrives"
+    );
+    world.finish_phase().await;
+    assert_eq!(world.all_resources().await, before);
+    assert_eq!(world.treasury().await, 100_000);
 
     // 24 withdrawals of 10,000 metal compete for 100,000.
     let mut tasks = Vec::new();
@@ -1201,6 +1267,16 @@ async fn all_014_concurrent_withdrawals_take_out_only_what_is_there() {
     assert_eq!((view.metal, view.crystal), (0, 50_000));
     assert_eq!(view.entries.len(), 11);
     assert_eq!(view.entries[0].metal_after, 0);
+    assert_eq!(view.deliveries.len(), 10);
+    world.finish_phase().await;
+    world.finish_phase().await;
+    assert_eq!(world.all_resources().await, before);
+    let view = world
+        .database
+        .alliance_treasury(founder.id, None, 100)
+        .await
+        .unwrap();
+    assert_eq!((view.entries.len(), view.deliveries.len()), (11, 0));
 
     // The ledger adds up to the stock.
     let ledger = world
@@ -1253,6 +1329,19 @@ async fn all_014_limits_repeats_and_refusals() {
         Err(AllianceError::LimitReached {
             remaining: 3_000_000
         })
+    );
+    assert_eq!(
+        withdraw("early", [1, 0, 0]).await,
+        Err(AllianceError::InsufficientResources),
+        "the deposit is still on its way"
+    );
+    world.finish_phase().await;
+    assert_eq!(
+        deposit("more", [0, 3_000_001, 0]).await,
+        Err(AllianceError::LimitReached {
+            remaining: 3_000_000
+        }),
+        "counted once, not twice, after the arrival"
     );
     let foreign = TreasuryMoveInput {
         planet_id: founder.planet,
@@ -1308,6 +1397,192 @@ async fn all_014_limits_repeats_and_refusals() {
             .await,
         1_400_000
     );
+    // The withdrawal ordered before the end is still collected.
+    world.finish_phase().await;
+    world.finish_phase().await;
+    assert_eq!(world.all_resources().await, before);
+    assert_eq!(
+        world
+            .number("SELECT SUM(cargo_metal)::BIGINT FROM fleets")
+            .await,
+        0
+    );
+}
+
+/// ALL-014 by fleet: every way in which a transport can end.
+#[tokio::test]
+async fn all_014_transports_end_in_the_stock_or_at_home() {
+    let world = World::new().await;
+    let (member, leader) = (world.player("Member").await, world.player("Leader").await);
+    let (founder, alliance) = world.alliance("AAA", &[member, leader]).await;
+    world.rank(founder, leader, AllianceRank::Leader).await;
+    let database = &world.database;
+    let before = world.all_resources().await;
+    let send = |player: Player, direction, command: &'static str, metal: i64| async move {
+        database
+            .move_alliance_treasury(
+                player.id,
+                direction,
+                &transfer(player, command, [metal, 0, 0]),
+            )
+            .await
+            .unwrap()
+    };
+    let recall = |player: Player, fleet_id: i32| async move {
+        database
+            .recall_fleet(&player.id.to_string(), 1, &fleet_id.to_string())
+            .await
+            .unwrap()
+    };
+    let status = |command: &'static str| {
+        let client = &world.client;
+        async move {
+            client
+                .query_one(
+                    "SELECT status FROM alliance_treasury_deliveries WHERE command_id = $1",
+                    &[&command],
+                )
+                .await
+                .unwrap()
+                .get::<_, String>(0)
+        }
+    };
+    let metal_of = |player: Player| {
+        let client = &world.client;
+        async move {
+            client
+                .query_one(
+                    "SELECT metal::BIGINT FROM planets WHERE id = $1",
+                    &[&player.planet],
+                )
+                .await
+                .unwrap()
+                .get::<_, i64>(0)
+        }
+    };
+
+    // The place is where the founder lived, and stays there when others lead.
+    let place = database
+        .alliance_treasury(founder.id, None, 1)
+        .await
+        .unwrap()
+        .place;
+    let home = world
+        .client
+        .query_one(
+            "SELECT galaxy, system FROM planets WHERE id = $1",
+            &[&founder.planet],
+        )
+        .await
+        .unwrap();
+    assert_eq!(place, (home.get(0), home.get(1), 16));
+    database
+        .transfer_alliance(founder.id, leader.id)
+        .await
+        .unwrap();
+    let moved = database
+        .alliance_treasury(leader.id, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(moved.place, place);
+
+    // Even the founder has a flight; nothing is in the stock before it ends.
+    let deposit = send(founder, TreasuryMove::Deposit, "near", 50_000).await;
+    assert!(deposit.arrives_at_unix > 0 && deposit.returns_at_unix > deposit.arrives_at_unix);
+    assert_eq!(world.treasury().await, 0);
+    assert_eq!(metal_of(founder).await, STOCK - 50_000);
+    world.finish_phase().await;
+    assert_eq!(
+        (world.treasury().await, status("near").await.as_str()),
+        (50_000, "done")
+    );
+
+    // Called back with its cargo.
+    let deposit = send(member, TreasuryMove::Deposit, "back", 40_000).await;
+    recall(member, deposit.fleet_id).await;
+    world.finish_phase().await;
+    assert_eq!(
+        (world.treasury().await, status("back").await.as_str()),
+        (50_000, "recalled")
+    );
+    assert_eq!(metal_of(member).await, STOCK);
+
+    // Kicked on the way.
+    send(member, TreasuryMove::Deposit, "kicked", 40_000).await;
+    database
+        .kick_alliance_member(leader.id, member.id)
+        .await
+        .unwrap();
+    world.finish_phase().await;
+    assert_eq!(
+        (world.treasury().await, status("kicked").await.as_str()),
+        (50_000, "refused")
+    );
+    world.finish_phase().await;
+    assert_eq!(metal_of(member).await, STOCK);
+    assert_eq!(world.all_resources().await, before);
+
+    // A withdrawal called back, and one whose member lost the right.
+    let withdrawal = send(leader, TreasuryMove::Withdrawal, "w-back", 30_000).await;
+    assert_eq!(world.treasury().await, 20_000, "reserved at once");
+    assert_eq!(metal_of(leader).await, STOCK, "but not on the planet");
+    recall(leader, withdrawal.fleet_id).await;
+    assert_eq!(
+        (world.treasury().await, status("w-back").await.as_str()),
+        (50_000, "recalled")
+    );
+    send(founder, TreasuryMove::Withdrawal, "w-demoted", 30_000).await;
+    world.rank(leader, founder, AllianceRank::Recruit).await;
+    world.finish_phase().await;
+    assert_eq!(
+        (world.treasury().await, status("w-demoted").await.as_str()),
+        (50_000, "refused")
+    );
+    world.finish_phase().await;
+    assert_eq!(world.all_resources().await, before);
+
+    // Collected, and on the planet only when the fleet is back.
+    send(leader, TreasuryMove::Withdrawal, "w-good", 30_000).await;
+    world.finish_phase().await;
+    assert_eq!(metal_of(leader).await, STOCK);
+    world.finish_phase().await;
+    assert_eq!(metal_of(leader).await, STOCK + 30_000);
+    assert_eq!(world.all_resources().await, before);
+    let ledger = world
+        .number(&format!(
+            "SELECT SUM(CASE WHEN kind IN ('deposit', 'refund') THEN metal ELSE -metal END)::BIGINT
+             FROM alliance_treasury_entries WHERE alliance_id = {alliance}"
+        ))
+        .await;
+    assert_eq!(ledger, world.treasury().await);
+
+    // No room for the amount, and no ships.
+    let few = TreasuryMoveInput {
+        ships: CargoShips {
+            small_cargo: 0,
+            large_cargo: 1,
+        },
+        ..transfer(leader, "few", [500_000, 0, 0])
+    };
+    assert!(matches!(
+        database
+            .move_alliance_treasury(leader.id, TreasuryMove::Deposit, &few)
+            .await,
+        Err(AllianceError::Invalid(_))
+    ));
+    let missing = TreasuryMoveInput {
+        ships: CargoShips {
+            small_cargo: 1,
+            large_cargo: 100,
+        },
+        ..few
+    };
+    conflict(
+        database
+            .move_alliance_treasury(leader.id, TreasuryMove::Deposit, &missing)
+            .await,
+    );
+    assert_eq!(world.all_resources().await, before);
 }
 
 /// The smallest valid picture: one transparent pixel.

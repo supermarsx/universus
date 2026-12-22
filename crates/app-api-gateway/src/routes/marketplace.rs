@@ -1,121 +1,37 @@
-use axum::extract::{rejection::JsonRejection, Path, Query};
-use axum::response::Response;
+//! The marketplace. Rules and rows are in `platform_db`; both sides of a trade
+//! are fleets, and `/api/fleet` shows them too.
+//!
+//! `quote` answers what a listing or an acceptance would cost and when the
+//! fleets would arrive, and changes nothing (MKT-009).
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use serde::{Deserialize, Serialize};
-
-use crate::auth_guard::BearerToken;
-use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_found, success};
-use crate::state::{
-    AppState, MarketplaceListFilters, MarketplaceListingInput, MarketplaceListingSnapshot,
+use platform_db::{
+    CargoShips, Database, MarketAcceptInput, MarketDeliveryRow, MarketError, MarketFilter,
+    MarketListingInput, MarketListingRow,
 };
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListingsQuery {
-    #[serde(rename = "type")]
-    listing_type: Option<String>,
-    resource_type: Option<String>,
-    fleet_type: Option<String>,
-    wanted_type: Option<String>,
-    min: Option<i64>,
-    max: Option<i64>,
-    page: Option<i64>,
-    #[serde(rename = "pageSize")]
-    page_size: Option<i64>,
-}
+use crate::auth_guard::AuthUser;
+use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
-#[derive(Debug, Deserialize)]
-struct MarketplaceCreateRequest {
-    #[serde(alias = "listingType")]
-    listing_type: Option<String>,
-    #[serde(alias = "planetId")]
-    planet_id: Option<FlexibleI64>,
-    #[serde(alias = "resourceType")]
-    resource_type: Option<String>,
-    quantity: Option<i64>,
-    #[serde(alias = "pricePerUnit")]
-    price_per_unit: Option<i64>,
-    #[serde(alias = "totalPrice")]
-    total_price: Option<i64>,
-    #[serde(alias = "fleetType")]
-    fleet_type: Option<String>,
-    #[serde(alias = "fleetQuantity")]
-    fleet_quantity: Option<i64>,
-    #[serde(alias = "wantedType")]
-    wanted_type: Option<String>,
-    #[serde(alias = "wantedAmount")]
-    wanted_amount: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MarketplaceAcceptRequest {
-    #[serde(alias = "buyerPlanetId")]
-    buyer_planet_id: Option<FlexibleI64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum FlexibleI64 {
-    Number(i64),
-    String(String),
-}
-
-impl FlexibleI64 {
-    fn into_i64(self) -> Option<i64> {
-        match self {
-            Self::Number(value) => Some(value),
-            Self::String(value) => value.trim().parse::<i64>().ok(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ListingsResponse {
-    listings: Vec<MarketplaceListingSnapshot>,
-    total: i64,
-}
-
-#[derive(Debug, Serialize)]
-struct ListingResponse {
-    listing: MarketplaceListingSnapshot,
-}
-
-#[derive(Debug, Serialize)]
-struct ListingsCollectionResponse {
-    listings: Vec<MarketplaceListingSnapshot>,
-}
-
-#[derive(Debug, Serialize)]
-struct HistoryResponse {
-    transactions: Vec<MarketplaceListingSnapshot>,
-}
-
-#[derive(Debug, Serialize)]
-struct MarketplaceAcceptResponse {
-    success: bool,
-    delivery_eta: Option<String>,
-    transaction: MarketplaceTransactionResponse,
-}
-
-#[derive(Debug, Serialize)]
-struct MarketplaceTransactionResponse {
-    listing_id: i64,
-    buyer_id: i64,
-    buyer_planet_id: i64,
-    seller_id: i64,
-    seller_planet_id: i64,
-}
-
-#[derive(Debug, Serialize)]
-struct MarketplaceDeleteResponse {
-    success: bool,
-}
+const UNAVAILABLE: &str = "The marketplace is unavailable";
+const DEFAULT_PAGE_SIZE: i64 = 20;
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/marketplace/listings", ActorPolicy::Player),
     rule!("POST", "/api/marketplace/listings", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/marketplace/listings/quote",
+        ActorPolicy::Player
+    ),
     rule!(
         "DELETE",
         "/api/marketplace/listings/:id",
@@ -127,6 +43,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/marketplace/listings/:id/accept",
         ActorPolicy::Player
     ),
+    rule!(
+        "POST",
+        "/api/marketplace/listings/:id/quote",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/marketplace/my-history", ActorPolicy::Player),
     rule!("GET", "/api/marketplace/my-listings", ActorPolicy::Player),
 ];
@@ -134,215 +55,390 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/marketplace/listings", get(listings_handler))
-        .route("/api/marketplace/listings", post(create_listing_handler))
+        .route("/api/marketplace/listings", post(create_handler))
         .route(
-            "/api/marketplace/listings/:id/accept",
-            post(accept_listing_handler),
+            "/api/marketplace/listings/quote",
+            post(quote_listing_handler),
         )
-        .route("/api/marketplace/listings/:id", get(get_listing_handler))
+        .route("/api/marketplace/listings/:id", get(listing_handler))
+        .route("/api/marketplace/listings/:id", delete(cancel_handler))
+        .route("/api/marketplace/listings/:id/accept", post(accept_handler))
         .route(
-            "/api/marketplace/listings/:id",
-            delete(delete_listing_handler),
+            "/api/marketplace/listings/:id/quote",
+            post(quote_acceptance_handler),
         )
         .route("/api/marketplace/my-listings", get(my_listings_handler))
         .route("/api/marketplace/my-history", get(my_history_handler))
 }
 
-async fn listings_handler(
-    Extension(app_state): Extension<AppState>,
-    Query(query): Query<ListingsQuery>,
-) -> Response {
-    let page = query.page.unwrap_or(1).max(1);
-    let page_size = query.page_size.unwrap_or(20).max(1);
+type Handled = Result<Response, Rejection>;
+type Db = Extension<Option<Database>>;
+type Body<T> = Result<Json<T>, JsonRejection>;
 
-    let (listings, total) = app_state.list_marketplace_listings(MarketplaceListFilters {
-        listing_type: query.listing_type,
-        resource_type: query.resource_type,
-        fleet_type: query.fleet_type,
-        wanted_type: query.wanted_type,
-        min: query.min,
-        max: query.max,
-        page,
-        page_size,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListingsQuery {
+    offered: Option<String>,
+    wanted: Option<String>,
+    min: Option<i64>,
+    max: Option<i64>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    before: Option<i64>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Amount {
+    resource: String,
+    amount: i64,
+}
+
+/// Ships of any other type are refused, not ignored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ships {
+    #[serde(default)]
+    small_cargo: i64,
+    #[serde(default)]
+    large_cargo: i64,
+}
+
+impl From<Ships> for CargoShips {
+    fn from(ships: Ships) -> Self {
+        Self {
+            small_cargo: ships.small_cargo,
+            large_cargo: ships.large_cargo,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListingRequest {
+    /// Not needed for a quote.
+    #[serde(default)]
+    command_id: String,
+    planet_id: i32,
+    offered: Amount,
+    wanted: Amount,
+    ships: Ships,
+}
+
+impl From<ListingRequest> for MarketListingInput {
+    fn from(request: ListingRequest) -> Self {
+        Self {
+            command_id: request.command_id,
+            planet_id: request.planet_id,
+            offered_resource: request.offered.resource,
+            offered_amount: request.offered.amount,
+            wanted_resource: request.wanted.resource,
+            wanted_amount: request.wanted.amount,
+            ships: request.ships.into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AcceptRequest {
+    /// Not needed for a quote.
+    #[serde(default)]
+    command_id: String,
+    planet_id: i32,
+    ships: Ships,
+}
+
+impl AcceptRequest {
+    fn for_listing(self, listing_id: i64) -> MarketAcceptInput {
+        MarketAcceptInput {
+            command_id: self.command_id,
+            listing_id,
+            planet_id: self.planet_id,
+            ships: self.ships.into(),
+        }
+    }
+}
+
+fn caller(
+    user: &platform_auth::AuthUser,
+    database: Option<Database>,
+) -> Result<(i32, Database), Rejection> {
+    let database = database.ok_or_else(|| Rejection::from(service_unavailable(UNAVAILABLE)))?;
+    let user_id = i32::try_from(numeric_subject(&user.user_id))
+        .map_err(|_| Rejection::from(bad_request("Invalid user id")))?;
+    Ok((user_id, database))
+}
+
+fn body<T>(payload: Body<T>) -> Result<T, Rejection> {
+    payload
+        .map(|Json(value)| value)
+        .map_err(|_| bad_request("Invalid request body").into())
+}
+
+fn listing_id(value: &str) -> Result<i64, Rejection> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| bad_request("Invalid listing id").into())
+}
+
+fn refuse(error: MarketError) -> Rejection {
+    let message = error.to_string();
+    let refusal =
+        |status: StatusCode| (status, Json(json!({ "success": false, "error": &message })));
+    match error {
+        MarketError::NotFound(_) => not_found(&message),
+        MarketError::Forbidden(_) => refusal(StatusCode::FORBIDDEN).into_response(),
+        MarketError::Invalid(_) => bad_request(&message),
+        MarketError::Conflict(_)
+        | MarketError::Gone
+        | MarketError::InsufficientShips
+        | MarketError::InsufficientResources
+        | MarketError::FleetSlotsExhausted => conflict(&message),
+        MarketError::RateLimited {
+            retry_after_seconds,
+        } => (
+            [(header::RETRY_AFTER, retry_after_seconds.to_string())],
+            refusal(StatusCode::TOO_MANY_REQUESTS),
+        )
+            .into_response(),
+        MarketError::Retryable(_) => {
+            tracing::warn!(%message, "marketplace action rolled back");
+            service_unavailable("Someone else changed this at the same moment. Try again")
+        }
+        MarketError::Database(_) => {
+            tracing::error!(%message, "marketplace database error");
+            service_unavailable(UNAVAILABLE)
+        }
+    }
+    .into()
+}
+
+/// A listing as `viewer` may see it. Who bought, and the fleets, are for both
+/// sides; fee, fuel and ships for the seller, whose they are.
+fn listing_json(row: &MarketListingRow, viewer: i32) -> Value {
+    let is_seller = row.seller_id == viewer;
+    let is_buyer = row.buyer_id == Some(viewer);
+    let mut listing = json!({
+        "id": row.id,
+        "status": row.status,
+        "seller": { "userId": row.seller_id, "username": row.seller_name },
+        "place": row.planet_place.map(|(galaxy, system, position)| json!({
+            "galaxy": galaxy, "system": system, "position": position
+        })),
+        "offered": { "resource": row.offered_resource, "amount": row.offered_amount },
+        "wanted": { "resource": row.wanted_resource, "amount": row.wanted_amount },
+        // 1000 is the reference ratio.
+        "priceMilli": row.price_milli,
+        "createdAt": row.created_at_unix,
+        "expiresAt": row.expires_at_unix
     });
-
-    success(ListingsResponse { listings, total })
+    if is_seller {
+        listing["planetId"] = json!(row.planet_id);
+        listing["fee"] = json!(row.fee_amount);
+        listing["fuelReserved"] = json!(row.fuel_reserved);
+        listing["ships"] = json!({
+            "small_cargo": row.ships.small_cargo,
+            "large_cargo": row.ships.large_cargo
+        });
+    }
+    if is_seller || is_buyer {
+        listing["endReason"] = json!(row.end_reason);
+        listing["endedAt"] = json!(row.ended_at_unix);
+        listing["acceptedAt"] = json!(row.accepted_at_unix);
+        listing["buyer"] = json!(row
+            .buyer_id
+            .map(|id| json!({ "userId": id, "username": row.buyer_name })));
+        listing["goodsDelivery"] = json!(row
+            .goods
+            .as_ref()
+            .map(|delivery| delivery_json(delivery, is_seller)));
+        listing["paymentDelivery"] = json!(row
+            .payment
+            .as_ref()
+            .map(|delivery| delivery_json(delivery, is_buyer)));
+    }
+    listing
 }
 
-async fn create_listing_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    payload: Result<Json<MarketplaceCreateRequest>, JsonRejection>,
-) -> Response {
-    let Json(input) = match payload {
-        Ok(value) => value,
-        Err(_) => return bad_request("Invalid marketplace listing payload"),
-    };
+fn delivery_json(delivery: &MarketDeliveryRow, is_own: bool) -> Value {
+    let mut fleet = json!({
+        "arrivesAt": delivery.arrives_at_unix,
+        // null on the way, false if the goods went back to their owner.
+        "delivered": delivery.delivered
+    });
+    if is_own {
+        fleet["fleetId"] = json!(delivery.fleet_id);
+        fleet["returnsAt"] = json!(delivery.returns_at_unix);
+        fleet["fuel"] = json!(delivery.fuel_consumed);
+    }
+    fleet
+}
 
-    let planet_id = match input.planet_id.and_then(|value| value.into_i64()) {
-        Some(value) if value > 0 => value,
-        _ => return bad_request("planet_id is required"),
-    };
-
-    let listing_type = input.listing_type.unwrap_or_else(|| "resource".to_string());
-
-    let wanted_type = input.wanted_type.unwrap_or_else(|| "metal".to_string());
-    let wanted_amount = match input.wanted_amount {
-        Some(value) if value > 0 => value,
-        _ => return bad_request("wanted_amount must be greater than zero"),
-    };
-
-    let user_id = user_id_from_token(&token);
-
-    let listing_input = match listing_type.as_str() {
-        "resource" => {
-            let resource_type = match input.resource_type.as_ref() {
-                Some(value) if !value.trim().is_empty() => value.clone(),
-                _ => return bad_request("Missing resource listing fields"),
-            };
-            let quantity = match input.quantity {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing resource listing fields"),
-            };
-            let price_per_unit = match input.price_per_unit {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing resource listing fields"),
-            };
-            let total_price = match input.total_price {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing resource listing fields"),
-            };
-
-            MarketplaceListingInput {
-                user_id,
-                planet_id,
-                listing_type: listing_type.clone(),
-                resource_type: Some(resource_type),
-                quantity: Some(quantity),
-                price_per_unit: Some(price_per_unit),
-                total_price: Some(total_price),
-                fleet_type: None,
-                fleet_quantity: None,
-                wanted_type,
-                wanted_amount,
-            }
+/// Nothing of a quote exists, so it has no ids.
+fn quote_json(row: &MarketListingRow, viewer: i32) -> Value {
+    let mut quote = listing_json(row, viewer);
+    let drop_key = |value: &mut Value, key: &str| {
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove(key);
         }
-        "fleet" => {
-            let fleet_type = match input.fleet_type.as_ref() {
-                Some(value) if !value.trim().is_empty() => value.clone(),
-                _ => return bad_request("Missing fleet listing fields"),
-            };
-            let fleet_quantity = match input.fleet_quantity {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing fleet listing fields"),
-            };
-            let price_per_unit = match input.price_per_unit {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing fleet listing fields"),
-            };
-            let total_price = match input.total_price {
-                Some(value) if value > 0 => value,
-                _ => return bad_request("Missing fleet listing fields"),
-            };
-
-            MarketplaceListingInput {
-                user_id,
-                planet_id,
-                listing_type: listing_type.clone(),
-                resource_type: None,
-                quantity: None,
-                price_per_unit: Some(price_per_unit),
-                total_price: Some(total_price),
-                fleet_type: Some(fleet_type),
-                fleet_quantity: Some(fleet_quantity),
-                wanted_type,
-                wanted_amount,
-            }
+    };
+    if row.accepted_at_unix.is_none() {
+        drop_key(&mut quote, "id");
+    }
+    for delivery in ["goodsDelivery", "paymentDelivery"] {
+        if let Some(delivery) = quote.get_mut(delivery) {
+            drop_key(delivery, "fleetId");
         }
-        _ => return bad_request("Invalid listing_type"),
-    };
-
-    match app_state.create_marketplace_listing(listing_input) {
-        Ok(listing) => success(ListingResponse { listing }),
-        Err(message) => bad_request(&message),
     }
+    quote
 }
 
-async fn accept_listing_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Path(listing_id): Path<i64>,
-    payload: Result<Json<MarketplaceAcceptRequest>, JsonRejection>,
-) -> Response {
-    let Json(input) = match payload {
-        Ok(value) => value,
-        Err(_) => return bad_request("Invalid marketplace accept payload"),
-    };
-
-    let buyer_planet_id = match input.buyer_planet_id.and_then(|value| value.into_i64()) {
-        Some(value) if value > 0 => value,
-        _ => return bad_request("buyer_planet_id is required"),
-    };
-
-    let user_id = user_id_from_token(&token);
-    match app_state.accept_marketplace_listing(user_id, listing_id, buyer_planet_id) {
-        Ok(result) => success(MarketplaceAcceptResponse {
-            success: true,
-            delivery_eta: result.delivery_eta,
-            transaction: MarketplaceTransactionResponse {
-                listing_id: result.transaction.listing_id,
-                buyer_id: result.transaction.buyer_id,
-                buyer_planet_id: result.transaction.buyer_planet_id,
-                seller_id: result.transaction.seller_id,
-                seller_planet_id: result.transaction.seller_planet_id,
-            },
-        }),
-        Err(message) if message == "Listing not found" => not_found(message),
-        Err(message) => bad_request(message),
-    }
+fn listings_json(rows: &[MarketListingRow], viewer: i32) -> Vec<Value> {
+    rows.iter().map(|row| listing_json(row, viewer)).collect()
 }
 
-async fn delete_listing_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Path(listing_id): Path<i64>,
-) -> Response {
-    let user_id = user_id_from_token(&token);
-    match app_state.cancel_marketplace_listing(user_id, listing_id) {
-        Ok(()) => success(MarketplaceDeleteResponse { success: true }),
-        Err(message) if message == "Listing not found" => not_found(message),
-        Err(message) => bad_request(message),
-    }
+async fn listings_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Query(query): Query<ListingsQuery>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let filter = MarketFilter {
+        offered_resource: query.offered,
+        wanted_resource: query.wanted,
+        min_amount: query.min,
+        max_amount: query.max,
+        page: query.page.unwrap_or(1),
+        page_size: query.page_size.unwrap_or(DEFAULT_PAGE_SIZE),
+    };
+    let (rows, total) = database
+        .market_listings(user_id, &filter)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({
+        "listings": listings_json(&rows, user_id),
+        "total": total
+    })))
 }
 
-async fn my_listings_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let user_id = user_id_from_token(&token);
-    let listings = app_state.list_marketplace_user_listings(user_id);
-    success(ListingsCollectionResponse { listings })
+async fn create_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<ListingRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let listing = database
+        .create_market_listing(user_id, &body(payload)?.into())
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "listing": listing_json(&listing, user_id) }),
+    ))
+}
+
+async fn quote_listing_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<ListingRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let quote = database
+        .quote_market_listing(user_id, &body(payload)?.into())
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({ "quote": quote_json(&quote, user_id) })))
+}
+
+async fn listing_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(id): Path<String>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let listing = database
+        .market_listing(user_id, listing_id(&id)?)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "listing": listing_json(&listing, user_id) }),
+    ))
+}
+
+async fn accept_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(id): Path<String>,
+    payload: Body<AcceptRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let input = body(payload)?.for_listing(listing_id(&id)?);
+    let trade = database
+        .accept_market_listing(user_id, &input)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({ "listing": listing_json(&trade, user_id) })))
+}
+
+async fn quote_acceptance_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(id): Path<String>,
+    payload: Body<AcceptRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let input = body(payload)?.for_listing(listing_id(&id)?);
+    let quote = database
+        .quote_market_acceptance(user_id, &input)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({ "quote": quote_json(&quote, user_id) })))
+}
+
+async fn cancel_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(id): Path<String>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let listing = database
+        .cancel_market_listing(user_id, listing_id(&id)?)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "listing": listing_json(&listing, user_id) }),
+    ))
+}
+
+async fn my_listings_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let rows = database
+        .own_market_listings(user_id)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "listings": listings_json(&rows, user_id) }),
+    ))
 }
 
 async fn my_history_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let user_id = user_id_from_token(&token);
-    let transactions = app_state.list_marketplace_user_history(user_id);
-    success(HistoryResponse { transactions })
-}
-
-async fn get_listing_handler(
-    Extension(app_state): Extension<AppState>,
-    Path(listing_id): Path<i64>,
-) -> Response {
-    match app_state.get_marketplace_listing(listing_id) {
-        Some(listing) => success(ListingResponse { listing }),
-        None => not_found("Listing not found"),
-    }
-}
-
-fn user_id_from_token(token: &str) -> i64 {
-    numeric_subject(token)
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Query(query): Query<HistoryQuery>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
+    let rows = database
+        .market_history(user_id, query.before, limit)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({ "transactions": listings_json(&rows, user_id) }),
+    ))
 }

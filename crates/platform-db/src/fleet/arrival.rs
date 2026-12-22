@@ -18,6 +18,7 @@ use super::notices::{
     append_fleet_event, notify_fleet_owner, notify_player, Notice, NoticeSubject,
 };
 use super::returns::restore_returning_fleet;
+use super::trade::{lock_delivery, resolve_delivery};
 use super::types::{
     db_error_text, location_table_and_id, mission_origin_json, mission_target_json,
     ArrivalDisposition, ClaimedMission, FleetMissionClaim, FleetProcessResult, FleetWriteError,
@@ -314,6 +315,7 @@ impl Database {
         let target_owner = target_owner_now(&transaction, &mission).await?;
         let mut players = vec![mission.user_id];
         players.extend(target_owner);
+        lock_delivery(&transaction, &mission, &mut players).await?;
         lock_players(&transaction, &players)
             .await
             .map_err(|error| error.to_string())?;
@@ -553,6 +555,9 @@ async fn resolve_fleet_arrival(
             })));
         }
         FleetMissionType::Expedition => return resolve_expedition(transaction, mission).await,
+        FleetMissionType::Trade | FleetMissionType::Treasury => {
+            return resolve_delivery(transaction, mission).await;
+        }
         _ => {}
     }
 
@@ -643,6 +648,9 @@ async fn resolve_fleet_arrival(
         }))),
         FleetMissionType::Colonize | FleetMissionType::Harvest | FleetMissionType::Expedition => {
             Err("mission has no planet or moon as its target".to_string())
+        }
+        FleetMissionType::Trade | FleetMissionType::Treasury => {
+            Err("deliveries are resolved by their agreement".to_string())
         }
     }
 }
