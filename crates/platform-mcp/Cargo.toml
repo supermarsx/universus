@@ -7,6 +7,9 @@ edition = "2021"
 platform-auth = { path = "../platform-auth" }
 platform-policy = { path = "../platform-policy" }
 serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+url = "2"
 
 [dev-dependencies]
 tokio = { workspace = true }

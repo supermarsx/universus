@@ -470,6 +470,17 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
     }
     assert_eq!(numbers[0], numbers[1]);
     let (user_id, planet) = numbers[0];
+    // One player calls every route three times within a minute.
+    for db in &shards.dbs {
+        db.client()
+            .await
+            .batch_execute(
+                "UPDATE config_parameters SET current_value = max_value
+                 WHERE parameter_key IN ('limits.changes_per_minute', 'limits.requests_per_minute')",
+            )
+            .await
+            .unwrap();
+    }
     maintain(&shards.router).await;
 
     for (own, other, foreign_name) in [(0, 1, "Bruno"), (1, 0, "Alice")] {

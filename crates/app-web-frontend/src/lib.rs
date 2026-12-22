@@ -200,6 +200,10 @@ pub fn build_router_with_state(state: AppState) -> Router {
             "/oauth/second-factor",
             get(pages::public::second_factor_page),
         )
+        .route(
+            pages::assistant::AUTHORIZE,
+            get(pages::assistant::authorize),
+        )
         .route("/conditions", get(pages::public::conditions_page))
         .route("/terms", get(pages::public::draft_page))
         .route("/privacy-policy", get(pages::public::draft_page))
@@ -209,7 +213,9 @@ pub fn build_router_with_state(state: AppState) -> Router {
             public_routes.route(pages::gallery::PATH, get(pages::gallery::component_gallery));
     }
 
-    let mut authenticated_routes = Router::new().route("/api/nav", get(nav::navigation_handler));
+    let mut authenticated_routes = Router::new()
+        .route("/api/nav", get(nav::navigation_handler))
+        .route(pages::assistant::CONNECT, get(pages::assistant::connect));
 
     for entry in pages::routes() {
         let title = entry.title;

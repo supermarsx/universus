@@ -180,6 +180,21 @@ async fn a_policy_is_edited_compared_and_taken_back() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{switched}");
+    // Access for apps is a switch, too, although old documents do not name it.
+    assert_eq!(
+        switched["data"]["document"]["servers"]["oauth"],
+        Value::Null
+    );
+    let (status, switched) = site
+        .ask(
+            &boss,
+            "POST",
+            "/api/admin/mcp/servers/oauth",
+            json!({"on": false, "reason": "No apps"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert_eq!(switched["data"]["document"]["servers"]["oauth"], false);
     let third = switched["data"]["current"]["version"].clone();
     let (status, restored) = site
         .ask(
@@ -192,7 +207,7 @@ async fn a_policy_is_edited_compared_and_taken_back() {
     assert_eq!(status, StatusCode::OK, "{restored}");
     assert_eq!(restored["data"]["document"], page["document"]);
     let versions = site.get(&boss, &format!("{POLICY}/versions")).await;
-    assert_eq!(versions["versions"].as_array().unwrap().len(), 4);
+    assert_eq!(versions["versions"].as_array().unwrap().len(), 5);
 
     // Without a recent proof nothing changes.
     site.db
@@ -289,6 +304,13 @@ async fn staff_make_tokens_for_themselves_and_security_ends_them() {
     let site = Site::open().await;
     let boss = site.sign_in("Boss", "superadmin").await;
     let moderator = site.sign_in("Mod", "mod").await;
+    let desk = json!({"name": "Desk", "scopes": ["cases:read"], "days": 7});
+    for (method, body) in [("GET", Value::Null), ("POST", desk)] {
+        let (status, answer) = site.ask(&moderator, method, TOKENS, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "no default role but one");
+        assert_eq!(answer["error"], "permission_denied");
+    }
+    site.db.allow_staff_mcp_tokens(moderator.id).await;
     let page = site.get(&moderator, TOKENS).await;
     let offered: Vec<_> = page["scopes"]
         .as_array()

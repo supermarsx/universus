@@ -50,6 +50,11 @@ pub struct Policy {
 pub struct Servers {
     pub player: bool,
     pub staff: bool,
+    /// Whether clients may ask players of the player server for access. Off,
+    /// it stops the access they already have, too; tokens that players made
+    /// themselves go on. On in documents from before it existed.
+    #[serde(default = "yes")]
+    pub oauth: bool,
 }
 
 /// An empty list stands for everything.
@@ -183,6 +188,7 @@ impl Policy {
             servers: Servers {
                 player: false,
                 staff: false,
+                oauth: false,
             },
             rules: Vec::new(),
         }

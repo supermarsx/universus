@@ -67,6 +67,7 @@ permissions! {
     AuditRead => "audit:read",
     AdminManage => "admin:manage",
     SecurityManage => "security:manage",
+    McpUse => "mcp:use",
     ServerMigrations => "server:migrations",
     SmsRead => "notifications:sms:read",
     SmsWrite => "notifications:sms:write",

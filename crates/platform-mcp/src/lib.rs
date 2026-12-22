@@ -6,9 +6,11 @@
 //!   than that route.
 //! * [`judge`]: whether a call goes ahead. The gateway and the policy test of
 //!   the admin API ask the same function.
+//! * [`oauth`]: the rules for clients that ask a player for access.
 //! * [`mark_untrusted`]: keeps text written by players apart from the rest.
 
 mod judge;
+pub mod oauth;
 pub mod tools;
 mod untrusted;
 

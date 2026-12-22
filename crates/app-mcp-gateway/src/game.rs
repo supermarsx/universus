@@ -12,6 +12,7 @@ use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use platform_auth::{Claims, LiveSession, TrustedProxies};
 use platform_db::{Database, McpPolicyVersion, StaffActor, StaffError};
+use platform_mcp::oauth::Endpoints;
 use platform_policy::{Policy, RateLimiter};
 use serde_json::Value;
 use tower::ServiceExt;
@@ -33,6 +34,7 @@ pub struct Game {
     players: Mutex<HashMap<String, Router>>,
     limits: RateLimits,
     policy: Mutex<Option<(i64, Policy)>>,
+    endpoints: Option<Endpoints>,
 }
 
 /// On whose behalf a route is called.
@@ -65,11 +67,28 @@ impl Game {
             limits: RateLimits::new(limiter.clone()),
             players: Mutex::default(),
             policy: Mutex::default(),
+            endpoints: None,
             accounts,
             first,
             limiter,
             proxies,
         }
+    }
+
+    /// Lets clients ask players for access, under these public addresses.
+    pub fn with_client_access(mut self, endpoints: Option<Endpoints>) -> Self {
+        self.endpoints = endpoints;
+        self
+    }
+
+    /// The addresses for clients that ask for access. `None` where the operator
+    /// has not set them, or the policy has switched this off.
+    pub(crate) async fn client_access(&self) -> Result<Option<&Endpoints>, String> {
+        let Some(endpoints) = &self.endpoints else {
+            return Ok(None);
+        };
+        let (_, policy) = self.policy().await?;
+        Ok((policy.servers.player && policy.servers.oauth).then_some(endpoints))
     }
 
     /// The policy in force, read anew every time, so that a change counts from

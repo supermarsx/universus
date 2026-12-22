@@ -15,12 +15,18 @@ const USABLE_MCP_TOKENS: &str = "mcp_tokens AS token
     JOIN users ON users.id = token.user_id AND users.universe_id = token.universe_id
     LEFT JOIN auth_second_factors AS factor
            ON factor.user_id = users.id AND factor.confirmed_at IS NOT NULL
-    LEFT JOIN staff_factor_approvals AS approval ON approval.user_id = users.id";
+    LEFT JOIN staff_factor_approvals AS approval ON approval.user_id = users.id
+    LEFT JOIN mcp_connections AS connection ON connection.token_id = token.id";
 
 /// What must hold at every call. auth_epoch covers a ban, a new password and
 /// the end of all sessions. Any change of the second factor ends the token too,
-/// and so does a shorter allowed life.
+/// and so does a shorter allowed life. A staff token also needs the permission
+/// `mcp:use` in at least one universe, as the page that makes it does.
+///
+/// A connection (see `mcp_oauth.rs`) counts from the moment its client has
+/// fetched the first access token.
 const MCP_TOKEN_IS_USABLE: &str = "(token.revoked_at IS NULL
+    AND (connection.token_id IS NULL OR connection.code_used_at IS NOT NULL)
     AND token.expires_at > now()
     AND token.auth_epoch_at_issue = users.auth_epoch
     AND NOT users.is_banned
@@ -36,7 +42,10 @@ const MCP_TOKEN_IS_USABLE: &str = "(token.revoked_at IS NULL
         approval.factor_confirmed_at = factor.confirmed_at
         AND NOT users.privacy_restriction_active
         AND EXISTS (SELECT 1 FROM staff_role_grants AS held
+                    JOIN role_permissions USING (role_id)
+                    JOIN permissions ON permissions.id = role_permissions.permission_id
                     WHERE held.user_id = users.id
+                      AND permissions.name IN ('*', 'mcp:use')
                       AND (held.expires_at IS NULL OR held.expires_at > now())))))";
 
 pub(crate) struct UsableStaffToken {
@@ -73,6 +82,23 @@ pub(crate) async fn usable_staff_token(
         }))
 }
 
+/// Whether the account behind a connection is as it was at the consent.
+pub(crate) async fn connection_is_usable(
+    client: &impl GenericClient,
+    token_id: i64,
+) -> Result<bool, StaffError> {
+    Ok(client
+        .query_opt(
+            &format!(
+                "SELECT 1 FROM {USABLE_MCP_TOKENS}
+                 WHERE token.id = $1 AND token.server = 'player' AND {MCP_TOKEN_IS_USABLE}"
+            ),
+            &[&token_id],
+        )
+        .await?
+        .is_some())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpServerKind {
     Player,
@@ -87,7 +113,7 @@ impl McpServerKind {
         }
     }
 
-    fn prefix(self) -> &'static str {
+    pub(crate) fn prefix(self) -> &'static str {
         match self {
             Self::Player => "uvp",
             Self::Staff => "uvs",
@@ -98,8 +124,12 @@ impl McpServerKind {
 /// The universe a token says it is for, if it has the form of one of this
 /// server. Whether it is real is a question for that universe's shard.
 pub fn mcp_token_universe(server: McpServerKind, secret: &str) -> Option<i64> {
+    universe_in(server.prefix(), secret)
+}
+
+pub(crate) fn universe_in(prefix: &str, secret: &str) -> Option<i64> {
     let mut parts = secret.splitn(3, '_');
-    if parts.next() != Some(server.prefix()) {
+    if parts.next() != Some(prefix) {
         return None;
     }
     let universe = parts.next()?.parse().ok().filter(|id: &i64| *id > 0)?;
@@ -127,6 +157,8 @@ pub struct McpTokenRow {
     pub last_used_at_unix: Option<i64>,
     pub last_client: Option<String>,
     pub revoked_at_unix: Option<i64>,
+    /// The client that asked for it. `None` for a token made by hand.
+    pub client_id: Option<String>,
     /// Whether it would be accepted now.
     pub usable: bool,
 }
@@ -149,6 +181,9 @@ pub struct McpCaller {
     pub auth_epoch: i64,
     pub scopes: Vec<String>,
     pub expires_at_unix: i64,
+    /// The MCP address that a client asked access for. `None` for a token made
+    /// by hand.
+    pub resource: Option<String>,
     /// As a session of a player, whatever roles the account has.
     pub session: LiveSession,
 }
@@ -208,7 +243,8 @@ const TOKEN_COLUMNS: &str = "token.id, token.server, token.name, token.scopes,
     EXTRACT(EPOCH FROM token.expires_at)::BIGINT AS expires_at,
     EXTRACT(EPOCH FROM token.last_used_at)::BIGINT AS last_used_at,
     token.last_client,
-    EXTRACT(EPOCH FROM token.revoked_at)::BIGINT AS revoked_at";
+    EXTRACT(EPOCH FROM token.revoked_at)::BIGINT AS revoked_at,
+    (SELECT client_id FROM mcp_connections WHERE token_id = token.id) AS client_id";
 
 fn token_row(row: &tokio_postgres::Row, usable: bool) -> McpTokenRow {
     McpTokenRow {
@@ -221,6 +257,7 @@ fn token_row(row: &tokio_postgres::Row, usable: bool) -> McpTokenRow {
         last_used_at_unix: row.get("last_used_at"),
         last_client: row.get("last_client"),
         revoked_at_unix: row.get("revoked_at"),
+        client_id: row.get("client_id"),
         usable,
     }
 }
@@ -325,6 +362,7 @@ impl Database {
                      FROM {USABLE_MCP_TOKENS}
                      WHERE token.user_id = $1 AND token.universe_id = $2
                        AND ($3::TEXT IS NULL OR token.server = $3)
+                       AND (connection.token_id IS NULL OR connection.code_used_at IS NOT NULL)
                      ORDER BY token.id DESC LIMIT 100"
                 ),
                 &[&user_id, &universe_id, &server.map(McpServerKind::as_str)],
@@ -409,6 +447,7 @@ impl Database {
                                 AS verification_overdue,
                             accepted.terms_version, accepted.minimum_age,
                             factor.confirmed_at IS NOT NULL AS second_factor_enrolled,
+                            connection.resource,
                             token.last_used_at IS NULL
                                 OR token.last_used_at < now() - interval '15 seconds'
                                 AS touch
@@ -418,7 +457,8 @@ impl Database {
                         WHERE user_id = users.id ORDER BY accepted_at DESC LIMIT 1
                      ) AS accepted ON TRUE
                      WHERE token.secret_digest = $1 AND token.server = $2
-                       AND token.universe_id = $3 AND {MCP_TOKEN_IS_USABLE}"
+                       AND token.universe_id = $3 AND {MCP_TOKEN_IS_USABLE}
+                       AND (connection.token_id IS NULL OR connection.access_expires_at > now())"
                 ),
                 &[&&digest[..], &server.as_str(), &universe_id],
             )
@@ -444,6 +484,7 @@ impl Database {
             auth_epoch: row.get("auth_epoch"),
             scopes: row.get("scopes"),
             expires_at_unix: row.get("expires_at"),
+            resource: row.get("resource"),
             session: LiveSession {
                 role: "player".to_string(),
                 restricted: row.get("restricted"),
@@ -593,7 +634,7 @@ impl Database {
     }
 }
 
-async fn issue(
+pub(crate) async fn issue(
     transaction: &tokio_postgres::Transaction<'_>,
     server: McpServerKind,
     user_id: i32,

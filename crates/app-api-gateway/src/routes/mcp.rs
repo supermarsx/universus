@@ -41,6 +41,8 @@ fn token_json(token: &McpTokenRow) -> Value {
         "lastUsedAtUnix": token.last_used_at_unix,
         "lastClient": token.last_client,
         "revokedAtUnix": token.revoked_at_unix,
+        // The app that asked for it, or null for a token made by hand.
+        "clientId": token.client_id,
         "usable": token.usable,
     })
 }
@@ -140,12 +142,12 @@ fn server_url() -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
-fn universe_of(user: &platform_auth::AuthUser) -> Result<i64, Rejection> {
+pub(super) fn universe_of(user: &platform_auth::AuthUser) -> Result<i64, Rejection> {
     user.universe_id
         .ok_or_else(|| bad_request("The session belongs to no universe").into())
 }
 
-fn refuse(error: StaffError) -> Rejection {
+pub(super) fn refuse(error: StaffError) -> Rejection {
     let message = match &error {
         StaffError::NotFound => "There is no such token",
         StaffError::SessionRequired => "Sign in again",

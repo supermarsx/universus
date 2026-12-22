@@ -12,7 +12,7 @@ use app_api_gateway::accounts::AccountRepository;
 use app_mcp_gateway::{game::Game, router, Names};
 use platform_auth::TrustedProxies;
 use platform_db::{Database, McpTokenRequest, StaffActor};
-use platform_mcp::scopes;
+use platform_mcp::{oauth::Endpoints, scopes};
 use platform_policy::{RateLimiter, Server};
 use platform_testkit::TestDatabase;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
@@ -22,6 +22,7 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{json, Value};
 use signed_in::Actor;
+use tokio::net::TcpListener;
 
 pub type Client = RunningService<RoleClient, ()>;
 
@@ -58,6 +59,35 @@ impl Servers {
         }
     }
 
+    /// With clients that may ask players for access, under the real addresses.
+    pub async fn with_client_access(
+        first: Database,
+        accounts: AccountRepository,
+    ) -> (Self, Endpoints) {
+        let player = bind().await;
+        let address = player.local_addr().unwrap();
+        let endpoints = Endpoints::new(
+            &format!("http://{address}/mcp"),
+            "http://localhost:8080",
+            true,
+        )
+        .unwrap();
+        let game = Arc::new(
+            Game::new(
+                first,
+                accounts,
+                RateLimiter::local(),
+                TrustedProxies::default(),
+            )
+            .with_client_access(Some(endpoints.clone())),
+        );
+        let servers = Self {
+            player: serve(player, Server::Player, game.clone()),
+            staff: listen(Server::Staff, game).await,
+        };
+        (servers, endpoints)
+    }
+
     pub async fn of(db: &TestDatabase) -> Self {
         let database = db.database();
         Self::start(
@@ -68,8 +98,15 @@ impl Servers {
     }
 }
 
+async fn bind() -> TcpListener {
+    TcpListener::bind("127.0.0.1:0").await.unwrap()
+}
+
 async fn listen(server: Server, game: Arc<Game>) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve(bind().await, server, game)
+}
+
+fn serve(listener: TcpListener, server: Server, game: Arc<Game>) -> String {
     let address = listener.local_addr().unwrap();
     let app =
         router(server, game, Names::default()).into_make_service_with_connect_info::<SocketAddr>();
@@ -166,7 +203,9 @@ pub async fn player_token(database: &Database, user_id: i32, universe_id: i64) -
         .secret
 }
 
+/// Gives the right to have one, too.
 pub async fn staff_token(db: &TestDatabase, actor: &Actor) -> String {
+    db.allow_staff_mcp_tokens(actor.id).await;
     let session: String = db
         .client()
         .await

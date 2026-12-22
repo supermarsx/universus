@@ -196,6 +196,10 @@ impl Tools {
                 ));
             }
         };
+        if let ("scope", Some(tool), true) = (verdict.reason, tool, visitor.connected) {
+            // The gate turns the answer into one that says what to ask for.
+            let _ = visitor.missing_scope.set(tool.scope);
+        }
         let (Some(tool), true) = (tool, verdict.allowed()) else {
             return refusal(&verdict);
         };

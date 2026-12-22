@@ -155,6 +155,9 @@ async fn a_revoked_token_ends_with_the_next_call() {
     for (index, change) in [
         "UPDATE users SET is_banned = TRUE WHERE id = {id}",
         "DELETE FROM staff_role_grants WHERE user_id = {id}",
+        // Still a moderator, but without the permission for tokens.
+        "DELETE FROM staff_role_grants USING roles
+         WHERE roles.id = role_id AND roles.name = 'mcp_user' AND user_id = {id}",
         "DELETE FROM auth_second_factors WHERE user_id = {id}",
         "UPDATE staff_security_settings SET allowed_networks = ARRAY['203.0.113.0/24']::CIDR[]",
     ]

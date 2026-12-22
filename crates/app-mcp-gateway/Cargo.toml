@@ -23,7 +23,9 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 platform-testkit = { path = "../platform-testkit" }
-rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth"] }
 reqwest = { version = "0.11", default-features = false, features = ["json"] }
+# The MCP SDK is on this version.
+reqwest-013 = { package = "reqwest", version = "0.13", default-features = false }
 tokio-postgres = "0.7"
 hyper = "0.14"

@@ -265,6 +265,8 @@ async fn a_staff_token_needs_the_role_and_the_same_second_factor() {
     let (database, client) = (db.database(), db.client().await);
     for (index, change) in [
         "DELETE FROM staff_role_grants WHERE user_id = $1",
+        "DELETE FROM staff_role_grants USING roles
+         WHERE roles.id = role_id AND roles.name = 'mcp_user' AND user_id = $1",
         "DELETE FROM auth_second_factors WHERE user_id = $1",
         "DELETE FROM staff_factor_approvals WHERE user_id = $1",
         "UPDATE auth_second_factors SET confirmed_at = now() WHERE user_id = $1",
@@ -274,11 +276,12 @@ async fn a_staff_token_needs_the_role_and_the_same_second_factor() {
     .enumerate()
     {
         let (user_id, actor) = staff(&db, &format!("Staff{index}"), "mod").await;
+        db.allow_staff_mcp_tokens(user_id).await;
         let token = staff_token(&database, &actor).await;
         let reader = StaffActor::mcp(user_id, token.token.id, None);
         let access = database.staff_access(&reader).await.unwrap().unwrap();
         assert!(!access.recently_proved);
-        assert_eq!(access.roles, ["mod"]);
+        assert_eq!(access.roles, ["mcp_user", "mod"]);
         client.execute(change, &[&user_id]).await.expect(change);
         assert!(!accepted(&database, &token).await, "{change}");
         assert_eq!(
@@ -295,7 +298,7 @@ async fn a_staff_token_needs_the_role_and_the_same_second_factor() {
         .await
         .unwrap()
         .get(0);
-    assert_eq!(entries, 5);
+    assert_eq!(entries, 6);
 }
 
 #[tokio::test]

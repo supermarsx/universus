@@ -81,6 +81,10 @@ impl RateLimits {
         Self::new(RateLimiter::from_env().expect("invalid rate limit configuration"))
     }
 
+    pub(crate) fn limiter(&self) -> &RateLimiter {
+        &self.limiter
+    }
+
     async fn values(&self, accounts: Option<&AccountRepository>) -> Values {
         let shard = accounts
             .and_then(AccountRepository::shard)
@@ -401,7 +405,7 @@ async fn did_something_new(response: Response, replay_flag: &str) -> (bool, Resp
     }
 }
 
-fn too_many(retry_after: u64) -> Response {
+pub(crate) fn too_many(retry_after: u64) -> Response {
     let mut response = (
         StatusCode::TOO_MANY_REQUESTS,
         Json(json!({

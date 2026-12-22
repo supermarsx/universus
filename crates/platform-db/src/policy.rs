@@ -33,7 +33,8 @@ pub enum McpPolicyChange {
         base: i64,
         version: i64,
     },
-    /// Turns a server on or off, whatever else has changed meanwhile.
+    /// Turns a server, or `oauth`, on or off, whatever else has changed
+    /// meanwhile.
     Switch {
         server: &'static str,
         on: bool,
@@ -190,8 +191,11 @@ impl Database {
                     .as_ref()
                     .map(|current| current.document.clone())
                     .unwrap_or_default();
-                match document.pointer_mut(&format!("/servers/{server}")) {
-                    Some(switch) => *switch = json!(on),
+                match document["servers"].as_object_mut() {
+                    // `oauth` is missing in documents older than it.
+                    Some(switches) => {
+                        switches.insert(server.to_string(), json!(on));
+                    }
                     None => {
                         return Err(action
                             .refuse(StaffError::Conflict("policy_unreadable"))

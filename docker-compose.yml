@@ -164,7 +164,9 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       # Counts of the request limits, shared by all instances and the MCP servers.
       REDIS_URL: redis://redis:6379
-      # Address of the player MCP server, shown where players make tokens.
+      # Address of the player MCP server, shown where players make tokens. Set, it
+      # also lets apps ask players for access; the gateway then reads the document
+      # that an app publishes about itself, over https from public addresses.
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       # One database needs none of these. See "Several databases" in .env.example.
       SHARD_ID: ${SHARD_ID:-}
@@ -300,6 +302,10 @@ services:
       MCP_STAFF_ALLOWED_HOSTS: ${MCP_STAFF_ALLOWED_HOSTS:-}
       MCP_STAFF_ALLOWED_ORIGINS: ${MCP_STAFF_ALLOWED_ORIGINS:-}
       TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
+      # With these, apps can ask players for access instead of a pasted token.
+      # The site asks the player, this service hands out the tokens.
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       # The same as for rust-api-gateway: who has not accepted the current terms
       # is refused here too.
       TERMS_VERSION: ${TERMS_VERSION:-}

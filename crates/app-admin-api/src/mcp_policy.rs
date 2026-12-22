@@ -19,15 +19,14 @@ use platform_policy::{Policy, Problem, Server};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
+use crate::auth::{AdminPolicy, RoutePolicy, Staff};
 use crate::response::{error, ok, staff_error};
 use crate::state::AppState;
 
 const READ: AdminPolicy = AdminPolicy::requires(Permission::SecurityManage);
 const CHANGE: AdminPolicy = AdminPolicy::destructive(Permission::SecurityManage);
-/// Staff tokens are for everybody on the staff, so no permission fits. The
-/// handlers ask for an open admin session themselves.
-const OWN: AdminPolicy = AdminPolicy::Staff;
+/// One's own tokens. Every call with one asks for the permission again.
+const OWN: AdminPolicy = AdminPolicy::requires(Permission::McpUse);
 
 const DEFAULT_DAYS: i32 = 7;
 
@@ -234,11 +233,8 @@ struct SwitchBody {
     reason: String,
 }
 
-fn server_named(name: &str) -> Option<Server> {
-    [Server::Player, Server::Staff]
-        .into_iter()
-        .find(|server| server.as_str() == name)
-}
+/// The switches of the policy document.
+const SWITCHES: [&str; 3] = ["player", "staff", "oauth"];
 
 /// Needs no base version: turning a server off must work at once.
 async fn switch(
@@ -247,11 +243,11 @@ async fn switch(
     Path(server): Path<String>,
     Json(body): Json<SwitchBody>,
 ) -> Response {
-    let Some(server) = server_named(&server) else {
+    let Some(server) = SWITCHES.into_iter().find(|known| *known == server) else {
         return staff_error(StaffError::NotFound);
     };
     let change = McpPolicyChange::Switch {
-        server: server.as_str(),
+        server,
         on: body.on,
     };
     save(&state, &staff, change, &body.reason).await
@@ -522,17 +518,13 @@ fn token_json(token: &McpTokenRow) -> Value {
         "lastUsedAtUnix": token.last_used_at_unix,
         "lastClient": token.last_client,
         "revokedAtUnix": token.revoked_at_unix,
+        "clientId": token.client_id,
         "usable": token.usable,
     })
 }
 
 fn tokens_json(tokens: &[McpTokenRow]) -> Value {
     tokens.iter().map(token_json).collect()
-}
-
-/// The refusal for somebody without an open admin session.
-fn without_open_session(staff: &Staff) -> Option<Response> {
-    missing_step(&staff.access).map(|step| error(StatusCode::FORBIDDEN, step))
 }
 
 fn server_url() -> Option<String> {
@@ -543,9 +535,6 @@ fn server_url() -> Option<String> {
 }
 
 async fn own_tokens(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
-    if let Some(refusal) = without_open_session(&staff) {
-        return refusal;
-    }
     let read = async {
         let tokens = state
             .database
@@ -598,9 +587,6 @@ async fn issue(
     Extension(staff): Extension<Staff>,
     Json(body): Json<IssueBody>,
 ) -> Response {
-    if let Some(refusal) = without_open_session(&staff) {
-        return refusal;
-    }
     let known = scopes(Server::Staff);
     if !body
         .scopes
@@ -635,9 +621,6 @@ async fn revoke(
     Extension(staff): Extension<Staff>,
     Path(id): Path<i64>,
 ) -> Response {
-    if let Some(refusal) = without_open_session(&staff) {
-        return refusal;
-    }
     answer(
         state
             .database

@@ -12,11 +12,15 @@
 //!    the API gateway or the admin API, inside this process. The route checks
 //!    its own permission and counts its own limits, as for the site.
 //!
+//! `oauth` gives tokens to clients that a player let in on the site. Only the
+//! player server has it: tokens for staff are made by hand.
+//!
 //! The two servers listen on ports of their own and share no token.
 
 pub mod game;
 pub mod gate;
 pub mod handler;
+mod oauth;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,12 +79,17 @@ pub fn router(server: Server, game: Arc<Game>, names: Names) -> Router {
         config,
     );
     let ready = game.clone();
+    let access = match server {
+        Server::Player => oauth::router(game.clone()),
+        Server::Staff => Router::new(),
+    };
     Router::new()
         .route_service("/mcp", service)
         .layer(middleware::from_fn_with_state(
             Gate { server, game },
             gate::check_token,
         ))
+        .merge(access)
         .route("/health", get(|| async { "ok" }))
         .route(
             "/ready",

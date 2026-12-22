@@ -5,6 +5,7 @@ use app_api_gateway::accounts::AccountRepository;
 use app_mcp_gateway::{game::Game, router, Names, SERVICE_NAME};
 use platform_auth::TrustedProxies;
 use platform_db::Database;
+use platform_mcp::oauth::Endpoints;
 use platform_policy::{RateLimiter, Server};
 use tokio::net::TcpListener;
 
@@ -17,12 +18,19 @@ async fn main() {
     let database = Database::try_from_env()
         .expect("invalid DATABASE_URL")
         .expect("DATABASE_URL is required");
-    let game = Arc::new(Game::new(
-        database.clone(),
-        AccountRepository::from_environment(Some(database)),
-        RateLimiter::from_env().expect("invalid rate limit configuration"),
-        TrustedProxies::from_env().expect("invalid trusted proxy configuration"),
-    ));
+    let endpoints = Endpoints::from_env().expect("invalid public addresses");
+    if endpoints.is_none() {
+        tracing::info!("MCP_PUBLIC_URL is not set: only tokens made by hand are accepted");
+    }
+    let game = Arc::new(
+        Game::new(
+            database.clone(),
+            AccountRepository::from_environment(Some(database)),
+            RateLimiter::from_env().expect("invalid rate limit configuration"),
+            TrustedProxies::from_env().expect("invalid trusted proxy configuration"),
+        )
+        .with_client_access(endpoints),
+    );
     tokio::join!(
         serve(
             Server::Player,

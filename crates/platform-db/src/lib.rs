@@ -20,6 +20,7 @@ mod leaderboard;
 mod live;
 mod marketplace;
 mod mcp;
+mod mcp_oauth;
 mod messaging;
 mod missiles;
 mod moons;
@@ -87,6 +88,7 @@ pub use leaderboard::*;
 pub use marketplace::*;
 #[allow(unused_imports)]
 pub use mcp::*;
+pub use mcp_oauth::*;
 #[allow(unused_imports)]
 pub use messaging::*;
 #[allow(unused_imports)]

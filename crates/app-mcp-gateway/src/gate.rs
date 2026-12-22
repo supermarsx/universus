@@ -1,7 +1,7 @@
 //! Who is calling. Runs before anything of the request is read.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use app_api_gateway::accounts::AccountRepository;
 use app_api_gateway::terms::require_conditions;
@@ -12,6 +12,7 @@ use axum_08::middleware::Next;
 use axum_08::response::{IntoResponse, Response};
 use platform_auth::{Claims, FORWARDED_FOR_HEADER, TOKEN_PURPOSE_ACCESS};
 use platform_db::{mcp_token_universe, Database, McpCaller, McpServerKind, StaffActor};
+use platform_mcp::oauth::Endpoints;
 use platform_mcp::Caller;
 use platform_policy::{Limit, Server, Taken};
 use serde_json::json;
@@ -41,9 +42,14 @@ pub(crate) struct Visitor {
     pub person: Person,
     /// Where the calls of this person are recorded.
     pub records: Database,
+    /// Whether a client asked the player for this access, so that it can ask
+    /// for more.
+    pub connected: bool,
+    /// The scope a call of such a client lacked. Set while the request runs.
+    pub missing_scope: Arc<OnceLock<&'static str>>,
 }
 
-fn refuse(status: StatusCode, code: &str) -> Response {
+pub(crate) fn refuse(status: StatusCode, code: &str) -> Response {
     let mut response = (
         status,
         [
@@ -62,7 +68,7 @@ fn refuse(status: StatusCode, code: &str) -> Response {
     response
 }
 
-fn unavailable(cause: &str) -> Response {
+pub(crate) fn unavailable(cause: &str) -> Response {
     tracing::error!(%cause, "an MCP token could not be checked");
     refuse(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
 }
@@ -74,19 +80,89 @@ pub(crate) async fn readiness(game: &Game) -> Response {
     }
 }
 
-pub async fn check_token(
-    State(gate): State<Gate>,
+/// Counts a request for its address, whatever it is about.
+pub(crate) async fn count_address(game: &Game, address: Option<&str>) -> Result<(), Response> {
+    let key = format!("mcp:address:{}", address.unwrap_or("unknown"));
+    count(game, &key, PER_ADDRESS).await
+}
+
+pub(crate) async fn count(game: &Game, key: &str, limit: Limit) -> Result<(), Response> {
+    match game.limiter.take(key, limit).await {
+        Taken::Granted(_) => Ok(()),
+        Taken::Refused { retry_after } => {
+            let mut response = refuse(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
+            Err(response)
+        }
+    }
+}
+
+/// Tells a client where to ask for access (RFC 6750, RFC 9728).
+fn challenge(response: &mut Response, endpoints: &Endpoints, error: Option<&str>, scope: &str) {
+    let error = error.map_or_else(String::new, |error| format!("error=\"{error}\", "));
+    let value = format!(
+        "Bearer realm=\"universus-mcp\", {error}scope=\"{scope}\", resource_metadata=\"{}\"",
+        endpoints.resource_metadata
+    );
+    match HeaderValue::from_str(&value) {
+        Ok(value) => {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, value);
+        }
+        Err(error) => tracing::error!(%error, "the challenge could not be written"),
+    }
+}
+
+/// Every scope there is: which of them the client gets is up to the player.
+fn all_scopes() -> String {
+    platform_mcp::scopes(Server::Player)
+        .iter()
+        .map(|(scope, _)| *scope)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub async fn check_token(State(gate): State<Gate>, request: Request<Body>, next: Next) -> Response {
+    let had_token = request.headers().contains_key(header::AUTHORIZATION);
+    let (mut response, missing_scope) = answer(&gate, request, next).await;
+    if gate.server == Server::Staff
+        || (missing_scope.is_none() && response.status() != StatusCode::UNAUTHORIZED)
+    {
+        return response;
+    }
+    match gate.game.client_access().await {
+        Ok(Some(endpoints)) => match missing_scope {
+            Some(scope) => {
+                let mut response = refuse(StatusCode::FORBIDDEN, "insufficient_scope");
+                challenge(&mut response, endpoints, Some("insufficient_scope"), scope);
+                response
+            }
+            None => {
+                let error = had_token.then_some("invalid_token");
+                challenge(&mut response, endpoints, error, &all_scopes());
+                response
+            }
+        },
+        Ok(None) => response,
+        Err(cause) => {
+            tracing::error!(%cause, "clients are not told where to ask for access");
+            response
+        }
+    }
+}
+
+/// The answer, and the scope that a client could ask the player for.
+async fn answer(
+    gate: &Gate,
     mut request: Request<Body>,
     next: Next,
-) -> Response {
+) -> (Response, Option<&'static str>) {
     let address = client_address(&gate.game, request.extensions(), request.headers()).await;
-    let key = format!("mcp:address:{}", address.as_deref().unwrap_or("unknown"));
-    if let Taken::Refused { retry_after } = gate.game.limiter.take(&key, PER_ADDRESS).await {
-        let mut response = refuse(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-        response
-            .headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
-        return response;
+    if let Err(refusal) = count_address(&gate.game, address.as_deref()).await {
+        return (refusal, None);
     }
     // Only the header. A token in the address would end up in logs, so it is
     // not accepted there.
@@ -107,16 +183,18 @@ pub async fn check_token(
         Ok(visitor) => {
             // What comes next has no use for the token, and might log headers.
             request.headers_mut().remove(header::AUTHORIZATION);
+            let missing_scope = visitor.missing_scope.clone();
             request.extensions_mut().insert(Arc::new(visitor));
-            next.run(request).await
+            let response = next.run(request).await;
+            (response, missing_scope.get().copied())
         }
-        Err(refusal) => refusal,
+        Err(refusal) => (refusal, None),
     }
 }
 
 /// The address a trusted proxy reports, or that of the peer. Takes no request,
 /// because a body cannot be shared between threads.
-fn client_address<'a>(
+pub(crate) fn client_address<'a>(
     game: &'a Game,
     extensions: &Extensions,
     headers: &HeaderMap,
@@ -163,6 +241,8 @@ fn visitor(
         },
         person,
         records,
+        connected: found.resource.is_some(),
+        missing_scope: Arc::default(),
     }
 }
 
@@ -183,6 +263,17 @@ async fn player(game: &Game, secret: &str) -> Result<Visitor, Response> {
         .await
         .map_err(|error| unavailable(&error.to_string()))?
         .ok_or_else(invalid)?;
+    // What a player allowed a client counts for the address it was allowed for,
+    // and only while clients may ask at all.
+    if let Some(resource) = &found.resource {
+        let access = game
+            .client_access()
+            .await
+            .map_err(|error| unavailable(&error))?;
+        if access.is_none_or(|endpoints| endpoints.resource != *resource) {
+            return Err(invalid());
+        }
+    }
     // The same two conditions as for a session (`BearerToken` of the gateway).
     if found.session.restricted {
         return Err(refuse(StatusCode::FORBIDDEN, "account_restricted"));
