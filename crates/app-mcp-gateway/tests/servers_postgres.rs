@@ -243,6 +243,49 @@ async fn a_denied_tool_is_neither_listed_nor_called() {
         .unwrap_err();
 }
 
+/// ANT-005: no assistant can make an anti-cheat rule ban, whatever the policy
+/// allows. There is no tool for it, and the token opens no other door.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_assistant_sets_an_anticheat_rule() {
+    let db = TestDatabase::create().await;
+    let boss = sign_in(&db, "Boss", "superadmin").await;
+    let servers = Servers::of(&db).await;
+    set_policy(&db, &everything()).await;
+    let secret = staff_token(&db, &boss).await;
+    let staff = connect(&servers.staff, &secret).await;
+    assert!(names(&staff).await.contains(&"list_cases".to_string()));
+    assert!(platform_mcp::tools_of(platform_policy::Server::Staff)
+        .all(|tool| !tool.route.contains("anticheat")));
+    for guess in ["set_anticheat_rule", "set_antiabuse_rule", "set_rule"] {
+        assert!(is_refused(&staff, guess).await, "{guess}");
+    }
+    // The secret of the assistant at the route of the staff site.
+    let admin = app_admin_api::build_router(app_admin_api::state::AppState::new(db.database()));
+    for key in ["pushing", "one_sided_trade", "alliance_treasury"] {
+        let rule = json!({"commandId": "from-an-assistant-0001", "reason": "Testing",
+            "expectedVersion": 0, "mode": "active", "action": "permanent_ban", "severity": 5,
+            "windowHours": 24, "banHours": null, "strongEvidence": true, "params": {}});
+        let request = axum::http::Request::builder()
+            .method("PUT")
+            .uri(format!("/api/admin/anticheat/rules/{key}"))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(rule.to_string()))
+            .unwrap();
+        let answer = tower::ServiceExt::oneshot(admin.clone(), request)
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), 401, "{key}");
+    }
+    let stored = db
+        .client()
+        .await
+        .query_one("SELECT COUNT(*) FROM antiabuse_rule_versions", &[])
+        .await
+        .unwrap();
+    assert_eq!(stored.get::<_, i64>(0), 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_test_tool_decides_as_the_server_does() {
     let db = TestDatabase::create().await;

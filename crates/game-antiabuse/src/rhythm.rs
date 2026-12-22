@@ -61,7 +61,7 @@ const BEYOND_A_PERSON: &str = "beyond_a_person";
 /// staff let its rule. Findings about a rhythm from before levels were written
 /// down may not: they were made of quick reactions to a countdown.
 pub fn may_ban_unseen(key: RuleKey, evidence: &Value) -> bool {
-    key != RuleKey::Automation || evidence["level"] == BEYOND_A_PERSON
+    key.can_be_strong() && evidence["level"] == BEYOND_A_PERSON
 }
 
 /// Until when earlier findings of each level have dealt with the play of the
@@ -425,6 +425,10 @@ mod tests {
     fn findings_from_before_this_rule_ban_nobody() {
         let old = json!({"regular": true, "noRest": true});
         assert!(!may_ban_unseen(RuleKey::Automation, &old));
-        assert!(may_ban_unseen(RuleKey::Pushing, &json!({})));
+        // Nor does anything that one player gave another.
+        let proof = json!({"level": BEYOND_A_PERSON});
+        for key in RuleKey::ALL {
+            assert_eq!(may_ban_unseen(*key, &proof), *key == RuleKey::Automation);
+        }
     }
 }
