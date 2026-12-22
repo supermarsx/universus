@@ -81,6 +81,12 @@ pub const JOBS: [Job; 15] = [
     accounts::JOB,
 ];
 
+/// Whether a job has a lane of its own beside the game, which must not wait for
+/// it. All others run one after the other.
+pub fn runs_beside_the_game(task_type: &str) -> bool {
+    task_type == anticheat::JOB.task_type
+}
+
 /// The jobs that have work.
 pub fn active_jobs() -> impl Iterator<Item = Job> {
     JOBS.into_iter().filter(|job| job.run.is_some())

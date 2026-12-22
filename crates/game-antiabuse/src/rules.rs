@@ -34,6 +34,8 @@ names! {
         Automation => "automation",
         OneSidedTrade => "one_sided_trade",
         AllianceTreasury => "alliance_treasury",
+        /// Notes that together are worth a look.
+        RepeatedNotes => "repeated_notes",
         RepeatedViolations => "repeated_violations",
         RepeatedBans => "repeated_bans",
     }
@@ -94,7 +96,7 @@ const PUSHING: &[ParamSpec] = &[
     // What came back within this time is no gift.
     param("return_hours", 168, 1, 720),
     // Help for somebody weaker is at most this severe.
-    param("weaker_receiver_severity", 2, 1, 5),
+    param("weaker_receiver_severity", 1, 1, 5),
 ];
 const AUTOMATION: &[ParamSpec] = &[
     param("min_actions", 60, 10, 10_000),
@@ -116,8 +118,10 @@ const ALLIANCE_TREASURY: &[ParamSpec] = &[
     param("min_points", 1_000, 0, 1_000_000_000),
     // How far back a deposit is still known as that of its member.
     param("deposit_hours", 336, 1, 720),
-    param("weaker_receiver_severity", 2, 1, 5),
+    param("weaker_receiver_severity", 1, 1, 5),
 ];
+// Of the same rule, about the same other player.
+const REPEATED_NOTES: &[ParamSpec] = &[param("notes", 4, 2, 100)];
 const REPEATED_VIOLATIONS: &[ParamSpec] = &[
     param("violations", 3, 2, 100),
     param("min_severity", 3, 2, 5),
@@ -132,6 +136,7 @@ impl RuleKey {
             Self::Automation => AUTOMATION,
             Self::OneSidedTrade => ONE_SIDED_TRADE,
             Self::AllianceTreasury => ALLIANCE_TREASURY,
+            Self::RepeatedNotes => REPEATED_NOTES,
             Self::RepeatedViolations => REPEATED_VIOLATIONS,
             Self::RepeatedBans => REPEATED_BANS,
         }
@@ -139,7 +144,10 @@ impl RuleKey {
 
     /// Looks at play. The others count what these found.
     pub const fn is_signal(self) -> bool {
-        !matches!(self, Self::RepeatedViolations | Self::RepeatedBans)
+        !matches!(
+            self,
+            Self::RepeatedNotes | Self::RepeatedViolations | Self::RepeatedBans
+        )
     }
 
     /// Whether staff may let its findings count towards a ban before a person has
@@ -158,6 +166,7 @@ impl RuleKey {
             Self::Automation => "Automatic check: play that looks automated",
             Self::OneSidedTrade => "Automatic check: one-sided trades with another account",
             Self::AllianceTreasury => "Automatic check: resources passed on by a treasury",
+            Self::RepeatedNotes => "Automatic check: play that was noticed repeatedly",
             Self::RepeatedViolations => "Automatic check: repeated breaches of the rules of play",
             Self::RepeatedBans => "Automatic check: further breaches after earlier bans",
         }
@@ -184,16 +193,20 @@ pub struct Rule {
 
 /// Findings and network addresses are kept for six months at most.
 pub const MAX_WINDOW_HOURS: i32 = 180 * 24;
+/// From here on a person has to look. What is less severe is a note.
+pub const CASE_SEVERITY: i32 = 3;
 const MAX_BAN_HOURS: i32 = 365 * 24;
 
 impl Rule {
     pub fn default_for(key: RuleKey) -> Self {
         let (mode, action, severity, window_hours, ban_hours) = match key {
             RuleKey::SharedAccess => (Mode::Active, RuleAction::Flag, 2, 720, None),
-            RuleKey::Pushing => (Mode::Active, RuleAction::Flag, 3, 24, None),
+            RuleKey::Pushing => (Mode::Active, RuleAction::Flag, 2, 24, None),
             RuleKey::Automation => (Mode::Active, RuleAction::Flag, 3, 120, None),
-            RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 3, 120, None),
-            RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 3, 72, None),
+            RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 2, 120, None),
+            RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 2, 72, None),
+            // The severity that the finding gets which opens the case.
+            RuleKey::RepeatedNotes => (Mode::Active, RuleAction::Flag, 3, 336, None),
             RuleKey::RepeatedViolations => {
                 (Mode::Active, RuleAction::TemporaryBan, 4, 336, Some(72))
             }
@@ -226,6 +239,7 @@ impl Rule {
             RuleKey::SharedAccess | RuleKey::AllianceTreasury => {
                 (RuleAction::Note, RuleAction::Flag)
             }
+            RuleKey::RepeatedNotes => (RuleAction::Flag, RuleAction::Flag),
             RuleKey::RepeatedViolations => (RuleAction::TemporaryBan, RuleAction::TemporaryBan),
             RuleKey::RepeatedBans => (RuleAction::PermanentBan, RuleAction::PermanentBan),
             _ => (RuleAction::Note, RuleAction::PermanentBan),
@@ -238,7 +252,12 @@ impl Rule {
         } else {
             5
         };
-        if !(1..=highest_severity).contains(&self.severity) {
+        let lowest_severity = if self.key == RuleKey::RepeatedNotes {
+            CASE_SEVERITY
+        } else {
+            1
+        };
+        if !(lowest_severity..=highest_severity).contains(&self.severity) {
             return Err("severity");
         }
         if !(1..=MAX_WINDOW_HOURS).contains(&self.window_hours) {

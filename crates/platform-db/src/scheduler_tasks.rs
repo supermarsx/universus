@@ -117,6 +117,22 @@ impl Database {
             .collect())
     }
 
+    /// Forgets tasks that were done more than a day ago. Some jobs run every
+    /// second, and each run is a row. Failed ones stay, for staff to look at.
+    pub async fn delete_old_scheduled_tasks(&self, limit: i64) -> DbResult<u64> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .execute(
+                "DELETE FROM scheduled_tasks WHERE id IN (
+                    SELECT id FROM scheduled_tasks
+                    WHERE status = 'completed' AND run_at < now() - INTERVAL '1 day'
+                    ORDER BY run_at LIMIT $1)",
+                &[&limit],
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Complete by id for legacy callers that do not participate in leases.
     /// Lease-based workers must use `complete_scheduled_task_for_owner`.
     pub async fn complete_scheduled_task(&self, task_id: i64) -> DbResult<bool> {

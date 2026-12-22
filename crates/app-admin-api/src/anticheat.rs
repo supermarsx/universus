@@ -48,6 +48,12 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/anticheat/findings/:id/judgement",
         AdminPolicy::requires(Permission::ReportsWrite),
     ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/anticheat/cases/:id/ban",
+        AdminPolicy::destructive(Permission::UserBan),
+    ),
+    RoutePolicy::new("GET", "/api/admin/anticheat/notes", READ_ABOUT_A_PLAYER),
     RoutePolicy::new("GET", "/api/admin/anticheat/trials", READ),
     RoutePolicy::new("GET", "/api/admin/anticheat/appeals", READ_ABOUT_A_PLAYER),
     RoutePolicy::new(
@@ -70,6 +76,8 @@ pub fn router() -> Router<AppState> {
             "/api/admin/anticheat/findings/:id/judgement",
             post(judge_finding),
         )
+        .route("/api/admin/anticheat/cases/:id/ban", post(release_ban))
+        .route("/api/admin/anticheat/notes", get(notes))
         .route("/api/admin/anticheat/trials", get(trials))
         .route("/api/admin/anticheat/appeals", get(appeals))
         .route(
@@ -246,6 +254,54 @@ async fn case(
 struct JudgementBody {
     /// False: it was no breach.
     confirmed: bool,
+    /// The page has said that confirming bans the player (`confirmingBans`), and
+    /// that is wanted.
+    #[serde(default)]
+    and_ban: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NoFields {}
+
+async fn release_ban(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(case_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |_: NoFields| {
+        Ok(StaffChange::ReleaseRuleBan { case_id })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NotesQuery {
+    user_id: Option<i32>,
+    before_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+async fn notes(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Query(query): Query<NotesQuery>,
+) -> Response {
+    let Some(scope) = staff.access.scope(Permission::ReportsRead) else {
+        return staff_error(StaffError::PermissionDenied);
+    };
+    let page = ReviewPage {
+        status: None,
+        before_id: query.before_id,
+        limit: query.limit.unwrap_or(50),
+    };
+    let found = state
+        .database
+        .antiabuse_notes(&scope, query.user_id, &page)
+        .await;
+    answer(found.map(|notes| json!({"notes": notes})))
 }
 
 async fn judge_finding(
@@ -262,6 +318,7 @@ async fn judge_finding(
             Ok(StaffChange::JudgeFinding {
                 finding_id,
                 confirmed: body.confirmed,
+                and_ban: body.and_ban,
             })
         },
     )

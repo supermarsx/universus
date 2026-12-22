@@ -356,6 +356,42 @@ async fn load_timed_bonuses(
         .collect()
 }
 
+/// The factors in force now on the planets of these players, by planet. One that
+/// is missing has none.
+pub(crate) async fn active_production_bonuses(
+    transaction: &Transaction<'_>,
+    user_ids: &[i32],
+) -> Result<BTreeMap<i32, ProductionBonuses>, GameplayWriteError> {
+    let rows = transaction
+        .query(
+            "SELECT planet.id, modifier.effect, modifier.bonus_percent
+             FROM gameplay_modifiers AS modifier
+             JOIN planets AS planet
+               ON planet.user_id = modifier.user_id OR planet.universe_id = modifier.universe_id
+             WHERE planet.user_id = ANY($1)
+               AND modifier.effect IN ('metal', 'crystal', 'deuterium', 'energy')
+               AND modifier.starts_at <= clock_timestamp()
+               AND (modifier.ends_at IS NULL OR modifier.ends_at > clock_timestamp())",
+            &[&user_ids],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    let mut sums: BTreeMap<i32, BonusSums> = BTreeMap::new();
+    for row in &rows {
+        sums.entry(row.get("id")).or_default().add(&TimedBonus {
+            effect: read_effect(row)?,
+            bonus_percent: row.get("bonus_percent"),
+            from_seconds: 0.0,
+            to_seconds: f64::INFINITY,
+            active: true,
+        });
+    }
+    Ok(sums
+        .into_iter()
+        .map(|(planet, sums)| (planet, sums.factors()))
+        .collect())
+}
+
 /// How much faster than normal a player works at this moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameplayWorkSpeeds {

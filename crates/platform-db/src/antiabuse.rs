@@ -1,13 +1,13 @@
 //! Anti-cheat (ANT-001 to ANT-020).
 //!
-//! [`Database::antiabuse_pass`] is the whole of it: it notes from which networks
-//! accounts are used, looks at stored play with the rules of `game_antiabuse`,
-//! writes down what they find, opens cases for staff, and asks
-//! [`Database::ban_for_rule`] for a ban where a rule says so. A pass can stop at
-//! any point and the next one goes on:
+//! [`Database::antiabuse_slice`] is the whole of it: it notes from which
+//! networks accounts are used, looks at stored play with the rules of
+//! `game_antiabuse`, writes down what they find, opens cases for staff, and asks
+//! [`Database::ban_for_rule`] for a ban where a rule says so. It works in short
+//! transactions and can stop after any of them:
 //!
-//! * findings, their cases and the time they cover are one transaction, and what
-//!   a finding covers counts in no other one;
+//! * findings, their cases and the place of the scan are one transaction, and
+//!   what a finding covers counts in no other one;
 //! * only findings made since the player's last ban count towards the next, so
 //!   neither a restart nor the end of a ban brings the old evidence back.
 //!
@@ -19,11 +19,13 @@ mod opinions;
 mod review;
 mod rules;
 mod scan;
+mod slices;
 
 pub use appeals::*;
+pub(crate) use enforcement::{ban_outlook, BanOutlook};
 pub use opinions::*;
 pub use review::*;
-pub(crate) use rules::store_rule;
+pub(crate) use rules::{current_rules, store_rule};
 
 use crate::{Database, StaffError};
 
@@ -36,19 +38,20 @@ pub struct AntiabusePass {
     /// Findings and bans that a rule only wrote down.
     pub trials: u64,
     pub bans: u64,
+    /// Accounts or alliances with so much play that looking took too long.
+    pub left_out: u64,
+    /// Players whose ban could not be carried out. The next pass tries again.
+    pub failed: u64,
+}
+
+/// What a short piece of work did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AntiabuseSlice {
+    pub pass: AntiabusePass,
+    pub passes_done: u64,
 }
 
 impl Database {
-    pub async fn antiabuse_pass(&self) -> Result<AntiabusePass, StaffError> {
-        let mut pass = AntiabusePass::default();
-        let rules = self.current_antiabuse_rules().await?;
-        self.scan_play(&rules, &mut pass).await?;
-        if !pass.skipped {
-            self.enforce_rules(&rules, &mut pass).await?;
-        }
-        Ok(pass)
-    }
-
     /// Deletes what has been kept long enough: networks and browsers when the
     /// rule does not look at them any more, everything after 180 days. A finding
     /// stays while the case about it is open.

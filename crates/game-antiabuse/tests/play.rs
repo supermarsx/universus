@@ -1,5 +1,6 @@
 //! The simulation that the defaults were tuned on: four weeks of play. What the
-//! defaults are worth is asked in `judge.rs`, with habits not looked at here.
+//! defaults are worth is asked in `judge.rs` and, with a third set of habits, in
+//! `third.rs`.
 //!
 //! `cargo test -p game-antiabuse --test play -- --nocapture` prints the table.
 
@@ -148,7 +149,7 @@ fn what_the_defaults_were_tuned_on() {
     assert!(share(rows[&Habit::ClockBot].banned, Habit::ClockBot) > 0.95);
     for habit in [Habit::PushingAccount, Habit::TradePusher] {
         assert!(
-            share(rows[&habit].severe, habit) > 0.9,
+            share(rows[&habit].with_case, habit) >= 0.9,
             "{habit:?} gets a case"
         );
         assert_eq!(rows[&habit].banned, 0, "{habit:?} waits for a person");

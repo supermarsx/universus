@@ -139,7 +139,7 @@ impl Site {
                 "POST /api/admin/anticheat/findings/{}/judgement",
                 row.get::<_, i64>("id")
             );
-            let body = command(json!({"confirmed": true}));
+            let body = command(json!({"confirmed": true, "andBan": true}));
             let (status, answer) = call(admin, &path, token, body).await;
             assert_eq!(status, 200, "{answer}");
         }
@@ -205,9 +205,9 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let boss = site.staff("Boss", "superadmin").await;
     let moderator = site.staff("Mod", "super_mod").await;
     let shown = read(&admin, RULES, &boss).await;
-    assert_eq!(shown["rules"].as_array().unwrap().len(), 7);
+    assert_eq!(shown["rules"].as_array().unwrap().len(), 8);
     assert_eq!(shown["opinions"]["state"], "off");
-    let forever = &shown["rules"][6]["rule"];
+    let forever = &shown["rules"][7]["rule"];
     assert_eq!(
         (&forever["key"], &forever["mode"], &forever["action"]),
         (
@@ -226,7 +226,7 @@ async fn staff_configure_rules_with_versions_and_limits() {
         .map(|(is, can)| (is.as_bool().unwrap(), can.as_bool().unwrap()))
         .collect();
     let (no, may, yes) = ((false, false), (false, true), (true, true));
-    assert_eq!(strength, [no, may, yes, may, no, no, no]);
+    assert_eq!(strength, [no, may, yes, may, no, no, no, no]);
 
     let mut pushing = shown["rules"][1]["rule"].clone();
     for field in ["key", "version"] {
@@ -313,8 +313,35 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
     let judgement = command(json!({"confirmed": true}));
     let denied = call(&admin, &path, &support, judgement).await;
     assert_eq!(refusal(&denied), (403, "permission_denied"));
+    // Moderators confirm, and the ban waits for somebody who may ban.
     site.confirm_all(&admin, &moderator).await;
+    assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 0);
+    let listed = read(&admin, &format!("{CASES}?status=open"), &moderator).await;
+    assert_eq!(listed["cases"][0]["banWaiting"], true);
+    let release = format!("POST {CASES}/{case_id}/ban");
+    let denied = call(&admin, &release, &moderator, command(json!({}))).await;
+    assert_eq!(refusal(&denied), (403, "permission_denied"));
+    let session = "UPDATE auth_sessions SET second_factor_at = now() - INTERVAL";
+    site.run(&format!("{session} '1 hour'")).await;
+    let denied = call(&admin, &release, &boss, command(json!({}))).await;
+    assert_eq!(refusal(&denied).1, "step_up_required");
+    site.run(&format!("{session} '0 hours'")).await;
+    let (status, answer) = call(&admin, &release, &boss, command(json!({}))).await;
+    assert_eq!((status, &answer["data"]["ban"]), (200, &json!("follows")));
     assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 1);
+
+    // What led to no case can be looked up.
+    site.run(&format!(
+        "INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity,
+                action, is_trial, evidence, covers_until)
+         VALUES (1, {bob}, 'pushing', 0, 2, 'flag', FALSE, '{{}}', now())"
+    ))
+    .await;
+    for (user, count) in [(ada, 0), (bob, 1)] {
+        let path = format!("/api/admin/anticheat/notes?userId={user}");
+        let shown = read(&admin, &path, &moderator).await;
+        assert_eq!(shown["notes"].as_array().unwrap().len(), count);
+    }
     let listed = read(&admin, &format!("{CASES}?status=open"), &moderator).await;
     assert_eq!(listed["cases"][0]["id"], case_id);
     assert_eq!(listed["cases"][0]["findings"], 3);
@@ -359,7 +386,11 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
         "POST /api/admin/anticheat/appeals/{}/decision",
         appeals["appeals"][0]["id"]
     );
-    let (status, answer) = call(&admin, &path, &boss, command(json!({"accept": true}))).await;
+    // Boss let the ban happen, so somebody else decides (ANT-011).
+    let own = call(&admin, &path, &boss, command(json!({"accept": true}))).await;
+    assert_eq!(refusal(&own), (409, "own_ban"));
+    let other = site.staff("Other", "superadmin").await;
+    let (status, answer) = call(&admin, &path, &other, command(json!({"accept": true}))).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["data"]["accessRestored"], true);
     assert_eq!(

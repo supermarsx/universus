@@ -210,3 +210,28 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
         1
     );
 }
+
+/// Every run of a job is a row, and some jobs run every second.
+#[tokio::test]
+async fn only_tasks_done_long_ago_are_forgotten() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    client
+        .batch_execute(
+            "INSERT INTO scheduled_tasks (task_type, payload, status, run_at, task_key)
+             SELECT 'job', '{}', status, now() - age, status || age
+             FROM UNNEST(ARRAY['completed', 'failed', 'queued', 'retry', 'running']) AS status,
+                  UNNEST(ARRAY[INTERVAL '23 hours', INTERVAL '25 hours', INTERVAL '3 days']) AS age",
+        )
+        .await
+        .unwrap();
+    let database = db.database();
+    assert_eq!(database.delete_old_scheduled_tasks(1).await, Ok(1));
+    assert_eq!(database.delete_old_scheduled_tasks(100).await, Ok(1));
+    assert_eq!(database.delete_old_scheduled_tasks(100).await, Ok(0));
+    let left = "SELECT COUNT(*) FROM scheduled_tasks";
+    assert_eq!(
+        client.query_one(left, &[]).await.unwrap().get::<_, i64>(0),
+        13
+    );
+}

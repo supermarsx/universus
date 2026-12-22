@@ -231,6 +231,12 @@ pub enum StaffChange {
     JudgeFinding {
         finding_id: i64,
         confirmed: bool,
+        /// The person knows that this leads to a ban and wants it.
+        and_ban: bool,
+    },
+    /// Lets the ban happen that confirmed findings of the case lead to.
+    ReleaseRuleBan {
+        case_id: i64,
     },
     /// The reason is what the player reads.
     DecideAppeal {
@@ -338,6 +344,7 @@ impl StaffChange {
             Self::SetAntiabuseRule { .. } => "antiabuse.rule_set",
             Self::ResetAntiabuseRule { .. } => "antiabuse.rule_reset",
             Self::JudgeFinding { .. } => "finding.judge",
+            Self::ReleaseRuleBan { .. } => "case.release_ban",
             Self::DecideAppeal { .. } => "appeal.decide",
             Self::Promotion(change) => change.name(),
             Self::Ads(change) => change.name(),
@@ -353,9 +360,10 @@ impl StaffChange {
     /// its category decides, see `Database::setting_permission`.
     pub const fn permission(&self) -> Permission {
         match self {
-            Self::Ban { .. } | Self::Unban { .. } | Self::DecideAppeal { .. } => {
-                Permission::UserBan
-            }
+            Self::Ban { .. }
+            | Self::Unban { .. }
+            | Self::ReleaseRuleBan { .. }
+            | Self::DecideAppeal { .. } => Permission::UserBan,
             Self::SetAntiabuseRule { .. } | Self::ResetAntiabuseRule { .. } => {
                 Permission::SecurityManage
             }
@@ -421,6 +429,7 @@ impl StaffChange {
             | Self::StartView { .. }
             | Self::SetAntiabuseRule { .. }
             | Self::ResetAntiabuseRule { .. }
+            | Self::ReleaseRuleBan { .. }
             | Self::DecideAppeal { .. }
             | Self::RemoveBots { .. } => true,
             Self::ChangeUniverse { change, .. } => {
@@ -574,7 +583,8 @@ impl StaffChange {
             }
             Self::AssignCase { case_id, .. }
             | Self::NoteCase { case_id, .. }
-            | Self::DecideCase { case_id, .. } => {
+            | Self::DecideCase { case_id, .. }
+            | Self::ReleaseRuleBan { case_id } => {
                 let row = client
                     .query_opt(
                         "SELECT universe_id, accused_id AS owner_id
@@ -751,7 +761,9 @@ impl StaffChange {
             Self::JudgeFinding {
                 finding_id,
                 confirmed,
-            } => anticheat::judge_finding(work, *finding_id, *confirmed).await,
+                and_ban,
+            } => anticheat::judge_finding(work, *finding_id, *confirmed, *and_ban).await,
+            Self::ReleaseRuleBan { case_id } => anticheat::release_ban(work, *case_id).await,
             Self::DecideAppeal { appeal_id, accept } => {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }

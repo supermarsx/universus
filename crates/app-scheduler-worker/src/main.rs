@@ -25,6 +25,7 @@ struct SchedulerProcessingConfig {
     max_attempts: i32,
 }
 
+#[derive(Clone)]
 struct SchedulerRouteSettings {
     tenant_id: String,
     shard_id: String,
@@ -134,85 +135,137 @@ async fn main() -> Result<(), String> {
         region,
         "scheduler worker started"
     );
-    let lease_coordinator = Arc::new(LeaseCoordinator::new());
-    let runtime = Arc::new(WorkerRuntime::current(runtime_max_inflight));
-    let scheduler = match bootstrap_platform_scheduler(
-        Arc::clone(&lease_coordinator),
-        Arc::clone(&runtime),
-        SchedulerBootstrapConfig {
-            route: SchedulerRouteSettings {
-                tenant_id: tenant_id.clone(),
-                shard_id: shard_id.clone(),
-                queue_name: queue_name.clone(),
-                region: region.clone(),
-            },
-            processing: SchedulerProcessingConfig {
-                database,
-                worker_id: worker_id.clone(),
-                realtime_url: realtime_url.clone(),
-                lease_secs,
-                retry_delay_secs,
-                max_attempts,
-            },
-            jobs: job_specs.clone(),
-        },
-    )
-    .await
-    {
-        Ok(scheduler) => scheduler,
-        Err(error) => {
-            tracing::error!(service = SERVICE_NAME, %error, "failed to initialize platform scheduler");
-            return Err(format!("failed to initialize platform scheduler: {error}"));
-        }
+    let route = SchedulerRouteSettings {
+        tenant_id: tenant_id.clone(),
+        shard_id: shard_id.clone(),
+        queue_name: queue_name.clone(),
+        region: region.clone(),
     };
-
-    if run_once {
-        let mut failures = Vec::new();
-        for job_id in job_specs.iter().map(|job| job.task_type) {
-            if let Err(error) = trigger_platform_job(&scheduler, job_id).await {
-                tracing::error!(service = SERVICE_NAME, job_id, %error, "run-once job failed");
-                failures.push(format!("{job_id}: {error}"));
-            }
-            platform_observability::emit_consensus_snapshot(
-                SERVICE_NAME,
-                lease_coordinator.as_ref(),
-                job_specs.len(),
-            )
-            .await;
-        }
-        runtime.shutdown(Duration::from_secs(5)).await;
-        sleep(Duration::from_millis(25)).await;
-        return if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(format!(
-                "run-once scheduler failures: {}",
-                failures.join("; ")
-            ))
-        };
+    let processing = SchedulerProcessingConfig {
+        database,
+        worker_id: worker_id.clone(),
+        realtime_url: realtime_url.clone(),
+        lease_secs,
+        retry_delay_secs,
+        max_attempts,
+    };
+    // A scheduler runs one of its jobs at a time, whoever starts them, so a lane
+    // beside the game needs one of its own. A single run does everything in turn.
+    if !run_once {
+        let (beside, game) = job_specs
+            .into_iter()
+            .partition(|job| jobs::runs_beside_the_game(job.task_type));
+        let (game, beside) = tokio::try_join!(
+            Lane::new(
+                runtime_max_inflight,
+                route.clone(),
+                processing.clone(),
+                game
+            ),
+            Lane::new(runtime_max_inflight, route, processing, beside),
+        )?;
+        return tokio::try_join!(game.run(), beside.run()).map(|_| ());
     }
+    let Lane {
+        scheduler,
+        lease_coordinator,
+        runtime,
+        ..
+    } = Lane::new(runtime_max_inflight, route, processing, job_specs.clone()).await?;
 
-    // One job at a time, always the one that has been due the longest.
-    let job_count = job_specs.len();
-    let start = Instant::now();
-    let mut due = job_specs
-        .into_iter()
-        .map(|job| (start, job))
-        .collect::<Vec<_>>();
-    loop {
-        let Some((at, job)) = due.iter_mut().min_by_key(|(at, _)| *at) else {
-            return Err("the scheduler has no jobs".to_string());
-        };
-        sleep_until(*at).await;
-        trigger_recurring_platform_job(&scheduler, job.task_type).await;
-        // Runs that were missed while another job was busy are not made up for.
-        *at = (*at + Duration::from_secs(job.cadence_secs)).max(Instant::now());
+    let mut failures = Vec::new();
+    for job_id in job_specs.iter().map(|job| job.task_type) {
+        if let Err(error) = trigger_platform_job(&scheduler, job_id).await {
+            tracing::error!(service = SERVICE_NAME, job_id, %error, "run-once job failed");
+            failures.push(format!("{job_id}: {error}"));
+        }
         platform_observability::emit_consensus_snapshot(
             SERVICE_NAME,
             lease_coordinator.as_ref(),
-            job_count,
+            job_specs.len(),
         )
         .await;
+    }
+    runtime.shutdown(Duration::from_secs(5)).await;
+    sleep(Duration::from_millis(25)).await;
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "run-once scheduler failures: {}",
+            failures.join("; ")
+        ))
+    }
+}
+
+/// Jobs that run one after the other, with a scheduler of their own.
+struct Lane {
+    scheduler: Arc<Scheduler>,
+    lease_coordinator: Arc<LeaseCoordinator>,
+    runtime: Arc<WorkerRuntime>,
+    jobs: Vec<SchedulerJobSpec>,
+}
+
+impl Lane {
+    async fn new(
+        max_inflight: usize,
+        route: SchedulerRouteSettings,
+        processing: SchedulerProcessingConfig,
+        jobs: Vec<SchedulerJobSpec>,
+    ) -> Result<Self, String> {
+        let lease_coordinator = Arc::new(LeaseCoordinator::new());
+        let runtime = Arc::new(WorkerRuntime::current(max_inflight));
+        let config = SchedulerBootstrapConfig {
+            route,
+            processing,
+            jobs: jobs.clone(),
+        };
+        let scheduler = bootstrap_platform_scheduler(
+            Arc::clone(&lease_coordinator),
+            Arc::clone(&runtime),
+            config,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(service = SERVICE_NAME, %error, "failed to initialize platform scheduler");
+            format!("failed to initialize platform scheduler: {error}")
+        })?;
+        Ok(Self {
+            scheduler,
+            lease_coordinator,
+            runtime,
+            jobs,
+        })
+    }
+
+    /// Always the job that has been due the longest.
+    async fn run(self) -> Result<(), String> {
+        let job_count = self.jobs.len();
+        let start = Instant::now();
+        let mut due = self
+            .jobs
+            .into_iter()
+            .map(|job| (start, job))
+            .collect::<Vec<_>>();
+        loop {
+            let Some((at, job)) = due.iter_mut().min_by_key(|(at, _)| *at) else {
+                return Err("the scheduler has no jobs".to_string());
+            };
+            sleep_until(*at).await;
+            let since_1970 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let next = Instant::now() + until_next_run(since_1970, job.cadence_secs);
+            trigger_recurring_platform_job(&self.scheduler, job.task_type).await;
+            // Runs that were missed while another job was busy are not made up for.
+            *at = next.max(Instant::now());
+            platform_observability::emit_consensus_snapshot(
+                SERVICE_NAME,
+                self.lease_coordinator.as_ref(),
+                job_count,
+            )
+            .await;
+        }
     }
 }
 
@@ -627,6 +680,18 @@ fn unix_timestamp() -> i64 {
         .unwrap_or(0)
 }
 
+/// From a moment since 1970 to the next run of a job: just after the start of
+/// the next interval of its task key. Counting the interval from the last run
+/// instead, two runs could fall into one interval, where the second does nothing,
+/// and fleets then waited for twice as long.
+fn until_next_run(now: Duration, cadence_secs: u64) -> Duration {
+    // A timer may be early by a little.
+    const MARGIN: Duration = Duration::from_millis(20);
+    let cadence = cadence_secs.max(1);
+    let next = Duration::from_secs((now.as_secs() / cadence + 1) * cadence);
+    next - now + MARGIN
+}
+
 fn scheduler_task_key(task_type: &str, run_at_unix: i64, cadence_secs: u64) -> String {
     let cadence_bucket = run_at_unix / cadence_secs.max(1) as i64;
     format!("{task_type}:{cadence_bucket}")
@@ -644,6 +709,7 @@ mod tests {
         AccountCreateInput, Database, GameplayCompletion, GameplayCompletionKind,
         GameplayProcessResult, GameplayQueueInput, ScheduledTaskCreateInput,
     };
+    use std::time::Duration;
 
     async fn process_task(
         database: &Database,
@@ -701,6 +767,24 @@ mod tests {
         let first = scheduler_task_key("scheduler.game_loop", 1700000010, 5);
         let second = scheduler_task_key("scheduler.game_loop", 1700000014, 5);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn every_run_has_a_task_of_its_own() {
+        for cadence in [1, 5, 10, 900] {
+            for start in [0, 1, 17, 499, 980, 999] {
+                let mut now = Duration::from_millis(1_700_000_009_000 + start);
+                for run in 0..200_u64 {
+                    // A run starts a little late, now more and now less.
+                    let next = now
+                        + super::until_next_run(now, cadence)
+                        + Duration::from_millis(run * 7 % 13);
+                    let bucket = |at: Duration| at.as_secs() / cadence;
+                    assert_eq!(bucket(next), bucket(now) + 1, "{now:?}, every {cadence} s");
+                    now = next;
+                }
+            }
+        }
     }
 
     #[test]
