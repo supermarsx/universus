@@ -8,7 +8,8 @@ use adapter_provider_payments::{
 };
 use serde_json::{json, Value};
 
-use super::{parse_provider, read_record, PurchaseError};
+use super::flow::{lock_order, refund_room};
+use super::{parse_provider, PurchaseError};
 use crate::Database;
 
 const BATCH: i64 = 20;
@@ -148,7 +149,8 @@ impl Database {
     ) -> Result<(), PurchaseError> {
         let key = provider.as_str();
         while Instant::now() < end {
-            let (through, orders) = {
+            // Midnight may pass during the comparison; it counts for its day.
+            let (day, through, orders) = {
                 let mut client = self.payment_client().await?;
                 let transaction = client.transaction().await?;
                 transaction
@@ -160,7 +162,7 @@ impl Database {
                     .await?;
                 let Some(run) = transaction
                     .query_opt(
-                        "SELECT done_through FROM payment_reconciliations
+                        "SELECT done_through, day::TEXT AS day FROM payment_reconciliations
                          WHERE provider = $1 AND day = (now() AT TIME ZONE 'UTC')::DATE
                            AND finished_at IS NULL FOR UPDATE",
                         &[&key],
@@ -201,7 +203,7 @@ impl Database {
                     )
                     .await?;
                 transaction.commit().await?;
-                (through, orders)
+                (run.get::<_, String>("day"), through, orders)
             };
             if through.is_none() {
                 return Ok(());
@@ -226,8 +228,8 @@ impl Database {
                 .execute(
                     "UPDATE payment_reconciliations
                      SET checked = checked + $2, completed = completed + $3, failed = failed + $4
-                     WHERE provider = $1 AND day = (now() AT TIME ZONE 'UTC')::DATE",
-                    &[&key, &(orders.len() as i32), &completed, &failed],
+                     WHERE provider = $1 AND day = $5::TEXT::DATE",
+                    &[&key, &(orders.len() as i32), &completed, &failed, &day],
                 )
                 .await?;
         }
@@ -386,12 +388,16 @@ impl Database {
         let Err(error) = &result else {
             return Ok(());
         };
+        // After an unreadable answer the refund may have been made. It stays
+        // open, and keeps its share of the payment, until that is known.
         let is_passing = matches!(
             error,
             PurchaseError::Database(_)
                 | PurchaseError::Refused(_)
                 | PurchaseError::Gateway(
-                    PaymentError::Unavailable { .. } | PaymentError::PaymentReferenceUnknown
+                    PaymentError::Unavailable { .. }
+                        | PaymentError::PaymentReferenceUnknown
+                        | PaymentError::UnexpectedResponse { .. }
                 )
         );
         self.payment_client()
@@ -407,6 +413,24 @@ impl Database {
             )
             .await?;
         result
+    }
+
+    /// Staff have to look at Adyen. Until they have resolved this, the refund
+    /// counts as made.
+    async fn note_unclear_refund(
+        &self,
+        provider: Provider,
+        order_id: i64,
+        refund_id: i64,
+    ) -> Result<(), PurchaseError> {
+        self.note_payment_difference(
+            provider,
+            Some(order_id),
+            &format!("refund {refund_id}"),
+            "refund_unclear",
+            &json!({}),
+        )
+        .await
     }
 
     async fn try_payment_refund(
@@ -426,7 +450,7 @@ impl Database {
                      RETURNING refund.order_id, refund.amount_minor,
                                refund.attempts - 1 AS attempts,
                                EXTRACT(EPOCH FROM now() - refund.created_at)::BIGINT AS age,
-                               ordered.provider, ordered.record",
+                               ordered.provider",
                     &[&refund_id],
                 )
                 .await?
@@ -439,41 +463,68 @@ impl Database {
         let gateway = gateways
             .get(provider)
             .map_err(|_| PurchaseError::Refused("provider_unavailable"))?;
-        let mut record = read_record(&row)?;
         let reference: RefundReference = format!("r{refund_id}").parse()?;
         let is_late =
             row.get::<_, i64>("age") >= provider.idempotency_window().as_secs() as i64 - 300;
-        if row.get::<_, i32>("attempts") > 0 {
-            // An earlier attempt may have reached the gateway.
-            let update = gateway.refresh(&record).await?;
+        let is_repeated = row.get::<_, i32>("attempts") > 0;
+        if is_repeated {
+            // An earlier attempt may have reached the gateway. A gateway that
+            // cannot answer now decides nothing about the refund.
+            let record = self.payment_record(order_id).await?;
+            let update = gateway.refresh(&record).await.map_err(|error| {
+                tracing::warn!(refund_id, %error, "a refund cannot be looked up");
+                PurchaseError::Refused("payment_not_readable")
+            })?;
             self.apply_payment_update(order_id, &update, None).await?;
-            record = self.payment_record(order_id).await?;
         }
+        // Counted again under the lock: a dispute may have come since the
+        // refund was requested.
+        let room = {
+            let mut client = self.payment_client().await?;
+            let transaction = client.transaction().await?;
+            lock_order(&transaction, order_id).await?;
+            let room = refund_room(&*transaction, order_id, Some(refund_id)).await?;
+            transaction.commit().await?;
+            room.ok_or(PurchaseError::NotFound)?
+        };
+        let record = room.record;
         let is_known = record
             .refunds()
             .values()
             .any(|refund| refund.reference.as_ref() == Some(&reference));
         if !is_known {
-            if is_late && provider == Provider::Adyen && row.get::<_, i32>("attempts") > 0 {
-                // Adyen cannot be asked about refunds. A second one must not
-                // be risked.
-                self.note_payment_difference(
-                    provider,
-                    Some(order_id),
-                    &format!("refund {refund_id}"),
-                    "refund_unclear",
-                    &json!({}),
-                )
-                .await?;
+            let has_room = row.get::<_, i64>("amount_minor") <= room.left;
+            // Adyen cannot be asked about refunds. A second one must not be
+            // risked, nor an earlier attempt forgotten.
+            let is_unclear = is_repeated && provider == Provider::Adyen;
+            if is_unclear && (is_late || !has_room) {
+                self.note_unclear_refund(provider, order_id, refund_id)
+                    .await?;
                 return Err(PurchaseError::Gateway(PaymentError::NotAllowedNow(
                     "it is not known whether this refund was made; look at Adyen",
                 )));
             }
+            if !has_room {
+                return Err(PurchaseError::Gateway(PaymentError::RefundExceedsPayment));
+            }
             let amount =
                 adapter_provider_payments::Money::new(row.get("amount_minor"), record.currency())?;
-            let update = gateway
+            let update = match gateway
                 .refund(&record, &RefundRequest { reference, amount })
-                .await?;
+                .await
+            {
+                Err(
+                    error @ (PaymentError::Rejected { .. }
+                    | PaymentError::CredentialsRejected(_)
+                    | PaymentError::NotFound(_)),
+                ) if is_unclear => {
+                    // Refused now, but the first attempt may have worked.
+                    self.note_unclear_refund(provider, order_id, refund_id)
+                        .await?;
+                    return Err(error.into());
+                }
+                update => update?,
+            };
             self.apply_payment_update(order_id, &update, None).await?;
         }
         self.payment_client()

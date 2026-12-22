@@ -55,6 +55,8 @@ pub enum Fault {
     WorkThenFail,
     /// Does the work, then answers too late.
     WorkThenHang,
+    /// Does the work, then answers slowly but in time.
+    WorkThenWait(Duration),
     /// Answers with a redirect to this address.
     Redirect(String),
     /// Answers 200 with this body and does nothing.
@@ -202,19 +204,19 @@ async fn answer<B: Behaviour>(
         body: body.to_vec(),
     };
 
-    let (response, hang) = {
+    let (response, wait) = {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.received.push(received.clone());
         let fault = state.faults.pop_front();
         match fault {
-            Some(Fault::Refuse(status)) => (respond(status, b"{}".to_vec()), false),
-            Some(Fault::Answer(body)) => (respond(200, body.to_string().into_bytes()), false),
+            Some(Fault::Refuse(status)) => (respond(status, b"{}".to_vec()), None),
+            Some(Fault::Answer(body)) => (respond(200, body.to_string().into_bytes()), None),
             Some(Fault::Redirect(target)) => {
                 let mut response = respond(302, Vec::new());
                 if let Ok(target) = target.parse() {
                     response.headers_mut().insert("location", target);
                 }
-                (response, false)
+                (response, None)
             }
             fault => {
                 let response = match state.behaviour.raw(&received) {
@@ -225,14 +227,16 @@ async fn answer<B: Behaviour>(
                     }
                 };
                 match fault {
-                    Some(Fault::WorkThenFail) => (respond(500, b"{}".to_vec()), false),
-                    fault => (response, fault == Some(Fault::WorkThenHang)),
+                    Some(Fault::WorkThenFail) => (respond(500, b"{}".to_vec()), None),
+                    Some(Fault::WorkThenHang) => (response, Some(Duration::from_secs(60))),
+                    Some(Fault::WorkThenWait(time)) => (response, Some(time)),
+                    _ => (response, None),
                 }
             }
         }
     };
-    if hang {
-        tokio::time::sleep(Duration::from_secs(60)).await;
+    if let Some(time) = wait {
+        tokio::time::sleep(time).await;
     }
     response
 }

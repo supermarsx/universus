@@ -65,6 +65,8 @@ pub enum Attention {
     PaymentVoided,
     /// Refunds and disputes add up to more than was paid.
     OverRefunded,
+    /// Money arrived for an order that the buyer or staff had given up.
+    PaidAfterCancel,
     /// A second checkout exists for the same order.
     SecondCheckout,
     /// The gateway reported a state this crate does not know. It was not
@@ -141,6 +143,10 @@ pub(crate) struct Facts {
     /// `None` if the source cannot tell.
     pub attempt_failed: Option<bool>,
     pub cancel_requested: bool,
+    /// We ended the order, and the gateway has not confirmed yet that its page
+    /// is closed.
+    #[serde(default)]
+    pub page_may_be_open: bool,
     pub charges: BTreeMap<String, Charge>,
     /// The checkout says it was paid, without naming the payment (Adyen).
     pub completed_amount: Option<Money>,
@@ -301,9 +307,16 @@ impl PaymentRecord {
         self.seen.contains(event_key)
     }
 
-    /// Store the checkout before the buyer is redirected.
+    /// Store the checkout before the buyer is redirected. If the order ended
+    /// meanwhile, do not redirect: it stays ended, and its page has to be
+    /// closed with [`PaymentGateway::cancel_checkout`].
+    ///
+    /// [`PaymentGateway::cancel_checkout`]: crate::PaymentGateway::cancel_checkout
     pub fn attach_checkout(&mut self, checkout_id: &str) {
         self.checkout_id = Some(checkout_id.to_owned());
+        if self.has_ended() {
+            self.facts.page_may_be_open = true;
+        }
         self.facts.checkout.get_or_insert(CheckoutState::Open);
     }
 
@@ -311,7 +324,48 @@ impl PaymentRecord {
     /// orders and then answers [`PaymentError::NotFound`].
     pub fn mark_expired(&mut self) {
         self.facts.needs_capture = false;
+        self.facts.page_may_be_open = false;
         self.facts.checkout = self.facts.checkout.max(Some(CheckoutState::Expired));
+    }
+
+    /// Gives up an order whose checkout has no id yet. `page_may_exist` if the
+    /// gateway was asked for one.
+    pub fn mark_cancelled(&mut self, page_may_exist: bool) {
+        self.facts.needs_capture = false;
+        self.facts.cancel_requested = true;
+        self.facts.page_may_be_open = page_may_exist;
+        self.facts.checkout = self.facts.checkout.max(Some(CheckoutState::Cancelled));
+    }
+
+    /// Cancelled or expired without a payment. This is never undone, except by
+    /// money that arrives all the same.
+    pub fn has_ended(&self) -> bool {
+        matches!(
+            self.facts.checkout,
+            Some(CheckoutState::Expired | CheckoutState::Cancelled)
+        )
+    }
+
+    /// Whether the buyer may still have a page where the order can be paid, or
+    /// the money may be on its way.
+    pub fn can_still_be_paid(&self) -> bool {
+        if self.confirmed().next().is_some() {
+            return false;
+        }
+        match self.facts.checkout {
+            None | Some(CheckoutState::Open) => true,
+            Some(CheckoutState::Processing) => !self.has_failed_for_good(&self.facts),
+            Some(CheckoutState::Expired | CheckoutState::Cancelled) => self.facts.page_may_be_open,
+            Some(CheckoutState::Completed) => false,
+        }
+    }
+
+    /// A finished checkout whose payment failed. Only an Adyen link takes
+    /// another attempt; elsewhere that needs a new checkout.
+    fn has_failed_for_good(&self, facts: &Facts) -> bool {
+        self.provider != Provider::Adyen
+            && facts.checkout == Some(CheckoutState::Processing)
+            && facts.attempt_failed == Some(true)
     }
 
     /// The buyer approved, and [`PaymentGateway::capture`] must collect the
@@ -467,6 +521,9 @@ impl PaymentRecord {
         if confirmed > 1 {
             found.push(Attention::DuplicatePayment);
         }
+        if received && self.facts.cancel_requested {
+            found.push(Attention::PaidAfterCancel);
+        }
         if self
             .facts
             .charges
@@ -550,17 +607,23 @@ impl PaymentRecord {
     }
 
     fn merge(&mut self, new: &Facts, snapshot: bool, other_checkout: bool) {
+        let has_ended = self.has_ended();
+        let is_closed =
+            new.checkout >= Some(CheckoutState::Expired) || self.has_failed_for_good(new);
         let old = &mut self.facts;
+        if is_closed && !other_checkout {
+            old.page_may_be_open = false;
+        }
         if other_checkout {
             old.unknown.insert(SECOND_CHECKOUT.to_owned());
         } else if snapshot && new.checkout.is_some() {
-            // A checkout we gave up locally stays given up (PayPal cannot
-            // cancel one), unless money did arrive.
-            if !(old.checkout == Some(CheckoutState::Cancelled)
-                && new.checkout < Some(CheckoutState::Completed))
-            {
-                old.checkout = new.checkout;
-            }
+            // An order that ended stays ended, whatever its page says (PayPal
+            // cannot cancel one), unless money did arrive.
+            old.checkout = if has_ended {
+                old.checkout.max(new.checkout)
+            } else {
+                new.checkout
+            };
             old.needs_capture = new.needs_capture;
             old.attempt_failed = new.attempt_failed.or(old.attempt_failed);
         } else {
@@ -742,6 +805,52 @@ mod tests {
             permute(items, at + 1, visit);
             items.swap(at, other);
         }
+    }
+
+    #[test]
+    fn an_ended_order_never_opens_again() {
+        let snapshot = |at, state| {
+            update("", Basis::Snapshot(at), |facts| {
+                facts.checkout = Some(state)
+            })
+        };
+        for end in [
+            |record: &mut PaymentRecord| record.mark_cancelled(true),
+            |record: &mut PaymentRecord| record.mark_expired(),
+        ] {
+            let order = "order-1".parse().unwrap();
+            let mut record = PaymentRecord::new(Provider::Adyen, Mode::Test, order, eur(999));
+            assert!(record.can_still_be_paid());
+            end(&mut record);
+            let ended = record.status();
+            // The answer with the page comes after the end.
+            record.attach_checkout("PL1");
+            assert!(record.can_still_be_paid(), "the page has to be closed");
+            for (at, state) in [(1, CheckoutState::Open), (2, CheckoutState::Processing)] {
+                record.apply(&snapshot(at, state)).unwrap();
+                assert_eq!(record.status(), ended);
+                assert!(record.can_still_be_paid());
+            }
+            record.apply(&snapshot(3, CheckoutState::Expired)).unwrap();
+            assert_eq!(record.status(), ended);
+            assert!(!record.can_still_be_paid());
+            // Money that was faster is not lost, and staff hear of it.
+            record.apply(&paid("P1", eur(999))).unwrap();
+            assert_eq!(record.status(), PaymentStatus::Paid);
+            assert_eq!(
+                record.attention() == [Attention::PaidAfterCancel],
+                ended == PaymentStatus::Cancelled
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_stored_before_is_read() {
+        let mut stored = serde_json::to_value(record()).unwrap();
+        let facts = stored["facts"].as_object_mut().unwrap();
+        assert!(facts.remove("page_may_be_open").is_some());
+        let read: PaymentRecord = serde_json::from_value(stored).unwrap();
+        assert_eq!(read.status(), PaymentStatus::Pending);
     }
 
     #[test]
