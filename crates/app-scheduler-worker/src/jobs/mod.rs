@@ -5,6 +5,7 @@
 //! change. A job without work is known but never started, so that nothing is
 //! recorded as done that was not.
 
+pub mod ads;
 pub mod alliances;
 pub mod anticheat;
 pub mod fleet;
@@ -75,6 +76,7 @@ pub const JOBS: [Job; 13] = [
     payments::JOB,
     anticheat::JOB,
     staff::JOB,
+    ads::JOB,
 ];
 
 /// The jobs that have work.

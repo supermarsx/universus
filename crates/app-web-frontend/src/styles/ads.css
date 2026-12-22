@@ -1,0 +1,47 @@
+/* Places for ads. Each has its size before anything is in it, so that nothing
+   on the page moves, and keeps it if nothing comes. */
+.ad-slot { --ad-width: 728px; --ad-height: 90px; width: min(var(--ad-width), 100%); margin: var(--space-5) auto 0; }
+.ad-rankings { margin-block: 0 var(--gap); }
+.ad-overview { --ad-width: 300px; --ad-height: 250px; }
+.ad-label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); max-width: none; height: 1.75rem; color: var(--muted); font-size: var(--text-xs); }
+.ad-label button { font-size: inherit; }
+.ad-box { position: relative; height: var(--ad-height); overflow: hidden; background: var(--surface); }
+.ad-slot.is-empty > * { visibility: hidden; }
+.ad-box iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: normal; }
+.ad-skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ad-skip:focus { position: absolute; z-index: 1; inset-block-start: 0; inset-inline-start: 0; padding: var(--space-2) var(--space-3); background: var(--sun); color: var(--on-sun); }
+
+/* An ad of the house: a picture and words, plainly a link and no control. */
+.ad-link { display: flex; align-items: center; gap: var(--space-3); height: 100%; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); color: var(--text); text-decoration: none; line-height: 1.3; }
+.ad-link:hover { color: var(--text); border-color: var(--line-strong); }
+.ad-link:focus-visible { outline-offset: -2px; }
+.ad-link img { flex: none; max-width: 40%; height: 100%; object-fit: contain; }
+.ad-words { display: grid; gap: .1rem; min-width: 0; font-size: var(--text-s); }
+.ad-words strong { font-size: var(--text-m); }
+.ad-words > span { color: var(--muted); }
+.ad-words > .ad-action { color: var(--ice); text-decoration: underline; text-underline-offset: .2em; }
+:is(.ad-overview, .ad-sidebar) .ad-link { flex-direction: column; align-items: stretch; justify-content: center; }
+:is(.ad-overview, .ad-sidebar) .ad-link img { flex: 0 1 auto; min-height: 0; max-width: 100%; height: auto; }
+.ad-overview .ad-link img { max-height: 55%; }
+
+/* Beside the contents, where there is room for it. */
+.ad-sidebar { display: none; }
+@media (min-width: 88rem) {
+  .ad-sidebar { --ad-width: 160px; --ad-height: 600px; display: block; flex: none; width: var(--ad-width); margin: clamp(.9rem, 2vw, 1.75rem); margin-inline-start: 0; }
+  /* The label stays with the ad while the page scrolls. */
+  .ad-sidebar > * { position: sticky; inset-block-start: calc(var(--deck-height) + var(--space-2)); }
+  .ad-sidebar .ad-box { inset-block-start: calc(var(--deck-height) + var(--space-2) + 1.75rem); }
+}
+@media (max-width: 47.9rem) {
+  .ad-slot { --ad-width: 320px; --ad-height: 100px; }
+  .ad-overview { --ad-width: 300px; --ad-height: 250px; }
+  .ad-words { font-size: var(--text-xs); }
+  .ad-words strong { font-size: var(--text-s); }
+}
+
+/* The question, and the answer again. Both answers look the same. */
+.ad-question { margin-block-start: var(--space-5); }
+dialog > [data-ad-consent] { margin-block: var(--space-3); }
+.ad-consent { display: grid; gap: var(--space-3); }
+.ad-consent ul { display: grid; gap: var(--space-1); }
+.ad-consent li { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }

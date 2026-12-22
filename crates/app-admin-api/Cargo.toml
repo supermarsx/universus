@@ -8,10 +8,12 @@ adapter-provider-payments = { path = "../adapter-provider-payments" }
 adapter-provider-llm = { path = "../adapter-provider-llm" }
 axum = { workspace = true }
 anyhow = "1"
+base64 = "0.22"
 game-antiabuse = { path = "../game-antiabuse" }
 game-chat = { path = "../game-chat" }
 game-leaderboard = { path = "../game-leaderboard" }
 game-universe = { path = "../game-universe" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
 platform-mcp = { path = "../platform-mcp" }

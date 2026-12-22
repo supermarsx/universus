@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use axum::extract::{Extension, OriginalUri};
-use axum::response::Html;
+use axum::http::HeaderMap;
+use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use platform_auth::Claims;
 use serde::{Deserialize, Serialize};
@@ -124,8 +125,10 @@ pub(crate) async fn template_page(
     Language(locale): Language,
     OriginalUri(uri): OriginalUri,
     Extension(claims): Extension<Claims>,
-) -> Html<String> {
-    Html(
+    headers: HeaderMap,
+) -> Response {
+    let ads = pages::ads::PageAds::find(&state, &headers, uri.path(), locale).await;
+    let html = Html(
         Shell {
             locale,
             developer: state.developer_pages,
@@ -135,11 +138,14 @@ pub(crate) async fn template_page(
             path: uri.path(),
             username: &claims.username,
             admin_links: None,
-            body: &locale.render(&page_body_for(title)),
+            body: &ads.around(&locale.render(&page_body_for(title))),
+            sidebar: &ads.sidebar,
             script: "site.js",
         }
         .render(),
-    )
+    );
+    // Tells `security.rs` which frames this page may show.
+    (Extension(ads.frames), html).into_response()
 }
 
 /// The document around every signed-in page, admin pages included.
@@ -157,6 +163,8 @@ pub(crate) struct Shell<'a> {
     pub(crate) admin_links: Option<Vec<(String, &'static str)>>,
     /// Contents, as HTML.
     pub(crate) body: &'a str,
+    /// Beside the contents, as HTML.
+    pub(crate) sidebar: &'a str,
     pub(crate) script: &'static str,
 }
 
@@ -199,6 +207,7 @@ impl Shell<'_> {
             .replace("@icon-menu", &icon("menu"))
             .replace("@tabs", &self.tab_bar_html())
             .replace("@nav", &menu)
+            .replace("@sidebar", self.sidebar)
             .replace("@footer", &footer(locale, self.path, self.developer));
         let body = [&before, self.body, &after].concat();
         Document {
@@ -362,6 +371,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       @body
     </div>
   </main>
+  @sidebar
 </div>
 @footer
 <nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
@@ -495,6 +505,7 @@ mod tests {
             username: "<i>@body{{shell.menu}}",
             admin_links: None,
             body: "<p>@username</p>",
+            sidebar: "",
             script: "site.js",
         }
         .render();

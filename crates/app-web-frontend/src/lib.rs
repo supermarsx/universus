@@ -233,8 +233,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         if entry.access == AccessLevel::Authenticated {
             authenticated_routes = authenticated_routes.route(
                 entry.path,
-                get(move |state, language, uri, claims| {
-                    nav::template_page(title, section, state, language, uri, claims)
+                get(move |state, language, uri, claims, headers| {
+                    nav::template_page(title, section, state, language, uri, claims, headers)
                 }),
             );
         }

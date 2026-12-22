@@ -5,6 +5,7 @@
 //! the player, and writes the audit entry, all in one transaction. A request
 //! that arrives twice acts once.
 
+mod ads;
 mod anticheat;
 mod bans;
 mod cases;
@@ -28,6 +29,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
+pub use ads::*;
 pub use bans::*;
 pub use cases::*;
 pub use figures::*;
@@ -235,6 +237,8 @@ pub enum StaffChange {
     },
     /// Codes, sales, cosmetics and the Matrix.
     Promotion(PromotionChange),
+    /// Advertising.
+    Ads(AdChange),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -316,6 +320,7 @@ impl StaffChange {
             Self::JudgeFinding { .. } => "finding.judge",
             Self::DecideAppeal { .. } => "appeal.decide",
             Self::Promotion(change) => change.name(),
+            Self::Ads(change) => change.name(),
         }
     }
 
@@ -356,6 +361,7 @@ impl StaffChange {
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
             Self::Payment(change) => change.permission(),
             Self::Promotion(change) => change.permission(),
+            Self::Ads(change) => change.permission(),
         }
     }
 
@@ -400,6 +406,7 @@ impl StaffChange {
             Self::Payment(change) => change.is_destructive(),
             // Each changes prices or what is given away.
             Self::Promotion(_) => true,
+            Self::Ads(change) => change.is_destructive(),
             _ => false,
         }
     }
@@ -601,6 +608,7 @@ impl StaffChange {
                 owned("appeal", appeal_id.to_string(), row)
             }
             Self::Promotion(change) => change.target(&**client).await,
+            Self::Ads(change) => Ok(change.target()),
         }
     }
 
@@ -709,6 +717,7 @@ impl StaffChange {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }
             Self::Promotion(change) => change.apply(work).await,
+            Self::Ads(change) => change.apply(work).await,
         }
     }
 }
@@ -796,7 +805,14 @@ impl Database {
         match done {
             Ok(Ok(done)) => {
                 // Known only now for something that was just created.
-                for created in ["incidentId", "createdUniverseId", "saleId"] {
+                for created in [
+                    "incidentId",
+                    "createdUniverseId",
+                    "saleId",
+                    "adNetworkId",
+                    "adImageId",
+                    "adCampaignId",
+                ] {
                     if let Some(id) = done.answer.get(created) {
                         action.set_target_id(id);
                     }

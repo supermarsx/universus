@@ -94,6 +94,7 @@ pub(crate) async fn connect(
             username: &claims.username,
             admin_links: None,
             body: &body,
+            sidebar: "",
             script: "site.js",
         }
         .render(),
