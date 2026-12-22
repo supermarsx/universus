@@ -64,7 +64,7 @@ test('waits longer after each failure, up to a minute', (t) => {
   assert.deepEqual(b.calls, Array(3).fill('/api/auth/session'));
 });
 
-test('asks everyone to load again after a gap, but not at the first connection', (t) => {
+test('asks everyone to load again after a gap, but not at a quick first connection', (t) => {
   const b = browser(t);
   b.realtime.start();
   b.last().frame({ type: 'ready' });
@@ -75,6 +75,24 @@ test('asks everyone to load again after a gap, but not at the first connection',
   b.last().frame({ type: 'ready' });
   assert.deepEqual(b.events, [{ type: 'resync' }]);
   assert.equal(b.states.at(-1), 'live');
+});
+
+test('asks everyone to load again if the first connection came late', (t) => {
+  const b = browser(t);
+  b.realtime.start();
+  // The pages have read their state by now, and nobody heard what came after.
+  b.tick(1500);
+  b.last().frame({ type: 'ready' });
+  assert.deepEqual(b.events, [{ type: 'resync' }]);
+});
+
+test('asks everyone to load again if the first attempts failed', (t) => {
+  const b = browser(t);
+  b.realtime.start();
+  b.last().onclose({ code: 1006 });
+  b.tick(1000);
+  b.last().frame({ type: 'ready' });
+  assert.deepEqual(b.events, [{ type: 'resync' }]);
 });
 
 test('notices a dead connection by the missing answer to a ping', (t) => {

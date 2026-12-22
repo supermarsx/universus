@@ -273,12 +273,10 @@ pub(crate) async fn no_room_for(
                 .map_err(|error| GameplayWriteError::Database(error.to_string()))?
                 .moon;
             let levels = moon_building_levels(transaction, moon_id).await?;
-            return Ok(moon_building_refusal(
-                building,
-                &levels,
-                open_levels,
-                &rules,
-            ));
+            return Ok(
+                moon_building_refusal(building, &levels, open_levels, &rules)
+                    .map(|refusal| refusal.to_string()),
+            );
         }
     };
     let row = transaction

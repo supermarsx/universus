@@ -580,7 +580,7 @@ mod tests {
     /// The pages of each area are checked once they are translated (L1).
     #[test]
     fn the_shell_has_no_hardcoded_text() {
-        const FILES: [&str; 11] = [
+        const FILES: [&str; 22] = [
             "nav.rs",
             "layout.rs",
             "language.rs",
@@ -592,6 +592,17 @@ mod tests {
             "client/shell.js",
             "client/auth.js",
             "client/start.js",
+            "client/gameplay/shared.js",
+            "client/gameplay/overview.js",
+            "client/gameplay/buildings.js",
+            "client/gameplay/research.js",
+            "client/gameplay/shipyard.js",
+            "client/gameplay/fleet.js",
+            "client/gameplay/galaxy.js",
+            "client/gameplay/moons.js",
+            "client/gameplay/missiles.js",
+            "client/gameplay/reports.js",
+            "client/gameplay/vacation.js",
         ];
         // Names of keys, headers and browser functions.
         const NAMES: [&str; 10] = [

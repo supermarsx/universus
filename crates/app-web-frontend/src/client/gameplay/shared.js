@@ -1,94 +1,210 @@
-  const SHIP_CATALOG = [
-    ['smallCargo', 'Small Cargo'], ['largeCargo', 'Large Cargo'],
-    ['lightFighter', 'Light Fighter'], ['heavyFighter', 'Heavy Fighter'],
-    ['cruiser', 'Cruiser'], ['battleship', 'Battleship'],
-    ['battlecruiser', 'Battlecruiser'], ['bomber', 'Bomber'],
-    ['destroyer', 'Destroyer'], ['deathstar', 'Deathstar'],
-    ['recycler', 'Recycler'], ['espionageProbe', 'Espionage Probe'],
-    ['solarSatellite', 'Solar Satellite'], ['colonyShip', 'Colony Ship']
-  ].map(([shipType, name]) => ({ shipType, name }));
 
-  function clearLiveTimers(root) {
-    if (root._queueTimer) window.clearInterval(root._queueTimer);
-    if (root._resourceTimer) window.clearInterval(root._resourceTimer);
-    root._queueTimer = null;
-    root._resourceTimer = null;
+  // --- Gameplay: shared parts -----------------------------------------------
+
+  /** `armorTechnology`, `armor_technology` and `armourTechnology` are one key in the locale files. */
+  const ruleKey = (value) => String(value ?? '')
+    .replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    .replace(/^armor_/, 'armour_');
+  /** A thing the server knows and the locale files do not yet still gets a readable name. */
+  const named = (key, value) => (texts[key] ? t(key) : pretty(value));
+  const unitName = (value) => named(`gameplay.unit.${ruleKey(value)}`, value);
+  const buildingName = (value) => named(`gameplay.building.${ruleKey(value)}`, value);
+  const techName = (value) => named(`gameplay.tech.${ruleKey(value)}`, value);
+  const missionName = (value) => named(`gameplay.mission.${value}`, value);
+  const described = (key) => (texts[key] ? t(key) : '');
+  const aboutBuilding = (value) => described(`gameplay.building_about.${ruleKey(value)}`);
+  const aboutTech = (value) => described(`gameplay.tech_about.${ruleKey(value)}`);
+  const aboutUnit = (value) => described(`gameplay.unit_about.${ruleKey(value)}`);
+
+  const FLYING = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship'];
+  const DEFENCES = ['rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome'];
+  const MISSILES = ['anti_ballistic_missile', 'interplanetary_missile'];
+  const camel = (key) => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+
+  const sum = (values) => Object.values(values || {}).reduce((total, count) => total + numeric(count), 0);
+  /** `{ smallCargo: 2 }` with any spelling of the keys, as entries of rule keys above zero. */
+  const presentUnits = (units) => Object.entries(units || {}).map(([name, count]) => [ruleKey(name), numeric(count)]).filter(([, count]) => count > 0);
+  const place = (at) => `[${numeric(at?.galaxy)}:${numeric(at?.system)}:${numeric(at?.position)}]`;
+  const parsePlace = (text) => {
+    const [galaxy, system, position] = String(text || '').replace(/[[\]\s]/g, '').split(':').map(Number);
+    return [galaxy, system, position].every((part) => Number.isInteger(part) && part > 0) ? { galaxy, system, position } : null;
+  };
+  const placeKey = (at) => `${at.galaxy}:${at.system}:${at.position}`;
+  const galaxyLink = (at) => `<a href="/galaxy?at=${numeric(at.galaxy)}:${numeric(at.system)}:${numeric(at.position)}">${place(at)}</a>`;
+  const id = (value) => encodeURIComponent(value);
+  const query = () => new URLSearchParams(window.location.search);
+  const moment = (unix) => `<time datetime="${new Date(numeric(unix) * 1000).toISOString()}">${escapeHtml(formatDateTime(numeric(unix) * 1000))}</time>`;
+  const clockFormat = new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  /** The time alone if it is today, otherwise with the date. */
+  const shortMoment = (unix) => {
+    const date = new Date(numeric(unix) * 1000);
+    return date.toDateString() === new Date().toDateString() ? clockFormat.format(date) : formatDateTime(date);
+  };
+  const send = (path, body = {}) => api(path, { method: 'POST', body: jsonBody(body) });
+
+  /** The chosen colony from a fresh list. Throws a text for the page if there is none. */
+  async function chosenPlanet(root) {
+    const planets = await api('/api/planets');
+    const planet = planets.find((item) => String(item.id) === String(root.dataset.selectedPlanet)) || planets[0];
+    if (!planet) throw new Error(t('gameplay.no_colony'));
+    root.dataset.selectedPlanet = planet.id;
+    return { planet, planets };
   }
 
-  function wireCountdowns(root) {
-    if (root._queueTimer) window.clearInterval(root._queueTimer);
-    const tick = () => {
-      $$('[data-countdown]', root).forEach((node) => {
-        const remaining = Math.max(0, numeric(node.dataset.remaining));
-        node.textContent = remaining > 0 ? formatDuration(remaining) : 'Due for processing';
-        node.dataset.remaining = String(Math.max(0, remaining - 1));
-      });
-    };
-    tick();
-    root._queueTimer = window.setInterval(() => {
-      if (!root.isConnected) return window.clearInterval(root._queueTimer);
-      tick();
-    }, 1000);
+  /** Loads a page part again a moment after a countdown, when the server has worked on it. */
+  const soon = (run) => () => window.setTimeout(run, 1500);
+
+  /** Unit counts as small tiles. */
+  const unitTiles = (units, empty) => {
+    const present = presentUnits(units);
+    if (!present.length) return emptyState(empty);
+    return `<ul class="unit-tiles">${present.map(([key, count]) => `<li>${icon(`u-${key}`)}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(count)}</strong></li>`).join('')}</ul>`;
+  };
+
+  /** What is missing for a building, technology or unit, from the tech tree. */
+  const requirementName = (requirement) => (texts[`gameplay.tech.${ruleKey(requirement.id)}`] ? techName(requirement.id) : buildingName(requirement.id));
+  const requirementText = (item) => t('gameplay.requirement', { name: requirementName(item), level: numeric(item.level), current: numeric(item.currentLevel) });
+  function requirementList(requirements, { onlyMissing = false } = {}) {
+    const shown = requirements.filter((item) => !onlyMissing || !item.met);
+    if (!shown.length) return '';
+    return `<ul class="requirements">${shown.map((item) => `<li class="${item.met ? 'is-met' : ''}">${icon(item.met ? 'check' : 'lock')}<span>${escapeHtml(requirementText(item))}</span></li>`).join('')}</ul>`;
   }
 
-  function costMarkup(cost, secondsKey = 'timeSeconds') {
-    return `<dl class="mini-cost economy-cost">
-      <div><dt>Metal</dt><dd>${formatNumber(cost.metal ?? cost.totalMetal)}</dd></div>
-      <div><dt>Crystal</dt><dd>${formatNumber(cost.crystal ?? cost.totalCrystal)}</dd></div>
-      <div><dt>Deuterium</dt><dd>${formatNumber(cost.deuterium ?? cost.totalDeuterium)}</dd></div>
-      <div><dt>Energy</dt><dd>${formatNumber(cost.energyRequired)}</dd></div>
-      <div><dt>Duration</dt><dd>${formatDuration(cost[secondsKey])}</dd></div>
-    </dl>`;
+  /** One thing that can be ordered: a building, technology or unit. */
+  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, seconds = 0, body = '', action = '', locked = false, key = '' }) {
+    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}</span>` : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
+  }
+  const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
+  const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;
+  const affordable = (cost, stock) => ['metal', 'crystal', 'deuterium'].every((name) => numeric(cost[name]) <= numeric(stock[name]));
+  /** Amounts to compare a price with. Energy is not paid from a stock. */
+  const stockOf = (place) => ({ metal: place.metal, crystal: place.crystal, deuterium: place.deuterium, energy: Number.MAX_SAFE_INTEGER });
+  const priceOf = (quote) => ({ metal: quote.metal, crystal: quote.crystal, deuterium: quote.deuterium, energy: quote.energyRequired });
+
+  /** A `queued` order is being worked on; `waiting` and `paused` ones are not. */
+  const isRunning = (order) => ['queued', 'processing'].includes(order.status);
+
+  const cancelButton = (order, name) => `<button type="button" class="secondary compact-button" data-cancel="${escapeHtml(order)}" aria-label="${escapeHtml(t('gameplay.cancel_named', { name }))}">${escapeHtml(t('gameplay.cancel'))}</button>`;
+
+  /** A panel with the running and waiting orders. */
+  function queuePanel({ title, items, empty }) {
+    return `<section class="panel queue-panel"><div class="panel-heading"><h2>${escapeHtml(title)}</h2>${items.length ? `<span class="count-badge">${formatNumber(items.length)}</span>` : ''}</div>${items.length ? queueList(items) : emptyState(empty)}</section>`;
   }
 
-  function planetPicker(planets, selectedId, id, label = 'Active colony') {
-    return `<label for="${escapeHtml(id)}">${escapeHtml(label)}<select id="${escapeHtml(id)}" name="planetId">${planets.map((planet) => `<option value="${escapeHtml(planet.id)}" ${String(planet.id) === String(selectedId) ? 'selected' : ''}>${escapeHtml(planet.name)} [${formatNumber(planet.galaxy)}:${formatNumber(planet.system)}:${formatNumber(planet.position)}]</option>`).join('')}</select></label>`;
+  /** What came back from a cancelled order, as text. */
+  function refundText(answer) {
+    const amounts = [['metal', answer.refundedMetal], ['crystal', answer.refundedCrystal], ['deuterium', answer.refundedDeuterium]]
+      .filter(([, amount]) => numeric(amount) > 0)
+      .map(([name, amount]) => t('gameplay.amount_of', { amount: numeric(amount), name: RESOURCE_LABELS[name]() }));
+    return amounts.length ? t('gameplay.cancelled_refund', { amounts: listFormat.format(amounts) }) : t('gameplay.cancelled_free');
   }
+  const listFormat = new Intl.ListFormat(language, { type: 'conjunction' });
 
-  function resourceTelemetry(planet, projection) {
-    const stocks = [
-      ['Metal', planet.metal, projection.storageCap?.metal, projection.productionPerHour?.metal],
-      ['Crystal', planet.crystal, projection.storageCap?.crystal, projection.productionPerHour?.crystal],
-      ['Deuterium', planet.deuterium, projection.storageCap?.deuterium, projection.productionPerHour?.deuterium]
-    ];
-    return `<section class="resource-telemetry" aria-label="Live resources for ${escapeHtml(planet.name)}">
-      <div class="resource-stock-grid">${stocks.map(([label, stock, cap, rate]) => {
-        const safeCap = Math.max(1, numeric(cap));
-        const percent = Math.min(100, Math.max(0, numeric(stock) / safeCap * 100));
-        return `<article class="resource-stock"><span>${escapeHtml(label)}</span><strong>${formatNumber(stock)} <small>/ ${formatNumber(cap)}</small></strong><progress max="100" value="${percent}" aria-label="${escapeHtml(label)} storage ${Math.round(percent)} percent full"></progress><small class="${numeric(rate) < 0 ? 'negative' : 'positive'}">${signed(rate)} per hour</small></article>`;
-      }).join('')}</div>
-      <dl class="resource-breakdown">
-        <div><dt>Deuterium gross</dt><dd>${signed(projection.productionBreakdown?.deuteriumGrossPerHour)} / h</dd></div>
-        <div><dt>Fusion fuel burn</dt><dd class="negative">${signed(-Math.abs(numeric(projection.productionBreakdown?.fusionFuelPerHour)))} / h</dd></div>
-        <div><dt>Energy supply</dt><dd>${formatNumber(projection.energy?.supply)}</dd></div>
-        <div><dt>Energy demand</dt><dd>${formatNumber(projection.energy?.demand)}</dd></div>
-        <div><dt>Energy net</dt><dd class="${numeric(projection.energy?.net) < 0 ? 'negative' : 'positive'}">${signed(projection.energy?.net)}</dd></div>
-        <div><dt>Production factor</dt><dd>${formatNumber(numeric(projection.productionFactor) * 100)}%</dd></div>
-        <div><dt>Fusion reactor</dt><dd>${projection.fusionOnline ? 'Online' : 'Offline'}</dd></div>
-      </dl>
-    </section>`;
-  }
-
-  function installResourcePolling(root, planetId, targetSelector) {
-    if (root._resourceTimer) window.clearInterval(root._resourceTimer);
-    root._resourceTimer = window.setInterval(async () => {
-      if (!root.isConnected) return window.clearInterval(root._resourceTimer);
+  /** Cancel buttons ask first, say what was refunded, and load the page again. */
+  function wireCancel(root, pathOf, reload) {
+    $$('[data-cancel]', root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
+      const sure = await confirmAction({ title: t('gameplay.cancel_title'), text: t('gameplay.cancel_text'), confirm: t('gameplay.cancel_confirm'), danger: true });
+      if (!sure) return;
       try {
-        const [planets, projection] = await Promise.all([
-          api('/api/planets'),
-          api(`/api/planets/${encodeURIComponent(planetId)}/resources`)
-        ]);
-        const planet = planets.find((item) => String(item.id) === String(planetId));
-        const target = $(targetSelector, root);
-        if (planet && target) target.innerHTML = resourceTelemetry(planet, projection);
-      } catch (_) {
-        // Keep the last confirmed snapshot; the next interval retries without
-        // replacing useful telemetry with an invented state.
+        notify({ tone: 'good', id: 'order', text: refundText(await send(pathOf(button.dataset.cancel))) });
+      } catch (error) {
+        notify({ tone: 'danger', id: 'order', text: error.message });
       }
-    }, 30000);
+      shell.refresh();
+      reload();
+    })));
   }
 
-  function queueCountdown(seconds) {
-    return `<time data-countdown data-remaining="${Math.max(0, numeric(seconds))}">${formatDuration(seconds)}</time>`;
+  /** Buttons with `data-order` place an order. `place` returns the text of the success. */
+  function wireOrder(root, selector, placeOrder, reload) {
+    $$(selector, root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
+      try {
+        notify({ tone: 'good', id: 'order', text: await placeOrder(button) });
+      } catch (error) {
+        return notify({ tone: 'danger', id: 'order', text: error.message });
+      }
+      shell.refresh();
+      reload();
+    })));
   }
 
+  // --- Unit orders, used by the shipyard, the defences, the silo and moons ---
+
+  /** How many of a unit the stock pays for, and `space` is left for. */
+  function mostUnits(option, stock, held, space = Infinity) {
+    const paid = ['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => Math.floor(numeric(stock[name]) / numeric(option[name])));
+    const limit = option.maxPerPlanet ?? option.maxPerMoon;
+    const room = limit === undefined || limit === null ? Infinity : Math.max(0, numeric(limit) - held);
+    return Math.min(room, space, ...paid, 100000);
+  }
+
+  function unitCard(option, stock, held, space) {
+    const key = ruleKey(option.shipType);
+    const most = mostUnits(option, stock, held, space);
+    const field = `count-${key}`;
+    const name = unitName(key);
+    return orderCard({
+      symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
+      badge: ownedChip(held),
+      cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, seconds: option.buildTimeSeconds,
+      action: `<form class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" placeholder="0"${most < 1 ? ' disabled' : ''}><button type="button" class="secondary compact-button" data-most="${most}"${most < 1 ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: formatCompact(most) }))}</button><button type="submit"${most < 1 ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+    });
+  }
+
+  /** `option` has the price of a unit. */
+  const lockedCard = (symbol, node, title, about, option, stock) => orderCard({
+    symbol, title, about, key: ruleKey(node.id), locked: true, stock,
+    cost: option ? { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium } : null,
+    badge: `<span class="status-chip locked">${escapeHtml(t('gameplay.locked'))}</span>`,
+    body: requirementList(node.requirements, { onlyMissing: true })
+  });
+
+  /** `order(unit, quantity)` sends it. Shows the total before that, live. */
+  function wireUnitForms(root, options, order, reload) {
+    $$('.unit-form', root).forEach((form) => {
+      const input = $('input', form);
+      const option = options.find((item) => item.shipType === form.dataset.unit);
+      const total = () => {
+        const count = Math.floor(numeric(input.value));
+        feedback(form, count > 0 ? t('gameplay.order_total', {
+          price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: RESOURCE_LABELS[name]() }))),
+          time: formatDuration(option.buildTimeSeconds * count)
+        }) : '');
+      };
+      input.addEventListener('input', total);
+      $('[data-most]', form).addEventListener('click', (event) => { input.value = event.currentTarget.dataset.most; total(); input.focus(); });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const quantity = Number(input.value);
+        if (!Number.isInteger(quantity) || quantity < 1) {
+          feedback(form, t('gameplay.whole_number'), true);
+          return input.focus();
+        }
+        withButtonLock($('[type="submit"]', form), async () => {
+          try {
+            await order(option.shipType, quantity);
+            feedback(form, '');
+            input.value = '';
+            notify({ tone: 'good', id: 'order', text: t('gameplay.ordered', { amount: quantity, name: unitName(option.shipType) }) });
+          } catch (error) {
+            return feedback(form, error.message, true);
+          }
+          shell.refresh();
+          reload();
+        });
+      });
+    });
+  }
+
+  /** The queue of units of a planet or moon. */
+  const unitQueueItem = (order) => {
+    const seconds = order.completesInSeconds ?? order.finishesInSeconds;
+    const name = unitName(order.shipType ?? order.itemType);
+    const count = numeric(order.count ?? order.quantity);
+    return {
+      title: t('gameplay.count_of', { amount: count, name }),
+      detail: t('gameplay.delivered', { delivered: numeric(order.delivered), amount: count }),
+      remaining: isRunning(order) ? seconds : null, total: seconds,
+      action: cancelButton(order.orderId, name)
+    };
+  };

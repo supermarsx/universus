@@ -11,10 +11,10 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_economy::{Building, UnitClass};
+use game_economy::{Building, Requirement, UnitClass};
 use platform_db::{
     buildable_on_moon, moon_buildings, rules_display_name, Database, GameplayCompletionKind,
-    MoonActionError, MoonOrderContext, MoonRow, PHALANX_TIME_ERROR_SECONDS,
+    MoonActionError, MoonBuildingRefusal, MoonOrderContext, MoonRow, PHALANX_TIME_ERROR_SECONDS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,109 @@ struct MoonBuildingPayload {
     quote: Option<PricePayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<String>,
+    /// The reason for programs: see [`BuildingRefusal::code`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal_code: Option<&'static str>,
+    #[serde(flatten)]
+    refusal_facts: Option<RefusalFacts>,
+}
+
+/// What a text about the refusal needs beside its code.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RefusalFacts {
+    /// The highest level, or the number of fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<i32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_requirements: Vec<MissingRequirementPayload>,
+}
+
+/// As a requirement in the tech tree.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MissingRequirementPayload {
+    id: String,
+    level: i32,
+    current_level: i32,
+}
+
+/// Why a building has no price.
+#[derive(Debug)]
+enum BuildingRefusal {
+    Moon(MoonBuildingRefusal),
+    Rules(CatalogError),
+}
+
+impl BuildingRefusal {
+    fn reason(&self) -> String {
+        match self {
+            Self::Moon(refusal) => refusal.to_string(),
+            Self::Rules(error) => error.to_string(),
+        }
+    }
+
+    /// `missing_requirements`, a code of [`MoonBuildingRefusal`] or `unavailable`.
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Moon(refusal) => refusal.code(),
+            Self::Rules(CatalogError::MissingPrerequisites(_)) => "missing_requirements",
+            Self::Rules(_) => "unavailable",
+        }
+    }
+
+    fn facts(&self) -> RefusalFacts {
+        let (limit, missing) = match self {
+            Self::Moon(MoonBuildingRefusal::LunarBaseComplete { max }) => (Some(*max), &[][..]),
+            Self::Moon(MoonBuildingRefusal::NoFreeField { total }) => (Some(*total), &[][..]),
+            Self::Rules(CatalogError::MissingPrerequisites(missing)) => (None, &missing[..]),
+            _ => (None, &[][..]),
+        };
+        RefusalFacts {
+            limit,
+            missing_requirements: missing
+                .iter()
+                .map(|(requirement, current_level)| {
+                    let (key, level) = match requirement {
+                        Requirement::Building(building, level) => (building.key(), *level),
+                        Requirement::Technology(technology, level) => (technology.key(), *level),
+                    };
+                    MissingRequirementPayload {
+                        id: camel_case(key),
+                        level,
+                        current_level: *current_level,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The same answer as before, with the code and its facts beside the text.
+    fn response(self) -> Response {
+        let status = match self {
+            Self::Moon(_) | Self::Rules(CatalogError::NotNow(_)) => StatusCode::CONFLICT,
+            Self::Rules(_) => StatusCode::BAD_REQUEST,
+        };
+        (
+            status,
+            Json(BuildingRefusalAnswer {
+                success: false,
+                error: self.reason(),
+                code: self.code(),
+                facts: self.facts(),
+            }),
+        )
+            .into_response()
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct BuildingRefusalAnswer {
+    success: bool,
+    error: String,
+    code: &'static str,
+    #[serde(flatten)]
+    facts: RefusalFacts,
 }
 
 #[derive(Debug, Serialize)]
@@ -443,11 +546,11 @@ async fn buildings(
         moon_buildings()
             .map(|building| {
                 let current_level = context.orders.building_level(building);
-                let (quote, unavailable_reason) =
-                    match moon_building_quote(&user.user_id, &context, building) {
-                        Ok(quote) => (Some(price(&quote)), None),
-                        Err(error) => (None, Some(error.to_string())),
-                    };
+                let (quote, refusal) = match moon_building_quote(&user.user_id, &context, building)
+                {
+                    Ok(quote) => (Some(price(&quote)), None),
+                    Err(refusal) => (None, Some(refusal)),
+                };
                 MoonBuildingPayload {
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
@@ -458,7 +561,9 @@ async fn buildings(
                         .unwrap_or(current_level),
                     available: quote.is_some(),
                     quote,
-                    unavailable_reason,
+                    unavailable_reason: refusal.as_ref().map(BuildingRefusal::reason),
+                    refusal_code: refusal.as_ref().map(BuildingRefusal::code),
+                    refusal_facts: refusal.as_ref().map(BuildingRefusal::facts),
                 }
             })
             .collect::<Vec<_>>(),
@@ -489,7 +594,7 @@ async fn build(
     };
     let quote = match moon_building_quote(&user.user_id, &context, building) {
         Ok(quote) => quote,
-        Err(error) => return catalog_error(error),
+        Err(refusal) => return refusal.response(),
     };
     match database.moon_enqueue_building(&moon_id, &quote.input).await {
         Ok(order) => success(order_payload(context.moon.id, order)),
@@ -781,10 +886,10 @@ fn moon_building_quote(
     user_id: &str,
     context: &MoonOrderContext,
     building: Building,
-) -> Result<CanonicalQuote, CatalogError> {
+) -> Result<CanonicalQuote, BuildingRefusal> {
     match context.building_refusal(building) {
-        Some(reason) => Err(CatalogError::NotNow(reason)),
-        None => building_quote(user_id, &context.orders, building),
+        Some(refusal) => Err(BuildingRefusal::Moon(refusal)),
+        None => building_quote(user_id, &context.orders, building).map_err(BuildingRefusal::Rules),
     }
 }
 

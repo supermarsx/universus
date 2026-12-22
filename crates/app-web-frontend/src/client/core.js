@@ -112,8 +112,25 @@
     error.status = status;
     error.code = code || 'request_failed';
     error.retryAfter = retryAfter;
+    error.answer = payload || {};
     return error;
   }
+
+  // A page drawn again between press and release would swallow the click, so
+  // the answers a page is drawn from wait for the release. No release is ever
+  // waited for longer than a second.
+  let press = null;
+  document.addEventListener('pointerdown', () => {
+    press?.end();
+    let end;
+    const over = new Promise((resolve) => { end = resolve; });
+    const timer = window.setTimeout(end, 1000);
+    const mine = { over, end };
+    press = mine;
+    over.then(() => { window.clearTimeout(timer); if (press === mine) press = null; });
+  }, true);
+  // The click follows the release at once: draw after it.
+  ['pointerup', 'pointercancel'].forEach((name) => document.addEventListener(name, () => { window.setTimeout(press?.end ?? (() => {}), 0); }, true));
 
   /**
    * Calls the game API and returns its data. Throws an Error whose message can
@@ -135,6 +152,7 @@
       });
       const type = response.headers.get('content-type') || '';
       const payload = type.includes('application/json') ? await response.json() : null;
+      if (!changes && press) await press.over;
       if (response.status === 401 && !SIGN_IN_PATHS.test(path) && document.body.classList.contains('app')) {
         sessionEnded();
       }
@@ -227,24 +245,20 @@
       const text = node.textContent.trim();
       if (text && !node.classList.contains('is-error')) notify({ tone: 'good', text });
     });
-    if (target.dataset.loaded === 'true') {
-      target.classList.add('is-reloading');
-      return;
-    }
+    // What is shown stays, and stays usable, until the new answers are there.
+    if (target.dataset.loaded === 'true') return;
     target.innerHTML = `<div class="loading-state" role="status"><span class="spinner" aria-hidden="true"></span>${escapeHtml(label)}</div>`;
   }
 
   function finish(target) {
     if (!target) return;
     target.dataset.loaded = 'true';
-    target.classList.remove('is-reloading');
     target.setAttribute('aria-busy', 'false');
     restoreFocus(target);
   }
 
   function failure(target, error, retry) {
     if (!target) return;
-    target.classList.remove('is-reloading');
     target.setAttribute('aria-busy', 'false');
     delete target.dataset.loaded;
     if (error?.status === 501) {
@@ -291,11 +305,13 @@
   /**
    * View loaders by `data-view`. Areas add theirs with `registerView`.
    * `live` views rewrite their whole element and may be loaded again at any
-   * time: after an event, or when another colony is chosen.
+   * time: after an event, or when another colony is chosen. A view with
+   * `refresh` is told of events by that instead, and loaded for a colony only.
+   * `notices` views show some of the player's notices, so those are events too.
    */
   const views = new Map();
-  function registerView(name, load, { live = false } = {}) {
-    views.set(name, { load, live });
+  function registerView(name, load, { live = false, refresh = null, notices = false } = {}) {
+    views.set(name, { load, live, refresh, notices });
   }
 
   const safeAssetPath = (value) => {

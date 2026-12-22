@@ -597,6 +597,51 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
     }
 }
 
+/// The two players have the same user id and the same planet id.
+#[tokio::test(flavor = "multi_thread")]
+async fn units_of_a_planet_are_those_of_the_players_own_shard() {
+    let shards = Shards::open().await;
+    let mut players = Vec::new();
+    for (shard, name) in ["Alice", "Bruno"].into_iter().enumerate() {
+        let registered = shards.register(name, UNIVERSES[shard]).await;
+        let planet: i32 = shards.dbs[shard]
+            .client()
+            .await
+            .query_one(
+                &format!(
+                    "UPDATE planets SET cruiser = {count}, rocket_launcher = {count},
+                            anti_ballistic_missile = {count}
+                     WHERE user_id = $1 RETURNING id",
+                    count = [7331, 7332][shard]
+                ),
+                &[&registered.user_id()],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let login = shards
+            .login(&format!("{name}@example.test"), PASSWORD)
+            .await;
+        players.push((registered.user_id(), planet, login.access()));
+    }
+    assert_eq!(players[0].0, players[1].0);
+    assert_eq!(players[0].1, players[1].1);
+    for (own, foreign) in [(0, "7332"), (1, "7331")] {
+        let (_, planet, token) = &players[own];
+        for path in ["/api/planets".to_string(), format!("/api/planets/{planet}")] {
+            let answer = shards.send("GET", &path, Some(token), json!({})).await;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            let data = &answer.body["data"];
+            let shown = if data.is_array() { &data[0] } else { data };
+            let count = json!([7331, 7332][own]);
+            assert_eq!(shown["ships"]["cruiser"], count, "{path}");
+            assert_eq!(shown["defences"]["rocketLauncher"], count);
+            assert_eq!(shown["missiles"]["antiBallisticMissile"], count);
+            assert!(!answer.body.to_string().contains(foreign), "{path}");
+        }
+    }
+}
+
 /// Messages, trades, missiles, moons and colonies of two players with the same
 /// numbers. Unlike the test above, both have something behind every number.
 #[tokio::test(flavor = "multi_thread")]

@@ -1,37 +1,416 @@
-  /** Planet and moon of a slot. A slot with debris only has neither. */
-  function slotPicture(slot) {
-    const planet = pictures.html(slot, 'iconUrl', { alt: `Planet ${slot.planetName}`, width: 128, height: 128, className: 'planet-orbit occupied', lazy: true });
-    const moon = slot.moon ? pictures.html(slot.moon, 'iconUrl', { alt: `${slot.moon.name}, moon of ${slot.planetName}`, width: 128, height: 128, className: 'planet-moon', lazy: true }) : '';
-    return `<div class="planet-place">${planet || '<div class="planet-orbit vacant"></div>'}${moon}</div>`;
+
+  // --- Galaxy ---------------------------------------------------------------
+
+  /** What a player can send to a place, as links into the fleet form. */
+  function placeActions(slot, at) {
+    const to = placeKey(at);
+    const fly = (mission, kind) => ({ symbol: `m-${mission}`, label: missionName(mission), path: `/fleet?mission=${mission}&to=${to}&kind=${kind}` });
+    const actions = [];
+    if (slot.occupant || slot.isOwn) {
+      if (slot.isOwn) actions.push(fly('transport', 'planet'), fly('deploy', 'planet'));
+      else if (!slot.isVacation) {
+        actions.push(fly('espionage', 'planet'), fly('attack', 'planet'), fly('transport', 'planet'), { symbol: 'missiles', label: t('gameplay.galaxy.missiles'), path: `/missiles?to=${to}` });
+        if (slot.moon) actions.push({ ...fly('attack', 'moon'), label: t('gameplay.galaxy.attack_moon'), symbol: 'moons' });
+      }
+    } else if (!slot.planetName) actions.push(fly('colonize', 'planet'));
+    if (numeric(slot.debrisMetal) + numeric(slot.debrisCrystal) + numeric(slot.debrisDeuterium) > 0) actions.push(fly('harvest', 'debris'));
+    return actions;
   }
 
   async function loadGalaxy(root) {
-    const controls = $('#galaxy-controls', root);
-    const grid = $('#galaxy-slot-thumbnails', root);
-    const status = $('#galaxy-status', root);
-    const loadSystem = async () => {
-      const galaxy = Number(controls.elements.galaxy.value);
-      const system = Number(controls.elements.system.value);
-      loading(grid, `Scanning [${galaxy}:${system}]…`);
-      try {
-        const view = await api(`/api/galaxy/${galaxy}/${system}`);
-        const byPosition = new Map(view.slots.map((slot) => [slot.position, slot]));
-        grid.innerHTML = Array.from({ length: 15 }, (_, index) => {
-          const position = index + 1; const slot = byPosition.get(position);
-          if (!slot) return `<article class="galaxy-slot empty"><span class="slot-number">${position}</span><div class="planet-orbit vacant"></div><strong>Unoccupied</strong><small>Available colony slot</small></article>`;
-          const flags = [slot.isInactive && 'inactive', slot.isVacation && 'vacation', slot.isBanned && 'banned'].filter(Boolean).join(' · ');
-          return `<article class="galaxy-slot"><span class="slot-number">${position}</span>${slotPicture(slot)}<strong>${escapeHtml(slot.planetName || slot.occupant || 'Debris field')}</strong><small>${escapeHtml(slot.allianceTag ? `[${slot.allianceTag}] ${slot.occupant}` : slot.occupant)}</small><span class="slot-status">${escapeHtml(flags || slot.status)}</span>${slot.debrisMetal || slot.debrisCrystal ? `<small>Debris ${formatNumber(slot.debrisMetal)} M / ${formatNumber(slot.debrisCrystal)} C</small>` : ''}</article>`;
-        }).join('');
-        status.textContent = `System [${view.galaxy}:${view.system}] · ${view.slots.filter((slot) => slot.planetName).length} occupied positions`;
-        finish(grid);
-      } catch (error) { failure(grid, error, loadSystem); }
-    };
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('galaxy')) controls.elements.galaxy.value = params.get('galaxy');
-    if (params.has('system')) controls.elements.system.value = params.get('system');
-    controls.addEventListener('submit', (event) => { event.preventDefault(); loadSystem(); });
-    $('#galaxy-prev', root).addEventListener('click', () => { controls.elements.system.value = Math.max(1, Number(controls.elements.system.value) - 1); loadSystem(); });
-    $('#galaxy-next', root).addEventListener('click', () => { controls.elements.system.value = Math.min(499, Number(controls.elements.system.value) + 1); loadSystem(); });
-    loadSystem();
+    const reload = () => loadGalaxy(root);
+    root._map?.stop();
+    delete root._map;
+    loading(root, t('gameplay.loading'));
+    try {
+      const { planet, planets } = await chosenPlanet(root);
+      const [galaxies, moons] = await Promise.all([api('/api/galaxy'), api('/api/moons')]);
+      const wanted = query();
+      const asked = parsePlace(wanted.get('at')) || (numeric(wanted.get('galaxy')) && numeric(wanted.get('system')) ? { galaxy: numeric(wanted.get('galaxy')), system: numeric(wanted.get('system')), position: 0 } : null);
+      const here = root._place || asked || { galaxy: planet.galaxy, system: planet.system, position: 0 };
+      const number = (name, label, value, most) => `<div class="field"><label for="${name}-num">${escapeHtml(label)}</label><input id="${name}-num" name="${name}" type="number" inputmode="numeric" min="1" max="${most}" step="1" value="${numeric(value)}" required></div>`;
+      const tab = (name, label, selected) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${selected}" data-tab="${name}">${escapeHtml(label)}</button>`;
+      root.innerHTML = `
+        <form id="galaxy-controls" class="toolbar galaxy-controls" novalidate>
+          <button type="button" class="secondary" id="galaxy-prev" aria-label="${escapeHtml(t('gameplay.galaxy.previous'))}"><span class="turn-back">${icon('chevron')}</span></button>
+          ${number('galaxy', t('gameplay.galaxy.galaxy'), here.galaxy, galaxies.length)}${number('system', t('gameplay.galaxy.system'), here.system, galaxies.find((item) => item.galaxy === numeric(here.galaxy))?.systems ?? 1)}
+          <button type="button" class="secondary" id="galaxy-next" aria-label="${escapeHtml(t('gameplay.galaxy.next'))}"><span class="turn-on">${icon('chevron')}</span></button>
+          <button type="submit">${escapeHtml(t('gameplay.galaxy.go'))}</button>
+          <div class="field own-target"><label for="galaxy-own">${escapeHtml(t('gameplay.galaxy.own'))}</label><select id="galaxy-own"><option value="">${escapeHtml(t('gameplay.fleet.choose'))}</option>${planets.map((item) => `<option value="${placeKey(item)}">${escapeHtml(item.name)} ${place(item)}</option>`).join('')}</select></div>
+          <p class="field-hint" id="galaxy-status" role="status"></p>
+        </form>
+        <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
+        <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
+        <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p><div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
+        <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
+      const map = galaxyPage(root, { planets, moons, galaxies, here: { ...here } });
+      root._map = map;
+      await map.open();
+      finish(root);
+    } catch (error) { failure(root, error, reload); }
   }
 
+  function galaxyPage(root, { planets, moons, galaxies, here }) {
+    const form = $('#galaxy-controls', root);
+    const { galaxy: galaxyField, system: systemField } = form.elements;
+    const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
+    const starMap = starCanvas($('#galaxy-map', root), planets, (system) => { here.system = system; here.position = 0; open(); });
+    const phalanxes = moons.filter((moon) => numeric(moon.buildings?.sensorPhalanx) > 0);
+    let view = null;
+    let tab = 'system';
+    let round = 0;
+
+    const most = () => galaxies.find((item) => item.galaxy === numeric(here.galaxy))?.systems ?? 1;
+    const emptySlot = (position) => ({ position, status: 'empty', planetName: null, occupant: null, moon: null, debrisMetal: 0, debrisCrystal: 0, debrisDeuterium: 0 });
+    const slotAt = (position) => view.slots.find((slot) => slot.position === position) || emptySlot(position);
+
+    const actionsOf = (slot) => {
+      const at = { galaxy: view.galaxy, system: view.system, position: slot.position };
+      const actions = placeActions(slot, at);
+      const scanner = phalanxes.find((moon) => moon.galaxy === at.galaxy && Math.abs(moon.system - at.system) < numeric(moon.buildings.sensorPhalanx) ** 2);
+      if (scanner && slot.planetName && !slot.isOwn) actions.push({ symbol: 'phalanx', label: t('gameplay.moons.phalanx'), path: `/moons?moon=${id(scanner.id)}&tab=phalanx&to=${placeKey(at)}` });
+      return actions;
+    };
+    const actionLinks = (slot, wide) => {
+      const at = `${view.galaxy}:${view.system}:${slot.position}`;
+      return `<div class="slot-actions">${actionsOf(slot).map((action) => `<a class="${wide ? 'button secondary compact' : 'tool'}" href="${escapeHtml(action.path)}"${wide ? '' : ` title="${escapeHtml(action.label)}" aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: action.label, place: `[${at}]` }))}"`}>${icon(action.symbol)}${wide ? `<span>${escapeHtml(action.label)}</span>` : ''}</a>`).join('')}</div>`;
+    };
+    const debrisOf = (slot) => ({ metal: slot.debrisMetal, crystal: slot.debrisCrystal, deuterium: slot.debrisDeuterium });
+    const ownerText = (slot) => `${slot.allianceTag ? `[${slot.allianceTag}] ` : ''}${slot.occupant ?? ''}`;
+
+    function drawList() {
+      const rows = Array.from({ length: view.positions }, (_, index) => slotAt(index + 1));
+      const at = `[${view.galaxy}:${view.system}]`;
+      const outside = `${view.galaxy}:${view.system}:${view.positions + 1}`;
+      $('#system-list', root).innerHTML = `${dataTable({
+        caption: t('gameplay.galaxy.list_caption', { place: at }), rows, empty: '', isOwn: (slot) => slot.isOwn, columns: [
+          { label: t('gameplay.galaxy.position'), html: (slot) => `<button type="button" class="link-button" data-slot="${slot.position}" aria-label="${escapeHtml(t('gameplay.galaxy.show_position', { position: slot.position }))}">${slot.position}</button>` },
+          { label: t('gameplay.kind.planet'), html: (slot) => (slot.planetName ? `<span class="slot-planet">${globe(slot)}<span dir="auto">${escapeHtml(slot.planetName)}</span>${slot.moon ? `<span class="slot-moon" title="${escapeHtml(slot.moon.name)}">${icon('moons')}<span class="sr-only">${escapeHtml(t('gameplay.galaxy.has_moon', { name: slot.moon.name }))}</span></span>` : ''}</span>` : `<span class="idle">${escapeHtml(t('gameplay.galaxy.free'))}</span>`) },
+          { label: t('gameplay.galaxy.player'), html: (slot) => (slot.occupant ? `<span dir="auto">${escapeHtml(ownerText(slot))}</span>${slot.isOwn ? ` <span class="status-chip good">${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : ''}${slot.isVacation ? ` <span class="status-chip warn">${escapeHtml(t('gameplay.galaxy.on_vacation'))}</span>` : ''}` : '') },
+          { label: t('gameplay.kind.debris'), html: (slot) => (sum(debrisOf(slot)) ? costList(debrisOf(slot)) : '') },
+          { label: t('gameplay.galaxy.actions'), html: (slot) => actionLinks(slot, false) }
+        ]
+      })}<p class="play-note">${icon('m-expedition')}<span>${escapeHtml(t('gameplay.galaxy.expedition', { position: view.positions + 1 }))} <a href="/fleet?mission=expedition&to=${outside}">${escapeHtml(t('gameplay.galaxy.send_expedition'))}</a></span></p>`;
+      $$('[data-slot]', root).forEach((button) => button.addEventListener('click', () => choose(Number(button.dataset.slot), true)));
+    }
+
+    /** The chosen position in full, under the map. */
+    function choose(position, focus) {
+      here.position = position;
+      systemMap.select(position);
+      const target = $('#slot-choice', root);
+      if (!position) { target.innerHTML = ''; return; }
+      const slot = slotAt(position);
+      const at = { galaxy: view.galaxy, system: view.system, position };
+      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2><p dir="auto">${escapeHtml(ownerText(slot))}${slot.moon ? ` ${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}` : ''}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
+      if (focus) {
+        const card = $('.slot-card', target);
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    async function open() {
+      const mine = ++round;
+      here.galaxy = Math.min(galaxies.length, Math.max(1, Math.floor(numeric(here.galaxy)) || 1));
+      here.system = Math.min(most(), Math.max(1, Math.floor(numeric(here.system)) || 1));
+      galaxyField.value = here.galaxy;
+      systemField.value = here.system;
+      systemField.max = most();
+      const next = await api(`/api/galaxy/${here.galaxy}/${here.system}`);
+      if (mine !== round) return;
+      const moved = !view || view.system !== next.system || view.galaxy !== next.galaxy;
+      view = next;
+      root._place = here;
+      window.history.replaceState(null, '', `/galaxy?at=${here.galaxy}:${here.system}:${here.position || 1}`);
+      const about = galaxies.find((item) => item.galaxy === here.galaxy);
+      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: numeric(about?.planets), players: numeric(about?.players) })}`;
+      systemMap.draw(view, moved);
+      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system });
+      drawList();
+      choose(here.position && here.position <= view.positions ? here.position : 0, false);
+      if (tab === 'debris') await drawDebris(null);
+    }
+    const go = () => open().catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
+
+    async function drawDebris(after) {
+      const panel = $('#panel-debris', root);
+      const limit = 25;
+      const fields = await api(`/api/debris?galaxy=${here.galaxy}&limit=${limit}${after ? `&after=${after}` : ''}`);
+      panel.innerHTML = `<section class="panel">${dataTable({
+        caption: t('gameplay.galaxy.debris_caption', { galaxy: here.galaxy }), rows: fields, empty: t('gameplay.galaxy.no_debris'), columns: [
+          { label: t('gameplay.galaxy.place'), html: galaxyLink },
+          { label: t('gameplay.galaxy.contents'), html: (field) => costList(field) },
+          { label: t('gameplay.galaxy.actions'), html: (field) => `<a class="button secondary compact" href="/fleet?mission=harvest&to=${placeKey(field)}">${icon('m-harvest')}<span>${escapeHtml(missionName('harvest'))}</span></a>` }
+        ]
+      })}<div class="button-row">${after ? `<button type="button" class="secondary compact-button" data-first>${escapeHtml(t('gameplay.first_page'))}</button>` : ''}${fields.length === limit ? `<button type="button" class="secondary compact-button" data-more>${escapeHtml(t('gameplay.next_page'))}</button>` : ''}</div></section>`;
+      const again = (from) => () => drawDebris(from).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
+      $('[data-first]', panel)?.addEventListener('click', again(null));
+      $('[data-more]', panel)?.addEventListener('click', again(placeKey(fields.at(-1))));
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      Object.assign(here, { galaxy: numeric(galaxyField.value), system: numeric(systemField.value), position: 0 });
+      go();
+    });
+    const step = (by) => () => {
+      here.position = 0;
+      here.system = (numeric(here.system) - 1 + by + most()) % most() + 1;
+      go();
+    };
+    $('#galaxy-prev', root).addEventListener('click', step(-1));
+    $('#galaxy-next', root).addEventListener('click', step(1));
+    $('#galaxy-own', root).addEventListener('change', (event) => {
+      const at = parsePlace(event.target.value);
+      if (at) { Object.assign(here, at); go(); }
+    });
+    wireTabs($('.tabs', root), (chosen) => {
+      tab = chosen.dataset.tab;
+      if (tab === 'system') systemMap.resize();
+      if (tab === 'stars') starMap.resize();
+      if (tab === 'debris') drawDebris(null).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
+    });
+    return { open, stop: () => { systemMap.stop(); starMap.stop(); } };
+  }
+
+  // --- Maps -------------------------------------------------------------------
+  // Both are only a second way to see and reach what the form and the list show.
+
+  const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+  const mapFont = (weight, size) => `${weight} ${size}px ${getComputedStyle(document.body).fontFamily}`;
+  /** Text with a dark edge, so that lines behind it do not disturb it. */
+  function label(context, text, x, y) {
+    context.strokeStyle = colour('deck');
+    context.lineWidth = 4;
+    context.lineJoin = 'round';
+    context.strokeText(text, x, y);
+    context.fillText(text, x, y);
+  }
+  const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** A canvas as wide as its frame, sharp on every screen, with places to click. */
+  function mapCanvas(canvas, heightFor, paint, onPick) {
+    const context = canvas.getContext('2d');
+    let spots = [];
+    let hovered = null;
+    let size = { width: 0, height: 0 };
+    let frame = 0;
+    const redraw = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        if (!size.width) return;
+        const scale = window.devicePixelRatio || 1;
+        context.setTransform(scale, 0, 0, scale, 0, 0);
+        context.clearRect(0, 0, size.width, size.height);
+        spots = paint(context, size, hovered) || [];
+      });
+    };
+    function resize() {
+      const width = canvas.parentElement.clientWidth;
+      if (!width) return;
+      size = { width, height: heightFor(width) };
+      const scale = window.devicePixelRatio || 1;
+      canvas.width = Math.round(size.width * scale);
+      canvas.height = Math.round(size.height * scale);
+      canvas.style.height = `${size.height}px`;
+      redraw();
+    }
+    const spotAt = (event) => {
+      const box = canvas.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      return spots.map((spot) => ({ spot, far: Math.hypot(spot.x - x, spot.y - y) })).filter(({ spot, far }) => far <= spot.r).sort((a, b) => a.far - b.far)[0]?.spot ?? null;
+    };
+    canvas.addEventListener('pointermove', (event) => {
+      const next = spotAt(event)?.value ?? null;
+      canvas.style.cursor = next === null ? '' : 'pointer';
+      if (next !== hovered) { hovered = next; redraw(); }
+    });
+    canvas.addEventListener('pointerleave', () => { hovered = null; redraw(); });
+    canvas.addEventListener('click', (event) => { const spot = spotAt(event); if (spot) onPick(spot.value); });
+    const watcher = new ResizeObserver(resize);
+    watcher.observe(canvas.parentElement);
+    return { redraw, resize, stop: () => { watcher.disconnect(); window.cancelAnimationFrame(frame); } };
+  }
+
+  /** The planets of one system on their orbits, the sun at one side. */
+  function systemCanvas(canvas, onPick) {
+    let view = null;
+    let selected = 0;
+    let begun = 0;
+    const images = new Map();
+    const picture = (path) => {
+      const safe = safeAssetPath(path);
+      if (!safe) return null;
+      if (!images.has(safe)) {
+        const image = new Image();
+        image.onload = () => map.redraw();
+        image.src = safe;
+        images.set(safe, image);
+      }
+      const image = images.get(safe);
+      return image.complete && image.naturalWidth ? image : null;
+    };
+    const isTall = (width) => width < 620;
+
+    function paint(context, { width, height }, hovered) {
+      if (!view) return [];
+      const tall = isTall(width);
+      const along = tall ? height : width;
+      const across = tall ? width : height;
+      // Drawn as if the sun were at the left; a tall map is turned.
+      const point = (x, y) => (tall ? { x: y, y: x } : { x, y });
+      const sun = { x: -along * .05, y: across / 2 };
+      const first = along * .1;
+      const gap = (along - first - along * .045) / view.positions;
+      const opening = calmMotion() ? 1 : Math.min(1, (performance.now() - begun) / 450);
+      const ease = 1 - (1 - opening) ** 3;
+      const spots = [];
+      const line = colour('line-strong');
+      const centre = point(sun.x, sun.y);
+      const glow = context.createRadialGradient(centre.x, centre.y, along * .03, centre.x, centre.y, along * .22);
+      glow.addColorStop(0, colour('sun-bright'));
+      glow.addColorStop(.32, colour('sun'));
+      glow.addColorStop(.36, colour('limb'));
+      glow.addColorStop(1, 'transparent');
+      context.fillStyle = glow;
+      context.fillRect(0, 0, width, height);
+      context.textAlign = 'center';
+      for (let position = 1; position <= view.positions; position += 1) {
+        const slot = view.slots.find((item) => item.position === position);
+        const radius = first - sun.x + gap * (position - .5);
+        // Neighbours stand high and low in turn, so that names have room. Below, the name needs some of it.
+        const swing = Math.min(.8, (across / 2 - 46) / radius) * ([.78, -.92, 0][position % 3] + .08 * Math.sin(position * 2.4)) * ease;
+        const spot = point(sun.x + radius * Math.cos(swing), sun.y + radius * Math.sin(swing));
+        const active = position === selected || position === hovered;
+        context.beginPath();
+        context.arc(centre.x, centre.y, radius, 0, Math.PI * 2);
+        context.strokeStyle = active ? colour('sun') : line;
+        context.globalAlpha = active ? .9 : .28;
+        context.lineWidth = 1;
+        context.stroke();
+        context.globalAlpha = 1;
+        const planet = slot?.planetName;
+        const r = planet ? Math.min(19, gap * .36 + 5) : 4;
+        if (slot && numeric(slot.debrisMetal) + numeric(slot.debrisCrystal) + numeric(slot.debrisDeuterium) > 0) {
+          context.fillStyle = colour('metal');
+          for (let index = 0; index < 14; index += 1) {
+            const turn = index * 2.399;
+            const far = r + 6 + (index % 4) * 2.4;
+            context.fillRect(spot.x + Math.cos(turn) * far, spot.y + Math.sin(turn) * far, 1.8, 1.8);
+          }
+        }
+        if (planet) {
+          const image = picture(slot.iconUrl);
+          context.save();
+          context.beginPath();
+          context.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+          context.clip();
+          context.fillStyle = colour('hover');
+          context.fillRect(spot.x - r, spot.y - r, r * 2, r * 2);
+          if (image) context.drawImage(image, spot.x - r, spot.y - r, r * 2, r * 2);
+          context.restore();
+          if (slot.moon) {
+            context.beginPath();
+            context.arc(spot.x + r + 4, spot.y - r * .7, 4, 0, Math.PI * 2);
+            context.fillStyle = colour('metal');
+            context.fill();
+          }
+        } else {
+          context.beginPath();
+          context.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+          context.fillStyle = colour('deck');
+          context.fill();
+          context.strokeStyle = line;
+          context.stroke();
+        }
+        if (slot?.isOwn || active) {
+          context.beginPath();
+          context.arc(spot.x, spot.y, r + 4, 0, Math.PI * 2);
+          context.strokeStyle = colour('sun');
+          context.lineWidth = slot?.isOwn ? 2 : 1.25;
+          context.stroke();
+        }
+        context.font = mapFont(600, 11);
+        context.fillStyle = colour('muted');
+        label(context, String(position), spot.x, spot.y - r - 8);
+        if (planet) {
+          const room = tall ? 130 : Math.max(74, gap * 1.9);
+          const fit = (text) => {
+            let shown = text;
+            while (shown.length > 2 && context.measureText(shown).width > room) shown = `${shown.slice(0, -2)}…`;
+            return shown;
+          };
+          context.fillStyle = colour('text');
+          label(context, fit(slot.planetName), spot.x, spot.y + r + 15);
+          context.font = mapFont(500, 10.5);
+          context.fillStyle = slot.isOwn ? colour('sun') : colour('ice');
+          label(context, fit(slot.occupant || ''), spot.x, spot.y + r + 28);
+        }
+        spots.push({ ...spot, r: Math.max(16, r + 8), value: position });
+      }
+      if (opening < 1) map.redraw();
+      return spots;
+    }
+    const map = mapCanvas(canvas, (width) => (isTall(width) ? 760 : Math.max(300, Math.min(400, width * .36))), paint, onPick);
+    return {
+      ...map,
+      draw(next, moved) { view = next; if (moved) begun = performance.now(); map.resize(); },
+      select(position) { selected = position; map.redraw(); }
+    };
+  }
+
+  /** All systems of a galaxy on one spiral, in the order of their numbers. */
+  function starCanvas(canvas, planets, onPick) {
+    let state = null;
+    function paint(context, { width, height }, hovered) {
+      if (!state) return [];
+      const centre = { x: width / 2, y: height / 2 };
+      const reach = { x: width / 2 - 40, y: height / 2 - 24 };
+      const spots = [];
+      const glow = context.createRadialGradient(centre.x, centre.y, 0, centre.x, centre.y, reach.y);
+      glow.addColorStop(0, colour('limb'));
+      glow.addColorStop(1, 'transparent');
+      context.fillStyle = glow;
+      context.fillRect(0, 0, width, height);
+      const own = new Map();
+      planets.filter((planet) => planet.galaxy === state.galaxy).reverse().forEach((planet) => own.set(planet.system, planet.name));
+      const mark = (text, at) => {
+        context.font = mapFont(600, 12);
+        context.textAlign = 'center';
+        context.fillStyle = colour('text');
+        label(context, text, at.x, at.y - 12);
+      };
+      const labels = [];
+      for (let system = 1; system <= state.systems; system += 1) {
+        const part = Math.sqrt(system / state.systems);
+        const turn = part * Math.PI * 2 * 9;
+        const at = { x: centre.x + Math.cos(turn) * reach.x * (.06 + part * .94), y: centre.y + Math.sin(turn) * reach.y * (.06 + part * .94) };
+        const current = system === state.system;
+        context.beginPath();
+        context.arc(at.x, at.y, own.has(system) ? 5 : 1.7, 0, Math.PI * 2);
+        context.fillStyle = own.has(system) ? colour('sun') : colour('line-strong');
+        context.fill();
+        if (current || system === hovered) {
+          context.beginPath();
+          context.arc(at.x, at.y, 9, 0, Math.PI * 2);
+          context.strokeStyle = colour('sun-bright');
+          context.lineWidth = 1.5;
+          context.stroke();
+        }
+        if (system === hovered) labels.push([own.get(system) || `${state.galaxy}:${system}`, at]);
+        else if (own.has(system)) labels.push([own.get(system), at]);
+        else if (current) labels.push([`${state.galaxy}:${system}`, at]);
+        spots.push({ ...at, r: 9, value: system });
+      }
+      // A name that would cover another one goes below its system.
+      labels.forEach(([text, at], index) => {
+        const covers = labels.slice(0, index).some(([, other]) => Math.abs(other.x - at.x) < 110 && Math.abs(other.y - at.y) < 16);
+        mark(text, covers ? { x: at.x, y: at.y + 36 } : at);
+      });
+      return spots;
+    }
+    const map = mapCanvas(canvas, (width) => Math.max(320, Math.min(560, width * .55)), paint, onPick);
+    return { ...map, draw(next) { state = next; map.resize(); map.redraw(); } };
+  }
