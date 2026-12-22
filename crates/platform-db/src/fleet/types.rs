@@ -457,6 +457,22 @@ pub(crate) fn map_fleet_db_error(error: tokio_postgres::Error) -> FleetWriteErro
     }
 }
 
+/// Whether a described database error, from here or from the settling of a
+/// planet, only means that the same work should be done again: a deadlock, a
+/// conflict of transactions or a lock that was not free.
+pub(crate) fn is_transient(error: &str) -> bool {
+    [
+        SqlState::T_R_DEADLOCK_DETECTED,
+        SqlState::T_R_SERIALIZATION_FAILURE,
+        SqlState::LOCK_NOT_AVAILABLE,
+    ]
+    .iter()
+    .any(|state| {
+        let code = state.code();
+        error.contains(&format!("database error {code}:")) || error.contains(&format!("({code})"))
+    })
+}
+
 /// The driver's own text is only "db error". This adds the server's message and
 /// code, but not its detail line, which can quote stored values.
 pub(crate) fn db_error_text(error: tokio_postgres::Error) -> String {

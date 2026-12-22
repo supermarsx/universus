@@ -742,6 +742,15 @@ async fn act_008_and_009_fleets_come_back_and_planets_move() {
         json!([])
     );
     site.run(&format!(
+        "UPDATE fleets SET failed_attempts = 2, retry_at = now() + INTERVAL '1 minute'
+         WHERE id = {stuck}"
+    ))
+    .await;
+    let listed = site.read("/api/admin/fleets/stuck", &boss).await;
+    assert_eq!(listed["fleets"], json!([]));
+    assert_eq!(listed["delayed"][0]["fleetId"], stuck);
+    assert_eq!(listed["delayed"][0]["failedAttempts"], 2);
+    site.run(&format!(
         "UPDATE fleets SET failed_attempts = 5, retry_at = now() + INTERVAL '1 hour'
          WHERE id = {stuck}"
     ))
