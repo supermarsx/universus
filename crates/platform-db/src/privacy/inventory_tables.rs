@@ -1494,7 +1494,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .staff(&["reviewed_by"])
         .rows("paymentOrders", MINE, &[
             "command_id", "reviewed_by", "review", "attention", "checkout_request", "checks",
-            "next_check_at", "checked_at",
+            "next_check_at", "checked_at", "can_be_paid",
         ])
         .erase(&[
             Erase::Change("checkout_request = NULL", "user_id = $1 AND checkout_request IS NOT NULL"),
@@ -1506,7 +1506,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .months_if(
             Category::Financial,
             "created_at",
-            "status NOT IN ('created', 'pending')
+            "status NOT IN ('created', 'pending') AND NOT can_be_paid
              AND NOT EXISTS (SELECT 1 FROM payment_refunds
                              WHERE order_id = row_of.id AND state = 'requested')",
         )

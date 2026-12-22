@@ -35,7 +35,8 @@
     const who = ban.rule ? say('people.by_rule', { rule: pretty(ban.rule), version: String(ban.ruleVersion ?? '') }) : staff(ban.by);
     const ended = ban.endedAtUnix
       ? `${say('people.ban.ended')} ${time(ban.endedAtUnix)}${ban.liftedBy ? ` ${say('people.by')} ${staff(ban.liftedBy)}` : ''}${ban.liftReason ? quote(ban.liftReason) : ''}` : '';
-    return `${quote(ban.reason)}<p class="field-hint">${time(ban.startedAtUnix)} &middot; ${say('people.by')} ${who} &middot; ${ban.endsAtUnix ? `${say('people.until')} ${time(ban.endsAtUnix)}` : say('people.lasts.for_good')}${ban.caseId ? ` &middot; ${pageLink(`/reports?case=${Number(ban.caseId)}`, say('people.case', { id: String(ban.caseId) }))}` : ''}</p>${ended ? `<div class="field-hint">${ended}</div>` : ''}${ban.evidence ? `<details><summary>${say('people.evidence')}</summary>${details(ban.evidence)}</details>` : ''}`;
+    const review = ban.reviewAskedAtUnix ? `<p class="field-hint">${say('safety.review_asked')} ${time(ban.reviewAskedAtUnix)}</p>` : '';
+    return `${quote(ban.reason)}<p class="field-hint">${time(ban.startedAtUnix)} &middot; ${say('people.by')} ${who} &middot; ${ban.endsAtUnix ? `${say('people.until')} ${time(ban.endsAtUnix)}` : say('people.lasts.for_good')}${ban.caseId ? ` &middot; ${pageLink(`/reports?case=${Number(ban.caseId)}`, say('people.case', { id: String(ban.caseId) }))}` : ''}</p>${review}${ended ? `<div class="field-hint">${ended}</div>` : ''}${ban.evidence ? `<details><summary>${say('people.evidence')}</summary>${details(ban.evidence)}</details>` : ''}`;
   }
 
   function historyOf(row) {

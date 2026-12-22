@@ -44,7 +44,7 @@
             { label: t('safety.highest'), html: (row) => row.highestSeverity ? severity(row.highestSeverity) : nothing },
             { label: t('safety.rules'), value: (row) => row.rules.map(ruleName).join(', ') },
             { label: t('safety.last_found'), html: (row) => time(row.lastFoundAtUnix) },
-            { label: t('people.state'), html: (row) => `${caseState(row)}${row.banWaiting ? ` ${statusChip(t('safety.ban_waiting'), 'danger')}` : ''}` }
+            { label: t('people.state'), html: (row) => `${caseState(row)}${row.banWaiting ? ` ${statusChip(t('safety.ban_waiting'), 'danger')}` : ''}${row.reviewsBan ? ` ${statusChip(t('safety.reviews_ban'), 'warn')}` : ''}` }
           ]
         })
       });
@@ -75,10 +75,11 @@
   }
 
   function findingCard(row, item) {
+    const { explanation, ...facts } = item.evidence || {};
     const judge = row.status === 'open' && !item.isTrial && can('reports:write') && item.otherId !== ownId && row.accusedId !== ownId;
     return `<li class="finding"><p><strong>${escapeHtml(ruleName(item.ruleKey))}</strong> ${severity(item.severity)} ${verdict(item)}${item.isStrong ? ` ${statusChip(t('safety.strong_evidence'))}` : ''}${item.isTrial ? ` ${statusChip(t('safety.trial'))}` : ''}</p>
       <p class="field-hint">${time(item.foundAtUnix)} &middot; ${say('safety.rule_version', { version: String(item.ruleVersion) })} &middot; ${escapeHtml(named('safety.action', item.action))}${item.otherId ? ` &middot; ${say('safety.other')}: ${player(item.otherId, item.otherName)}` : ''}</p>
-      <div class="evidence">${details(item.evidence)}</div>
+      ${explanation ? `<p>${escapeHtml(explanation)}</p>` : ''}<div class="evidence">${details(facts)}</div>
       ${item.verdictReason ? `${quote(item.verdictReason)}<p class="field-hint">${staff(item.judgedBy)} &middot; ${time(item.judgedAtUnix)}</p>` : ''}
       ${item.confirmingBans && item.verdict !== 'confirmed' ? `<p class="callout warn">${say(can('user:ban') ? 'safety.confirm.bans' : 'safety.confirm.asks')}</p>` : ''}
       ${judge ? `<div class="button-row">${item.verdict === 'confirmed' ? '' : button('confirm', t('safety.confirm'), { id: item.id, about: ruleName(item.ruleKey), tone: 'danger' })}${item.verdict === 'dismissed' ? '' : button('dismiss', t('safety.dismiss'), { id: item.id, about: ruleName(item.ruleKey) })}</div>` : ''}</li>`;
@@ -132,6 +133,7 @@
         <section class="panel"><div class="panel-heading"><h2>${say('people.case', { id: String(row.id) })} ${caseState(row)}</h2><div class="button-row">${caseTools(row)}</div></div>
           ${facts([[t('safety.accused'), player(row.accusedId, row.accusedName)], [t('people.universe'), escapeHtml(String(row.universeId))], [t('safety.opened'), time(row.timeline.find((item) => item.event === 'case_opened')?.atUnix)], [t('safety.assigned'), row.assignedTo ? staff(row.assignedTo) : say('safety.nobody')]])}
           ${row.banWaiting ? `<div class="callout warn"><p>${say(release ? 'safety.ban_waiting.release' : 'safety.ban_waiting.other')}</p>${release ? button('release-ban', t('safety.ban_waiting.confirm'), { tone: 'danger' }) : ''}</div>` : ''}
+          ${row.status === 'open' && row.bans.some((ban) => ban.reviewAskedAtUnix && !ban.liftedAtUnix) ? `<p class="callout warn">${say('safety.reviews_ban.text')}</p>` : ''}
           ${decisionOf(row)}${sanctions(row) ? `<div class="button-row sanctions">${sanctions(row)}</div><p class="field-hint">${say('safety.sanction.hint')}</p>` : ''}
         </section>
         ${section(t('safety.findings'), row.findings.length ? `<ul class="entries">${row.findings.map((item) => findingCard(row, item)).join('')}</ul>` : emptyState(t('safety.ac.none')))}

@@ -468,6 +468,20 @@ scene('anti-cheat', async () => {
   // The scheduler gives the ban, and does not run here.
   check('somebody with the right carries it out', await gm.closed() && await gm.says('The player is being banned.') && !await gm.has('[data-act="release-ban"]'), await gm.text());
   check('and the audit log says who', await sql(`SELECT count(*) FROM staff_audit_log WHERE action = 'case.release_ban' AND actor_user_id = ${PEOPLE.Gustav.id}`).catch(String) === '1');
+  // A ban that a rule gave before anybody had looked comes back to staff.
+  await sql(`WITH opened AS (
+      INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Emil}) RETURNING id), finding AS (
+      INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until, case_id)
+      SELECT 1, ${id.Emil}, 'automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "Pauses of the same length, day and night.", "days": 5}', now(), id FROM opened)
+    INSERT INTO account_suspensions (user_id, reason, rule_key, rule_version, evidence, case_id, review_asked_at)
+    SELECT ${id.Emil}, 'Automation', 'automation', 0, '{"findings": []}', id, now() FROM opened`);
+  const review = await sql("SELECT max(id) FROM moderation_cases WHERE subject_kind = 'anticheat'");
+  await gm.open('/anticheat');
+  check('the list says which case reviews a ban', await gm.says('Ban to review'), await gm.text());
+  await gm.open(`/anticheat?case=${review}`);
+  check('the case explains the finding and asks for another look', await gm.says('Pauses of the same length, day and night.') && await gm.says('nobody had confirmed what it found') && await gm.says('Given to staff for another look'), await gm.text());
+  await gm.look('ban to review');
   return undefined;
 });
 
