@@ -47,6 +47,10 @@ const STATIC_ROUTES: &[&str] = &[
     "/ready",
     "/api/themes",
     "/api/themes/:id",
+    // These find their shards themselves.
+    "/api/communications/unsubscribe",
+    "/api/webhooks/email",
+    "/api/webhooks/sms",
 ];
 
 pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Response {

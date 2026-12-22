@@ -135,14 +135,15 @@ impl World {
             let admin_user_id = self
                 .client
                 .query_one(
-                    "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
-                     VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1, TRUE)
-                     ON CONFLICT (username) DO UPDATE SET is_admin = TRUE RETURNING id",
+                    "INSERT INTO users (username, email, password_hash, universe_id)
+                     VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1)
+                     RETURNING id",
                     &[&admin],
                 )
                 .await
                 .unwrap()
                 .get(0);
+            self.db.grant_staff_role(admin_user_id, "superadmin").await;
             self.database
                 .record_privacy_admin_decision(PrivacyAdminDecisionInput {
                     universe_id: 1,

@@ -1187,14 +1187,15 @@ async fn erase(world: &World, player: &Player) {
         let admin_user_id = world
             .client
             .query_one(
-                "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
-                 VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1, TRUE)
-                 ON CONFLICT (username) DO UPDATE SET is_admin = TRUE RETURNING id",
+                "INSERT INTO users (username, email, password_hash, universe_id)
+                 VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1)
+                 RETURNING id",
                 &[&admin],
             )
             .await
             .unwrap()
             .get(0);
+        platform_testkit::grant_staff_role(&world.client, admin_user_id, "superadmin").await;
         world
             .database
             .record_privacy_admin_decision(PrivacyAdminDecisionInput {

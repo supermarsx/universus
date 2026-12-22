@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-//! Privacy-minimized email provider adapter.
+//! Email providers: SMTP, or one HTTPS endpoint that takes JSON.
 //!
-//! The provider accepts only an internally resolved destination, a registered
-//! provider template identity, and an authoritative event reference. Arbitrary
-//! subject/body input is not part of the dispatch contract.
+//! Debug output and errors never contain an address, a text or a credential.
+
+mod smtp;
 
 use std::fmt::{Debug, Display, Formatter};
 use std::time::Duration;
@@ -12,6 +12,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 use zeroize::Zeroizing;
+
+pub use smtp::SmtpEmailProvider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderEnvironment {
@@ -42,7 +44,7 @@ impl ProviderEnvironment {
         }
     }
 
-    const fn permits_loopback_http(self) -> bool {
+    const fn is_local(self) -> bool {
         matches!(self, Self::Development | Self::Test)
     }
 }
@@ -51,8 +53,11 @@ impl ProviderEnvironment {
 pub struct EmailDispatch<'a> {
     pub job_id: i64,
     pub destination: &'a str,
-    pub provider_template_key: &'a str,
-    pub payload_identity: &'a str,
+    pub subject: &'a str,
+    pub text: &'a str,
+    pub html: &'a str,
+    /// For the one-click headers of RFC 8058.
+    pub unsubscribe_url: Option<&'a str>,
     pub idempotency_key: &'a str,
 }
 
@@ -61,10 +66,7 @@ impl Debug for EmailDispatch<'_> {
         f.debug_struct("EmailDispatch")
             .field("job_id", &self.job_id)
             .field("destination", &"[REDACTED]")
-            .field("provider_template_key", &self.provider_template_key)
-            .field("payload_identity", &self.payload_identity)
-            .field("idempotency_key", &self.idempotency_key)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -74,19 +76,29 @@ pub struct EmailDispatchResult {
     pub provider_message_id: String,
 }
 
-pub trait EmailProvider: Send + Sync {
-    fn provider_key(&self) -> &str;
-    fn dispatch(
-        &self,
-        request: EmailDispatch<'_>,
-    ) -> Result<EmailDispatchResult, EmailProviderError>;
+/// The configured provider.
+#[derive(Debug, Clone)]
+pub enum EmailProvider {
+    Smtp(SmtpEmailProvider),
+    Http(HttpEmailProvider),
+}
+
+/// What a failure means for the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Not taken. Trying later may help.
+    Retry,
+    /// The provider may have taken it.
+    Unknown,
+    Permanent,
+    BadAddress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmailProviderError {
     Configuration(&'static str),
     InvalidDispatch(&'static str),
-    DispatchFailed { code: &'static str, retryable: bool },
+    DispatchFailed { code: &'static str, kind: Failure },
 }
 
 impl EmailProviderError {
@@ -98,14 +110,11 @@ impl EmailProviderError {
         }
     }
 
-    pub const fn retryable(&self) -> bool {
-        matches!(
-            self,
-            Self::DispatchFailed {
-                retryable: true,
-                ..
-            }
-        )
+    pub const fn failure(&self) -> Failure {
+        match self {
+            Self::DispatchFailed { kind, .. } => *kind,
+            Self::Configuration(_) | Self::InvalidDispatch(_) => Failure::Permanent,
+        }
     }
 }
 
@@ -114,11 +123,8 @@ impl Display for EmailProviderError {
         match self {
             Self::Configuration(reason) => write!(f, "email provider configuration: {reason}"),
             Self::InvalidDispatch(reason) => write!(f, "email dispatch contract: {reason}"),
-            Self::DispatchFailed { code, retryable } => {
-                write!(
-                    f,
-                    "email provider failed: code={code} retryable={retryable}"
-                )
+            Self::DispatchFailed { code, kind } => {
+                write!(f, "email provider failed: code={code} kind={kind:?}")
             }
         }
     }
@@ -141,8 +147,11 @@ struct EmailProviderRequest<'a> {
     channel: &'static str,
     job_id: i64,
     destination: &'a str,
-    template_id: &'a str,
-    payload_identity: &'a str,
+    subject: &'a str,
+    text: &'a str,
+    html: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unsubscribe_url: Option<&'a str>,
     idempotency_key: &'a str,
 }
 
@@ -209,30 +218,106 @@ impl HttpEmailProvider {
             agent: ureq::AgentBuilder::new().timeout(timeout).build(),
         })
     }
+}
 
-    pub fn from_env() -> Result<Self, EmailProviderError> {
-        let endpoint = std::env::var("EMAIL_PROVIDER_URL")
-            .map_err(|_| EmailProviderError::Configuration("EMAIL_PROVIDER_URL is required"))?;
-        let token = std::env::var("EMAIL_PROVIDER_BEARER_TOKEN").map_err(|_| {
-            EmailProviderError::Configuration("EMAIL_PROVIDER_BEARER_TOKEN is required")
-        })?;
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+impl EmailProvider {
+    /// `None` if `EMAIL_PROVIDER_URL` is empty: email is then off.
+    pub fn from_env() -> Result<Option<Self>, EmailProviderError> {
+        let Some(address) = setting("EMAIL_PROVIDER_URL") else {
+            return Ok(None);
+        };
+        let timeout = Self::timeout_from_env()?;
+        let environment = ProviderEnvironment::from_env()?;
         let provider_key =
-            std::env::var("EMAIL_PROVIDER_KEY").unwrap_or_else(|_| "email_http".to_string());
-        let timeout_seconds = std::env::var("EMAIL_PROVIDER_TIMEOUT_SECONDS")
+            |default: &str| setting("EMAIL_PROVIDER_KEY").unwrap_or_else(|| default.to_string());
+        if address.starts_with("http:") || address.starts_with("https:") {
+            let token = setting("EMAIL_PROVIDER_BEARER_TOKEN").unwrap_or_default();
+            return HttpEmailProvider::new_for_environment(
+                provider_key("email_http"),
+                address,
+                token,
+                timeout,
+                environment,
+            )
+            .map(|provider| Some(Self::Http(provider)));
+        }
+        let endpoint = Url::parse(&address)
             .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(15);
-        Self::new_for_environment(
+            .filter(|url| url.username().is_empty() && url.password().is_none())
+            .filter(|url| url.query().is_none() && url.fragment().is_none())
+            .ok_or(EmailProviderError::Configuration(
+                "EMAIL_PROVIDER_URL is invalid or contains credentials",
+            ))?;
+        let from = setting("EMAIL_FROM").ok_or(EmailProviderError::Configuration(
+            "EMAIL_FROM is required for SMTP",
+        ))?;
+        let credentials = match (
+            setting("EMAIL_SMTP_USERNAME"),
+            setting("EMAIL_SMTP_PASSWORD"),
+        ) {
+            (Some(name), Some(password)) => Some((name, password)),
+            (None, None) => None,
+            _ => {
+                return Err(EmailProviderError::Configuration(
+                    "EMAIL_SMTP_USERNAME and EMAIL_SMTP_PASSWORD belong together",
+                ))
+            }
+        };
+        let provider_key = provider_key("email_smtp");
+        validate_tokenish(&provider_key, 2, 64, "provider key is invalid")?;
+        SmtpEmailProvider::new(
             provider_key,
-            endpoint,
-            token,
-            Duration::from_secs(timeout_seconds),
-            ProviderEnvironment::from_env()?,
+            &endpoint,
+            &from,
+            credentials,
+            timeout,
+            environment,
         )
+        .map(|provider| Some(Self::Smtp(provider)))
     }
 
-    pub const fn request_timeout(&self) -> Duration {
-        self.request_timeout
+    /// The longest time one message may take.
+    pub fn timeout_from_env() -> Result<Duration, EmailProviderError> {
+        setting("EMAIL_PROVIDER_TIMEOUT_SECONDS")
+            .map_or(Some(15), |value| value.parse().ok())
+            .filter(|seconds| (1..=120).contains(seconds))
+            .map(Duration::from_secs)
+            .ok_or(EmailProviderError::Configuration(
+                "email provider timeout is invalid",
+            ))
+    }
+
+    pub fn provider_key(&self) -> &str {
+        match self {
+            Self::Smtp(provider) => provider.provider_key(),
+            Self::Http(provider) => &provider.provider_key,
+        }
+    }
+
+    pub async fn dispatch(
+        &self,
+        mail: EmailDispatch<'_>,
+    ) -> Result<EmailDispatchResult, EmailProviderError> {
+        match self {
+            Self::Smtp(provider) => provider.dispatch(mail).await,
+            Self::Http(provider) => {
+                let body = provider.body(&mail)?;
+                let provider = provider.clone();
+                tokio::task::spawn_blocking(move || provider.send(&body))
+                    .await
+                    .unwrap_or(Err(EmailProviderError::DispatchFailed {
+                        code: "provider_task_failed",
+                        kind: Failure::Unknown,
+                    }))
+            }
+        }
     }
 }
 
@@ -259,7 +344,7 @@ fn validate_endpoint(
     }
     match parsed.scheme() {
         "https" => Ok(()),
-        "http" if environment.permits_loopback_http() && is_loopback(parsed.host()) => Ok(()),
+        "http" if environment.is_local() && is_loopback(parsed.host()) => Ok(()),
         _ => Err(EmailProviderError::Configuration(
             "EMAIL_PROVIDER_URL requires HTTPS outside explicit loopback development or test mode",
         )),
@@ -275,34 +360,31 @@ fn is_loopback(host: Option<Host<&str>>) -> bool {
     }
 }
 
-impl EmailProvider for HttpEmailProvider {
-    fn provider_key(&self) -> &str {
-        &self.provider_key
+impl HttpEmailProvider {
+    fn body(&self, request: &EmailDispatch<'_>) -> Result<Zeroizing<Vec<u8>>, EmailProviderError> {
+        validate_dispatch(request)?;
+        serde_json::to_vec(&EmailProviderRequest {
+            channel: "email",
+            job_id: request.job_id,
+            destination: request.destination,
+            subject: request.subject,
+            text: request.text,
+            html: request.html,
+            unsubscribe_url: request.unsubscribe_url,
+            idempotency_key: request.idempotency_key,
+        })
+        .map(Zeroizing::new)
+        .map_err(|_| EmailProviderError::InvalidDispatch("provider request is invalid"))
     }
 
-    fn dispatch(
-        &self,
-        request: EmailDispatch<'_>,
-    ) -> Result<EmailDispatchResult, EmailProviderError> {
-        validate_dispatch(request)?;
+    fn send(&self, body: &[u8]) -> Result<EmailDispatchResult, EmailProviderError> {
         let authorization = Zeroizing::new(format!("Bearer {}", self.bearer_token.as_str()));
-        let body = Zeroizing::new(
-            serde_json::to_vec(&EmailProviderRequest {
-                channel: "email",
-                job_id: request.job_id,
-                destination: request.destination,
-                template_id: request.provider_template_key,
-                payload_identity: request.payload_identity,
-                idempotency_key: request.idempotency_key,
-            })
-            .map_err(|_| EmailProviderError::InvalidDispatch("provider request is invalid"))?,
-        );
         let response = self
             .agent
             .post(&self.endpoint)
             .set("authorization", authorization.as_str())
             .set("content-type", "application/json")
-            .send_bytes(body.as_slice());
+            .send_bytes(body);
 
         let response = match response {
             Ok(response) => response,
@@ -315,13 +397,18 @@ impl EmailProvider for HttpEmailProvider {
                     } else {
                         "provider_rejected"
                     },
-                    retryable: status == 429 || status >= 500,
+                    // Refused credentials are the operator's to repair.
+                    kind: if matches!(status, 401 | 403 | 408 | 429 | 500..=599) {
+                        Failure::Retry
+                    } else {
+                        Failure::Permanent
+                    },
                 });
             }
             Err(ureq::Error::Transport(_)) => {
                 return Err(EmailProviderError::DispatchFailed {
                     code: "provider_unreachable",
-                    retryable: true,
+                    kind: Failure::Unknown,
                 });
             }
         };
@@ -330,13 +417,13 @@ impl EmailProvider for HttpEmailProvider {
                 .into_json()
                 .map_err(|_| EmailProviderError::DispatchFailed {
                     code: "provider_response_invalid",
-                    retryable: false,
+                    kind: Failure::Unknown,
                 })?;
         let message_id = body.message_id;
         if message_id.trim().is_empty() || message_id.len() > 256 {
             return Err(EmailProviderError::DispatchFailed {
                 code: "provider_response_invalid",
-                retryable: false,
+                kind: Failure::Unknown,
             });
         }
         Ok(EmailDispatchResult {
@@ -346,7 +433,7 @@ impl EmailProvider for HttpEmailProvider {
     }
 }
 
-fn validate_dispatch(request: EmailDispatch<'_>) -> Result<(), EmailProviderError> {
+fn validate_dispatch(request: &EmailDispatch<'_>) -> Result<(), EmailProviderError> {
     if request.job_id <= 0 {
         return Err(EmailProviderError::InvalidDispatch("job id is invalid"));
     }
@@ -364,18 +451,9 @@ fn validate_dispatch(request: EmailDispatch<'_>) -> Result<(), EmailProviderErro
             "resolved destination is invalid",
         ));
     }
-    validate_tokenish(
-        request.provider_template_key,
-        2,
-        128,
-        "provider template identity is invalid",
-    )?;
-    validate_tokenish(
-        request.payload_identity,
-        3,
-        96,
-        "payload identity is invalid",
-    )?;
+    if request.subject.is_empty() || request.subject.chars().any(char::is_control) {
+        return Err(EmailProviderError::InvalidDispatch("subject is invalid"));
+    }
     validate_tokenish(
         request.idempotency_key,
         8,
@@ -414,8 +492,10 @@ mod tests {
         EmailDispatch {
             job_id: 41,
             destination,
-            provider_template_key: "universus.email.security.v1",
-            payload_identity: "security_event:abc-123",
+            subject: "Set a new password",
+            text: "plain secret-token",
+            html: "<p>secret-token</p>",
+            unsubscribe_url: None,
             idempotency_key: "email:test:0001",
         }
     }
@@ -471,6 +551,13 @@ mod tests {
         (format!("http://{address}/send"), handle)
     }
 
+    fn dispatch(
+        provider: &HttpEmailProvider,
+        mail: EmailDispatch<'_>,
+    ) -> Result<EmailDispatchResult, EmailProviderError> {
+        provider.send(&provider.body(&mail)?)
+    }
+
     #[test]
     fn http_provider_dispatches_registered_identity_to_local_mock() {
         let (url, server) = mock_server("200 OK", r#"{"messageId":"provider-41"}"#);
@@ -482,12 +569,12 @@ mod tests {
             ProviderEnvironment::Test,
         )
         .unwrap();
-        let result = provider.dispatch(request("verified@example.test")).unwrap();
+        let result = dispatch(&provider, request("verified@example.test")).unwrap();
         assert_eq!(result.provider_message_id, "provider-41");
         let received = server.join().unwrap();
         assert!(received.contains("verified@example.test"));
-        assert!(received.contains("universus.email.security.v1"));
-        assert!(received.contains("security_event:abc-123"));
+        assert!(received.contains(r#""subject":"Set a new password""#));
+        assert!(received.contains("plain secret-token") && received.contains("<p>secret-token"));
         assert!(received.contains("authorization: Bearer test-bearer-token-long-enough"));
     }
 
@@ -502,9 +589,7 @@ mod tests {
             ProviderEnvironment::Test,
         )
         .unwrap();
-        let error = provider
-            .dispatch(request("verified@example.test"))
-            .unwrap_err();
+        let error = dispatch(&provider, request("verified@example.test")).unwrap_err();
         server.join().unwrap();
         assert_eq!(error.reason_code(), "provider_server_error");
         assert!(!error.to_string().contains("verified@example.test"));
@@ -514,17 +599,9 @@ mod tests {
     }
 
     #[test]
-    fn arbitrary_message_fields_are_absent_from_dispatch_contract() {
-        let serialized = serde_json::to_value(serde_json::json!({
-            "jobId": request("verified@example.test").job_id,
-            "template": request("verified@example.test").provider_template_key,
-        }))
-        .unwrap();
-        assert!(serialized.get("subject").is_none());
-        assert!(serialized.get("body").is_none());
-        assert!(
-            !format!("{:?}", request("verified@example.test")).contains("verified@example.test")
-        );
+    fn debug_output_of_a_message_hides_address_and_text() {
+        let debug = format!("{:?}", request("verified@example.test"));
+        assert!(!debug.contains("verified") && !debug.contains("secret-token"));
     }
 
     #[test]
@@ -578,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn timeout_is_retryable_and_uncertain_request_carries_durable_idempotency() {
+    fn a_timeout_is_an_unknown_result_and_the_request_carries_the_idempotency_key() {
         let (url, server) = mock_server_with_delay(
             "200 OK",
             r#"{"messageId":"late-provider-41"}"#,
@@ -592,11 +669,9 @@ mod tests {
             ProviderEnvironment::Test,
         )
         .unwrap();
-        let error = provider
-            .dispatch(request("verified@example.test"))
-            .unwrap_err();
+        let error = dispatch(&provider, request("verified@example.test")).unwrap_err();
         assert_eq!(error.reason_code(), "provider_unreachable");
-        assert!(error.retryable());
+        assert_eq!(error.failure(), Failure::Unknown);
         let received = server.join().unwrap();
         assert!(received.contains(r#""idempotencyKey":"email:test:0001""#));
         assert!(!error.to_string().contains("verified@example.test"));

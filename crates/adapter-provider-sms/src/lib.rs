@@ -1,14 +1,15 @@
 #![forbid(unsafe_code)]
 
-//! Privacy-minimized SMS provider adapter.
+//! SMS providers: one HTTPS endpoint that takes JSON, or the form interface
+//! of Twilio, which other providers offer too.
 //!
-//! The public dispatch shape has no arbitrary body. A verified destination is
-//! borrowed only for the provider call, while content remains a registered
-//! provider template plus an authoritative event identity.
+//! Debug output and errors never contain a number, a text or a credential.
 
 use std::fmt::{Debug, Display, Formatter};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 use zeroize::Zeroizing;
@@ -51,8 +52,7 @@ impl ProviderEnvironment {
 pub struct SmsDispatch<'a> {
     pub job_id: i64,
     pub destination: &'a str,
-    pub provider_template_key: &'a str,
-    pub payload_identity: &'a str,
+    pub text: &'a str,
     pub idempotency_key: &'a str,
 }
 
@@ -61,10 +61,7 @@ impl Debug for SmsDispatch<'_> {
         f.debug_struct("SmsDispatch")
             .field("job_id", &self.job_id)
             .field("destination", &"[REDACTED]")
-            .field("provider_template_key", &self.provider_template_key)
-            .field("payload_identity", &self.payload_identity)
-            .field("idempotency_key", &self.idempotency_key)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -74,16 +71,21 @@ pub struct SmsDispatchResult {
     pub provider_message_id: String,
 }
 
-pub trait SmsProvider: Send + Sync {
-    fn provider_key(&self) -> &str;
-    fn dispatch(&self, request: SmsDispatch<'_>) -> Result<SmsDispatchResult, SmsProviderError>;
+/// What a failure means for the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Not taken, so it costs nothing. Trying later may help.
+    Retry,
+    /// The provider may have taken it.
+    Unknown,
+    Permanent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SmsProviderError {
     Configuration(&'static str),
     InvalidDispatch(&'static str),
-    DispatchFailed { code: &'static str, retryable: bool },
+    DispatchFailed { code: &'static str, kind: Failure },
 }
 
 impl SmsProviderError {
@@ -95,14 +97,11 @@ impl SmsProviderError {
         }
     }
 
-    pub const fn retryable(&self) -> bool {
-        matches!(
-            self,
-            Self::DispatchFailed {
-                retryable: true,
-                ..
-            }
-        )
+    pub const fn failure(&self) -> Failure {
+        match self {
+            Self::DispatchFailed { kind, .. } => *kind,
+            Self::Configuration(_) | Self::InvalidDispatch(_) => Failure::Permanent,
+        }
     }
 }
 
@@ -111,8 +110,8 @@ impl Display for SmsProviderError {
         match self {
             Self::Configuration(reason) => write!(f, "SMS provider configuration: {reason}"),
             Self::InvalidDispatch(reason) => write!(f, "SMS dispatch contract: {reason}"),
-            Self::DispatchFailed { code, retryable } => {
-                write!(f, "SMS provider failed: code={code} retryable={retryable}")
+            Self::DispatchFailed { code, kind } => {
+                write!(f, "SMS provider failed: code={code} kind={kind:?}")
             }
         }
     }
@@ -125,8 +124,19 @@ pub struct HttpSmsProvider {
     provider_key: String,
     endpoint: String,
     bearer_token: Zeroizing<String>,
+    form: Option<FormAccount>,
     request_timeout: Duration,
     agent: ureq::Agent,
+}
+
+/// An account at a provider with the form interface of Twilio. The token of the
+/// account is the bearer token of the provider.
+#[derive(Clone)]
+struct FormAccount {
+    id: String,
+    /// A number, a name of up to 11 letters or, starting with `MG`, a
+    /// messaging service.
+    sender: String,
 }
 
 #[derive(Serialize)]
@@ -135,14 +145,14 @@ struct SmsProviderRequest<'a> {
     channel: &'static str,
     job_id: i64,
     destination: &'a str,
-    template_id: &'a str,
-    payload_identity: &'a str,
+    text: &'a str,
     idempotency_key: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProviderResponse {
+    #[serde(alias = "sid")]
     message_id: String,
 }
 
@@ -199,30 +209,83 @@ impl HttpSmsProvider {
             provider_key,
             endpoint,
             bearer_token,
+            form: None,
             request_timeout: timeout,
             agent: ureq::AgentBuilder::new().timeout(timeout).build(),
         })
     }
 
-    pub fn from_env() -> Result<Self, SmsProviderError> {
-        let endpoint = std::env::var("SMS_PROVIDER_URL")
-            .map_err(|_| SmsProviderError::Configuration("SMS_PROVIDER_URL is required"))?;
-        let token = std::env::var("SMS_PROVIDER_BEARER_TOKEN").map_err(|_| {
-            SmsProviderError::Configuration("SMS_PROVIDER_BEARER_TOKEN is required")
-        })?;
-        let provider_key =
-            std::env::var("SMS_PROVIDER_KEY").unwrap_or_else(|_| "sms_http".to_string());
-        let timeout_seconds = std::env::var("SMS_PROVIDER_TIMEOUT_SECONDS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(15);
-        Self::new_for_environment(
+    /// Sends forms as Twilio takes them. `endpoint` is the address of the
+    /// provider without a path, such as `https://api.twilio.com`.
+    pub fn with_form_account(
+        mut self,
+        account_id: String,
+        sender: String,
+    ) -> Result<Self, SmsProviderError> {
+        validate_tokenish(&account_id, 8, 64, "SMS_ACCOUNT_SID is invalid")?;
+        let named = (3..=34).contains(&sender.len())
+            && sender.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        if !named && validate_phone_number(&sender).is_err() {
+            return Err(SmsProviderError::Configuration("SMS_FROM is invalid"));
+        }
+        self.endpoint = format!(
+            "{}/2010-04-01/Accounts/{account_id}/Messages.json",
+            self.endpoint.trim_end_matches('/')
+        );
+        self.form = Some(FormAccount {
+            id: account_id,
+            sender,
+        });
+        Ok(self)
+    }
+
+    /// `None` if `SMS_PROVIDER_URL` is empty: SMS is then off.
+    pub fn from_env() -> Result<Option<Self>, SmsProviderError> {
+        let setting = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let Some(endpoint) = setting("SMS_PROVIDER_URL") else {
+            return Ok(None);
+        };
+        let account = setting("SMS_ACCOUNT_SID");
+        let provider_key = setting("SMS_PROVIDER_KEY").unwrap_or_else(|| {
+            if account.is_some() {
+                "sms_twilio".to_string()
+            } else {
+                "sms_http".to_string()
+            }
+        });
+        let seconds = setting("SMS_PROVIDER_TIMEOUT_SECONDS")
+            .map_or(Some(15), |value| value.parse().ok())
+            .ok_or(SmsProviderError::Configuration(
+                "SMS provider timeout is invalid",
+            ))?;
+        let provider = Self::new_for_environment(
             provider_key,
             endpoint,
-            token,
-            Duration::from_secs(timeout_seconds),
+            setting("SMS_PROVIDER_BEARER_TOKEN").unwrap_or_default(),
+            Duration::from_secs(seconds),
             ProviderEnvironment::from_env()?,
-        )
+        )?;
+        match account {
+            Some(account) => provider
+                .with_form_account(account, setting("SMS_FROM").unwrap_or_default())
+                .map(Some),
+            None => Ok(Some(provider)),
+        }
+    }
+
+    pub fn provider_key(&self) -> &str {
+        &self.provider_key
+    }
+
+    /// Whether the provider recognises a message that is sent again. Twilio
+    /// does not, so a message with an unknown result must not be repeated.
+    pub const fn recognises_repeats(&self) -> bool {
+        self.form.is_none()
     }
 
     pub const fn request_timeout(&self) -> Duration {
@@ -269,31 +332,43 @@ fn is_loopback(host: Option<Host<&str>>) -> bool {
     }
 }
 
-impl SmsProvider for HttpSmsProvider {
-    fn provider_key(&self) -> &str {
-        &self.provider_key
-    }
-
-    fn dispatch(&self, request: SmsDispatch<'_>) -> Result<SmsDispatchResult, SmsProviderError> {
+impl HttpSmsProvider {
+    /// Blocks until the provider answers or the time is over.
+    pub fn dispatch(
+        &self,
+        request: SmsDispatch<'_>,
+    ) -> Result<SmsDispatchResult, SmsProviderError> {
         validate_dispatch(request)?;
-        let authorization = Zeroizing::new(format!("Bearer {}", self.bearer_token.as_str()));
-        let body = Zeroizing::new(
-            serde_json::to_vec(&SmsProviderRequest {
-                channel: "sms",
-                job_id: request.job_id,
-                destination: request.destination,
-                template_id: request.provider_template_key,
-                payload_identity: request.payload_identity,
-                idempotency_key: request.idempotency_key,
-            })
-            .map_err(|_| SmsProviderError::InvalidDispatch("provider request is invalid"))?,
-        );
-        let response = self
-            .agent
-            .post(&self.endpoint)
-            .set("authorization", authorization.as_str())
-            .set("content-type", "application/json")
-            .send_bytes(body.as_slice());
+        let post = self.agent.post(&self.endpoint);
+        let response = if let Some(account) = &self.form {
+            let secret = Zeroizing::new(format!("{}:{}", account.id, self.bearer_token.as_str()));
+            let authorization = Zeroizing::new(format!("Basic {}", STANDARD.encode(&*secret)));
+            let sender = if account.sender.starts_with("MG") && account.sender.len() == 34 {
+                "MessagingServiceSid"
+            } else {
+                "From"
+            };
+            post.set("authorization", &authorization).send_form(&[
+                ("To", request.destination),
+                (sender, &account.sender),
+                ("Body", request.text),
+            ])
+        } else {
+            let authorization = Zeroizing::new(format!("Bearer {}", self.bearer_token.as_str()));
+            let body = Zeroizing::new(
+                serde_json::to_vec(&SmsProviderRequest {
+                    channel: "sms",
+                    job_id: request.job_id,
+                    destination: request.destination,
+                    text: request.text,
+                    idempotency_key: request.idempotency_key,
+                })
+                .map_err(|_| SmsProviderError::InvalidDispatch("provider request is invalid"))?,
+            );
+            post.set("authorization", &authorization)
+                .set("content-type", "application/json")
+                .send_bytes(&body)
+        };
 
         let response = match response {
             Ok(response) => response,
@@ -306,13 +381,22 @@ impl SmsProvider for HttpSmsProvider {
                     } else {
                         "provider_rejected"
                     },
-                    retryable: status == 429 || status >= 500,
+                    // Refused credentials are the operator's to repair. After
+                    // a 5xx the message may still go out.
+                    kind: match status {
+                        401 | 403 | 429 | 503 => Failure::Retry,
+                        408 | 500..=599 => Failure::Unknown,
+                        _ => Failure::Permanent,
+                    },
                 });
             }
-            Err(ureq::Error::Transport(_)) => {
+            Err(ureq::Error::Transport(error)) => {
                 return Err(SmsProviderError::DispatchFailed {
                     code: "provider_unreachable",
-                    retryable: true,
+                    kind: match error.kind() {
+                        ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => Failure::Retry,
+                        _ => Failure::Unknown,
+                    },
                 });
             }
         };
@@ -321,13 +405,13 @@ impl SmsProvider for HttpSmsProvider {
                 .into_json()
                 .map_err(|_| SmsProviderError::DispatchFailed {
                     code: "provider_response_invalid",
-                    retryable: false,
+                    kind: Failure::Unknown,
                 })?;
         let message_id = body.message_id;
         if message_id.trim().is_empty() || message_id.len() > 256 {
             return Err(SmsProviderError::DispatchFailed {
                 code: "provider_response_invalid",
-                retryable: false,
+                kind: Failure::Unknown,
             });
         }
         Ok(SmsDispatchResult {
@@ -356,18 +440,9 @@ fn validate_dispatch(request: SmsDispatch<'_>) -> Result<(), SmsProviderError> {
         return Err(SmsProviderError::InvalidDispatch("job id is invalid"));
     }
     validate_phone_number(request.destination)?;
-    validate_tokenish(
-        request.provider_template_key,
-        2,
-        128,
-        "provider template identity is invalid",
-    )?;
-    validate_tokenish(
-        request.payload_identity,
-        3,
-        96,
-        "payload identity is invalid",
-    )?;
+    if request.text.trim().is_empty() || request.text.len() > 1600 {
+        return Err(SmsProviderError::InvalidDispatch("text is invalid"));
+    }
     validate_tokenish(
         request.idempotency_key,
         8,
@@ -406,8 +481,7 @@ mod tests {
         SmsDispatch {
             job_id: 72,
             destination,
-            provider_template_key: "universus.sms.security.v1",
-            payload_identity: "security_event:def-456",
+            text: "123456 is your code",
             idempotency_key: "sms:test:0001",
         }
     }
@@ -478,8 +552,55 @@ mod tests {
         assert_eq!(result.provider_message_id, "provider-72");
         let received = server.join().unwrap();
         assert!(received.contains("+12065550123"));
-        assert!(received.contains("universus.sms.security.v1"));
-        assert!(received.contains("security_event:def-456"));
+        assert!(received.contains("123456 is your code"));
+    }
+
+    #[test]
+    fn twilio_takes_a_form_and_answers_with_a_sid() {
+        let (url, server) = mock_server("201 Created", r#"{"sid":"SM41","status":"queued"}"#);
+        let provider = HttpSmsProvider::new_for_environment(
+            "sms_twilio",
+            url.trim_end_matches("/send"),
+            "test-account-token-long-enough",
+            Duration::from_secs(2),
+            ProviderEnvironment::Test,
+        )
+        .unwrap()
+        .with_form_account("ACtest0001".into(), "+12065550100".into())
+        .unwrap();
+        assert!(!provider.recognises_repeats());
+        let result = provider.dispatch(request("+12065550123")).unwrap();
+        assert_eq!(result.provider_message_id, "SM41");
+        let received = server.join().unwrap();
+        assert!(received.starts_with("POST /2010-04-01/Accounts/ACtest0001/Messages.json "));
+        let secret = STANDARD.encode("ACtest0001:test-account-token-long-enough");
+        assert!(received.contains(&format!("authorization: Basic {secret}")));
+        assert!(
+            received.ends_with("To=%2B12065550123&From=%2B12065550100&Body=123456+is+your+code")
+        );
+    }
+
+    #[test]
+    fn only_a_message_that_surely_was_not_taken_may_be_repeated() {
+        for (status, kind) in [
+            ("429 Too Many Requests", Failure::Retry),
+            ("401 Unauthorized", Failure::Retry),
+            ("400 Bad Request", Failure::Permanent),
+            ("500 Server Error", Failure::Unknown),
+        ] {
+            let (url, server) = mock_server(status, "{}");
+            let provider = HttpSmsProvider::new_for_environment(
+                "sms_http",
+                url,
+                "test-bearer-token-long-enough",
+                Duration::from_secs(2),
+                ProviderEnvironment::Test,
+            )
+            .unwrap();
+            let error = provider.dispatch(request("+12065550123")).unwrap_err();
+            server.join().unwrap();
+            assert_eq!(error.failure(), kind, "{status}");
+        }
     }
 
     #[test]
@@ -496,7 +617,7 @@ mod tests {
         let error = provider.dispatch(request("+12065550123")).unwrap_err();
         server.join().unwrap();
         assert_eq!(error.reason_code(), "provider_rate_limited");
-        assert!(error.retryable());
+        assert_eq!(error.failure(), Failure::Retry);
         assert!(!error.to_string().contains("+12065550123"));
         assert!(!format!("{provider:?}").contains("secret-bearer-token-long-enough"));
         assert!(!format!("{provider:?}").contains("127.0.0.1"));
@@ -563,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn timeout_is_retryable_and_uncertain_request_carries_durable_idempotency() {
+    fn a_timeout_is_an_unknown_result_and_the_request_carries_the_idempotency_key() {
         let (url, server) = mock_server_with_delay(
             "200 OK",
             r#"{"messageId":"late-provider-72"}"#,
@@ -579,7 +700,7 @@ mod tests {
         .unwrap();
         let error = provider.dispatch(request("+12065550123")).unwrap_err();
         assert_eq!(error.reason_code(), "provider_unreachable");
-        assert!(error.retryable());
+        assert_eq!(error.failure(), Failure::Unknown);
         let received = server.join().unwrap();
         assert!(received.contains(r#""idempotencyKey":"sms:test:0001""#));
         assert!(!error.to_string().contains("+12065550123"));

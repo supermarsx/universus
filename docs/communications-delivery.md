@@ -1,122 +1,129 @@
-# Durable communications delivery
+# Email and SMS delivery
 
-Email and SMS delivery use the PostgreSQL communication outbox introduced by
-migration 54. Redis queues, process-local SMS history, arbitrary message bodies,
-and caller-supplied destinations are not part of the production contract.
+Emails and text messages go through the outbox table `communication_outbox`
+(migrations 54, 169 and 170). The game only adds rows, in the transaction of the
+event. The email worker (`app-email-worker`) and the SMS service (`app-sms-api`)
+write the text and hand it to a provider.
 
-## Security and privacy contract
+Both channels are **off until a provider is configured**. The services then still
+run and are healthy. `communication_channel_status` says `off` with a reason such
+as `provider_not_configured`; `failing` names what the provider last answered. A
+row older than two minutes means that the service is down.
 
-- Enqueue requests identify a tenant, user, strict category, registered template,
-  authoritative event reference, and idempotency key. They never contain a raw
-  destination, subject, body, or arbitrary template variables.
-- A contact-verification service records keyed-HMAC and masked evidence for the
-  current account contact. Raw contacts remain in `users` and are resolved only
-  while an active dispatch lease is held.
-- Every dispatch renews its lease, rechecks tenant/provider policy, re-resolves
-  durable verification evidence, and calls the canonical GDPR communication
-  policy immediately before the provider HTTP request.
-- Provider requests carry the durable idempotency key. Completion, retry,
-  suppression, and failure require the same unexpired lease; a stale worker
-  cannot finalize a reclaimed job.
-- Delivery and control audit rows are append-only and contain no destination or
-  message. Retention removes bounded evidence unless the subject has an active
-  GDPR legal hold.
+## What is stored
 
-Service JWTs use exact scopes:
+- The outbox holds no address, no text and no token, only the player, the
+  template and the event it is about.
+- The token of a link is an HMAC of the event id under `AUTH_ACTION_TOKEN_KEY`.
+  The database holds the event id and a digest of the token, so somebody who
+  reads the database cannot build a link. Only the gateway and the email worker
+  have the key.
+- Codes for phone numbers are made the same way from
+  `COMMUNICATION_PHONE_CODE_KEY`, which only the gateway and the SMS service
+  have. It must differ from the other key: with that one the SMS service could
+  reset passwords.
+- Addresses that bounced, complained or answered STOP are stored as keyed
+  digests in `communication_blocks`.
+- Logs contain message ids and reason codes only.
 
-- `communications.enqueue`
-- `communications.dispatch`
-- `communications.audit.read`
-- `communications.policy.write`
-- `communications.contact.verify`
-- `communications.retention`
+## Who gets what
 
-Cross-tenant credentials additionally require the explicitly provisioned
-`communications.global` scope. Human access tokens and shared API keys are not
-accepted. Long-running workers reread and verify the token file for every claim,
-job, and finalization operation so rotation and expiry fail closed.
+| Message | Email | SMS |
+| --- | --- | --- |
+| Links and security notices | always, cannot be switched off | never |
+| Receipt for a player's own purchase | always | never |
+| Attacks, messages, other purchase notices and game events | only for types the player switched on | only `under_attack`, only to a verified number |
+| Code for a phone number | never | when the player asks |
 
-## Required runtime configuration
+Switching a type on is the consent to the channel. Unsubscribing, STOP, removing
+the number or withdrawing consent in the privacy settings switches every type of
+that channel off. All of this is checked again when a message is sent, not only
+when it is queued.
 
-All communication processes require `DATABASE_URL`, the platform-auth verifier
-configuration, and `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` containing at least
-32 bytes after base64 decoding. `UNIVERSUS_ENV` follows the platform values
-`production`, `staging`, `development`, or `test` (including established short
-aliases). Unknown values fail closed; production and staging require HTTPS.
+A message is dropped, with a reason, when its link is no longer valid, when the
+attack it warns of has happened, or after 24 hours for notices and 72 hours for
+the rest. Ten waiting notices of one type become one summary, and after nine in a
+minute the next ones wait.
 
-Email provider and worker:
+The words are in `crates/app-web-frontend/locales/<language>/mail.json`. A text
+missing there is taken from en-US. The language is `users.language`.
 
-- `EMAIL_PROVIDER_URL`
-- `EMAIL_PROVIDER_BEARER_TOKEN`
-- `EMAIL_PROVIDER_KEY` (default `email_http`)
-- `EMAIL_PROVIDER_TIMEOUT_SECONDS` (default 15, maximum 120)
-- `EMAIL_WORKER_UNIVERSE_ID`
-- `EMAIL_WORKER_ID` (default `email-worker-1`)
-- `EMAIL_WORKER_CLAIM_LIMIT` (default 20, maximum 100)
-- `EMAIL_WORKER_LEASE_SECONDS` (default 90, maximum 900)
-- `EMAIL_WORKER_POLL_MILLIS` (default 1000)
-- `EMAIL_WORKER_RETRY_BASE_SECONDS` (default 15)
-- `EMAIL_WORKER_HEALTH_PORT` (default 3002; container-internal by default)
-- `EMAIL_READINESS_MAX_STALENESS_SECONDS` (default 30)
-- `COMMUNICATION_SERVICE_TOKEN_FILE`
+## Sending
 
-SMS provider, API, and autonomous dispatcher:
+- Several messages are on their way at once (`EMAIL_WORKER_CLAIM_LIMIT`,
+  `SMS_WORKER_CLAIM_LIMIT`, default 8). Two of the slots are for security
+  messages only, so a slow provider does not hold up a password reset.
+- An attempt counts when the message is handed to the provider. After a failure
+  the next one follows in 15 s, 30 s, 60 s and so on up to an hour, ten in all.
+- When the connection breaks after the message was handed over, nobody knows
+  whether it arrived. **Email over SMTP is sent again** with the same
+  `Message-ID`, so a duplicate is possible. The JSON endpoint gets an idempotency
+  key and must drop the second. **SMS over Twilio is not sent again**; the message
+  ends as `dead`.
+- A receiver that the mail server refuses for good (`5.1.1` and the like) is
+  blocked at once.
+- Staff can queue a dead message again, once, with a reason. It is audited.
 
-- `SMS_PROVIDER_URL`
-- `SMS_PROVIDER_BEARER_TOKEN`
-- `SMS_PROVIDER_KEY` (default `sms_http`)
-- `SMS_PROVIDER_TIMEOUT_SECONDS` (default 15, maximum 120)
-- `SMS_WORKER_UNIVERSE_IDS` (comma-separated; singular
-  `SMS_WORKER_UNIVERSE_ID` is accepted)
-- `SMS_WORKER_CLAIM_LIMIT` (default 20, maximum 100)
-- `SMS_WORKER_POLL_MILLIS` (default 1000)
-- `SMS_DISPATCH_WORKER_ID` (default `sms-api-dispatcher-1`)
-- `SMS_DISPATCH_LEASE_SECONDS` (default 90, maximum 900)
-- `SMS_READINESS_MAX_STALENESS_SECONDS` (default 30)
-- `COMMUNICATION_SERVICE_TOKEN_FILE`
-- `PORT` (default 3003)
+## SMS costs
 
-The dispatch lease must exceed the provider timeout by at least five seconds.
-Startup rejects an unsafe combination. Plain HTTP is accepted only for an
-explicit development/test environment and a loopback host. Provider URLs with
-credentials, query parameters, or fragments are rejected.
+Staff switch SMS on, and set the price of a part, the limits per day and month
+for one player and for everybody, and the countries (as prefixes such as `+351`).
+No country is allowed at first. The cost is reserved before sending and given back
+only if the provider certainly refused the message. A player can request three
+codes per hour and five per day, a number gets three per day on each shard, and a
+code allows five tries within ten minutes.
 
-The email worker exposes `GET /health` on its dedicated health port. It reports
-ready only while PostgreSQL and the durable communication schema are reachable,
-the dispatch loop is running, and its last successful database claim or health
-ping is within the configured staleness window.
+## Settings
 
-## SMS API
+| Variable | Service | Meaning |
+| --- | --- | --- |
+| `PUBLIC_SITE_URL` | gateway, email | Address of the site in links; never taken from a request |
+| `AUTH_ACTION_TOKEN_KEY` | gateway, email | Key of the links; the same value |
+| `COMMUNICATION_PHONE_CODE_KEY` | gateway, SMS | Key of the codes; the same value |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | gateway, email, SMS | Key of the digests; the same value |
+| `SHARD_ID` | gateway, email | Name of the shard in unsubscribe links |
+| `EMAIL_PROVIDER_URL` | email | `smtps://host:465`, `smtp://host:587` (STARTTLS is required) or an `https://` JSON endpoint |
+| `EMAIL_FROM` | email | Sender, for SMTP |
+| `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | email | Login, for SMTP |
+| `EMAIL_PROVIDER_BEARER_TOKEN` | email | For the JSON endpoint |
+| `EMAIL_WEBHOOK_SECRET` | gateway | Signs reports about emails |
+| `SMS_PROVIDER_URL` | SMS | `https://api.twilio.com` or a JSON endpoint |
+| `SMS_ACCOUNT_SID`, `SMS_FROM` | SMS | Account and sender, for Twilio |
+| `SMS_PROVIDER_BEARER_TOKEN` | SMS | Auth token of the account, or token of the JSON endpoint |
+| `SMS_WEBHOOK_SECRET` | gateway | Checks answers of receivers; with Twilio the auth token |
+| `COMMUNICATION_SERVICE_TOKEN_FILE` | email, SMS | JWT with `communications.dispatch` and `communications.global` |
+| `EMAIL_WORKER_UNIVERSE_ID`, `SMS_WORKER_UNIVERSE_IDS` | email, SMS | Empty for every universe |
 
-`POST /api/send` requires `communications.enqueue` and accepts only:
+The lease (`EMAIL_WORKER_LEASE_SECONDS`, `SMS_DISPATCH_LEASE_SECONDS`, 90) must
+exceed the provider timeout (`*_PROVIDER_TIMEOUT_SECONDS`, 15) by five seconds.
+Unencrypted `smtp+insecure://` and `http://` work in development only.
 
-```json
-{
-  "universeId": 1,
-  "userId": 42,
-  "category": "security",
-  "templateKey": "password_reset",
-  "payloadIdentity": "security_event:dead-beef",
-  "idempotencyKey": "password-reset:dead-beef",
-  "maxAttempts": 5
-}
-```
+The JSON endpoint gets `channel`, `jobId`, `destination`, `text`,
+`idempotencyKey`, and for email `subject`, `html` and perhaps `unsubscribeUrl`. It
+answers with `messageId`.
 
-Unknown fields are rejected. The response is `202 Accepted` with only the job
-identifier, durable state, and idempotent-replay flag.
+## What comes back
 
-The service drains SMS jobs automatically. `POST /api/dispatch` remains an
-optional scoped operations control. `GET /api/status` and `GET /api/audit`
-require `communications.audit.read` and return aggregate or pseudonymized
-evidence only. `GET /health` is ready only while PostgreSQL is reachable, the
-durable schema is present, the background dispatcher is running, and the last
-successful database operation is fresh.
+These addresses need no login. The site lets exactly these through without an
+`Origin`, and a session has no effect on them.
 
-## Recovery behavior
+- `/game-api/api/communications/unsubscribe?token=…`: `GET` shows a page and
+  changes nothing, because mail scanners open links. `POST` unsubscribes. Mail
+  programs use the `List-Unsubscribe-Post` header (RFC 8058).
+- `POST /game-api/api/webhooks/email` with
+  `{"kind": "bounce" | "complaint", "email": "…"}`. Send only permanent bounces.
+  Header `X-Universus-Signature: t=<unix time>,v1=<hex>`, the HMAC-SHA256 of
+  `<unix time>.<body>` with `EMAIL_WEBHOOK_SECRET`, at most five minutes old. Mail
+  providers have formats of their own, so theirs needs a small translation.
+- `POST /game-api/api/webhooks/sms`: the form and signature of Twilio. STOP blocks
+  the number and withdraws consent; START lifts the block only.
 
-A process crash leaves the job leased in PostgreSQL. After `lease_until`, another
-worker atomically reclaims it with `FOR UPDATE SKIP LOCKED`. Provider timeouts are
-retryable, and the repeated request carries the same durable idempotency key.
-Jobs transition through `pending`, `leased`, `retry`, and one terminal state:
-`sent`, `dead`, or `suppressed`. Operators should use aggregate status/audit
-endpoints rather than querying or logging contact data.
+A bounce or STOP blocks everything to the address. A complaint blocks everything
+but security messages.
+
+## API of the SMS service
+
+`POST /api/send` needs the scope `communications.enqueue` and takes the player,
+category, template and event, never a number or a text. `GET /api/status` and
+`GET /api/audit` need `communications.audit.read`. `GET /health` is ready while
+PostgreSQL answers and the service token is valid, also when SMS is off.

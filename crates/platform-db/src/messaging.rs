@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
-use crate::{player_has_blocked, BlockArea, Database};
+use crate::{notify, player_has_blocked, BlockArea, Database, NotificationInput, NotifyError};
 
 pub const MAX_MESSAGE_PAGE: i64 = 100;
 pub const MAX_REPORTS_PER_HOUR: i64 = 20;
@@ -92,6 +92,15 @@ impl From<tokio_postgres::Error> for MessagingError {
 impl From<deadpool_postgres::PoolError> for MessagingError {
     fn from(error: deadpool_postgres::PoolError) -> Self {
         Self::Database(error.to_string())
+    }
+}
+
+impl From<NotifyError> for MessagingError {
+    fn from(error: NotifyError) -> Self {
+        match error {
+            NotifyError::Database(error) => error.into(),
+            error => Self::Database(error.to_string()),
+        }
     }
 }
 
@@ -295,6 +304,18 @@ impl Database {
                 ],
             )
             .await?;
+        // No name in it: it would outlive the erasure of the sender's account.
+        let notice = NotificationInput {
+            reference: Some(("message", row.get("id"))),
+            metadata: Some(serde_json::json!({ "fromUserId": sender_id })),
+            ..NotificationInput::new(
+                recipient_id,
+                "private_message",
+                "New message",
+                "A player wrote to you.",
+            )
+        };
+        notify(&transaction, &notice).await?;
         transaction.commit().await?;
         Ok(MessageSendResult {
             message_id: row.get("id"),

@@ -317,6 +317,21 @@ pub struct CommunicationJob {
     pub created_at_unix: i64,
 }
 
+/// What [`claim_due_communications`](crate::Database::claim_due_communications)
+/// leases.
+#[derive(Debug, Clone)]
+pub struct CommunicationClaim<'a> {
+    /// `None` means every universe and needs a global service.
+    pub universe_ids: Option<Vec<i64>>,
+    pub channel: CommunicationChannel,
+    pub worker_id: &'a str,
+    pub limit: i64,
+    pub lease_seconds: i64,
+    pub security_only: bool,
+    /// Whether a message that may have been handed over is sent again.
+    pub repeat_unknown: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommunicationEnqueueResult {
     pub job: CommunicationJob,

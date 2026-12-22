@@ -121,6 +121,10 @@ impl From<tokio_postgres::Error> for NotifyError {
 
 /// Create a notification as part of the caller's transaction: it becomes
 /// visible when that commits and disappears when it rolls back.
+///
+/// Also queues the email and SMS the player asked for. A type that is off in
+/// game but on for email or SMS is stored read and archived, because the
+/// message is written from the stored row; the outcome is then `Suppressed`.
 pub async fn notify(
     transaction: &Transaction<'_>,
     input: &NotificationInput<'_>,
@@ -133,6 +137,9 @@ pub async fn notify(
                     types.is_mandatory,
                     COALESCE(preferences.enabled, TRUE) AS enabled,
                     COALESCE(preferences.min_priority, 1) AS min_priority,
+                    types.outbound_category,
+                    COALESCE(preferences.email_enabled, FALSE) AS by_email,
+                    types.sms_allowed AND COALESCE(preferences.sms_enabled, FALSE) AS by_sms,
                     EXISTS (SELECT 1 FROM users WHERE users.id = $1) AS user_exists
              FROM notification_types AS types
              LEFT JOIN notification_preferences AS preferences
@@ -152,10 +159,19 @@ pub async fn notify(
         .priority
         .or_else(|| setting.get::<_, Option<i32>>("default_priority"))
         .unwrap_or(1);
-    let wanted = setting.get::<_, bool>("is_active")
-        && setting.get::<_, bool>("enabled")
-        && priority >= setting.get::<_, i32>("min_priority");
-    if !wanted && !setting.get::<_, bool>("is_mandatory") {
+    let considered =
+        setting.get::<_, bool>("is_active") && priority >= setting.get::<_, i32>("min_priority");
+    let in_game =
+        considered && setting.get::<_, bool>("enabled") || setting.get::<_, bool>("is_mandatory");
+    let category = setting.get::<_, Option<String>>("outbound_category");
+    // A receipt is always sent. Everything else needs the player's choice.
+    let by_email = match category.as_deref() {
+        Some("transactional") => true,
+        Some(_) => considered && setting.get::<_, bool>("by_email"),
+        None => false,
+    };
+    let by_sms = category.is_some() && considered && setting.get::<_, bool>("by_sms");
+    if !in_game && !by_email && !by_sms {
         return Ok(NotifyOutcome::Suppressed);
     }
 
@@ -165,8 +181,11 @@ pub async fn notify(
             "WITH stored AS (
                 INSERT INTO notifications
                     (user_id, notification_type_id, title, message, priority,
-                     reference_type, reference_id, metadata)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     reference_type, reference_id, metadata,
+                     is_read, read_at, is_archived, archived_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                        NOT $9, CASE WHEN NOT $9 THEN now() END,
+                        NOT $9, CASE WHEN NOT $9 THEN now() END)
                 RETURNING *
              )
              SELECT stored.id, stored.user_id, types.type_name, types.category,
@@ -185,10 +204,79 @@ pub async fn notify(
                 &reference_type,
                 &reference_id,
                 &input.metadata.as_ref().map(Json),
+                &in_game,
             ],
         )
         .await?;
-    Ok(NotifyOutcome::Stored(map_notification_row(&row)))
+    // Email and SMS
+    if by_email || by_sms {
+        let category = category.unwrap_or_default();
+        queue_notice(transaction, row.get("id"), &category, by_email, by_sms).await?;
+    }
+    Ok(if in_game {
+        NotifyOutcome::Stored(map_notification_row(&row))
+    } else {
+        NotifyOutcome::Suppressed
+    })
+}
+
+/// Adds the outbox rows for a stored notification. What caused the
+/// notification matters more than its email, so a failure is logged and undone
+/// without ending the caller's transaction. The rows are new and unique to the
+/// notification, so this never waits for another transaction.
+async fn queue_notice(
+    transaction: &Transaction<'_>,
+    notification_id: i32,
+    category: &str,
+    by_email: bool,
+    by_sms: bool,
+) -> Result<(), NotifyError> {
+    transaction.batch_execute("SAVEPOINT queue_notice").await?;
+    let queued = transaction
+        .execute(
+            "WITH queued AS (
+                INSERT INTO communication_outbox (
+                    universe_id, user_id, channel, category, template_key,
+                    payload_identity, idempotency_key, notice_type, expires_at
+                )
+                SELECT users.universe_id, users.id, wanted.channel, $2,
+                       CASE $2 WHEN 'transactional' THEN 'receipt' ELSE 'notice' END,
+                       'game_event:' || entry.id,
+                       'notice.' || wanted.channel || '.' || entry.id,
+                       types.type_name,
+                       CASE WHEN $2 = 'transactional' THEN now() + interval '7 days'
+                            WHEN jsonb_typeof(entry.metadata -> 'arrivesAt') = 'number'
+                            THEN LEAST(to_timestamp((entry.metadata ->> 'arrivesAt')::DOUBLE PRECISION),
+                                       now() + interval '24 hours')
+                            ELSE now() + interval '24 hours' END
+                FROM notifications AS entry
+                JOIN notification_types AS types ON types.id = entry.notification_type_id
+                JOIN users ON users.id = entry.user_id
+                CROSS JOIN (VALUES ('email', $3::BOOLEAN), ('sms', $4::BOOLEAN))
+                    AS wanted (channel, yes)
+                WHERE entry.id = $1 AND wanted.yes AND users.universe_id IS NOT NULL
+                RETURNING id, universe_id, channel, category, state, attempts
+             )
+             INSERT INTO communication_outbox_events (
+                outbox_id, universe_id, channel, category, event_type, state, attempt,
+                actor_subject_hmac
+             ) SELECT id, universe_id, channel, category, 'enqueued', state, attempts,
+                      sha256('service:notifications'::BYTEA)
+               FROM queued",
+            &[&notification_id, &category, &by_email, &by_sms],
+        )
+        .await;
+    if let Err(error) = queued {
+        let code = error.code().map_or("none", SqlState::code);
+        tracing::error!(notification_id, code, "email or SMS was not queued");
+        transaction
+            .batch_execute("ROLLBACK TO SAVEPOINT queue_notice")
+            .await?;
+    }
+    transaction
+        .batch_execute("RELEASE SAVEPOINT queue_notice")
+        .await?;
+    Ok(())
 }
 
 fn validate(input: &NotificationInput<'_>) -> Result<(), NotifyError> {
@@ -494,12 +582,13 @@ impl Database {
         }
         let failed =
             |error: tokio_postgres::Error| NotificationPreferenceError::Database(error.to_string());
-        let client = self
+        let mut client = self
             .pool
             .get()
             .await
             .map_err(|error| NotificationPreferenceError::Database(error.to_string()))?;
-        let mandatory = client
+        let transaction = client.transaction().await.map_err(failed)?;
+        let mandatory = transaction
             .query_opt(
                 "SELECT is_mandatory FROM notification_types WHERE type_name = $1",
                 &[&type_name],
@@ -511,7 +600,7 @@ impl Database {
         if mandatory && change.in_app == Some(false) {
             return Err(NotificationPreferenceError::Mandatory);
         }
-        let row = client
+        let row = transaction
             .query_one(
                 "WITH saved AS (
                     INSERT INTO notification_preferences AS current
@@ -552,8 +641,47 @@ impl Database {
             )
             .await
             .map_err(failed)?;
+        // Switching a type on for a channel is the consent to use the channel
+        // (PRV-016). Withdrawing it there or by the link in a message ends all
+        // types at once, until the player switches one on again.
+        for (channel, chosen) in [("email", change.email), ("sms", change.sms)] {
+            if chosen == Some(true) {
+                consent_to_channel(&transaction, user_id, channel)
+                    .await
+                    .map_err(failed)?;
+            }
+        }
+        transaction.commit().await.map_err(failed)?;
         Ok(map_notification_preference_row(&row))
     }
+}
+
+/// Records that the player wants game notices on a channel, with the audit
+/// trail of the privacy triggers.
+pub(crate) async fn consent_to_channel(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    channel: &str,
+) -> Result<(), tokio_postgres::Error> {
+    transaction
+        .execute(
+            "SELECT set_config('app.privacy_actor_type', 'user', TRUE),
+                    set_config('app.privacy_actor_user_id', $1::INTEGER::TEXT, TRUE)",
+            &[&user_id],
+        )
+        .await?;
+    transaction
+        .execute(
+            "INSERT INTO privacy_communication_preferences AS current
+                (universe_id, user_id, channel, category, enabled)
+             SELECT universe_id, id, $2, 'gameplay_digest', TRUE
+             FROM users WHERE id = $1 AND universe_id IS NOT NULL
+             ON CONFLICT (universe_id, user_id, channel, category) DO UPDATE
+             SET enabled = TRUE WHERE NOT current.enabled",
+            &[&user_id, &channel],
+        )
+        .await?;
+    Ok(())
 }
 
 /// Why [`Database::create_notification`] stored nothing.

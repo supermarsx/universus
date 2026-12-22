@@ -8,8 +8,8 @@ use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Extension, OriginalUri, Path};
 use axum::http::{
     header::{
-        ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST,
-        ORIGIN, PRAGMA, RETRY_AFTER, UPGRADE,
+        ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE,
+        COOKIE, HOST, ORIGIN, PRAGMA, RETRY_AFTER, UPGRADE,
     },
     HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode,
 };
@@ -29,6 +29,24 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
+
+/// Requests that do not come from our pages: mail programs unsubscribe with one
+/// click, and providers send reports. They need no `Origin`, and in return a
+/// session has no effect on them; each checks a token or signature of its own.
+/// Exact methods and paths only. Payment webhooks belong here too.
+const SIGNED_ROUTES: &[(Method, &str)] = &[
+    (Method::POST, "api/communications/unsubscribe"),
+    (Method::POST, "api/webhooks/email"),
+    (Method::POST, "api/webhooks/sms"),
+];
+const MAX_SIGNED_BODY: usize = 16 * 1024;
+const SIGNATURE_HEADERS: [&str; 2] = ["x-universus-signature", "x-twilio-signature"];
+
+fn is_signed_route(method: &Method, path: &str) -> bool {
+    SIGNED_ROUTES
+        .iter()
+        .any(|(allowed, route)| allowed == method && *route == path)
+}
 
 /// Relays the gateway's existing `/api/*` contract through the frontend
 /// origin. This lets the server-rendered UI work in browsers without a broad
@@ -59,7 +77,11 @@ pub(crate) async fn gateway_proxy_handler(
     ) {
         return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Method is not supported");
     }
-    if !mutation_origin_allowed(&method, &headers, state.secure_cookies) {
+    let signed = is_signed_route(&method, &path);
+    if signed && body.len() > MAX_SIGNED_BODY {
+        return proxy_error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large");
+    }
+    if !signed && !mutation_origin_allowed(&method, &headers, state.secure_cookies) {
         return proxy_error(
             StatusCode::FORBIDDEN,
             "Cross-origin API mutations are not allowed",
@@ -106,7 +128,21 @@ pub(crate) async fn gateway_proxy_handler(
             request = request.header(PRIVACY_DELIVERY_TOKEN_HEADER, value);
         }
     }
-    let bearer = bearer_value(&headers).map(str::to_string);
+    if path == "api/communications/unsubscribe" {
+        if let Some(value) = headers.get(ACCEPT_LANGUAGE) {
+            request = request.header(reqwest::header::ACCEPT_LANGUAGE, value.as_bytes());
+        }
+    }
+    let bearer = if signed {
+        for name in SIGNATURE_HEADERS {
+            if let Some(value) = headers.get(name) {
+                request = request.header(name, value.as_bytes());
+            }
+        }
+        None
+    } else {
+        bearer_value(&headers).map(str::to_string)
+    };
     if let Some(value) = bearer.as_deref() {
         request = request.bearer_auth(value);
     }
@@ -380,6 +416,78 @@ mod tests {
         assert!(cookie.contains("Max-Age=0"));
         assert!(cookie.contains("HttpOnly"));
         assert!(cookie.contains("SameSite=Lax"));
+    }
+
+    /// A gateway that answers with the method, path and credentials it got.
+    async fn echoing_gateway() -> String {
+        let app = Router::new().fallback(|request: Request<Body>| async move {
+            let header = |name: &str| {
+                request
+                    .headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("none")
+                    .to_string()
+            };
+            format!(
+                "{} {} authorization={} cookie={} signature={}",
+                request.method(),
+                request.uri(),
+                header("authorization"),
+                header("cookie"),
+                header("x-twilio-signature"),
+            )
+        });
+        let server = axum::Server::bind(&([127, 0, 0, 1], 0).into()).serve(app.into_make_service());
+        let address = server.local_addr();
+        tokio::spawn(server);
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn signed_routes_need_no_origin_and_ignore_a_session() {
+        let mut state = test_state();
+        state.api_gateway_url = echoing_gateway().await;
+        let app = build_router_with_state(state);
+        let send = |method: &'static str, path: &'static str, body: Body| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(format!("/game-api/{path}?token=t"))
+                    .header("Host", "universus.test")
+                    .header("Cookie", "universus_token=signed.jwt.token")
+                    .header("X-Twilio-Signature", "sig")
+                    .body(body)
+                    .unwrap(),
+            )
+        };
+        for (method, path) in SIGNED_ROUTES {
+            let answer = send("POST", path, Body::from("a=b")).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK, "{method} {path}");
+            let text = hyper::body::to_bytes(answer.into_body()).await.unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&text),
+                format!("POST /{path}?token=t authorization=none cookie=none signature=sig")
+            );
+            let large = Body::from(vec![b'a'; MAX_SIGNED_BODY + 1]);
+            let refused = send("POST", path, large).await.unwrap();
+            assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        // Nothing beside them, below them or with another method.
+        for (method, path) in [
+            ("DELETE", "api/communications/unsubscribe"),
+            ("PUT", "api/webhooks/email"),
+            ("POST", "api/webhooks/email/"),
+            ("POST", "api/webhooks/email/more"),
+            ("POST", "api/webhooks"),
+            ("POST", "api/webhooks/other"),
+            ("POST", "api/communications/unsubscribe2"),
+            ("POST", "api/account/phone"),
+            ("DELETE", "api/account/phone"),
+        ] {
+            let answer = send(method, path, Body::empty()).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        }
     }
 
     #[tokio::test]

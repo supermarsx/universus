@@ -24,6 +24,7 @@ game-universe = { path = "../game-universe" }
 lapin = "2"
 platform-config = { path = "../platform-config" }
 platform-db = { path = "../platform-db" }
+platform-messages = { path = "../platform-messages" }
 platform-events = { path = "../platform-events" }
 platform-auth = { path = "../platform-auth" }
 platform-errors = { path = "../platform-errors" }
@@ -38,3 +39,5 @@ platform-auth = { path = "../platform-auth" }
 platform-testkit = { path = "../platform-testkit" }
 app-analytics-worker = { path = "../app-analytics-worker" }
 tokio-postgres = "0.7"
+hmac = "0.12"
+sha2 = "0.10"

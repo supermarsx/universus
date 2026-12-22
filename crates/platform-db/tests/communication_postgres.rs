@@ -1,9 +1,9 @@
 use platform_db::{
-    CommunicationActor, CommunicationCategory, CommunicationChannel, CommunicationEnqueueInput,
-    CommunicationError, CommunicationEvidenceKey, CommunicationPolicyInput, CommunicationState,
-    COMMUNICATION_SCOPE_AUDIT_READ, COMMUNICATION_SCOPE_CONTACT_VERIFY,
-    COMMUNICATION_SCOPE_DISPATCH, COMMUNICATION_SCOPE_ENQUEUE, COMMUNICATION_SCOPE_GLOBAL,
-    COMMUNICATION_SCOPE_POLICY_WRITE, COMMUNICATION_SCOPE_RETENTION,
+    AttemptStart, CommunicationActor, CommunicationCategory, CommunicationChannel,
+    CommunicationEnqueueInput, CommunicationError, CommunicationEvidenceKey, CommunicationJob,
+    CommunicationPolicyInput, CommunicationState, Database, COMMUNICATION_SCOPE_AUDIT_READ,
+    COMMUNICATION_SCOPE_CONTACT_VERIFY, COMMUNICATION_SCOPE_DISPATCH, COMMUNICATION_SCOPE_ENQUEUE,
+    COMMUNICATION_SCOPE_GLOBAL, COMMUNICATION_SCOPE_POLICY_WRITE, COMMUNICATION_SCOPE_RETENTION,
 };
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
@@ -89,6 +89,27 @@ fn enqueue_input(user_id: i32, suffix: &str, max_attempts: i32) -> Communication
 /// Destructively validates migration replay, tenant authority, dedupe, policy
 /// CAS, leases/restart/reclaim, snapshot tamper resistance, contact evidence,
 /// append-only audit, legal holds, and bounded retention against real PostgreSQL.
+/// An attempt counts when the message is handed to the provider, not when it
+/// is claimed (DLV-003).
+async fn begin_attempt(
+    database: &Database,
+    job: &CommunicationJob,
+    actor: &CommunicationActor,
+    evidence_key: &CommunicationEvidenceKey,
+) -> CommunicationJob {
+    match database
+        .begin_communication_attempt(job, 30, None, None, actor, evidence_key)
+        .await
+        .expect("attempt starts")
+    {
+        AttemptStart::Started(started) => {
+            assert_eq!(started.attempts, job.attempts + 1);
+            started
+        }
+        AttemptStart::TooExpensive(reason) => panic!("{reason}"),
+    }
+}
+
 #[tokio::test]
 async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enforced() {
     let db = TestDatabase::create().await;
@@ -418,6 +439,7 @@ async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enfor
         .into_iter()
         .find(|job| job.id == exhausted.job.id)
         .expect("attempt-limited job claimed");
+    let exhausted = begin_attempt(&database, &exhausted, &actor, &evidence_key).await;
     let dead = database
         .fail_communication_attempt(
             &exhausted,
@@ -455,6 +477,7 @@ async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enfor
         .into_iter()
         .find(|job| job.id == expiry_limited.job.id)
         .expect("expiry-limited job claimed once");
+    let expiry_limited = begin_attempt(&database, &expiry_limited, &actor, &evidence_key).await;
     client
         .execute(
             "UPDATE communication_outbox SET lease_until = now() - INTERVAL '1 second'
