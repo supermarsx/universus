@@ -37,6 +37,9 @@ pub struct AcceptedTerms {
 pub struct AccountConditions {
     /// The address was not verified in time.
     pub verification_overdue: bool,
+    /// Until when the address has to be verified. `None` once it is.
+    #[serde(default)]
+    pub verification_due_at_unix: Option<i64>,
     /// The newest acceptance, if there is one.
     pub accepted_terms: Option<AcceptedTerms>,
 }

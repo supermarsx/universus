@@ -970,3 +970,109 @@ fn the_sms_service_cannot_make_link_tokens() {
     let forged = codes.token("password_reset", &seed.event_id);
     assert_ne!(refresh_token_digest(&forged).to_vec(), seed.token_digest);
 }
+
+/// IDN-005: one notice and one email before the seven days are over.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_player_is_warned_once_before_the_limit() {
+    let _turn = turn().await;
+    let site = Site::open().await;
+    let mail = MailServer::start().await;
+    let email = dispatcher(&site, email_carrier(&mail), "worker-1", 30);
+    let database = site.db.database();
+    // Told; too early; verified; too late; and verified after the warning.
+    let mut ids = Vec::new();
+    for (name, due) in [
+        ("Soon", "47 hours"),
+        ("Early", "49 hours"),
+        ("Done", "1 hour"),
+        ("Late", "-1 hour"),
+        ("Between", "1 hour"),
+    ] {
+        let id = verified(&site, name).await;
+        if name != "Done" {
+            site.sql
+                .execute(
+                    "UPDATE users SET email_verified = FALSE WHERE id = $1",
+                    &[&id],
+                )
+                .await
+                .unwrap();
+        }
+        site.sql
+            .execute(
+                "UPDATE users SET verification_due_at = now() + $2::TEXT::INTERVAL WHERE id = $1",
+                &[&id, &due],
+            )
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    // Two schedulers at once, and again later.
+    let (first, second) = tokio::join!(
+        database.warn_unverified_accounts(2, 100),
+        database.warn_unverified_accounts(2, 100)
+    );
+    assert_eq!(first.unwrap() + second.unwrap(), 2);
+    assert_eq!(database.warn_unverified_accounts(2, 100).await, Ok(0));
+    platform_testkit::verify_address(&site.sql, ids[4]).await;
+    email.run_once().await;
+
+    let warning = mail.wait("soon@example.test", 1).await;
+    assert_eq!(warning.subject(), "Confirm your email address soon");
+    let due: String = site
+        .sql
+        .query_one(
+            "SELECT to_char(verification_due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC'
+             FROM users WHERE id = $1",
+            &[&ids[0]],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(warning.text.contains(&due), "{}", warning.text);
+    assert_eq!(
+        warning.link(&site.url),
+        format!("{}/account/email", site.url)
+    );
+    assert!(!warning.headers.contains_key("list-unsubscribe"));
+    let mut notices = Vec::new();
+    for id in &ids {
+        let rows = site
+            .sql
+            .query(
+                "SELECT message FROM notifications AS entry
+                 JOIN notification_types AS types ON types.id = entry.notification_type_id
+                 WHERE user_id = $1 AND type_name = 'verification_reminder'",
+                &[id],
+            )
+            .await
+            .unwrap();
+        notices.push(rows.len());
+        if *id == ids[0] {
+            assert!(rows[0].get::<_, String>(0).contains(&due));
+        }
+    }
+    assert_eq!(notices, [1, 0, 0, 0, 1]);
+    assert_eq!(states(&site, ids[0]).await, ["sent:"]);
+    for id in &ids[1..4] {
+        assert!(states(&site, *id).await.is_empty());
+    }
+    assert_eq!(states(&site, ids[4]).await, ["suppressed:already_verified"]);
+    assert_eq!(mail.mails.lock().unwrap().len(), 1);
+
+    // Another address, verified anew, has a limit and a warning of its own.
+    for change in [
+        "email_verified = TRUE",
+        "email_verified = FALSE",
+        "verification_due_at = now() + interval '1 hour'",
+    ] {
+        site.sql
+            .execute(
+                &format!("UPDATE users SET {change} WHERE id = $1"),
+                &[&ids[0]],
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(database.warn_unverified_accounts(2, 100).await, Ok(1));
+}

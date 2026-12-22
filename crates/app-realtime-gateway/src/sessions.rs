@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use crate::channels::{may_listen, Channel, ChannelError};
 use crate::hub::CloseCause;
 use crate::state::AppState;
-use crate::{auth_failure, overdue, session_failure};
+use crate::{auth_failure, require_conditions, session_failure};
 
 const MAX_INBOUND_MESSAGE_BYTES: usize = 16 * 1024;
 const MAX_PROTOCOL_ERRORS: u8 = 3;
@@ -138,9 +138,7 @@ async fn authenticate_upgrade(
     )
     .await
     .map_err(session_failure)?;
-    if let Some(refusal) = overdue(accepted.session.as_ref()) {
-        return Err(refusal);
-    }
+    require_conditions(accepted.session.as_ref()).map_err(|refusal| refusal.answer)?;
     let user = accepted.user();
     platform_auth::require_role(&user, platform_auth::UserRole::Player)
         .map_err(|_| unauthenticated())?;
@@ -174,12 +172,18 @@ async fn standing(
     match tokio::time::timeout(CHECK_LIMIT, state.live_session(token, claims)).await {
         Ok(Ok(Some(session)))
             if session.role == role
-                && !session.conditions.verification_overdue
                 && session
                     .satisfies(&platform_auth::SessionRequirement::default())
                     .is_ok() =>
         {
-            Standing::Live
+            match session.missing_condition() {
+                Ok(None) => Standing::Live,
+                Ok(Some(_)) => Standing::Ended,
+                Err(error) => {
+                    tracing::error!(%error, "invalid terms settings");
+                    Standing::Unknown
+                }
+            }
         }
         Ok(Ok(_)) => Standing::Ended,
         Ok(Err(error)) => {

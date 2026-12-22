@@ -6,6 +6,8 @@
   "page.account.password": "Password",
   "page.account.privacy": "Privacy and data",
   "page.account.transfer": "Move account",
+  "account.email.confirmed": "Your email address is confirmed.",
+  "account.email.due": "Your email address is not confirmed yet. Confirm it by {date}, or you cannot play until you do.",
   "account.sign_in.loading": "Loading your ways to log in…",
   "account.sign_in.title": "Ways to log in",
   "account.sign_in.password": "Password",

@@ -18,6 +18,7 @@ fn browser_script_tests_pass() {
             "refusals.test.mjs",
             "joint.test.mjs",
             "privacy.test.mjs",
+            "email.test.mjs",
         ])
         .current_dir(folder)
         .output()

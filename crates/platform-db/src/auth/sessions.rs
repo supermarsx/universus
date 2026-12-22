@@ -363,6 +363,9 @@ impl Database {
                         users.privacy_restriction_active AS restricted,
                         NOT users.email_verified AND users.verification_due_at <= now()
                             AS verification_overdue,
+                        CASE WHEN NOT users.email_verified
+                             THEN EXTRACT(EPOCH FROM users.verification_due_at)::BIGINT END
+                            AS verification_due_at_unix,
                         accepted.terms_version, accepted.minimum_age,
                         GREATEST(0, EXTRACT(EPOCH FROM now() - session.authenticated_at))::BIGINT
                             AS proof_age_seconds,
@@ -424,6 +427,7 @@ impl Database {
             second_factor_enrolled: row.get("second_factor_enrolled"),
             conditions: AccountConditions {
                 verification_overdue: row.get("verification_overdue"),
+                verification_due_at_unix: row.get("verification_due_at_unix"),
                 accepted_terms: row
                     .get::<_, Option<String>>("terms_version")
                     .map(|version| AcceptedTerms {

@@ -250,6 +250,8 @@ async fn conditions_handler(session: Option<Extension<LiveSession>>) -> Response
         Ok(terms) => success(serde_json::json!({
             "termsRequired": terms.outstanding(conditions.accepted_terms.as_ref()),
             "verificationRequired": conditions.verification_overdue,
+            // `null` once the address is verified.
+            "verificationDueAtUnix": conditions.verification_due_at_unix,
             "terms": terms,
         })),
         Err(rejection) => rejection.into_response(),
