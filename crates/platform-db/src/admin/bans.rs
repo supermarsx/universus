@@ -302,6 +302,41 @@ pub(super) async fn unban(work: &Work<'_>, user_id: i32) -> Result<Done, StaffEr
     Ok(Done::new(before, json!({"banned": false})))
 }
 
+/// After an accepted appeal (ANT-012). The ban counts as lifted from then on,
+/// also if its time was over already. True if the player can play again now;
+/// another ban that has replaced this one stays.
+pub(super) async fn lift_wrong_ban(
+    work: &Work<'_>,
+    user_id: i32,
+    ban_id: i32,
+) -> Result<bool, StaffError> {
+    lock_player(work.transaction, user_id).await?;
+    let bans = end_if_over(work.transaction, user_id).await?;
+    if bans.len() == 1 && bans[0].id == ban_id {
+        end_bans(
+            work.transaction,
+            user_id,
+            &bans,
+            "staff",
+            Some(work.staff_id),
+            Some(work.reason),
+            None,
+        )
+        .await?;
+        return Ok(true);
+    }
+    work.transaction
+        .execute(
+            "UPDATE account_suspensions
+             SET is_active = FALSE, ended_by = 'staff', lifted_by = $2, lift_reason = $3,
+                 lifted_at = COALESCE(lifted_at, now()), updated_at = now()
+             WHERE id = $1",
+            &[&ban_id, &work.staff_id, &work.reason],
+        )
+        .await?;
+    Ok(false)
+}
+
 impl Database {
     /// Bans for an anti-cheat rule. The rule, its version and the evidence stay
     /// with the ban, and staff can undo it like any other. Refused with

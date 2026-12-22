@@ -9,6 +9,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 serde_json = "1"
 game-economy = { path = "../game-economy" }
 game-alliance = { path = "../game-alliance" }
+game-antiabuse = { path = "../game-antiabuse" }
 game-chat = { path = "../game-chat" }
 game-combat = { path = "../game-combat" }
 game-espionage = { path = "../game-espionage" }

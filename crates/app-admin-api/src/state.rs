@@ -1,6 +1,40 @@
+use std::sync::Arc;
+
+use adapter_provider_llm::Reviewer;
 use platform_auth::TrustedProxies;
 use platform_db::Database;
 use platform_policy::RateLimiter;
+
+/// Who gives an opinion on anti-cheat cases when staff ask for one.
+#[derive(Clone, Debug, Default)]
+pub enum Review {
+    #[default]
+    Off,
+    /// The settings are not usable. The cause is in the log.
+    Misconfigured,
+    By(Arc<Reviewer>),
+}
+
+impl Review {
+    /// Settings that are wrong switch only the opinions off.
+    pub fn from_environment() -> Self {
+        match Reviewer::from_environment() {
+            Ok(None) => Self::Off,
+            Ok(Some(reviewer)) => {
+                tracing::info!(
+                    provider = reviewer.provider(),
+                    model = reviewer.model(),
+                    "staff can ask a language model about anti-cheat cases"
+                );
+                Self::By(Arc::new(reviewer))
+            }
+            Err(problem) => {
+                tracing::error!(%problem, "opinions on anti-cheat cases are off");
+                Self::Misconfigured
+            }
+        }
+    }
+}
 
 /// Shared by every admin module. The service does not start without a
 /// database, so handlers never need a fallback for a missing one.
@@ -12,6 +46,7 @@ pub struct AppState {
     pub proxies: TrustedProxies,
     /// The counts of the MCP servers, so that a policy test knows them.
     pub limiter: RateLimiter,
+    pub review: Review,
 }
 
 impl AppState {
@@ -20,6 +55,7 @@ impl AppState {
             database,
             proxies: TrustedProxies::default(),
             limiter: RateLimiter::local(),
+            review: Review::Off,
         }
     }
 
@@ -29,5 +65,9 @@ impl AppState {
 
     pub fn with_limiter(self, limiter: RateLimiter) -> Self {
         Self { limiter, ..self }
+    }
+
+    pub fn with_review(self, review: Review) -> Self {
+        Self { review, ..self }
     }
 }
