@@ -30,14 +30,7 @@ async fn sign_in(db: &TestDatabase, name: &str, is_admin: bool) -> (i64, String)
         .unwrap();
     let account_id = account.id.parse::<i32>().unwrap();
     if is_admin {
-        db.client()
-            .await
-            .execute(
-                "UPDATE users SET is_admin = TRUE WHERE id = $1",
-                &[&account_id],
-            )
-            .await
-            .unwrap();
+        db.grant_staff_role(account_id, "superadmin").await;
     }
     let config = platform_auth::AuthConfig {
         jwt_secret: "default-secret".to_string(),
@@ -64,6 +57,9 @@ async fn sign_in(db: &TestDatabase, name: &str, is_admin: bool) -> (i64, String)
         })
         .await
         .unwrap();
+    if is_admin {
+        db.open_staff_session(&issue.session_id).await;
+    }
     let token = platform_auth::generate_session_token_with_email(
         &config,
         &issue.principal.user_id,

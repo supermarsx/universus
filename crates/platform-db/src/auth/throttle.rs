@@ -161,6 +161,31 @@ impl Database {
         Ok(AuthThrottleStatus::default())
     }
 
+    /// Takes back one attempt that [`Self::admit_auth_attempt`] counted and that
+    /// was never made. Below the limit again, the subject is not blocked either.
+    pub async fn refund_auth_attempt(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+    ) -> Result<(), AuthSessionError> {
+        validate_digest(digest)?;
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| AuthSessionError::Database(error.to_string()))?;
+        client
+            .execute(
+                "UPDATE auth_login_throttles
+                 SET failure_count = failure_count - 1, blocked_until = NULL, updated_at = now()
+                 WHERE scope = $1 AND subject_digest = $2 AND failure_count > 0",
+                &[&scope.as_str(), &digest],
+            )
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
     pub async fn clear_auth_attempts(
         &self,
         scope: AuthAttemptScope,

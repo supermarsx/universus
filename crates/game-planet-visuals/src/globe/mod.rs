@@ -36,7 +36,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 32;
+pub const GLOBE_RENDERER_VERSION: u32 = 33;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
@@ -213,6 +213,8 @@ struct Frame {
     view: View,
     relief: Vec<Relief>,
     clouds: Vec<f32>,
+    /// The highest ground in view.
+    summit: f32,
 }
 
 impl Frame {
@@ -350,10 +352,12 @@ impl Globe {
             });
         }
 
+        let summit = relief.iter().fold(0.0_f32, |top, r| top.max(r.height));
         let frame = Frame {
             view,
             relief,
             clouds,
+            summit,
         };
         let air = Atmosphere::new(self.spec.air);
         let mut out = vec![[0.0_f32; 4]; width * height];
@@ -547,7 +551,10 @@ impl Globe {
         let start = n * (1.0 + height * scale);
         let mut distance = 1.8 / frame.view.radius;
         let mut clear = 1.0_f32;
-        for _ in 0..20 {
+        // Short steps: long ones skip narrow ridges, and a low sun then draws
+        // their shadows as a row of teeth.
+        let longest = 1.4 / frame.view.radius;
+        while distance <= 0.22 {
             let q = start + sun * distance;
             if q.z <= 0.0 || q.x * q.x + q.y * q.y >= 1.0 {
                 break;
@@ -555,16 +562,17 @@ impl Globe {
             // The ground below `q` is seen where the radius through it pierces
             // the sphere, not straight behind it on the screen.
             let length = q.length();
+            // From here on nothing is high enough to reach the ray.
+            if (length - 1.0 - frame.summit * scale) * 11.0 > distance * 0.5 {
+                break;
+            }
             let ground = 1.0 + frame.height_at(q.x / length, q.y / length) * scale;
             let margin = (length - ground) / distance;
             clear = clear.min(0.5 + margin * 11.0);
             if clear <= 0.0 {
                 return 0.0;
             }
-            distance *= 1.27;
-            if distance > 0.22 {
-                break;
-            }
+            distance += (distance * 0.20).min(longest);
         }
         smoothstep(0.0, 1.0, clear)
     }

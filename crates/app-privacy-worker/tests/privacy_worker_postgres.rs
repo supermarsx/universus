@@ -101,8 +101,8 @@ async fn seed_actors(client: &Client) -> Actors {
                 ('WorkerErasureSubject', 'worker-erasure@example.test', '!test!', 1, FALSE),
                 ('WorkerFailureSubject', 'worker-failure@example.test', '!test!', 1, FALSE),
                 ('WorkerTenantTwoSubject', 'worker-tenant-two@example.test', '!test!', 2, FALSE),
-                ('WorkerAdminOne', 'worker-admin-one@example.test', '!test!', 1, TRUE),
-                ('WorkerAdminTwo', 'worker-admin-two@example.test', '!test!', 1, TRUE)
+                ('WorkerAdminOne', 'worker-admin-one@example.test', '!test!', 1, FALSE),
+                ('WorkerAdminTwo', 'worker-admin-two@example.test', '!test!', 1, FALSE)
              RETURNING id, username",
             &[],
         )
@@ -114,6 +114,9 @@ async fn seed_actors(client: &Client) -> Actors {
             .unwrap()
             .get::<_, i32>("id")
     };
+    for admin in ["WorkerAdminOne", "WorkerAdminTwo"] {
+        platform_testkit::grant_staff_role(client, id(admin), "superadmin").await;
+    }
     Actors {
         export_subject: id("WorkerExportSubject"),
         correction_subject: id("WorkerCorrectionSubject"),

@@ -1,0 +1,10 @@
+{
+  "errors.not_found.title": "There is nothing here",
+  "errors.not_found.text": "No page exists at {path}.",
+  "errors.unavailable.title": "We cannot check your login right now",
+  "errors.unavailable.text": "You are still logged in. Try again in a moment.",
+  "errors.home": "Go to the start page",
+  "errors.not_built": "Not available yet",
+  "errors.no_contents": "This page has no contents yet.",
+  "errors.to_overview": "Go to overview"
+}

@@ -32,16 +32,10 @@ async fn stock(client: &Client) {
         .unwrap();
 }
 
-/// A player with administrator rights and a session that carries them.
-async fn administrator(base: &str, client: &Client) -> Player {
+/// A superadmin whose session has passed the second factor.
+async fn administrator(base: &str, db: &TestDatabase, client: &Client) -> Player {
     let mut admin = Player::register(base, client, "Warden").await;
-    client
-        .execute(
-            "UPDATE users SET is_admin = TRUE WHERE id = $1",
-            &[&admin.id],
-        )
-        .await
-        .unwrap();
+    db.grant_staff_role(admin.id, "superadmin").await;
     let response = admin
         .http
         .post(format!("{base}/api/auth/login"))
@@ -57,7 +51,39 @@ async fn administrator(base: &str, client: &Client) -> Player {
         .to_str()
         .unwrap()
         .to_string();
+    // The role alone gives no rights.
+    let (status, answer) = admin
+        .post("/api/universe/1/maintenance/start", &json!({}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let session: String = client
+        .query_one(
+            "SELECT session_id FROM auth_sessions WHERE user_id = $1
+             ORDER BY created_at DESC LIMIT 1",
+            &[&admin.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    db.open_staff_session(&session).await;
     admin
+}
+
+async fn sign_up(base: &str, name: &str) -> (StatusCode, Value) {
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": name,
+            "email": format!("{name}@example.test"),
+            "password": "Str0ng-Commander-Password"
+        }))
+        .send()
+        .await
+        .unwrap();
+    (response.status(), response.json().await.unwrap())
 }
 
 async fn patch(admin: &Player, path: &str, body: Value) {
@@ -193,7 +219,7 @@ async fn doubling_the_speed_changes_flights_and_production_from_then_on() {
     let base = serve_gateway(&db).await;
     let player = Player::register(&base, &client, "Raider").await;
     let other = Player::register(&base, &client, "Settler").await;
-    let admin = administrator(&base, &client).await;
+    let admin = administrator(&base, &db, &client).await;
     stock(&client).await;
     client
         .batch_execute("UPDATE universes SET speed = 1")
@@ -246,7 +272,6 @@ async fn doubling_the_speed_changes_flights_and_production_from_then_on() {
     );
 }
 
-/// STAGE B: SH1 makes maintenance refuse all of play and sign-ups as well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn maintenance_holds_events_and_a_closed_universe_takes_nobody_in() {
     let db = TestDatabase::create().await;
@@ -254,7 +279,7 @@ async fn maintenance_holds_events_and_a_closed_universe_takes_nobody_in() {
     let base = serve_gateway(&db).await;
     let player = Player::register(&base, &client, "Raider").await;
     let other = Player::register(&base, &client, "Settler").await;
-    let admin = administrator(&base, &client).await;
+    let admin = administrator(&base, &db, &client).await;
     stock(&client).await;
     let order =
         |command: &str| player.flight(command, "transport", other.coordinates, "battleship", 1);
@@ -282,11 +307,20 @@ async fn maintenance_holds_events_and_a_closed_universe_takes_nobody_in() {
     admin
         .order("/api/universe/1/maintenance/start", &json!({}))
         .await;
-    let (status, answer) = player.get("/api/galaxy").await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
-    assert_eq!(answer["code"], "universe_maintenance");
-    let (status, answer) = player.post("/api/fleet/send", &order("during")).await;
-    assert_ne!(status, StatusCode::OK, "{answer}");
+    let play = [
+        player.get("/api/galaxy").await,
+        player.get("/api/planets").await,
+        player.get("/api/reports/combat").await,
+        player.get("/api/alliances").await,
+        player.post("/api/fleet/send", &order("during")).await,
+    ];
+    for (status, answer) in play {
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+        assert_eq!(answer["code"], "universe_maintenance", "{answer}");
+    }
+    let (status, answer) = sign_up(&base, "Early").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "no_universe_open", "{answer}");
     finish_phase(&db, &client).await;
     assert_eq!(state().await, "outbound queued", "due events wait");
 
@@ -303,22 +337,34 @@ async fn maintenance_holds_events_and_a_closed_universe_takes_nobody_in() {
         json!({ "open": false }),
     )
     .await;
-    let refused = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .post(format!("{base}/api/auth/register"))
-        .json(&json!({
-            "username": "Late",
-            "email": "late@example.test",
-            "password": "Str0ng-Commander-Password"
-        }))
-        .send()
+    let (status, answer) = sign_up(&base, "Late").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "no_universe_open", "{answer}");
+    let late = "SELECT COUNT(*) FROM users WHERE username IN ('Early', 'Late')";
+    assert_eq!(count(&client, late).await, 0);
+
+    // A new universe takes players in once a superadmin puts it online. By now
+    // this address has used up its five sign-ups.
+    client
+        .execute(
+            "DELETE FROM auth_login_throttles WHERE scope = 'registration_ip'",
+            &[],
+        )
         .await
         .unwrap();
-    assert!(!refused.status().is_success(), "{}", refused.status());
-    let late = "SELECT COUNT(*) FROM users WHERE username = 'Late'";
-    assert_eq!(count(&client, late).await, 0);
+    let vega = admin
+        .order("/api/universe/create", &json!({ "name": "Vega" }))
+        .await;
+    let (status, answer) = sign_up(&base, "Late").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    let lifecycle = format!("/api/universe/{}/lifecycle", vega["universe"]["id"]);
+    let (status, answer) = player
+        .send(Method::PATCH, &lifecycle, &json!({ "state": "online" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    patch(&admin, &lifecycle, json!({ "state": "online" })).await;
+    let (status, answer) = sign_up(&base, "Late").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

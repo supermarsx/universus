@@ -1,0 +1,9 @@
+{
+  "page.account.settings": "Settings",
+  "page.account.security": "Security",
+  "page.account.2fa": "Two-step login",
+  "page.account.email": "Email address",
+  "page.account.password": "Password",
+  "page.account.privacy": "Privacy and data",
+  "page.account.transfer": "Move account"
+}

@@ -1,17 +1,20 @@
-//! Navigation and the shell around signed-in pages.
+//! Navigation and the shell around signed-in pages: resources, colony
+//! switcher, menus and notices. `client/shell.js` fills it with live values.
+//!
+//! The navigation of player pages never contains the address of the admin
+//! site, whoever is signed in. Only admin pages link to each other.
 
 use std::sync::Arc;
 
-use app_admin_web::role_is_admin;
 use axum::extract::{Extension, OriginalUri};
 use axum::response::Html;
 use axum::Json;
 use platform_auth::Claims;
 use serde::{Deserialize, Serialize};
 
-use crate::client::CLIENT_JS;
-use crate::pages::{self, page_body_for, AccessLevel};
-use crate::styles::CSS;
+use crate::i18n::{page_key, Language, Locale};
+use crate::layout::{brand, escape, footer, icon, Document};
+use crate::pages::{self, page_body_for, AccessLevel, RouteEntry};
 use crate::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,55 +25,88 @@ pub struct NavigationItem {
     pub active: bool,
 }
 
-/// One link in the navigation.
-struct NavEntry {
-    path: String,
-    title: &'static str,
-    section: &'static str,
-}
+/// Sections in display order, with the key of their heading.
+const SECTIONS: [(&str, &str); 5] = [
+    ("game", "shell.section.game"),
+    ("alliance", "shell.section.alliance"),
+    ("social", "shell.section.social"),
+    ("shop", "shell.section.shop"),
+    ("account", "shell.section.account"),
+];
 
-/// The links shown to a signed-in person, in display order.
-fn nav_entries(admin_base_path: &str, is_admin: bool) -> Vec<NavEntry> {
-    let mut entries: Vec<_> = pages::routes()
-        .iter()
-        // Skip .html duplicates in the nav list
-        .filter(|entry| entry.access != AccessLevel::Public && !entry.path.ends_with(".html"))
-        .map(|entry| NavEntry {
-            path: entry.path.to_string(),
-            title: entry.title,
-            section: entry.nav_section.unwrap_or("general"),
-        })
-        .collect();
-    if is_admin {
-        entries.extend(
-            app_admin_web::nav_links(admin_base_path).map(|(path, title)| NavEntry {
-                path,
-                title,
-                section: app_admin_web::NAV_SECTION,
-            }),
-        );
+/// Pages in the bar at the bottom of small screens.
+const TAB_BAR: [&str; 4] = ["/overview", "/buildings", "/fleet", "/galaxy"];
+
+/// The resources in the bar: name, which is also the icon, and label.
+const RESOURCES: [(&str, &str); 5] = [
+    ("metal", "shell.resource.metal"),
+    ("crystal", "shell.resource.crystal"),
+    ("deuterium", "shell.resource.deuterium"),
+    ("energy", "shell.resource.energy"),
+    ("darkMatter", "shell.resource.dark_matter"),
+];
+
+/// Pages that belong in the navigation, in display order.
+fn nav_entries() -> Vec<&'static RouteEntry> {
+    let mut entries: Vec<&RouteEntry> = Vec::new();
+    for entry in pages::routes() {
+        // The .html duplicates and second addresses of a page are left out.
+        if entry.access == AccessLevel::Authenticated
+            && !entry.path.ends_with(".html")
+            && !entries.iter().any(|known| known.title == entry.title)
+        {
+            entries.push(entry);
+        }
     }
     entries
 }
 
-pub(crate) async fn navigation_handler(
-    Extension(state): Extension<Arc<AppState>>,
-    uri: OriginalUri,
-    claims: Option<Extension<Claims>>,
-) -> Json<Vec<NavigationItem>> {
-    let current_path = uri.path().to_string();
-    let is_admin = claims
-        .as_ref()
-        .map(|claims| role_is_admin(&claims.0.role))
-        .unwrap_or(false);
+fn is_current(entry: &RouteEntry, path: &str) -> bool {
+    page_key(entry.path) == page_key(path)
+        || pages::routes()
+            .iter()
+            .any(|other| other.path == path && other.title == entry.title)
+}
 
-    let items = nav_entries(&state.admin_base_path, is_admin)
+fn nav_icon(path: &str) -> &'static str {
+    match path {
+        "/overview" => "overview",
+        "/buildings" => "buildings",
+        "/research" => "research",
+        "/shipyard" => "shipyard",
+        "/fleet" => "fleet",
+        "/galaxy" => "galaxy",
+        "/leaderboard" => "ranking",
+        "/messages" => "messages",
+        "/notifications" => "alerts",
+        "/chat" => "chat",
+        "/shop" => "shop",
+        "/matrix-shop" => "matrix",
+        "/account/security" | "/account/2fa" | "/account/password" => "lock",
+        "/account/email" => "messages",
+        "/account/settings" => "manage",
+        "/account/privacy" => "privacy",
+        "/account/transfer" => "transfer",
+        "/alliance/wars" => "war",
+        "/alliance/diplomacy" => "diplomacy",
+        "/alliance/manage" => "manage",
+        path if path.starts_with("/alliance") => "alliance",
+        path if path.starts_with("/account") => "account",
+        _ => "dot",
+    }
+}
+
+pub(crate) async fn navigation_handler(
+    Language(locale): Language,
+    uri: OriginalUri,
+) -> Json<Vec<NavigationItem>> {
+    let items = nav_entries()
         .into_iter()
         .map(|entry| NavigationItem {
-            active: current_path == entry.path,
-            path: entry.path,
-            title: entry.title.to_string(),
-            section: entry.section.to_string(),
+            active: uri.path() == entry.path,
+            path: entry.path.to_string(),
+            title: locale.page_title(entry.path).to_string(),
+            section: entry.nav_section.unwrap_or("general").to_string(),
         })
         .collect();
     Json(items)
@@ -80,251 +116,385 @@ pub(crate) async fn template_page(
     title: &'static str,
     section: &'static str,
     Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
     OriginalUri(uri): OriginalUri,
-    claims: Option<Extension<Claims>>,
+    Extension(claims): Extension<Claims>,
 ) -> Html<String> {
-    let route_path = uri.path();
-    let username = claims
-        .as_ref()
-        .map(|c| c.0.username.as_str())
-        .unwrap_or("Guest");
-    let role = claims
-        .as_ref()
-        .map(|c| c.0.role.as_str())
-        .unwrap_or("anonymous");
-
-    Html(render_shell(
-        &state.admin_base_path,
-        title,
-        section,
-        route_path,
-        username,
-        role,
-        &page_body_for(title),
-    ))
-}
-
-/// The document around every signed-in page, admin pages included.
-pub(crate) fn render_shell(
-    admin_base_path: &str,
-    title: &str,
-    section: &str,
-    route_path: &str,
-    username: &str,
-    role: &str,
-    body: &str,
-) -> String {
-    let nav_html = build_nav_html(admin_base_path, route_path, role);
-
-    format!(
-        r##"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="route-title" content="{title}">
-  <meta name="route-path" content="{route_path}">
-  <meta name="nav-section" content="{section}">
-  <meta name="api-prefix" content="/game-api">
-  <title>{title} - Universus</title>
-  <style>{CSS}</style>
-</head>
-<body data-page="{title}">
-  <a class="skip-link" href="#content">Skip to content</a>
-  <header>
-    <div class="header-brand"><a href="/overview">Universus</a></div>
-    <div class="header-user">
-      <span class="username">{username}</span>
-      <span class="role">[{role}]</span>
-      <a href="/account/settings">Settings</a>
-      <a href="/login" id="logout-link">Logout</a>
-    </div>
-  </header>
-  <div class="layout">
-    <nav>{nav_html}</nav>
-    <main>
-      <h1>{title}</h1>
-      <div id="content" data-route="{route_path}">
-        {body}
-      </div>
-    </main>
-  </div>
-  <footer>Universus &copy; 2026</footer>
-  <script>{client_js}</script>
-</body>
-</html>"##,
-        title = title,
-        route_path = route_path,
-        section = section,
-        username = username,
-        role = role,
-        nav_html = nav_html,
-        body = body,
-        client_js = CLIENT_JS.as_str(),
+    Html(
+        Shell {
+            locale,
+            developer: state.developer_pages,
+            title: locale.page_title(uri.path()),
+            view: title,
+            section,
+            path: uri.path(),
+            username: &claims.username,
+            admin_links: None,
+            body: &locale.render(&page_body_for(title)),
+            script: "site.js",
+        }
+        .render(),
     )
 }
 
-fn build_nav_html(admin_base_path: &str, current_path: &str, role: &str) -> String {
-    let is_admin = role_is_admin(role);
-
-    // Group routes by section.
-    let entries = nav_entries(admin_base_path, is_admin);
-    let mut sections: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
-    let section_order = ["game", "alliance", "social", "shop", "account", "admin"];
-
-    for section_name in &section_order {
-        let mut items = Vec::new();
-        for entry in &entries {
-            if entry.section != *section_name {
-                continue;
-            }
-            items.push((entry.path.as_str(), entry.title));
-        }
-        if !items.is_empty() {
-            sections.push((section_name, items));
-        }
-    }
-
-    let mut html = String::from("<ul>");
-    for (section_name, items) in &sections {
-        html.push_str(&format!(
-            "<li class=\"nav-section\">{}</li>",
-            capitalize(section_name)
-        ));
-        for (path, title) in items {
-            let active = if *path == current_path { " active" } else { "" };
-            html.push_str(&format!(
-                "<li><a href=\"{path}\" class=\"nav-link{active}\">{title}</a></li>"
-            ));
-        }
-    }
-    html.push_str("</ul>");
-    html
+/// The document around every signed-in page, admin pages included.
+pub(crate) struct Shell<'a> {
+    pub(crate) locale: &'static Locale,
+    pub(crate) developer: bool,
+    /// Shown title.
+    pub(crate) title: &'a str,
+    /// Name of the page in the code, the same in every language.
+    pub(crate) view: &'a str,
+    pub(crate) section: &'a str,
+    pub(crate) path: &'a str,
+    pub(crate) username: &'a str,
+    /// Path and title of the admin pages. Only for admin pages themselves.
+    pub(crate) admin_links: Option<Vec<(String, &'static str)>>,
+    /// Contents, as HTML.
+    pub(crate) body: &'a str,
+    pub(crate) script: &'static str,
 }
 
-fn capitalize(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(c) => c.to_uppercase().to_string() + chars.as_str(),
+impl Shell<'_> {
+    pub(crate) fn render(&self) -> String {
+        let locale = self.locale;
+        let is_player_page = self.admin_links.is_none();
+        let nav = self.nav_html();
+        let resources = if is_player_page {
+            self.resources_html()
+        } else {
+            String::new()
+        };
+        let colony = if is_player_page {
+            locale.render(COLONY_SWITCHER)
+        } else {
+            String::new()
+        };
+        let (before, after) = TEMPLATE
+            .split_once("@body")
+            .expect("shell has a body marker");
+        let before = locale
+            .render(before)
+            .replace("@brand", &brand("/overview"))
+            .replace("@colony", &colony)
+            .replace("@resources", &resources)
+            .replace("@nav", &nav)
+            .replace("@icon-planet", &icon("overview"))
+            .replace("@icon-switch", &icon("chevron"))
+            .replace("@icon-alerts", &icon("alerts"))
+            .replace("@icon-user", &icon("account"))
+            .replace("@route", &escape(self.path))
+            .replace("@title", &escape(self.title))
+            // Last, so that nothing in it is mistaken for a marker.
+            .replace("@username", &escape(self.username));
+        let after = locale
+            .render(after)
+            .replace("@icon-close", &icon("close"))
+            .replace("@icon-menu", &icon("menu"))
+            .replace("@tabs", &self.tab_bar_html())
+            .replace("@nav", &nav)
+            .replace("@footer", &footer(locale, self.path, self.developer));
+        let body = [&before, self.body, &after].concat();
+        Document {
+            locale,
+            title: self.title,
+            meta: &format!(
+                r#"<meta name="route-title" content="{title}">
+  <meta name="route-path" content="{path}">
+  <meta name="nav-section" content="{section}">"#,
+                title = escape(self.view),
+                path = escape(self.path),
+                section = escape(self.section),
+            ),
+            attributes: &format!(
+                r#"class="app{kind}" data-page="{view}""#,
+                kind = if is_player_page { "" } else { " admin" },
+                view = escape(self.view),
+            ),
+            body: &body,
+            script: self.script,
+        }
+        .render()
+    }
+
+    fn nav_html(&self) -> String {
+        if let Some(links) = &self.admin_links {
+            let items: String = links
+                .iter()
+                .map(|(path, title)| nav_link(path, title, "dot", path == self.path))
+                .collect();
+            return format!(r#"<ul class="nav-group">{items}</ul>"#);
+        }
+        let entries = nav_entries();
+        SECTIONS
+            .iter()
+            .map(|(section, heading)| {
+                let items: String = entries
+                    .iter()
+                    .filter(|entry| entry.nav_section == Some(section))
+                    .map(|entry| {
+                        nav_link(
+                            entry.path,
+                            self.locale.page_title(entry.path),
+                            nav_icon(entry.path),
+                            is_current(entry, self.path),
+                        )
+                    })
+                    .collect();
+                format!(
+                    r#"<p class="nav-heading">{}</p><ul class="nav-group">{items}</ul>"#,
+                    escape(self.locale.text(heading))
+                )
+            })
+            .collect()
+    }
+
+    fn tab_bar_html(&self) -> String {
+        if self.admin_links.is_some() {
+            return String::new();
+        }
+        nav_entries()
+            .into_iter()
+            .filter(|entry| TAB_BAR.contains(&entry.path))
+            .map(|entry| {
+                nav_link(
+                    entry.path,
+                    self.locale.page_title(entry.path),
+                    nav_icon(entry.path),
+                    is_current(entry, self.path),
+                )
+            })
+            .collect()
+    }
+
+    fn resources_html(&self) -> String {
+        let cells: String = RESOURCES
+            .iter()
+            .map(|(name, label)| {
+                let storage = if matches!(*name, "energy" | "darkMatter") {
+                    ""
+                } else {
+                    r#"<progress max="100" value="0" aria-hidden="true"></progress>"#
+                };
+                format!(
+                    r#"<li class="resource resource-{name}" data-resource="{name}">{icon}<span class="resource-label">{label}</span><strong data-amount>&ndash;</strong><small data-rate></small>{storage}</li>"#,
+                    icon = icon(name),
+                    label = escape(self.locale.text(label)),
+                )
+            })
+            .collect();
+        format!(
+            r#"<ul class="resource-bar" id="resource-bar" aria-label="{}" aria-busy="true">{cells}</ul>"#,
+            escape(self.locale.text("shell.resources"))
+        )
     }
 }
+
+fn nav_link(path: &str, title: &str, symbol: &str, current: bool) -> String {
+    let (class, state) = if current {
+        (" active", r#" aria-current="page""#)
+    } else {
+        ("", "")
+    };
+    format!(
+        r#"<li><a href="{path}" class="nav-link{class}"{state}>{icon}<span>{title}</span></a></li>"#,
+        path = escape(path),
+        title = escape(title),
+        icon = icon(symbol),
+    )
+}
+
+const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switcher">
+    <button type="button" class="colony-button" aria-expanded="false" aria-controls="colony-panel">
+      <span class="globe" data-globe>@icon-planet</span>
+      <span class="colony-text"><span class="sr-only">{{shell.colony.switch}}</span><strong data-name dir="auto">{{shell.colony.loading}}</strong><small data-coordinates></small></span>
+      @icon-switch
+    </button>
+    <div class="popover colony-panel" id="colony-panel" hidden><h2>{{shell.colony.list}}</h2><ul data-colonies></ul></div>
+  </div>"#;
+
+const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
+<header class="deck">
+  @brand
+  @colony
+  @resources
+  <div class="deck-tools">
+    <button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"></span><span data-label>{{shell.link.connecting}}</span></button>
+    <a class="tool" href="/notifications" id="alerts-link" aria-label="{{shell.alerts}}">@icon-alerts<span class="badge" data-count hidden></span></a>
+    <div class="menu">
+      <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
+      <div class="popover" id="account-menu" hidden>
+        <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
+        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+      </div>
+    </div>
+  </div>
+</header>
+<div class="frame">
+  <nav class="rail" aria-label="{{shell.nav.main}}"><div class="rail-links">@nav</div></nav>
+  <main id="main">
+    <div id="notices" class="notices" aria-live="polite"></div>
+    <noscript><p class="callout">{{public.needs_script}}</p></noscript>
+    <h1>@title</h1>
+    <div id="content" data-route="@route" tabindex="-1">
+      @body
+    </div>
+  </main>
+</div>
+@footer
+<nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
+<dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title"><div class="dialog-heading"><h2 id="menu-title">{{shell.menu}}</h2><button type="button" class="tool" data-close aria-label="{{shell.close}}">@icon-close</button></div><nav aria-label="{{shell.nav.main}}">@nav</nav></dialog>"##;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n;
     use crate::test_support::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
+    async fn get(path: &str, token: Option<&str>) -> (StatusCode, String) {
+        let mut request = Request::get(path);
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = test_router()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
     #[tokio::test]
     async fn nav_api_requires_auth() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/api/nav").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(get("/api/nav", None).await.0, StatusCode::UNAUTHORIZED);
     }
 
+    /// The address of the admin site is a secret. Nothing on a player page may
+    /// give it away, not even to an admin.
     #[tokio::test]
-    async fn nav_api_returns_items_for_user() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
+    async fn no_player_page_reveals_the_admin_address() {
+        let mut state = test_state();
+        state.admin_base_path = "/ops-7f3a".to_string();
+        let app = crate::build_router_with_state(state);
+        let mut paths: Vec<_> = pages::routes().iter().map(|entry| entry.path).collect();
+        paths.extend(["/api/nav", "/nowhere", "/health"]);
+        for token in [user_token(), admin_token()] {
+            for path in &paths {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::get(*path)
+                            .header("Authorization", format!("Bearer {token}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let headers = format!("{:?}", response.headers());
+                let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+                let body = String::from_utf8_lossy(&body).to_lowercase();
+                assert!(!body.contains("ops-7f3a"), "{path}");
+                assert!(!body.contains("/admin"), "{path}");
+                assert!(!headers.contains("ops-7f3a"), "{path}");
+            }
+        }
+        for script in [&*crate::client::CLIENT_JS, &*crate::client::GALLERY_JS] {
+            assert!(!script.to_lowercase().contains("/admin"));
+        }
+        // Admin pages do link to each other.
+        let response = app
             .oneshot(
-                Request::get("/api/nav")
-                    .header("Authorization", format!("Bearer {}", token))
+                Request::get("/ops-7f3a/dashboard")
+                    .header("Authorization", format!("Bearer {}", admin_token()))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let items: Vec<NavigationItem> = serde_json::from_slice(&body).unwrap();
-        assert!(!items.is_empty());
-        // Normal user should NOT see admin items
-        assert!(items.iter().all(|i| i.section != "admin"));
-        // Should see game items
-        assert!(items.iter().any(|i| i.section == "game"));
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(r#"href="/ops-7f3a/users""#));
     }
 
     #[tokio::test]
-    async fn nav_api_shows_admin_items_for_admin() {
-        let app = test_router();
-        let token = admin_token();
-        let resp = app
-            .oneshot(
-                Request::get("/api/nav")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let items: Vec<NavigationItem> = serde_json::from_slice(&body).unwrap();
-        assert!(items.iter().any(|i| i.section == "admin"));
+    async fn nav_api_lists_the_player_pages_once_each() {
+        let (status, body) = get("/api/nav", Some(&user_token())).await;
+        assert_eq!(status, StatusCode::OK);
+        let items: Vec<NavigationItem> = serde_json::from_str(&body).unwrap();
+        assert!(items.iter().any(|item| item.section == "game"));
+        let mut titles: Vec<_> = items.iter().map(|item| &item.title).collect();
+        let count = titles.len();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), count);
     }
 
     #[tokio::test]
-    async fn authenticated_page_has_nav_and_header() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/messages")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        // Has proper structure
-        assert!(html.contains("<header>"));
-        assert!(html.contains("<nav>"));
-        assert!(html.contains("<main>"));
-        assert!(html.contains("<footer>"));
-        // Has navigation links
-        assert!(html.contains("nav-link"));
-        // Has user info
-        assert!(html.contains("player1"));
-        // Has page-specific content
-        assert!(html.contains("message-folders"));
+    async fn authenticated_page_has_shell_and_contents() {
+        let (status, html) = get("/messages", Some(&user_token())).await;
+        assert_eq!(status, StatusCode::OK);
+        for part in [
+            r#"<header class="deck">"#,
+            r#"<nav class="rail""#,
+            "<main",
+            "<footer",
+            r#"id="resource-bar""#,
+            r#"id="colony-switcher""#,
+            r#"id="notices""#,
+            "player1",
+            "message-folders",
+            r#"href="/messages" class="nav-link active" aria-current="page""#,
+        ] {
+            assert!(html.contains(part), "{part}");
+        }
+        assert!(!html.contains("{{"));
     }
 
     #[tokio::test]
     async fn html_page_has_correct_meta_tags() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/research")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("route-title"));
-        assert!(html.contains("route-path"));
-        assert!(html.contains("nav-section"));
+        let (_, html) = get("/research", Some(&user_token())).await;
+        assert!(html.contains(r#"name="route-title" content="Research""#));
+        assert!(html.contains(r#"name="route-path" content="/research""#));
+        assert!(html.contains(r#"name="nav-section" content="game""#));
         assert!(html.contains("<title>Research - Universus</title>"));
     }
 
     #[test]
-    fn capitalize_works() {
-        assert_eq!(capitalize("game"), "Game");
-        assert_eq!(capitalize("admin"), "Admin");
-        assert_eq!(capitalize(""), "");
+    fn a_second_address_marks_its_page_as_current() {
+        let current = |path: &str| {
+            nav_entries()
+                .into_iter()
+                .filter(|entry| is_current(entry, path))
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(current("/fleet.html"), ["/fleet"]);
+        assert_eq!(current("/alliance/dashboard"), ["/alliance"]);
+        assert_eq!(current("/account/2fa"), ["/account/2fa"]);
+    }
+
+    #[test]
+    fn names_and_titles_are_escaped_and_never_read_as_markers() {
+        let html = Shell {
+            locale: i18n::default_locale(),
+            developer: false,
+            title: "T",
+            view: "T",
+            section: "game",
+            path: "/overview",
+            username: "<i>@body{{shell.menu}}",
+            admin_links: None,
+            body: "<p>@username</p>",
+            script: "site.js",
+        }
+        .render();
+        assert!(html.contains("&lt;i&gt;@body{{shell.menu}}"));
+        assert!(html.contains("<p>@username</p>"));
+        assert!(!html.contains("<i>"));
     }
 
     #[test]
@@ -337,21 +507,5 @@ mod tests {
         };
         let json = serde_json::to_string(&item).unwrap();
         assert!(json.contains("\"active\":true"));
-    }
-
-    #[test]
-    fn build_nav_html_for_user() {
-        let nav = build_nav_html("/admin", "/overview", "user");
-        assert!(nav.contains("Overview"));
-        assert!(nav.contains("Buildings"));
-        // Should NOT contain admin links
-        assert!(!nav.contains("Admin Dashboard"));
-    }
-
-    #[test]
-    fn build_nav_html_for_admin() {
-        let nav = build_nav_html("/admin", "/admin/dashboard", "admin");
-        assert!(nav.contains("Admin Dashboard"));
-        assert!(nav.contains("Overview"));
     }
 }

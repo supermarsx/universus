@@ -62,8 +62,8 @@ pub fn route_policies() -> Vec<RoutePolicy> {
     .concat()
 }
 
-/// Every admin route shares one guard, except privacy, which carries its own
-/// stricter one (live session, tenant and database role).
+/// Every admin route shares one guard. The privacy routes check the tenant and
+/// the database role once more behind it.
 pub fn build_router(state: AppState) -> Router {
     let admin_router = Router::new()
         .merge(ads::router())
@@ -84,10 +84,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(universes::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
-            auth::require_admin_auth,
+            auth::require_staff,
         ));
 
-    let privacy_router = privacy::router(state.database.clone());
+    let privacy_router = privacy::router(state.clone());
 
     Router::new()
         .route("/health", get(service_status))

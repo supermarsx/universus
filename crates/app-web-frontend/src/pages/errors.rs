@@ -1,76 +1,93 @@
 //! Error pages and the notice shown where a feature is missing.
 
-use axum::extract::OriginalUri;
+use std::sync::Arc;
+
+use axum::extract::{Extension, OriginalUri};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 
-use crate::styles::CSS;
+use crate::i18n::{Language, Locale};
+use crate::layout::{brand, escape, footer, Document};
+use crate::AppState;
 
-pub(crate) async fn not_found_page() -> (StatusCode, Html<String>) {
+pub(crate) async fn not_found_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    OriginalUri(uri): OriginalUri,
+) -> (StatusCode, Html<String>) {
+    let message = locale.format("errors.not_found.text", &[("path", uri.path())]);
     (
         StatusCode::NOT_FOUND,
         Html(render_error_page(
-            "404 — Not Found",
-            "The page you requested does not exist.",
+            locale,
+            state.developer_pages,
+            "404",
+            locale.text("errors.not_found.title"),
+            &escape(&message),
         )),
     )
 }
 
-pub(crate) async fn fallback_handler(OriginalUri(uri): OriginalUri) -> (StatusCode, Html<String>) {
-    let path = uri.path().to_string();
+/// The session cannot be checked at the moment.
+pub(crate) fn unavailable_page(locale: &'static Locale, developer: bool) -> Response {
     (
-        StatusCode::NOT_FOUND,
+        StatusCode::SERVICE_UNAVAILABLE,
         Html(render_error_page(
-            "404 — Not Found",
-            &format!("No route matches <code>{}</code>.", path),
+            locale,
+            developer,
+            "503",
+            locale.text("errors.unavailable.title"),
+            &escape(locale.text("errors.unavailable.text")),
         )),
-    )
-}
-
-pub(crate) fn unauthorized_page(msg: &str) -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        Html(render_error_page("401 — Unauthorized", msg)),
     )
         .into_response()
 }
 
-pub(crate) fn render_error_page(title: &str, message: &str) -> String {
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{title} - Universus</title>
-  <style>{CSS}</style>
-</head>
-<body>
-  <header>
-    <div class="header-brand"><a href="/">Universus</a></div>
-  </header>
-  <div class="error-page">
-    <h1>{title}</h1>
-    <p>{message}</p>
-    <p style="margin-top:16px"><a href="/">Return to home page</a></p>
-  </div>
-  <footer>Universus &copy; 2026</footer>
-</body>
-</html>"#,
-        title = title,
-        message = message,
-    )
+/// `title` is text, `message` is HTML. The page refers to no address but `/`.
+pub(crate) fn render_error_page(
+    locale: &'static Locale,
+    developer: bool,
+    code: &str,
+    title: &str,
+    message: &str,
+) -> String {
+    let body = format!(
+        r#"<header class="public-header">{brand}</header>
+<main id="content" class="error-page">
+  <p class="error-code" aria-hidden="true">{code}</p>
+  <h1>{title}</h1>
+  <p>{message}</p>
+  <p><a class="button secondary" href="/">{home}</a></p>
+</main>
+{footer}"#,
+        brand = brand("/"),
+        code = escape(code),
+        title = escape(title),
+        home = escape(locale.text("errors.home")),
+        footer = footer(locale, "/", developer),
+    );
+    Document {
+        locale,
+        title,
+        meta: "",
+        attributes: r#"class="public""#,
+        body: &body,
+        script: "site.js",
+    }
+    .render()
 }
 
+/// A page whose feature the API does not offer yet.
 pub(crate) fn contract_gap(title: &str, message: &str, href: &str, action: &str) -> String {
     format!(
-        r#"<section class="notice-card contract-gap" role="note"><span class="eyebrow">Contract status</span><h2>{title}</h2><p>{message}</p><a class="button secondary" href="{href}">{action}</a></section>"#
+        r#"<section class="notice-card contract-gap" role="note"><span class="eyebrow">{{{{errors.not_built}}}}</span><h2>{title}</h2><p>{message}</p><a class="button secondary" href="{href}">{action}</a></section>"#
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n;
     use crate::pages::page_body_for;
     use crate::test_support::*;
     use axum::body::Body;
@@ -78,45 +95,39 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn unknown_route_returns_404() {
-        let app = test_router();
-        let resp = app
-            .oneshot(
-                Request::get("/this-does-not-exist")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("404"));
-    }
-
-    #[tokio::test]
-    async fn explicit_404_route() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/404").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    async fn unknown_routes_are_404_and_name_the_path_escaped() {
+        for path in ["/this-does-not-exist", "/404", "/x&y'z"] {
+            let response = test_router()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let html = String::from_utf8_lossy(&body);
+            assert!(html.contains("404"));
+            assert!(html.contains(&escape(path)), "{path}");
+        }
     }
 
     #[test]
     fn render_error_page_contains_message() {
-        let html = render_error_page("Test Error", "Something went wrong");
-        assert!(html.contains("Test Error"));
-        assert!(html.contains("Something went wrong"));
-        assert!(html.contains("Return to home page"));
+        let html = render_error_page(
+            i18n::default_locale(),
+            false,
+            "418",
+            "Test <Error>",
+            "Something <b>went</b> wrong",
+        );
+        assert!(html.contains("Test &lt;Error&gt;"));
+        assert!(html.contains("Something <b>went</b> wrong"));
+        assert!(html.contains(r#"href="/""#));
     }
 
     #[test]
     fn page_body_for_unknown() {
         let body = page_body_for("Something Random");
         assert!(body.contains("Something Random"));
-        assert!(body.contains("Contract status"));
+        assert!(body.contains("contract-gap"));
         assert!(!body.contains("Content for"));
     }
 }

@@ -16,7 +16,9 @@ use platform_db::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
-use crate::accounts::{AccountRepository, IdentityKeys, RepositoryError, SessionSecurityConfig};
+use crate::accounts::{
+    AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
+};
 use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{
@@ -53,6 +55,9 @@ struct RegisterRequest {
     password: String,
     #[serde(default, alias = "deviceLabel")]
     device_label: Option<String>,
+    /// The first open universe if absent.
+    #[serde(default, alias = "universeId")]
+    universe_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -222,7 +227,12 @@ async fn login_handler(
         Err(error) => return session_repository_error(error),
     }
 
-    let account = match accounts.find_by_email(&email).await {
+    // From here on, for an unknown address as well, on one shard.
+    let on_shard = match accounts.for_email(&email).await {
+        Ok(on_shard) => on_shard,
+        Err(error) => return session_repository_error(error),
+    };
+    let account = match on_shard.find_by_email(&email).await {
         Ok(account) => account,
         Err(error) => return repository_error(error),
     };
@@ -247,14 +257,14 @@ async fn login_handler(
         };
     };
     let second_factor =
-        match confirm_second_factor(&accounts, &security, &account.id, input.code.as_deref()).await
+        match confirm_second_factor(&on_shard, &security, &account.id, input.code.as_deref()).await
         {
             Ok(used) => used,
             Err(rejection) => return rejection.into_response(),
         };
 
     create_session_payload(
-        &accounts,
+        &on_shard,
         &account,
         &security,
         SessionOrigin {
@@ -322,22 +332,37 @@ async fn register_handler(
 
     let password_hash = match hash_password_off_thread(input.password.clone()).await {
         Ok(hash) => hash,
-        Err(KdfError::Saturated) => return kdf_busy(),
+        // Nothing was hashed, and the answer asks the player to try again. An
+        // attempt that did get a slot stays counted, whatever comes of it.
+        Err(KdfError::Saturated) => {
+            return match accounts
+                .refund_auth_registration(&registration_ip_digest)
+                .await
+            {
+                Ok(()) => kdf_busy(),
+                Err(error) => session_repository_error(error),
+            }
+        }
         Err(KdfError::Failed) => return internal_error("Unable to secure account credentials"),
     };
-    let account = match accounts
-        .create(AccountCreateInput {
-            username: username.to_string(),
-            email,
-            password_hash,
-        })
-        .await
-    {
-        Ok(account) => account,
-        Err(RepositoryError::Duplicate) => {
-            return conflict("Username or email is already registered")
+    let account = AccountCreateInput {
+        username: username.to_string(),
+        email,
+        password_hash,
+    };
+    let (accounts, account) = match accounts.register(account, input.universe_id).await {
+        Ok(registered) => registered,
+        Err(RegistrationError::Refused(refused)) => {
+            return refusal(StatusCode::CONFLICT, refused.code, &refused.message)
         }
-        Err(error) => return repository_error(error),
+        Err(RegistrationError::Repository(RepositoryError::Duplicate)) => {
+            return refusal(
+                StatusCode::CONFLICT,
+                "account_exists",
+                "Username or email is already registered",
+            )
+        }
+        Err(RegistrationError::Repository(error)) => return repository_error(error),
     };
     let verification_queued = queue_first_verification(&accounts, &account.id).await;
 
@@ -502,9 +527,19 @@ pub(super) async fn confirm_password(
         .await
         .map_err(repository_error)?
         .ok_or_else(|| unauthorized("Unauthorized"))?;
-    let matches = verify_with_non_enumerating_fallback(Some(&account), password)
-        .await
-        .map_err(kdf_error)?;
+    let matches = match verify_with_non_enumerating_fallback(Some(&account), password).await {
+        Ok(matches) => matches,
+        Err(error) => {
+            // Nothing was checked, and the answer asks the player to try again.
+            if error == KdfError::Saturated {
+                accounts
+                    .refund_auth_attempt(AuthAttemptScope::PasswordConfirmation, &digest)
+                    .await
+                    .map_err(session_repository_error)?;
+            }
+            return Err(kdf_error(error).into());
+        }
+    };
     if !matches {
         return Err(refusal(
             StatusCode::FORBIDDEN,
@@ -598,8 +633,6 @@ pub(super) async fn clear_attempts(
     digest: &[u8],
 ) -> Result<(), Rejection> {
     accounts
-        .durable()
-        .map_err(session_repository_error)?
         .clear_auth_attempts(scope, digest)
         .await
         .map_err(|error| session_repository_error(error).into())
@@ -672,11 +705,15 @@ async fn refresh_handler(
             return service_unavailable("Account service is unavailable");
         }
     };
+    let consumed_token_digest = platform_auth::refresh_token_digest(&input.refresh_token).to_vec();
+    let accounts = match accounts.for_refresh_token(&consumed_token_digest).await {
+        Ok(accounts) => accounts,
+        Err(error) => return session_repository_error(error),
+    };
     let replacement_token = platform_auth::generate_opaque_refresh_token();
     let issue = accounts
         .rotate_auth_refresh_token(AuthRefreshRotateInput {
-            consumed_token_digest: platform_auth::refresh_token_digest(&input.refresh_token)
-                .to_vec(),
+            consumed_token_digest,
             replacement_token_digest: platform_auth::refresh_token_digest(&replacement_token)
                 .to_vec(),
             ip_digest: security.digest_ip(client_block(connect_info.as_ref()).as_deref()),
@@ -1038,42 +1075,204 @@ mod tests {
         assert!(!valid_email("commander@-example.com"));
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn kdf_boundary_caps_work_and_rejects_saturation_without_waiters() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{Condvar, Mutex};
+    /// Holds every hashing slot until it is dropped. One test at a time.
+    struct BusyHasher {
+        release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        tasks: Vec<tokio::task::JoinHandle<Result<(), KdfError>>>,
+        _alone: tokio::sync::MutexGuard<'static, ()>,
+    }
 
-        let started = Arc::new(AtomicUsize::new(0));
-        let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let tasks: Vec<_> = (0..KDF_CONCURRENCY_LIMIT)
-            .map(|_| {
-                let started = Arc::clone(&started);
-                let gate = Arc::clone(&gate);
-                tokio::spawn(async move {
-                    run_kdf(move || {
+    impl BusyHasher {
+        async fn start() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let alone = ALONE.lock().await;
+            let started = Arc::new(AtomicUsize::new(0));
+            let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+            let tasks = (0..KDF_CONCURRENCY_LIMIT)
+                .map(|_| {
+                    let started = Arc::clone(&started);
+                    let release = Arc::clone(&release);
+                    tokio::spawn(run_kdf(move || {
                         started.fetch_add(1, Ordering::SeqCst);
-                        let (lock, wake) = &*gate;
+                        let (lock, wake) = &*release;
                         let mut released = lock.lock().unwrap();
                         while !*released {
                             released = wake.wait(released).unwrap();
                         }
-                    })
-                    .await
+                    }))
                 })
+                .collect();
+            while started.load(Ordering::SeqCst) < KDF_CONCURRENCY_LIMIT {
+                tokio::task::yield_now().await;
+            }
+            Self {
+                release,
+                tasks,
+                _alone: alone,
+            }
+        }
+
+        fn free_slots(&self) {
+            *self.release.0.lock().unwrap() = true;
+            self.release.1.notify_all();
+        }
+
+        /// Frees the slots. The guard returned keeps other tests from taking them.
+        async fn stop(mut self) -> Self {
+            self.free_slots();
+            for task in self.tasks.drain(..) {
+                task.await.unwrap().unwrap();
+            }
+            self
+        }
+    }
+
+    impl Drop for BusyHasher {
+        fn drop(&mut self) {
+            self.free_slots();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn kdf_boundary_caps_work_and_rejects_saturation_without_waiters() {
+        let busy = BusyHasher::start().await;
+        assert_eq!(run_kdf(|| ()).await, Err(KdfError::Saturated));
+        let _alone = busy.stop().await;
+        assert_eq!(run_kdf(|| ()).await, Ok(()));
+    }
+
+    fn sign_up(app: &Router, name: &str) -> impl std::future::Future<Output = StatusCode> {
+        let body = serde_json::json!({
+            "username": name,
+            "email": format!("{name}@example.test"),
+            "password": "Str0ng-Commander-Password"
+        });
+        let request = axum::http::Request::post("/api/auth/register")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let answer = tower::ServiceExt::oneshot(app.clone(), request);
+        async move { answer.await.unwrap().status() }
+    }
+
+    async fn sign_up_together(app: &Router, prefix: &str, count: usize) -> Vec<StatusCode> {
+        let tasks: Vec<_> = (0..count)
+            .map(|number| {
+                let app = app.clone();
+                let name = format!("{prefix}{number}");
+                tokio::spawn(sign_up(&app, &name))
             })
             .collect();
-
-        while started.load(Ordering::SeqCst) < KDF_CONCURRENCY_LIMIT {
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(run_kdf(|| ()).await, Err(KdfError::Saturated));
-
-        let (lock, wake) = &*gate;
-        *lock.lock().unwrap() = true;
-        wake.notify_all();
-
+        let mut answers = Vec::new();
         for task in tasks {
-            task.await.unwrap().unwrap();
+            answers.push(task.await.unwrap());
         }
+        answers
+    }
+
+    /// The limit is the default, five from one address.
+    async fn busy_answers_are_given_back(accounts: AccountRepository) {
+        let app = router().layer(Extension(accounts));
+        let busy = BusyHasher::start().await;
+        for attempt in 0..12 {
+            assert_eq!(
+                sign_up(&app, "Patient").await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "attempt {attempt}"
+            );
+        }
+        // While five are under way a sixth has to wait, which costs nothing.
+        for answer in sign_up_together(&app, "Busy", 20).await {
+            assert!(
+                answer == StatusCode::SERVICE_UNAVAILABLE
+                    || answer == StatusCode::TOO_MANY_REQUESTS,
+                "{answer}"
+            );
+        }
+        assert_eq!(
+            sign_up(&app, "Patient").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let _alone = busy.stop().await;
+
+        // With slots free, exactly five get one, together or one by one, and a
+        // refused name is one of them.
+        assert_eq!(sign_up(&app, "Patient").await, StatusCode::OK);
+        assert_eq!(sign_up(&app, "Patient").await, StatusCode::CONFLICT);
+        let mut hashed = 2;
+        for round in 0..20 {
+            let answers = sign_up_together(&app, &format!("Crowd{round}n"), 12).await;
+            hashed += answers
+                .iter()
+                .filter(|answer| **answer == StatusCode::OK)
+                .count();
+            assert!(hashed <= 5, "{hashed} passed the limit of 5");
+            if answers
+                .iter()
+                .all(|answer| *answer == StatusCode::TOO_MANY_REQUESTS)
+            {
+                break;
+            }
+        }
+        assert_eq!(hashed, 5);
+        assert_eq!(sign_up(&app, "Late").await, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_registration_refused_as_busy_does_not_count_in_the_database() {
+        let db = platform_testkit::TestDatabase::create().await;
+        busy_answers_are_given_back(AccountRepository::from_environment(Some(db.database()))).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_password_not_checked_because_of_load_does_not_count() {
+        async fn confirm(accounts: &AccountRepository, id: &str, password: &str) -> StatusCode {
+            let security = SessionSecurityConfig::from_environment().unwrap();
+            match confirm_password(accounts, &security, id, password).await {
+                Ok(_) => StatusCode::OK,
+                Err(rejection) => rejection.into_response().status(),
+            }
+        }
+        const RIGHT: &str = "Str0ng-Commander-Password";
+        let db = platform_testkit::TestDatabase::create().await;
+        let accounts = AccountRepository::from_environment(Some(db.database()));
+        let quiet = BusyHasher::start().await.stop().await;
+        let account = db
+            .database()
+            .register_account_with_starting_state(AccountCreateInput {
+                username: "Patient".to_string(),
+                email: "patient@example.test".to_string(),
+                password_hash: hash_password_off_thread(RIGHT.to_string()).await.unwrap(),
+            })
+            .await
+            .unwrap();
+        drop(quiet);
+        let limit = CONFIRMATION_LIMIT.attempt_limit;
+
+        let busy = BusyHasher::start().await;
+        for _ in 0..limit * 2 {
+            assert_eq!(
+                confirm(&accounts, &account.id, RIGHT).await,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        let _alone = busy.stop().await;
+        for _ in 0..limit {
+            assert_eq!(
+                confirm(&accounts, &account.id, "Wrong-Password-1").await,
+                StatusCode::FORBIDDEN
+            );
+        }
+        assert_eq!(
+            confirm(&accounts, &account.id, RIGHT).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_registration_refused_as_busy_does_not_count_in_memory() {
+        busy_answers_are_given_back(AccountRepository::in_memory()).await;
     }
 }

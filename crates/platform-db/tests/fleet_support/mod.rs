@@ -58,6 +58,20 @@ impl World {
                 .expect("register player");
             universe_id = account.universe_id;
             let user_id = account.id.parse::<i32>().unwrap();
+            // Neighbours, so that flights are short and always cost the same.
+            client
+                .execute(
+                    "UPDATE planets AS home SET galaxy = 1, system = 1, position = (
+                     SELECT MIN(place) FROM generate_series(1, 15) AS place
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM planets AS other
+                         WHERE other.universe_id = home.universe_id AND other.galaxy = 1
+                           AND other.system = 1 AND other.position = place))
+                 WHERE user_id = $1",
+                    &[&user_id],
+                )
+                .await
+                .unwrap();
             let planet = client
                 .query_one(
                     "SELECT id, galaxy, system, position FROM planets WHERE user_id = $1",

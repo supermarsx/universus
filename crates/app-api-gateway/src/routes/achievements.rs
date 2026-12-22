@@ -1,12 +1,14 @@
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use axum::extract::{Path, Query};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use game_achievements::{default_catalog, AchievementStore, Catalog};
 use serde::Deserialize;
 
+use crate::accounts::AccountRepository;
 use crate::auth_guard::BearerToken;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
@@ -16,9 +18,15 @@ fn catalog() -> &'static Catalog {
     CATALOG.get_or_init(default_catalog)
 }
 
-fn store() -> &'static Mutex<AchievementStore> {
-    static STORE: OnceLock<Mutex<AchievementStore>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(AchievementStore::default()))
+/// Every shard numbers its accounts itself, so each has its own store.
+fn with_store<T>(accounts: &AccountRepository, work: impl FnOnce(&mut AchievementStore) -> T) -> T {
+    static STORES: OnceLock<Mutex<HashMap<String, AchievementStore>>> = OnceLock::new();
+    let shard_id = accounts.shard().map_or("", |shard| shard.shard_id());
+    let mut stores = STORES
+        .get_or_init(Default::default)
+        .lock()
+        .expect("achievements store poisoned");
+    work(stores.entry(shard_id.to_string()).or_default())
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,46 +142,54 @@ async fn hall_of_fame_handler(Query(query): Query<HallOfFameQuery>) -> Response 
 
 async fn list_user_achievements_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path(user_id): Path<i64>,
 ) -> Response {
     if user_id <= 0 {
         return bad_request("Invalid user id");
     }
-    let state = store().lock().expect("achievements store poisoned");
-    success(state.list_user_achievements(catalog(), user_id))
+    success(with_store(&accounts, |state| {
+        state.list_user_achievements(catalog(), user_id)
+    }))
 }
 
 async fn list_user_badges_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path(user_id): Path<i64>,
 ) -> Response {
     if user_id <= 0 {
         return bad_request("Invalid user id");
     }
-    let state = store().lock().expect("achievements store poisoned");
-    success(state.list_user_badges(catalog(), user_id))
+    success(with_store(&accounts, |state| {
+        state.list_user_badges(catalog(), user_id)
+    }))
 }
 
 async fn list_user_rewards_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path(user_id): Path<i64>,
 ) -> Response {
     if user_id <= 0 {
         return bad_request("Invalid user id");
     }
-    let state = store().lock().expect("achievements store poisoned");
-    success(state.list_user_rewards(catalog(), user_id))
+    success(with_store(&accounts, |state| {
+        state.list_user_rewards(catalog(), user_id)
+    }))
 }
 
 async fn award_achievement_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path((user_id, achievement_id)): Path<(i64, i64)>,
 ) -> Response {
     if user_id <= 0 || achievement_id <= 0 {
         return bad_request("Invalid user or achievement id");
     }
-    let mut state = store().lock().expect("achievements store poisoned");
-    if !state.award_achievement(catalog(), user_id, achievement_id) {
+    if !with_store(&accounts, |state| {
+        state.award_achievement(catalog(), user_id, achievement_id)
+    }) {
         return bad_request("Achievement not found");
     }
     success(serde_json::json!({ "success": true }))
@@ -181,13 +197,15 @@ async fn award_achievement_handler(
 
 async fn award_badge_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path((user_id, badge_id)): Path<(i64, i64)>,
 ) -> Response {
     if user_id <= 0 || badge_id <= 0 {
         return bad_request("Invalid user or badge id");
     }
-    let mut state = store().lock().expect("achievements store poisoned");
-    if !state.award_badge(catalog(), user_id, badge_id) {
+    if !with_store(&accounts, |state| {
+        state.award_badge(catalog(), user_id, badge_id)
+    }) {
         return bad_request("Badge not found");
     }
     success(serde_json::json!({ "success": true }))
@@ -195,13 +213,15 @@ async fn award_badge_handler(
 
 async fn award_reward_handler(
     BearerToken(_token): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Path((user_id, reward_id)): Path<(i64, i64)>,
 ) -> Response {
     if user_id <= 0 || reward_id <= 0 {
         return bad_request("Invalid user or reward id");
     }
-    let mut state = store().lock().expect("achievements store poisoned");
-    if !state.award_reward(catalog(), user_id, reward_id) {
+    if !with_store(&accounts, |state| {
+        state.award_reward(catalog(), user_id, reward_id)
+    }) {
         return bad_request("Reward not found");
     }
     success(serde_json::json!({ "success": true }))

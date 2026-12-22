@@ -1,9 +1,10 @@
 //! Worlds that always turn the same face to their star. Either a thawed sea
-//! in a shell of ice, or a baked desert with a green ring at the edge of day.
+//! in a shell of ice, or a baked desert with a green ring before the ice.
+//! Both are built in rings around the point under the star, like an eye.
 
 use super::super::atmosphere::AtmosphereModel;
 use super::super::clouds::CloudStyle;
-use super::super::features::{gullies, plates};
+use super::super::features::{gullies, plates, towns};
 use super::super::noise::{eroded_fbm, fbm, ridged, warp, Lod};
 use super::super::{substellar_point, Rolls};
 use super::{hex, GlobeSpec, Material, Relief, SurfaceModel, Tints};
@@ -18,6 +19,10 @@ struct Eyeball {
     thaw: f32,
     desert: bool,
     sea: f32,
+    /// How much land rises between the open sea and the ice.
+    rim: f32,
+    /// Burnt or salt-covered ground in the middle of a desert.
+    pan: Vec3,
     deep: Vec3,
     shelf: Vec3,
     sand: Vec3,
@@ -25,6 +30,16 @@ struct Eyeball {
     green: Vec3,
     ice: Vec3,
     blue: Vec3,
+}
+
+/// The middle of the eye. It lies between the point under the star and the
+/// viewer: strictly under the star it would slip over the edge of the disc in
+/// all but the full phase, and with it all that makes these worlds special.
+fn eye_centre(sun: Vec3) -> Vec3 {
+    let towards = 0.80 + 0.30 * (sun.z - 0.68).clamp(-1.4, 0.32);
+    let aside = (sun.x * sun.x + sun.y * sun.y).sqrt().max(1e-3);
+    let reach = (1.0 - towards * towards).sqrt() / aside;
+    Vec3::new(sun.x * reach, sun.y * reach, towards)
 }
 
 pub(super) fn spec(profile: &PlanetVisualProfile, sun: Vec3) -> GlobeSpec {
@@ -41,20 +56,23 @@ pub(super) fn spec(profile: &PlanetVisualProfile, sun: Vec3) -> GlobeSpec {
         (0xC8A878, 0x9A6038, 0x5A5A2C),
         (0xB07850, 0x74382A, 0x4C3C5A),
     ];
+    let pans = [0x35241F, 0xE6DAC2, 0x4A2018, 0x2A2A30];
     let (deep, shelf) = seas[rolls.pick(seas.len())];
     let (sand, rust, green) = lands[rolls.pick(lands.len())];
     GlobeSpec {
         surface: Box::new(Eyeball {
             seed: profile.seed as u32 ^ (profile.seed >> 32) as u32,
             offset: rolls.offset(),
-            star: substellar_point(profile, sun),
+            star: substellar_point(profile, eye_centre(sun)),
             thaw: if desert {
-                rolls.range(0.02, 0.14)
+                rolls.range(0.42, 0.54)
             } else {
-                rolls.range(0.56, 0.74)
+                rolls.range(0.58, 0.74)
             },
             desert,
             sea: rolls.range(-0.10, 0.22),
+            rim: rolls.range(-0.10, 0.34),
+            pan: hex(pans[rolls.pick(pans.len())]),
             deep: hex(deep),
             shelf: hex(shelf),
             sand: hex(sand),
@@ -113,9 +131,17 @@ impl SurfaceModel for Eyeball {
         let warm = p.dot(self.star) + fbm(q, 2.6, 6, 0.55, s ^ 0x03, lod) * 0.13 - self.thaw;
         let (hills, gradient) = eroded_fbm(q, 4.0, 9, 0.52, s ^ 0x04, lod);
         let crests = ridged(q, 4.6, 7, 0.52, s ^ 0x05, lod);
-        let above = crust - self.sea;
+        // 1 in the middle of the eye, 0 where the ice begins.
+        let inward = warm / (1.0 - self.thaw);
+        let above = if self.desert {
+            // Lakes only gather near the ice, where the air is cool.
+            crust - self.sea + smoothstep(0.18, 0.42, inward) * 1.2
+        } else {
+            let open = smoothstep(0.25, 0.60, inward);
+            crust - self.sea + self.rim * (1.0 - open) - 0.42 * open
+        };
         let land = if self.desert {
-            smoothstep(-0.36, -0.34, above)
+            smoothstep(-0.26, -0.24, above)
         } else {
             smoothstep(0.0, 0.012, above)
         };
@@ -172,17 +198,30 @@ impl SurfaceModel for Eyeball {
         let depth = (-above).max(0.0) + 0.02;
         let sea = self.shelf.lerp(self.deep, smoothstep(0.0, 0.16, depth));
         let sea = sea.lerp(self.shelf, smoothstep(0.16, 0.0, warm) * 0.35);
+        let inward = warm / (1.0 - self.thaw);
         let mut ground = self.sand.lerp(self.rust, smoothstep(-0.1, 0.5, drift));
         ground = ground.lerp(self.rust * 0.55, smoothstep(0.35, 0.95, slope) * 0.55);
         let belt = if self.desert {
-            smoothstep(0.46, 0.20, warm + drift * 0.12)
+            smoothstep(0.42, 0.24, inward + drift * 0.10)
         } else {
             smoothstep(0.02, 0.30, 0.42 - above + drift * 0.3)
         };
         ground = ground.lerp(self.green, belt * 0.85);
+        if self.desert {
+            let burnt = smoothstep(0.62, 0.78, inward + drift * 0.16 + grain * 0.03);
+            // A pale pan needs darker ground around it.
+            let pale = smoothstep(0.3, 0.6, self.pan.y);
+            let around = smoothstep(0.30, 0.50, inward) * pale * 0.75;
+            ground = ground.lerp(self.rust, around);
+            ground = ground.lerp(self.pan * (1.0 + drift * 0.35), burnt * 0.88);
+        }
         let open = sea.lerp(ground, land);
         let frost = ice.max(smoothstep(0.05, -0.02, warm + grain * 0.03) * land);
+        // People live along the thaw line, which draws the eye at night too.
+        let mild = smoothstep(-0.16, 0.04, inward) * smoothstep(0.42, 0.16, inward);
+        let lit = towns(base, mild * 0.8, s ^ 0x31, lod);
         Material {
+            lights: Vec3::new(1.0, 0.62, 0.28) * (lit * 1.7 + mild * mild * 0.06),
             water: (1.0 - land) * (1.0 - frost),
             ..Material::matte(open.lerp(snow, frost) * (1.0 + grain * 0.13))
         }

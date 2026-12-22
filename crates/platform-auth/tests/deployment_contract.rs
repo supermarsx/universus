@@ -82,7 +82,7 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
     let gateway = service_block(&compose, "rust-api-gateway");
     for required in [
         "AUTH_TOKEN_ISSUER: \"true\"",
-        "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker",
+        "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker,app-admin-web",
         "AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?",
         "AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?",
     ] {
@@ -173,6 +173,10 @@ fn compose_provisions_distinct_least_privilege_worker_credentials() {
                 "UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}"
             ),
         "production cookies must remain Secure by default"
+    );
+    assert!(
+        frontend.contains("REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004\n"),
+        "the site passes live updates on from the realtime gateway"
     );
 }
 

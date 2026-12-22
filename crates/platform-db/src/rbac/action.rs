@@ -1,0 +1,351 @@
+//! The one way to change something as staff.
+
+use deadpool_postgres::Transaction;
+use platform_auth::Permission;
+use serde_json::Value;
+
+use super::audit_log::{insert_entry, AuditEntry};
+use super::StaffError;
+use crate::Database;
+
+/// Held shared by every staff action and exclusively by changes of roles, so an
+/// action never runs on a permission that is being taken away.
+const STAFF_RBAC_LOCK: i64 = 7_614_882_137;
+
+/// Who acts. The guard of the admin API builds it; handlers pass it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffActor {
+    identity: Identity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Identity {
+    Session {
+        user_id: i32,
+        session_id: String,
+        address: Option<String>,
+    },
+    Host,
+}
+
+impl StaffActor {
+    pub fn session(user_id: i32, session_id: &str, address: Option<String>) -> Self {
+        Self {
+            identity: Identity::Session {
+                user_id,
+                session_id: session_id.to_string(),
+                address,
+            },
+        }
+    }
+
+    /// Someone with a shell on the server. Only the local command uses this.
+    pub(super) fn host() -> Self {
+        Self {
+            identity: Identity::Host,
+        }
+    }
+
+    pub fn user_id(&self) -> Option<i32> {
+        match &self.identity {
+            Identity::Session { user_id, .. } => Some(*user_id),
+            Identity::Host => None,
+        }
+    }
+
+    pub fn address(&self) -> Option<&str> {
+        match &self.identity {
+            Identity::Session { address, .. } => address.as_deref(),
+            Identity::Host => None,
+        }
+    }
+
+    pub(super) fn session_id(&self) -> Option<&str> {
+        match &self.identity {
+            Identity::Session { session_id, .. } => Some(session_id),
+            Identity::Host => None,
+        }
+    }
+
+    pub(super) fn source(&self) -> &'static str {
+        match &self.identity {
+            Identity::Session { .. } => "admin",
+            Identity::Host => "host",
+        }
+    }
+}
+
+/// What an action is done to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffTarget {
+    pub(super) kind: &'static str,
+    pub(super) id: String,
+    /// The permission must cover this universe. `None` needs a permission that
+    /// is not limited to a universe.
+    pub(super) universe_id: Option<i64>,
+    /// Set when the target is a player account: nobody acts on their own.
+    pub(super) player_id: Option<i32>,
+}
+
+impl StaffTarget {
+    pub fn player(universe_id: i64, user_id: i32) -> Self {
+        Self {
+            kind: "player",
+            id: user_id.to_string(),
+            universe_id: Some(universe_id),
+            player_id: Some(user_id),
+        }
+    }
+
+    /// Something else inside one universe, such as a fleet or a report. Name
+    /// the owner, if there is one, so that staff cannot act on their own.
+    pub fn in_universe(
+        universe_id: i64,
+        kind: &'static str,
+        id: impl ToString,
+        owner: Option<i32>,
+    ) -> Self {
+        Self {
+            kind,
+            id: id.to_string(),
+            universe_id: Some(universe_id),
+            player_id: owner,
+        }
+    }
+
+    /// Something that belongs to no universe, such as a setting or a role.
+    pub fn platform(kind: &'static str, id: impl ToString) -> Self {
+        Self {
+            kind,
+            id: id.to_string(),
+            universe_id: None,
+            player_id: None,
+        }
+    }
+}
+
+/// What is about to be done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaffActionSpec {
+    /// Lower case with dots, for example `player.ban`.
+    pub name: &'static str,
+    pub permission: Permission,
+    /// Needs a recent sign-in proof (ADM-009) and a reason.
+    pub destructive: bool,
+    pub target: StaffTarget,
+    pub reason: Option<String>,
+}
+
+/// An authorized staff action: one transaction that ends with an audit entry.
+///
+/// [`begin`](Self::begin) checks, inside the transaction, that the admin
+/// session is still open, that the permission is still held for the target's
+/// universe, that a destructive action has a recent step-up and a reason, and
+/// that nobody acts on their own account. [`finish`](Self::finish) writes the
+/// entry and commits both. If the entry cannot be written, nothing is
+/// committed. An action that is dropped, for example by `?`, is rolled back.
+///
+/// ```ignore
+/// pub async fn rename_player(
+///     &self, actor: &StaffActor, universe_id: i64, user_id: i32, name: &str, reason: &str,
+/// ) -> Result<(), StaffError> {
+///     let mut client = self.pool.get().await?;
+///     let action = StaffAction::begin(&mut client, actor, StaffActionSpec {
+///         name: "player.rename",
+///         permission: Permission::UserWrite,
+///         destructive: true,
+///         target: StaffTarget::player(universe_id, user_id),
+///         reason: Some(reason.to_string()),
+///     }).await?;
+///     let Some(row) = action.transaction().query_opt(
+///         "SELECT display_name FROM users WHERE id = $1 AND universe_id = $2 FOR UPDATE",
+///         &[&user_id, &universe_id],
+///     ).await? else {
+///         return Err(action.refuse(StaffError::NotFound).await);
+///     };
+///     action.transaction().execute(
+///         "UPDATE users SET display_name = $2 WHERE id = $1", &[&user_id, &name],
+///     ).await?;
+///     let old: String = row.get(0);
+///     action.finish(Some(json!({"displayName": old})), Some(json!({"displayName": name}))).await
+/// }
+/// ```
+///
+/// Use `refuse` for a refusal that should be on record, and `?` for outages.
+pub struct StaffAction<'a> {
+    transaction: Transaction<'a>,
+    actor: &'a StaffActor,
+    roles: Vec<String>,
+    spec: StaffActionSpec,
+}
+
+impl<'a> StaffAction<'a> {
+    pub async fn begin(
+        client: &'a mut deadpool_postgres::Client,
+        actor: &'a StaffActor,
+        spec: StaffActionSpec,
+    ) -> Result<StaffAction<'a>, StaffError> {
+        Self::start(client, actor, spec, false).await
+    }
+
+    /// For changes of roles and grants: no other action runs meanwhile.
+    pub(super) async fn begin_exclusive(
+        client: &'a mut deadpool_postgres::Client,
+        actor: &'a StaffActor,
+        spec: StaffActionSpec,
+    ) -> Result<StaffAction<'a>, StaffError> {
+        Self::start(client, actor, spec, true).await
+    }
+
+    async fn start(
+        client: &'a mut deadpool_postgres::Client,
+        actor: &'a StaffActor,
+        mut spec: StaffActionSpec,
+        exclusive: bool,
+    ) -> Result<StaffAction<'a>, StaffError> {
+        spec.reason = spec
+            .reason
+            .map(|reason| reason.trim().to_string())
+            .filter(|reason| !reason.is_empty());
+        let transaction = client.transaction().await?;
+        // Separate statement: the checks below must see what was committed
+        // while this one waited.
+        transaction
+            .execute(
+                "SELECT CASE WHEN $2 THEN pg_advisory_xact_lock($1)
+                             ELSE pg_advisory_xact_lock_shared($1) END,
+                        set_config('app.staff_audited', 'yes', TRUE)",
+                &[&STAFF_RBAC_LOCK, &exclusive],
+            )
+            .await?;
+        let mut action = Self {
+            transaction,
+            actor,
+            roles: Vec::new(),
+            spec,
+        };
+        match action.check().await {
+            Ok(()) => Ok(action),
+            Err(error @ StaffError::Database(_)) => Err(error),
+            Err(refusal) => Err(action.refuse(refusal).await),
+        }
+    }
+
+    async fn check(&mut self) -> Result<(), StaffError> {
+        if let (Some(user_id), Some(session_id)) = (self.actor.user_id(), self.actor.session_id()) {
+            let row = self
+                .transaction
+                .query_opt(
+                    "SELECT staff_can(session.user_id, $3, $4) AS allowed,
+                            LEAST(session.authenticated_at, session.second_factor_at)
+                                >= now() - make_interval(secs => settings.step_up_seconds)
+                                AND session.second_factor_at IS NOT NULL AS proved,
+                            ARRAY(SELECT roles.name::TEXT FROM staff_role_grants AS held
+                                  JOIN roles ON roles.id = held.role_id
+                                  WHERE held.user_id = session.user_id
+                                    AND (held.expires_at IS NULL OR held.expires_at > now())
+                                  ORDER BY 1) AS roles
+                     FROM auth_sessions AS session
+                     CROSS JOIN staff_security_settings AS settings
+                     WHERE session.session_id = $1 AND session.user_id = $2
+                       AND session.revoked_at IS NULL AND session.expires_at > now()
+                       AND staff_session_is_open(session.session_id)",
+                    &[
+                        &session_id,
+                        &user_id,
+                        &self.spec.target.universe_id,
+                        &self.spec.permission.as_str(),
+                    ],
+                )
+                .await?
+                .ok_or(StaffError::SessionRequired)?;
+            self.roles = row.get("roles");
+            if !row.get::<_, bool>("allowed") {
+                return Err(StaffError::PermissionDenied);
+            }
+            if self.spec.destructive && row.get::<_, Option<bool>>("proved") != Some(true) {
+                return Err(StaffError::StepUpRequired);
+            }
+            if self.spec.target.player_id == Some(user_id) {
+                return Err(StaffError::OwnAccount);
+            }
+        }
+        match &self.spec.reason {
+            None if self.spec.destructive => Err(StaffError::Invalid("reason_required")),
+            Some(reason) if reason.chars().count() > 500 => {
+                Err(StaffError::Invalid("reason_too_long"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn transaction(&self) -> &Transaction<'a> {
+        &self.transaction
+    }
+
+    /// Names the target once it is known, for example a row just created.
+    pub fn set_target_id(&mut self, id: impl ToString) {
+        self.spec.target.id = id.to_string();
+    }
+
+    /// Writes the audit entry and commits it together with the change.
+    ///
+    /// Put account numbers into the states, not names or addresses. Fields
+    /// whose name suggests a secret are blanked.
+    pub async fn finish(
+        self,
+        before: Option<Value>,
+        after: Option<Value>,
+    ) -> Result<(), StaffError> {
+        self.write(before, after, None).await?;
+        Ok(self.transaction.commit().await?)
+    }
+
+    /// Undoes everything, puts the refusal on record and returns it.
+    pub async fn refuse(self, error: StaffError) -> StaffError {
+        let recorded = async {
+            self.transaction.batch_execute("ROLLBACK; BEGIN").await?;
+            self.write(None, None, Some(error.code())).await?;
+            Ok::<_, StaffError>(self.transaction.commit().await?)
+        };
+        match recorded.await {
+            Ok(()) => error,
+            Err(cause) => cause,
+        }
+    }
+
+    async fn write(
+        &self,
+        before: Option<Value>,
+        after: Option<Value>,
+        refusal: Option<&str>,
+    ) -> Result<(), StaffError> {
+        insert_entry(
+            &*self.transaction,
+            AuditEntry {
+                actor: self.actor,
+                roles: &self.roles,
+                action: self.spec.name,
+                target_type: self.spec.target.kind,
+                target_id: &self.spec.target.id,
+                universe_id: self.spec.target.universe_id,
+                reason: self
+                    .spec
+                    .reason
+                    .as_deref()
+                    .filter(|reason| reason.chars().count() <= 500),
+                before,
+                after,
+                refusal,
+            },
+        )
+        .await
+    }
+}
+
+impl Database {
+    /// A connection for [`StaffAction::begin`].
+    pub async fn staff_connection(&self) -> Result<deadpool_postgres::Client, StaffError> {
+        Ok(self.pool.get().await?)
+    }
+}

@@ -1,5 +1,6 @@
 use axum::routing::{get, post};
 use axum::Router;
+use platform_auth::Permission;
 
 use crate::auth::{AdminPolicy, RoutePolicy};
 use crate::response::not_implemented;
@@ -9,17 +10,17 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new(
         "GET",
         "/api/admin/tenants/:tenant_id/migrations",
-        AdminPolicy::Admin,
+        AdminPolicy::requires(Permission::ServerMigrations),
     ),
     RoutePolicy::new(
         "POST",
         "/api/admin/tenants/:tenant_id/migrations/run",
-        AdminPolicy::Admin,
+        AdminPolicy::destructive(Permission::ServerMigrations),
     ),
     RoutePolicy::new(
         "POST",
         "/api/admin/tenants/:tenant_id/migrations/rollback",
-        AdminPolicy::Admin,
+        AdminPolicy::destructive(Permission::ServerMigrations),
     ),
 ];
 

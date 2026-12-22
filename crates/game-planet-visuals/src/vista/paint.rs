@@ -153,7 +153,9 @@ impl Scene {
             if d < 1.0 && shore > 0.002 {
                 let paved = smoothstep(1.0, 0.8, d);
                 let grey = Vec3::splat(0.15 + noise(p * 14.0, s ^ 0x86) * 0.03);
-                let road = f32::from(u8::from(!town.domes && on_street(place)));
+                // Streets end at a quay. Low spits between water carry none.
+                let quay = smoothstep(0.011, 0.015, shore);
+                let road = f32::from(u8::from(!town.domes && on_street(place))) * quay;
                 let grey = grey.lerp(Vec3::new(0.085, 0.088, 0.095), road);
                 colour = colour.lerp(grey, paved * (0.55 + 0.35 * road));
                 glow += traffic(place, s, 0.42 / lod.max_frequency) * (road * lamps * paved);
@@ -161,7 +163,7 @@ impl Scene {
                 let lane = if town.domes {
                     0.25
                 } else {
-                    street_light(place)
+                    street_light(place) * (0.25 + 0.75 * quay)
                 };
                 glow += Vec3::new(1.0, 0.62, 0.30) * (lamps * paved * lane * (0.25 + core * 0.75));
             }

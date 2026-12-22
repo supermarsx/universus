@@ -1,0 +1,77 @@
+/* Colours come from the planet art: the violet-black of space, dusty cloud
+   tops, and the thin warm light along a planet's edge. Text on any surface has
+   a contrast of at least 4.5 to 1, control borders 3 to 1. */
+@font-face {
+  font-family: Archivo;
+  src: url(static:archivo.woff2) format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  --void: #08080f;
+  --deck: #0c0c15;
+  --surface: #11111c;
+  --raised: #1a1a29;
+  --hover: #232336;
+  --line: #29293c;
+  --line-strong: #74729a;
+  --shade: #050509cc;
+
+  --text: #ece7e4;
+  --muted: #aaa5b8;
+
+  --sun: #f3c8a4;
+  --sun-bright: #ffddc0;
+  --on-sun: #24140a;
+  --ice: #b8bef8;
+  --limb: #f3c8a466;
+  --glow: #f3c8a41f;
+  --star: #ece7e459;
+  --tint: #b8bef814;
+  /* A surface catches a little light along its upper edge. */
+  --lit: linear-gradient(#ffffff09, #ffffff00 7rem);
+  --edge: #b8bef82e;
+  --more: #b8bef838;
+
+  --good: #8ad6ac;
+  --warn: #f1c768;
+  --danger: #ff978c;
+  --good-tint: #8ad6ac1c;
+  --warn-tint: #f1c7681c;
+  --danger-tint: #ff978c1c;
+
+  --metal: #c9c4cf;
+  --crystal: #97cdf2;
+  --deuterium: #82d8bf;
+  --energy: #f1c768;
+  --dark-matter: #cba9f2;
+
+  /* Type: small, body, section, page. */
+  --text-xs: .75rem;
+  --text-s: .8125rem;
+  --text-m: .9375rem;
+  --text-l: 1.125rem;
+  --text-xl: clamp(1.5rem, 1.2rem + 1vw, 1.875rem);
+
+  /* Space: inside a control, between controls, between groups. */
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2.5rem;
+
+  --deck-height: 4rem;
+  --gap: 1rem;
+  --pad: clamp(.875rem, 1.6vw, 1.25rem);
+  --radius: 3px;
+  --wide: 118%;
+  --narrow: 88%;
+
+  font-family: Archivo, "Segoe UI", system-ui, sans-serif;
+  font-size: 100%;
+}

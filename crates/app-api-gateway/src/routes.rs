@@ -32,7 +32,7 @@ mod shipyard;
 mod shop;
 mod shop_enhanced;
 mod themes;
-mod universe;
+pub(crate) mod universe;
 mod users;
 
 use axum::http::{header, HeaderValue, StatusCode};

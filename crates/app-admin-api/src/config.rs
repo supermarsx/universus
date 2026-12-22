@@ -1,17 +1,42 @@
 use axum::routing::{get, post};
 use axum::Router;
+use platform_auth::Permission;
 
 use crate::auth::{AdminPolicy, RoutePolicy};
 use crate::response::not_implemented;
 use crate::state::AppState;
 
 pub const POLICIES: &[RoutePolicy] = &[
-    RoutePolicy::new("GET", "/api/admin/settings", AdminPolicy::Admin),
-    RoutePolicy::new("POST", "/api/admin/settings", AdminPolicy::Admin),
-    RoutePolicy::new("PATCH", "/api/admin/settings", AdminPolicy::Admin),
-    RoutePolicy::new("GET", "/api/admin/maintenance", AdminPolicy::Admin),
-    RoutePolicy::new("POST", "/api/admin/maintenance/start", AdminPolicy::Admin),
-    RoutePolicy::new("POST", "/api/admin/maintenance/stop", AdminPolicy::Admin),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/settings",
+        AdminPolicy::requires(Permission::GameConfigRead),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/settings",
+        AdminPolicy::requires(Permission::GameConfig),
+    ),
+    RoutePolicy::new(
+        "PATCH",
+        "/api/admin/settings",
+        AdminPolicy::requires(Permission::GameConfig),
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/maintenance",
+        AdminPolicy::requires(Permission::GameConfigRead),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/maintenance/start",
+        AdminPolicy::requires(Permission::GameConfig),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/maintenance/stop",
+        AdminPolicy::requires(Permission::GameConfig),
+    ),
 ];
 
 pub fn router() -> Router<AppState> {

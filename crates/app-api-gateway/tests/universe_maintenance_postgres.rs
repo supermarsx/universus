@@ -1,0 +1,198 @@
+//! Maintenance stops every route of play, not only the map (UNI-006), and a
+//! universe that is closed or in maintenance takes no new players (UNI-005).
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::http::StatusCode;
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use signed_in::{call, router, sign_in, Actor};
+
+const PASSWORD: &str = "CorrectHorse1";
+
+/// Somebody without an account; the token is of no use to these routes.
+fn visitor() -> Actor {
+    Actor {
+        id: 0,
+        token: "none".to_string(),
+    }
+}
+
+fn registration(name: &str, universe_id: Option<i64>) -> Value {
+    let mut body = json!({"username": name, "email": format!("{name}@example.com"),
+                          "password": PASSWORD});
+    if let Some(universe_id) = universe_id {
+        body["universeId"] = universe_id.into();
+    }
+    body
+}
+
+#[tokio::test]
+async fn maintenance_blocks_play_and_not_staff_or_account_routes() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let admin = sign_in(&db, "Admin", "superadmin").await;
+    let ada = sign_in(&db, "Ada", "player").await;
+    let start = "/api/universe/1/maintenance/start";
+    let (status, _) = call(&app, "POST", start, &admin, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    for (method, uri) in [
+        ("GET", "/api/planets"),
+        ("GET", "/api/notifications"),
+        ("GET", "/api/galaxy"),
+        ("GET", "/api/research"),
+        ("POST", "/api/fleet/send"),
+        ("POST", "/api/planets/1/build"),
+        ("POST", "/api/account/vacation/start"),
+    ] {
+        let body = (method == "POST").then(|| json!({}));
+        let (status, answer) = call(&app, method, uri, &ada, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {answer}");
+        assert_eq!(answer["code"], "universe_maintenance", "{uri}");
+        if method == "GET" {
+            let (status, answer) = call(&app, method, uri, &admin, None).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {answer}");
+        }
+    }
+    for uri in [
+        "/api/universe",
+        "/api/auth/me",
+        "/api/auth/sessions",
+        "/api/users/me",
+        "/api/privacy/requests",
+        "/api/privacy/consents",
+    ] {
+        let (status, body) = call(&app, "GET", uri, &ada, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    }
+
+    // Nobody signs up, but those who have an account sign in and out.
+    let register = "/api/auth/register";
+    for (wanted, code) in [
+        (Some(1), "universe_maintenance"),
+        (None, "no_universe_open"),
+    ] {
+        let body = Some(registration("Late", wanted));
+        let (status, answer) = call(&app, "POST", register, &visitor(), body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(answer["code"], code, "{answer}");
+    }
+    let stop = "/api/universe/1/maintenance/stop";
+    let (status, _) = call(&app, "POST", stop, &admin, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let body = Some(registration("Bea", Some(1)));
+    let (status, answer) = call(&app, "POST", register, &visitor(), body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    call(&app, "POST", start, &admin, Some(json!({}))).await;
+    let login = json!({"email": "bea@example.com", "password": PASSWORD});
+    let (status, answer) = call(&app, "POST", "/api/auth/login", &visitor(), Some(login)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _) = call(&app, "POST", "/api/auth/logout", &ada, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "GET", "/api/auth/me", &ada, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_player_chooses_the_universe_and_a_closed_one_refuses() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let sql = db.client().await;
+    let open: i64 = sql
+        .query_one(
+            "INSERT INTO universes (name, speed, registration_open, state)
+             VALUES ('Andromeda', 1, TRUE, 'online') RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    sql.execute(
+        "UPDATE universes SET registration_open = FALSE WHERE id = 1",
+        &[],
+    )
+    .await
+    .unwrap();
+    let register = |name: &'static str, wanted| {
+        let app = app.clone();
+        async move {
+            let body = Some(registration(name, wanted));
+            call(&app, "POST", "/api/auth/register", &visitor(), body).await
+        }
+    };
+    let (status, answer) = register("Refused", Some(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "registration_closed", "{answer}");
+    assert_eq!(answer["success"], false);
+    let (status, answer) = register("Refused", Some(4_711)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["code"], "universe_unknown", "{answer}");
+    for (name, wanted) in [("Chosen", Some(open)), ("First", None)] {
+        let (status, answer) = register(name, wanted).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let universe: i64 = sql
+            .query_one(
+                "SELECT universe_id FROM users WHERE username = $1",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(universe, open);
+    }
+    let (status, answer) = register("chosen", Some(open)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["code"], "account_exists", "{answer}");
+
+    // Every place for a home is taken.
+    sql.batch_execute(&format!(
+        "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+         SELECT (SELECT id FROM users WHERE username = 'Chosen'), {open}, 'Taken',
+                galaxy, system, position
+         FROM generate_series(1, 9) AS galaxy, generate_series(1, 499) AS system,
+              generate_series(4, 12) AS position
+         ON CONFLICT DO NOTHING;
+         -- One address may sign up five times an hour.
+         DELETE FROM auth_login_throttles"
+    ))
+    .await
+    .unwrap();
+    let (status, answer) = register("Refused", Some(open)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["code"], "universe_full", "{answer}");
+    let refused = "SELECT COUNT(*) FROM users WHERE username = 'Refused'";
+    assert_eq!(
+        sql.query_one(refused, &[]).await.unwrap().get::<_, i64>(0),
+        0
+    );
+}
+
+#[tokio::test]
+async fn every_state_that_stops_play_has_its_code() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let sql = db.client().await;
+    for (state, expected, code) in [
+        ("creating", StatusCode::FORBIDDEN, "universe_not_open"),
+        ("closed", StatusCode::FORBIDDEN, "universe_closed"),
+        (
+            "maintenance",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "universe_maintenance",
+        ),
+    ] {
+        sql.execute(
+            "UPDATE universes SET state = $1::TEXT,
+                    maintenance_started_at = CASE WHEN $1::TEXT = 'maintenance' THEN now() END
+             WHERE id = 1",
+            &[&state],
+        )
+        .await
+        .unwrap();
+        let (status, answer) = call(&app, "GET", "/api/planets", &ada, None).await;
+        assert_eq!(status, expected, "{state}: {answer}");
+        assert_eq!(answer["code"], code, "{state}");
+    }
+}

@@ -1,63 +1,245 @@
 (() => {
   'use strict';
 
-  const apiPrefix = document.querySelector('meta[name="api-prefix"]')?.content || '/game-api';
+  const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content || '';
+  const apiPrefix = meta('api-prefix') || '/game-api';
+  const language = document.documentElement.lang || 'en-US';
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
-  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"]/g, (character) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
-  const formatNumber = (value) => new Intl.NumberFormat().format(Number(value || 0));
   const numeric = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
+
+  // Texts come from text-<language>.js, which is loaded before this script.
+  const texts = globalThis.universusText || {};
+  const pluralRules = new Intl.PluralRules(language);
+
+  /**
+   * The text of a key from locales/. `{names}` in it are replaced by `values`;
+   * numbers are written the way the language does. A text with plural forms
+   * needs `values.count`. The result is text: escape it before using it as HTML.
+   */
+  function t(key, values = {}) {
+    let text = texts[key];
+    if (text && typeof text === 'object') {
+      text = text[pluralRules.select(numeric(values.count))] ?? text.other;
+    }
+    if (typeof text !== 'string') {
+      console.error(`Text does not exist: ${key}`);
+      return '';
+    }
+    return text.replace(/\{(\w+)\}/g, (_, name) => typeof values[name] === 'number'
+      ? formatNumber(values[name]) : String(values[name] ?? ''));
+  }
+
+  const numberFormat = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  const compactFormat = new Intl.NumberFormat(language, { notation: 'compact', maximumSignificantDigits: 4 });
+  const dateTimeFormat = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' });
+  const formatNumber = (value) => numberFormat.format(numeric(value));
+  /** For tight places. Up to five digits are written out. */
+  const formatCompact = (value) => Math.abs(numeric(value)) < 100000
+    ? formatNumber(value) : compactFormat.format(numeric(value));
+  const formatDateTime = (value) => dateTimeFormat.format(new Date(value));
+  const signed = (value) => `${numeric(value) >= 0 ? '+' : '−'}${formatNumber(Math.abs(numeric(value)))}`;
+  /** The two or three largest units: `2d 4h 12m`, `4m 9s`. */
   const formatDuration = (seconds) => {
-    const total = Math.max(0, Number(seconds || 0));
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const secs = Math.floor(total % 60);
-    return [hours && `${hours}h`, (hours || minutes) && `${minutes}m`, `${secs}s`].filter(Boolean).join(' ');
+    const total = Math.max(0, Math.floor(numeric(seconds)));
+    const parts = [
+      [Math.floor(total / 86400), 'shell.unit.day'],
+      [Math.floor((total % 86400) / 3600), 'shell.unit.hour'],
+      [Math.floor((total % 3600) / 60), 'shell.unit.minute'],
+      [total % 60, 'shell.unit.second']
+    ];
+    const first = parts.findIndex(([amount]) => amount > 0);
+    if (first < 0) return t('shell.unit.second', { n: 0 });
+    return parts.slice(first, first + 3).map(([amount, unit]) => t(unit, { n: amount })).join(' ');
   };
   const pretty = (value) => String(value ?? '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')
     .replace(/^./, (character) => character.toUpperCase());
 
-  const NOT_AVAILABLE = 'This feature is not available yet.';
+  /** Longer than the site waits for the gateway, so its answer comes first. */
+  const REQUEST_TIMEOUT = 25000;
+  /** 401 on these means wrong input, not a session that ended. */
+  const SIGN_IN_PATHS = /^\/api\/auth\/(login|register|password\/(forgot|reset)|email\/(verify|confirm|undo))$/;
+  /** Told once when the session is over: stops timers and connections. */
+  const signedOutHandlers = new Set();
+  let signedOut = false;
 
-  async function api(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    headers.set('Accept', 'application/json');
-    if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-
-    const response = await fetch(`${apiPrefix}${path}`, { ...options, headers, credentials: 'same-origin' });
-    const type = response.headers.get('content-type') || '';
-    const payload = type.includes('application/json') ? await response.json() : null;
-    if (!response.ok || payload?.success === false) {
-      const error = new Error(response.status === 501 ? NOT_AVAILABLE : payload?.error || `Request failed with status ${response.status}`);
-      error.status = response.status;
-      error.code = payload?.code || 'request_failed';
-      throw error;
-    }
-    return payload && Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
+  function leaveSession(address) {
+    if (signedOut) return;
+    signedOut = true;
+    signedOutHandlers.forEach((handler) => handler());
+    window.location.assign(address);
   }
 
+  function sessionEnded() {
+    const here = `${window.location.pathname}${window.location.search}`;
+    leaveSession(`/login?ended=1&next=${encodeURIComponent(here)}`);
+  }
+
+  function requestError(status, code, serverText, retryAfter) {
+    let message;
+    if (texts[`shell.error.${code}`]) message = t(`shell.error.${code}`);
+    else if (status === 501) message = t('shell.error.not_built');
+    else if (status === 429) {
+      message = retryAfter
+        ? t('shell.error.too_many_wait', { wait: formatDuration(retryAfter) })
+        : t('shell.error.too_many');
+    } else if (serverText) message = serverText;
+    else message = t('shell.error.unknown', { status: String(status) });
+    const error = new Error(message);
+    error.status = status;
+    error.code = code || 'request_failed';
+    error.retryAfter = retryAfter;
+    return error;
+  }
+
+  /**
+   * Calls the game API and returns its data. Throws an Error whose message can
+   * be shown, with `status`, `code` and `retryAfter`. `status` is 0 when no
+   * answer came. A session that is over leads to the sign-in page.
+   */
+  async function api(path, options = {}) {
+    const { timeout = REQUEST_TIMEOUT, ...request } = options;
+    const headers = new Headers(request.headers || {});
+    headers.set('Accept', 'application/json');
+    if (request.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    const changes = !['GET', 'HEAD'].includes((request.method || 'GET').toUpperCase());
+    const releaseForm = changes ? holdSubmittedForm() : () => {};
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(`${apiPrefix}${path}`, {
+        ...request, headers, credentials: 'same-origin', signal: controller.signal
+      });
+      const type = response.headers.get('content-type') || '';
+      const payload = type.includes('application/json') ? await response.json() : null;
+      if (response.status === 401 && !SIGN_IN_PATHS.test(path) && document.body.classList.contains('app')) {
+        sessionEnded();
+      }
+      if (!response.ok || payload?.success === false) {
+        const code = response.status === 504 && changes ? 'timeout_change' : payload?.code;
+        // Other pages than those of the account make no sense until it opens.
+        if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
+        throw requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')));
+      }
+      return payload && Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
+    } catch (error) {
+      if (error.status !== undefined) throw error;
+      const code = controller.signal.aborted
+        ? (changes ? 'timeout_change' : 'gateway_timeout')
+        : (navigator.onLine ? 'unreachable' : 'offline');
+      throw requestError(0, code);
+    } finally {
+      window.clearTimeout(timer);
+      releaseForm();
+    }
+  }
+
+  // A form whose request is still running cannot be sent again, by whichever
+  // handler. `withButtonLock` shows it; this makes sure.
+  let submittedForm = null;
+  document.addEventListener('submit', (event) => {
+    if (event.target.dataset.sending === 'true') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    submittedForm = event.target;
+    window.setTimeout(() => { submittedForm = null; }, 0);
+  }, true);
+
+  function holdSubmittedForm() {
+    const form = submittedForm;
+    if (!form || form.dataset.sending === 'true') return () => {};
+    form.dataset.sending = 'true';
+    return () => { delete form.dataset.sending; };
+  }
+
+  async function captureApi(path, options = {}) {
+    try { return { ok: true, value: await api(path, options) }; }
+    catch (error) { return { ok: false, error: error.message || String(error), code: error.code }; }
+  }
+
+  // --- States of a view -----------------------------------------------------
+
+  /** Enough to find the focused control again after its view was rewritten. */
+  function describeFocus(target) {
+    const node = document.activeElement;
+    if (!node || node === target || !target.contains(node)) return null;
+    if (node.id) return { selector: `#${CSS.escape(node.id)}`, index: 0 };
+    let selector = node.tagName.toLowerCase();
+    if (node.name) selector += `[name="${CSS.escape(node.name)}"]`;
+    Object.entries(node.dataset).filter(([name]) => name !== 'pending').forEach(([name, value]) => {
+      const attribute = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      selector += `[data-${attribute}="${CSS.escape(value)}"]`;
+    });
+    return { selector, index: $$(selector, target).indexOf(node) };
+  }
+
+  /** Puts the focus back if rewriting the view lost it. */
+  function restoreFocus(target) {
+    const kept = target._focus;
+    delete target._focus;
+    if (!kept || (document.activeElement && document.activeElement !== document.body)) return;
+    const matches = $$(kept.selector, target);
+    const node = matches[kept.index] || matches[0];
+    if (node && !node.disabled) return node.focus({ preventScroll: true });
+    // The control is gone or disabled: stay near it, not at the top of the page.
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }
+
+  /**
+   * Starts loading a view. The first time it shows `label`; after that the old
+   * contents stay until the new ones are there, so nothing jumps.
+   */
   function loading(target, label) {
-    target?.setAttribute('aria-busy', 'true');
-    if (target) target.innerHTML = `<div class="loading-state"><span class="spinner" aria-hidden="true"></span>${escapeHtml(label)}</div>`;
+    if (!target) return;
+    target._focus ||= describeFocus(target);
+    target.setAttribute('aria-busy', 'true');
+    // A message about a finished order would vanish with its form.
+    $$('.form-feedback[role="status"], .inline-result[role="status"]', target).forEach((node) => {
+      const text = node.textContent.trim();
+      if (text && !node.classList.contains('is-error')) notify({ tone: 'good', text });
+    });
+    if (target.dataset.loaded === 'true') {
+      target.classList.add('is-reloading');
+      return;
+    }
+    target.innerHTML = `<div class="loading-state" role="status"><span class="spinner" aria-hidden="true"></span>${escapeHtml(label)}</div>`;
+  }
+
+  function finish(target) {
+    if (!target) return;
+    target.dataset.loaded = 'true';
+    target.classList.remove('is-reloading');
+    target.setAttribute('aria-busy', 'false');
+    restoreFocus(target);
   }
 
   function failure(target, error, retry) {
     if (!target) return;
+    target.classList.remove('is-reloading');
     target.setAttribute('aria-busy', 'false');
+    delete target.dataset.loaded;
     if (error?.status === 501) {
-      target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(NOT_AVAILABLE)}</div>`;
-      return;
+      target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(t('shell.error.not_built'))}</div>`;
+      return restoreFocus(target);
     }
-    target.innerHTML = `<div class="error-state" role="alert"><strong>Could not load this view.</strong><span>${escapeHtml(error.message || error)}</span><button type="button" class="secondary retry-view">Try again</button></div>`;
-    $('.retry-view', target)?.addEventListener('click', retry, { once: true });
-  }
-
-  function finish(target) {
-    target?.setAttribute('aria-busy', 'false');
+    target.innerHTML = `<div class="error-state" role="alert"><strong>${escapeHtml(t('shell.view.failed'))}</strong><span>${escapeHtml(error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
+    const button = $('.retry-view', target);
+    button.addEventListener('click', () => {
+      target.focus();
+      restartView(target) || retry();
+    }, { once: true });
+    if (target._focus) {
+      delete target._focus;
+      button.focus({ preventScroll: true });
+    }
   }
 
   function feedback(form, message, isError = false) {
@@ -67,41 +249,36 @@
     node.classList.toggle('is-error', isError);
   }
 
-  function jsonBody(value) {
-    return JSON.stringify(value);
-  }
-
-  const SHIP_CATALOG = [
-    ['smallCargo', 'Small Cargo'], ['largeCargo', 'Large Cargo'],
-    ['lightFighter', 'Light Fighter'], ['heavyFighter', 'Heavy Fighter'],
-    ['cruiser', 'Cruiser'], ['battleship', 'Battleship'],
-    ['battlecruiser', 'Battlecruiser'], ['bomber', 'Bomber'],
-    ['destroyer', 'Destroyer'], ['deathstar', 'Deathstar'],
-    ['recycler', 'Recycler'], ['espionageProbe', 'Espionage Probe'],
-    ['solarSatellite', 'Solar Satellite'], ['colonyShip', 'Colony Ship']
-  ].map(([shipType, name]) => ({ shipType, name }));
-
-  const safeAssetPath = (value) => {
-    const path = String(value || '');
-    return /^\/assets\/[A-Za-z0-9_./-]+$/.test(path) && !path.includes('..') ? path : '';
-  };
-  const signed = (value) => `${numeric(value) >= 0 ? '+' : '−'}${formatNumber(Math.abs(numeric(value)))}`;
-
-  async function captureApi(path, options = {}) {
-    try { return { ok: true, value: await api(path, options) }; }
-    catch (error) { return { ok: false, error: error.message || String(error) }; }
-  }
-
+  /** Runs `task` once however often the button is pressed meanwhile. */
   async function withButtonLock(button, task) {
     if (!button || button.dataset.pending === 'true') return;
     button.dataset.pending = 'true';
-    button.disabled = true;
     button.setAttribute('aria-disabled', 'true');
     try { await task(); }
     finally {
       button.dataset.pending = 'false';
-      button.disabled = false;
       button.removeAttribute('aria-disabled');
     }
   }
+
+  function jsonBody(value) {
+    return JSON.stringify(value);
+  }
+
+  // --- Views ----------------------------------------------------------------
+
+  /**
+   * View loaders by `data-view`. Areas add theirs with `registerView`.
+   * `live` views rewrite their whole element and may be loaded again at any
+   * time: after an event, or when another colony is chosen.
+   */
+  const views = new Map();
+  function registerView(name, load, { live = false } = {}) {
+    views.set(name, { load, live });
+  }
+
+  const safeAssetPath = (value) => {
+    const path = String(value || '');
+    return /^\/(assets|static)\/[A-Za-z0-9_./-]+$/.test(path) && !path.includes('..') ? path : '';
+  };
 

@@ -26,7 +26,7 @@ async fn seed_subjects(client: &Client) -> (i32, i32, i32) {
              VALUES
                 ('CommunicationHeld', 'held-person@example.test', '!test!', 1, FALSE),
                 ('CommunicationFree', 'free-person@example.test', '!test!', 1, FALSE),
-                ('CommunicationAdmin', 'communication-admin@example.test', '!test!', 1, TRUE)
+                ('CommunicationAdmin', 'communication-admin@example.test', '!test!', 1, FALSE)
              RETURNING id, username",
             &[],
         )
@@ -38,6 +38,7 @@ async fn seed_subjects(client: &Client) -> (i32, i32, i32) {
             .expect("seeded actor")
             .get::<_, i32>("id")
     };
+    platform_testkit::grant_staff_role(client, id("CommunicationAdmin"), "superadmin").await;
     (
         id("CommunicationHeld"),
         id("CommunicationFree"),

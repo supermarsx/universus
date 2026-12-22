@@ -6,15 +6,15 @@ edition = "2021"
 [dependencies]
 app-admin-web = { path = "../app-admin-web" }
 axum = { workspace = true }
+hyper = { version = "0.14", features = ["server", "http1"] }
 platform-auth = { path = "../platform-auth", features = ["gateway-lookup"] }
 serde = { workspace = true }
 serde_json = "1"
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 tower-http = { version = "0.4", features = ["fs"] }
 
 [dev-dependencies]
-hyper = "0.14"
 tower = "0.4"
