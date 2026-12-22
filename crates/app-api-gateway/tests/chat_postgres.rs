@@ -24,16 +24,8 @@ fn line(key: &str, text: &str) -> Option<Value> {
 }
 
 async fn verified(db: &TestDatabase, name: &str) -> Actor {
-    let actor = sign_in(db, name, "player").await;
-    db.client()
-        .await
-        .execute(
-            "UPDATE users SET email_verified = TRUE WHERE id = $1",
-            &[&actor.id],
-        )
-        .await
-        .unwrap();
-    actor
+    // `sign_in` verifies the address, which chat asks for.
+    sign_in(db, name, "player").await
 }
 
 #[tokio::test]
@@ -169,6 +161,12 @@ async fn those_who_may_not_write_learn_why() {
         verified(&db, "Anna").await,
         sign_in(&db, "New", "player").await,
     );
+    let unverified = "UPDATE users SET email_verified = FALSE WHERE id = $1";
+    db.client()
+        .await
+        .execute(unverified, &[&new.id])
+        .await
+        .unwrap();
     let channels = ok(&app, "GET", "/api/chat/channels", &anna, None).await;
     let lines = format!("/api/chat/channels/{}/lines", channels[0]["id"]);
 
