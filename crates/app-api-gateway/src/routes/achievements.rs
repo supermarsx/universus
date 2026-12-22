@@ -1,45 +1,36 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+//! Achievements, badges, rewards and seasons (ACH-001 to ACH-014).
+//!
+//! There is no route that reports progress: it comes from what the game stored.
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query};
-use axum::response::Response;
-use axum::routing::{get, post};
-use axum::{Extension, Router};
-use game_achievements::{default_catalog, AchievementStore, Catalog};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Extension, Json, Router};
+use platform_db::{
+    AchievementReward, AchievementRow, BadgeChoice, BadgeRow, Database, DbResult, SeasonRow,
+    SeasonStandingRow, SeasonState,
+};
 use serde::Deserialize;
+use serde_json::{json, Value};
 
-use crate::accounts::AccountRepository;
-use crate::auth_guard::BearerToken;
+use super::leaderboard::{player, unavailable};
+use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, success};
+use crate::response::{bad_request, not_found, service_unavailable, success, Rejection};
 
-fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(default_catalog)
-}
-
-/// Every shard numbers its accounts itself, so each has its own store.
-fn with_store<T>(accounts: &AccountRepository, work: impl FnOnce(&mut AchievementStore) -> T) -> T {
-    static STORES: OnceLock<Mutex<HashMap<String, AchievementStore>>> = OnceLock::new();
-    let shard_id = accounts.shard().map_or("", |shard| shard.shard_id());
-    let mut stores = STORES
-        .get_or_init(Default::default)
-        .lock()
-        .expect("achievements store poisoned");
-    work(stores.entry(shard_id.to_string()).or_default())
-}
-
-#[derive(Debug, Deserialize)]
-struct HallOfFameQuery {
-    limit: Option<usize>,
-}
+const STANDINGS_SHOWN: i64 = 100;
+const HALL_OF_FAME_PLACES: i64 = 3;
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/achievements", ActorPolicy::Public),
     rule!("GET", "/api/achievements/badges", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/ladders", ActorPolicy::Public),
     rule!("GET", "/api/achievements/rewards", ActorPolicy::Public),
+    // These name players.
+    rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Player),
+    rule!("GET", "/api/achievements/ladders", ActorPolicy::Player),
+    rule!("GET", "/api/achievements/ladders/:id", ActorPolicy::Player),
+    rule!("PUT", "/api/achievements/badges/shown", ActorPolicy::Player),
     rule!(
         "GET",
         "/api/achievements/user/:user_id/achievements",
@@ -86,143 +77,370 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
-        .route("/api/achievements", get(list_achievements_handler))
-        .route("/api/achievements/badges", get(list_badges_handler))
-        .route("/api/achievements/rewards", get(list_rewards_handler))
-        .route("/api/achievements/ladders", get(list_ladders_handler))
+        .route("/api/achievements", get(catalogue_handler))
+        .route("/api/achievements/badges", get(badges_handler))
+        .route("/api/achievements/badges/shown", put(show_badges_handler))
+        .route("/api/achievements/rewards", get(rewards_handler))
+        .route("/api/achievements/ladders", get(seasons_handler))
+        .route("/api/achievements/ladders/:id", get(season_handler))
         .route("/api/achievements/hall-of-fame", get(hall_of_fame_handler))
         .route(
             "/api/achievements/user/:user_id/achievements",
-            get(list_user_achievements_handler),
+            get(user_achievements_handler),
         )
         .route(
             "/api/achievements/user/:user_id/badges",
-            get(list_user_badges_handler),
+            get(user_badges_handler),
         )
         .route(
             "/api/achievements/user/:user_id/rewards",
-            get(list_user_rewards_handler),
+            get(user_rewards_handler),
         )
         .route(
             "/api/achievements/user/:user_id/achievements/:achievement_id",
-            post(award_achievement_handler),
+            post(grant_achievement_handler),
         )
         .route(
             "/api/achievements/user/:user_id/badges/:badge_id",
-            post(award_badge_handler),
+            post(grant_badge_handler),
         )
         .route(
             "/api/achievements/user/:user_id/rewards/:reward_id",
-            post(award_reward_handler),
+            post(grant_reward_handler),
         )
 }
 
-async fn list_achievements_handler() -> Response {
-    success(catalog().achievements.clone())
+type Db = Extension<Option<Database>>;
+
+fn connected(db: Option<Database>) -> Result<Database, Rejection> {
+    db.ok_or_else(|| Rejection::from(service_unavailable("Achievements are unavailable")))
 }
 
-async fn list_badges_handler() -> Response {
-    success(catalog().badges.clone())
+fn found<T>(result: DbResult<T>) -> Result<T, Rejection> {
+    result.map_err(|error| unavailable("achievements", &error))
 }
 
-async fn list_rewards_handler() -> Response {
-    success(catalog().rewards.clone())
+fn answer(result: Result<Value, Rejection>) -> Response {
+    match result {
+        Ok(value) => success(value),
+        Err(refused) => refused.into_response(),
+    }
 }
 
-async fn list_ladders_handler() -> Response {
-    success(catalog().ladders.clone())
+async fn catalogue_handler(Extension(db): Db) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.achievement_catalogue().await)?;
+            Ok(rows.iter().map(achievement_json).collect())
+        }
+        .await,
+    )
 }
 
-async fn hall_of_fame_handler(Query(query): Query<HallOfFameQuery>) -> Response {
-    let limit = query.limit.unwrap_or(100).max(1);
-    let mut entries = catalog().hall_of_fame.clone();
-    entries.truncate(limit);
-    success(entries)
+async fn badges_handler(Extension(db): Db) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.badges_of(None).await)?;
+            Ok(rows.iter().map(badge_json).collect())
+        }
+        .await,
+    )
 }
 
-async fn list_user_achievements_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path(user_id): Path<i64>,
+/// What can be won, by achievement.
+async fn rewards_handler(Extension(db): Db) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.achievement_catalogue().await)?;
+            Ok(rows
+                .iter()
+                .filter(|row| row.reward.is_some())
+                .map(|row| json!({"achievement": row.code, "reward": reward_json(row)}))
+                .collect())
+        }
+        .await,
+    )
+}
+
+async fn user_achievements_handler(Extension(db): Db, Path(user_id): Path<String>) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.achievements_of(number(&user_id)?).await)?;
+            Ok(rows.iter().map(achievement_json).collect())
+        }
+        .await,
+    )
+}
+
+async fn user_badges_handler(Extension(db): Db, Path(user_id): Path<String>) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.badges_of(Some(number(&user_id)?)).await)?;
+            Ok(rows
+                .iter()
+                .filter(|row| row.earned_at_unix.is_some())
+                .map(badge_json)
+                .collect())
+        }
+        .await,
+    )
+}
+
+async fn user_rewards_handler(Extension(db): Db, Path(user_id): Path<String>) -> Response {
+    answer(
+        async {
+            let rows = found(connected(db)?.rewards_of(number(&user_id)?).await)?;
+            Ok(rows
+                .iter()
+                .map(|(id, name, amount, at)| {
+                    json!({"id": id, "name": name, "amount": amount, "grantedAt": at})
+                })
+                .collect())
+        }
+        .await,
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShownBadges {
+    badge_ids: Vec<i32>,
+}
+
+async fn show_badges_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Result<Json<ShownBadges>, JsonRejection>,
 ) -> Response {
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
-    }
-    success(with_store(&accounts, |state| {
-        state.list_user_achievements(catalog(), user_id)
-    }))
+    let Ok(Json(choice)) = payload else {
+        return bad_request("Invalid badge choice");
+    };
+    answer(
+        async {
+            let (database, user_id, _) = player(&user.user_id, db).await?;
+            match found(database.show_badges(user_id, &choice.badge_ids).await)? {
+                BadgeChoice::Saved => Ok(json!({"badgeIds": choice.badge_ids})),
+                BadgeChoice::Invalid => Err(Rejection::from(bad_request(
+                    "Choose up to three different badges",
+                ))),
+                BadgeChoice::NotEarned => Err(Rejection::from(bad_request(
+                    "You have not earned this badge",
+                ))),
+            }
+        }
+        .await,
+    )
 }
 
-async fn list_user_badges_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path(user_id): Path<i64>,
-) -> Response {
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
-    }
-    success(with_store(&accounts, |state| {
-        state.list_user_badges(catalog(), user_id)
-    }))
+async fn seasons_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Response {
+    answer(
+        async {
+            let (database, _, universe_id) = player(&user.user_id, db).await?;
+            let seasons = found(database.seasons(universe_id, false).await)?;
+            Ok(seasons.iter().map(season_json).collect())
+        }
+        .await,
+    )
 }
 
-async fn list_user_rewards_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path(user_id): Path<i64>,
+async fn season_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(season_id): Path<String>,
 ) -> Response {
-    if user_id <= 0 {
-        return bad_request("Invalid user id");
-    }
-    success(with_store(&accounts, |state| {
-        state.list_user_rewards(catalog(), user_id)
-    }))
+    answer(
+        async {
+            let season_id = number(&season_id)?;
+            let (database, user_id, universe_id) = player(&user.user_id, db).await?;
+            let standings = found(
+                database
+                    .season_standings(universe_id, season_id, Some(user_id), STANDINGS_SHOWN)
+                    .await,
+            )?
+            .ok_or_else(|| Rejection::from(not_found("No such season")))?;
+            Ok(json!({
+                "season": season_json(&standings.season),
+                "entries": standings.top.iter().map(standing_json).collect::<Vec<_>>(),
+                "own": standings.own.as_ref().map(standing_json),
+            }))
+        }
+        .await,
+    )
 }
 
-async fn award_achievement_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path((user_id, achievement_id)): Path<(i64, i64)>,
-) -> Response {
-    if user_id <= 0 || achievement_id <= 0 {
-        return bad_request("Invalid user or achievement id");
-    }
-    if !with_store(&accounts, |state| {
-        state.award_achievement(catalog(), user_id, achievement_id)
-    }) {
-        return bad_request("Achievement not found");
-    }
-    success(serde_json::json!({ "success": true }))
+#[derive(Debug, Deserialize)]
+struct HallOfFameQuery {
+    limit: Option<usize>,
 }
 
-async fn award_badge_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path((user_id, badge_id)): Path<(i64, i64)>,
+/// The best of the seasons that are over, latest first.
+async fn hall_of_fame_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Query(query): Query<HallOfFameQuery>,
 ) -> Response {
-    if user_id <= 0 || badge_id <= 0 {
-        return bad_request("Invalid user or badge id");
-    }
-    if !with_store(&accounts, |state| {
-        state.award_badge(catalog(), user_id, badge_id)
-    }) {
-        return bad_request("Badge not found");
-    }
-    success(serde_json::json!({ "success": true }))
+    answer(
+        async {
+            let (database, _, universe_id) = player(&user.user_id, db).await?;
+            let limit = query.limit.unwrap_or(20).clamp(1, 50);
+            let mut entries = Vec::new();
+            for season in found(database.seasons(universe_id, false).await)?
+                .into_iter()
+                .filter(|season| season.ranking_is_final)
+                .take(limit)
+            {
+                let standings = found(
+                    database
+                        .season_standings(universe_id, season.id, None, HALL_OF_FAME_PLACES)
+                        .await,
+                )?;
+                entries.push(json!({
+                    "season": season_json(&season),
+                    "winners": standings
+                        .iter()
+                        .flat_map(|standings| &standings.top)
+                        .map(standing_json)
+                        .collect::<Vec<_>>(),
+                }));
+            }
+            Ok(entries.into())
+        }
+        .await,
+    )
 }
 
-async fn award_reward_handler(
-    BearerToken(_token): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
-    Path((user_id, reward_id)): Path<(i64, i64)>,
+async fn grant_achievement_handler(
+    actor: Option<AuthUser>,
+    Extension(db): Db,
+    Path((user_id, achievement_id)): Path<(String, String)>,
 ) -> Response {
-    if user_id <= 0 || reward_id <= 0 {
-        return bad_request("Invalid user or reward id");
+    let by = actor.map_or("service".to_string(), |AuthUser(user)| {
+        format!("staff:{}", user.user_id)
+    });
+    answer(
+        async {
+            let (user_id, achievement_id) = (number(&user_id)?, number(&achievement_id)?);
+            granted(
+                connected(db)?
+                    .grant_achievement(user_id, achievement_id, &by)
+                    .await,
+            )
+        }
+        .await,
+    )
+}
+
+async fn grant_badge_handler(
+    Extension(db): Db,
+    Path((user_id, badge_id)): Path<(String, String)>,
+) -> Response {
+    answer(
+        async {
+            let (user_id, badge_id) = (number(&user_id)?, number(&badge_id)?);
+            granted(connected(db)?.grant_badge(user_id, badge_id).await)
+        }
+        .await,
+    )
+}
+
+async fn grant_reward_handler(
+    Extension(db): Db,
+    Path((user_id, reward_id)): Path<(String, String)>,
+) -> Response {
+    answer(
+        async {
+            let (user_id, reward_id) = (number(&user_id)?, number(&reward_id)?);
+            granted(connected(db)?.grant_reward(user_id, reward_id).await)
+        }
+        .await,
+    )
+}
+
+fn granted(result: DbResult<Option<bool>>) -> Result<Value, Rejection> {
+    match found(result)? {
+        Some(is_new) => Ok(json!({"success": true, "new": is_new})),
+        None => Err(Rejection::from(not_found("No such player or entry"))),
     }
-    if !with_store(&accounts, |state| {
-        state.award_reward(catalog(), user_id, reward_id)
-    }) {
-        return bad_request("Reward not found");
+}
+
+fn number(value: &str) -> Result<i32, Rejection> {
+    value
+        .parse::<i32>()
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| Rejection::from(bad_request("Invalid id")))
+}
+
+/// `name` and `description` are English; clients translate by `code`.
+fn achievement_json(row: &AchievementRow) -> Value {
+    json!({
+        "id": row.id,
+        "code": row.code,
+        "name": row.name,
+        "description": row.description,
+        "category": row.category,
+        "tier": row.tier,
+        "points": row.points,
+        "isSecret": row.is_secret,
+        "statistic": row.statistic,
+        "threshold": row.threshold,
+        "progress": row.progress,
+        "unlocked": row.unlocked_at_unix.is_some(),
+        "unlockedAt": row.unlocked_at_unix,
+        "badge": row.badge_code,
+        "reward": reward_json(row),
+    })
+}
+
+fn reward_json(row: &AchievementRow) -> Value {
+    match &row.reward {
+        None => Value::Null,
+        Some(AchievementReward::DarkMatter(amount)) => {
+            json!({"type": "dark_matter", "amount": amount})
+        }
+        Some(AchievementReward::Booster {
+            effect,
+            percent,
+            hours,
+        }) => json!({
+            "type": "booster", "effect": effect, "percent": percent, "hours": hours
+        }),
     }
-    success(serde_json::json!({ "success": true }))
+}
+
+pub(super) fn badge_json(badge: &BadgeRow) -> Value {
+    json!({
+        "id": badge.id,
+        "code": badge.code,
+        "name": badge.name,
+        "description": badge.description,
+        "earnedAt": badge.earned_at_unix,
+        "displaySlot": badge.display_slot,
+    })
+}
+
+fn season_json(season: &SeasonRow) -> Value {
+    json!({
+        "id": season.id,
+        "name": season.name,
+        "description": season.description,
+        "category": season.category,
+        "basis": season.basis,
+        "rewards": season.rewards,
+        "startsAt": season.starts_at_unix,
+        "endsAt": season.ends_at_unix,
+        "state": season.state.as_str(),
+        "isRunning": season.state == SeasonState::Running,
+        "isFinal": season.ranking_is_final,
+    })
+}
+
+fn standing_json(row: &SeasonStandingRow) -> Value {
+    json!({
+        "rank": row.rank,
+        "score": row.score,
+        "userId": row.player.as_ref().map(|(id, _)| id),
+        "name": row.player.as_ref().map(|(_, name)| name),
+        "darkMatter": row.reward_dark_matter,
+    })
 }

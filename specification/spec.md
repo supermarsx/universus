@@ -225,5 +225,5 @@ The specification uses the value in the third column until someone with authorit
 | Username | Registration: 3 to 32 characters with `-`. `platform-common`: 3 to 20 without `-` | 3 to 32 with `-` (IDN-001) |
 | Rewarded ads | Old text: "consider". The plan does not mention them | Not included (ADS-014) |
 | Gifts | A `shop_gifts` table exists; no text or executor covers gifts | Not included |
-| Secret achievement | "Secret expedition" has no trigger | A trigger is proposed (ACH-012) |
+| Secret achievement | "Secret expedition" has no trigger | It is a 48-hour expedition (ACH-012) |
 | First moon building | A moon has one field. If anything else takes it, no Lunar Base can ever be built | Lunar Base must come first (MOO-010) |

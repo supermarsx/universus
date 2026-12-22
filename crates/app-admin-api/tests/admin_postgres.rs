@@ -1598,12 +1598,18 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
             if table == "planet_images" {
                 continue;
             }
+            // What the planets produced meanwhile is counted here (step 161).
+            if table == "player_events" {
+                continue;
+            }
             // Reading brings the stock up to date, as time passes anyway.
             let columns = match table.as_str() {
                 "planets" => {
                     " - ARRAY['metal', 'crystal', 'deuterium', 'last_resource_update',
                               'updated_at', 'energy', 'metal_production_remainder',
-                              'crystal_production_remainder', 'deuterium_production_remainder']"
+                              'crystal_production_remainder', 'deuterium_production_remainder',
+                              'metal_uncounted', 'crystal_uncounted', 'deuterium_uncounted',
+                              'production_counted_at']"
                 }
                 // The admin session is used, and requests are counted.
                 "auth_sessions" | "staff_sessions" => " - 'last_used_at'",

@@ -1,0 +1,256 @@
+//! Rankings, profiles and achievements over HTTP, with PostgreSQL. With Redis,
+//! see `ranking_cache_postgres.rs`. The rules are tested in
+//! `leaderboard_postgres.rs` and `achievements_postgres.rs` of platform-db.
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::http::StatusCode;
+use axum::Router;
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use signed_in::{call, router, sign_in, Actor};
+
+async fn read(app: &Router, uri: &str, actor: &Actor) -> Value {
+    let (status, body) = call(app, "GET", uri, actor, None).await;
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    body
+}
+
+async fn run(db: &TestDatabase, sql: &str) {
+    db.client().await.batch_execute(sql).await.unwrap();
+}
+
+async fn give_scores(db: &TestDatabase, scores: &[(i32, i64)]) {
+    for (user_id, score) in scores {
+        run(
+            db,
+            &format!(
+                "INSERT INTO player_scores (user_id, total_score, economy_score)
+                 VALUES ({user_id}, {score}, {score})
+                 ON CONFLICT (user_id) DO UPDATE SET total_score = {score}, economy_score = {score}"
+            ),
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_own_account_is_the_stored_one() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let boss = sign_in(&db, "Boss", "superadmin").await;
+    give_scores(&db, &[(ada.id, 77), (boss.id, 500)]).await;
+    run(
+        &db,
+        &format!(
+            "INSERT INTO research (user_id) VALUES ({id}) ON CONFLICT DO NOTHING;
+             UPDATE research SET energy_technology = 6 WHERE user_id = {id};",
+            id = ada.id
+        ),
+    )
+    .await;
+    let database = db.database();
+    let before = database.own_account(ada.id).await.unwrap().unwrap();
+    database.grant_achievement(ada.id, 1, "test").await.unwrap();
+    let dark_matter = json!(before.dark_matter + 500);
+    let me = read(&app, "/api/users/me", &ada).await;
+    assert_eq!(me["id"], ada.id);
+    assert_eq!(me["user"], me["data"]);
+    assert_eq!(me["username"], "Ada");
+    assert_eq!(
+        (&me["darkMatter"], &me["darkMatterBalance"]),
+        (&dark_matter, &dark_matter)
+    );
+    assert_eq!(me["research"]["energy_technology"], 6);
+    assert_eq!(me["research"]["user_id"], Value::Null);
+    assert_eq!(me["scores"]["total"], 77);
+    assert_eq!(me["ranks"]["total"], 1, "staff are not ranked");
+    assert_eq!(me["isAdmin"], false);
+    let me = read(&app, "/api/users/me", &boss).await;
+    assert_eq!(
+        (&me["isAdmin"], &me["ranks"]["total"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(me["role"], "superadmin");
+
+    let list = read(&app, "/api/users/leaderboard", &ada).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&list[0]["username"], &list[0]["total_score"]),
+        (&json!("Ada"), &json!(77))
+    );
+}
+
+/// RNK-009.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_tells_others_nothing_private() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    give_scores(&db, &[(ada.id, 77)]).await;
+    let uri = format!("/api/users/{}/profile", ada.id);
+    let profile = read(&app, &uri, &ben).await["data"].clone();
+    let mut fields: Vec<_> = profile.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "achievementPoints",
+            "achievementsEarned",
+            "alliance",
+            "badges",
+            "id",
+            "onVacation",
+            "ranks",
+            "scores",
+            "username"
+        ],
+        "a new field here needs a decision that it is not private"
+    );
+    assert_eq!(profile["username"], "Ada");
+    assert!(!profile.to_string().to_lowercase().contains("example.com"));
+
+    for uri in [
+        "/api/users/999999/profile".to_string(),
+        format!("/api/users/{}/profile", ada.id),
+    ] {
+        run(
+            &db,
+            &format!(
+                "UPDATE users SET privacy_erasure_pending = TRUE WHERE id = {}",
+                ada.id
+            ),
+        )
+        .await;
+        let (status, body) = call(&app, "GET", &uri, &ben, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "No such player");
+    }
+    for (uri, status) in [
+        ("/api/users/x/profile", StatusCode::BAD_REQUEST),
+        ("/api/leaderboard?category=luck", StatusCode::BAD_REQUEST),
+        ("/api/leaderboard?page=0", StatusCode::BAD_REQUEST),
+        ("/api/leaderboard/history?board=x", StatusCode::BAD_REQUEST),
+        ("/api/achievements/ladders/5", StatusCode::NOT_FOUND),
+        ("/api/achievements/ladders/x", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(call(&app, "GET", uri, &ben, None).await.0, status, "{uri}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let database = db.database();
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    run(
+        &db,
+        &format!(
+            "SELECT note_game_event({}, 'fleets_sent', 'fleet:1')",
+            ada.id
+        ),
+    )
+    .await;
+    database.process_achievements().await.unwrap();
+
+    let list = read(&app, "/api/achievements", &ben).await["data"].clone();
+    assert_eq!(list.as_array().unwrap().len(), 32);
+    assert!(!list.to_string().contains("48 hours"));
+    assert_eq!(
+        list[0]["reward"],
+        json!({"type": "dark_matter", "amount": 500})
+    );
+    let mine = format!("/api/achievements/user/{}/achievements", ada.id);
+    let first = read(&app, &mine, &ada).await["data"][0].clone();
+    assert_eq!(first["code"], "first_fleet");
+    assert_eq!(
+        (&first["unlocked"], &first["progress"]),
+        (&json!(true), &json!(1))
+    );
+    assert_eq!(
+        call(&app, "GET", &mine, &ben, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let rewards = format!("/api/achievements/user/{}/rewards", ada.id);
+    assert_eq!(read(&app, &rewards, &ada).await["data"][0]["amount"], 500);
+
+    let badges = format!("/api/achievements/user/{}/badges", ada.id);
+    let badge = read(&app, &badges, &ada).await["data"][0]["id"].clone();
+    let shown = "/api/achievements/badges/shown";
+    let choose = |ids: Value| Some(json!({"badgeIds": ids}));
+    let (status, body) = call(&app, "PUT", shown, &ada, choose(json!([badge]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(&app, "PUT", shown, &ben, choose(json!([badge]))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let profile = read(&app, &format!("/api/users/{}/profile", ada.id), &ben).await;
+    assert_eq!(profile["data"]["badges"][0]["code"], "cadet");
+    assert_eq!(profile["data"]["achievementPoints"], 10);
+
+    // Players cannot report progress, and staff cannot grant twice.
+    let grant = format!("/api/achievements/user/{}/achievements/2", ben.id);
+    assert_eq!(
+        call(&app, "POST", &grant, &ben, Some(json!({}))).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let answers = [
+        database
+            .grant_achievement(ben.id, 2, "staff:9")
+            .await
+            .unwrap(),
+        database
+            .grant_achievement(ben.id, 2, "staff:9")
+            .await
+            .unwrap(),
+    ];
+    assert_eq!(answers, [Some(true), Some(false)]);
+
+    database.take_ranking_snapshot().await.unwrap();
+    let history = read(&app, "/api/leaderboard/history", &ada).await;
+    assert_eq!(history["data"]["days"].as_array().unwrap().len(), 1);
+    let none = read(&app, "/api/leaderboard/history?board=alliances", &ada).await;
+    assert_eq!(none["data"]["days"], json!([]));
+
+    run(
+        &db,
+        &format!(
+            "INSERT INTO ladders (code, name, description, universe_id, start_time, end_time)
+             VALUES ('s', 'Spring', '', 1, now() AT TIME ZONE 'UTC' - INTERVAL '1 day',
+                     now() AT TIME ZONE 'UTC' + INTERVAL '1 day');
+             UPDATE users SET created_at = now() WHERE id = {}",
+            ada.id
+        ),
+    )
+    .await;
+    database.advance_seasons().await.unwrap();
+    give_scores(&db, &[(ada.id, 12)]).await;
+    let seasons = read(&app, "/api/achievements/ladders", &ben).await["data"].clone();
+    assert_eq!(seasons[0]["isRunning"], true);
+    let uri = format!("/api/achievements/ladders/{}", seasons[0]["id"]);
+    let season = read(&app, &uri, &ada).await["data"].clone();
+    assert_eq!(
+        (&season["own"]["rank"], &season["own"]["score"]),
+        (&json!(1), &json!(12))
+    );
+    assert_eq!(
+        read(&app, "/api/achievements/hall-of-fame", &ben).await["data"],
+        json!([])
+    );
+    run(
+        &db,
+        "UPDATE ladders SET end_time = now() AT TIME ZONE 'UTC' - INTERVAL '1 second'",
+    )
+    .await;
+    database.advance_seasons().await.unwrap();
+    let seasons = read(&app, "/api/achievements/ladders", &ben).await["data"].clone();
+    assert_eq!(
+        (&seasons[0]["state"], &seasons[0]["isRunning"]),
+        (&json!("closed"), &json!(false))
+    );
+    let fame = read(&app, "/api/achievements/hall-of-fame", &ben).await["data"].clone();
+    assert_eq!(fame[0]["winners"][0]["name"], "Ada");
+}

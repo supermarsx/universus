@@ -1,0 +1,250 @@
+//! The catalogue, seasons and score checks in the hands of staff.
+
+use app_admin_api::state::AppState;
+use axum::body::Body;
+use axum::http::Request;
+use axum::Router;
+use platform_db::{AccountCreateInput, AuthSessionCreateInput};
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+async fn sign_in(db: &TestDatabase, name: &str, role: Option<&str>) -> (i32, String) {
+    let database = db.database();
+    let account = database
+        .register_account_with_starting_state(AccountCreateInput {
+            username: name.to_string(),
+            email: format!("{}@example.test", name.to_lowercase()),
+            password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string(),
+        })
+        .await
+        .unwrap();
+    let id: i32 = account.id.parse().unwrap();
+    if let Some(role) = role {
+        db.grant_staff_role(id, role).await;
+    }
+    let session = platform_auth::generate_secure_id();
+    let issue = database
+        .create_auth_session(AuthSessionCreateInput {
+            account_id: account.id,
+            session_id: session.clone(),
+            family_id: platform_auth::generate_secure_id(),
+            refresh_token_digest: platform_auth::refresh_token_digest(&session).to_vec(),
+            refresh_expiry_seconds: 86_400,
+            max_active_sessions: 5,
+            device_label: None,
+            ip_digest: None,
+            user_agent_digest: None,
+            account_throttle_digest: vec![1; 32],
+        })
+        .await
+        .unwrap();
+    if role.is_some() {
+        db.open_staff_session(&session).await;
+    }
+    let token = platform_auth::generate_session_token_with_email(
+        &platform_auth::AuthConfig::from_env(),
+        &issue.principal.user_id,
+        name,
+        None,
+        "player",
+        Some(issue.principal.universe_id),
+        &session,
+        issue.principal.auth_epoch,
+    )
+    .unwrap();
+    (id, token)
+}
+
+async fn call(app: &Router, route: &str, token: &str, body: Value) -> (u16, Value) {
+    let (method, path) = route.split_once(' ').unwrap();
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// ACH-011.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changing_an_entry_takes_nothing_away() {
+    let db = TestDatabase::create().await;
+    let (database, sql) = (db.database(), db.client().await);
+    let app = app_admin_api::build_router(AppState::new(database.clone()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (early, player) = sign_in(&db, "Early", None).await;
+    let (late, _) = sign_in(&db, "Late", None).await;
+    let event = |user: i32| format!("SELECT note_game_event({user}, 'fleets_sent', 'fleet:1')");
+    sql.batch_execute(&event(early)).await.unwrap();
+    database.process_achievements().await.unwrap();
+
+    let change = json!({"commandId": "change-0001", "reason": "Balance", "points": 20,
+                        "reward": {"type": "darkMatter", "amount": 50}});
+    let route = "PATCH /api/admin/achievements/1";
+    let (status, _) = call(&app, route, &player, change.clone()).await;
+    assert!(matches!(status, 401 | 403), "{status}");
+    for (body, error) in [
+        (
+            json!({"commandId": "change-0002", "points": 5}),
+            "reason_required",
+        ),
+        (
+            json!({"commandId": "change-0003", "reason": "x", "points": -1}),
+            "points",
+        ),
+        (
+            json!({"commandId": "change-0004", "reason": "x",
+                   "reward": {"type": "darkMatter", "amount": 99_999}}),
+            "reward",
+        ),
+        (
+            json!({"commandId": "change-0005", "reason": "x",
+                   "reward": {"type": "booster", "effect": "luck", "percent": 5, "hours": 1}}),
+            "reward",
+        ),
+    ] {
+        let (status, answer) = call(&app, route, &boss, body).await;
+        assert_eq!((status, answer["error"].as_str()), (400, Some(error)));
+    }
+    let (status, answer) = call(&app, route, &boss, change).await;
+    assert_eq!(status, 200, "{answer}");
+    let audit = sql
+        .query_one(
+            "SELECT action, before_state, after_state FROM staff_audit_log ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit.get::<_, String>(0), "achievement.change");
+    assert_eq!(audit.get::<_, Value>(1)["reward"]["darkMatter"], 500);
+    assert_eq!(audit.get::<_, Value>(2)["reward"]["darkMatter"], 50);
+
+    sql.batch_execute(&event(late)).await.unwrap();
+    database.process_achievements().await.unwrap();
+    let first = |rows: Vec<platform_db::AchievementRow>| rows[0].clone();
+    let kept = first(database.achievements_of(early).await.unwrap());
+    assert_eq!(
+        (kept.points, kept.unlocked_at_unix.is_some()),
+        (Some(10), true)
+    );
+    assert_eq!(database.rewards_of(early).await.unwrap()[0].2, Some(500));
+    assert_eq!(
+        first(database.achievements_of(late).await.unwrap()).points,
+        Some(20)
+    );
+    assert_eq!(database.rewards_of(late).await.unwrap()[0].2, Some(50));
+
+    let off = json!({"commandId": "change-0006", "reason": "Off", "active": false, "reward": null});
+    assert_eq!(call(&app, route, &boss, off).await.0, 200);
+    assert!(database.achievements_of(early).await.unwrap()[0]
+        .unlocked_at_unix
+        .is_some());
+    assert_eq!(database.achievement_catalogue().await.unwrap().len(), 31);
+    let (_, list) = call(&app, "GET /api/admin/achievements", &boss, json!({})).await;
+    assert_eq!(list["data"]["achievements"].as_array().unwrap().len(), 32);
+    assert_eq!(list["data"]["achievements"][0]["reward"], Value::Null);
+}
+
+/// ACH-008 and RNK-010.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seasons_are_created_once_and_score_checks_are_shown() {
+    let db = TestDatabase::create().await;
+    let (database, sql) = (db.database(), db.client().await);
+    let app = app_admin_api::build_router(AppState::new(database.clone()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (ada, _) = sign_in(&db, "Ada", None).await;
+    let season = |id: &str, start: i64, end: i64, rewards: Value| {
+        json!({"commandId": id, "reason": "Spring", "name": "Spring", "category": "economy",
+               "rewards": rewards, "startsAtUnix": start, "endsAtUnix": end})
+    };
+    let route = "POST /api/admin/seasons/1";
+    let fair = json!([{"toRank": 1, "darkMatter": 500}, {"toRank": 10, "darkMatter": 50}]);
+    for (body, error) in [
+        (
+            season("season-0001", now() - 90_000, now() + 9, json!([])),
+            "dates",
+        ),
+        (
+            season("season-0002", now() + 9, now() + 8, json!([])),
+            "dates",
+        ),
+        (
+            season(
+                "season-0003",
+                now(),
+                now() + 900,
+                json!([{"toRank": 5, "darkMatter": 5}, {"toRank": 9, "darkMatter": 6}]),
+            ),
+            "rewards",
+        ),
+    ] {
+        let (status, answer) = call(&app, route, &boss, body).await;
+        assert_eq!((status, answer["error"].as_str()), (400, Some(error)));
+    }
+    let body = season(
+        "season-0004-with-a-number-that-is-rather-long-indeed",
+        now(),
+        now() + 900,
+        fair,
+    );
+    let (status, created) = call(&app, route, &boss, body.clone()).await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(call(&app, route, &boss, body).await.1, created, "once");
+    let (status, _) = call(
+        &app,
+        "POST /api/admin/seasons/99",
+        &boss,
+        season("season-0005", now(), now() + 900, json!([])),
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (_, list) = call(&app, "GET /api/admin/seasons/1", &boss, json!({})).await;
+    let seasons = list["data"]["seasons"].as_array().unwrap();
+    assert_eq!(seasons.len(), 1);
+    assert_eq!(
+        (&seasons[0]["state"], &seasons[0]["basis"]),
+        (&json!("running"), &json!("gain"))
+    );
+
+    let cancel = format!("POST /api/admin/seasons/1/{}/cancel", created["data"]["id"]);
+    let command = |id: &str| json!({"commandId": id, "reason": "Wrong dates"});
+    assert_eq!(
+        call(&app, &cancel, &boss, command("cancel-0001")).await.0,
+        200
+    );
+    let (status, answer) = call(&app, &cancel, &boss, command("cancel-0002")).await;
+    assert_eq!(
+        (status, answer["error"].as_str()),
+        (409, Some("season_is_over"))
+    );
+    assert_eq!(database.advance_seasons().await.unwrap().closed, 0);
+
+    sql.execute(
+        "UPDATE player_scores SET research_score = 7 WHERE user_id = $1",
+        &[&ada],
+    )
+    .await
+    .unwrap();
+    database.check_scores().await.unwrap();
+    let (status, report) = call(&app, "GET /api/admin/score-checks/1", &boss, json!({})).await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["data"]["checks"][0]["differences"], 1);
+    assert_eq!(
+        report["data"]["differences"][0],
+        json!({"userId": ada, "category": "research", "storedResources": 7000,
+               "recountedResources": 0})
+    );
+}

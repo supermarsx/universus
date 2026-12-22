@@ -24,6 +24,7 @@ game-domain = { path = "../game-domain" }
 game-economy = { path = "../game-economy" }
 game-fleet = { path = "../game-fleet" }
 game-galaxy = { path = "../game-galaxy" }
+game-leaderboard = { path = "../game-leaderboard" }
 game-messaging = { path = "../game-messaging" }
 game-notifications = { path = "../game-notifications" }
 game-planet-visuals = { path = "../game-planet-visuals" }
@@ -36,6 +37,7 @@ platform-events = { path = "../platform-events" }
 platform-auth = { path = "../platform-auth" }
 platform-errors = { path = "../platform-errors" }
 platform-observability = { path = "../platform-observability" }
+redis = { version = "0.27", default-features = false, features = ["tokio-comp"] }
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 subtle = "2"
 
