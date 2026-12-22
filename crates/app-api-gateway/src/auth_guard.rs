@@ -16,9 +16,14 @@ use crate::accounts::{AccountRepository, SESSION_LOOKUP_TIMEOUT};
 use crate::response::{unauthorized, Rejection};
 use crate::routes::staff_view::{is_view, view_refusal};
 
-/// What a restricted account can still reach: its privacy requests, and its
-/// session, password, address and second factor.
-const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &["/api/privacy/", "/api/auth/"];
+/// What a restricted account can still reach: its privacy requests, its session,
+/// password, address and second factor, and the look of its pages.
+const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &[
+    "/api/privacy/",
+    "/api/auth/",
+    // Colours and contrast, for the pages that are left.
+    "/api/themes/current",
+];
 
 /// Whether a route stays open to somebody who has not verified their address or
 /// accepted the terms: to do that, to leave, and to use their privacy rights.

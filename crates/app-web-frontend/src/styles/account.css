@@ -14,6 +14,11 @@ form.panel > *:not(button) { width: 100%; }
 .switch-row > input { margin-block-start: .15rem; cursor: inherit; }
 .switch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0 var(--gap); }
 
+[data-view="security"] dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
+[data-view="security"] .button-row { margin-block-start: var(--space-4); }
+[data-sessions] .stack td:empty { display: none; }
+fieldset .field-check + .field-check { margin-block-start: var(--space-2); }
+
 .plain-list { display: grid; }
 .plain-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding-block: var(--space-3); }
 .plain-list > li + li { border-block-start: 1px solid var(--line); }
@@ -34,16 +39,24 @@ form.panel > *:not(button) { width: 100%; }
 .qr path { fill: black; }
 
 /* One line for each kind, with a box for each way. */
+.channel-table caption { color: var(--text); font-size: var(--text-m); font-weight: 600; }
+@media (min-width: 60rem) {
+  .channel-table { table-layout: fixed; }
+  .channel-table :is(th, td):not(:first-child) { width: 6.5rem; }
+  .channel-table :is(th, td):nth-child(7) { width: 10rem; }
+}
 .channel-table :is(th, td):not(:first-child) { text-align: center; }
 .channel-table select { width: auto; min-height: 2rem; padding-block: .2rem; }
 .channel-table tbody th small { display: block; }
 @media (max-width: 40rem) {
-  .channel-table.stack tr { grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr)); row-gap: var(--space-2); }
+  .channel-table.stack tr { grid-template-columns: repeat(5, auto); gap: var(--space-2) .25rem; }
+  .channel-table.stack td { align-content: end; overflow-wrap: normal; }
   .channel-table td input { width: 1.5rem; min-height: 1.5rem; }
   .channel-table td:has(select) { grid-column: 1 / -1; }
 }
 
 /* Each picture has the colours of its own theme. */
+legend h2 { color: var(--text); }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--gap); }
 .theme-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
 .theme-card input { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); accent-color: var(--sun); }
@@ -55,6 +68,12 @@ form.panel > *:not(button) { width: 100%; }
 .theme-picture b { height: .9rem; width: 40%; background: var(--sun); border-radius: 2px; }
 .theme-name { font-weight: 600; }
 
+/* The long form beside the short ones. */
+@media (min-width: 60rem) {
+  .privacy-actions { grid-template-columns: 1fr 1fr; }
+  .privacy-actions > [data-kind="correction"] { grid-area: 1 / 2 / span 2; }
+  .privacy-actions > [data-kind="erasure"] { grid-column: 1 / -1; }
+}
 .is-restricted { border-inline-start: 3px solid var(--warn); }
 .requests { display: grid; }
 .request { display: grid; gap: var(--space-2); padding-block: var(--space-4); }

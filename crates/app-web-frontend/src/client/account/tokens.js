@@ -44,6 +44,7 @@
       const created = await withIdentity(() => api('/api/mcp/tokens', { method: 'POST', body: jsonBody({ name: name.value.trim(), scopes: chosen, days: Number(days.value) }) }), '/account/assistants');
       if (!created) return feedback(form, '');
       const { secret } = created;
+      feedback(form, '');
       await loadAssistants(root);
       const box = $('[data-secret]', root);
       box.innerHTML = `<section class="panel secret-box"><h2 tabindex="-1">${text('account.assistants.secret_title')}</h2><p>${text('account.assistants.secret_text')}</p><p><code class="secret">${escapeHtml(secret)}</code></p><div class="button-row"><button type="button" data-copy>${text('account.copy')}</button><button type="button" class="secondary" data-hide>${text('account.assistants.secret_done')}</button></div></section>`;

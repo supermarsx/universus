@@ -485,6 +485,9 @@ impl Database {
                         EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at_unix
                  FROM auth_sessions
                  WHERE user_id = $1
+                   -- A higher epoch of the account has ended these without a mark.
+                   AND (revoked_at IS NOT NULL OR auth_epoch_at_issue =
+                        (SELECT auth_epoch FROM users WHERE id = $1))
                  ORDER BY created_at DESC, session_id DESC
                  LIMIT 100",
                 &[&account_id],

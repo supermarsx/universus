@@ -432,6 +432,11 @@ async fn password_change_ends_the_other_sessions_only() {
     assert!(site.is_live(&replacement).await);
     assert!(!site.is_live(&other).await);
     assert!(!site.is_live(&current).await);
+    // The list of devices does not show what the change has ended.
+    let list = site.get("/api/auth/sessions", &replacement).await;
+    let sessions = list.body["data"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0]["current"], true);
     let refresh =
         |token: String| site.post("/api/auth/refresh", None, json!({"refreshToken": token}));
     assert_eq!(refresh(old_refresh).await.status, StatusCode::UNAUTHORIZED);
@@ -830,6 +835,9 @@ async fn a_restricted_player_signs_in_lifts_the_restriction_and_plays() {
         .await;
     assert_eq!(order.status, StatusCode::FORBIDDEN);
     assert_eq!(order.code(), "account_restricted");
+    // High contrast stays on the pages that are left to them.
+    let look = site.get("/api/themes/current", &restricted).await;
+    assert_eq!(look.status, StatusCode::OK, "{}", look.body);
     let state = site.get("/api/privacy/restriction", &restricted).await;
     assert_eq!(state.status, StatusCode::OK, "{}", state.body);
     assert_eq!(state.body["data"]["active"], true);

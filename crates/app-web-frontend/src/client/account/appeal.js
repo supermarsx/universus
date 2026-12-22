@@ -11,6 +11,10 @@
     state.className = 'auth-form';
     state.tabIndex = -1;
     target.replaceWith(state);
+    // Other ways to log in do not help here.
+    while (state.nextElementSibling) state.nextElementSibling.remove();
+    const heading = $('main h1');
+    if (heading) heading.textContent = t('public.appeal.banned');
 
     function draw(appeal, message = '') {
       const STATES = {
@@ -19,8 +23,7 @@
         rejected: ['public.appeal.rejected']
       };
       const [key, values] = STATES[appeal?.status] || ['public.appeal.open', { date: '' }];
-      state.innerHTML = `<h2>${text('public.appeal.banned')}</h2>
-        <p>${escapeHtml(banText(answer))}</p>
+      state.innerHTML = `<p>${escapeHtml(banText(answer))}</p>
         <p>${text('public.appeal.checks')}</p>
         ${appeal ? `<div class="callout" role="status"><p>${text(key, values)}</p>${appeal.decisionReason ? `<p>${text('public.appeal.reason', { reason: appeal.decisionReason })}</p>` : ''}</div>
           ${appeal.status === 'open' ? `<button type="button" class="secondary wide" data-refresh>${text('public.appeal.refresh')}</button>` : ''}
