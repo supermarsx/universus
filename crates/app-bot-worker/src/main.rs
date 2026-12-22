@@ -1,7 +1,7 @@
 //! Bot processing worker.
 //!
-//! Periodically calls the bot API's `process-all` endpoint to trigger
-//! AI bot decision-making cycles across all active bot accounts.
+//! Periodically calls the bot API's `process-all` endpoint, which gives a turn
+//! to every bot that is due. While bots still wait it calls again at once.
 //!
 //! Configuration via environment variables:
 //! - `BOT_WORKER_INTERVAL_MS` — interval between processing cycles in ms (default: 60000)
@@ -127,8 +127,17 @@ fn extract_processed_count(payload: &Value) -> Option<u64> {
     count_from_value(payload).or_else(|| payload.get("data").and_then(count_from_value))
 }
 
+/// Bots that still wait for their turn, by the answer of the API.
+fn extract_remaining_count(payload: &Value) -> u64 {
+    let remaining = |value: &Value| value.get("remaining").and_then(Value::as_u64);
+    remaining(payload)
+        .or_else(|| payload.get("data").and_then(remaining))
+        .unwrap_or(0)
+}
+
 struct ProcessCallOutcome {
     processed_count: Option<u64>,
+    remaining: u64,
     message: Option<String>,
 }
 
@@ -179,6 +188,7 @@ async fn call_process_all_bots(
 
     Ok(ProcessCallOutcome {
         processed_count: payload.as_ref().and_then(extract_processed_count),
+        remaining: payload.as_ref().map_or(0, extract_remaining_count),
         message,
     })
 }
@@ -306,11 +316,17 @@ async fn main() {
                     Ok(outcome) => {
                         let bots = outcome.processed_count.unwrap_or(0);
                         metrics.record_success(bots);
+                        // More are due than one call can play. A call that
+                        // played nobody waits, or this would never rest.
+                        if outcome.remaining > 0 && bots > 0 {
+                            interval.reset_immediately();
+                        }
 
                         tracing::info!(
                             service = SERVICE_NAME,
                             cycle,
                             processed_bots = bots,
+                            remaining_bots = outcome.remaining,
                             message = ?outcome.message,
                             "processing cycle completed"
                         );
@@ -461,6 +477,14 @@ mod tests {
                 "failed for key: {key}"
             );
         }
+    }
+
+    #[test]
+    fn the_worker_knows_whether_bots_still_wait() {
+        let answer = serde_json::json!({"success": true, "data": {"processed": 9, "remaining": 4}});
+        assert_eq!(extract_remaining_count(&answer), 4);
+        assert_eq!(extract_processed_count(&answer), Some(9));
+        assert_eq!(extract_remaining_count(&serde_json::json!({})), 0);
     }
 
     #[test]

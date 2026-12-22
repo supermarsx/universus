@@ -14,6 +14,7 @@ mod defenses;
 mod effects;
 mod moon;
 pub(crate) mod queue;
+pub mod quotes;
 mod readiness;
 mod registration;
 mod research;

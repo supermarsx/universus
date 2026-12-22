@@ -79,7 +79,6 @@ impl Database {
         universe_id: Option<i64>,
         details: &RegistrationDetails,
     ) -> Result<AccountRow, AccountCreateError> {
-        let input = input.normalized();
         let mut client = self
             .pool
             .get()
@@ -89,8 +88,23 @@ impl Database {
             .transaction()
             .await
             .map_err(|error| AccountCreateError::Database(error.to_string()))?;
+        let account = Self::register_account_in(&transaction, input, universe_id, details).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AccountCreateError::Database(error.to_string()))?;
+        Ok(account)
+    }
 
-        let universe_id = registration_universe(&transaction, universe_id)
+    /// [`Self::register_account_with`] as a part of a larger change.
+    pub(crate) async fn register_account_in(
+        transaction: &Transaction<'_>,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
+        details: &RegistrationDetails,
+    ) -> Result<AccountRow, AccountCreateError> {
+        let input = input.normalized();
+        let universe_id = registration_universe(transaction, universe_id)
             .await
             .map_err(|error| match error {
                 RegistrationUniverseError::Database(error) => AccountCreateError::Database(error),
@@ -128,10 +142,10 @@ impl Database {
             .parse::<i32>()
             .map_err(|_| AccountCreateError::Database("invalid created account id".to_string()))?;
 
-        let stock = load_starting_stock(&*transaction)
+        let stock = load_starting_stock(transaction)
             .await
             .map_err(AccountCreateError::Database)?;
-        create_home_planet(&transaction, universe_id, account_id, &stock).await?;
+        create_home_planet(transaction, universe_id, account_id, &stock).await?;
         transaction
             .execute(
                 "INSERT INTO player_scores (user_id)
@@ -150,17 +164,13 @@ impl Database {
             .await
             .map_err(|error| AccountCreateError::Database(error.to_string()))?;
         add_details(
-            &transaction,
+            transaction,
             universe_id,
             account_id,
             &account.email,
             details,
         )
         .await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| AccountCreateError::Database(error.to_string()))?;
         Ok(account)
     }
 

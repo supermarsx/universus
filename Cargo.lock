@@ -28,9 +28,9 @@ dependencies = [
 
 [[package]]
 name = "adapter-provider-bot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "serde",
+ "game-economy",
  "serde_json",
 ]
 
@@ -353,13 +353,19 @@ dependencies = [
 name = "app-bot-api"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-bot",
  "axum",
+ "futures-util",
+ "game-economy",
  "hyper 0.14.32",
  "platform-auth",
+ "platform-db",
+ "platform-testkit",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-postgres",
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
@@ -3845,6 +3851,7 @@ dependencies = [
 name = "platform-db"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-bot",
  "base64 0.22.1",
  "deadpool-postgres",
  "game-alliance",

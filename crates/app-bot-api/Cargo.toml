@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+adapter-provider-bot = { path = "../adapter-provider-bot" }
 axum = { workspace = true }
+game-economy = { path = "../game-economy" }
 platform-auth = { path = "../platform-auth", features = ["gateway-lookup"] }
+platform-db = { path = "../platform-db" }
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 serde = { workspace = true }
 tokio = { workspace = true }
@@ -14,6 +17,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde_json = "1.0"
 
 [dev-dependencies]
-serde_json = "1.0"
+futures-util = "0.3"
+hyper = { version = "0.14", features = ["stream"] }
+platform-testkit = { path = "../platform-testkit" }
+tokio-postgres = "0.7"
 tower = "0.4"
-hyper = "0.14"

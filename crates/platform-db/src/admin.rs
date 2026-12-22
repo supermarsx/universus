@@ -6,6 +6,7 @@
 //! that arrives twice acts once.
 
 mod bans;
+mod bots;
 mod cases;
 mod figures;
 mod fleets;
@@ -25,6 +26,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 pub use bans::*;
+pub use bots::*;
 pub use cases::*;
 pub use figures::*;
 pub use players::*;
@@ -206,6 +208,24 @@ pub enum StaffChange {
     EndView {
         view_id: i64,
     },
+    CreateBots {
+        universe_id: i64,
+        count: i32,
+        settings: NewBots,
+    },
+    /// What is `None` stays as it is.
+    ConfigureBot {
+        user_id: i32,
+        change: BotChange,
+    },
+    PauseBots {
+        scope: BotScope,
+        paused: bool,
+    },
+    /// Out of the game for good, as a deleted account.
+    RemoveBots {
+        scope: BotScope,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,6 +301,11 @@ impl StaffChange {
             Self::UpdateIncident { .. } => "incident.update",
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
+            Self::CreateBots { .. } => "bot.create",
+            Self::ConfigureBot { .. } => "bot.configure",
+            Self::PauseBots { paused: true, .. } => "bot.pause",
+            Self::PauseBots { paused: false, .. } => "bot.resume",
+            Self::RemoveBots { .. } => "bot.remove",
         }
     }
 
@@ -313,6 +338,9 @@ impl StaffChange {
             | Self::EndMaintenance { .. } => Permission::UniverseManage,
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
+            Self::CreateBots { .. } => Permission::UniverseGenerateBots,
+            Self::ConfigureBot { .. } => Permission::BotConfig,
+            Self::PauseBots { .. } | Self::RemoveBots { .. } => Permission::BotManage,
         }
     }
 
@@ -341,7 +369,8 @@ impl StaffChange {
             | Self::MovePlanet { .. }
             | Self::SendFleetHome { .. }
             | Self::RefundOrder { .. }
-            | Self::StartView { .. } => true,
+            | Self::StartView { .. }
+            | Self::RemoveBots { .. } => true,
             Self::ChangeUniverse { change, .. } => {
                 matches!(
                     change,
@@ -525,6 +554,16 @@ impl StaffChange {
                     .await?;
                 owned("view", view_id.to_string(), row)
             }
+            Self::CreateBots { universe_id, .. } => Ok(StaffTarget::in_universe(
+                *universe_id,
+                "universe",
+                universe_id,
+                None,
+            )),
+            Self::ConfigureBot { user_id, .. } => BotScope::One(*user_id).target(&client).await,
+            Self::PauseBots { scope, .. } | Self::RemoveBots { scope } => {
+                scope.target(&client).await
+            }
         }
     }
 
@@ -619,6 +658,14 @@ impl StaffChange {
             } => settings::update_incident(work, *incident_id, incident).await,
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
+            Self::CreateBots {
+                universe_id,
+                count,
+                settings,
+            } => bots::create(work, *universe_id, *count, settings).await,
+            Self::ConfigureBot { user_id, change } => bots::configure(work, *user_id, change).await,
+            Self::PauseBots { scope, paused } => bots::pause(work, *scope, *paused).await,
+            Self::RemoveBots { scope } => bots::remove(work, *scope).await,
         }
     }
 }

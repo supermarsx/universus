@@ -19,6 +19,7 @@ game-messaging = { path = "../game-messaging" }
 game-moon = { path = "../game-moon" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
+adapter-provider-bot = { path = "../adapter-provider-bot" }
 base64 = "0.22"
 hmac = "0.12"
 rand = "0.8"
