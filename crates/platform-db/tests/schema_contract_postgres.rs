@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use game_economy::{Building, Technology, Unit, UnitClass};
 use platform_db::{
-    AccountCreateInput, ChatRestrictionUpsert, CrossServerMessageCreateInput, Database,
-    ScheduledTaskCreateInput, ShardServerUpsert,
+    active_chat_mutes, delete_chat_line, lift_chat_mute, open_reported_chat_line, search_chat_log,
+    set_chat_mute, AccountCreateInput, ChatLogSearch, ChatPage, CrossServerMessageCreateInput,
+    Database, ScheduledTaskCreateInput, ShardServerUpsert,
 };
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
@@ -660,8 +661,21 @@ async fn dat_004_a_role_without_create_rights_can_run_the_repositories() {
     let (_, address) = owner_url
         .rsplit_once('@')
         .expect("credentials in the test URL");
-    let database = Database::from_database_url(&format!("postgres://{role}:service@{address}"))
-        .expect("service pool");
+    let service_url = format!("postgres://{role}:service@{address}");
+    let database = Database::from_database_url(&service_url).expect("service pool");
+    // For functions that take the caller's transaction.
+    let (mut service, connection) = tokio_postgres::connect(&service_url, tokio_postgres::NoTls)
+        .await
+        .expect("service connection");
+    tokio::spawn(connection);
+    assert_eq!(
+        service
+            .query_one("SELECT current_user::TEXT", &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        role
+    );
     let may_create = admin
         .query_one(
             "SELECT has_schema_privilege($1, 'public', 'CREATE')",
@@ -762,35 +776,117 @@ async fn dat_004_a_role_without_create_rights_can_run_the_repositories() {
     );
 
     // DB-4: chat restrictions with and without a channel.
-    let mute = |reason: &str| ChatRestrictionUpsert {
-        user_id: i64::from(player),
-        channel_id: None,
-        restriction_type: "mute".to_string(),
-        reason: reason.to_string(),
-        restricted_by: i64::from(moderator),
-        expires_at_unix: None,
-    };
-    database
-        .upsert_chat_restriction(mute("first"))
-        .await
-        .expect("mute");
-    database
-        .upsert_chat_restriction(mute("second"))
-        .await
-        .expect("mute again");
-    let listed = database
-        .list_chat_restrictions(Some(i64::from(player)), None, 10)
-        .await
-        .unwrap();
+    let transaction = service.transaction().await.unwrap();
+    for reason in ["first", "second"] {
+        set_chat_mute(&transaction, player, None, reason, Some(moderator), None)
+            .await
+            .expect("mute");
+    }
+    let listed = active_chat_mutes(&transaction, player).await.unwrap();
     assert_eq!(listed.len(), 1, "the second mute replaces the first");
     assert_eq!(
         (listed[0].reason.as_str(), listed[0].expires_at_unix),
         ("second", None)
     );
-    assert!(database
-        .remove_chat_restriction(i64::from(player), None, "mute")
+    assert!(lift_chat_mute(&transaction, player, None)
         .await
-        .unwrap());
+        .unwrap()
+        .is_some());
+    transaction.commit().await.unwrap();
+
+    // Chat, and the hints that triggers write with the rights of this role.
+    admin
+        .execute("UPDATE users SET email_verified = TRUE", &[])
+        .await
+        .unwrap();
+    let cursor = database.live_cursor().await.expect("live cursor");
+    let channel = database.chat_channels(player).await.expect("channels")[0].id;
+    let line = database
+        .send_chat_line(player, channel, "contract", "a line")
+        .await
+        .expect("send a line")
+        .line;
+    let history = database
+        .chat_history(moderator, channel, ChatPage::Latest, None)
+        .await
+        .expect("chat history");
+    assert_eq!(history.lines, std::slice::from_ref(&line));
+    let case = database
+        .report_chat_line(
+            moderator,
+            line.id,
+            game_messaging::ReportReason::Insult,
+            None,
+        )
+        .await
+        .expect("report a line");
+    let transaction = service.transaction().await.unwrap();
+    set_chat_mute(&transaction, player, None, "third", Some(moderator), None)
+        .await
+        .expect("mute");
+    assert!(open_reported_chat_line(&transaction, case, moderator)
+        .await
+        .expect("open a reported line")
+        .is_some());
+    assert!(delete_chat_line(&transaction, line.id)
+        .await
+        .expect("delete a line")
+        .is_some());
+    let search = ChatLogSearch {
+        limit: 10,
+        ..ChatLogSearch::default()
+    };
+    assert_eq!(
+        search_chat_log(&transaction, 1, &search)
+            .await
+            .expect("chat log")
+            .len(),
+        1
+    );
+    // The triggers of the other tables use the same function or the same insert.
+    transaction
+        .batch_execute(&format!(
+            "INSERT INTO messages (from_user_id, to_user_id, subject, content, message_type)
+             VALUES ({moderator}, {player}, 'a', 'b', 'player_message');
+             UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = {player};"
+        ))
+        .await
+        .expect("changes with triggers");
+    transaction.commit().await.unwrap();
+    let (events, cursor) = database
+        .read_live_events(&cursor)
+        .await
+        .expect("read live events");
+    let kinds = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect::<Vec<_>>();
+    for kind in [
+        "chat.deleted",
+        "chat.mute_changed",
+        "message.received",
+        "session.check",
+    ] {
+        assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
+    }
+    assert!(database
+        .read_live_events(&cursor)
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    database.purge_live_events().await.expect("first horizon");
+    service
+        .execute(
+            "UPDATE live_event_horizons SET taken_at = taken_at - interval '11 minutes'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(database.purge_live_events().await.expect("purge") > 0);
+    let transaction = service.transaction().await.unwrap();
+    lift_chat_mute(&transaction, player, None).await.unwrap();
+    transaction.commit().await.unwrap();
 
     // DB-4: moons.
     admin

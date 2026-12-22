@@ -1,9 +1,13 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::bridge::RealtimeRuntime;
+use crate::live::{read_journal, Journal};
 use crate::SERVICE_NAME;
+
+pub(crate) const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -11,6 +15,7 @@ pub(crate) struct AppState {
     pub(crate) runtime: RealtimeRuntime,
     pub(crate) database: Option<platform_db::Database>,
     pub(crate) database_configured: bool,
+    pub(crate) journal: Journal,
 }
 
 impl Default for AppState {
@@ -20,6 +25,7 @@ impl Default for AppState {
             runtime: RealtimeRuntime::local(),
             database: None,
             database_configured: false,
+            journal: Journal::default(),
         }
     }
 }
@@ -35,7 +41,26 @@ impl AppState {
             runtime,
             database,
             database_configured,
+            journal: Journal::default(),
         }
+    }
+
+    /// Starts reading the journal of the database, if there is one.
+    pub(crate) fn follow_journal(&self, interval: Duration) {
+        if let Some(database) = &self.database {
+            tokio::spawn(read_journal(
+                database.clone(),
+                self.runtime.inner.hub.clone(),
+                self.journal.clone(),
+                interval,
+                self.runtime.queue_capacity(),
+            ));
+        }
+    }
+
+    /// Without a database there is no journal: development only.
+    pub(crate) fn journal_is_live(&self) -> bool {
+        self.database.is_none() || self.journal.is_live()
     }
 }
 
@@ -103,7 +128,7 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
     }
     if production {
         let ping = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
+            Duration::from_secs(3),
             database
                 .as_ref()
                 .expect("production database configured")
@@ -119,7 +144,7 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
         .ok()
         .filter(|value| !value.trim().is_empty());
     let runtime = match redis_url {
-        Some(url) => match RealtimeRuntime::redis(&url, production).await {
+        Some(url) => match RealtimeRuntime::redis(&url).await {
             Ok(runtime) => runtime,
             Err(error) if production => return Err(error),
             Err(_) => {
@@ -141,9 +166,13 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
             RealtimeRuntime::local()
         }
     };
-    Ok(AppState::with_dependencies(
-        runtime,
-        database,
-        database_configured,
-    ))
+    let state = AppState::with_dependencies(runtime, database, database_configured);
+    let interval = std::env::var("REALTIME_POLL_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map_or(DEFAULT_POLL_INTERVAL, |value| {
+            Duration::from_millis(value.clamp(50, 5_000))
+        });
+    state.follow_journal(interval);
+    Ok(state)
 }

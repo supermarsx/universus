@@ -455,10 +455,8 @@ pub fn build_publish_payload(channel: &str, event: &EventEnvelope) -> serde_json
 ///
 /// Publishers and realtime subscribers share this contract so a producer
 /// cannot silently publish to an unreachable spelling of the channel.
-pub const USER_NOTIFICATION_CHANNEL_PREFIX: &str = "notifications:";
-
-pub fn user_notification_channel(user_id: impl fmt::Display) -> String {
-    format!("{USER_NOTIFICATION_CHANNEL_PREFIX}{user_id}")
+pub fn user_notification_channel(universe_id: i64, user_id: impl fmt::Display) -> String {
+    format!("u:{universe_id}:notifications:{user_id}")
 }
 
 /// Longest a realtime publish may hold up its caller, from connecting to the
@@ -611,8 +609,8 @@ mod tests {
     #[test]
     fn user_notification_channel_has_canonical_realtime_shape() {
         assert_eq!(
-            user_notification_channel("account-42"),
-            "notifications:account-42"
+            user_notification_channel(7, "account-42"),
+            "u:7:notifications:account-42"
         );
     }
 

@@ -10,7 +10,6 @@ use platform_db::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::AccountRepository;
 use crate::auth_guard::{AuthUser, BearerToken};
 use crate::authorization::{
     effective_numeric_user_id, numeric_subject, rule, ActorPolicy, RouteAuthorization,
@@ -178,7 +177,6 @@ async fn unread_count_handler(
 /// `delivered: false` is a normal answer: the player switched the type off.
 async fn create_notification_handler(
     BearerToken(subject): BearerToken,
-    Extension(accounts): Extension<AccountRepository>,
     Extension(db): Extension<Option<Database>>,
     payload: Result<Json<CreateNotificationRequest>, JsonRejection>,
 ) -> Response {
@@ -206,9 +204,11 @@ async fn create_notification_handler(
         .await;
     match created {
         Ok(NotifyOutcome::Stored(row)) => {
-            let notification = to_notification(row);
-            publish_realtime_notification(&accounts, user_id, "created", &notification).await;
-            success(serde_json::json!({ "delivered": true, "notification": notification }))
+            // Step 226 tells open windows, here and for every other source.
+            success(serde_json::json!({
+                "delivered": true,
+                "notification": to_notification(row)
+            }))
         }
         Ok(NotifyOutcome::Suppressed) => {
             success(serde_json::json!({ "delivered": false, "reason": "preferences" }))
@@ -224,7 +224,6 @@ async fn create_notification_handler(
 }
 
 async fn mark_read_handler(
-    Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
@@ -243,20 +242,10 @@ async fn mark_read_handler(
         Ok(MarkReadOutcome::NotFound) => return not_found("Notification not found"),
         Err(error) => return unavailable(&error),
     };
-    if !already_read {
-        publish_realtime_notification(
-            &accounts,
-            user_id,
-            "read",
-            &serde_json::json!({ "notificationId": notification_id }),
-        )
-        .await;
-    }
     success(serde_json::json!({ "success": true, "alreadyRead": already_read }))
 }
 
 async fn mark_all_read_handler(
-    Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
@@ -269,11 +258,7 @@ async fn mark_all_read_handler(
         Ok(updated) => updated,
         Err(error) => return unavailable(&error),
     };
-    let payload = serde_json::json!({ "updated": updated });
-    if updated > 0 {
-        publish_realtime_notification(&accounts, user_id, "read_all", &payload).await;
-    }
-    success(payload)
+    success(serde_json::json!({ "updated": updated }))
 }
 
 async fn list_preferences_handler(
@@ -357,38 +342,5 @@ fn to_preference(row: NotificationPreferenceRow) -> PreferencePayload {
         email: row.email,
         sms: row.sms,
         min_priority: row.min_priority,
-    }
-}
-
-/// A hint for open windows. The stored state counts (RTM-005), so a failure is
-/// logged and does not undo the change.
-async fn publish_realtime_notification<T: Serialize>(
-    accounts: &AccountRepository,
-    user_id: i32,
-    event_type: &str,
-    payload: &T,
-) {
-    if !accounts.is_first_shard() {
-        // Channels are named by account number only, and another player has the
-        // same number on the first shard.
-        tracing::debug!(user_id, event_type, "no realtime hint for other shards yet");
-        return;
-    }
-    let Some(base_url) = std::env::var("REALTIME_GATEWAY_URL")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return;
-    };
-    let envelope = platform_events::build_event(event_type, payload);
-    let channel = platform_events::user_notification_channel(i64::from(user_id));
-    if let Err(error) = platform_events::publish_http(&base_url, &channel, &envelope).await {
-        tracing::warn!(
-            %error,
-            user_id,
-            %channel,
-            event_type,
-            "realtime notification delivery failed"
-        );
     }
 }

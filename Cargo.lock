@@ -287,6 +287,7 @@ dependencies = [
  "axum",
  "game-achievements",
  "game-alliance",
+ "game-chat",
  "game-combat",
  "game-domain",
  "game-economy",
@@ -352,8 +353,7 @@ dependencies = [
  "platform-db",
  "platform-events",
  "platform-observability",
- "platform-tenancy",
- "platform-worker-runtime",
+ "platform-testkit",
  "serde_json",
  "tokio",
  "tracing",
@@ -442,6 +442,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-postgres",
  "tokio-tungstenite",
  "tower 0.4.13",
  "tracing",
@@ -454,7 +455,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "app-api-gateway",
+ "app-realtime-gateway",
  "axum",
+ "futures-util",
  "platform-auth",
  "platform-consensus",
  "platform-db",
@@ -469,6 +472,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "tokio-tungstenite",
  "tracing",
 ]
 
@@ -2032,8 +2036,9 @@ dependencies = [
 name = "game-chat"
 version = "0.1.0"
 dependencies = [
+ "game-messaging",
  "serde",
- "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -3698,6 +3703,7 @@ dependencies = [
  "base64 0.22.1",
  "deadpool-postgres",
  "game-alliance",
+ "game-chat",
  "game-combat",
  "game-economy",
  "game-espionage",

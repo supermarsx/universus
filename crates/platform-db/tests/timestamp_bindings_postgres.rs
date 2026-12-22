@@ -1,4 +1,6 @@
-use platform_db::{ChatRestrictionUpsert, CrossServerMessageCreateInput, ScheduledTaskCreateInput};
+use platform_db::{
+    active_chat_mutes, set_chat_mute, CrossServerMessageCreateInput, ScheduledTaskCreateInput,
+};
 use platform_testkit::TestDatabase;
 use tokio::time::{sleep, Duration};
 
@@ -178,18 +180,21 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
         .await
         .expect("seed chat restriction subjects");
     let expires_at = unix_timestamp() + 60;
-    let restriction = database
-        .upsert_chat_restriction(ChatRestrictionUpsert {
-            user_id: 41,
-            channel_id: Some(7),
-            restriction_type: "mute".to_string(),
-            reason: "binding regression".to_string(),
-            restricted_by: 99,
-            expires_at_unix: Some(expires_at),
-        })
-        .await
-        .expect("store optional i64 chat expiry without float inference");
-    assert_eq!(restriction.expires_at_unix, Some(expires_at));
+    let mut staff = db.client().await;
+    let transaction = staff.transaction().await.unwrap();
+    set_chat_mute(
+        &transaction,
+        41,
+        Some(7),
+        "binding regression",
+        Some(99),
+        Some(expires_at),
+    )
+    .await
+    .expect("store optional i64 chat expiry without float inference");
+    let mutes = active_chat_mutes(&transaction, 41).await.unwrap();
+    assert_eq!(mutes[0].expires_at_unix, Some(expires_at));
+    transaction.commit().await.unwrap();
     assert_eq!(
         database
             .cleanup_expired_chat_restrictions(expires_at - 1)

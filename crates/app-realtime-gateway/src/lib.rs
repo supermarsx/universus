@@ -10,7 +10,8 @@ use serde::Serialize;
 
 mod bridge;
 mod channels;
-mod chat;
+mod hub;
+mod live;
 mod sessions;
 mod state;
 
@@ -52,6 +53,7 @@ struct ReadinessStatus {
     redis_connected: Option<bool>,
     database_configured: bool,
     database_connected: Option<bool>,
+    journal_read: Option<bool>,
     active_connections: usize,
     dropped_events: u64,
     backpressure_disconnects: u64,
@@ -73,75 +75,23 @@ pub fn build_router() -> Router {
     app_with_state(AppState::default())
 }
 
+/// The gateway of a database, reading its journal. A broker is only needed for
+/// events of the publishing route.
+pub async fn build_gateway(
+    database: platform_db::Database,
+    redis_url: Option<&str>,
+) -> Result<Router, String> {
+    let runtime = match redis_url {
+        Some(url) => bridge::RealtimeRuntime::redis(url).await?,
+        None => bridge::RealtimeRuntime::local(),
+    };
+    let state = AppState::with_dependencies(runtime, Some(database), true);
+    state.follow_journal(state::DEFAULT_POLL_INTERVAL);
+    Ok(app_with_state(state))
+}
+
 fn app_with_state(state: AppState) -> Router {
     let player_router = Router::new()
-        .route("/chat/channels", get(chat::rest_chat_channels))
-        .route("/notifications", get(not_implemented))
-        .route("/notifications/unread/count", get(not_implemented))
-        .route("/notifications/preferences", get(not_implemented))
-        .route(
-            "/notifications/preferences/:type_id",
-            axum::routing::put(not_implemented),
-        )
-        .route("/chat/conversations", get(not_implemented))
-        .route(
-            "/chat/conversations/:conversation_id/messages",
-            get(not_implemented),
-        )
-        .route(
-            "/chat/messages/:message_id",
-            axum::routing::put(not_implemented),
-        )
-        .route(
-            "/chat/messages/:message_id",
-            axum::routing::delete(not_implemented),
-        )
-        .route("/chat/messages/:message_id/flag", post(not_implemented))
-        .route(
-            "/chat/messages/:message_id/reactions",
-            post(not_implemented),
-        )
-        .route("/players/online", get(not_implemented))
-        .route("/trade/offers", get(not_implemented))
-        .route("/trade/history", get(not_implemented))
-        .route("/api/realtime/chat/channels", get(chat::rest_chat_channels))
-        .route("/api/realtime/chat/conversations", get(not_implemented))
-        .route(
-            "/api/realtime/chat/conversations/:conversation_id/messages",
-            get(not_implemented),
-        )
-        .route(
-            "/api/realtime/chat/messages/:message_id",
-            axum::routing::put(not_implemented),
-        )
-        .route(
-            "/api/realtime/chat/messages/:message_id",
-            axum::routing::delete(not_implemented),
-        )
-        .route(
-            "/api/realtime/chat/messages/:message_id/flag",
-            post(not_implemented),
-        )
-        .route(
-            "/api/realtime/chat/messages/:message_id/reactions",
-            post(not_implemented),
-        )
-        .route("/api/realtime/notifications", get(not_implemented))
-        .route(
-            "/api/realtime/notifications/unread/count",
-            get(not_implemented),
-        )
-        .route(
-            "/api/realtime/notifications/preferences",
-            get(not_implemented),
-        )
-        .route(
-            "/api/realtime/notifications/preferences/:type_id",
-            axum::routing::put(not_implemented),
-        )
-        .route("/api/realtime/players/online", get(not_implemented))
-        .route("/api/realtime/trade/offers", get(not_implemented))
-        .route("/api/realtime/trade/history", get(not_implemented))
         .route("/api/realtime/channels", get(channels::list_channels))
         .route("/api/realtime/subscribe", post(channels::legacy_subscribe))
         .route_layer(middleware::from_fn_with_state(
@@ -150,23 +100,6 @@ fn app_with_state(state: AppState) -> Router {
         ));
 
     let admin_router = Router::new()
-        .route(
-            "/chat/restrictions",
-            get(chat::rest_chat_restrictions)
-                .post(chat::rest_upsert_chat_restriction)
-                .delete(chat::rest_delete_chat_restriction),
-        )
-        .route("/chat/messages/:message_id/pin", post(not_implemented))
-        .route(
-            "/api/realtime/chat/restrictions",
-            get(chat::rest_chat_restrictions)
-                .post(chat::rest_upsert_chat_restriction)
-                .delete(chat::rest_delete_chat_restriction),
-        )
-        .route(
-            "/api/realtime/chat/messages/:message_id/pin",
-            post(not_implemented),
-        )
         .route("/api/realtime/events/recent", get(bridge::recent_events))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -299,13 +232,6 @@ pub(crate) fn auth_failure(status: StatusCode, error: &'static str) -> Response 
         .into_response()
 }
 
-/// Answer for routes whose durable implementation does not exist yet. They used
-/// to return invented players, chat lines, trades and notifications, or edit a
-/// process-local copy of messages that were never stored.
-async fn not_implemented() -> Response {
-    auth_failure(StatusCode::NOT_IMPLEMENTED, "not_implemented")
-}
-
 pub fn listen_port(default_port: u16) -> u16 {
     std::env::var("PORT")
         .ok()
@@ -349,7 +275,13 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStat
         None if state.database_configured => Some(false),
         None => None,
     };
-    let ready = state.runtime.is_ready() && database_connected.unwrap_or(true);
+    let journal_read = state.database.is_some().then(|| state.journal_is_live());
+    let bus_ready = state.runtime.bus_is_ready();
+    // What players are told comes from the database. Without the broker only
+    // reports of workers are missing, which is no reason to turn players away.
+    let ready = database_connected.unwrap_or(true)
+        && journal_read.unwrap_or(true)
+        && (bus_ready || state.database.is_some());
     (
         if ready {
             StatusCode::OK
@@ -357,7 +289,11 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStat
             StatusCode::SERVICE_UNAVAILABLE
         },
         Json(ReadinessStatus {
-            status: if ready { "ok" } else { "unavailable" },
+            status: match (ready, bus_ready) {
+                (true, true) => "ok",
+                (true, false) => "degraded",
+                (false, _) => "unavailable",
+            },
             service: SERVICE_NAME,
             transport: state.runtime.transport_name(),
             redis_configured: state.runtime.redis_configured(),
@@ -367,6 +303,7 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStat
                 .then(|| state.runtime.redis_connected()),
             database_configured: state.database_configured,
             database_connected,
+            journal_read,
             active_connections: state.runtime.active_connections(),
             dropped_events: state.runtime.dropped_events(),
             backpressure_disconnects: state.runtime.backpressure_disconnects(),

@@ -259,7 +259,8 @@ async fn websocket_delivery_is_isolated_and_unsubscribe_stops_fanout() {
     let mut player_one = connect_player(&server, "player-one").await;
     let mut player_two = connect_player(&server, "player-two").await;
 
-    let (status, publish) = publish_over_http(&server, "player:player-one", "fleet_arrived").await;
+    let (status, publish) =
+        publish_over_http(&server, "u:7:player:player-one", "fleet_arrived").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(publish["data"]["delivered_to"], 1);
     assert_eq!(publish["data"]["local_subscribers"], 1);
@@ -268,7 +269,7 @@ async fn websocket_delivery_is_isolated_and_unsubscribe_stops_fanout() {
 
     let event = next_ws_json(&mut player_one).await;
     assert_eq!(event["type"], "event");
-    assert_eq!(event["channel"], "player:player-one");
+    assert_eq!(event["channel"], "u:7:player:player-one");
     assert_eq!(event["event"], "fleet_arrived");
     assert!(timeout(Duration::from_millis(150), player_two.next())
         .await
@@ -276,14 +277,14 @@ async fn websocket_delivery_is_isolated_and_unsubscribe_stops_fanout() {
 
     player_one
         .send(Message::Text(
-            json!({ "type": "unsubscribe", "channel": "player:player-one" }).to_string(),
+            json!({ "type": "unsubscribe", "channel": "u:7:player:player-one" }).to_string(),
         ))
         .await
         .expect("unsubscribe frame");
     let unsubscribed = next_ws_json(&mut player_one).await;
     assert_eq!(unsubscribed["type"], "unsubscribed");
 
-    let (_, publish) = publish_over_http(&server, "player:player-one", "second").await;
+    let (_, publish) = publish_over_http(&server, "u:7:player:player-one", "second").await;
     assert_eq!(publish["data"]["delivered_to"], 0);
     assert!(timeout(Duration::from_millis(150), player_one.next())
         .await
@@ -295,7 +296,7 @@ async fn canonical_notification_channel_delivers_only_to_its_signed_user() {
     let server = spawn_gateway().await;
     let mut owner = connect_player(&server, "notification-owner").await;
     let mut other = connect_player(&server, "notification-other").await;
-    let channel = platform_events::user_notification_channel("notification-owner");
+    let channel = platform_events::user_notification_channel(7, "notification-owner");
 
     other
         .send(Message::Text(
@@ -668,26 +669,6 @@ async fn publish_validates_required_fields() {
 }
 
 #[tokio::test]
-async fn chat_channels_parity_endpoint_returns_list_shape() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/chat/channels")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert!(body["channels"].is_array());
-}
-
-#[tokio::test]
 async fn recent_events_endpoint_tracks_published_events() {
     let app = build_router();
 
@@ -730,55 +711,6 @@ async fn recent_events_endpoint_tracks_published_events() {
         .contains("scheduler.tick"));
 }
 
-#[tokio::test]
-async fn chat_restrictions_endpoint_returns_empty_list_without_database() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            AdminRequest::builder()
-                .uri("/api/realtime/chat/restrictions")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert!(body["restrictions"].is_array());
-    assert_eq!(body["total"], 0);
-}
-
-#[tokio::test]
-async fn chat_restriction_upsert_requires_database_url() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            AdminRequest::builder()
-                .uri("/api/realtime/chat/restrictions")
-                .method(Method::POST)
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "userId": 42,
-                        "restrictionType": "mute",
-                        "reason": "spam",
-                        "restrictedBy": 1
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body = json_body(response).await;
-    assert_eq!(body["status"], "error");
-    assert_eq!(body["error"], "DATABASE_URL not configured");
-}
-
 async fn call(app: &axum::Router, method: &str, path: &str, role: Option<&str>) -> StatusCode {
     let mut request = HttpRequest::builder().method(method).uri(path);
     if let Some(role) = role {
@@ -794,53 +726,36 @@ async fn call(app: &axum::Router, method: &str, path: &str, role: Option<&str>) 
         .status()
 }
 
-/// Routes that used to answer with invented players, chat lines, trades and
-/// notifications, or that edited messages nobody had sent.
+/// Chat, notifications and trades are served by the API gateway, and mutes by the
+/// admin site, which writes the audit log. This service must not offer a second
+/// way to any of them.
 #[tokio::test]
-async fn routes_without_a_real_source_answer_not_implemented_behind_the_same_authorization() {
-    const PLAYER_ROUTES: &[(&str, &str)] = &[
+async fn routes_that_live_elsewhere_are_gone() {
+    const ROUTES: &[(&str, &str)] = &[
         ("GET", "/notifications"),
         ("GET", "/notifications/unread/count"),
-        ("GET", "/notifications/preferences"),
-        ("PUT", "/notifications/preferences/trade"),
+        ("GET", "/chat/channels"),
         ("GET", "/chat/conversations"),
-        ("GET", "/chat/conversations/conv-1/messages"),
-        ("PUT", "/chat/messages/msg-1"),
         ("DELETE", "/chat/messages/msg-1"),
-        ("POST", "/chat/messages/msg-1/flag"),
-        ("POST", "/chat/messages/msg-1/reactions"),
+        ("POST", "/chat/messages/msg-1/pin"),
         ("GET", "/players/online"),
         ("GET", "/trade/offers"),
-        ("GET", "/trade/history"),
+        ("GET", "/chat/restrictions"),
+        ("POST", "/chat/restrictions"),
+        ("DELETE", "/chat/restrictions"),
     ];
     let app = build_router();
     for prefix in ["", "/api/realtime"] {
-        for (method, route) in PLAYER_ROUTES {
+        for (method, route) in ROUTES {
             let path = format!("{prefix}{route}");
-            assert_eq!(
-                call(&app, method, &path, None).await,
-                StatusCode::UNAUTHORIZED,
-                "{method} {path}"
-            );
-            assert_eq!(
-                call(&app, method, &path, Some("player")).await,
-                StatusCode::NOT_IMPLEMENTED,
-                "{method} {path}"
-            );
+            for role in [None, Some("player"), Some("admin")] {
+                assert_eq!(
+                    call(&app, method, &path, role).await,
+                    StatusCode::NOT_FOUND,
+                    "{method} {path} {role:?}"
+                );
+            }
         }
-        let pin = format!("{prefix}/chat/messages/msg-1/pin");
-        assert_eq!(
-            call(&app, "POST", &pin, None).await,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(
-            call(&app, "POST", &pin, Some("player")).await,
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            call(&app, "POST", &pin, Some("admin")).await,
-            StatusCode::NOT_IMPLEMENTED
-        );
     }
 }
 
