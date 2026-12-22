@@ -239,17 +239,29 @@ impl World {
             .await
             .unwrap();
         for admin in ["PrivacyOne", "PrivacyTwo"] {
-            let admin_user_id = self
+            let known = self
                 .client
-                .query_one(
-                    "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
-                     VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1, TRUE)
-                     ON CONFLICT (username) DO UPDATE SET is_admin = TRUE RETURNING id",
-                    &[&admin],
-                )
+                .query_opt("SELECT id FROM users WHERE username = $1", &[&admin])
                 .await
-                .unwrap()
-                .get(0);
+                .unwrap();
+            let admin_user_id = match known {
+                Some(row) => row.get(0),
+                None => {
+                    let id = self
+                        .client
+                        .query_one(
+                            "INSERT INTO users (username, email, password_hash, universe_id)
+                             VALUES ($1::VARCHAR, $1::VARCHAR || '@example.com', '!test!', 1)
+                             RETURNING id",
+                            &[&admin],
+                        )
+                        .await
+                        .unwrap()
+                        .get(0);
+                    self.db.grant_staff_role(id, "privacy_officer").await;
+                    id
+                }
+            };
             self.database
                 .record_privacy_admin_decision(PrivacyAdminDecisionInput {
                     universe_id: 1,

@@ -96,7 +96,7 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
         "Research" => r#"<div id="research-tree" data-view="research"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Resolving technology matrix…</div></div>"#.to_string(),
         "Shipyard" => r#"<div id="ship-list" data-view="shipyard"><div id="defense-list" class="sr-only">Defense production uses the shared shipyard catalogue.</div><div id="shipyard-queue" class="loading-state"><span class="spinner" aria-hidden="true"></span>Opening orbital shipyard…</div></div>"#.to_string(),
         "Fleet" => r#"<div id="fleet-movements" data-view="fleet"><div id="fleet-dispatch" class="loading-state"><span class="spinner" aria-hidden="true"></span>Connecting to fleet telemetry…</div></div>"#.to_string(),
-        "Galaxy" => r#"<div id="galaxy-view" class="galaxy-shell" data-view="galaxy"><form id="galaxy-controls" class="toolbar"><button type="button" id="galaxy-prev" class="secondary" aria-label="Previous system">←</button><label>Galaxy <input type="number" name="galaxy" id="galaxy-num" min="1" max="9" value="1" required></label><label>System <input type="number" name="system" id="system-num" min="1" max="499" value="120" required></label><button type="submit" id="galaxy-go">Scan</button><button type="button" id="galaxy-next" class="secondary" aria-label="Next system">→</button><span id="galaxy-status" role="status" aria-live="polite"></span></form><div id="galaxy-slot-thumbnails" class="galaxy-slot-grid" aria-label="Galaxy slot thumbnails"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Scanning system…</div></div></div>"#.to_string(),
+        "Galaxy" => r#"<div id="galaxy-view" class="galaxy-shell" data-view="galaxy"><form id="galaxy-controls" class="toolbar"><button type="button" id="galaxy-prev" class="secondary" aria-label="Previous system">←</button><label>Galaxy <input type="number" name="galaxy" id="galaxy-num" min="1" max="9" value="1" required></label><label>System <input type="number" name="system" id="system-num" min="1" max="499" value="120" required></label><button type="submit" id="galaxy-go">Scan</button><button type="button" id="galaxy-next" class="secondary" aria-label="Next system">→</button><span id="galaxy-status" role="status" aria-live="polite"></span></form><div id="galaxy-slot-thumbnails" class="galaxy-slot-grid" role="group" aria-label="Galaxy slot thumbnails"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Scanning system…</div></div></div>"#.to_string(),
         _ => return None,
     };
     Some(body)
@@ -124,7 +124,7 @@ mod tests {
             .oneshot(Request::get("/overview").body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
     }
 
     #[tokio::test]
@@ -396,7 +396,8 @@ mod tests {
         let page = hyper::body::to_bytes(page.into_body()).await.unwrap();
         let page = String::from_utf8(page.to_vec()).unwrap();
         assert!(page.contains("data-view=\"buildings\""));
-        assert!(page.contains("/api/planets/${encodeURIComponent(planet.id)}/build-quote"));
+        assert!(crate::client::CLIENT_JS
+            .contains("/api/planets/${encodeURIComponent(planet.id)}/build-quote"));
 
         let catalogue = app
             .clone()

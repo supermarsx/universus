@@ -1,3 +1,13 @@
+  const SHIP_CATALOG = [
+    ['smallCargo', 'Small Cargo'], ['largeCargo', 'Large Cargo'],
+    ['lightFighter', 'Light Fighter'], ['heavyFighter', 'Heavy Fighter'],
+    ['cruiser', 'Cruiser'], ['battleship', 'Battleship'],
+    ['battlecruiser', 'Battlecruiser'], ['bomber', 'Bomber'],
+    ['destroyer', 'Destroyer'], ['deathstar', 'Deathstar'],
+    ['recycler', 'Recycler'], ['espionageProbe', 'Espionage Probe'],
+    ['solarSatellite', 'Solar Satellite'], ['colonyShip', 'Colony Ship']
+  ].map(([shipType, name]) => ({ shipType, name }));
+
   function clearLiveTimers(root) {
     if (root._queueTimer) window.clearInterval(root._queueTimer);
     if (root._resourceTimer) window.clearInterval(root._resourceTimer);

@@ -1,16 +1,17 @@
-//! Same-origin bridge from the browser to the API gateway.
+//! Same-origin bridge from the browser to the API and realtime gateways.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Extension, OriginalUri, Path};
 use axum::http::{
     header::{
         ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST,
-        ORIGIN, PRAGMA,
+        ORIGIN, PRAGMA, RETRY_AFTER, UPGRADE,
     },
-    HeaderMap, Method, StatusCode,
+    HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode,
 };
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -20,6 +21,12 @@ use crate::session::{
     session_cookies_for_response,
 };
 use crate::AppState;
+
+/// How long an API request may take. The browser waits a little longer, so
+/// that it gets this answer rather than its own.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Exports can be large.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
 
@@ -69,7 +76,15 @@ pub(crate) async fn gateway_proxy_handler(
         Ok(method) => method,
         Err(_) => return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Invalid method"),
     };
-    let mut request = state.http_client.request(upstream_method, upstream_url);
+    let is_download = path.starts_with("api/privacy/requests/") && path.ends_with("/download");
+    let mut request = state
+        .http_client
+        .request(upstream_method, upstream_url)
+        .timeout(if is_download {
+            DOWNLOAD_TIMEOUT
+        } else {
+            REQUEST_TIMEOUT
+        });
     // Replaces whatever the browser sent, so the gateway can rely on it.
     if let Some(client) = client_address(&state, peer.as_ref(), &headers).await {
         request = request.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
@@ -83,7 +98,7 @@ pub(crate) async fn gateway_proxy_handler(
     {
         request = request.header(reqwest::header::CONTENT_TYPE, value);
     }
-    if path.starts_with("api/privacy/requests/") && path.ends_with("/download") {
+    if is_download {
         if let Some(value) = headers
             .get(PRIVACY_DELIVERY_TOKEN_HEADER)
             .and_then(|value| value.to_str().ok())
@@ -103,10 +118,7 @@ pub(crate) async fn gateway_proxy_handler(
         Ok(response) => response,
         Err(error) => {
             tracing::warn!(%error, "api gateway proxy request failed");
-            let mut response = proxy_error(
-                StatusCode::BAD_GATEWAY,
-                "The game API is temporarily unavailable",
-            );
+            let mut response = upstream_failure(&error);
             if path == "api/auth/logout" {
                 add_cookies(&mut response, expired_session_cookies(state.secure_cookies));
             }
@@ -115,27 +127,11 @@ pub(crate) async fn gateway_proxy_handler(
     };
     let status = upstream.status();
     let upstream_headers = upstream.headers().clone();
-    let content_type = upstream
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .cloned();
-    let cache_control = upstream
-        .headers()
-        .get(reqwest::header::CACHE_CONTROL)
-        .cloned();
-    let pragma = upstream.headers().get(reqwest::header::PRAGMA).cloned();
-    let content_disposition = upstream
-        .headers()
-        .get(reqwest::header::CONTENT_DISPOSITION)
-        .cloned();
     let bytes = match upstream.bytes().await {
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::warn!(%error, "api gateway proxy response failed");
-            return proxy_error(
-                StatusCode::BAD_GATEWAY,
-                "The game API returned an unreadable response",
-            );
+            return upstream_failure(&error);
         }
     };
 
@@ -146,31 +142,29 @@ pub(crate) async fn gateway_proxy_handler(
         state.secure_cookies,
     );
     let mut response = (status, bytes.to_vec()).into_response();
-    if let Some(content_type) = content_type {
-        if let Ok(value) = content_type.to_str().unwrap_or_default().parse() {
-            response.headers_mut().insert(CONTENT_TYPE, value);
-        }
-    }
-    if let Some(cache_control) = cache_control {
-        if let Ok(value) = cache_control.to_str().unwrap_or_default().parse() {
-            response.headers_mut().insert(CACHE_CONTROL, value);
-        }
-    }
-    if let Some(pragma) = pragma {
-        if let Ok(value) = pragma.to_str().unwrap_or_default().parse() {
-            response.headers_mut().insert(PRAGMA, value);
-        }
-    }
-    if let Some(content_disposition) = content_disposition {
-        if let Ok(value) = content_disposition.to_str().unwrap_or_default().parse() {
-            response.headers_mut().insert(CONTENT_DISPOSITION, value);
+    for name in [
+        CONTENT_TYPE,
+        CACHE_CONTROL,
+        PRAGMA,
+        CONTENT_DISPOSITION,
+        RETRY_AFTER,
+    ] {
+        if let Some(value) = upstream_headers
+            .get(name.as_str())
+            .and_then(|value| HeaderValue::from_bytes(value.as_bytes()).ok())
+        {
+            response.headers_mut().insert(name, value);
         }
     }
     add_cookies(&mut response, session_cookies);
     response
 }
 
-fn mutation_origin_allowed(method: &Method, headers: &HeaderMap, secure_cookies: bool) -> bool {
+pub(crate) fn mutation_origin_allowed(
+    method: &Method,
+    headers: &HeaderMap,
+    secure_cookies: bool,
+) -> bool {
     if matches!(*method, Method::GET | Method::HEAD) {
         return true;
     }
@@ -214,15 +208,128 @@ fn mutation_origin_allowed(method: &Method, headers: &HeaderMap, secure_cookies:
         && origin.port_or_known_default() == expected.port_or_known_default()
 }
 
+/// A change may have been made although no answer came, so a timeout has a
+/// code of its own.
+fn upstream_failure(error: &reqwest::Error) -> Response {
+    if error.is_timeout() && !error.is_connect() {
+        coded_error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "gateway_timeout",
+            "The game API did not answer in time",
+        )
+    } else {
+        coded_error(
+            StatusCode::BAD_GATEWAY,
+            "gateway_unavailable",
+            "The game API is temporarily unavailable",
+        )
+    }
+}
+
+fn coded_error(status: StatusCode, code: &str, message: &str) -> Response {
+    let body = serde_json::json!({ "success": false, "code": code, "error": message });
+    (status, Json(body)).into_response()
+}
+
 fn proxy_error(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        Json(serde_json::json!({
-            "success": false,
-            "error": message,
-        })),
-    )
-        .into_response()
+    coded_error(status, "request_refused", message)
+}
+
+/// Relays the browser's WebSocket to the realtime gateway. The two sides speak
+/// to each other directly; this site only opens the way. The session goes
+/// along as a header, because the gateway may be on another host.
+pub(crate) async fn realtime_handler(
+    Extension(state): Extension<Arc<AppState>>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    mut request: Request<Body>,
+) -> Response {
+    let headers = request.headers().clone();
+    let headers = &headers;
+    let is_websocket = headers
+        .get(UPGRADE)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
+    if !is_websocket {
+        return proxy_error(StatusCode::UPGRADE_REQUIRED, "Open a WebSocket here");
+    }
+    // Browsers send cookies along whichever site opens the socket.
+    if !mutation_origin_allowed(&Method::POST, headers, state.secure_cookies) {
+        return proxy_error(
+            StatusCode::FORBIDDEN,
+            "Cross-origin connections are not allowed",
+        );
+    }
+    let Some(token) = bearer_value(headers) else {
+        return proxy_error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    };
+
+    let mut upstream = state
+        .http_client
+        .get(format!("{}/ws", state.realtime_gateway_url))
+        .bearer_auth(token)
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket");
+    for name in ["sec-websocket-key", "sec-websocket-version"] {
+        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
+            upstream = upstream.header(name, value);
+        }
+    }
+    if let Some(client) = client_address(&state, peer.as_ref(), headers).await {
+        upstream = upstream.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
+    }
+
+    // The limit is for the handshake only; the connection itself stays open.
+    let upstream = match tokio::time::timeout(REQUEST_TIMEOUT, upstream.send()).await {
+        Ok(Ok(upstream)) => upstream,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "realtime gateway cannot be reached");
+            return upstream_failure(&error);
+        }
+        Err(_) => {
+            return coded_error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "gateway_timeout",
+                "The realtime gateway did not answer in time",
+            )
+        }
+    };
+    let status = upstream.status();
+    if status != StatusCode::SWITCHING_PROTOCOLS {
+        let status = if status.is_client_error() || status.is_server_error() {
+            status
+        } else {
+            StatusCode::BAD_GATEWAY
+        };
+        return proxy_error(status, "The realtime gateway refused the connection");
+    }
+    let Some(accept) = upstream
+        .headers()
+        .get("sec-websocket-accept")
+        .and_then(|value| HeaderValue::from_bytes(value.as_bytes()).ok())
+    else {
+        return proxy_error(StatusCode::BAD_GATEWAY, "Invalid realtime handshake");
+    };
+
+    let browser = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        let (Ok(mut browser), Ok(mut upstream)) = tokio::join!(browser, upstream.upgrade()) else {
+            tracing::debug!("a realtime connection ended during its handshake");
+            return;
+        };
+        // An error here is a browser that went away.
+        if let Err(error) = tokio::io::copy_bidirectional(&mut browser, &mut upstream).await {
+            tracing::debug!(%error, "realtime connection ended");
+        }
+    });
+
+    let mut response = StatusCode::SWITCHING_PROTOCOLS.into_response();
+    let answer = response.headers_mut();
+    answer.insert(
+        axum::http::header::CONNECTION,
+        HeaderValue::from_static("Upgrade"),
+    );
+    answer.insert(UPGRADE, HeaderValue::from_static("websocket"));
+    answer.insert(HeaderName::from_static("sec-websocket-accept"), accept);
+    response
 }
 
 #[cfg(test)]

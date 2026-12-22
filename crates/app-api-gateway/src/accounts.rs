@@ -3,21 +3,31 @@
 //! PostgreSQL is the durable backend whenever `DATABASE_URL` is configured.
 //! The in-memory backend is intentionally limited to non-production local
 //! development and deterministic tests.
+//!
+//! With several shards, a repository starts without one: it can only find the
+//! shard of an address, a token or a universe. Everything about an account then
+//! goes through the repository of that shard, and fails without it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use game_universe::UniverseState;
 use platform_auth::{
     development_environment, production_like_environment, runtime_environment, ActionTokenKey,
     Claims, LiveSession, SecretKeyring, SessionLookup,
 };
 use platform_db::{
-    AccountCreateError, AccountCreateInput, AccountRow, AuthAttemptScope, AuthPrincipal,
-    AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
+    AccountCreateError, AccountCreateInput, AccountRow, AuthActionPurpose, AuthAttemptScope,
+    AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
     AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView, AuthThrottlePolicy,
-    AuthThrottleStatus, CommunicationEvidenceKey, Database,
+    AuthThrottleStatus, CommunicationEvidenceKey, Database, DirectoryError,
+    RegistrationUniverseError, ReservationError, Shard, ShardConnection, ShardRouter,
+    REGISTRATION_TIMEOUT,
 };
+
+/// How long a shard may take to look up a session.
+pub(crate) const SESSION_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct AccountRepository {
@@ -26,9 +36,108 @@ pub struct AccountRepository {
 
 #[derive(Clone)]
 enum AccountBackend {
-    Postgres(Database),
+    Postgres(Sharded),
     Memory(Arc<Mutex<MemoryAccounts>>),
     Unavailable(String),
+}
+
+#[derive(Clone)]
+struct Sharded {
+    router: ShardRouter,
+    /// Always set if there is only one.
+    shard: Option<Arc<Shard>>,
+    /// Told which shard is chosen, to watch whether it answers.
+    chosen: Option<ChosenShard>,
+}
+
+pub type ChosenShard = Arc<OnceLock<Arc<Shard>>>;
+
+/// The databases of the shards, from the environment.
+struct ShardSettings {
+    first: String,
+    others: Vec<ShardConnection>,
+    directory_url: Option<String>,
+}
+
+impl ShardSettings {
+    fn from_environment() -> Result<Self, String> {
+        Self::read(|name| std::env::var(name).ok())
+    }
+
+    fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let text = |name: &str| {
+            variable(name)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let mut others = Vec::new();
+        for entry in text("SHARD_DATABASES")
+            .unwrap_or_default()
+            .split(';')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+        {
+            // Not quoted in the error: it holds a password.
+            let (shard_id, database_url) = entry
+                .split_once('=')
+                .ok_or("SHARD_DATABASES must be a list like shard-2=postgres://...;shard-3=...")?;
+            others.push(ShardConnection {
+                shard_id: shard_id.trim().to_string(),
+                database_url: database_url.trim().to_string(),
+            });
+        }
+        let directory_url = text("DIRECTORY_DATABASE_URL");
+        if !others.is_empty() {
+            if text("SHARDS_EXPERIMENTAL").as_deref() != Some("true") {
+                return Err(
+                    "SHARD_DATABASES names further shards, but only this gateway supports them so \
+                     far: background workers, the admin API and the realtime gateway serve the \
+                     first shard only, so fleets on other shards never arrive and players there \
+                     get no messages, mails or data exports. Remove SHARD_DATABASES, or set \
+                     SHARDS_EXPERIMENTAL=true to try it without real players"
+                        .to_string(),
+                );
+            }
+            if directory_url.is_none() {
+                return Err(
+                    "DIRECTORY_DATABASE_URL is required with SHARD_DATABASES; it may be the same \
+                     as DATABASE_URL"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(Self {
+            first: text("SHARD_ID").unwrap_or_else(|| "shard-1".to_string()),
+            others,
+            directory_url,
+        })
+    }
+
+    /// With one shard only the upkeep of the directory needs the key; without
+    /// it that waits, and signing in says what is missing.
+    fn router(self, first: Database) -> Result<ShardRouter, String> {
+        let email_key = SessionSecurityConfig::from_environment()
+            .map(|security| security.digest_labelled("directory", ""));
+        if self.others.is_empty() && self.directory_url.is_none() {
+            let maintained = email_key.is_ok();
+            let router = ShardRouter::single(&self.first, first, email_key.unwrap_or_default());
+            if maintained {
+                router.spawn_maintenance();
+            }
+            return Ok(router);
+        }
+        let email_key = email_key?;
+        let database_url = std::env::var("DATABASE_URL")
+            .map_err(|_| "DATABASE_URL is required for the first shard".to_string())?;
+        let mut shards = vec![ShardConnection {
+            shard_id: self.first,
+            database_url: database_url.trim().to_string(),
+        }];
+        shards.extend(self.others);
+        let router = ShardRouter::connect(self.directory_url.as_deref(), &shards, email_key)?;
+        router.spawn_maintenance();
+        Ok(router)
+    }
 }
 
 #[derive(Default)]
@@ -101,6 +210,47 @@ pub enum RepositoryError {
     Duplicate,
     Unavailable(String),
     Storage(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistrationError {
+    /// The universe takes no new players.
+    Refused(RegistrationRefusal),
+    Repository(RepositoryError),
+}
+
+/// The code is for pages and must stay as it is; the message is for the player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistrationRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl From<RegistrationUniverseError> for RegistrationError {
+    fn from(error: RegistrationUniverseError) -> Self {
+        let code = match &error {
+            RegistrationUniverseError::Unknown => "universe_unknown",
+            RegistrationUniverseError::Closed {
+                state: UniverseState::Maintenance,
+                ..
+            } => "universe_maintenance",
+            RegistrationUniverseError::Closed { .. } => "registration_closed",
+            RegistrationUniverseError::NoneOpen => "no_universe_open",
+            RegistrationUniverseError::Database(message) => {
+                return RepositoryError::Storage(message.clone()).into()
+            }
+        };
+        Self::Refused(RegistrationRefusal {
+            code,
+            message: error.to_string(),
+        })
+    }
+}
+
+impl From<RepositoryError> for RegistrationError {
+    fn from(error: RepositoryError) -> Self {
+        Self::Repository(error)
+    }
 }
 
 impl SessionSecurityConfig {
@@ -270,9 +420,16 @@ impl IdentityKeys {
 impl AccountRepository {
     pub fn from_environment(database: Option<Database>) -> Self {
         match database {
-            Some(database) => Self {
-                backend: AccountBackend::Postgres(database),
-            },
+            Some(database) => {
+                match ShardSettings::from_environment().and_then(|settings| settings.router(database))
+                {
+                    Ok(router) => Self::sharded(router),
+                    Err(error) => {
+                        tracing::error!(%error, "invalid shard configuration");
+                        Self::unavailable(error)
+                    }
+                }
+            }
             None if development_environment(&runtime_environment()) => Self::in_memory(),
             None if production_like_environment(&runtime_environment()) => Self {
                 backend: AccountBackend::Unavailable(
@@ -287,6 +444,139 @@ impl AccountRepository {
                 ),
             },
         }
+    }
+
+    pub fn sharded(router: ShardRouter) -> Self {
+        Self {
+            backend: AccountBackend::Postgres(Sharded {
+                shard: router.only_shard().cloned(),
+                router,
+                chosen: None,
+            }),
+        }
+    }
+
+    /// The shards, if there are several.
+    pub fn several_shards(&self) -> Option<&ShardRouter> {
+        match &self.backend {
+            AccountBackend::Postgres(sharded) if sharded.router.only_shard().is_none() => {
+                Some(&sharded.router)
+            }
+            _ => None,
+        }
+    }
+
+    /// The shard this repository works on, once it is known.
+    pub fn shard(&self) -> Option<&Arc<Shard>> {
+        match &self.backend {
+            AccountBackend::Postgres(sharded) => sharded.shard.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the shard that the realtime gateway and the workers serve.
+    pub fn is_first_shard(&self) -> bool {
+        match &self.backend {
+            AccountBackend::Postgres(sharded) => sharded
+                .shard
+                .as_ref()
+                .is_some_and(|shard| sharded.router.is_first(shard)),
+            _ => true,
+        }
+    }
+
+    /// Tells `chosen` which shard this repository, or one made from it, is for.
+    pub fn watched_by(&self, chosen: ChosenShard) -> Self {
+        let mut watched = self.clone();
+        if let AccountBackend::Postgres(sharded) = &mut watched.backend {
+            sharded.chosen = Some(chosen);
+        }
+        watched
+    }
+
+    pub fn on_shard(&self, shard: Arc<Shard>) -> Self {
+        let mut scoped = self.clone();
+        if let AccountBackend::Postgres(sharded) = &mut scoped.backend {
+            if let Some(chosen) = &sharded.chosen {
+                let _ = chosen.set(shard.clone());
+            }
+            sharded.shard = Some(shard);
+        }
+        scoped
+    }
+
+    /// The repository of the shard a universe is on. `None` if there is no such
+    /// universe. The id must come from a verified token, except for data that
+    /// everybody may see.
+    pub async fn for_universe(&self, universe_id: i64) -> Result<Option<Self>, AuthSessionError> {
+        let Some(router) = self.several_shards() else {
+            return Ok(Some(self.clone()));
+        };
+        Ok(router
+            .shard_of_universe(universe_id)
+            .await
+            .map_err(directory_error)?
+            .map(|shard| self.on_shard(shard)))
+    }
+
+    /// The repository to look for an address in, whether or not it is known.
+    pub async fn for_email(&self, email: &str) -> Result<Self, AuthSessionError> {
+        let Some(router) = self.several_shards() else {
+            return Ok(self.clone());
+        };
+        router
+            .shard_of_email(email)
+            .await
+            .map(|shard| self.on_shard(shard))
+            .map_err(directory_error)
+    }
+
+    /// The repository that issued a refresh token.
+    pub async fn for_refresh_token(&self, digest: &[u8]) -> Result<Self, AuthSessionError> {
+        let digest = digest.to_vec();
+        self.for_secret(move |database| {
+            let digest = digest.clone();
+            async move {
+                database
+                    .auth_refresh_token_exists(&digest)
+                    .await
+                    .map_err(|error| format!("{error:?}"))
+            }
+        })
+        .await
+    }
+
+    /// The repository that sent an emailed link.
+    pub async fn for_link(
+        &self,
+        purpose: AuthActionPurpose,
+        digest: &[u8],
+    ) -> Result<Self, AuthSessionError> {
+        let digest = digest.to_vec();
+        self.for_secret(move |database| {
+            let digest = digest.clone();
+            async move {
+                database
+                    .auth_action_token_subject(purpose, &digest)
+                    .await
+                    .map(|subject| subject.is_some())
+                    .map_err(|error| format!("{error:?}"))
+            }
+        })
+        .await
+    }
+
+    /// If every shard says it does not know the secret, any of them can refuse it.
+    async fn for_secret<F, Fut>(&self, knows: F) -> Result<Self, AuthSessionError>
+    where
+        F: Fn(Database) -> Fut,
+        Fut: std::future::Future<Output = Result<bool, String>> + Send + 'static,
+    {
+        let Some(router) = self.several_shards() else {
+            return Ok(self.clone());
+        };
+        let shard = router.shard_that(knows).await.map_err(directory_error)?;
+        Ok(self.on_shard(shard.unwrap_or_else(|| router.first_shard().clone())))
     }
 
     pub fn in_memory() -> Self {
@@ -310,7 +600,13 @@ impl AccountRepository {
     /// changes exist only there; callers answer 503 without it.
     pub fn durable(&self) -> Result<&Database, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => Ok(database),
+            AccountBackend::Postgres(sharded) => sharded
+                .shard
+                .as_ref()
+                .map(|shard| shard.database())
+                .ok_or_else(|| {
+                    AuthSessionError::Database("the shard of the account is not known".to_string())
+                }),
             AccountBackend::Memory(_) => Err(AuthSessionError::Database(
                 "this function needs PostgreSQL".to_string(),
             )),
@@ -320,22 +616,137 @@ impl AccountRepository {
         }
     }
 
+    /// Limits per client address or email address hold for all shards together.
+    /// Limits per account number must not: every shard has its own number 5.
+    fn attempts_database(&self, scope: AuthAttemptScope) -> Result<&Database, AuthSessionError> {
+        match (&self.backend, scope) {
+            (
+                AccountBackend::Postgres(sharded),
+                AuthAttemptScope::Account
+                | AuthAttemptScope::RegistrationIp
+                | AuthAttemptScope::RecoveryIp
+                | AuthAttemptScope::RecoveryAccount,
+            ) => Ok(sharded.router.directory()),
+            _ => self.durable(),
+        }
+    }
+
+    /// Before signing in, login failures are counted for all shards together.
+    /// Signed-in callers count under a key made from their account number.
+    fn login_attempts_database(&self) -> Result<&Database, AuthSessionError> {
+        if self.several_shards().is_some() && self.shard().is_some() {
+            return self.durable();
+        }
+        self.attempts_database(AuthAttemptScope::Account)
+    }
+
+    fn storage(&self) -> Result<&Database, RepositoryError> {
+        self.durable()
+            .map_err(|error| RepositoryError::Storage(format!("{error:?}")))
+    }
+
     pub async fn create(&self, input: AccountCreateInput) -> Result<AccountRow, RepositoryError> {
+        match self.register(input, None).await {
+            Ok((_, account)) => Ok(account),
+            Err(RegistrationError::Refused(refusal)) => {
+                Err(RepositoryError::Unavailable(refusal.message))
+            }
+            Err(RegistrationError::Repository(error)) => Err(error),
+        }
+    }
+
+    /// Creates an account in the given or the first open universe. Returns it
+    /// with the repository of its shard.
+    pub async fn register(
+        &self,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
+    ) -> Result<(Self, AccountRow), RegistrationError> {
+        let Some(router) = self.several_shards() else {
+            return self
+                .create_here(input, universe_id)
+                .await
+                .map(|account| (self.clone(), account));
+        };
+        let (shard, universe_id) = match universe_id {
+            Some(universe_id) => router
+                .shard_of_universe(universe_id)
+                .await
+                .map_err(|error| RepositoryError::Unavailable(error.to_string()))?
+                .map(|shard| (shard, universe_id))
+                .ok_or(RegistrationUniverseError::Unknown)?,
+            None => first_open_universe(router)
+                .await?
+                .ok_or(RegistrationUniverseError::NoneOpen)?,
+        };
+        let accounts = self.on_shard(shard);
+        let router = router.clone();
+        // Goes on if the client hangs up, so that the name is not left reserved.
+        tokio::spawn(async move {
+            let reservation = router
+                .reserve_account(&input.username, &input.email, universe_id)
+                .await
+                .map_err(|error| match error {
+                    ReservationError::Taken => RepositoryError::Duplicate,
+                    ReservationError::Unavailable(error) => RepositoryError::Unavailable(error),
+                })?;
+            let created = tokio::time::timeout(
+                REGISTRATION_TIMEOUT,
+                accounts.create_here(input, Some(universe_id)),
+            )
+            .await
+            .unwrap_or_else(|_| Err(RepositoryError::Storage("shard too slow".to_string()).into()));
+            let settled = match &created {
+                Ok(account) => match account.id.parse() {
+                    Ok(user_id) => router.confirm_account(&reservation, user_id).await,
+                    Err(_) => return Err(RepositoryError::Storage("invalid id".to_string()).into()),
+                },
+                Err(
+                    RegistrationError::Refused(_)
+                    | RegistrationError::Repository(RepositoryError::Duplicate),
+                ) => router.release_account(&reservation).await,
+                // The account may exist. Maintenance finds out.
+                Err(_) => Ok(()),
+            };
+            if let Err(error) = settled {
+                tracing::warn!(%error, "reservation left for maintenance to settle");
+            }
+            created.map(|account| (accounts, account))
+        })
+        .await
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?
+    }
+
+    async fn create_here(
+        &self,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
+    ) -> Result<AccountRow, RegistrationError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.storage()?;
                 if database
                     .account_email_is_reserved(&input.email)
                     .await
                     .map_err(|error| RepositoryError::Storage(format!("{error:?}")))?
                 {
-                    return Err(RepositoryError::Duplicate);
+                    return Err(RepositoryError::Duplicate.into());
                 }
                 database
-                    .register_account_with_starting_state(input)
+                    .register_account_in_universe(input, universe_id)
                     .await
                     .map_err(|error| match error {
-                        AccountCreateError::Duplicate => RepositoryError::Duplicate,
-                        AccountCreateError::Database(message) => RepositoryError::Storage(message),
+                        AccountCreateError::Duplicate => RepositoryError::Duplicate.into(),
+                        AccountCreateError::RegistrationRefused(error) => error.into(),
+                        AccountCreateError::UniverseFull => {
+                            RegistrationError::Refused(RegistrationRefusal {
+                                code: "universe_full",
+                                message: "This universe is full, choose another one".to_string(),
+                            })
+                        }
+                        AccountCreateError::Database(message) => {
+                            RepositoryError::Storage(message).into()
+                        }
                     })
             }
             AccountBackend::Memory(memory) => {
@@ -347,7 +758,7 @@ impl AccountRepository {
                 if state.by_email.contains_key(&input.email)
                     || state.usernames.contains(&normalized_username)
                 {
-                    return Err(RepositoryError::Duplicate);
+                    return Err(RepositoryError::Duplicate.into());
                 }
 
                 let account = AccountRow {
@@ -365,7 +776,7 @@ impl AccountRepository {
                 Ok(account)
             }
             AccountBackend::Unavailable(message) => {
-                Err(RepositoryError::Unavailable(message.clone()))
+                Err(RepositoryError::Unavailable(message.clone()).into())
             }
         }
     }
@@ -375,7 +786,8 @@ impl AccountRepository {
         normalized_email: &str,
     ) -> Result<Option<AccountRow>, RepositoryError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database
+            AccountBackend::Postgres(_) => self
+                .storage()?
                 .account_by_normalized_email(normalized_email)
                 .await
                 .map_err(RepositoryError::Storage),
@@ -394,7 +806,8 @@ impl AccountRepository {
         account_id: &str,
     ) -> Result<Option<AccountRow>, RepositoryError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database
+            AccountBackend::Postgres(_) => self
+                .storage()?
                 .account_by_id(account_id)
                 .await
                 .map_err(RepositoryError::Storage),
@@ -416,7 +829,8 @@ impl AccountRepository {
 
     pub async fn record_login(&self, account_id: &str) -> Result<(), RepositoryError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database
+            AccountBackend::Postgres(_) => self
+                .storage()?
                 .update_account_last_login(account_id)
                 .await
                 .map_err(RepositoryError::Storage),
@@ -441,8 +855,22 @@ impl AccountRepository {
         proof: AuthSessionProof,
     ) -> Result<AuthSessionIssue, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
-                database.create_auth_session_with_proof(input, proof).await
+            AccountBackend::Postgres(sharded) => {
+                let digest = input.account_throttle_digest.clone();
+                let issue = self
+                    .durable()?
+                    .create_auth_session_with_proof(input, proof)
+                    .await?;
+                // One shard with an embedded directory did this just now.
+                if !(sharded.router.directory_is_embedded() && self.is_first_shard()) {
+                    if let Err(error) = self
+                        .clear_auth_attempts(AuthAttemptScope::Account, &digest)
+                        .await
+                    {
+                        tracing::warn!(?error, "login failures could not be cleared");
+                    }
+                }
+                Ok(issue)
             }
             AccountBackend::Memory(memory) => {
                 let mut state = memory.lock().map_err(|_| {
@@ -461,7 +889,7 @@ impl AccountRepository {
         input: AuthRefreshRotateInput,
     ) -> Result<AuthSessionIssue, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database.rotate_auth_refresh_token(input).await,
+            AccountBackend::Postgres(_) => self.durable()?.rotate_auth_refresh_token(input).await,
             AccountBackend::Memory(memory) => {
                 let mut state = memory.lock().map_err(|_| {
                     AuthSessionError::Database("account store poisoned".to_string())
@@ -482,7 +910,8 @@ impl AccountRepository {
         universe_id: Option<i64>,
     ) -> Result<Option<LiveSession>, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.durable()?;
                 database
                     .live_auth_session(account_id, session_id, auth_epoch, universe_id)
                     .await
@@ -534,8 +963,30 @@ impl AccountRepository {
         digest: &[u8],
         policy: AuthRegistrationThrottlePolicy,
     ) -> Result<AuthThrottleStatus, AuthSessionError> {
-        self.durable()?
+        self.attempts_database(scope)?
             .admit_auth_attempt(scope, digest, policy)
+            .await
+    }
+
+    /// Takes back an attempt counted by [`Self::admit_auth_attempt`] that this
+    /// service was too busy to make.
+    pub async fn refund_auth_attempt(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+    ) -> Result<(), AuthSessionError> {
+        self.attempts_database(scope)?
+            .refund_auth_attempt(scope, digest)
+            .await
+    }
+
+    pub async fn clear_auth_attempts(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+    ) -> Result<(), AuthSessionError> {
+        self.attempts_database(scope)?
+            .clear_auth_attempts(scope, digest)
             .await
     }
 
@@ -544,7 +995,7 @@ impl AccountRepository {
         account_id: &str,
     ) -> Result<Vec<AuthSessionView>, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => database.list_auth_sessions(account_id).await,
+            AccountBackend::Postgres(_) => self.durable()?.list_auth_sessions(account_id).await,
             AccountBackend::Memory(memory) => {
                 let state = memory.lock().map_err(|_| {
                     AuthSessionError::Database("account store poisoned".to_string())
@@ -583,7 +1034,8 @@ impl AccountRepository {
         session_id: &str,
     ) -> Result<bool, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.durable()?;
                 database.revoke_auth_session(account_id, session_id).await
             }
             AccountBackend::Memory(memory) => {
@@ -608,7 +1060,8 @@ impl AccountRepository {
         account_id: &str,
     ) -> Result<u64, AuthSessionError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.durable()?;
                 database.revoke_all_auth_sessions(account_id).await
             }
             AccountBackend::Memory(memory) => {
@@ -644,7 +1097,8 @@ impl AccountRepository {
             return Err(AuthSessionError::InvalidInput);
         }
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.login_attempts_database()?;
                 database
                     .auth_login_throttle_status(account_digest, ip_digest)
                     .await
@@ -677,7 +1131,8 @@ impl AccountRepository {
             return Err(AuthSessionError::InvalidInput);
         }
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.login_attempts_database()?;
                 database
                     .record_auth_login_failure(account_digest, ip_digest, policy)
                     .await
@@ -708,7 +1163,8 @@ impl AccountRepository {
             return Err(AuthSessionError::InvalidInput);
         }
         match &self.backend {
-            AccountBackend::Postgres(database) => {
+            AccountBackend::Postgres(_) => {
+                let database = self.attempts_database(AuthAttemptScope::RegistrationIp)?;
                 database.admit_auth_registration(ip_digest, policy).await
             }
             AccountBackend::Memory(memory) => {
@@ -739,18 +1195,44 @@ impl AccountRepository {
         }
     }
 
+    /// Takes back a registration counted by [`Self::admit_auth_registration`]
+    /// that this service was too busy to try.
+    pub async fn refund_auth_registration(&self, ip_digest: &[u8]) -> Result<(), AuthSessionError> {
+        match &self.backend {
+            AccountBackend::Postgres(_) => {
+                self.attempts_database(AuthAttemptScope::RegistrationIp)?
+                    .refund_auth_attempt(AuthAttemptScope::RegistrationIp, ip_digest)
+                    .await
+            }
+            AccountBackend::Memory(memory) => {
+                let mut state = memory.lock().map_err(|_| {
+                    AuthSessionError::Database("account store poisoned".to_string())
+                })?;
+                let key = ("registration_ip".to_string(), ip_digest.to_vec());
+                if let Some(throttle) = state.throttles.get_mut(&key) {
+                    if throttle.failure_count > 0 {
+                        throttle.failure_count -= 1;
+                        throttle.blocked_until_unix = None;
+                    }
+                }
+                Ok(())
+            }
+            AccountBackend::Unavailable(message) => {
+                Err(AuthSessionError::Database(message.clone()))
+            }
+        }
+    }
+
     pub async fn ready(&self) -> Result<(), RepositoryError> {
         match &self.backend {
-            AccountBackend::Postgres(database) => {
-                database
-                    .auth_repository_ready()
+            AccountBackend::Postgres(sharded) => match sharded.router.only_shard() {
+                Some(shard) => database_ready(shard.database())
                     .await
-                    .map_err(RepositoryError::Storage)?;
-                database
-                    .gameplay_repository_ready()
+                    .map_err(RepositoryError::Storage),
+                None => shards_ready(&sharded.router)
                     .await
-                    .map_err(RepositoryError::Storage)
-            }
+                    .map_err(RepositoryError::Storage),
+            },
             AccountBackend::Memory(_) => Ok(()),
             AccountBackend::Unavailable(message) => {
                 Err(RepositoryError::Unavailable(message.clone()))
@@ -761,6 +1243,77 @@ impl AccountRepository {
     pub fn is_durable(&self) -> bool {
         matches!(&self.backend, AccountBackend::Postgres(_))
     }
+}
+
+/// The schema that the gateway needs is there.
+async fn database_ready(database: &Database) -> Result<(), String> {
+    database.auth_repository_ready().await?;
+    database.gameplay_repository_ready().await
+}
+
+/// The directory and at least one shard work. A single stopped shard must not
+/// take the gateway away from the players of the others.
+async fn shards_ready(router: &ShardRouter) -> Result<(), String> {
+    let in_time = |work| async move {
+        tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, work)
+            .await
+            .unwrap_or_else(|_| Err("a database did not answer in time".to_string()))
+    };
+    in_time(router.directory().auth_repository_ready()).await?;
+    let mut failure = String::new();
+    for shard in router.shards() {
+        if let Err(error) = shard.admit().await {
+            failure = error.to_string();
+            continue;
+        }
+        match tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, database_ready(shard.database())).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => failure = error,
+            Err(_) => failure = "a shard did not answer in time".to_string(),
+        }
+        shard.suspect().await;
+    }
+    Err(failure)
+}
+
+async fn first_open_universe(
+    router: &ShardRouter,
+) -> Result<Option<(Arc<Shard>, i64)>, RepositoryError> {
+    let mut failure = None;
+    for shard in router.shards() {
+        let open = async {
+            shard.admit().await.map_err(|error| error.to_string())?;
+            tokio::time::timeout(
+                SESSION_LOOKUP_TIMEOUT,
+                shard.database().first_open_universe(),
+            )
+            .await
+            .unwrap_or_else(|_| Err("a shard did not answer in time".to_string()))
+        }
+        .await;
+        match open {
+            Ok(Some(universe_id)) => {
+                // Confirms that the shard is set up and the universe placed.
+                match router.shard_of_universe(universe_id).await {
+                    Ok(Some(place)) if place.shard_id() == shard.shard_id() => {
+                        return Ok(Some((place, universe_id)))
+                    }
+                    Ok(_) => failure = Some("a universe is not placed yet".to_string()),
+                    Err(error) => failure = Some(error.to_string()),
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                failure = Some(error);
+                shard.suspect().await;
+            }
+        }
+    }
+    failure.map_or(Ok(None), |error| Err(RepositoryError::Unavailable(error)))
+}
+
+fn directory_error(error: DirectoryError) -> AuthSessionError {
+    AuthSessionError::Database(error.to_string())
 }
 
 impl SessionLookup for AccountRepository {
@@ -1135,10 +1688,17 @@ pub async fn validate_runtime_configuration() -> Result<(), String> {
     SessionSecurityConfig::from_environment()?;
     IdentityKeys::from_environment()?;
     platform_auth::TrustedProxies::from_env()?;
+    let shards = ShardSettings::from_environment()?;
     match Database::try_from_env()? {
         Some(database) => {
-            database.gameplay_repository_ready().await?;
-            database.auth_repository_ready().await?;
+            let router = shards.router(database)?;
+            if let Some(shard) = router.only_shard() {
+                database_ready(shard.database()).await?;
+            }
+            router.start().await.map_err(|error| error.to_string())?;
+            if router.only_shard().is_none() {
+                shards_ready(&router).await?;
+            }
         }
         None if development_environment(&environment) => {}
         None => {
@@ -1221,6 +1781,41 @@ mod tests {
                 .await,
             Err(RepositoryError::Duplicate)
         );
+    }
+
+    #[test]
+    fn a_second_shard_needs_the_experimental_setting_and_a_directory() {
+        let read = |settings: &[(&str, &str)]| {
+            ShardSettings::read(|name| {
+                settings
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        let single = read(&[]).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(single.first, "shard-1");
+        assert!(single.others.is_empty() && single.directory_url.is_none());
+
+        let second = ("SHARD_DATABASES", " shard-2 = postgres://u:p=w@b/two ; ");
+        let directory = ("DIRECTORY_DATABASE_URL", "postgres://u@a/one");
+        for flag in ["", "false", "1"] {
+            let refused = read(&[second, directory, ("SHARDS_EXPERIMENTAL", flag)]);
+            let message = refused.err().expect("refused");
+            assert!(message.contains("SHARDS_EXPERIMENTAL"), "{message}");
+            assert!(!message.contains("p=w"), "{message}");
+        }
+        let flag = ("SHARDS_EXPERIMENTAL", "true");
+        assert!(read(&[second, flag])
+            .err()
+            .is_some_and(|message| message.contains("DIRECTORY_DATABASE_URL")));
+        let several = read(&[second, directory, flag]).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(several.others.len(), 1);
+        assert_eq!(several.others[0].shard_id, "shard-2");
+        assert_eq!(several.others[0].database_url, "postgres://u:p=w@b/two");
+        assert!(read(&[("SHARD_DATABASES", "secret")])
+            .err()
+            .is_some_and(|message| !message.contains("secret")));
     }
 
     #[tokio::test]

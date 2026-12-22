@@ -49,6 +49,14 @@ impl Default for AnalyticsState {
     }
 }
 
+impl AnalyticsState {
+    /// The worker behind the broker stores in the first shard only, so events
+    /// of players on other shards are stored directly.
+    pub(super) fn without_broker() -> Self {
+        Self { publisher: None }
+    }
+}
+
 /// The connection is kept because dropping it closes the channel.
 struct Link {
     _connection: Connection,

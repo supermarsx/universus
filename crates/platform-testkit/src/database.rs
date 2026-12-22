@@ -64,6 +64,41 @@ impl TestDatabase {
         self.migrate_with(Some(version)).await;
     }
 
+    /// See [`grant_staff_role`].
+    pub async fn grant_staff_role(&self, user_id: i32, role: &str) {
+        grant_staff_role(&self.client().await, user_id, role).await;
+    }
+
+    /// Opens the admin site for a session, as if its owner had just signed in
+    /// with an approved second factor.
+    pub async fn open_staff_session(&self, session_id: &str) {
+        let client = self.client().await;
+        for statement in [
+            "INSERT INTO auth_second_factors
+                (user_id, secret_key_id, secret_nonce, secret_ciphertext, confirmed_at)
+             SELECT user_id, 'test', decode(repeat('00', 12), 'hex'),
+                    decode(repeat('00', 36), 'hex'), now() - interval '1 day'
+             FROM auth_sessions WHERE session_id = $1
+             ON CONFLICT DO NOTHING",
+            "INSERT INTO staff_factor_approvals (user_id, factor_confirmed_at)
+             SELECT factor.user_id, factor.confirmed_at
+             FROM auth_second_factors AS factor
+             JOIN auth_sessions AS session ON session.user_id = factor.user_id
+             WHERE session.session_id = $1
+             ON CONFLICT DO NOTHING",
+            "UPDATE auth_sessions SET authenticated_at = now(), second_factor_at = now()
+             WHERE session_id = $1",
+            "INSERT INTO staff_sessions (session_id, user_id)
+             SELECT session_id, user_id FROM auth_sessions WHERE session_id = $1
+             ON CONFLICT (session_id) DO UPDATE SET opened_at = now(), last_used_at = now()",
+        ] {
+            client
+                .execute(statement, &[&session_id])
+                .await
+                .expect("open a staff session");
+        }
+    }
+
     async fn migrate_with(&self, last: Option<u32>) {
         let server = self.server.clone();
         let name = self.name.clone();
@@ -72,6 +107,20 @@ impl TestDatabase {
             .expect("migration task")
             .unwrap_or_else(|error| panic!("{error}"));
     }
+}
+
+/// Gives an account a staff role, for every universe and without an end. The old
+/// `users.is_admin` flag follows from the superadmin role and cannot be set.
+pub async fn grant_staff_role(client: &Client, user_id: i32, role: &str) {
+    let granted = client
+        .execute(
+            "INSERT INTO staff_role_grants (user_id, role_id, reason)
+             SELECT $1, id, 'test' FROM roles WHERE name = $2",
+            &[&user_id, &role],
+        )
+        .await
+        .expect("grant a staff role");
+    assert_eq!(granted, 1, "no role is called {role}");
 }
 
 impl Drop for TestDatabase {

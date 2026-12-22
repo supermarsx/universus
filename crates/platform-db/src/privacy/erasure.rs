@@ -9,6 +9,7 @@ use super::jobs::{
     validate_job_lease, validate_job_lease_any_type, validate_request_for_job,
 };
 use super::types::{database_error, encode_hex, PrivacyErasureResult, PrivacyError};
+use crate::rbac::staff_account_error;
 use crate::{CommunicationEvidenceKey, Database};
 
 impl Database {
@@ -48,7 +49,7 @@ impl Database {
                 &[&job.universe_id, &job.user_id],
             )
             .await
-            .map_err(database_error)?;
+            .map_err(staff_account_error)?;
         revoke_sessions(&transaction, job.user_id).await?;
         let authorized = transaction
             .execute(
@@ -280,7 +281,6 @@ impl Database {
                      admin_notes = NULL,
                      admin_flags = NULL,
                      alliance_id = NULL,
-                     is_admin = FALSE,
                      is_banned = TRUE,
                      is_locked = TRUE,
                      locked_at = CURRENT_TIMESTAMP,

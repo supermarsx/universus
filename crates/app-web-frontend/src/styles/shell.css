@@ -1,0 +1,388 @@
+/* Behind every signed-in page: a few stars and the lit edge of a planet. */
+body.app {
+  background:
+    radial-gradient(1px 1px at 12% 18%, var(--star), transparent),
+    radial-gradient(1px 1px at 71% 9%, var(--star), transparent),
+    radial-gradient(1.5px 1.5px at 38% 62%, var(--star), transparent),
+    radial-gradient(1px 1px at 88% 44%, var(--star), transparent),
+    radial-gradient(1px 1px at 55% 83%, var(--star), transparent),
+    radial-gradient(1.5px 1.5px at 24% 91%, var(--star), transparent),
+    var(--void);
+  background-size: 31rem 27rem;
+}
+body.app::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset-block-start: 4.75rem;
+  inset-inline-end: -40rem;
+  width: 90rem;
+  height: 90rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 8%, var(--glow), transparent 38%), var(--void);
+  box-shadow: inset 0 1.5px 0 var(--limb), inset 0 1.5rem 4rem -1.5rem var(--limb), 0 -.5rem 4rem -1rem var(--glow);
+  -webkit-mask: linear-gradient(black 8%, transparent 34%);
+  mask: linear-gradient(black 8%, transparent 34%);
+  pointer-events: none;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--text);
+  font-stretch: 125%;
+  font-weight: 640;
+  font-size: 1.0625rem;
+  text-decoration: none;
+}
+.brand .icon { width: 1.75rem; height: 1.75rem; color: var(--sun); }
+
+/* Top deck: colony, resources, tools. */
+.deck {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: stretch;
+  gap: 1rem;
+  min-height: var(--deck-height);
+  padding-inline: 1rem;
+  background: var(--deck);
+  border-block-end: 1px solid var(--edge);
+}
+.deck > .brand { width: 11.5rem; }
+
+.colony-switcher, .menu { position: relative; display: flex; align-items: center; }
+.colony-button {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-width: 12rem;
+  max-width: 16rem;
+  height: 100%;
+  padding: .35rem .75rem;
+  background: none;
+  color: var(--text);
+  border: 0;
+  border-inline: 1px solid var(--line);
+  border-radius: 0;
+  text-align: start;
+  font-weight: 500;
+}
+.colony-button:hover, .colony-button[aria-expanded="true"] { background: var(--raised); }
+.colony-button > .icon { width: 1rem; height: 1rem; color: var(--muted); margin-inline-start: auto; }
+.colony-text { display: grid; min-width: 0; line-height: 1.25; }
+.colony-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.colony-panel { width: 19rem; }
+.colony-choice {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: .6rem;
+  width: 100%;
+  padding: .4rem .5rem;
+  background: none;
+  border: 0;
+  color: var(--text);
+  text-align: start;
+  font-weight: 500;
+}
+.colony-choice:hover { background: var(--hover); }
+.colony-choice[aria-current="true"] { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
+
+.globe {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  overflow: hidden;
+  color: var(--muted);
+}
+.globe img { width: 100%; height: 100%; object-fit: cover; }
+.globe .icon { width: 1.75rem; height: 1.75rem; }
+
+.popover {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 1px);
+  inset-inline-start: 0;
+  max-width: calc(100vw - 1rem);
+  max-height: min(30rem, 75vh);
+  overflow-y: auto;
+  padding: .6rem;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 1rem 3rem var(--shade);
+}
+.popover h2 { font-size: .8125rem; color: var(--muted); padding: .1rem .5rem .4rem; }
+.menu .popover { inset-inline: auto 0; min-width: 13rem; }
+.menu-name { padding: .25rem .5rem .5rem; font-weight: 600; }
+.menu .popover li > * {
+  display: block;
+  width: 100%;
+  padding: .45rem .5rem;
+  color: var(--text);
+  background: none;
+  border: 0;
+  text-align: start;
+  text-decoration: none;
+  font-weight: 450;
+}
+.menu .popover li > *:hover { background: var(--hover); }
+
+.resource-bar { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 56rem; margin-inline: auto; }
+.resource {
+  display: grid;
+  grid-template: "icon amount" auto "icon rate" auto "bar bar" 3px / 1.375rem minmax(0, 1fr);
+  column-gap: .5rem;
+  align-content: center;
+  align-items: center;
+  padding: .3rem .65rem;
+  line-height: 1.25;
+}
+.resource.resource-darkMatter :is(strong, .icon) { grid-row: 1 / 3; }
+.resource + .resource { border-inline-start: 1px solid var(--line); }
+.resource .icon { grid-area: icon; width: 1.375rem; height: 1.375rem; color: var(--tone); }
+.resource strong { grid-area: amount; font-weight: 620; font-stretch: 95%; white-space: nowrap; }
+.resource small { grid-area: rate; white-space: nowrap; font-size: .75rem; font-stretch: var(--narrow); min-height: 1.25em; overflow: hidden; text-overflow: ellipsis; }
+.resource progress { grid-area: bar; width: 100%; height: 3px; margin-top: 2px; }
+.resource progress::-webkit-progress-value { background: var(--tone); }
+.resource progress::-moz-progress-bar { background: var(--tone); }
+.resource-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.resource-metal { --tone: var(--metal); }
+.resource-crystal { --tone: var(--crystal); }
+.resource-deuterium { --tone: var(--deuterium); }
+.resource-energy { --tone: var(--energy); }
+.resource-darkMatter { --tone: var(--dark-matter); }
+.resource.is-full strong, .resource.is-full small { color: var(--warn); }
+.resource.is-short strong, .resource.is-short small { color: var(--danger); }
+.resource-bar.is-stale strong { color: var(--muted); font-style: italic; }
+.short-amount { display: none; }
+
+.deck-tools { display: flex; align-items: center; gap: .25rem; margin-inline-start: auto; }
+.tool {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--text);
+}
+.tool:hover, .tool[aria-expanded="true"] { background: var(--raised); color: var(--sun-bright); }
+.badge {
+  position: absolute;
+  inset-block-start: .1rem;
+  inset-inline-end: 0;
+  min-width: 1.15rem;
+  padding: 0 .25rem;
+  background: var(--sun);
+  color: var(--on-sun);
+  border-radius: 1rem;
+  font-size: .6875rem;
+  font-weight: 700;
+  line-height: 1.15rem;
+  text-align: center;
+}
+
+/* The lamp has a shape of its own in each state, not only a colour. */
+.link-state {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 2.5rem;
+  padding: 0 .6rem;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 500;
+  cursor: default;
+}
+.link-lamp { width: .6rem; height: .6rem; border: 2px solid var(--muted); border-radius: 50%; }
+.link-state[data-state="live"] .link-lamp { background: var(--good); border-color: var(--good); }
+.link-state[data-state="reconnecting"], .link-state[data-state="offline"] { color: var(--warn); cursor: pointer; }
+.link-state[data-state="reconnecting"] .link-lamp { border-color: var(--warn); border-block-start-color: transparent; animation: spin 1.2s linear infinite; }
+.link-state[data-state="offline"] .link-lamp { border-color: var(--warn); border-radius: 0; transform: rotate(45deg); }
+
+.frame { flex: 1; display: flex; min-width: 0; }
+/* Lets the links of the rail stay in view beside a long page. */
+.rail-links { position: sticky; inset-block-start: var(--deck-height); max-height: calc(100dvh - var(--deck-height)); overflow-y: auto; padding: .5rem .5rem 1rem; scrollbar-width: thin; background: linear-gradient(transparent, var(--deck) 60%) bottom / 100% 3rem no-repeat local, linear-gradient(transparent, var(--more)) bottom / 100% 1.75rem no-repeat; }
+
+.rail { width: 13.5rem; flex: none; border-inline-end: 1px solid var(--line); background: var(--deck); }
+.nav-heading { padding: var(--space-3) .75rem .2rem; font-size: var(--text-xs); font-weight: 550; color: var(--muted); }
+.nav-heading:first-child { padding-block-start: .35rem; }
+.nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-height: 2rem;
+  padding: .25rem .75rem;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  font-size: .875rem;
+  font-weight: 450;
+  text-decoration: none;
+  line-height: 1.2;
+}
+.nav-link .icon { color: var(--muted); }
+.nav-link:hover { background: var(--raised); color: var(--text); }
+.nav-link.active { background: var(--tint); font-weight: 600; }
+.nav-link.active .icon { color: var(--sun); }
+/* The current page has a lit edge, like a planet at dawn. */
+.rail .nav-link.active::before {
+  content: "";
+  position: absolute;
+  inset-block: .2rem;
+  inset-inline-start: -.5rem;
+  width: .5rem;
+  border-inline-end: 2px solid var(--sun);
+  border-start-end-radius: 50% 100%;
+  border-end-end-radius: 50% 100%;
+}
+
+main { flex: 1; min-width: 0; width: 100%; }
+.app main { padding: clamp(.9rem, 2vw, 1.75rem); max-width: 90rem; margin-inline: auto; }
+/* The title sits on a horizon: light that fades along the edge of a planet. */
+.app main > h1 { display: flex; align-items: center; gap: var(--space-4); margin-block-end: var(--space-4); }
+.app main > h1::after { content: ""; flex: 1; height: 1px; background: linear-gradient(to right, var(--limb), transparent 85%); }
+.app main > h1:dir(rtl)::after { background: linear-gradient(to left, var(--limb), transparent 85%); }
+
+.notices { display: grid; gap: .5rem; }
+.notices:not(:empty) { margin-block-end: 1rem; }
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.5rem;
+  padding: .6rem 1rem;
+  border-top: 1px solid var(--line);
+  background: var(--deck);
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.languages ul { display: flex; flex-wrap: wrap; gap: .1rem; }
+.languages button { min-height: 1.75rem; padding: .15rem .55rem; background: none; border: 0; color: var(--muted); font-weight: 450; }
+.languages button:hover { color: var(--text); background: var(--raised); }
+.languages button[aria-current="true"] { color: var(--text); text-decoration: underline; text-decoration-color: var(--sun); text-decoration-thickness: 2px; text-underline-offset: .35em; }
+
+.tab-bar { display: none; }
+.sheet .nav-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .15rem; }
+.sheet .nav-link { min-height: 2.75rem; }
+/* A page that has no tab of its own is found under Menu. */
+.tab-bar:not(:has([aria-current])) #menu-button { box-shadow: inset 0 2px var(--sun); font-weight: 600; }
+.tab-bar:not(:has([aria-current])) #menu-button .icon { color: var(--sun); }
+
+/* Public pages. */
+.public-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 3rem); }
+.public-header nav { display: flex; align-items: center; gap: 1.1rem; }
+.public-header nav a:not(.button) { color: var(--text); }
+/* The planet, with shade above for the links and below for the page. */
+.landing-page, .auth-page {
+  --art: url(static:horizon.webp);
+  --art-height: max(36rem, 86vh);
+  --art-place: 72%;
+  background:
+    linear-gradient(var(--shade), transparent) 0 0 / 100% 7rem no-repeat,
+    linear-gradient(transparent 55%, var(--void) 99%) 0 0 / 100% calc(var(--art-height) + 1px) no-repeat,
+    var(--art) var(--art-place) 0 / auto var(--art-height) no-repeat,
+    var(--void);
+}
+.public .site-footer { margin-block-start: 1.5rem; background: none; border: 0; padding-inline: clamp(1rem, 4vw, 3rem); }
+.landing { padding: clamp(2rem, 11vh, 8rem) clamp(1rem, 4vw, 3rem) 3rem; }
+.landing-hero { max-width: 31rem; }
+.landing-hero h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 560; line-height: 1.04; }
+.landing-hero p { margin-block: 1.1rem 1.6rem; font-size: 1.0625rem; color: var(--text); max-width: 42ch; }
+.worlds { display: flex; gap: clamp(.5rem, 3vw, 2.5rem); margin-block: clamp(3rem, 14vh, 9rem) 0; }
+.worlds img { width: clamp(2.6rem, 9vw, 6rem); height: auto; border-radius: 50%; mix-blend-mode: lighten; }
+.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-block-start: 2.5rem; padding-block-start: 1.75rem; border-top: 1px solid var(--limb); max-width: 72rem; }
+.landing-features .icon { color: var(--sun); width: 1.75rem; height: 1.75rem; }
+.landing-features h2 { margin-block: .5rem .3rem; }
+.landing-features p { color: var(--muted); }
+
+.public-page { flex: 0 1 auto; width: min(27rem, 100% - 2rem); margin: clamp(1rem, 7vh, 5rem) auto auto clamp(1rem, 9vw, 11rem); padding: clamp(1.25rem, 4vw, 1.9rem); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--sun); border-radius: var(--radius); box-shadow: 0 1.5rem 4rem var(--shade); }
+.public-page h1 { margin-block-end: 1.25rem; }
+.lead { color: var(--muted); margin-block-end: 1.1rem; }
+.auth-form { display: grid; gap: .9rem; }
+.auth-form [data-step], .auth-form [data-method] { display: grid; gap: .9rem; }
+.auth-form .form-feedback:empty { display: none; }
+.form-aside { font-size: .875rem; }
+.form-aside a, .auth-switch a, .public-header nav a:not(.button) { display: inline-block; padding-block: .3rem; }
+.auth-switch { margin-block-start: 1.1rem; color: var(--muted); }
+.wide { width: 100%; }
+
+.app main:has(> .universe-shut) { flex: 1; max-width: none; padding: 0; background: linear-gradient(to right, var(--void) 32%, transparent 78%), linear-gradient(transparent 50%, var(--void)), url(static:horizon.webp) right 0 / auto 38rem no-repeat, var(--void); background-size: 100% 38rem, 100% 38rem, auto 38rem, auto; background-repeat: no-repeat; }
+.universe-shut { max-width: 36rem; padding: clamp(2rem, 14vh, 9rem) clamp(1rem, 5vw, 4rem); outline: none; }
+.universe-shut > * + * { margin-block-start: 1rem; }
+
+.error-page { padding: 9vh clamp(1rem, 9vw, 11rem) 3rem; }
+.error-page > * + * { margin-block-start: 1rem; }
+.error-code:not(:empty) { font-size: clamp(5rem, 18vw, 11rem); font-stretch: 125%; font-weight: 200; line-height: .9; color: var(--sun); }
+
+@media (max-width: 78rem) {
+  .deck > .brand { width: auto; }
+  .deck > .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rail { width: 5.25rem; }
+  .rail-links { padding-inline: .25rem; }
+  .rail .nav-heading { padding: 0; margin: .5rem 1rem; border-top: 1px solid var(--line); height: 0; overflow: hidden; }
+  .rail .nav-heading:first-child { display: none; }
+  .rail .nav-link { flex-direction: column; justify-content: center; gap: .2rem; min-height: 3.1rem; padding: .35rem .1rem; font-size: .6875rem; font-stretch: 80%; text-align: center; hyphens: auto; }
+  .rail .nav-link span { max-width: 100%; }
+  .rail .nav-link.active::before { inset-inline-start: -.25rem; width: .35rem; }
+  .colony-button { min-width: 0; max-width: 13rem; }
+  .link-state [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+@media (max-width: 72rem) {
+  .full-amount { display: none; }
+  .short-amount { display: inline; }
+}
+
+@media (max-width: 62rem) {
+  .deck { gap: .5rem; }
+  .resource { grid-template: "icon amount" auto "rate rate" auto "bar bar" 3px / 1rem minmax(0, 1fr); column-gap: .3rem; padding: .3rem .4rem; }
+  .resource .icon { width: 1rem; height: 1rem; }
+  .resource strong { font-size: .8125rem; }
+  .resource small { font-size: .6875rem; font-stretch: 82%; }
+}
+
+@media (max-width: 47.9rem) {
+  html { scroll-padding-block: 7rem 5rem; }
+  body.app { padding-block-end: calc(3.6rem + env(safe-area-inset-bottom)); }
+  body.app::before { inset-block-start: 7rem; inset-inline-end: -66rem; }
+  .deck { flex-wrap: wrap; gap: 0; padding: 0; }
+  .deck > .brand { display: none; }
+  .deck:has(.colony-switcher[hidden]) > .brand span { position: static; width: auto; height: auto; clip-path: none; }
+  .deck:has(.colony-switcher[hidden]) > .brand { display: inline-flex; min-height: 3.25rem; padding-inline: 1rem; }
+  .colony-switcher { flex: 1; min-width: 0; min-height: 3.25rem; position: static; }
+  .colony-button { width: 100%; max-width: none; border-inline: 0; }
+  .colony-panel { inset-block-start: 3.25rem; width: 100%; max-width: 100%; }
+  .deck-tools { padding-inline-end: .35rem; }
+  .link-state { min-width: 2.5rem; justify-content: center; }
+  .resource-bar { order: 5; flex: 0 0 100%; max-width: none; border-top: 1px solid var(--line); }
+  .app main:has(> .universe-shut) { background: linear-gradient(transparent 30%, var(--void)), url(static:horizon-small.webp) 62% 0 / auto 23rem no-repeat, var(--void); background-size: 100% 23rem, auto 23rem, auto; background-repeat: no-repeat; }
+  .universe-shut { padding-block-start: 17rem; }
+  .rail { display: none; }
+  .tab-bar { display: block; position: fixed; z-index: 25; inset: auto 0 0; background: var(--deck); border-top: 1px solid var(--line); padding-block-end: env(safe-area-inset-bottom); }
+  .tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tab-bar .nav-link { width: 100%; flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.5rem; padding: .3rem .1rem; font-size: .6875rem; font-stretch: var(--narrow); border-radius: 0; }
+  .tab-bar .nav-link.active { background: none; box-shadow: inset 0 2px var(--sun); }
+  .landing-page, .auth-page { --art: url(static:horizon-small.webp); --art-height: 23rem; --art-place: 62%; }
+  .landing { padding-block-start: 15rem; }
+  .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
+  .worlds { margin-block-start: 2.5rem; justify-content: space-between; }
+  .public-page { margin: 5rem auto 2rem; }
+  .public-header { padding-block: .75rem; }
+}

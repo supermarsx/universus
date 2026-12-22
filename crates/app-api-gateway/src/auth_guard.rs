@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::OnceLock;
 
 use axum::extract::{ConnectInfo, FromRequestParts, MatchedPath};
 use axum::http::{header::AUTHORIZATION, request::Parts, Request, StatusCode};
@@ -7,11 +8,11 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt, Router};
 
 use platform_auth::{
-    AuthConfig, Claims, LiveSession, SessionRejection, SessionRequirement, TrustedProxies,
-    FORWARDED_FOR_HEADER,
+    AuthConfig, Claims, LiveSession, SessionLookup, SessionRejection, SessionRequirement,
+    TrustedProxies, FORWARDED_FOR_HEADER,
 };
 
-use crate::accounts::AccountRepository;
+use crate::accounts::{AccountRepository, SESSION_LOOKUP_TIMEOUT};
 use crate::response::{unauthorized, Rejection};
 
 /// What a restricted account can still reach: its privacy requests, and its
@@ -28,7 +29,9 @@ fn auth_config() -> AuthConfig {
 /// Handlers destructure this as `BearerToken(user_id): BearerToken` and use
 /// the inner `String` as a player key.  The validated [`Claims`] are inserted
 /// into request extensions so that [`AuthUser`] can retrieve them downstream,
-/// and so is the [`LiveSession`] of a person's token.
+/// and so is the [`LiveSession`] of a person's token. The [`AccountRepository`]
+/// there becomes that of the shard the token is for, so whatever serves the
+/// request works where the session was checked.
 pub struct BearerToken(pub String);
 
 #[axum::async_trait]
@@ -43,7 +46,7 @@ where
             return Ok(Self(claims.sub.clone()));
         }
 
-        let (claims, session) = authenticate(parts).await.map_err(|rejection| {
+        let (claims, session, accounts) = authenticate(parts).await.map_err(|rejection| {
             if let SessionRejection::Unavailable(error) = &rejection {
                 tracing::error!(%error, "live authentication session validation failed");
             }
@@ -53,6 +56,7 @@ where
             parts.extensions.insert(session);
         }
         let user_id = claims.sub.clone();
+        parts.extensions.insert(accounts);
         parts.extensions.insert(claims);
         Ok(Self(user_id))
     }
@@ -122,7 +126,7 @@ pub fn session_rejection_response(rejection: &SessionRejection) -> Response {
 }
 
 /// A refusal with a code that pages can act on.
-pub fn refusal(status: StatusCode, code: &'static str, message: &'static str) -> Response {
+pub fn refusal(status: StatusCode, code: &'static str, message: &str) -> Response {
     (
         status,
         Json(serde_json::json!({
@@ -206,7 +210,67 @@ pub fn require_role(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-async fn authenticate(parts: &Parts) -> Result<(Claims, Option<LiveSession>), SessionRejection> {
+/// Looks a session up on the shard of the universe in the signed token, and
+/// remembers that shard.
+struct ShardSessions<'a> {
+    accounts: &'a AccountRepository,
+    found: OnceLock<AccountRepository>,
+}
+
+impl SessionLookup for ShardSessions<'_> {
+    async fn live_session(
+        &self,
+        token: &str,
+        claims: &Claims,
+    ) -> Result<Option<LiveSession>, String> {
+        let Some(accounts) = shard_accounts(self.accounts, claims).await? else {
+            return Ok(None);
+        };
+        let session = match accounts.shard() {
+            Some(shard) if accounts.several_shards().is_some() => {
+                let answer = tokio::time::timeout(
+                    SESSION_LOOKUP_TIMEOUT,
+                    accounts.live_session(token, claims),
+                )
+                .await
+                .unwrap_or_else(|_| Err("the shard did not answer in time".to_string()));
+                if answer.is_err() {
+                    shard.suspect().await;
+                }
+                answer?
+            }
+            _ => accounts.live_session(token, claims).await?,
+        };
+        let _ = self.found.set(accounts);
+        Ok(session)
+    }
+
+    fn accepts_sessionless_tokens(&self) -> bool {
+        self.accounts.accepts_sessionless_tokens()
+    }
+}
+
+/// `None` if the token is for no universe there is. With one shard there is
+/// nothing to choose.
+async fn shard_accounts(
+    accounts: &AccountRepository,
+    claims: &Claims,
+) -> Result<Option<AccountRepository>, String> {
+    if accounts.several_shards().is_none() {
+        return Ok(Some(accounts.clone()));
+    }
+    match claims.universe_id {
+        Some(universe_id) => accounts
+            .for_universe(universe_id)
+            .await
+            .map_err(|error| format!("{error:?}")),
+        None => Ok(None),
+    }
+}
+
+async fn authenticate(
+    parts: &Parts,
+) -> Result<(Claims, Option<LiveSession>, AccountRepository), SessionRejection> {
     let token = parts
         .headers
         .get(AUTHORIZATION)
@@ -225,7 +289,22 @@ async fn authenticate(parts: &Parts) -> Result<(Claims, Option<LiveSession>), Se
         }),
         ..SessionRequirement::default()
     };
+    let sessions = ShardSessions {
+        accounts,
+        found: OnceLock::new(),
+    };
     let accepted =
-        platform_auth::authenticate_session(&auth_config(), accounts, token, requirement).await?;
-    Ok((accepted.claims, accepted.session))
+        platform_auth::authenticate_session(&auth_config(), &sessions, token, requirement).await?;
+    let found = match sessions.found.into_inner() {
+        Some(found) => found,
+        // A service has no session. Its token may name a universe; if not, it
+        // only reaches routes that belong to no shard.
+        None => match shard_accounts(accounts, &accepted.claims).await {
+            Ok(Some(found)) => found,
+            Ok(None) if accepted.claims.universe_id.is_none() => accounts.clone(),
+            Ok(None) => return Err(SessionRejection::Unauthenticated),
+            Err(error) => return Err(SessionRejection::Unavailable(error)),
+        },
+    };
+    Ok((accepted.claims, accepted.session, found))
 }

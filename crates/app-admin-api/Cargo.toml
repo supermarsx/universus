@@ -15,6 +15,13 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+# The old admin flag must open nothing in any service (other_services_postgres.rs).
+app-admin-web = { path = "../app-admin-web" }
+app-api-gateway = { path = "../app-api-gateway" }
+app-bot-api = { path = "../app-bot-api" }
+app-realtime-gateway = { path = "../app-realtime-gateway" }
 hyper = "0.14"
+tokio-postgres = "0.7"
+reqwest = { version = "0.11", default-features = false }
 tower = "0.4"
 platform-testkit = { path = "../platform-testkit" }

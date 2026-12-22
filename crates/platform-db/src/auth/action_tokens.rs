@@ -79,6 +79,14 @@ struct TokenOwner {
     target_email: String,
 }
 
+/// Account and address of an emailed link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthActionTokenSubject {
+    pub universe_id: i64,
+    pub user_id: i32,
+    pub target_email: String,
+}
+
 impl Database {
     /// Queues a reset link if the address belongs to a usable account. The
     /// caller learns nothing about that, so that it cannot tell anybody.
@@ -134,6 +142,30 @@ impl Database {
             .await
             .map_err(database_error)?
             .is_some())
+    }
+
+    /// Whose link this is and which address it is about, also if it cannot be
+    /// used any more.
+    pub async fn auth_action_token_subject(
+        &self,
+        purpose: AuthActionPurpose,
+        token_digest: &[u8],
+    ) -> Result<Option<AuthActionTokenSubject>, AuthSessionError> {
+        validate_digest(token_digest)?;
+        let client = self.auth_client().await?;
+        Ok(client
+            .query_opt(
+                "SELECT universe_id, user_id, target_email FROM auth_action_tokens
+                 WHERE token_digest = $1 AND purpose = $2",
+                &[&token_digest, &purpose.as_str()],
+            )
+            .await
+            .map_err(database_error)?
+            .map(|row| AuthActionTokenSubject {
+                universe_id: row.get("universe_id"),
+                user_id: row.get("user_id"),
+                target_email: row.get("target_email"),
+            }))
     }
 
     /// Sets a new password with an emailed token and ends every session.

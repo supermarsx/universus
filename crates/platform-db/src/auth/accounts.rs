@@ -1,6 +1,6 @@
 //! Account identity used by the API authentication layer.
 
-use crate::{Database, DbResult};
+use crate::{Database, DbResult, RegistrationUniverseError};
 
 /// Durable account identity used by the API authentication layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,11 @@ impl AccountCreateInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountCreateError {
     Duplicate,
+    /// The universe does not exist or takes no new players.
+    RegistrationRefused(RegistrationUniverseError),
+    /// No free place for a home planet.
+    UniverseFull,
+    /// The account may exist all the same, if the answer to the commit was lost.
     Database(String),
 }
 

@@ -1,0 +1,243 @@
+/* Buttons. One primary action per view; the rest are secondary. */
+:where(button, .button, input, select, textarea) { font: inherit; }
+/* `:where` keeps these rules weak: a class on a button always wins. */
+:where(button, .button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.5rem;
+  padding: .45rem 1rem;
+  background: var(--sun);
+  color: var(--on-sun);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-weight: 620;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+:where(button, .button):where(:hover) { background: var(--sun-bright); }
+a.button, a.button:hover { color: var(--on-sun); }
+button.secondary, .button.secondary { background: var(--raised); border-color: var(--line-strong); color: var(--text); }
+button.secondary:hover, .button.secondary:hover { background: var(--hover); border-color: var(--sun); color: var(--text); }
+button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+button.danger:hover { background: var(--danger-tint); }
+button.compact-button { min-height: 2rem; padding: .25rem .65rem; font-size: var(--text-s); }
+button.link-button { min-height: 1.75rem; padding: 0; background: none; border: 0; color: var(--ice); font-weight: 450; text-decoration: underline; text-underline-offset: .2em; }
+button.link-button:hover { color: var(--sun-bright); }
+button:active, .button:active { translate: 0 1px; }
+button:disabled, button[aria-disabled="true"] { background: var(--raised); border-color: var(--line); color: var(--muted); cursor: not-allowed; translate: none; }
+/* While its order is being sent, a button shows the orbit of `.spinner`. */
+button[data-pending="true"] { cursor: progress; }
+button[data-pending="true"]::after { content: ""; width: .9em; height: .9em; border: 2px solid var(--line-strong); border-block-start-color: var(--sun); border-radius: 50%; animation: spin .9s linear infinite; }
+.button-row { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+
+/* Fields. */
+input, select, textarea {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: .45rem .7rem;
+  background: var(--void);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+input:hover, select:hover, textarea:hover { border-color: var(--ice); }
+select {
+  appearance: none;
+  padding-inline-end: 2.2rem;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--ice) 50%) no-repeat right 18px center / 6px 6px,
+    linear-gradient(-45deg, transparent 50%, var(--ice) 50%) no-repeat right 12px center / 6px 6px,
+    var(--void);
+}
+select:dir(rtl) { background-position-x: 12px, 18px; }
+option { background: var(--raised); color: var(--text); }
+input[type="number"] { appearance: textfield; }
+input[type="checkbox"], input[type="radio"] { width: 1.15rem; min-height: 1.15rem; accent-color: var(--sun); }
+input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--sun); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--sun-bright); outline-offset: 0; }
+input:disabled, select:disabled { color: var(--muted); border-color: var(--line); }
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--danger); box-shadow: inset 3px 0 var(--danger); }
+.field { display: grid; gap: .3rem; }
+.field label { font-weight: 550; font-size: var(--text-s); }
+/* Short fields side by side, for example amounts of cargo. */
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: var(--space-3); align-items: end; }
+.field-hint { font-size: .8125rem; color: var(--muted); }
+fieldset { min-width: 0; padding: 0; border: 0; }
+legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s); color: var(--muted); }
+.field-error { font-size: .8125rem; color: var(--danger); }
+.form-feedback { color: var(--good); min-height: 1.5rem; }
+.form-feedback.is-error { color: var(--danger); }
+.stacked-form, .inline-form { display: grid; gap: .8rem; margin-block-start: .8rem; }
+.stacked-form label, .inline-form label, .toolbar label { display: grid; gap: .3rem; color: var(--muted); font-size: .8125rem; }
+.inline-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); align-items: end; }
+.inline-form .form-feedback { grid-column: 1 / -1; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; padding: var(--space-3); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); }
+.toolbar label { width: 7rem; }
+.toolbar span { align-self: center; color: var(--muted); }
+
+/* Surfaces. */
+.panel, .notice-card { background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); padding: var(--pad); }
+.panel + .panel { margin-block-start: var(--gap); }
+/* A grid has its own gaps. */
+:is(.columns, .dashboard-grid, .messages-layout) > .panel { margin: 0; }
+.panel > h2 { margin-block-end: var(--space-3); }
+.panel > .eyebrow + h2 { margin-block-end: var(--space-4); }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .75rem; }
+.panel-heading:last-child { margin-block-end: 0; }
+.eyebrow { display: block; color: var(--muted); font-size: .8125rem; }
+.callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: var(--tint); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
+
+/* Two columns that become one. */
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--gap); align-items: start; }
+
+/* Notices stay until somebody closes them. */
+.notice { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .75rem; align-items: start; padding: .6rem .5rem .6rem .85rem; background: var(--raised); border: 1px solid var(--line); border-inline-start: 3px solid var(--tone); border-radius: var(--radius); }
+.notice > .icon { color: var(--tone); margin-block-start: .1rem; }
+.notice strong { display: block; }
+.notice .notice-action { margin-block-start: .35rem; }
+@media (min-width: 48rem) {
+  .notice > div:has(.notice-action) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
+  .notice .notice-action { grid-area: 1 / 2 / 3; align-self: center; margin-block-start: 0; }
+}
+.notice .tool { width: 1.75rem; height: 1.75rem; min-height: 0; }
+.notice { --tone: var(--ice); }
+.notice.good { --tone: var(--good); }
+.notice.warn { --tone: var(--warn); }
+.notice.danger { --tone: var(--danger); }
+
+/* Chips. Text says what they mean; colour repeats it. */
+.level-chip, .rank-badge, .count-badge, .status-chip, .rarity {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  width: max-content;
+  max-width: 100%;
+  padding: .1rem .5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.status-chip.good, .status-chip.ally, .status-chip.available { color: var(--good); border-color: var(--good); background: var(--good-tint); }
+.status-chip.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-tint); }
+.status-chip.danger, .status-chip.war { color: var(--danger); border-color: var(--danger); background: var(--danger-tint); }
+.status-chip.locked { color: var(--muted); border-style: dashed; }
+
+/* A price: each resource with its icon, missing amounts marked. */
+.cost { display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-size: .875rem; }
+.cost li { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.cost .icon { width: 1.05rem; height: 1.05rem; color: var(--tone); }
+.cost .is-short { color: var(--danger); font-weight: 600; }
+
+/* A running order, with its orbit. */
+.queue { display: grid; }
+.queue-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .25rem .8rem; padding: .6rem 0; }
+.queue-item + .queue-item { border-top: 1px solid var(--line); }
+.queue-text { display: grid; min-width: 0; }
+.queue-item > :last-child { display: flex; align-items: center; gap: var(--space-3); }
+.queue-time { text-align: end; font-weight: 600; white-space: nowrap; }
+.queue-item.is-waiting { color: var(--muted); }
+.queue-item.is-waiting .orbit circle { stroke-dasharray: 2 4; stroke: var(--line-strong); }
+.queue-item.is-waiting .orbit .body { fill: var(--line-strong); stroke: none; }
+.orbit { width: 2.5rem; height: 2.5rem; transform: rotate(-90deg); }
+.orbit circle { fill: none; stroke: var(--hover); stroke-width: 2.5; }
+.orbit .done { stroke: var(--sun); stroke-linecap: round; transition: stroke-dasharray 1s linear; }
+.orbit .body { fill: var(--sun); stroke: none; }
+
+/* Tables. `stack` turns rows into blocks on small screens. */
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+caption { text-align: start; color: var(--muted); padding-block-end: .5rem; font-size: .8125rem; }
+th { font-weight: 550; color: var(--muted); font-size: .8125rem; text-align: start; }
+thead th { border-bottom: 1px solid var(--edge); padding-block: .3rem .4rem; white-space: nowrap; }
+th, td { padding: .5rem .65rem; vertical-align: middle; }
+tbody tr + tr > * { border-top: 1px solid var(--line); }
+tbody tr:hover { background: var(--tint); }
+/* A shadow at the edge while there is more to scroll to. */
+.table-scroll {
+  border-block-end: 1px solid var(--line);
+  background:
+    linear-gradient(to left, var(--surface) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--more), transparent) right / 1.75rem 100% no-repeat;
+}
+/* The name of the row stays in view while the numbers scroll. */
+.table-scroll :is(thead, tbody) th:first-child { position: sticky; inset-inline-start: 0; background: var(--surface); }
+tbody th { color: var(--text); font-size: inherit; }
+.number { text-align: end; font-stretch: 95%; }
+tr.is-own { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
+
+/* Tabs. */
+.tabs { display: flex; gap: .25rem; margin-block-end: 1rem; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tab { background: none; border: 0; border-radius: 0; color: var(--muted); padding-inline: .9rem; white-space: nowrap; font-weight: 550; }
+.tab:hover { background: var(--raised); color: var(--text); }
+.tab[aria-selected="true"], .tab.active { color: var(--text); box-shadow: inset 0 -2px var(--sun); }
+.tab:focus-visible { outline-offset: -2px; }
+
+/* Dialogs. */
+dialog { box-shadow: 0 0 5rem -1rem var(--glow), 0 1.5rem 4rem var(--shade); margin: auto; width: min(30rem, 100% - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-top-color: var(--sun); border-radius: var(--radius); }
+dialog::backdrop { background: var(--shade); }
+dialog > h2 { margin-block-end: var(--space-2); }
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: rise .16s ease-out; }
+  dialog.sheet[open] { animation: slide .2s ease-out; }
+}
+@keyframes rise { from { opacity: 0; translate: 0 .5rem; } }
+@keyframes slide { from { translate: 0 4rem; opacity: 0; } }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .6rem; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; margin-block-start: 1.25rem; }
+dialog.sheet .dialog-heading { position: sticky; z-index: 1; inset-block-start: 0; background: var(--surface); }
+dialog.sheet { width: 100%; max-width: none; margin: auto 0 0; padding: 0 .75rem calc(1rem + env(safe-area-inset-bottom)); border-inline: 0; border-bottom: 0; }
+
+/* Meters. */
+progress { appearance: none; height: .25rem; width: 100%; border: 0; background: var(--hover); border-radius: 0; overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--hover); }
+progress::-webkit-progress-value { background: var(--tone, var(--sun)); }
+progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
+
+/* States of a view. A view that reloads keeps its contents. */
+.loading-state, .empty-state, .error-state { display: flex; align-items: center; justify-content: center; gap: .6rem; min-height: 6rem; padding: 1rem; color: var(--muted); text-align: center; }
+.empty-state.compact { min-height: 0; justify-content: flex-start; padding: var(--space-2) 0; text-align: start; }
+/* An orbit without a planet: there is nothing here yet. */
+.empty-state::before { content: ""; flex: none; width: 1.75rem; height: 1.75rem; border: 1.5px dashed var(--line-strong); border-radius: 50%; }
+.empty-state:not(.compact) { flex-direction: column; }
+.empty-state:not(.compact)::before { width: 3rem; height: 3rem; }
+.empty-state:has(> :only-child)::before { margin-block-end: var(--space-1); }
+.error-state { flex-direction: column; gap: var(--space-2); padding-block: var(--space-5); color: var(--danger); background: linear-gradient(var(--danger-tint), transparent) var(--surface); border: 1px solid var(--line); border-block-start-color: var(--danger); border-radius: var(--radius); }
+.error-state span { color: var(--text); }
+.error-state button { margin-block-start: var(--space-2); }
+.loading-state { color: var(--text); }
+/* A planet on its way round. */
+.spinner { position: relative; flex: none; width: 1.75rem; height: 1.75rem; border: 1.5px solid var(--line-strong); border-radius: 50%; animation: spin 1.4s linear infinite; }
+.spinner::after { content: ""; position: absolute; inset-block-start: -.3rem; inset-inline-start: calc(50% - .25rem); width: .5rem; height: .5rem; border-radius: 50%; background: var(--sun); }
+.is-reloading { pointer-events: none; }
+@keyframes spin { to { rotate: 360deg; } }
+
+.positive { color: var(--good); }
+.negative { color: var(--danger); }
+
+@media (max-width: 40rem) {
+  table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+  table.stack caption { display: block; }
+  table.stack tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.25rem, 1fr)); padding: .5rem 0; }
+  table.stack tbody tr + tr { border-top: 1px solid var(--line); }
+  table.stack tbody tr > * { border: 0; padding: .15rem .5rem; text-align: start; }
+  table.stack tbody th { grid-column: 1 / -1; }
+  table.stack td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .75rem; }
+  .dialog-actions > * { flex: 1; }
+  /* Smaller text makes phones zoom into the field. */
+  input, select, textarea { font-size: 1rem; }
+}
+
+/* The component gallery, for developers. */
+.gallery { columns: 26rem; column-gap: var(--gap); }
+.gallery > .panel { margin: 0 0 var(--gap); break-inside: avoid; }
+.sample pre { margin-block-start: var(--space-4); padding-block-start: var(--space-2); border-block-start: 1px solid var(--line); white-space: pre-wrap; color: var(--muted); font-size: var(--text-s); }
+.sample pre code { padding: 0; background: none; }
+.icon-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: var(--space-3); }
+.icon-list li { display: grid; justify-items: center; gap: var(--space-1); }

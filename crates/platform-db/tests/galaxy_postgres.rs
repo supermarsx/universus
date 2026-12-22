@@ -36,6 +36,20 @@ async fn register(database: &Database, client: &Client, universe: i64, name: &st
         .expect("register");
     let id = account.id.parse::<i32>().unwrap();
     assert_eq!(account.universe_id, Some(universe), "wrong universe");
+    // From [1:1:1] on, so that places repeat between universes.
+    client
+        .execute(
+            "UPDATE planets AS home SET galaxy = 1, system = 1, position = (
+                     SELECT MIN(place) FROM generate_series(1, 15) AS place
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM planets AS other
+                         WHERE other.universe_id = home.universe_id AND other.galaxy = 1
+                           AND other.system = 1 AND other.position = place))
+                 WHERE user_id = $1",
+            &[&id],
+        )
+        .await
+        .unwrap();
     let row = client
         .query_one(
             "SELECT id, galaxy, system, position FROM planets WHERE user_id = $1",

@@ -729,6 +729,12 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         register(&database, "Clara").await;
+        // Both on the same place of their universe.
+        db.client()
+            .await
+            .batch_execute("UPDATE planets SET galaxy = 1, system = 1, position = 1")
+            .await
+            .unwrap();
 
         let merge = format!("/api/universe/{vega}/merge");
         let dry = json!({"targetUniverseId": 1});

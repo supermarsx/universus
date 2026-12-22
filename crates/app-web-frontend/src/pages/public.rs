@@ -1,152 +1,382 @@
-//! Pages anyone can open: landing, login, registration, recovery.
+//! Pages anyone can open: landing, sign-in, registration, account recovery and
+//! the pages behind links in emails.
+//!
+//! Links in emails carry their token after `#`, for example
+//! `/reset-password#token=...`. Browsers do not send that part, so the token
+//! reaches neither logs nor other sites.
 
-use axum::response::Html;
+use axum::extract::{Extension, OriginalUri, Query};
+use axum::http::Uri;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use serde::Deserialize;
+use std::sync::Arc;
 
 use super::{AccessLevel, RouteEntry};
-use crate::client::CLIENT_JS;
-use crate::styles::CSS;
+use crate::i18n::{Language, Locale};
+use crate::layout::{brand, escape, footer, icon, Document};
+use crate::static_files::url;
+use crate::AppState;
+
+const fn public(path: &'static str, title: &'static str) -> RouteEntry {
+    RouteEntry {
+        path,
+        title,
+        access: AccessLevel::Public,
+        nav_section: None,
+        nav_order: 0,
+    }
+}
 
 pub(crate) const ROUTES: &[RouteEntry] = &[
-    RouteEntry {
-        path: "/",
-        title: "Home",
-        access: AccessLevel::Public,
-        nav_section: None,
-        nav_order: 0,
-    },
-    RouteEntry {
-        path: "/index.html",
-        title: "Home",
-        access: AccessLevel::Public,
-        nav_section: None,
-        nav_order: 0,
-    },
-    RouteEntry {
-        path: "/login",
-        title: "Login",
-        access: AccessLevel::Public,
-        nav_section: None,
-        nav_order: 0,
-    },
-    RouteEntry {
-        path: "/register",
-        title: "Register",
-        access: AccessLevel::Public,
-        nav_section: None,
-        nav_order: 0,
-    },
-    RouteEntry {
-        path: "/forgot-password",
-        title: "Forgot Password",
-        access: AccessLevel::Public,
-        nav_section: None,
-        nav_order: 0,
-    },
+    public("/", "Home"),
+    public("/index.html", "Home"),
+    public("/login", "Login"),
+    public("/register", "Register"),
+    public("/forgot-password", "Forgot Password"),
+    public("/reset-password", "Reset Password"),
+    public("/verify-email", "Verify Email"),
+    public("/confirm-email", "Confirm Email"),
+    public("/undo-email", "Undo Email Change"),
 ];
 
-pub(crate) fn body_for(title: &str) -> Option<String> {
-    let body = match title {
-        "Home" => r#"<section class="landing-hero"><span class="eyebrow">Persistent strategy universe</span><h2>Build an empire across a living galaxy.</h2><p>Coordinate research, industry, fleets, diplomacy, and trade from one command surface.</p><div class="button-row"><a class="button" href="/register">Create commander</a><a class="button secondary" href="/login">Resume campaign</a></div></section><section class="feature-grid"><article><strong>15</strong><span>orbital positions per system</span></article><article><strong>Live</strong><span>fleet and resource telemetry</span></article><article><strong>CPU</strong><span>deterministic planetary visuals</span></article></section>"#.to_string(),
-        _ => return None,
+/// Public pages have their own handlers.
+pub(crate) fn body_for(_title: &str) -> Option<String> {
+    None
+}
+
+/// A labelled input with room for a hint and an error, which `fieldError` in
+/// `components.js` fills. The result is a template for [`Locale::render`].
+fn field(id: &str, label: &str, attributes: &str, hint: Option<&str>) -> String {
+    let (describes, hint) = match hint {
+        Some(key) => (
+            format!("{id}-hint {id}-error"),
+            format!(r#"<p class="field-hint" id="{id}-hint">{{{{{key}}}}}</p>"#),
+        ),
+        None => (format!("{id}-error"), String::new()),
     };
-    Some(body)
-}
-
-pub(crate) async fn login_page() -> Html<String> {
-    Html(render_public_page(
-        "Login",
-        r#"<form id="login-form" data-auth-form="login" method="post" action="/game-api/api/auth/login">
-  <div class="form-group">
-    <label for="email">Email</label>
-    <input type="email" id="email" name="email" required autocomplete="username" />
-  </div>
-  <div class="form-group">
-    <label for="password">Password</label>
-    <input type="password" id="password" name="password" required autocomplete="current-password" />
-  </div>
-  <button type="submit">Login</button>
-  <p class="form-feedback" role="status" aria-live="polite"></p>
-  <p><a href="/forgot-password">Forgot your password?</a></p>
-  <p>Don't have an account? <a href="/register">Register</a></p>
-</form>"#,
-    ))
-}
-
-pub(crate) async fn register_page() -> Html<String> {
-    Html(render_public_page(
-        "Register",
-        r#"<form id="register-form" data-auth-form="register" method="post" action="/game-api/api/auth/register">
-  <div class="form-group">
-    <label for="username">Username</label>
-    <input type="text" id="username" name="username" required minlength="3" maxlength="32" />
-  </div>
-  <div class="form-group">
-    <label for="email">Email</label>
-    <input type="email" id="email" name="email" required />
-  </div>
-  <div class="form-group">
-    <label for="password">Password</label>
-    <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password" />
-  </div>
-  <div class="form-group">
-    <label for="password-confirm">Confirm Password</label>
-    <input type="password" id="password-confirm" name="password_confirm" required minlength="8" autocomplete="new-password" />
-  </div>
-  <button type="submit">Create Account</button>
-  <p class="form-feedback" role="status" aria-live="polite"></p>
-  <p>Already have an account? <a href="/login">Login</a></p>
-</form>"#,
-    ))
-}
-
-pub(crate) async fn forgot_password_page() -> Html<String> {
-    Html(render_public_page(
-        "Forgot Password",
-        r#"<div class="notice-card" role="note">
-  <h2>Account recovery</h2>
-  <p>The current game API does not expose a password-reset contract yet. Contact a universe administrator to recover access; this page will not pretend to submit a request that cannot be fulfilled.</p>
-</div>
-<form id="forgot-form">
-  <div class="form-group">
-    <label for="email">Email Address</label>
-    <input type="email" id="email" name="email" autocomplete="email" disabled />
-  </div>
-  <button type="submit" disabled>Send Reset Link</button>
-  <p><a href="/login">Back to login</a></p>
-</form>"#,
-    ))
-}
-
-fn render_public_page(title: &str, body_html: &str) -> String {
     format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{title} - Universus</title>
-  <style>{CSS}</style>
-</head>
-<body>
-  <header>
-    <div class="header-brand"><a href="/">Universus</a></div>
-    <div class="header-user">
-      <a href="/login">Login</a>
-      <a href="/register">Register</a>
-    </div>
-  </header>
-  <div class="public-page">
-    <h1>{title}</h1>
-    {body_html}
-  </div>
-  <footer>Universus &copy; 2026</footer>
-  <script>{client_js}</script>
-</body>
-</html>"#,
-        title = title,
-        body_html = body_html,
-        client_js = CLIENT_JS.as_str(),
+        r#"<div class="field"><label for="{id}">{{{{{label}}}}}</label><input id="{id}" {attributes} aria-describedby="{describes}">{hint}<p class="field-error" id="{id}-error" hidden></p></div>"#
     )
+}
+
+const FEEDBACK: &str = r#"<p class="form-feedback" role="status" aria-live="polite"></p>"#;
+
+/// A local path to return to after signing in, or `None`.
+pub(crate) fn local_path(next: &str) -> Option<&str> {
+    let safe = next.starts_with('/')
+        && !next.starts_with("//")
+        && !next.starts_with("/login")
+        && next.len() <= 512
+        && !next.chars().any(|c| c == '\\' || c.is_control());
+    safe.then_some(next)
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct SignInQuery {
+    next: Option<String>,
+    ended: Option<String>,
+}
+
+fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
+    let next = escape(next.and_then(local_path).unwrap_or("/overview"));
+    let notice = notice.map_or_else(String::new, |key| {
+        format!(r#"<p class="callout" role="note">{{{{{key}}}}}</p>"#)
+    });
+    let email = field(
+        "email",
+        "public.field.email",
+        r#"type="email" name="email" required autocomplete="username" spellcheck="false""#,
+        None,
+    );
+    let password = field(
+        "password",
+        "public.field.password",
+        r#"type="password" name="password" required autocomplete="current-password""#,
+        None,
+    );
+    let authenticator = field(
+        "code",
+        "public.login.code",
+        r#"type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" spellcheck="false" disabled required"#,
+        Some("public.login.code_hint"),
+    );
+    let backup = field(
+        "backup-code",
+        "public.login.backup",
+        r#"type="text" name="backup" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled required"#,
+        Some("public.login.backup_hint"),
+    );
+    format!(
+        r#"{notice}
+<form id="login-form" class="auth-form" data-auth-form="login" data-next="{next}" method="post" novalidate>
+  <div data-step="password">
+    {email}
+    {password}
+    <p class="form-aside"><a href="/forgot-password">{{{{public.login.forgot}}}}</a></p>
+  </div>
+  <div data-step="code" hidden>
+    <h2 tabindex="-1">{{{{public.login.second_title}}}}</h2>
+    <div data-method="authenticator">{authenticator}</div>
+    <div data-method="backup" hidden>{backup}</div>
+    <div class="button-row">
+      <button type="button" class="link-button" data-switch-method>{{{{public.login.use_backup}}}}</button>
+      <button type="button" class="link-button" data-back>{{{{public.login.back}}}}</button>
+    </div>
+  </div>
+  <button type="submit" class="wide">{{{{public.login.submit}}}}</button>
+  {FEEDBACK}
+</form>
+<p class="auth-switch">{{{{public.login.no_account}}}} <a href="/register">{{{{public.login.register}}}}</a></p>"#
+    )
+}
+
+pub(crate) async fn login_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    Query(query): Query<SignInQuery>,
+) -> Html<String> {
+    let notice = match (&query.ended, &query.next) {
+        (Some(_), _) => Some("public.login.ended"),
+        (None, Some(_)) => Some("public.login.required"),
+        (None, None) => None,
+    };
+    Html(render_public_page(
+        &state,
+        locale,
+        "/login",
+        &sign_in_body(query.next.as_deref(), notice),
+    ))
+}
+
+/// Leads to the sign-in page, which returns to the page that was asked for.
+pub(crate) fn sign_in_redirect(uri: &Uri, had_session: bool) -> Response {
+    let next = uri.path_and_query().map_or("/", |path| path.as_str());
+    let mut address = reqwest::Url::parse("http://site/login").expect("fixed address");
+    if had_session {
+        address.query_pairs_mut().append_pair("ended", "1");
+    }
+    address.query_pairs_mut().append_pair("next", next);
+    let query = address.query().unwrap_or_default();
+    Redirect::to(&format!("/login?{query}")).into_response()
+}
+
+pub(crate) async fn register_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let body = [
+        r#"<form id="register-form" class="auth-form" data-auth-form="register" method="post" novalidate>"#.to_string(),
+        field(
+            "username",
+            "public.field.username",
+            r#"type="text" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_\-]+" autocomplete="username" spellcheck="false""#,
+            Some("public.register.username_hint"),
+        ),
+        field(
+            "email",
+            "public.field.email",
+            r#"type="email" name="email" required autocomplete="email" spellcheck="false""#,
+            Some("public.register.email_hint"),
+        ),
+        new_password_fields(),
+        // Shown by the script when there is a choice.
+        r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>"#.to_string(),
+        format!(
+            r#"<button type="submit" class="wide">{{{{public.register.submit}}}}</button>{FEEDBACK}</form>
+<p class="auth-switch">{{{{public.register.have_account}}}} <a href="/login">{{{{public.register.login}}}}</a></p>"#
+        ),
+    ]
+    .concat();
+    Html(render_public_page(&state, locale, "/register", &body))
+}
+
+fn new_password_fields() -> String {
+    [
+        field(
+            "password",
+            "public.field.new_password",
+            r#"type="password" name="password" required minlength="8" maxlength="1024" autocomplete="new-password""#,
+            Some("public.field.password_hint"),
+        ),
+        field(
+            "password-confirm",
+            "public.field.password_confirm",
+            r#"type="password" name="password_confirm" required autocomplete="new-password""#,
+            None,
+        ),
+    ]
+    .concat()
+}
+
+pub(crate) async fn forgot_password_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let email = field(
+        "email",
+        "public.field.email",
+        r#"type="email" name="email" required autocomplete="email" spellcheck="false""#,
+        None,
+    );
+    let body = format!(
+        r#"<p class="lead">{{{{public.forgot.lead}}}}</p>
+<form id="forgot-form" class="auth-form" data-auth-form="forgot" method="post" novalidate>
+  {email}
+  <button type="submit" class="wide">{{{{public.forgot.submit}}}}</button>
+  {FEEDBACK}
+</form>
+<p class="auth-switch"><a href="/login">{{{{public.back_to_login}}}}</a></p>"#
+    );
+    Html(render_public_page(
+        &state,
+        locale,
+        "/forgot-password",
+        &body,
+    ))
+}
+
+pub(crate) async fn reset_password_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let body = format!(
+        r#"<p class="lead">{{{{public.reset.lead}}}}</p>
+<form id="reset-form" class="auth-form" data-auth-form="reset" method="post" novalidate>
+  {fields}
+  <button type="submit" class="wide">{{{{public.reset.submit}}}}</button>
+  {FEEDBACK}
+</form>
+<p class="auth-switch"><a href="/forgot-password">{{{{public.reset.new_link}}}}</a></p>"#,
+        fields = new_password_fields(),
+    );
+    Html(render_public_page(&state, locale, "/reset-password", &body))
+}
+
+/// The pages behind links that confirm something about an email address. The
+/// player presses a button: mail scanners open links, and must not confirm.
+pub(crate) async fn email_link_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    OriginalUri(uri): OriginalUri,
+) -> Html<String> {
+    let (path, action, lead, submit) = match uri.path() {
+        "/confirm-email" => (
+            "/confirm-email",
+            "confirm",
+            "public.email.confirm_lead",
+            "public.email.confirm_submit",
+        ),
+        "/undo-email" => (
+            "/undo-email",
+            "undo",
+            "public.email.undo_lead",
+            "public.email.undo_submit",
+        ),
+        _ => (
+            "/verify-email",
+            "verify",
+            "public.email.verify_lead",
+            "public.email.verify_submit",
+        ),
+    };
+    let resend = if action == "verify" {
+        r#"<button type="button" class="secondary wide" data-resend>{{public.email.resend}}</button>"#
+    } else {
+        ""
+    };
+    let body = format!(
+        r#"<p class="lead">{{{{{lead}}}}}</p>
+<form class="auth-form" data-auth-form="email" data-action="{action}" method="post" novalidate>
+  <button type="submit" class="wide">{{{{{submit}}}}}</button>
+  {resend}
+  {FEEDBACK}
+</form>
+<p class="auth-switch"><a href="/login">{{{{public.back_to_login}}}}</a></p>"#
+    );
+    Html(render_public_page(&state, locale, path, &body))
+}
+
+pub(crate) async fn home_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let worlds: String = (0..6)
+        .map(|index| {
+            format!(
+                r#"<li><img src="{}" alt="" width="96" height="96" loading="lazy"></li>"#,
+                url(&format!("world-{index}.webp"))
+            )
+        })
+        .collect();
+    let feature = |name: &str, title: &str, text: &str| {
+        format!(
+            r#"<li>{}<h2>{{{{{title}}}}}</h2><p>{{{{{text}}}}}</p></li>"#,
+            icon(name)
+        )
+    };
+    let body = format!(
+        r#"<main id="content" class="landing" tabindex="-1">
+  <section class="landing-hero">
+    <h1>{{{{public.home.title}}}}</h1>
+    <p>{{{{public.home.lead}}}}</p>
+    <div class="button-row"><a class="button" href="/register">{{{{public.home.register}}}}</a><a class="button secondary" href="/login">{{{{public.home.login}}}}</a></div>
+  </section>
+  <ul class="worlds" aria-hidden="true">{worlds}</ul>
+  <ul class="landing-features">{colony}{fleet}{alliance}</ul>
+</main>"#,
+        colony = feature("buildings", "public.home.colony", "public.home.colony_text"),
+        fleet = feature("fleet", "public.home.fleet", "public.home.fleet_text"),
+        alliance = feature(
+            "alliance",
+            "public.home.alliance",
+            "public.home.alliance_text"
+        ),
+    );
+    Html(public_document(&state, locale, "/", "landing-page", &body))
+}
+
+fn render_public_page(
+    state: &AppState,
+    locale: &'static Locale,
+    path: &str,
+    template: &str,
+) -> String {
+    let body = format!(
+        r#"<main id="content" class="public-page" tabindex="-1">
+  <h1>{{{{{}}}}}</h1>
+  <noscript><p class="callout">{{{{public.needs_script}}}}</p></noscript>
+  {template}
+</main>"#,
+        crate::i18n::page_key(path)
+    );
+    public_document(state, locale, path, "auth-page", &body)
+}
+
+/// Header, contents and footer of a page without a session.
+fn public_document(
+    state: &AppState,
+    locale: &'static Locale,
+    path: &str,
+    class: &str,
+    template: &str,
+) -> String {
+    let header = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
+<header class="public-header">@brand<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
+    let body = format!(
+        "{}\n{}\n{}",
+        locale.render(header).replace("@brand", &brand("/")),
+        locale.render(template),
+        footer(locale, path, state.developer_pages),
+    );
+    Document {
+        locale,
+        title: locale.page_title(path),
+        meta: "",
+        attributes: &format!(r#"class="public {class}""#),
+        body: &body,
+        script: "site.js",
+    }
+    .render()
 }
 
 #[cfg(test)]
@@ -157,67 +387,112 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn home_page_is_public() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+    async fn page(request: axum::http::request::Builder) -> (StatusCode, String) {
+        let response = test_router()
+            .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("Home"));
-        assert!(html.contains("Universus"));
+        let status = response.status();
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
     }
 
     #[tokio::test]
-    async fn login_page_is_public() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/login").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("login-form"));
-        assert!(html.contains("username"));
+    async fn every_public_page_opens_without_a_session() {
+        for (path, content) in [
+            ("/", "landing-hero"),
+            ("/index.html", "landing-hero"),
+            ("/login", r#"data-auth-form="login""#),
+            ("/register", r#"data-auth-form="register""#),
+            ("/forgot-password", r#"data-auth-form="forgot""#),
+            ("/reset-password", r#"data-auth-form="reset""#),
+            ("/verify-email", r#"data-action="verify""#),
+            ("/confirm-email", r#"data-action="confirm""#),
+            ("/undo-email", r#"data-action="undo""#),
+        ] {
+            let (status, html) = page(Request::get(path)).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(html.contains(content), "{path}");
+            assert!(!html.contains("{{"), "{path}");
+        }
     }
 
     #[tokio::test]
-    async fn register_page_is_public() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/register").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("register-form"));
-        assert!(html.contains("password_confirm"));
+    async fn sign_in_takes_an_authenticator_or_a_backup_code() {
+        let (_, html) = page(Request::get("/login")).await;
+        assert!(html.contains(r#"autocomplete="one-time-code""#));
+        assert!(html.contains(r#"name="backup""#));
+        // Hidden and disabled until the API asks for a code.
+        assert!(html.contains(r#"<div data-step="code" hidden>"#));
     }
 
     #[tokio::test]
-    async fn forgot_password_page_is_public() {
-        let app = test_router();
-        let resp = app
-            .oneshot(
-                Request::get("/forgot-password")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+    async fn sign_in_remembers_the_page_and_says_why_it_is_there() {
+        for (address, next, notice) in [
+            ("/login", "/overview", None),
+            (
+                "/login?next=%2Ffleet%3Fto%3D1%26x%3D%2522",
+                "/fleet?to=1&amp;x=%22",
+                Some("Log in to see this page."),
+            ),
+            (
+                "/login?ended=1&next=%2F%2Fevil.example",
+                "/overview",
+                Some("Your session has ended."),
+            ),
+        ] {
+            let (_, html) = page(Request::get(address)).await;
+            assert!(
+                html.contains(&format!(r#"data-next="{next}""#)),
+                "{address}"
+            );
+            assert_eq!(
+                html.contains(r#"class="callout" role="note""#),
+                notice.is_some()
+            );
+            assert!(html.contains(notice.unwrap_or_default()), "{address}");
+        }
     }
 
     #[test]
-    fn render_public_page_contains_body() {
-        let html = render_public_page("Login", "<form>test</form>");
-        assert!(html.contains("Login"));
-        assert!(html.contains("<form>test</form>"));
-        assert!(html.contains("Universus"));
+    fn the_redirect_keeps_the_address_and_nothing_can_leave_its_place() {
+        let uri = "/fleet?to=1%3A2&x=a+b".parse().unwrap();
+        for (had_session, expected) in [
+            (false, "/login?next=%2Ffleet%3Fto%3D1%253A2%26x%3Da%2Bb"),
+            (
+                true,
+                "/login?ended=1&next=%2Ffleet%3Fto%3D1%253A2%26x%3Da%2Bb",
+            ),
+        ] {
+            let response = sign_in_redirect(&uri, had_session);
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(response.headers()["location"], expected);
+        }
+    }
+
+    /// The script needs these to offer a universe.
+    #[tokio::test]
+    async fn registration_has_a_hidden_choice_of_universe() {
+        let (_, html) = page(Request::get("/register")).await;
+        assert!(html.contains(r#"data-universe hidden"#));
+        assert!(html.contains(r#"<select id="universe" name="universe""#));
+    }
+
+    #[test]
+    fn only_local_paths_are_remembered() {
+        for next in ["/fleet", "/galaxy?galaxy=1&system=2"] {
+            assert_eq!(local_path(next), Some(next));
+        }
+        for next in [
+            "",
+            "fleet",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example",
+            "/login?next=/login",
+            "/a\nb",
+        ] {
+            assert_eq!(local_path(next), None, "{next:?}");
+        }
     }
 }

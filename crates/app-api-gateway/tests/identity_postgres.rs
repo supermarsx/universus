@@ -845,14 +845,30 @@ async fn a_restricted_player_signs_in_lifts_the_restriction_and_plays() {
 async fn role_changes_and_bans_end_sessions_and_erasure_removes_credentials() {
     let site = Site::open().await;
     let mut session = site.register("Alice").await.access();
-    for change in ["is_admin = TRUE", "is_admin = FALSE", "is_banned = TRUE"] {
+    // Somebody else stays superadmin, because the last one cannot be removed.
+    site.sql
+        .batch_execute(
+            "INSERT INTO users (username, email, password_hash, universe_id)
+             VALUES ('Owner', 'owner@example.test', '!test!', 1);
+             INSERT INTO staff_role_grants (user_id, role_id, reason)
+             SELECT users.id, roles.id, 'test' FROM users, roles
+             WHERE users.username = 'Owner' AND roles.name = 'superadmin'",
+        )
+        .await
+        .unwrap();
+    let ban = "UPDATE users SET is_banned = TRUE WHERE username = 'Alice'";
+    for change in [
+        "INSERT INTO staff_role_grants (user_id, role_id, reason)
+         SELECT users.id, roles.id, 'test' FROM users, roles
+         WHERE users.username = 'Alice' AND roles.name = 'superadmin'",
+        "DELETE FROM staff_role_grants USING users
+         WHERE users.id = user_id AND users.username = 'Alice'",
+        ban,
+    ] {
         assert!(site.is_live(&session).await, "{change}");
-        site.sql
-            .batch_execute(&format!("UPDATE users SET {change}"))
-            .await
-            .unwrap();
+        site.sql.batch_execute(change).await.unwrap();
         assert!(!site.is_live(&session).await, "{change}");
-        if change != "is_banned = TRUE" {
+        if change != ban {
             session = site
                 .login("alice@example.test", PASSWORD, None)
                 .await
@@ -871,7 +887,7 @@ async fn role_changes_and_bans_end_sessions_and_erasure_removes_credentials() {
             "INSERT INTO auth_second_factors
                 (user_id, secret_key_id, secret_nonce, secret_ciphertext)
              SELECT id, 'k', decode(repeat('00', 12), 'hex'), decode(repeat('00', 36), 'hex')
-             FROM users",
+             FROM users WHERE username = 'Alice'",
         )
         .await
         .unwrap();
@@ -883,7 +899,7 @@ async fn role_changes_and_bans_end_sessions_and_erasure_removes_credentials() {
     site.sql
         .batch_execute(
             "ALTER TABLE users DROP CONSTRAINT users_privacy_erasure_consistent;
-             UPDATE users SET privacy_erased_at = now()",
+             UPDATE users SET privacy_erased_at = now() WHERE username = 'Alice'",
         )
         .await
         .unwrap();

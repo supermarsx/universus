@@ -26,6 +26,7 @@ pub fn router(db: &TestDatabase) -> axum::Router {
     )
 }
 
+/// A player, or a member of staff with this role and an open admin session.
 pub async fn sign_in(db: &TestDatabase, name: &str, role: &str) -> Actor {
     let no_password = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA";
     sign_in_with_hash(db, name, role, no_password).await
@@ -49,11 +50,7 @@ pub async fn sign_in_with_hash(
         .unwrap();
     let id: i32 = account.id.parse().unwrap();
     if role != "player" {
-        db.client()
-            .await
-            .execute("UPDATE users SET is_admin = TRUE WHERE id = $1", &[&id])
-            .await
-            .unwrap();
+        db.grant_staff_role(id, role).await;
     }
     let config = platform_auth::AuthConfig {
         jwt_secret: "default-secret".to_string(),
@@ -80,6 +77,9 @@ pub async fn sign_in_with_hash(
         })
         .await
         .unwrap();
+    if role != "player" {
+        db.open_staff_session(&issue.session_id).await;
+    }
     let token = platform_auth::generate_session_token_with_email(
         &config,
         &issue.principal.user_id,

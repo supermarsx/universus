@@ -154,6 +154,25 @@ impl Database {
         })
     }
 
+    /// Whether a refresh token was issued here, also if it is used up: that has
+    /// to end its session.
+    pub async fn auth_refresh_token_exists(
+        &self,
+        token_digest: &[u8],
+    ) -> Result<bool, AuthSessionError> {
+        validate_digest(token_digest)?;
+        let client = self.auth_client().await?;
+        client
+            .query_one(
+                "SELECT EXISTS (
+                    SELECT 1 FROM auth_refresh_tokens WHERE token_digest = $1) AS known",
+                &[&token_digest],
+            )
+            .await
+            .map(|row| row.get("known"))
+            .map_err(database_error)
+    }
+
     /// Atomically consumes one refresh token and installs its replacement.
     /// A consumed-token replay commits family-wide revocation before returning.
     pub async fn rotate_auth_refresh_token(
@@ -325,7 +344,9 @@ impl Database {
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let row = client
             .query_opt(
-                "SELECT CASE WHEN users.is_admin THEN 'admin' ELSE 'player' END AS role,
+                // is_admin follows the superadmin role and no other.
+                "SELECT CASE WHEN users.is_admin AND staff_session_is_open(session.session_id)
+                             THEN 'superadmin' ELSE 'player' END AS role,
                         users.privacy_restriction_active AS restricted,
                         GREATEST(0, EXTRACT(EPOCH FROM now() - session.authenticated_at))::BIGINT
                             AS proof_age_seconds,

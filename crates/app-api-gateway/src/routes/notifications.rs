@@ -10,6 +10,7 @@ use platform_db::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AccountRepository;
 use crate::auth_guard::{AuthUser, BearerToken};
 use crate::authorization::{
     effective_numeric_user_id, numeric_subject, rule, ActorPolicy, RouteAuthorization,
@@ -177,6 +178,7 @@ async fn unread_count_handler(
 /// `delivered: false` is a normal answer: the player switched the type off.
 async fn create_notification_handler(
     BearerToken(subject): BearerToken,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(db): Extension<Option<Database>>,
     payload: Result<Json<CreateNotificationRequest>, JsonRejection>,
 ) -> Response {
@@ -205,7 +207,7 @@ async fn create_notification_handler(
     match created {
         Ok(NotifyOutcome::Stored(row)) => {
             let notification = to_notification(row);
-            publish_realtime_notification(user_id, "created", &notification).await;
+            publish_realtime_notification(&accounts, user_id, "created", &notification).await;
             success(serde_json::json!({ "delivered": true, "notification": notification }))
         }
         Ok(NotifyOutcome::Suppressed) => {
@@ -222,6 +224,7 @@ async fn create_notification_handler(
 }
 
 async fn mark_read_handler(
+    Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
@@ -242,6 +245,7 @@ async fn mark_read_handler(
     };
     if !already_read {
         publish_realtime_notification(
+            &accounts,
             user_id,
             "read",
             &serde_json::json!({ "notificationId": notification_id }),
@@ -252,6 +256,7 @@ async fn mark_read_handler(
 }
 
 async fn mark_all_read_handler(
+    Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Query(query): Query<ListQuery>,
@@ -266,7 +271,7 @@ async fn mark_all_read_handler(
     };
     let payload = serde_json::json!({ "updated": updated });
     if updated > 0 {
-        publish_realtime_notification(user_id, "read_all", &payload).await;
+        publish_realtime_notification(&accounts, user_id, "read_all", &payload).await;
     }
     success(payload)
 }
@@ -357,7 +362,18 @@ fn to_preference(row: NotificationPreferenceRow) -> PreferencePayload {
 
 /// A hint for open windows. The stored state counts (RTM-005), so a failure is
 /// logged and does not undo the change.
-async fn publish_realtime_notification<T: Serialize>(user_id: i32, event_type: &str, payload: &T) {
+async fn publish_realtime_notification<T: Serialize>(
+    accounts: &AccountRepository,
+    user_id: i32,
+    event_type: &str,
+    payload: &T,
+) {
+    if !accounts.is_first_shard() {
+        // Channels are named by account number only, and another player has the
+        // same number on the first shard.
+        tracing::debug!(user_id, event_type, "no realtime hint for other shards yet");
+        return;
+    }
     let Some(base_url) = std::env::var("REALTIME_GATEWAY_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())

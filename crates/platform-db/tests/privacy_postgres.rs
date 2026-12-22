@@ -2056,6 +2056,21 @@ async fn seed_hold_actors(client: &Client) -> HoldActors {
         )
         .await
         .unwrap();
+    // Before step 138 the flag made an administrator, and that step converts it.
+    // Since then only a role does.
+    let has_roles: bool = client
+        .query_one(
+            "SELECT to_regclass('public.staff_role_grants') IS NOT NULL",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    if has_roles {
+        for admin in [1, 2] {
+            platform_testkit::grant_staff_role(client, rows[admin].get("id"), "superadmin").await;
+        }
+    }
     HoldActors {
         subject: rows[0].get("id"),
         admin_one: rows[1].get("id"),

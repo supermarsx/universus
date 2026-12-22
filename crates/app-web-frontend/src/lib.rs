@@ -16,7 +16,7 @@ use axum::extract::Extension;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::IntoResponse;
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
@@ -25,10 +25,14 @@ use platform_auth::{AuthConfig, Claims, SessionRequirement, TrustedProxies};
 
 mod client;
 mod i18n;
+mod language;
+mod layout;
 mod nav;
 mod pages;
 mod proxy;
+mod security;
 mod session;
+mod static_files;
 mod styles;
 #[cfg(test)]
 mod test_support;
@@ -58,6 +62,8 @@ pub struct AppState {
     /// Fixed upstream used by the same-origin `/game-api/*` bridge.
     /// Keeping the URL server-side avoids exposing an arbitrary proxy target.
     pub api_gateway_url: String,
+    /// Fixed upstream of the WebSocket at `/ws`.
+    pub realtime_gateway_url: String,
     pub http_client: reqwest::Client,
     pub secure_cookies: bool,
     /// Machines whose `X-Forwarded-For` names the browser. None by default.
@@ -66,6 +72,8 @@ pub struct AppState {
     pub assets_dir: String,
     /// Where the admin pages are mounted on this site.
     pub admin_base_path: String,
+    /// Offers the component gallery and the pseudo language. Development only.
+    pub developer_pages: bool,
 }
 
 impl AppState {
@@ -74,22 +82,38 @@ impl AppState {
     }
 
     pub fn try_new(auth_config: AuthConfig) -> Result<Self, CookieSecurityError> {
+        Self::for_environment(auth_config, &platform_auth::runtime_environment())
+    }
+
+    fn for_environment(
+        auth_config: AuthConfig,
+        environment: &str,
+    ) -> Result<Self, CookieSecurityError> {
         let secure_cookies = session::cookie_security_from_environment()?;
         Ok(Self {
             auth_config,
             service_name: SERVICE_NAME.to_string(),
-            start_time: chrono_now_iso(),
+            start_time: start_time(),
             api_gateway_url: std::env::var("API_GATEWAY_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string())
                 .trim_end_matches('/')
                 .to_string(),
-            http_client: reqwest::Client::new(),
+            realtime_gateway_url: std::env::var("REALTIME_GATEWAY_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:3004".to_string())
+                .trim_end_matches('/')
+                .to_string(),
+            http_client: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("HTTP client"),
             secure_cookies,
             trusted_proxies: TrustedProxies::from_env()
                 .map_err(CookieSecurityError::InvalidTrustedProxies)?,
             session_renewer: Arc::default(),
             assets_dir: std::env::var("ASSETS_DIR").unwrap_or_else(|_| "assets".to_string()),
             admin_base_path: app_admin_web::DEFAULT_BASE_PATH.to_string(),
+            developer_pages: platform_auth::development_environment(environment),
         })
     }
 
@@ -137,6 +161,7 @@ pub fn build_router() -> Router {
 /// a known JWT secret so they can generate valid tokens.
 pub fn build_router_with_state(state: AppState) -> Router {
     let assets_dir = state.assets_dir.clone();
+    let https = state.secure_cookies;
     let shared = Arc::new(state);
     let renewing = Arc::clone(&shared);
     let renew_session = middleware::from_fn(move |req, next| {
@@ -150,28 +175,38 @@ pub fn build_router_with_state(state: AppState) -> Router {
             "/game-api/*path",
             any(proxy::gateway_proxy_handler).layer(renew_session.clone()),
         )
+        .route(
+            "/ws",
+            get(proxy::realtime_handler).layer(renew_session.clone()),
+        )
+        .route("/", get(pages::public::home_page))
+        .route("/index.html", get(pages::public::home_page))
         .route("/login", get(pages::public::login_page))
         .route("/register", get(pages::public::register_page))
-        .route("/forgot-password", get(pages::public::forgot_password_page));
+        .route("/forgot-password", get(pages::public::forgot_password_page))
+        .route("/reset-password", get(pages::public::reset_password_page))
+        .route("/verify-email", get(pages::public::email_link_page))
+        .route("/confirm-email", get(pages::public::email_link_page))
+        .route("/undo-email", get(pages::public::email_link_page))
+        .route("/language", post(language::choose_language));
+    if shared.developer_pages {
+        public_routes =
+            public_routes.route(pages::gallery::PATH, get(pages::gallery::component_gallery));
+    }
 
     let mut authenticated_routes = Router::new().route("/api/nav", get(nav::navigation_handler));
 
     for entry in pages::routes() {
         let title = entry.title;
         let section = entry.nav_section.unwrap_or("general");
-        let route =
-            get(move |state, uri, claims| nav::template_page(title, section, state, uri, claims));
-
-        match entry.access {
-            AccessLevel::Public => {
-                // /login, /register, /forgot-password already registered above.
-                if entry.path == "/" || entry.path == "/index.html" {
-                    public_routes = public_routes.route(entry.path, route);
-                }
-            }
-            AccessLevel::Authenticated => {
-                authenticated_routes = authenticated_routes.route(entry.path, route);
-            }
+        // Public pages have their own handlers above.
+        if entry.access == AccessLevel::Authenticated {
+            authenticated_routes = authenticated_routes.route(
+                entry.path,
+                get(move |state, language, uri, claims| {
+                    nav::template_page(title, section, state, language, uri, claims)
+                }),
+            );
         }
     }
 
@@ -196,9 +231,12 @@ pub fn build_router_with_state(state: AppState) -> Router {
         )
         .merge(admin_routes.layer(renew_session))
         .nest_service("/assets", ServeDir::new(assets_dir))
-        .route("/404", get(pages::errors::not_found_page))
-        .fallback(get(pages::errors::fallback_handler))
+        .route(static_files::ROUTE, get(static_files::serve))
+        .fallback(get(pages::errors::not_found_page))
         .layer(Extension(shared))
+        .layer(middleware::from_fn(move |request, next| {
+            security::add_headers(https, request, next)
+        }))
 }
 
 /// Lets the admin pages use this site's session and page shell while they
@@ -223,19 +261,29 @@ impl SharedSite for PlayerSite {
     }
 
     fn render_page(&self, page: &AdminPage<'_>) -> String {
-        nav::render_shell(
-            &self.0.admin_base_path,
-            page.title,
-            app_admin_web::NAV_SECTION,
-            page.path,
-            &page.claims.username,
-            &page.claims.role,
-            &page.body,
-        )
+        nav::Shell {
+            locale: i18n::default_locale(),
+            developer: self.0.developer_pages,
+            title: page.title,
+            view: page.title,
+            section: app_admin_web::NAV_SECTION,
+            path: page.path,
+            username: &page.claims.username,
+            admin_links: Some(app_admin_web::nav_links(&self.0.admin_base_path).collect()),
+            body: &page.body,
+            script: "site.js",
+        }
+        .render()
     }
 
     fn render_error(&self, title: &str, message: &str) -> String {
-        pages::errors::render_error_page(title, message)
+        pages::errors::render_error_page(
+            i18n::default_locale(),
+            self.0.developer_pages,
+            "",
+            title,
+            message,
+        )
     }
 }
 
@@ -269,6 +317,15 @@ pub async fn serve() {
         .serve(build_router_with_state(state).into_make_service_with_connect_info::<SocketAddr>())
         .await
         .expect("server failed");
+}
+
+/// Seconds since 1970, as text.
+fn start_time() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -308,17 +365,6 @@ async fn ready_handler(Extension(state): Extension<Arc<AppState>>) -> impl IntoR
             dependency: Some("app-api-gateway".to_string()),
         }),
     )
-}
-
-// ---------------------------------------------------------------------------
-// Timestamp helper (no chrono dependency — simple ISO string)
-// ---------------------------------------------------------------------------
-
-fn chrono_now_iso() -> String {
-    // We avoid pulling in the `chrono` crate; for uptime tracking a simple
-    // epoch-second string is sufficient.  In production the frontend would
-    // read real wall-clock from the OS.
-    "2026-03-08T00:00:00Z".to_string()
 }
 
 #[cfg(test)]

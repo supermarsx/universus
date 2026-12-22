@@ -136,8 +136,9 @@ AUTH_JWT_VERIFICATION_KEYS=primary-2026-07:<public-key>
 
 User access tokens carry all intentional user-facing audiences
 (`app-api-gateway`, `app-web-frontend`, `app-admin-api`, `app-bot-api`,
-`app-realtime-gateway`, and `app-privacy-worker`; the last is used by the
-gateway-forwarded export delivery flow). Every verifier still requires its own
+`app-realtime-gateway`, `app-privacy-worker`, and `app-admin-web`; the
+privacy worker's is used by the gateway-forwarded export delivery flow, and
+`app-admin-web` by an admin site on an address of its own). Every verifier still requires its own
 audience.
 Refresh tokens have `purpose=refresh` and are accepted only by the refresh
 flow; API, admin, bot, and realtime authorization reject them.
@@ -190,7 +191,25 @@ players who use a second factor cannot sign in.
 `TRUSTED_PROXIES` is optional. Set it to the address, network or host name of
 the reverse proxy in front of the web frontend, which must append the browser's
 address to `X-Forwarded-For`. If it stays empty behind a proxy, all players share
-one login limit.
+one login limit. `ADMIN_TRUSTED_PROXIES` is the same for a proxy in front of the
+admin API.
+
+### First administrator
+
+Staff rights come from roles, not from the old `users.is_admin` column, which
+now only follows the superadmin role. Create the first superadmin on the server:
+
+```bash
+docker compose exec rust-admin-api service staff superadmin <username>
+```
+
+It prints a code that works once, for one hour. Sign in to the game as that
+player, turn on two-step login, enter the code on the admin site and open an
+admin session. Later, `service staff list` shows all staff,
+`service staff code <username>` prints a new code,
+`service staff reset-second-factor <username>` helps somebody who lost the
+authenticator, and `service staff allow-all-addresses` undoes an address list
+that locks everyone out.
 
 ### Upgrading to migration 117
 

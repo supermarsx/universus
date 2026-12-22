@@ -181,8 +181,8 @@ fn banners(options: &Options, family: GlobeFamily) -> anyhow::Result<()> {
     let keys = archetypes(family);
     for (width, height) in [(1280, 480), (1920, 720)] {
         let size = RenderSize { width, height };
-        let mut surface = RgbaImage::new(width, height * 4);
-        let mut orbit = RgbaImage::new(width, height * 3);
+        let mut surface = RgbaImage::from_pixel(width, height * 4, DARK);
+        let mut orbit = RgbaImage::from_pixel(width, height * 3, DARK);
         for index in 0..4_u32 {
             let key = &keys[index as usize % keys.len()];
             let profile = profile(key, SEED + u64::from(index % 3) * 7919);
@@ -218,8 +218,8 @@ fn gallery(options: &Options) -> anyhow::Result<()> {
     };
     let mut icons = RgbaImage::from_pixel(SIZE * 8, SIZE * 5, DARK);
     let mut small = RgbaImage::from_pixel(64 * 8, 64 * 5, DARK);
-    let mut views = RgbaImage::new(banner.width * 4, banner.height * 10);
-    let mut orbits = RgbaImage::new(banner.width * 4, banner.height * 10);
+    let mut views = RgbaImage::from_pixel(banner.width * 4, banner.height * 10, DARK);
+    let mut orbits = RgbaImage::from_pixel(banner.width * 4, banner.height * 10, DARK);
     for index in 0..40_u32 {
         let seed = SEED.wrapping_add(u64::from(index + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let profile = PlanetVisualProfile::from_seed(seed);

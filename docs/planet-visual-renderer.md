@@ -29,7 +29,7 @@ Implemented renderer outputs:
 - `render_orbital_banner_with_progress` draws the orbital view.
 - `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
 
-### Globe renderer (version 32)
+### Globe renderer (version 33)
 
 `src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
 

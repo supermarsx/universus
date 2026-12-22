@@ -1,3 +1,4 @@
+use platform_auth::TrustedProxies;
 use platform_db::Database;
 
 /// Shared by every admin module. The service does not start without a
@@ -5,26 +6,20 @@ use platform_db::Database;
 #[derive(Clone)]
 pub struct AppState {
     pub database: Database,
+    /// Whose word about the client's address counts, for the address list and
+    /// the audit log.
+    pub proxies: TrustedProxies,
 }
 
 impl AppState {
     pub fn new(database: Database) -> Self {
-        Self { database }
-    }
-}
-
-impl platform_auth::SessionLookup for AppState {
-    async fn live_session(
-        &self,
-        token: &str,
-        claims: &platform_auth::Claims,
-    ) -> Result<Option<platform_auth::LiveSession>, String> {
-        self.database.live_session(token, claims).await
+        Self {
+            database,
+            proxies: TrustedProxies::default(),
+        }
     }
 
-    /// Unit tests mount the routes without a database. A build of the service
-    /// never accepts such tokens.
-    fn accepts_sessionless_tokens(&self) -> bool {
-        cfg!(test)
+    pub fn with_proxies(self, proxies: TrustedProxies) -> Self {
+        Self { proxies, ..self }
     }
 }

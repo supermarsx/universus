@@ -2,7 +2,8 @@
 //!
 //! All parts share one function scope: `core.js` opens it and `start.js`
 //! closes it, so the order below matters and a single part is not a script.
-//! Each area lists its own files in its `mod.rs`.
+//! Each area lists its own files in its `mod.rs`, and adds its views with
+//! `registerView`. The script runs after the document is read (`defer`).
 
 use std::sync::LazyLock;
 
@@ -11,23 +12,31 @@ mod commerce;
 mod gameplay;
 mod social;
 
-pub(crate) static CLIENT_JS: LazyLock<String> = LazyLock::new(|| {
+fn script(gallery: &str) -> String {
     [
-        "\n",
         include_str!("core.js"),
+        include_str!("components.js"),
         gameplay::SHARED,
-        include_str!("auth.js"),
         include_str!("realtime.js"),
+        include_str!("shell.js"),
+        include_str!("auth.js"),
         gameplay::VIEWS,
         social::STANDINGS_AND_MESSAGES,
         commerce::VIEWS,
         social::NOTIFICATIONS_AND_ALLIANCE,
         account::VIEWS,
         include_str!("ads.js"),
+        gallery,
         include_str!("start.js"),
     ]
     .concat()
-});
+}
+
+pub(crate) static CLIENT_JS: LazyLock<String> = LazyLock::new(|| script(""));
+
+/// The script with the component gallery, for development.
+pub(crate) static GALLERY_JS: LazyLock<String> =
+    LazyLock::new(|| script(include_str!("gallery.js")));
 
 #[cfg(test)]
 mod tests {
@@ -42,5 +51,26 @@ mod tests {
             );
         }
         assert!(!CLIENT_JS.contains("localStorage"));
+    }
+
+    /// Node.js reads the assembled scripts: the parts are no scripts alone.
+    #[test]
+    fn the_assembled_scripts_are_valid() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        for script in [&*CLIENT_JS, &*GALLERY_JS] {
+            let mut node = Command::new("node")
+                .args(["--check", "-"])
+                .stdin(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("this test needs Node.js");
+            let mut input = node.stdin.take().unwrap();
+            input.write_all(script.as_bytes()).unwrap();
+            drop(input);
+            let result = node.wait_with_output().unwrap();
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{error}");
+        }
     }
 }

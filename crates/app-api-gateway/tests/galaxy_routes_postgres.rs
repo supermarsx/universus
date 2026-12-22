@@ -61,11 +61,22 @@ async fn open_second_universe(db: &TestDatabase, app: &axum::Router, admin: &Act
 async fn two_players_see_each_other_and_nobody_from_another_universe() {
     let db = TestDatabase::create().await;
     let app = router(&db);
-    let admin = sign_in(&db, "Admin", "admin").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
     let ada = sign_in(&db, "Ada", "player").await;
     let bertil = sign_in(&db, "Bertil", "player").await;
     let vega = open_second_universe(&db, &app, &admin).await;
     let clara = sign_in(&db, "Clara", "player").await;
+    // Everybody in the first system of their universe, in the order they came.
+    db.client()
+        .await
+        .batch_execute(
+            "UPDATE planets SET galaxy = 1, system = 1, position = place.number
+             FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY universe_id ORDER BY id)::INTEGER
+                          AS number FROM planets) AS place
+             WHERE place.id = planets.id",
+        )
+        .await
+        .unwrap();
     let debris = db
         .client()
         .await
@@ -172,7 +183,7 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
 async fn maintenance_stops_players_and_not_staff() {
     let db = TestDatabase::create().await;
     let app = router(&db);
-    let admin = sign_in(&db, "Admin", "admin").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
     let ada = sign_in(&db, "Ada", "player").await;
     let start = "1/maintenance/start";
     let (status, _) = call(
@@ -212,18 +223,55 @@ async fn maintenance_stops_players_and_not_staff() {
 
 /// The handlers are tested in `routes::universe`; this is the way to them.
 #[tokio::test]
-async fn an_admin_may_neither_merge_nor_close_a_universe() {
+async fn only_a_superadmin_may_merge_or_close_a_universe() {
     let db = TestDatabase::create().await;
     let app = router(&db);
-    let admin = sign_in(&db, "Admin", "admin").await;
-    for (path, body) in [
+    let mut lower: Vec<String> = db
+        .client()
+        .await
+        .query("SELECT name FROM roles WHERE name <> 'superadmin'", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert!(lower.iter().any(|role| role == "game_master"), "{lower:?}");
+    lower.push("player".to_string());
+    let orders = [
         ("1/merge", json!({"targetUniverseId": 2})),
         ("1/lifecycle", json!({"state": "closed"})),
-    ] {
-        let uri = format!("/api/universe/{path}");
-        let (status, _) = call(&app, "PATCH", &uri, &admin, Some(body)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    ];
+    for (number, role) in lower.iter().enumerate() {
+        let actor = sign_in(&db, &format!("Staff{number}"), role).await;
+        for (path, body) in &orders {
+            let uri = format!("/api/universe/{path}");
+            let (status, _) = call(&app, "PATCH", &uri, &actor, Some(body.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role} {uri}");
+        }
     }
+    let superadmin = sign_in(&db, "Owner", "superadmin").await;
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/universe/1/merge",
+        &superadmin,
+        Some(orders[0].1.clone()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "there is no universe 2: {body}"
+    );
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/universe/1/lifecycle",
+        &superadmin,
+        Some(orders[1].1.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 /// DB-7: a failing query is not an empty universe.
@@ -231,7 +279,7 @@ async fn an_admin_may_neither_merge_nor_close_a_universe() {
 async fn a_database_error_is_a_503() {
     let db = TestDatabase::create().await;
     let app = router(&db);
-    let admin = sign_in(&db, "Admin", "admin").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
     db.client()
         .await
         .batch_execute(

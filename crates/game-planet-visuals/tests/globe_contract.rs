@@ -219,3 +219,44 @@ fn night_shows_lights_only_where_people_could_live() {
     assert!(warm(&night("temperate-continents", GlobePhase::Night)) > 40);
     assert_eq!(warm(&night("mercury-like", GlobePhase::Night)), 0);
 }
+
+#[test]
+fn an_eyeball_world_shows_its_eye_whatever_the_seed() {
+    // Where the eye's middle lies on the disc by day, in disc radii.
+    let eye = (-0.49_f32, 0.34_f32, 0.80_f32);
+    for archetype in ["tidally-locked-eyeball", "twilight-belt"] {
+        for seed in 0..16 {
+            let image = globe(archetype, seed, 96, 4);
+            if profile(archetype, seed).ringed {
+                continue;
+            }
+            // Lit pixels, and how many of them are ice: bright, pale, not warm.
+            let (mut middle, mut around) = ([0_u32; 2], [0_u32; 2]);
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let (x, y) = ((x as f32 - 47.5) / 40.0, (47.5 - y as f32) / 40.0);
+                let flat = x * x + y * y;
+                let [red, green, blue, _] = pixel.0.map(f32::from);
+                if flat > 0.85 || red.max(green).max(blue) < 60.0 {
+                    continue;
+                }
+                let towards = x * eye.0 + y * eye.1 + (1.0 - flat).sqrt() * eye.2;
+                let ice = u32::from(blue > 125.0 && red > blue * 0.72 && blue > red * 0.97);
+                let zone = if towards > 0.86 {
+                    &mut middle
+                } else if (0.10..0.45).contains(&towards) {
+                    &mut around
+                } else {
+                    continue;
+                };
+                zone[0] += 1;
+                zone[1] += ice;
+            }
+            let share = |zone: [u32; 2]| zone[1] as f32 / zone[0].max(1) as f32;
+            let (middle, around) = (share(middle), share(around));
+            assert!(
+                middle < 0.35 && around > 0.45,
+                "{archetype} seed {seed}: ice {middle} in the middle, {around} around"
+            );
+        }
+    }
+}

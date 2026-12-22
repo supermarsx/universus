@@ -1,0 +1,25 @@
+//! Runs the tests of the browser scripts, which are in `tests/client`.
+
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn browser_script_tests_pass() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/client");
+    let result = Command::new("node")
+        .args([
+            "--test",
+            "--test-reporter=spec",
+            "realtime.test.mjs",
+            "register.test.mjs",
+        ])
+        .current_dir(folder)
+        .output()
+        .expect("this test needs Node.js");
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

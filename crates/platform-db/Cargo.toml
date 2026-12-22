@@ -23,6 +23,7 @@ hmac = "0.12"
 rand = "0.8"
 sha2 = "0.10"
 subtle = "2.6"
+tokio = { workspace = true }
 tracing = { workspace = true }
 zeroize = "1.8"
 

@@ -1,4 +1,5 @@
 use app_admin_api::privacy;
+use app_admin_api::state::AppState;
 use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
@@ -10,11 +11,15 @@ use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+fn session_id(fixture: u8) -> String {
+    format!("privacy-admin-session-{fixture:0<40}")
+}
+
 async fn token(database: &Database, user_id: i32, fixture: u8) -> String {
     let issue = database
         .create_auth_session(AuthSessionCreateInput {
             account_id: user_id.to_string(),
-            session_id: format!("privacy-admin-session-{fixture:0<40}"),
+            session_id: session_id(fixture),
             family_id: format!("privacy-admin-family-{fixture:0<40}"),
             refresh_token_digest: vec![fixture; 32],
             refresh_expiry_seconds: 86_400,
@@ -98,8 +103,8 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         .query(
             "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
              VALUES
-                ('PrivacyAdminOne', 'privacy-admin-one@example.test', '!test!', 1, TRUE),
-                ('PrivacyAdminTwo', 'privacy-admin-two@example.test', '!test!', 1, TRUE),
+                ('PrivacyAdminOne', 'privacy-admin-one@example.test', '!test!', 1, FALSE),
+                ('PrivacyAdminTwo', 'privacy-admin-two@example.test', '!test!', 1, FALSE),
                 ('PrivacyPlayer', 'privacy-player@example.test', '!test!', 1, FALSE),
                 ('PrivacySubject', 'privacy-subject@example.test', '!test!', 1, FALSE),
                 ('PrivacyOtherTenant', 'privacy-other@example.test', '!test!', 2, FALSE)
@@ -128,10 +133,16 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         .create_privacy_request(privacy_request(2, other, "admin-erasure-other"))
         .await
         .unwrap();
+    for admin in [admin_one, admin_two] {
+        db.grant_staff_role(admin, "superadmin").await;
+    }
     let admin_one_token = token(&database, admin_one, 1).await;
     let admin_two_token = token(&database, admin_two, 2).await;
+    for fixture in [1, 2] {
+        db.open_staff_session(&session_id(fixture)).await;
+    }
     let player_token = token(&database, player, 3).await;
-    let app = privacy::router(database.clone());
+    let app = privacy::router(AppState::new(database.clone()));
 
     assert_eq!(
         call(
@@ -233,7 +244,7 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
 
     client
         .execute(
-            "UPDATE users SET is_admin = FALSE WHERE id = $1",
+            "DELETE FROM staff_role_grants WHERE user_id = $1",
             &[&admin_one],
         )
         .await
@@ -262,7 +273,7 @@ async fn an_admin_releases_a_restriction_and_sets_the_retention_period() {
         .query(
             "INSERT INTO users (username, email, password_hash, universe_id, is_admin)
              VALUES
-                ('ReleaseAdmin', 'release-admin@example.test', '!test!', 1, TRUE),
+                ('ReleaseAdmin', 'release-admin@example.test', '!test!', 1, FALSE),
                 ('ReleasePlayer', 'release-player@example.test', '!test!', 1, FALSE)
              RETURNING id",
             &[],
@@ -282,8 +293,10 @@ async fn an_admin_releases_a_restriction_and_sets_the_retention_period() {
         .complete_privacy_restriction_job(jobs[0].id, "admin-release-worker")
         .await
         .unwrap();
+    db.grant_staff_role(admin, "superadmin").await;
     let admin_token = token(&database, admin, 5).await;
-    let app = privacy::router(database.clone());
+    db.open_staff_session(&session_id(5)).await;
+    let app = privacy::router(AppState::new(database.clone()));
     let restriction = format!("/api/admin/privacy/restrictions/{player}");
     let release = format!("{restriction}/release");
     let reason = json!({"reasonCode": "support_ticket"});

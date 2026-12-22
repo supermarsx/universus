@@ -12,7 +12,7 @@ use axum::http::{
     HeaderMap, HeaderValue, Request, StatusCode,
 };
 use axum::middleware::Next;
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use platform_auth::{
     authenticate_session, cookie_value, request_token, Claims, GatewaySessionLookup,
     SessionRejection, SessionRequirement, ACCESS_COOKIE, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER,
@@ -20,7 +20,9 @@ use platform_auth::{
 };
 use tokio::sync::watch;
 
-use crate::pages::errors::{render_error_page, unauthorized_page};
+use crate::i18n::negotiate;
+use crate::pages::errors::unavailable_page;
+use crate::pages::public::sign_in_redirect;
 use crate::AppState;
 
 /// An access token is renewed when it has less than this left.
@@ -288,6 +290,11 @@ pub(crate) async fn client_address(
     )
 }
 
+/// Marks a request whose session was refused, to tell the player why the
+/// sign-in form is there.
+#[derive(Clone, Copy)]
+struct SessionEnded;
+
 /// Renews an access token that is about to expire before a request is handled,
 /// so that a signed-in player never notices. The request goes on with the new
 /// token in its cookie.
@@ -311,6 +318,7 @@ pub(crate) async fn renew_session(
         }
         Renewal::Refused => {
             replace_access_cookie(request.headers_mut(), None);
+            request.extensions_mut().insert(SessionEnded);
             expired_session_cookies(state.secure_cookies)
         }
         // The API relay reports an outage itself, and must still log out.
@@ -319,7 +327,10 @@ pub(crate) async fn renew_session(
         {
             return next.run(request).await;
         }
-        Renewal::Unavailable => return unavailable_page(),
+        Renewal::Unavailable => {
+            let locale = negotiate(request.headers(), state.developer_pages);
+            return unavailable_page(locale, state.developer_pages);
+        }
     };
     let mut response = next.run(request).await;
     // A login or logout in this very request has the last word.
@@ -372,17 +383,6 @@ fn replace_access_cookie(headers: &mut HeaderMap, access: Option<&str>) {
     }
 }
 
-fn unavailable_page() -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        Html(render_error_page(
-            "503 — Unavailable",
-            "Your session cannot be checked right now. Try again shortly.",
-        )),
-    )
-        .into_response()
-}
-
 /// Lets a request through if its session is live. Restricted accounts may open
 /// pages, which hold no game data; the API refuses them everything but their
 /// privacy and sign-in functions.
@@ -391,6 +391,8 @@ pub(crate) async fn require_authenticated(
     mut request: Request<Body>,
     next: Next<Body>,
 ) -> Response {
+    let had_session = request.extensions().get::<SessionEnded>().is_some()
+        || bearer_value(request.headers()).is_some();
     match authenticate(&state, request.headers(), SessionRequirement::ANY_LIVE).await {
         Ok(claims) => {
             request.extensions_mut().insert(claims);
@@ -398,11 +400,16 @@ pub(crate) async fn require_authenticated(
         }
         Err(SessionRejection::Unavailable(error)) => {
             tracing::error!(%error, "session check failed");
-            unavailable_page()
+            unavailable_page(
+                negotiate(request.headers(), state.developer_pages),
+                state.developer_pages,
+            )
         }
-        Err(_) => unauthorized_page(
-            "You must be logged in to view this page. <a href=\"/login\">Login</a>",
-        ),
+        // A script gets an answer, a person the sign-in page.
+        Err(_) if request.uri().path().starts_with("/api/") => {
+            StatusCode::UNAUTHORIZED.into_response()
+        }
+        Err(_) => sign_in_redirect(request.uri(), had_session),
     }
 }
 
@@ -450,7 +457,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp.headers()["location"],
+            "/login?ended=1&next=%2Foverview"
+        );
     }
 
     #[tokio::test]
@@ -466,7 +477,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(resp.headers()["location"], "/login?next=%2Foverview");
     }
 
     fn issued(access: &str, refresh: &str) -> reqwest::header::HeaderMap {
@@ -698,7 +710,7 @@ mod tests {
             (live("admin"), 200, 200),
             // The stored role counts, not the one in the token.
             (live("player"), 200, 403),
-            ((StatusCode::UNAUTHORIZED, none.clone()), 401, 401),
+            ((StatusCode::UNAUTHORIZED, none.clone()), 303, 401),
             // An outage is not a sign-out, on the shared admin pages either.
             ((StatusCode::SERVICE_UNAVAILABLE, none), 503, 503),
         ] {
@@ -755,7 +767,11 @@ mod tests {
     async fn a_refused_renewal_signs_out_and_an_outage_does_not() {
         let refusing = gateway(live("player"), StatusCode::UNAUTHORIZED).await;
         let response = open(&refusing.state, "/overview", "universus_refresh=old").await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.headers()["location"],
+            "/login?ended=1&next=%2Foverview"
+        );
         assert!(set_cookies(&response)[1].starts_with("universus_refresh=;"));
         refusing.server.abort();
 

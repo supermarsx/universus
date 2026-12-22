@@ -1,7 +1,10 @@
 //! Pages, one module per area.
 //!
 //! An area lists its pages in `ROUTES` and supplies their contents through
-//! `body_for`. The admin pages are in the `app-admin-web` crate.
+//! `body_for`. Contents are templates: `{{area.key}}` is replaced by the text
+//! of that key in the player's language. `title` names a page in the code; the
+//! shown title is the text `page.<path>` in the locale file of the area.
+//! The admin pages are in the `app-admin-web` crate.
 
 use std::sync::LazyLock;
 
@@ -9,6 +12,7 @@ pub(crate) mod account;
 pub(crate) mod ads;
 pub(crate) mod commerce;
 pub(crate) mod errors;
+pub(crate) mod gallery;
 pub(crate) mod gameplay;
 pub(crate) mod public;
 pub(crate) mod social;
@@ -58,9 +62,9 @@ pub(crate) fn page_body_for(title: &str) -> String {
         .unwrap_or_else(|| {
             errors::contract_gap(
                 title,
-                "No supported server contract is currently mapped to this route.",
+                "{{errors.no_contents}}",
                 "/overview",
-                "Return to command center",
+                "{{errors.to_overview}}",
             )
         })
 }

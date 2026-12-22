@@ -10,6 +10,7 @@ use super::types::{
     database_error, validate_reason_code, PrivacyAuthGuard, PrivacyError,
     PrivacyRestrictionEventRow, PrivacyRestrictionReleaseActor, PrivacyRestrictionState,
 };
+use crate::rbac::staff_account_error;
 use crate::Database;
 
 impl Database {
@@ -39,7 +40,7 @@ impl Database {
                 &[&job.universe_id, &job.user_id],
             )
             .await
-            .map_err(database_error)?;
+            .map_err(staff_account_error)?;
         revoke_sessions(&transaction, job.user_id).await?;
         insert_restriction_event(
             &transaction,
@@ -143,7 +144,7 @@ impl Database {
                     "SELECT $2::INTEGER <> $3::INTEGER AND EXISTS (
                         SELECT 1 FROM users
                         WHERE universe_id = $1 AND id = $2
-                          AND is_admin = TRUE AND is_banned = FALSE
+                          AND staff_can(id, universe_id, 'privacy:manage')
                      )",
                     &[&universe_id, &actor_user_id, &user_id],
                 )

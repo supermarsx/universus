@@ -27,7 +27,7 @@ pub mod migrations;
 pub mod report;
 mod server;
 
-pub use database::TestDatabase;
+pub use database::{grant_staff_role, TestDatabase};
 pub use server::{TestServer, CONTAINER_ENV};
 
 pub(crate) type Result<T> = std::result::Result<T, String>;

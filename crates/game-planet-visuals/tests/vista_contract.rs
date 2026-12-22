@@ -164,3 +164,27 @@ fn odd_sizes_are_drawn_whole() {
         }
     }
 }
+
+#[test]
+fn banners_are_fully_opaque() {
+    let size = RenderSize {
+        width: 160,
+        height: 60,
+    };
+    for family in ["earth-like", "mercury-like", "saturn-like", "ecumenopolis"] {
+        let planet = PlanetVisualProfile::from_seed_input(
+            ProfileSeedInput::new(7).with_archetype_key(format!("catalog.archetype.{family}")),
+        );
+        let mode = RenderExecutionMode::Automatic;
+        for night in [false, true] {
+            let scene = SurfaceScene {
+                night,
+                development: 3,
+            };
+            let view = render_surface_view(&planet, size, scene, mode);
+            assert!(view.pixels().all(|pixel| pixel[3] == 255), "{family}");
+        }
+        let view = render_orbital_view(&planet, size, 3, mode);
+        assert!(view.pixels().all(|pixel| pixel[3] == 255), "{family}");
+    }
+}

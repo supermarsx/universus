@@ -109,7 +109,7 @@ services:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-api-gateway
       AUTH_TOKEN_ISSUER: "true"
-      AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker
+      AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker,app-admin-web
       AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?AUTH_JWT_SIGNING_KEY_ID must select the active signing key}
       AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?AUTH_JWT_PRIVATE_KEY_BASE64 must be provisioned only to rust-api-gateway}
       AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
@@ -123,6 +123,11 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${API_GATEWAY_REALTIME_PUBLISH_TOKEN:?API_GATEWAY_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      # One database needs none of these. See "Several databases" in .env.example.
+      SHARD_ID: ${SHARD_ID:-}
+      SHARD_DATABASES: ${SHARD_DATABASES:-}
+      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
+      SHARDS_EXPERIMENTAL: ${SHARDS_EXPERIMENTAL:-}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       # Analytics events go through the broker. Without it the gateway stores
       # each one itself.
@@ -175,6 +180,7 @@ services:
       AUTH_EXPECTED_AUDIENCE: app-web-frontend
       PORT: 3005
       API_GATEWAY_URL: http://rust-api-gateway:3000
+      REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
@@ -200,6 +206,7 @@ services:
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-admin-api
+      TRUSTED_PROXIES: ${ADMIN_TRUSTED_PROXIES:-}
       RUST_LOG: info
       PORT: 3001
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"

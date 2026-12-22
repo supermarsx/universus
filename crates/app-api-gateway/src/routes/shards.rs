@@ -1,24 +1,33 @@
+//! Registry of the servers behind the shards, for administrators.
+//!
+//! The registry is in the directory database. Without it every route answers
+//! 503; what is not built answers 501.
+
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{CrossServerMessageCreateInput, Database, ShardServerUpsert};
+use platform_db::{
+    CrossServerMessageCreateInput, Database, ShardHealthRow, ShardRoutingStats, ShardServerRow,
+    ShardServerUpsert,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AccountRepository;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_found, success};
-use crate::state::{
-    AppState, RegisterShardServerInput, RoutingStatsSnapshot, ShardHealthSnapshot,
-    ShardServerSnapshot,
-};
+use crate::response::{bad_request, not_found, not_implemented, service_unavailable, success};
+
+const UNAVAILABLE: &str = "The shard registry is unavailable";
+const MOVING: &str = "Moving players between shards is not available yet";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegisterServerRequest {
-    server_id: Option<String>,
+    server_id: String,
     server_type: Option<String>,
     region: Option<String>,
-    endpoint: Option<String>,
+    endpoint: String,
     status: Option<String>,
     current_load: Option<i64>,
     max_capacity: Option<i64>,
@@ -28,10 +37,11 @@ struct RegisterServerRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EnqueueMessageRequest {
-    source_server_id: Option<String>,
-    target_server_id: Option<String>,
-    message_type: Option<String>,
-    payload: Option<serde_json::Value>,
+    source_server_id: String,
+    target_server_id: String,
+    message_type: String,
+    #[serde(default)]
+    payload: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,44 +55,22 @@ struct RequeueFailedMessagesRequest {
 struct ServerListQuery {
     region: Option<String>,
     status: Option<String>,
+    #[serde(alias = "serverType")]
     server_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MessagesStatusQuery {
-    target_server_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FailedMessagesQuery {
+struct MessagesQuery {
     target_server_id: Option<String>,
     limit: Option<i64>,
 }
 
+/// Every shard has its own player 5, so the universe is needed with several.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RoutingCalculateRequest {
-    player_id: Option<String>,
-    preferred_region: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BroadcastMessageRequest {
-    source_server_id: Option<String>,
-    message_type: Option<String>,
-    payload: Option<serde_json::Value>,
-    target_server_ids: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoutingMigrateRequest {
-    from_server_id: Option<String>,
-    to_server_id: Option<String>,
-    player_ids: Option<Vec<String>>,
+struct PlayerQuery {
+    universe_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,18 +97,6 @@ struct HealthPayload {
     max_capacity: i64,
     load_percent: f64,
     last_heartbeat_unix: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RoutingStatsPayload {
-    total_servers: usize,
-    healthy_servers: usize,
-    overloaded_servers: usize,
-    total_capacity: i64,
-    total_load: i64,
-    average_load_percent: f64,
-    migration_count: i64,
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
@@ -225,485 +201,278 @@ pub fn router() -> Router {
         )
 }
 
+/// The registry, or the 503 to answer with.
+type Registry = Extension<Option<Database>>;
+
+fn unavailable(error: &str) -> Response {
+    tracing::error!(%error, "shard registry operation failed");
+    service_unavailable(UNAVAILABLE)
+}
+
 async fn list_servers_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
+    Extension(db): Registry,
     Query(query): Query<ServerListQuery>,
 ) -> Response {
-    let mut servers = if let Some(database) = db {
-        database
-            .list_shard_servers()
-            .await
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| ShardServerSnapshot {
-                        server_id: row.server_id,
-                        server_type: row.server_type,
-                        region: row.region,
-                        endpoint: row.endpoint,
-                        status: row.status,
-                        current_load: row.current_load,
-                        max_capacity: row.max_capacity,
-                        health_score: row.health_score,
-                        last_heartbeat_unix: row.last_heartbeat_unix,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|_| app_state.list_shard_servers())
-    } else {
-        app_state.list_shard_servers()
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
     };
-    if let Some(region) = query.region {
-        servers.retain(|entry| entry.region.eq_ignore_ascii_case(&region));
+    let wanted = |filter: &Option<String>, value: &str| {
+        filter
+            .as_ref()
+            .is_none_or(|filter| filter.eq_ignore_ascii_case(value))
+    };
+    match database.list_shard_servers().await {
+        Ok(servers) => success(
+            servers
+                .into_iter()
+                .filter(|server| {
+                    wanted(&query.region, &server.region)
+                        && wanted(&query.status, &server.status)
+                        && wanted(&query.server_type, &server.server_type)
+                })
+                .map(server_payload)
+                .collect::<Vec<_>>(),
+        ),
+        Err(error) => unavailable(&error),
     }
-    if let Some(status) = query.status {
-        servers.retain(|entry| entry.status.eq_ignore_ascii_case(&status));
-    }
-    if let Some(server_type) = query.server_type {
-        servers.retain(|entry| entry.server_type.eq_ignore_ascii_case(&server_type));
-    }
-
-    success(servers.into_iter().map(server_payload).collect::<Vec<_>>())
 }
 
 async fn register_server_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-    Json(payload): Json<RegisterServerRequest>,
+    Extension(db): Registry,
+    payload: Result<Json<RegisterServerRequest>, JsonRejection>,
 ) -> Response {
-    let server_id = payload
-        .server_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let Some(server_id) = server_id else {
-        return bad_request("serverId is required");
+    let Ok(Json(input)) = payload else {
+        return bad_request("serverId and endpoint are required");
     };
-
-    let input = RegisterShardServerInput {
-        server_id,
-        server_type: payload
+    let server_id = input.server_id.trim();
+    let endpoint = input.endpoint.trim();
+    let load = input.current_load.unwrap_or(0);
+    let capacity = input.max_capacity.unwrap_or(1_000);
+    let health = input.health_score.unwrap_or(1.0);
+    if server_id.is_empty() || endpoint.is_empty() {
+        return bad_request("serverId and endpoint are required");
+    }
+    if load < 0 || capacity <= 0 || !(0.0..=1.0).contains(&health) {
+        return bad_request(
+            "currentLoad must not be negative, maxCapacity must be positive and healthScore \
+             between 0 and 1",
+        );
+    }
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    let server = ShardServerUpsert {
+        server_id: server_id.to_string(),
+        server_type: input
             .server_type
             .unwrap_or_else(|| "game".to_string())
             .trim()
             .to_lowercase(),
-        region: payload.region.unwrap_or_else(|| "global".to_string()),
-        endpoint: payload
-            .endpoint
-            .unwrap_or_else(|| "http://localhost:3000".to_string()),
-        status: payload.status.unwrap_or_else(|| "online".to_string()),
-        current_load: payload.current_load.unwrap_or(0),
-        max_capacity: payload.max_capacity.unwrap_or(1_000),
-        health_score: payload.health_score.unwrap_or(1.0),
+        region: input.region.unwrap_or_else(|| "global".to_string()),
+        endpoint: endpoint.to_string(),
+        status: input.status.unwrap_or_else(|| "online".to_string()),
+        current_load: load,
+        max_capacity: capacity,
+        health_score: health,
     };
-
-    if let Some(database) = db {
-        let db_input = ShardServerUpsert {
-            server_id: input.server_id.clone(),
-            server_type: input.server_type.clone(),
-            region: input.region.clone(),
-            endpoint: input.endpoint.clone(),
-            status: input.status.clone(),
-            current_load: input.current_load,
-            max_capacity: input.max_capacity,
-            health_score: input.health_score,
-        };
-        if let Ok(row) = database.upsert_shard_server(db_input).await {
-            return success(ServerPayload {
-                server_id: row.server_id,
-                server_type: row.server_type,
-                region: row.region,
-                endpoint: row.endpoint,
-                status: row.status,
-                current_load: row.current_load,
-                max_capacity: row.max_capacity,
-                health_score: row.health_score,
-                last_heartbeat_unix: row.last_heartbeat_unix,
-            });
-        }
-    }
-
-    match app_state.register_shard_server(input) {
+    match database.upsert_shard_server(server).await {
         Ok(server) => success(server_payload(server)),
-        Err(message) => bad_request(message),
+        Err(error) => unavailable(&error),
     }
 }
 
-async fn server_health_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    if let Some(database) = db {
-        if let Ok(Some(health)) = database.shard_health(&id).await {
-            return success(HealthPayload {
-                server_id: health.server_id,
-                status: health.status,
-                health_score: health.health_score,
-                current_load: health.current_load,
-                max_capacity: health.max_capacity,
-                load_percent: health.load_percent,
-                last_heartbeat_unix: health.last_heartbeat_unix,
-            });
-        }
+async fn server_health_handler(Extension(db): Registry, Path(id): Path<String>) -> Response {
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    match database.shard_health(&id).await {
+        Ok(Some(health)) => success(health_payload(health)),
+        Ok(None) => not_found("Server not found"),
+        Err(error) => unavailable(&error),
     }
-
-    match app_state.shard_server_health(&id) {
-        Some(health) => success(health_payload(health)),
-        None => not_found("Server not found"),
-    }
-}
-
-async fn routing_stats_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    if let Some(database) = db {
-        if let Ok(stats) = database.shard_routing_stats().await {
-            return success(RoutingStatsPayload {
-                total_servers: stats.total_servers,
-                healthy_servers: stats.healthy_servers,
-                overloaded_servers: stats.overloaded_servers,
-                total_capacity: stats.total_capacity,
-                total_load: stats.total_load,
-                average_load_percent: stats.average_load_percent,
-                migration_count: stats.migration_count,
-            });
-        }
-    }
-    success(routing_stats_payload(app_state.shard_routing_stats()))
 }
 
 async fn routing_player_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-    Path(player_id): Path<String>,
+    Extension(accounts): Extension<AccountRepository>,
+    Path(player_id): Path<i64>,
+    Query(query): Query<PlayerQuery>,
 ) -> Response {
-    let servers = if let Some(database) = db {
-        database
-            .list_shard_servers()
-            .await
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| ShardServerSnapshot {
-                        server_id: row.server_id,
-                        server_type: row.server_type,
-                        region: row.region,
-                        endpoint: row.endpoint,
-                        status: row.status,
-                        current_load: row.current_load,
-                        max_capacity: row.max_capacity,
-                        health_score: row.health_score,
-                        last_heartbeat_unix: row.last_heartbeat_unix,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|_| app_state.list_shard_servers())
-    } else {
-        app_state.list_shard_servers()
+    let place = match query.universe_id {
+        Some(universe_id) => accounts.for_universe(universe_id).await,
+        None if accounts.several_shards().is_none() => Ok(Some(accounts)),
+        None => return bad_request("universeId is required: every shard numbers its own players"),
     };
-    if servers.is_empty() {
-        return not_found("No shard servers available");
+    let accounts = match place {
+        Ok(Some(accounts)) => accounts,
+        Ok(None) => return not_found("Universe not found"),
+        Err(error) => return unavailable(&format!("{error:?}")),
+    };
+    let Some(shard) = accounts.shard() else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    match shard.database().account_by_id(&player_id.to_string()).await {
+        Ok(Some(account))
+            if query.universe_id.is_none() || account.universe_id == query.universe_id =>
+        {
+            success(serde_json::json!({
+                "playerId": player_id,
+                "universeId": account.universe_id,
+                "shardId": shard.shard_id()
+            }))
+        }
+        Ok(_) => not_found("Player not found"),
+        Err(error) => unavailable(&error),
     }
-
-    let selected_index = stable_bucket(&player_id, servers.len());
-    let selected = &servers[selected_index];
-    success(serde_json::json!({
-        "playerId": player_id,
-        "serverId": selected.server_id,
-        "region": selected.region,
-        "endpoint": selected.endpoint
-    }))
 }
 
-async fn routing_available_servers_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
+async fn routing_available_servers_handler(Extension(db): Registry) -> Response {
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    match database.list_shard_servers().await {
+        Ok(servers) => success(
+            servers
+                .into_iter()
+                .filter(|server| {
+                    server.status.eq_ignore_ascii_case("online")
+                        && server.current_load < server.max_capacity
+                })
+                .map(server_payload)
+                .collect::<Vec<_>>(),
+        ),
+        Err(error) => unavailable(&error),
+    }
+}
+
+async fn routing_calculate_handler() -> Response {
+    not_implemented("Placing players by region is not available: a universe has one shard")
+}
+
+async fn routing_migrate_handler() -> Response {
+    not_implemented(MOVING)
+}
+
+async fn leaderboard_by_category_handler() -> Response {
+    not_implemented("Leaderboards across shards are not available yet")
+}
+
+async fn messages_broadcast_handler() -> Response {
+    not_implemented("Broadcasting to all shards is not available yet")
+}
+
+async fn routing_stats_handler(Extension(db): Registry) -> Response {
+    stats_answer(db, |stats| {
+        serde_json::json!({
+            "totalServers": stats.total_servers,
+            "healthyServers": stats.healthy_servers,
+            "overloadedServers": stats.overloaded_servers,
+            "totalCapacity": stats.total_capacity,
+            "totalLoad": stats.total_load,
+            "averageLoadPercent": stats.average_load_percent,
+            "migrationCount": stats.migration_count
+        })
+    })
+    .await
+}
+
+async fn servers_stats_handler(Extension(db): Registry) -> Response {
+    stats_answer(db, |stats| {
+        serde_json::json!({
+            "totalServers": stats.total_servers,
+            "healthyServers": stats.healthy_servers,
+            "overloadedServers": stats.overloaded_servers,
+            "totalCapacity": stats.total_capacity,
+            "totalLoad": stats.total_load,
+            "averageLoadPercent": stats.average_load_percent
+        })
+    })
+    .await
+}
+
+async fn health_overview_handler(Extension(db): Registry) -> Response {
+    stats_answer(db, |stats| {
+        serde_json::json!({
+            "status": if stats.healthy_servers > 0 { "healthy" } else { "degraded" },
+            "totalServers": stats.total_servers,
+            "healthyServers": stats.healthy_servers,
+            "averageLoadPercent": stats.average_load_percent
+        })
+    })
+    .await
+}
+
+async fn stats_answer(
+    db: Option<Database>,
+    payload: impl FnOnce(ShardRoutingStats) -> serde_json::Value,
 ) -> Response {
-    let servers = if let Some(database) = db {
-        database
-            .list_shard_servers()
-            .await
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| ShardServerSnapshot {
-                        server_id: row.server_id,
-                        server_type: row.server_type,
-                        region: row.region,
-                        endpoint: row.endpoint,
-                        status: row.status,
-                        current_load: row.current_load,
-                        max_capacity: row.max_capacity,
-                        health_score: row.health_score,
-                        last_heartbeat_unix: row.last_heartbeat_unix,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|_| app_state.list_shard_servers())
-    } else {
-        app_state.list_shard_servers()
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
     };
-    let available = servers
-        .into_iter()
-        .filter(|server| server.status.eq_ignore_ascii_case("online"))
-        .filter(|server| server.current_load < server.max_capacity)
-        .map(server_payload)
-        .collect::<Vec<_>>();
-    success(available)
-}
-
-async fn routing_calculate_handler(Json(payload): Json<RoutingCalculateRequest>) -> Response {
-    let player_id = payload.player_id.unwrap_or_else(|| "player-1".to_string());
-    let preferred_region = payload
-        .preferred_region
-        .unwrap_or_else(|| "global".to_string());
-    let shards = [
-        ("eu-central-1", "eu-central", "http://eu-central-1.internal"),
-        ("us-east-1", "us-east", "http://us-east-1.internal"),
-        ("ap-south-1", "ap-south", "http://ap-south-1.internal"),
-    ];
-    let selected_index = stable_bucket(&player_id, shards.len());
-    let selected = shards[selected_index];
-    success(serde_json::json!({
-        "playerId": player_id,
-        "preferredRegion": preferred_region,
-        "serverId": selected.0,
-        "region": selected.1,
-        "endpoint": selected.2
-    }))
-}
-
-async fn routing_migrate_handler(Json(payload): Json<RoutingMigrateRequest>) -> Response {
-    let from_server_id = payload
-        .from_server_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let to_server_id = payload
-        .to_server_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-
-    let (Some(from_server_id), Some(to_server_id)) = (from_server_id, to_server_id) else {
-        return bad_request("fromServerId and toServerId are required");
-    };
-    let moved_players = payload.player_ids.unwrap_or_default().len() as i64;
-    success(serde_json::json!({
-        "accepted": true,
-        "migrationId": format!("mig-{from_server_id}-{to_server_id}"),
-        "fromServerId": from_server_id,
-        "toServerId": to_server_id,
-        "movedPlayers": moved_players
-    }))
-}
-
-async fn health_overview_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let stats = if let Some(database) = db {
-        database
-            .shard_routing_stats()
-            .await
-            .map(|row| RoutingStatsSnapshot {
-                total_servers: row.total_servers,
-                healthy_servers: row.healthy_servers,
-                overloaded_servers: row.overloaded_servers,
-                total_capacity: row.total_capacity,
-                total_load: row.total_load,
-                average_load_percent: row.average_load_percent,
-                migration_count: row.migration_count,
-            })
-            .unwrap_or_else(|_| app_state.shard_routing_stats())
-    } else {
-        app_state.shard_routing_stats()
-    };
-    success(serde_json::json!({
-        "status": if stats.healthy_servers > 0 { "healthy" } else { "degraded" },
-        "totalServers": stats.total_servers,
-        "healthyServers": stats.healthy_servers,
-        "averageLoadPercent": stats.average_load_percent
-    }))
-}
-
-async fn servers_stats_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let stats = if let Some(database) = db {
-        database
-            .shard_routing_stats()
-            .await
-            .map(|row| RoutingStatsSnapshot {
-                total_servers: row.total_servers,
-                healthy_servers: row.healthy_servers,
-                overloaded_servers: row.overloaded_servers,
-                total_capacity: row.total_capacity,
-                total_load: row.total_load,
-                average_load_percent: row.average_load_percent,
-                migration_count: row.migration_count,
-            })
-            .unwrap_or_else(|_| app_state.shard_routing_stats())
-    } else {
-        app_state.shard_routing_stats()
-    };
-    success(serde_json::json!({
-        "totalServers": stats.total_servers,
-        "healthyServers": stats.healthy_servers,
-        "overloadedServers": stats.overloaded_servers,
-        "totalCapacity": stats.total_capacity,
-        "totalLoad": stats.total_load,
-        "averageLoadPercent": stats.average_load_percent
-    }))
-}
-
-async fn leaderboard_by_category_handler(Path(category): Path<String>) -> Response {
-    success(serde_json::json!({
-        "category": category,
-        "updatedAtUnix": 1_700_000_123i64,
-        "entries": [
-            {
-                "rank": 1,
-                "serverId": "eu-central-1",
-                "score": 12_500
-            },
-            {
-                "rank": 2,
-                "serverId": "us-east-1",
-                "score": 11_750
-            },
-            {
-                "rank": 3,
-                "serverId": "ap-south-1",
-                "score": 10_900
-            }
-        ]
-    }))
+    match database.shard_routing_stats().await {
+        Ok(stats) => success(payload(stats)),
+        Err(error) => unavailable(&error),
+    }
 }
 
 async fn messages_status_handler(
-    Extension(db): Extension<Option<Database>>,
-    Extension(app_state): Extension<AppState>,
-    Query(query): Query<MessagesStatusQuery>,
+    Extension(db): Registry,
+    Query(query): Query<MessagesQuery>,
 ) -> Response {
-    let routing_stats = if let Some(database) = db.clone() {
-        database
-            .shard_routing_stats()
-            .await
-            .map(|row| RoutingStatsSnapshot {
-                total_servers: row.total_servers,
-                healthy_servers: row.healthy_servers,
-                overloaded_servers: row.overloaded_servers,
-                total_capacity: row.total_capacity,
-                total_load: row.total_load,
-                average_load_percent: row.average_load_percent,
-                migration_count: row.migration_count,
-            })
-            .unwrap_or_else(|_| app_state.shard_routing_stats())
-    } else {
-        app_state.shard_routing_stats()
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
     };
-
-    if let Some(database) = db {
-        if let Ok(message_stats) = database
-            .cross_server_message_stats(query.target_server_id.as_deref())
-            .await
-        {
-            return success(serde_json::json!({
-                "connectedServers": routing_stats.total_servers,
-                "deliveryMode": "at-least-once",
-                "queueLag": message_stats.queue_lag_seconds,
-                "status": "ok",
-                "queues": {
-                    "queued": message_stats.queued,
-                    "retry": message_stats.retry,
-                    "processing": message_stats.processing,
-                    "failed": message_stats.failed,
-                    "processed": message_stats.processed
-                }
-            }));
-        }
+    let servers = match database.shard_routing_stats().await {
+        Ok(stats) => stats.total_servers,
+        Err(error) => return unavailable(&error),
+    };
+    match database
+        .cross_server_message_stats(query.target_server_id.as_deref())
+        .await
+    {
+        Ok(stats) => success(serde_json::json!({
+            "connectedServers": servers,
+            "deliveryMode": "at-least-once",
+            "queueLag": stats.queue_lag_seconds,
+            "status": "ok",
+            "queues": {
+                "queued": stats.queued,
+                "retry": stats.retry,
+                "processing": stats.processing,
+                "failed": stats.failed,
+                "processed": stats.processed
+            }
+        })),
+        Err(error) => unavailable(&error),
     }
-
-    success(serde_json::json!({
-        "connectedServers": routing_stats.total_servers,
-        "deliveryMode": "at-least-once",
-        "queueLag": 0,
-        "status": "ok",
-        "queues": {
-            "queued": 0,
-            "retry": 0,
-            "processing": 0,
-            "failed": 0,
-            "processed": 0
-        }
-    }))
-}
-
-async fn messages_broadcast_handler(Json(payload): Json<BroadcastMessageRequest>) -> Response {
-    let source_server_id = payload
-        .source_server_id
-        .unwrap_or_else(|| "rust-shard-1".to_string());
-    if source_server_id.trim().is_empty() {
-        return bad_request("sourceServerId is required");
-    }
-    let message_type = payload
-        .message_type
-        .unwrap_or_else(|| "broadcast".to_string());
-    if message_type.trim().is_empty() {
-        return bad_request("messageType is required");
-    }
-    let target_count = payload.target_server_ids.map(|ids| ids.len()).unwrap_or(0);
-    success(serde_json::json!({
-        "accepted": true,
-        "broadcastId": "bcast-1001",
-        "sourceServerId": source_server_id,
-        "messageType": message_type,
-        "targetCount": target_count,
-        "payload": payload.payload.unwrap_or_else(|| serde_json::json!({})),
-        "status": "queued"
-    }))
 }
 
 async fn requeue_failed_messages_handler(
-    Extension(db): Extension<Option<Database>>,
-    Json(payload): Json<RequeueFailedMessagesRequest>,
+    Extension(db): Registry,
+    payload: Result<Json<RequeueFailedMessagesRequest>, JsonRejection>,
 ) -> Response {
-    let Some(database) = db else {
-        return success(serde_json::json!({
-            "accepted": true,
-            "requeued": 0
-        }));
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid requeue payload");
     };
-
-    let limit = payload.limit.unwrap_or(100).clamp(1, 5000);
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    let limit = input.limit.unwrap_or(100).clamp(1, 5000);
     match database
-        .requeue_failed_cross_server_messages(payload.target_server_id.as_deref(), limit)
+        .requeue_failed_cross_server_messages(input.target_server_id.as_deref(), limit)
         .await
     {
-        Ok(requeued) => success(serde_json::json!({
-            "accepted": true,
-            "requeued": requeued
-        })),
-        Err(error) => {
-            let message = format!("failed to requeue messages: {error}");
-            bad_request(&message)
-        }
+        Ok(requeued) => success(serde_json::json!({ "accepted": true, "requeued": requeued })),
+        Err(error) => unavailable(&error),
     }
 }
 
 async fn list_failed_messages_handler(
-    Extension(db): Extension<Option<Database>>,
-    Query(query): Query<FailedMessagesQuery>,
+    Extension(db): Registry,
+    Query(query): Query<MessagesQuery>,
 ) -> Response {
     let Some(database) = db else {
-        return success(serde_json::json!([]));
+        return service_unavailable(UNAVAILABLE);
     };
-
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match database
         .list_cross_server_messages(query.target_server_id.as_deref(), Some("failed"), limit)
@@ -726,61 +495,48 @@ async fn list_failed_messages_handler(
                 })
                 .collect::<Vec<_>>(),
         ),
-        Err(error) => {
-            let message = format!("failed to list failed messages: {error}");
-            bad_request(&message)
-        }
+        Err(error) => unavailable(&error),
     }
 }
 
 async fn enqueue_message_handler(
-    Extension(db): Extension<Option<Database>>,
-    Json(payload): Json<EnqueueMessageRequest>,
+    Extension(db): Registry,
+    payload: Result<Json<EnqueueMessageRequest>, JsonRejection>,
 ) -> Response {
-    let source_server_id = payload
-        .source_server_id
-        .unwrap_or_else(|| "rust-shard-1".to_string());
-    let target_server_id = payload
-        .target_server_id
-        .unwrap_or_else(|| "rust-shard-1".to_string());
-    let message_type = payload
-        .message_type
-        .unwrap_or_else(|| "broadcast".to_string());
-    let message_payload = payload.payload.unwrap_or_else(|| serde_json::json!({}));
-
-    if source_server_id.trim().is_empty() || target_server_id.trim().is_empty() {
-        return bad_request("sourceServerId and targetServerId are required");
+    const REQUIRED: &str = "sourceServerId, targetServerId and messageType are required";
+    let Ok(Json(input)) = payload else {
+        return bad_request(REQUIRED);
+    };
+    let (source, target, kind) = (
+        input.source_server_id.trim(),
+        input.target_server_id.trim(),
+        input.message_type.trim(),
+    );
+    if source.is_empty() || target.is_empty() || kind.is_empty() {
+        return bad_request(REQUIRED);
     }
-    if message_type.trim().is_empty() {
-        return bad_request("messageType is required");
+    let Some(database) = db else {
+        return service_unavailable(UNAVAILABLE);
+    };
+    match database
+        .enqueue_cross_server_message(CrossServerMessageCreateInput {
+            source_server_id: source.to_string(),
+            target_server_id: target.to_string(),
+            message_type: kind.to_string(),
+            payload: input.payload.into(),
+        })
+        .await
+    {
+        Ok(message) => success(serde_json::json!({
+            "accepted": true,
+            "messageId": message.id,
+            "status": message.status
+        })),
+        Err(error) => unavailable(&error),
     }
-
-    if let Some(database) = db {
-        if let Ok(message) = database
-            .enqueue_cross_server_message(CrossServerMessageCreateInput {
-                source_server_id: source_server_id.clone(),
-                target_server_id: target_server_id.clone(),
-                message_type: message_type.clone(),
-                payload: message_payload,
-            })
-            .await
-        {
-            return success(serde_json::json!({
-                "accepted": true,
-                "messageId": message.id,
-                "status": message.status
-            }));
-        }
-    }
-
-    success(serde_json::json!({
-        "accepted": true,
-        "messageId": null,
-        "status": "queued"
-    }))
 }
 
-fn server_payload(server: ShardServerSnapshot) -> ServerPayload {
+fn server_payload(server: ShardServerRow) -> ServerPayload {
     ServerPayload {
         server_id: server.server_id,
         server_type: server.server_type,
@@ -794,7 +550,7 @@ fn server_payload(server: ShardServerSnapshot) -> ServerPayload {
     }
 }
 
-fn health_payload(health: ShardHealthSnapshot) -> HealthPayload {
+fn health_payload(health: ShardHealthRow) -> HealthPayload {
     HealthPayload {
         server_id: health.server_id,
         status: health.status,
@@ -804,23 +560,4 @@ fn health_payload(health: ShardHealthSnapshot) -> HealthPayload {
         load_percent: health.load_percent,
         last_heartbeat_unix: health.last_heartbeat_unix,
     }
-}
-
-fn routing_stats_payload(stats: RoutingStatsSnapshot) -> RoutingStatsPayload {
-    RoutingStatsPayload {
-        total_servers: stats.total_servers,
-        healthy_servers: stats.healthy_servers,
-        overloaded_servers: stats.overloaded_servers,
-        total_capacity: stats.total_capacity,
-        total_load: stats.total_load,
-        average_load_percent: stats.average_load_percent,
-        migration_count: stats.migration_count,
-    }
-}
-
-fn stable_bucket(value: &str, buckets: usize) -> usize {
-    value
-        .bytes()
-        .fold(0usize, |acc, byte| acc.wrapping_add(byte as usize))
-        % buckets.max(1)
 }

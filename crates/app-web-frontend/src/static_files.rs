@@ -1,0 +1,120 @@
+//! Style sheet, scripts, font and artwork, embedded in the program.
+//!
+//! Each name contains a digest of the contents, so browsers may keep a file
+//! for good and still get a new version at once.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, LazyLock};
+
+use axum::extract::{Extension, Path};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+
+use crate::{client, i18n, styles, AppState};
+
+pub(crate) const ROUTE: &str = "/static/:file";
+const PREFIX: &str = "/static/";
+
+struct StaticFile {
+    kind: &'static str,
+    bytes: Cow<'static, [u8]>,
+    /// Exists only where developer pages do.
+    developer: bool,
+}
+
+#[derive(Default)]
+struct StaticFiles {
+    /// By name with digest.
+    files: HashMap<String, StaticFile>,
+    /// Address by plain name.
+    urls: HashMap<String, String>,
+}
+
+impl StaticFiles {
+    fn add(&mut self, name: &str, bytes: impl Into<Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        let (stem, extension) = name.rsplit_once('.').expect("file name with extension");
+        let kind = match extension {
+            "css" => "text/css; charset=utf-8",
+            "js" => "text/javascript; charset=utf-8",
+            "svg" => "image/svg+xml",
+            "webp" => "image/webp",
+            "woff2" => "font/woff2",
+            other => panic!("no content type for .{other}"),
+        };
+        // Its keys are fixed, so every instance of a build agrees.
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let file = format!("{stem}.{:016x}.{extension}", hasher.finish());
+        self.urls
+            .insert(name.to_string(), format!("{PREFIX}{file}"));
+        let developer =
+            name == "gallery.js" || name == format!("text-{}.js", i18n::PSEUDO_TAG).as_str();
+        self.files.insert(
+            file,
+            StaticFile {
+                kind,
+                bytes,
+                developer,
+            },
+        );
+    }
+}
+
+macro_rules! add_embedded {
+    ($files:ident, $($path:literal => $name:literal),+ $(,)?) => {
+        $($files.add($name, &include_bytes!(concat!("../static/", $path))[..]);)+
+    };
+}
+
+static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
+    let mut files = StaticFiles::default();
+    add_embedded!(files,
+        "icons.svg" => "icons.svg",
+        "fonts/archivo.woff2" => "archivo.woff2",
+        "art/horizon.webp" => "horizon.webp",
+        "art/horizon-small.webp" => "horizon-small.webp",
+        "art/world-0.webp" => "world-0.webp",
+        "art/world-1.webp" => "world-1.webp",
+        "art/world-2.webp" => "world-2.webp",
+        "art/world-3.webp" => "world-3.webp",
+        "art/world-4.webp" => "world-4.webp",
+        "art/world-5.webp" => "world-5.webp",
+    );
+    let css = styles::style_sheet(|name| files.urls[name].clone());
+    files.add("site.css", css.into_bytes());
+    files.add("site.js", client::CLIENT_JS.as_bytes());
+    files.add("gallery.js", client::GALLERY_JS.as_bytes());
+    for (tag, script) in i18n::scripts() {
+        files.add(&format!("text-{tag}.js"), script.into_bytes());
+    }
+    files
+});
+
+/// Address of an embedded file, by its plain name.
+pub(crate) fn url(name: &str) -> &'static str {
+    FILES
+        .urls
+        .get(name)
+        .unwrap_or_else(|| panic!("{name} is not in static_files.rs"))
+}
+
+pub(crate) async fn serve(
+    Extension(state): Extension<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    match FILES.files.get(&file) {
+        Some(file) if state.developer_pages || !file.developer => (
+            [
+                (CONTENT_TYPE, file.kind),
+                (CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            file.bytes.clone(),
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}

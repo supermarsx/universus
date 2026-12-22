@@ -6,21 +6,48 @@ use tokio_postgres::Transaction;
 use super::settings::load_starting_stock;
 use super::settle::{map_planet_row, planet_select_sql};
 use super::types::{map_write_db_error, parse_id, GameplayPlanetRow, GameplayWriteError};
-use crate::{AccountCreateError, AccountCreateInput, AccountRow, Database};
+use crate::config::load_balance_settings;
+use crate::{
+    registration_universe, AccountCreateError, AccountCreateInput, AccountRow, Database, DbResult,
+    GameplayStartingStock, RegistrationUniverseError,
+};
 
 pub const STARTING_DARK_MATTER: i64 = 1_500;
 pub const COORDINATE_ALLOCATION_MAX_ATTEMPTS: usize = 3;
 
 impl Database {
-    /// Create an account, allocate the first free universe coordinate, create
-    /// its homeworld, research row, and score row in one transaction. Universe
-    /// selection is server-owned: the first open universe is selected under a
-    /// row lock and no universe identifier is accepted from the client.
-    /// A transaction-scoped advisory lock serializes coordinate allocation;
-    /// the planets unique constraint remains the final integrity boundary.
+    /// [`Self::register_account_in_universe`] in the first open universe.
     pub async fn register_account_with_starting_state(
         &self,
         input: AccountCreateInput,
+    ) -> Result<AccountRow, AccountCreateError> {
+        self.register_account_in_universe(input, None).await
+    }
+
+    /// The first universe of this shard that takes new players.
+    pub async fn first_open_universe(&self) -> DbResult<Option<i64>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .query_opt(
+                "SELECT id FROM universes WHERE registration_open AND state = 'online'
+                 ORDER BY id LIMIT 1",
+                &[],
+            )
+            .await
+            .map(|row| row.map(|row| row.get("id")))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Creates an account with its home planet, research and score in one
+    /// transaction. The universe, given or the first open one, is locked, so
+    /// registration cannot close meanwhile.
+    ///
+    /// Names are unique on this shard only. Accounts of players are created
+    /// through the shard directory, which reserves the name everywhere.
+    pub async fn register_account_in_universe(
+        &self,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
     ) -> Result<AccountRow, AccountCreateError> {
         let input = input.normalized();
         let mut client = self
@@ -33,23 +60,11 @@ impl Database {
             .await
             .map_err(|error| AccountCreateError::Database(error.to_string()))?;
 
-        let universe_id = transaction
-            .query_opt(
-                "SELECT id
-                 FROM universes
-                 WHERE registration_open
-                 ORDER BY id
-                 FOR SHARE
-                 LIMIT 1",
-                &[],
-            )
+        let universe_id = registration_universe(&transaction, universe_id)
             .await
-            .map_err(|error| AccountCreateError::Database(error.to_string()))?
-            .map(|row| row.get::<_, i64>("id"))
-            .ok_or_else(|| {
-                AccountCreateError::Database(
-                    "registration is unavailable: no universe is open".to_string(),
-                )
+            .map_err(|error| match error {
+                RegistrationUniverseError::Database(error) => AccountCreateError::Database(error),
+                refused => AccountCreateError::RegistrationRefused(refused),
             })?;
 
         let account_row = match transaction
@@ -83,35 +98,10 @@ impl Database {
             .parse::<i32>()
             .map_err(|_| AccountCreateError::Database("invalid created account id".to_string()))?;
 
-        let coordinate = next_available_coordinate(&transaction, universe_id)
-            .await
-            .map_err(|error| AccountCreateError::Database(error.to_string()))?
-            .ok_or_else(|| {
-                AccountCreateError::Database("universe has no free planet coordinates".to_string())
-            })?;
-
         let stock = load_starting_stock(&*transaction)
             .await
             .map_err(AccountCreateError::Database)?;
-        transaction
-            .execute(
-                "INSERT INTO planets
-                    (user_id, universe_id, name, galaxy, system, position, metal, crystal,
-                     deuterium, energy, last_resource_update)
-                 VALUES ($1, $2, 'New Terra', $3, $4, $5, $6, $7, $8, 0, now())",
-                &[
-                    &account_id,
-                    &universe_id,
-                    &coordinate.0,
-                    &coordinate.1,
-                    &coordinate.2,
-                    &stock.metal,
-                    &stock.crystal,
-                    &stock.deuterium,
-                ],
-            )
-            .await
-            .map_err(|error| AccountCreateError::Database(error.to_string()))?;
+        create_home_planet(&transaction, universe_id, account_id, &stock).await?;
         transaction
             .execute(
                 "INSERT INTO player_scores (user_id)
@@ -228,6 +218,94 @@ impl Database {
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(planet)
     }
+}
+
+/// Puts the home planet on a free position between 4 and 12 (PLN-001). The
+/// emptiest systems come first, from galaxy 1 on so that players can reach each
+/// other, and within a galaxy in an order that looks random.
+///
+/// Registrations take turns. A colony ship does not wait for that turn, so the
+/// chosen place may be taken after all; then the next one is tried.
+async fn create_home_planet(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    account_id: i32,
+    stock: &GameplayStartingStock,
+) -> Result<(), AccountCreateError> {
+    let fault = |error: tokio_postgres::Error| AccountCreateError::Database(error.to_string());
+    let size = load_balance_settings(transaction)
+        .await
+        .map_err(|error| AccountCreateError::Database(error.to_string()))?
+        .fleet;
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(
+                hashtextextended('universus:coordinate:' || $1::BIGINT::TEXT, 0)
+             )",
+            &[&universe_id],
+        )
+        .await
+        .map_err(fault)?;
+    for _ in 0..COORDINATE_ALLOCATION_MAX_ATTEMPTS {
+        let place = transaction
+            .query_opt(
+                "WITH occupied AS (
+                    SELECT galaxy, system, COUNT(*) AS planets,
+                           array_agg(position) AS positions
+                    FROM planets WHERE universe_id = $1 GROUP BY galaxy, system
+                 ), emptiest AS (
+                    SELECT galaxy, system, COALESCE(occupied.positions, '{}') AS positions
+                    FROM generate_series(1, $2::INTEGER) AS galaxy
+                    CROSS JOIN generate_series(1, $3::INTEGER) AS system
+                    LEFT JOIN occupied USING (galaxy, system)
+                    WHERE NOT COALESCE(occupied.positions, '{}')
+                              @> ARRAY(SELECT generate_series(4, LEAST(12, $4::INTEGER)))
+                    ORDER BY COALESCE(occupied.planets, 0), galaxy,
+                             hashint8extended(system, $1)
+                    LIMIT 1
+                 )
+                 SELECT galaxy, system, position
+                 FROM emptiest CROSS JOIN generate_series(4, LEAST(12, $4::INTEGER)) AS position
+                 WHERE NOT position = ANY (positions)
+                 ORDER BY hashint8extended(position, system::BIGINT + $1)
+                 LIMIT 1",
+                &[
+                    &universe_id,
+                    &size.max_galaxies,
+                    &size.max_systems,
+                    &size.max_positions,
+                ],
+            )
+            .await
+            .map_err(fault)?
+            .ok_or(AccountCreateError::UniverseFull)?;
+        let created = transaction
+            .execute(
+                "INSERT INTO planets
+                    (user_id, universe_id, name, galaxy, system, position, metal, crystal,
+                     deuterium, energy, last_resource_update)
+                 VALUES ($1, $2, 'New Terra', $3, $4, $5, $6, $7, $8, 0, now())
+                 ON CONFLICT DO NOTHING",
+                &[
+                    &account_id,
+                    &universe_id,
+                    &place.get::<_, i32>("galaxy"),
+                    &place.get::<_, i32>("system"),
+                    &place.get::<_, i32>("position"),
+                    &stock.metal,
+                    &stock.crystal,
+                    &stock.deuterium,
+                ],
+            )
+            .await
+            .map_err(fault)?;
+        if created == 1 {
+            return Ok(());
+        }
+    }
+    Err(AccountCreateError::Database(
+        "every place chosen for the home planet was taken meanwhile".to_string(),
+    ))
 }
 
 async fn next_available_coordinate(

@@ -1,0 +1,220 @@
+  // --- Components -----------------------------------------------------------
+  // Functions that return HTML take plain text and escape it themselves.
+  // The page /dev/components (development only) shows each of them.
+
+  const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="${escapeHtml(meta('icons'))}#${escapeHtml(name)}"/></svg>`;
+
+  /** `tone`: good, warn, danger or nothing. */
+  const statusChip = (text, tone = '') => `<span class="status-chip ${escapeHtml(tone)}">${escapeHtml(text)}</span>`;
+  const emptyState = (text) => `<div class="empty-state compact">${escapeHtml(text)}</div>`;
+
+  /** A planet's picture, or a drawn planet while there is none. */
+  function globe(imageUrl) {
+    const path = safeAssetPath(imageUrl);
+    return `<span class="globe" data-globe>${path ? `<img src="${escapeHtml(path)}" alt="" width="40" height="40">` : icon('overview')}</span>`;
+  }
+  // `error` events of images do not bubble, but they can be captured.
+  document.addEventListener('error', (event) => {
+    if (event.target.matches?.('[data-globe] img')) event.target.parentElement.innerHTML = icon('overview');
+  }, true);
+
+  const RESOURCE_LABELS = {
+    metal: () => t('shell.resource.metal'),
+    crystal: () => t('shell.resource.crystal'),
+    deuterium: () => t('shell.resource.deuterium'),
+    energy: () => t('shell.resource.energy'),
+    darkMatter: () => t('shell.resource.dark_matter')
+  };
+
+  /** A price, for example `{ metal: 60, crystal: 15 }`. With `stock`, amounts that are missing are marked. */
+  function costList(cost, stock = null) {
+    const items = Object.entries(RESOURCE_LABELS).filter(([name]) => numeric(cost[name]) > 0).map(([name, label]) => {
+      const missing = stock ? numeric(cost[name]) - numeric(stock[name]) : 0;
+      const note = missing > 0 ? `<span class="sr-only">${escapeHtml(t('shell.cost.missing', { amount: Math.ceil(missing) }))}</span>` : '';
+      return `<li class="resource-${name}${missing > 0 ? ' is-short' : ''}">${icon(name)}<span class="sr-only">${escapeHtml(label())}</span>${formatNumber(cost[name])}${missing > 0 ? icon('warning') : ''}${note}</li>`;
+    });
+    return `<ul class="cost">${items.join('')}</ul>`;
+  }
+
+  /**
+   * One order. `remaining` and `total` are seconds; a waiting order has none.
+   * `action` is HTML, usually a small button. Call `startCountdowns(root)` once
+   * the item is in the page.
+   */
+  function queueItem({ title, detail = '', remaining = null, total = 0, action = '' }) {
+    const running = remaining !== null;
+    const orbit = `<svg class="orbit" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/>${running ? '<circle class="done" cx="20" cy="20" r="16" pathLength="100" stroke-dasharray="0 100"/>' : ''}<circle class="body" cx="20" cy="20" r="4"/></svg>`;
+    const time = running
+      ? `<time class="queue-time" data-ends="${Date.now() + numeric(remaining) * 1000}" data-total="${numeric(total)}">${escapeHtml(formatDuration(remaining))}</time>`
+      : `<span class="queue-time">${escapeHtml(t('shell.queue.waiting'))}</span>`;
+    return `<li class="queue-item${running ? '' : ' is-waiting'}">${orbit}<span class="queue-text"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span><span>${time}${action}</span></li>`;
+  }
+  const queueList = (items) => `<ol class="queue">${items.map(queueItem).join('')}</ol>`;
+
+  /** Counts down every `[data-ends]` in `root`. `onEnd` is called once when one ends. */
+  function startCountdowns(root, onEnd = () => {}) {
+    window.clearInterval(root._countdown);
+    let ended = false;
+    const tick = () => {
+      const nodes = $$('[data-ends]', root);
+      if (!root.isConnected || !nodes.length || signedOut) return window.clearInterval(root._countdown);
+      nodes.forEach((node) => {
+        const remaining = Math.max(0, Math.ceil((numeric(node.dataset.ends) - Date.now()) / 1000));
+        const total = Math.max(numeric(node.dataset.total), remaining, 1);
+        node.textContent = remaining ? formatDuration(remaining) : t('shell.queue.finishing');
+        $('.orbit .done', node.closest('.queue-item') || node)?.setAttribute('stroke-dasharray', `${(1 - remaining / total) * 100} 100`);
+        if (!remaining && !ended) { ended = true; onEnd(); }
+      });
+    };
+    root._countdown = window.setInterval(tick, 1000);
+    tick();
+  }
+
+  /**
+   * A table. `columns`: `{ label, value, html, number }`, where `value(row)`
+   * gives text or `html(row)` gives HTML. The first column names the row.
+   * On small screens each row becomes a block; `scroll: true` keeps the table
+   * and scrolls it instead.
+   */
+  function dataTable({ caption, columns, rows, empty, scroll = false, isOwn = () => false }) {
+    if (!rows.length) return emptyState(empty);
+    const cell = (column, row) => column.html ? column.html(row) : escapeHtml(column.value(row));
+    const table = `<table${scroll ? '' : ' class="stack"'}><caption>${escapeHtml(caption)}</caption><thead><tr>${columns.map((column) => `<th scope="col"${column.number ? ' class="number"' : ''}>${escapeHtml(column.label)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr${isOwn(row) ? ' class="is-own"' : ''}>${columns.map((column, index) => index
+      ? `<td data-label="${escapeHtml(column.label)}"${column.number ? ' class="number"' : ''}>${cell(column, row)}</td>`
+      : `<th scope="row">${cell(column, row)}</th>`).join('')}</tr>`).join('')}</tbody></table>`;
+    return scroll ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${escapeHtml(caption)}">${table}</div>` : table;
+  }
+
+  /** Tabs whose buttons have `role="tab"` and `aria-controls`. Arrow keys move between them. */
+  function wireTabs(list, onChange = () => {}) {
+    const tabs = $$('[role="tab"]', list);
+    const select = (tab, focus) => {
+      tabs.forEach((item) => {
+        const chosen = item === tab;
+        item.setAttribute('aria-selected', String(chosen));
+        item.tabIndex = chosen ? 0 : -1;
+        const panel = document.getElementById(item.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !chosen;
+      });
+      if (focus) tab.focus();
+      onChange(tab);
+    };
+    tabs.forEach((tab, index) => {
+      tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('keydown', (event) => {
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        select(tabs[(next + tabs.length) % tabs.length], true);
+      });
+    });
+  }
+
+  /** Opens a `<dialog>`. The browser keeps the focus inside, closes it with Escape and returns the focus. */
+  function openDialog(dialog) {
+    if (!dialog.dataset.wired) {
+      dialog.dataset.wired = 'true';
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog || event.target.closest('[data-close]')) dialog.close();
+      });
+    }
+    dialog.showModal();
+  }
+
+  /**
+   * Asks before something that cannot be undone. Resolves to true or false.
+   * `confirm` names the action ("Recall fleet"), not "OK".
+   */
+  function confirmAction({ title, text, confirm, danger = false }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.setAttribute('aria-labelledby', 'confirm-title');
+      dialog.setAttribute('aria-describedby', 'confirm-text');
+      dialog.innerHTML = `<h2 id="confirm-title">${escapeHtml(title)}</h2><p id="confirm-text">${escapeHtml(text)}</p><div class="dialog-actions"><button type="button" class="secondary" data-close autofocus>${escapeHtml(t('shell.cancel'))}</button><button type="button" class="${danger ? 'danger' : ''}" data-confirm>${escapeHtml(confirm)}</button></div>`;
+      document.body.append(dialog);
+      let confirmed = false;
+      $('[data-confirm]', dialog).addEventListener('click', () => { confirmed = true; dialog.close(); });
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, { once: true });
+      openDialog(dialog);
+    });
+  }
+
+  const NOTICE_ICONS = { good: 'check', warn: 'warning', danger: 'error', info: 'info' };
+
+  /**
+   * Shows a message above the page until somebody closes it. Another notice
+   * with the same `id` or the same text replaces it. `action`:
+   * `{ label, run }`. Returns a function that removes the notice.
+   */
+  function notify({ tone = 'info', title = '', text, id = text, action = null }) {
+    const region = $('#notices');
+    if (!region) return () => {};
+    $$('.notice', region).filter((other) => other.dataset.notice === id).forEach((other) => other.remove());
+    const notice = document.createElement('div');
+    notice.className = `notice ${tone}`;
+    notice.dataset.notice = id;
+    // An alarm interrupts; everything else waits its turn.
+    if (tone === 'danger') notice.setAttribute('role', 'alert');
+    notice.innerHTML = `${icon(NOTICE_ICONS[tone] || 'info')}<div>${title ? `<strong>${escapeHtml(title)}</strong>` : ''}<p>${escapeHtml(text)}</p>${action ? `<button type="button" class="secondary compact-button notice-action">${escapeHtml(action.label)}</button>` : ''}</div><button type="button" class="tool" data-dismiss aria-label="${escapeHtml(t('shell.notice.dismiss'))}">${icon('close')}</button>`;
+    const remove = () => {
+      const hadFocus = notice.contains(document.activeElement);
+      notice.remove();
+      if (hadFocus) $('#content')?.focus({ preventScroll: true });
+    };
+    $('[data-dismiss]', notice).addEventListener('click', remove);
+    $('.notice-action', notice)?.addEventListener('click', () => { remove(); action.run(); });
+    region.append(notice);
+    while (region.children.length > 4) region.firstElementChild.remove();
+    return remove;
+  }
+
+  /** Ties an error to its field, or clears it when `message` is empty. */
+  function fieldError(input, message) {
+    const node = document.getElementById(`${input.id}-error`);
+    input.toggleAttribute('aria-invalid', false);
+    if (message) input.setAttribute('aria-invalid', 'true');
+    if (node) { node.textContent = message || ''; node.hidden = !message; }
+  }
+
+  function fieldProblem(input) {
+    const { validity } = input;
+    if (validity.valid) return '';
+    if (validity.valueMissing) return t('shell.field.required');
+    if (validity.tooShort) return t('shell.field.too_short', { min: input.minLength });
+    if (validity.typeMismatch && input.type === 'email') return t('shell.field.email');
+    return t('shell.field.format');
+  }
+
+  /** Checks the enabled fields of a form, shows every problem and goes to the first. */
+  function validateForm(form) {
+    const inputs = $$('input:not([type="hidden"]), select, textarea', form).filter((input) => !input.disabled);
+    inputs.forEach((input) => fieldError(input, fieldProblem(input)));
+    const first = inputs.find((input) => input.hasAttribute('aria-invalid'));
+    first?.focus();
+    return !first;
+  }
+
+  /** Buttons with `aria-expanded` and `aria-controls` that open a `.popover`. */
+  function wirePopover(button, onOpen = () => {}) {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    const set = (open) => {
+      button.setAttribute('aria-expanded', String(open));
+      panel.hidden = !open;
+      if (open) onOpen(panel);
+    };
+    button.addEventListener('click', () => set(panel.hidden));
+    button.parentElement.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || panel.hidden) return;
+      set(false);
+      button.focus();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!panel.hidden && !button.parentElement.contains(event.target)) set(false);
+    });
+    button.parentElement.addEventListener('focusout', (event) => {
+      if (!panel.hidden && event.relatedTarget && !button.parentElement.contains(event.relatedTarget)) set(false);
+    });
+    return { close: () => set(false) };
+  }
+

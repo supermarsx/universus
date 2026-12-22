@@ -1,71 +1,67 @@
-use std::str::FromStr;
-
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{MatchedPath, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
     Extension, Json, Router,
 };
+use platform_auth::Permission;
 use platform_db::{
-    Database, PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyAdminRequestDetail,
+    PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyAdminRequestDetail,
     PrivacyAdminRequestFilter, PrivacyError, PrivacyExecutionEventRow, PrivacyRequestEventRow,
     PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType, PrivacyRestrictionReleaseActor,
     PrivacyRestrictionState, PrivacyRetentionAudit, PrivacyRetentionSettings,
+    LAST_SUPERADMIN_PRIVACY_CONFLICT,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{AdminPolicy, RoutePolicy};
+use crate::auth::{authorize, policy_of, AdminPolicy, RoutePolicy};
+use crate::state::AppState;
 
 pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new(
         "GET",
         "/api/admin/privacy/requests",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::private_read(Permission::PrivacyRead),
     ),
     RoutePolicy::new(
         "GET",
         "/api/admin/privacy/requests/:request_id",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::private_read(Permission::PrivacyRead),
     ),
     RoutePolicy::new(
         "POST",
         "/api/admin/privacy/requests/:request_id/decisions",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::destructive(Permission::PrivacyManage),
     ),
     RoutePolicy::new(
         "POST",
         "/api/admin/privacy/retention/run",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::destructive(Permission::PrivacyRetention),
     ),
     RoutePolicy::new(
         "GET",
         "/api/admin/privacy/retention/settings",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::requires(Permission::PrivacyRead),
     ),
     RoutePolicy::new(
         "PUT",
         "/api/admin/privacy/retention/settings",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::destructive(Permission::PrivacyRetention),
     ),
     RoutePolicy::new(
         "GET",
         "/api/admin/privacy/restrictions/:user_id",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::private_read(Permission::PrivacyRead),
     ),
     RoutePolicy::new(
         "POST",
         "/api/admin/privacy/restrictions/:user_id/release",
-        AdminPolicy::LiveTenantAdmin,
+        AdminPolicy::destructive(Permission::PrivacyManage),
     ),
 ];
-
-#[derive(Clone)]
-struct PrivacyAdminState {
-    database: Database,
-}
 
 #[derive(Clone)]
 struct PrivacyAdminPrincipal {
@@ -73,8 +69,7 @@ struct PrivacyAdminPrincipal {
     universe_id: i64,
 }
 
-pub fn router(database: Database) -> Router {
-    let state = PrivacyAdminState { database };
+pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/admin/privacy/requests", get(list_requests))
         .route(
@@ -110,42 +105,39 @@ pub fn router(database: Database) -> Router {
 }
 
 async fn require_live_tenant_admin(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     mut request: Request<Body>,
     next: Next<Body>,
 ) -> Response {
-    let Some(authorization) = request
+    let staff = match authorize(&state, &mut request).await {
+        Ok(staff) => staff,
+        Err(refusal) => return without_caching(refusal),
+    };
+    // An administrator handles the requests of their own universe, and the
+    // permission has to cover that one.
+    let universe_id = staff.access.universe_id;
+    let policy = request
+        .extensions()
+        .get::<MatchedPath>()
+        .and_then(|path| policy_of(request.method(), path.as_str()));
+    let covered = matches!(policy, Some(AdminPolicy::Permission { permission, .. })
+        if staff.access.allows_in(permission, universe_id));
+    if !covered {
+        return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden");
+    }
+    let token = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-    else {
-        return error(StatusCode::UNAUTHORIZED, "privacy_admin_unauthorized");
-    };
-    let Some(token) = platform_auth::extract_bearer_token(authorization) else {
-        return error(StatusCode::UNAUTHORIZED, "privacy_admin_unauthorized");
-    };
+        .and_then(platform_auth::extract_bearer_token)
+        .unwrap_or_default();
     let claims = match platform_auth::validate_token(&platform_auth::AuthConfig::from_env(), token)
     {
         Ok(claims) => claims,
         Err(_) => return error(StatusCode::UNAUTHORIZED, "privacy_admin_unauthorized"),
     };
-    let role = platform_auth::UserRole::from_str(&claims.role);
-    if !claims.is_access_token()
-        || !matches!(
-            role,
-            Ok(platform_auth::UserRole::Admin | platform_auth::UserRole::SuperAdmin)
-        )
-    {
-        return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden");
-    }
     let Some(session_id) = claims.sid.as_deref() else {
         return error(StatusCode::UNAUTHORIZED, "privacy_admin_session_required");
-    };
-    let Some(universe_id) = claims.universe_id.filter(|value| *value > 0) else {
-        return error(StatusCode::UNAUTHORIZED, "privacy_admin_tenant_required");
-    };
-    let Ok(user_id) = claims.sub.parse::<i32>() else {
-        return error(StatusCode::UNAUTHORIZED, "privacy_admin_unauthorized");
     };
     match state
         .database
@@ -162,7 +154,7 @@ async fn require_live_tenant_admin(
         }
     }
     request.extensions_mut().insert(PrivacyAdminPrincipal {
-        user_id,
+        user_id: staff.access.user_id,
         universe_id,
     });
     next.run(request).await
@@ -179,7 +171,7 @@ struct ListQuery {
 }
 
 async fn list_requests(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Query(query): Query<ListQuery>,
 ) -> Response {
@@ -213,7 +205,7 @@ async fn list_requests(
 }
 
 async fn request_detail(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Path(request_id): Path<i32>,
 ) -> Response {
@@ -236,7 +228,7 @@ struct DecisionBody {
 }
 
 async fn record_decision(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Path(request_id): Path<i32>,
     Json(body): Json<DecisionBody>,
@@ -270,7 +262,7 @@ struct RetentionBody {
 }
 
 async fn run_retention(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Json(body): Json<RetentionBody>,
 ) -> Response {
@@ -298,7 +290,7 @@ async fn run_retention(
 }
 
 async fn retention_settings(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
 ) -> Response {
     match state
@@ -319,7 +311,7 @@ struct RetentionSettingsBody {
 }
 
 async fn update_retention_settings(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Json(body): Json<RetentionSettingsBody>,
 ) -> Response {
@@ -339,7 +331,7 @@ async fn update_retention_settings(
 }
 
 async fn restriction_state(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Path(user_id): Path<i32>,
 ) -> Response {
@@ -360,7 +352,7 @@ struct ReleaseRestrictionBody {
 }
 
 async fn release_restriction(
-    State(state): State<PrivacyAdminState>,
+    State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Path(user_id): Path<i32>,
     Json(body): Json<ReleaseRestrictionBody>,
@@ -506,6 +498,9 @@ fn repository_error(error_value: PrivacyError) -> Response {
         PrivacyError::InvalidInput(_) => error(StatusCode::BAD_REQUEST, "privacy_input_invalid"),
         PrivacyError::NotFound => error(StatusCode::NOT_FOUND, "privacy_request_not_found"),
         PrivacyError::Forbidden => error(StatusCode::FORBIDDEN, "privacy_admin_forbidden"),
+        PrivacyError::Conflict(LAST_SUPERADMIN_PRIVACY_CONFLICT) => {
+            error(StatusCode::CONFLICT, "last_superadmin")
+        }
         PrivacyError::Conflict(_) => error(StatusCode::CONFLICT, "privacy_request_conflict"),
         PrivacyError::CoolingOff => error(StatusCode::CONFLICT, "privacy_cooling_off_active"),
         PrivacyError::LegalHold => error(StatusCode::CONFLICT, "privacy_legal_hold_active"),
@@ -542,11 +537,15 @@ fn error(status: StatusCode, code: &'static str) -> Response {
 fn json_response<T: Serialize>(status: StatusCode, payload: &T) -> Response {
     let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{\"success\":false}".to_vec());
     let mut response = (status, body).into_response();
-    let headers: &mut HeaderMap = response.headers_mut();
-    headers.insert(
+    response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
+    without_caching(response)
+}
+
+fn without_caching(mut response: Response) -> Response {
+    let headers: &mut HeaderMap = response.headers_mut();
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-store, max-age=0"),

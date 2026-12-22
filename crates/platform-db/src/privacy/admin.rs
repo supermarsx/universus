@@ -10,6 +10,7 @@ use super::types::{
     PrivacyExecutionEventRow, PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType,
     PrivacyRetentionSettings, PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS,
 };
+use crate::rbac::refuse_last_superadmin;
 use crate::Database;
 
 impl Database {
@@ -49,7 +50,8 @@ impl Database {
                    AND users.id = session.user_id
                    AND users.universe_id = session.universe_id
                    AND users.auth_epoch = $4
-                   AND users.is_admin = TRUE
+                   AND staff_permissions(users.id, users.universe_id)
+                       && ARRAY['*', 'privacy:read', 'privacy:manage', 'privacy:retention']
                    AND users.is_banned = FALSE
                    AND users.privacy_restriction_active = FALSE
                    AND users.privacy_erasure_pending = FALSE
@@ -247,7 +249,7 @@ impl Database {
                  )
                  SELECT $1, $2, id, $4 FROM users
                  WHERE universe_id = $1 AND id = $3
-                   AND is_admin = TRUE AND is_banned = FALSE
+                   AND staff_can(id, universe_id, 'privacy:retention')
                    AND privacy_evidence_retention_months($1) <> $2",
                 &[&universe_id, &months, &admin_user_id, &reason_code.trim()],
             )
@@ -358,6 +360,9 @@ impl Database {
                     return Err(PrivacyError::Conflict(
                         "request is not awaiting an administrative decision",
                     ));
+                }
+                if matches!(request_type.as_str(), "erasure" | "restriction") {
+                    refuse_last_superadmin(&*transaction, user_id).await?;
                 }
             }
             PrivacyAdminDecision::CompleteCorrection | PrivacyAdminDecision::CompleteErasure => {
