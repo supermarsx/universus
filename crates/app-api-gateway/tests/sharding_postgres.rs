@@ -572,6 +572,232 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
     }
 }
 
+/// Messages, trades, missiles, moons and colonies of two players with the same
+/// numbers. Unlike the test above, both have something behind every number.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_trades_missiles_moons_and_colonies_stay_on_their_shard() {
+    let shards = Shards::open().await;
+    let mut tokens = Vec::new();
+    let mut numbers = Vec::new();
+    let names = [["Alice", "Astrid"], ["Bruno", "Bella"]];
+    for (shard, [name, friend]) in names.into_iter().enumerate() {
+        let player = shards.register(name, UNIVERSES[shard]).await;
+        let partner = shards.register(friend, UNIVERSES[shard]).await;
+        let (user, other) = (player.user_id(), partner.user_id());
+        let sql = shards.dbs[shard].client().await;
+        sql.batch_execute(&format!(
+            "UPDATE planets SET galaxy = 2, system = 30, position = CASE user_id WHEN {user} THEN 5
+                    ELSE 6 END, metal = 500000, crystal = 500000, deuterium = 5000000,
+                    large_cargo = 20, rocket_launcher = 50, missile_silo = 4,
+                    interplanetary_missile = 6;
+             INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+             SELECT id, universe_id, '{name}Colony', 2, 30, 9 FROM users WHERE id = {user};
+             INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields)
+             SELECT id, user_id, universe_id, '{name}Moon', 6400, 1 FROM planets
+             WHERE user_id = {user} AND position = 5;
+             INSERT INTO research (user_id) SELECT id FROM users ON CONFLICT DO NOTHING;
+             UPDATE research SET impulse_drive = 1, computer_technology = 10;"
+        ))
+        .await
+        .unwrap();
+        let planet = |position: i32| {
+            let sql = &sql;
+            async move {
+                sql.query_one("SELECT id FROM planets WHERE position = $1", &[&position])
+                    .await
+                    .unwrap()
+                    .get::<_, i32>(0)
+            }
+        };
+        let (home, theirs, colony) = (planet(5).await, planet(6).await, planet(9).await);
+        let moon: i32 = sql
+            .query_one("SELECT id FROM moons", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let (token, partner) = (player.access(), partner.access());
+        let done = |token: String, path: &'static str, body: Value| {
+            let shards = &shards;
+            async move {
+                let answer = shards.send("POST", path, Some(&token), body).await;
+                assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+                answer.body["data"].clone()
+            }
+        };
+        // The keys are the same on both shards as well.
+        let letter = json!({"commandId": "letter", "to": name, "subject": format!("{friend} writes"),
+                            "body": "Hello"});
+        done(partner.clone(), "/api/messages/send", letter).await;
+        let offer = json!({"commandId": "offer", "planetId": home,
+                           "offered": {"resource": "metal", "amount": 3000},
+                           "wanted": {"resource": "crystal", "amount": 2000},
+                           "ships": {"large_cargo": 1}});
+        let listing = done(token.clone(), "/api/marketplace/listings", offer).await;
+        let strike = json!({"commandId": "strike", "originPlanetId": home.to_string(),
+                            "targetGalaxy": 2, "targetSystem": 30, "targetPosition": 6,
+                            "missiles": 2});
+        done(token.clone(), "/api/missiles/launch", strike).await;
+        tokens.push([token, partner]);
+        numbers.push([
+            i64::from(user),
+            i64::from(other),
+            i64::from(home),
+            i64::from(theirs),
+            i64::from(colony),
+            i64::from(moon),
+            listing["listing"]["id"].as_i64().unwrap(),
+        ]);
+    }
+    assert_eq!(numbers[0], numbers[1]);
+    let [user, _, home, _, colony, moon, listing] = numbers[0];
+
+    // Impacts, which each shard's own scheduler works out.
+    for db in &shards.dbs {
+        db.client()
+            .await
+            .batch_execute(
+                "UPDATE missile_attacks SET launched_at = launched_at - INTERVAL '1 day',
+                                            arrives_at = arrives_at - INTERVAL '1 day'",
+            )
+            .await
+            .unwrap();
+        let result = db.database().process_due_missile_attacks(10).await.unwrap();
+        assert_eq!(result.errors, Vec::<String>::new());
+    }
+
+    for (own, foreign) in [(0, 1), (1, 0)] {
+        let [token, partner] = &tokens[own];
+        let [name, friend] = names[own];
+        let inbox = shards.send("GET", "/api/messages", Some(token), json!({}));
+        let inbox = inbox.await.body["data"].clone();
+        assert_eq!(inbox.as_array().unwrap().len(), 2, "{inbox}");
+        let letter = inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["report"].is_null())
+            .unwrap()["id"]
+            .clone();
+        for (reader, path, expected) in [
+            (token, "/api/messages".to_string(), friend.to_string()),
+            (
+                token,
+                format!("/api/messages/{letter}"),
+                format!("{friend} writes"),
+            ),
+            (
+                partner,
+                "/api/messages?box=outbox".to_string(),
+                format!("{friend} writes"),
+            ),
+            (
+                partner,
+                "/api/marketplace/listings".to_string(),
+                name.to_string(),
+            ),
+            (
+                partner,
+                format!("/api/marketplace/listings/{listing}"),
+                name.to_string(),
+            ),
+            (
+                token,
+                "/api/missiles/reports".to_string(),
+                "attacker".to_string(),
+            ),
+            (token, "/api/moons".to_string(), format!("{name}Moon")),
+            (token, format!("/api/moons/{home}"), format!("{name}Moon")),
+            (
+                token,
+                format!("/api/moons/id/{moon}"),
+                format!("{name}Moon"),
+            ),
+            (
+                token,
+                format!("/api/planets/{colony}/abandon"),
+                format!("{name}Colony"),
+            ),
+        ] {
+            let hints = [
+                (
+                    "x-shard-id",
+                    if own == 0 { "shard-2" } else { "shard-1" }.to_string(),
+                ),
+                ("x-universe-id", UNIVERSES[foreign].to_string()),
+            ];
+            let hints = hints
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect::<Vec<_>>();
+            let ip = [198, 51, 100, 1];
+            let answer = shards
+                .send_from(ip, "GET", &path, Some(reader), &hints, json!({}))
+                .await;
+            assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+            let text = answer.body.to_string();
+            assert!(text.contains(&expected), "{path}: {text}");
+            for stranger in names[foreign] {
+                assert!(!text.contains(stranger), "{path}: {text}");
+            }
+        }
+
+        // The data export of one shard knows nothing of the other.
+        let export = shards.dbs[own]
+            .database()
+            .privacy_export_snapshot(UNIVERSES[own], i32::try_from(user).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(export["messages"].as_array().unwrap().len(), 2);
+        let text = export.to_string();
+        assert!(text.contains(&format!("{friend} writes")), "{text}");
+        assert!(text.contains(&format!("{name}Colony")), "{text}");
+        for stranger in names[foreign] {
+            assert!(!text.contains(stranger), "{text}");
+        }
+    }
+
+    // Writing with the common numbers changes one shard.
+    let before = content(&shards.dbs[1]).await;
+    let [token, partner] = &tokens[0];
+    let inbox = shards
+        .send("GET", "/api/messages", Some(token), json!({}))
+        .await;
+    let letter = inbox.body["data"][0]["id"].clone();
+    for (method, path, token, body) in [
+        (
+            "DELETE",
+            format!("/api/messages/{letter}"),
+            token,
+            json!({}),
+        ),
+        (
+            "POST",
+            "/api/player-blocks".to_string(),
+            partner,
+            json!({"username": "Alice", "scope": "all"}),
+        ),
+        (
+            "DELETE",
+            format!("/api/marketplace/listings/{listing}"),
+            token,
+            json!({}),
+        ),
+        (
+            "POST",
+            format!("/api/planets/{colony}/abandon"),
+            token,
+            json!({"password": PASSWORD}),
+        ),
+    ] {
+        let answer = shards.send(method, &path, Some(token), body).await;
+        assert!(answer.status.is_success(), "{path}: {}", answer.body);
+    }
+    assert_eq!(content(&shards.dbs[1]).await, before);
+    let colonies = "SELECT COUNT(*) FROM planets WHERE position = 9";
+    assert_eq!(shards.count(0, colonies).await, 0);
+    assert_eq!(shards.count(1, colonies).await, 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_is_good_for_its_own_shard_only() {
     let shards = Shards::open().await;
