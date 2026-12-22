@@ -258,7 +258,8 @@ async fn read_state(
     })
 }
 
-/// Own fleets, whatever their mission. Trade deliveries are fleets too.
+/// Own fleets, whatever their mission, and own missiles. Trade deliveries are
+/// fleets too.
 async fn fleets_in_flight(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -267,9 +268,16 @@ async fn fleets_in_flight(
         .query(
             "SELECT id::TEXT AS id, mission_type, status,
                     target_galaxy, target_system, target_position
-             FROM fleets
-             WHERE user_id = $1 AND status IN ('outbound', 'holding', 'returning')
-             ORDER BY id",
+             FROM (SELECT id, mission_type, status, FALSE AS is_missile,
+                          target_galaxy, target_system, target_position
+                   FROM fleets
+                   WHERE user_id = $1 AND status IN ('outbound', 'holding', 'returning')
+                   UNION ALL
+                   SELECT id, 'missile_attack', 'outbound', TRUE,
+                          target_galaxy, target_system, target_position
+                   FROM missile_attacks
+                   WHERE attacker_id = $1 AND status = 'in_flight') AS moving
+             ORDER BY is_missile, moving.id",
             &[&user_id],
         )
         .await

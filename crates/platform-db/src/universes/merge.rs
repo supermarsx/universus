@@ -38,6 +38,12 @@ const BLOCKERS: &[(&str, &str, &str)] = &[
            AND status IN ('outbound', 'holding', 'returning')",
     ),
     (
+        "missiles_in_flight",
+        "Missiles are in flight",
+        "SELECT COUNT(*) FROM missile_attacks
+         WHERE universe_id IN ($1::BIGINT, $2::BIGINT) AND status = 'in_flight'",
+    ),
+    (
         "joint_attacks_open",
         "Joint missions are being prepared or fought",
         "SELECT COUNT(*) FROM acs_groups
@@ -223,7 +229,8 @@ impl Database {
         transaction
             .batch_execute(
                 "SET LOCAL lock_timeout = '10s';
-                 LOCK TABLE universes, alliances, users, planets, moons, debris_fields, fleets
+                 LOCK TABLE universes, alliances, users, planets, moons, debris_fields, fleets,
+                            missile_attacks
                  IN SHARE ROW EXCLUSIVE MODE",
             )
             .await?;

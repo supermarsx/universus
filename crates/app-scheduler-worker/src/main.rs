@@ -770,6 +770,7 @@ mod tests {
                 "scheduler.game_loop",
                 "scheduler.fleet",
                 "scheduler.moon_destroy",
+                "scheduler.missiles",
                 "scheduler.alliance_wars",
                 "scheduler.shard_health",
                 "scheduler.market",
