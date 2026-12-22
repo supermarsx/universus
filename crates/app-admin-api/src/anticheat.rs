@@ -43,6 +43,11 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/anticheat/cases/:id/opinion",
         AdminPolicy::requires(Permission::ReportsWrite),
     ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/anticheat/findings/:id/judgement",
+        AdminPolicy::requires(Permission::ReportsWrite),
+    ),
     RoutePolicy::new("GET", "/api/admin/anticheat/trials", READ),
     RoutePolicy::new("GET", "/api/admin/anticheat/appeals", READ_ABOUT_A_PLAYER),
     RoutePolicy::new(
@@ -61,6 +66,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/anticheat/cases", get(cases))
         .route("/api/admin/anticheat/cases/:id", get(case))
         .route("/api/admin/anticheat/cases/:id/opinion", post(ask_opinion))
+        .route(
+            "/api/admin/anticheat/findings/:id/judgement",
+            post(judge_finding),
+        )
         .route("/api/admin/anticheat/trials", get(trials))
         .route("/api/admin/anticheat/appeals", get(appeals))
         .route(
@@ -118,6 +127,7 @@ struct RuleBody {
     severity: i32,
     window_hours: i32,
     ban_hours: Option<i32>,
+    strong_evidence: bool,
     params: std::collections::BTreeMap<String, i64>,
 }
 
@@ -137,6 +147,7 @@ async fn set_rule(
                 severity: body.severity,
                 window_hours: body.window_hours,
                 ban_hours: body.ban_hours,
+                strong_evidence: body.strong_evidence,
                 params: body.params,
             },
         })
@@ -228,6 +239,33 @@ async fn case(
         return staff_error(StaffError::PermissionDenied);
     };
     answer(state.database.antiabuse_case(&scope, case_id).await)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JudgementBody {
+    /// False: it was no breach.
+    confirmed: bool,
+}
+
+async fn judge_finding(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(finding_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: JudgementBody| {
+            Ok(StaffChange::JudgeFinding {
+                finding_id,
+                confirmed: body.confirmed,
+            })
+        },
+    )
+    .await
 }
 
 #[derive(Deserialize)]

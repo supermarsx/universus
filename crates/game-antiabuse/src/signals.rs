@@ -102,6 +102,18 @@ pub fn pushing(rule: &Rule, seen: Transfers) -> Option<Finding> {
     })
 }
 
+/// Resources that one member paid into a treasury and another one took out,
+/// measured like gifts. The withdrawals take the place of the transports.
+pub fn alliance_treasury(rule: &Rule, seen: Transfers) -> Option<Finding> {
+    let mut finding = pushing(rule, seen)?;
+    if let Some(evidence) = finding.evidence.as_object_mut() {
+        if let Some(withdrawals) = evidence.remove("transports") {
+            evidence.insert("withdrawals".to_string(), withdrawals);
+        }
+    }
+    Some(finding)
+}
+
 /// Trades between two accounts, seen from the one that lost by them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trades {
@@ -187,7 +199,13 @@ pub fn automation(rule: &Rule, times: &[i64]) -> Option<Finding> {
     })
 }
 
-/// Whether findings that nobody has judged yet are enough for a ban (ANT-005).
+/// Whether a finding may count towards a ban (ANT-005). `verdict` is what a
+/// person said: true if it was a breach.
+pub fn counts_towards_ban(is_strong: bool, verdict: Option<bool>) -> bool {
+    verdict.unwrap_or(is_strong)
+}
+
+/// Whether findings in open cases are enough for a ban (ANT-005).
 /// Returns those that count.
 pub fn violations_that_ban(rule: &Rule, unresolved: &[(i64, i32)]) -> Option<Vec<i64>> {
     let counted: Vec<i64> = unresolved
@@ -351,6 +369,12 @@ mod tests {
         ] {
             assert_eq!(one_sided_trade(&trade_rule, honest), None, "{honest:?}");
         }
+    }
+
+    #[test]
+    fn ant_005_a_person_overrules_the_strength_of_the_evidence() {
+        assert!(counts_towards_ban(true, None) && counts_towards_ban(false, Some(true)));
+        assert!(!counts_towards_ban(false, None) && !counts_towards_ban(true, Some(false)));
     }
 
     #[test]

@@ -83,6 +83,30 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
         ))
         .await
         .unwrap();
+    let database = db.database();
+    let boss = Player::register(&base, &client, "Warden").await;
+    db.grant_staff_role(boss.id, "superadmin").await;
+    let session = text(
+        &client,
+        &format!(
+            "SELECT session_id FROM auth_sessions WHERE user_id = {}",
+            boss.id
+        ),
+    )
+    .await;
+    db.open_staff_session(&session).await;
+    let boss = StaffActor::session(boss.id, &session, None);
+    let decide = |command: String, change: StaffChange| {
+        let (database, boss) = (&database, &boss);
+        async move {
+            let request = StaffRequest {
+                command_id: command,
+                reason: Some("We looked at it".to_string()),
+                change,
+            };
+            database.staff_change(boss, &request).await.unwrap()
+        }
+    };
     for day in 1..=3 {
         let mut order = smurf.flight(
             &format!("gift-{day}"),
@@ -104,6 +128,18 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
             vec!["pushing 3"; day].join(","),
             "day {day}"
         );
+        // Gifts ban nobody until a person has confirmed them (ANT-005).
+        assert_eq!(
+            text(&client, "SELECT COUNT(*) FROM account_suspensions").await,
+            "0"
+        );
+        let finding = text(&client, "SELECT MAX(id) FROM antiabuse_findings").await;
+        let judgement = StaffChange::JudgeFinding {
+            finding_id: finding.parse().unwrap(),
+            confirmed: true,
+        };
+        decide(format!("judge-finding-{day}"), judgement).await;
+        two_workers(&db).await;
         assert_eq!(
             text(&client, "SELECT COUNT(*) FROM account_suspensions").await,
             if day == 3 { "1" } else { "0" }
@@ -156,32 +192,12 @@ async fn gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 
-    let boss = Player::register(&base, &client, "Warden").await;
-    db.grant_staff_role(boss.id, "superadmin").await;
-    let session = text(
-        &client,
-        &format!(
-            "SELECT session_id FROM auth_sessions WHERE user_id = {}",
-            boss.id
-        ),
-    )
-    .await;
-    db.open_staff_session(&session).await;
     let appeal_id = text(&client, "SELECT id FROM ban_appeals").await;
-    db.database()
-        .staff_change(
-            &StaffActor::session(boss.id, &session, None),
-            &StaffRequest {
-                command_id: "accept-appeal-1".to_string(),
-                reason: Some("Brothers indeed".to_string()),
-                change: StaffChange::DecideAppeal {
-                    appeal_id: appeal_id.parse().unwrap(),
-                    accept: true,
-                },
-            },
-        )
-        .await
-        .unwrap();
+    let accept = StaffChange::DecideAppeal {
+        appeal_id: appeal_id.parse().unwrap(),
+        accept: true,
+    };
+    decide("accept-appeal-1".to_string(), accept).await;
     let (status, answer) = log_in(&smurf).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     two_workers(&db).await;

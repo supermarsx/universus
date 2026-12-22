@@ -124,6 +124,27 @@ impl Site {
             .get(0)
     }
 
+    /// Staff say of every finding that it was a breach.
+    async fn confirm_all(&self, admin: &Router, token: &str) {
+        for row in self
+            .sql
+            .query(
+                "SELECT id FROM antiabuse_findings WHERE verdict IS NULL ORDER BY id",
+                &[],
+            )
+            .await
+            .unwrap()
+        {
+            let path = format!(
+                "POST /api/admin/anticheat/findings/{}/judgement",
+                row.get::<_, i64>("id")
+            );
+            let body = command(json!({"confirmed": true}));
+            let (status, answer) = call(admin, &path, token, body).await;
+            assert_eq!(status, 200, "{answer}");
+        }
+    }
+
     /// Everything that is true about accounts, bans, cases and rules.
     async fn accounts(&self) -> String {
         self.text(
@@ -184,9 +205,9 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let boss = site.staff("Boss", "superadmin").await;
     let moderator = site.staff("Mod", "super_mod").await;
     let shown = read(&admin, RULES, &boss).await;
-    assert_eq!(shown["rules"].as_array().unwrap().len(), 6);
+    assert_eq!(shown["rules"].as_array().unwrap().len(), 7);
     assert_eq!(shown["opinions"]["state"], "off");
-    let forever = &shown["rules"][5]["rule"];
+    let forever = &shown["rules"][6]["rule"];
     assert_eq!(
         (&forever["key"], &forever["mode"], &forever["action"]),
         (
@@ -196,12 +217,24 @@ async fn staff_configure_rules_with_versions_and_limits() {
         )
     );
 
+    // ANT-005: what counts towards a ban without a review, and what never can.
+    let strength: Vec<_> = shown["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| (&entry["rule"]["strongEvidence"], &entry["canBeStrong"]))
+        .map(|(is, can)| (is.as_bool().unwrap(), can.as_bool().unwrap()))
+        .collect();
+    let (no, may, yes) = ((false, false), (false, true), (true, true));
+    assert_eq!(strength, [no, may, yes, may, no, no, no]);
+
     let mut pushing = shown["rules"][1]["rule"].clone();
     for field in ["key", "version"] {
         pushing.as_object_mut().unwrap().remove(field);
     }
     pushing["expectedVersion"] = 0.into();
     pushing["params"]["share_percent"] = 80.into();
+    pushing["strongEvidence"] = true.into();
     let path = format!("PUT {RULES}/pushing");
     let set = |body: Value| {
         let (admin, boss, path) = (admin.clone(), boss.clone(), path.clone());
@@ -224,6 +257,11 @@ async fn staff_configure_rules_with_versions_and_limits() {
         access.as_object_mut().unwrap().remove(field);
     }
     access["expectedVersion"] = 0.into();
+    let mut strong = access.clone();
+    strong["strongEvidence"] = true.into();
+    let strict = format!("PUT {RULES}/shared_access");
+    let refused = call(&admin, &strict, &boss, command(strong)).await;
+    assert_eq!(refusal(&refused), (400, "strong_evidence"));
     access["action"] = "temporary_ban".into();
     access["banHours"] = 1.into();
     let path = format!("PUT {RULES}/shared_access");
@@ -241,6 +279,8 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let versions = history["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[1]["rule"]["params"]["share_percent"], 80);
+    assert_eq!(versions[1]["rule"]["strongEvidence"], true);
+    assert_eq!(versions[0]["rule"]["strongEvidence"], false);
     assert_eq!(
         site.text(
             "SELECT string_agg(action, ',' ORDER BY id) FROM staff_audit_log WHERE result = 'done' AND action LIKE 'antiabuse.%'"
@@ -266,6 +306,14 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
          FROM antiabuse_findings WHERE case_id = {case_id} LIMIT 1"
     ))
     .await;
+    assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 0);
+    let support = site.staff("Helper", "game_master").await;
+    let finding = site.text("SELECT MIN(id) FROM antiabuse_findings").await;
+    let path = format!("POST /api/admin/anticheat/findings/{finding}/judgement");
+    let judgement = command(json!({"confirmed": true}));
+    let denied = call(&admin, &path, &support, judgement).await;
+    assert_eq!(refusal(&denied), (403, "permission_denied"));
+    site.confirm_all(&admin, &moderator).await;
     assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 1);
     let listed = read(&admin, &format!("{CASES}?status=open"), &moderator).await;
     assert_eq!(listed["cases"][0]["id"], case_id);
@@ -296,7 +344,9 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
         .iter()
         .map(|entry| entry["event"].as_str().unwrap())
         .collect();
-    assert_eq!(events.len(), 6, "{events:?}");
+    assert_eq!(events.len(), 9, "{events:?}");
+    assert_eq!(case["findings"][0]["verdict"], "confirmed");
+    assert_eq!(case["findings"][0]["verdictReason"], "Testing");
 
     let appeals = read(
         &admin,
@@ -465,6 +515,7 @@ async fn without_the_model_everything_else_works() {
          FROM moderation_cases",
     )
     .await;
+    site.confirm_all(&admin, &boss).await;
     assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 1);
     let decide = format!("POST /api/admin/cases/{case_id}/decision");
     let decision = command(json!({"decision": "banned"}));

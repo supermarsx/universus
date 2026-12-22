@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use deadpool_postgres::Transaction;
 use game_antiabuse::{
-    automation, one_sided_trade, pushing, shared_access, Finding, Mode, Rule, RuleKey,
-    SharedAccess, Trades, Transfers,
+    alliance_treasury, automation, one_sided_trade, passages, pushing, shared_access, Finding,
+    LedgerLine, Mode, Movement, Rule, RuleKey, SharedAccess, Trades, Transfers,
 };
 use game_marketplace::Resource;
 use serde_json::json;
@@ -77,8 +77,8 @@ async fn record(
         .execute(
             "INSERT INTO antiabuse_findings
                 (universe_id, user_id, other_id, rule_key, rule_version, severity, action,
-                 is_trial, evidence, covers_until, case_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10)
+                 is_trial, evidence, covers_until, case_id, is_strong)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11)
              ON CONFLICT DO NOTHING",
             &[
                 &about.universe_id,
@@ -91,6 +91,7 @@ async fn record(
                 &is_trial,
                 &finding.evidence,
                 &case_id,
+                &rule.strong_evidence,
             ],
         )
         .await?;
@@ -126,6 +127,21 @@ impl Database {
             pass.skipped = true;
             return Ok(());
         }
+        // Of transfers and trades only those that are new since the last pass, with
+        // some time for transactions that took long to commit. Knowing the
+        // production of a player is expensive, and an old transfer that was no
+        // breach does not become one. The first pass of a shard, or one after a
+        // long stop, goes back six hours, so that it ends in good time.
+        let new_since: i64 = transaction
+            .query_one(
+                "SELECT EXTRACT(EPOCH FROM GREATEST(
+                            now() - INTERVAL '6 hours',
+                            (SELECT looked_at - INTERVAL '15 minutes' FROM antiabuse_scan_state)
+                        ))::BIGINT AS at",
+                &[],
+            )
+            .await?
+            .get("at");
         let on = |key| {
             let rule = rules.get(key);
             (rule.mode != Mode::Off).then_some(rule)
@@ -135,14 +151,28 @@ impl Database {
             find_shared_access(&transaction, rule, pass).await?;
         }
         if let Some(rule) = on(RuleKey::Pushing) {
-            self.find_pushing(&transaction, rule, pass).await?;
+            self.find_pushing(&transaction, rule, new_since, pass)
+                .await?;
         }
         if let Some(rule) = on(RuleKey::OneSidedTrade) {
-            self.find_one_sided_trades(&transaction, rule, pass).await?;
+            self.find_one_sided_trades(&transaction, rule, new_since, pass)
+                .await?;
+        }
+        if let Some(rule) = on(RuleKey::AllianceTreasury) {
+            self.find_treasury_passages(&transaction, rule, new_since, pass)
+                .await?;
         }
         if let Some(rule) = on(RuleKey::Automation) {
             find_automation(&transaction, rule, pass).await?;
         }
+        // The start of this transaction, so before anything it read.
+        transaction
+            .execute(
+                "INSERT INTO antiabuse_scan_state (looked_at) VALUES (now())
+                 ON CONFLICT (only_row) DO UPDATE SET looked_at = EXCLUDED.looked_at",
+                &[],
+            )
+            .await?;
         Ok(transaction.commit().await?)
     }
 
@@ -186,6 +216,7 @@ impl Database {
         &self,
         transaction: &Transaction<'_>,
         rule: &Rule,
+        new_since: i64,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
         let [metal, crystal, deuterium] = prices();
@@ -213,6 +244,7 @@ impl Database {
                         JOIN users AS player ON player.id = about.user_id
                         WHERE {ACCUSABLE} AND about.arrived_at > {COUNTED_SINCE}
                         GROUP BY about.user_id, about.other_id, player.universe_id
+                        HAVING MAX(about.arrived_at) > to_timestamp($8::BIGINT)
                      )
                      SELECT sent.*,
                         LEAST(sent_value, $7::BIGINT)::BIGINT AS sent_value_capped,
@@ -240,6 +272,7 @@ impl Database {
                     &crystal,
                     &deuterium,
                     &MAX,
+                    &new_since,
                 ],
             )
             .await?;
@@ -273,11 +306,136 @@ impl Database {
         Ok(())
     }
 
+    /// Resources that one member paid into the treasury and another one took out.
+    /// It is about the one who took them: a deposit alone is what everybody does.
+    async fn find_treasury_passages(
+        &self,
+        transaction: &Transaction<'_>,
+        rule: &Rule,
+        new_since: i64,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        let known_for = (rule.param("deposit_hours") as i32).max(rule.window_hours);
+        let rows = transaction
+            .query(
+                "SELECT entry.alliance_id, entry.user_id, entry.kind,
+                        entry.metal, entry.crystal, entry.deuterium,
+                        entry.metal_after, entry.crystal_after, entry.deuterium_after,
+                        (EXTRACT(EPOCH FROM entry.created_at) * 1000)::BIGINT AS at
+                 FROM alliance_treasury_entries AS entry
+                 WHERE entry.created_at > now() - make_interval(hours => $2)
+                   AND entry.alliance_id IN (
+                       SELECT alliance_id FROM alliance_treasury_entries
+                       WHERE kind IN ('withdrawal', 'payout')
+                         AND created_at > now() - make_interval(hours => $1))
+                 ORDER BY entry.alliance_id, entry.id",
+                &[&rule.window_hours, &known_for],
+            )
+            .await?;
+        let mut ledgers: BTreeMap<i32, Vec<LedgerLine>> = BTreeMap::new();
+        for row in &rows {
+            let movement = match row.get::<_, &str>("kind") {
+                "deposit" => Movement::Deposit,
+                "refund" => Movement::Refund,
+                _ => Movement::Withdrawal,
+            };
+            ledgers
+                .entry(row.get("alliance_id"))
+                .or_default()
+                .push(LedgerLine {
+                    at: row.get("at"),
+                    player: row.get("user_id"),
+                    movement,
+                    amounts: ["metal", "crystal", "deuterium"].map(|name| row.get(name)),
+                    after: ["metal_after", "crystal_after", "deuterium_after"]
+                        .map(|name| row.get(name)),
+                });
+        }
+        // By receiver and giver. The two may have changed the alliance.
+        let mut pairs: BTreeMap<(i32, i32), Vec<(i64, i64)>> = BTreeMap::new();
+        for ledger in ledgers.values() {
+            for passage in passages(ledger, prices()) {
+                pairs
+                    .entry((passage.to, passage.from))
+                    .or_default()
+                    .push((passage.at, passage.value));
+            }
+        }
+        let (receivers, givers): (Vec<i32>, Vec<i32>) = pairs
+            .iter()
+            .filter(|(_, received)| received.iter().any(|(at, _)| *at > new_since * 1_000))
+            .map(|(pair, _)| *pair)
+            .unzip();
+        let rows = transaction
+            .query(
+                &format!(
+                    "SELECT player.id AS user_id, about.other_id, player.universe_id,
+                            (EXTRACT(EPOCH FROM {COUNTED_SINCE}) * 1000)::BIGINT AS since,
+                            COALESCE(giver.total_score, 0)::BIGINT AS giver_points,
+                            COALESCE(receiver.total_score, 0)::BIGINT AS receiver_points
+                     FROM UNNEST($3::INTEGER[], $4::INTEGER[]) AS about (user_id, other_id)
+                     JOIN users AS player ON player.id = about.user_id
+                     LEFT JOIN player_scores AS giver ON giver.user_id = about.other_id
+                     LEFT JOIN player_scores AS receiver ON receiver.user_id = player.id
+                     WHERE {ACCUSABLE}
+                     ORDER BY player.id, about.other_id"
+                ),
+                &[&rule.key.as_str(), &rule.window_hours, &receivers, &givers],
+            )
+            .await?;
+        // One giver may have paid for several.
+        let mut productions: BTreeMap<i32, Option<i64>> = BTreeMap::new();
+        for row in rows {
+            let (user_id, giver_id): (i32, i32) = (row.get("user_id"), row.get("other_id"));
+            let received = &pairs[&(user_id, giver_id)];
+            let since: i64 = row.get("since");
+            let sum = |values: &mut dyn Iterator<Item = i64>| -> i64 {
+                values.fold(0, i64::saturating_add).min(MAX)
+            };
+            let counted = || received.iter().filter(|(at, _)| *at > since);
+            let back = pairs.get(&(giver_id, user_id));
+            let mut seen = Transfers {
+                transports: counted().count() as i64,
+                sent_value: sum(&mut counted().map(|(_, value)| *value)),
+                balance_value: sum(&mut received.iter().map(|(_, value)| *value))
+                    - sum(&mut back.into_iter().flatten().map(|(_, value)| *value)),
+                daily_production_value: 0,
+                sender_points: row.get("giver_points"),
+                receiver_points: row.get("receiver_points"),
+            };
+            if alliance_treasury(rule, seen).is_none() {
+                continue;
+            }
+            let production = match productions.get(&giver_id) {
+                Some(known) => *known,
+                None => {
+                    let read = self.daily_production_value(transaction, giver_id).await?;
+                    productions.insert(giver_id, read);
+                    read
+                }
+            };
+            let Some(production) = production else {
+                continue;
+            };
+            seen.daily_production_value = production;
+            if let Some(finding) = alliance_treasury(rule, seen) {
+                let about = About {
+                    universe_id: row.get("universe_id"),
+                    user_id,
+                    other_id: Some(giver_id),
+                };
+                record(transaction, rule, &about, &finding, pass).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// The one who loses by the trades of a pair is the one asked about it.
     async fn find_one_sided_trades(
         &self,
         transaction: &Transaction<'_>,
         rule: &Rule,
+        new_since: i64,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
         let [metal, crystal, deuterium] = prices();
@@ -311,6 +469,7 @@ impl Database {
                        AND listing.accepted_at > {COUNTED_SINCE}
                      GROUP BY about.user_id, about.other_id, player.universe_id
                      HAVING SUM(about.given) > SUM(about.received)
+                        AND MAX(listing.accepted_at) > to_timestamp($7::BIGINT)
                      ORDER BY about.user_id, about.other_id"
                 ),
                 &[
@@ -320,6 +479,7 @@ impl Database {
                     &crystal,
                     &deuterium,
                     &MAX,
+                    &new_since,
                 ],
             )
             .await?;
@@ -502,7 +662,7 @@ async fn find_shared_access(
     Ok(())
 }
 
-/// Fleets, research and shipyard orders. A building may have waited in the
+/// Fleets, research, and orders to shipyards when they were given. A building may have waited in the
 /// queue and started by itself, and the fleets of a trade leave when somebody
 /// else accepts it, so neither says when the player was there.
 async fn find_automation(
@@ -521,12 +681,14 @@ async fn find_automation(
                     UNION
                     SELECT user_id, EXTRACT(EPOCH FROM start_time)::BIGINT
                     FROM research_queue
+                    WHERE start_time > (now() - make_interval(hours => $2))::TIMESTAMP
                     UNION
                     SELECT COALESCE(moons.user_id, planets.user_id),
-                           EXTRACT(EPOCH FROM queue.start_time)::BIGINT
+                           EXTRACT(EPOCH FROM queue.ordered_at)::BIGINT
                     FROM shipyard_queue AS queue
                     LEFT JOIN planets ON planets.id = queue.planet_id
                     LEFT JOIN moons ON moons.id = queue.moon_id
+                    WHERE queue.ordered_at > now() - make_interval(hours => $2)
                  ), watched AS (
                     SELECT player.id, player.universe_id,
                            EXTRACT(EPOCH FROM {COUNTED_SINCE})::BIGINT AS since
@@ -569,6 +731,8 @@ pub(super) fn cited(row: &tokio_postgres::Row) -> serde_json::Value {
         ("ruleKey", json!(row.get::<_, String>("rule_key"))),
         ("ruleVersion", json!(row.get::<_, i32>("rule_version"))),
         ("severity", json!(row.get::<_, i32>("severity"))),
+        ("isStrong", json!(row.get::<_, bool>("is_strong"))),
+        ("verdict", json!(row.get::<_, Option<String>>("verdict"))),
         ("otherId", json!(row.get::<_, Option<i32>>("other_id"))),
         ("foundAtUnix", json!(row.get::<_, i64>("found_at_unix"))),
         ("evidence", row.get("evidence")),

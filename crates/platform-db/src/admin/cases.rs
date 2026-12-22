@@ -134,14 +134,14 @@ pub(super) async fn warn(
     ))
 }
 
-struct OpenCase {
-    status: String,
-    assigned_to: Option<i32>,
+pub(super) struct OpenCase {
+    pub(super) status: String,
+    pub(super) assigned_to: Option<i32>,
 }
 
 /// Of two moderators who decide at the same moment, the second waits here and
 /// then finds the case closed.
-async fn lock_case(work: &Work<'_>, case_id: i64) -> Result<OpenCase, StaffError> {
+pub(super) async fn lock_case(work: &Work<'_>, case_id: i64) -> Result<OpenCase, StaffError> {
     let row = work
         .transaction
         .query_opt(

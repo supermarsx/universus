@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use game_antiabuse::{violations_that_ban, Mode, Rule, RuleAction, RuleKey};
+use game_antiabuse::{counts_towards_ban, violations_that_ban, Mode, Rule, RuleAction, RuleKey};
 use serde_json::{json, Value};
 
 use super::rules::RuleSet;
@@ -14,11 +14,11 @@ use crate::{Database, RuleBan, StaffError};
 /// One worker at a time asks for bans on a shard.
 const ENFORCE_LOCK: i64 = 7_614_882_176;
 
-/// Findings that nobody has judged yet: their case is open. Those from before
+/// Findings in cases that are still open, without what a person dismissed. Those from before
 /// the last ban of the player are settled by it, however it ended.
 const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_id,
         finding.other_id, finding.rule_key, finding.rule_version, finding.severity,
-        finding.action, finding.evidence, finding.case_id,
+        finding.action, finding.evidence, finding.case_id, finding.is_strong, finding.verdict,
         EXTRACT(EPOCH FROM finding.found_at)::BIGINT AS found_at_unix,
         EXTRACT(EPOCH FROM now() - finding.found_at)::BIGINT AS age_seconds,
         EXISTS (SELECT 1 FROM staff_role_grants WHERE user_id = player.id) AS is_staff
@@ -26,7 +26,7 @@ const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_i
      JOIN moderation_cases AS moderation_case
        ON moderation_case.id = finding.case_id AND moderation_case.status = 'open'
      JOIN users AS player ON player.id = finding.user_id
-     WHERE NOT finding.is_trial AND NOT player.is_banned
+     WHERE NOT finding.is_trial AND finding.verdict IS DISTINCT FROM 'dismissed' AND NOT player.is_banned
        AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
        AND NOT player.privacy_restriction_active
        AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
@@ -36,6 +36,18 @@ const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_i
 struct Crossing<'a> {
     rule: &'a Rule,
     findings: Vec<&'a tokio_postgres::Row>,
+}
+
+/// Whether the finding counts before a person has looked at it, or because one
+/// confirmed it. Evidence is strong only if the rule said so when it found it
+/// and still does: a stricter setting does not reach back.
+fn counts(rules: &RuleSet, row: &tokio_postgres::Row) -> bool {
+    let still_strong = RuleKey::parse(row.get("rule_key"))
+        .is_some_and(|key| rules.get(key).strong_evidence && row.get("is_strong"));
+    let verdict = row
+        .get::<_, Option<&str>>("verdict")
+        .map(|verdict| verdict == "confirmed");
+    counts_towards_ban(still_strong, verdict)
 }
 
 /// Which rule asks for a ban of the player with these findings, if any.
@@ -65,7 +77,7 @@ fn crossing<'a>(rules: &'a RuleSet, found: &'a [tokio_postgres::Row]) -> Option<
     let window = i64::from(rule.window_hours) * 3_600;
     let recent: Vec<(i64, i32)> = found
         .iter()
-        .filter(|row| row.get::<_, i64>("age_seconds") <= window)
+        .filter(|row| row.get::<_, i64>("age_seconds") <= window && counts(rules, row))
         .map(|row| (row.get("id"), row.get("severity")))
         .collect();
     let counted = violations_that_ban(rule, &recent)?;

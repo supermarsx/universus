@@ -39,6 +39,9 @@ const FINDING: &str = "jsonb_build_object(
     'severity', finding.severity, 'action', finding.action, 'isTrial', finding.is_trial,
     'userId', finding.user_id, 'otherId', finding.other_id,
     'otherName', (SELECT username FROM users WHERE id = finding.other_id),
+    'isStrong', finding.is_strong, 'verdict', finding.verdict,
+    'verdictReason', finding.verdict_reason, 'judgedBy', finding.judged_by,
+    'judgedAtUnix', EXTRACT(EPOCH FROM finding.judged_at)::BIGINT,
     'evidence', finding.evidence, 'caseId', finding.case_id,
     'coversUntilUnix', EXTRACT(EPOCH FROM finding.covers_until)::BIGINT,
     'foundAtUnix', EXTRACT(EPOCH FROM finding.found_at)::BIGINT)";
@@ -229,6 +232,7 @@ impl Database {
             }
         };
         add(&findings, "foundAtUnix", "finding");
+        add(&findings, "judgedAtUnix", "finding_judged");
         add(&bans, "startedAtUnix", "banned");
         add(&bans, "liftedAtUnix", "ban_ended");
         add(&appeals, "filedAtUnix", "appealed");

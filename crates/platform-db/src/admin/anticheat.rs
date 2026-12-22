@@ -3,7 +3,7 @@
 use game_antiabuse::{Rule, RuleKey};
 use serde_json::json;
 
-use super::{bans, tell_player, Done, Work};
+use super::{bans, cases::lock_case, tell_player, Done, Work};
 use crate::antiabuse::store_rule;
 use crate::StaffError;
 
@@ -36,6 +36,57 @@ pub(super) async fn reset_rule(
     )
     .await?;
     Ok(Done::new(json!(before), json!(after)))
+}
+
+/// Says whether one finding was a breach. Only then does weak evidence count
+/// towards a ban, and dismissed evidence never does (ANT-005). While the case is
+/// open the judgement can change.
+pub(super) async fn judge_finding(
+    work: &Work<'_>,
+    finding_id: i64,
+    confirmed: bool,
+) -> Result<Done, StaffError> {
+    let read = "SELECT case_id, other_id, verdict, is_trial FROM antiabuse_findings WHERE id = $1";
+    let case_id = work
+        .transaction
+        .query_opt(read, &[&finding_id])
+        .await?
+        .ok_or(StaffError::NotFound)?
+        .get::<_, Option<i64>>("case_id")
+        .ok_or(StaffError::Conflict("no_case"))?;
+    // The case first, as everybody who decides about it does.
+    let case = lock_case(work, case_id).await?;
+    if case.status != "open" {
+        return Err(StaffError::Conflict("case_closed"));
+    }
+    if case.assigned_to.is_some_and(|other| other != work.staff_id) {
+        return Err(StaffError::Conflict("assigned_to_another"));
+    }
+    let row = work
+        .transaction
+        .query_opt(read, &[&finding_id])
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    if row.get::<_, Option<i32>>("other_id") == Some(work.staff_id) {
+        return Err(StaffError::Conflict("involved"));
+    }
+    let before: Option<String> = row.get("verdict");
+    let verdict = if confirmed { "confirmed" } else { "dismissed" };
+    if before.as_deref() == Some(verdict) {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    work.transaction
+        .execute(
+            "UPDATE antiabuse_findings
+             SET verdict = $2, verdict_reason = $3, judged_by = $4, judged_at = now()
+             WHERE id = $1",
+            &[&finding_id, &verdict, &work.reason, &work.staff_id],
+        )
+        .await?;
+    Ok(Done::new(
+        json!({"verdict": before, "caseId": case_id}),
+        json!({"verdict": verdict, "caseId": case_id}),
+    ))
 }
 
 pub(super) async fn decide_appeal(

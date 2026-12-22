@@ -217,6 +217,11 @@ pub enum StaffChange {
         key: RuleKey,
         expected_version: i32,
     },
+    /// Whether a finding of a rule was a breach.
+    JudgeFinding {
+        finding_id: i64,
+        confirmed: bool,
+    },
     /// The reason is what the player reads.
     DecideAppeal {
         appeal_id: i64,
@@ -299,6 +304,7 @@ impl StaffChange {
             Self::EndView { .. } => "player.view_end",
             Self::SetAntiabuseRule { .. } => "antiabuse.rule_set",
             Self::ResetAntiabuseRule { .. } => "antiabuse.rule_reset",
+            Self::JudgeFinding { .. } => "finding.judge",
             Self::DecideAppeal { .. } => "appeal.decide",
         }
     }
@@ -325,9 +331,10 @@ impl StaffChange {
             Self::RecallFleet { .. } | Self::RetryFleet { .. } | Self::SendFleetHome { .. } => {
                 Permission::FleetManage
             }
-            Self::AssignCase { .. } | Self::NoteCase { .. } | Self::DecideCase { .. } => {
-                Permission::ReportsWrite
-            }
+            Self::AssignCase { .. }
+            | Self::NoteCase { .. }
+            | Self::DecideCase { .. }
+            | Self::JudgeFinding { .. } => Permission::ReportsWrite,
             Self::SetSetting { .. }
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
@@ -558,6 +565,16 @@ impl StaffChange {
             Self::ResetAntiabuseRule { key, .. } => {
                 Ok(StaffTarget::platform("antiabuse_rule", key.as_str()))
             }
+            Self::JudgeFinding { finding_id, .. } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, user_id AS owner_id FROM antiabuse_findings
+                         WHERE id = $1",
+                        &[finding_id],
+                    )
+                    .await?;
+                owned("finding", finding_id.to_string(), row)
+            }
             Self::DecideAppeal { appeal_id, .. } => {
                 let row = client
                     .query_opt(
@@ -666,6 +683,10 @@ impl StaffChange {
                 key,
                 expected_version,
             } => anticheat::reset_rule(work, *key, *expected_version).await,
+            Self::JudgeFinding {
+                finding_id,
+                confirmed,
+            } => anticheat::judge_finding(work, *finding_id, *confirmed).await,
             Self::DecideAppeal { appeal_id, accept } => {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }

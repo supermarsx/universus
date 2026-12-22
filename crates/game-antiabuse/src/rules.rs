@@ -33,6 +33,7 @@ names! {
         Pushing => "pushing",
         Automation => "automation",
         OneSidedTrade => "one_sided_trade",
+        AllianceTreasury => "alliance_treasury",
         RepeatedViolations => "repeated_violations",
         RepeatedBans => "repeated_bans",
     }
@@ -110,6 +111,13 @@ const ONE_SIDED_TRADE: &[ParamSpec] = &[
     // The loss, compared with one day of production of the losing side.
     param("min_loss_percent", 25, 0, 10_000),
 ];
+const ALLIANCE_TREASURY: &[ParamSpec] = &[
+    param("share_percent", 50, 1, 10_000),
+    param("min_points", 1_000, 0, 1_000_000_000),
+    // How far back a deposit is still known as that of its member.
+    param("deposit_hours", 336, 1, 720),
+    param("weaker_receiver_severity", 2, 1, 5),
+];
 const REPEATED_VIOLATIONS: &[ParamSpec] = &[
     param("violations", 3, 2, 100),
     param("min_severity", 3, 2, 5),
@@ -123,6 +131,7 @@ impl RuleKey {
             Self::Pushing => PUSHING,
             Self::Automation => AUTOMATION,
             Self::OneSidedTrade => ONE_SIDED_TRADE,
+            Self::AllianceTreasury => ALLIANCE_TREASURY,
             Self::RepeatedViolations => REPEATED_VIOLATIONS,
             Self::RepeatedBans => REPEATED_BANS,
         }
@@ -133,6 +142,13 @@ impl RuleKey {
         !matches!(self, Self::RepeatedViolations | Self::RepeatedBans)
     }
 
+    /// Whether staff may let its findings count towards a ban before a person has
+    /// looked at them. Never for an address (ANT-007), nor for a treasury, where
+    /// the resources of all members are mixed.
+    pub const fn can_be_strong(self) -> bool {
+        matches!(self, Self::Pushing | Self::Automation | Self::OneSidedTrade)
+    }
+
     /// What the banned player reads. No threshold and no other player in it
     /// (ANT-020).
     pub const fn ban_reason(self) -> &'static str {
@@ -141,6 +157,7 @@ impl RuleKey {
             Self::Pushing => "Automatic check: one-sided transfers of resources to another account",
             Self::Automation => "Automatic check: play that looks automated",
             Self::OneSidedTrade => "Automatic check: one-sided trades with another account",
+            Self::AllianceTreasury => "Automatic check: resources passed on by a treasury",
             Self::RepeatedViolations => "Automatic check: repeated breaches of the rules of play",
             Self::RepeatedBans => "Automatic check: further breaches after earlier bans",
         }
@@ -160,6 +177,8 @@ pub struct Rule {
     pub window_hours: i32,
     /// For a temporary ban.
     pub ban_hours: Option<i32>,
+    /// Its findings count towards a ban without a person who confirmed them.
+    pub strong_evidence: bool,
     pub params: BTreeMap<String, i64>,
 }
 
@@ -174,6 +193,7 @@ impl Rule {
             RuleKey::Pushing => (Mode::Active, RuleAction::Flag, 3, 24, None),
             RuleKey::Automation => (Mode::Active, RuleAction::Flag, 3, 120, None),
             RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 3, 120, None),
+            RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 3, 72, None),
             RuleKey::RepeatedViolations => {
                 (Mode::Active, RuleAction::TemporaryBan, 4, 336, Some(72))
             }
@@ -188,6 +208,9 @@ impl Rule {
             severity,
             window_hours,
             ban_hours,
+            // ANT-005: a machine shows in the times. Gifts, loans and bad trades have
+            // innocent reasons that only a person can see.
+            strong_evidence: matches!(key, RuleKey::Automation),
             params: key
                 .params()
                 .iter()
@@ -200,7 +223,9 @@ impl Rule {
     pub fn check(&self) -> Result<(), &'static str> {
         let (lowest, highest) = match self.key {
             // ANT-007: an address or a device alone never bans, whatever is set.
-            RuleKey::SharedAccess => (RuleAction::Note, RuleAction::Flag),
+            RuleKey::SharedAccess | RuleKey::AllianceTreasury => {
+                (RuleAction::Note, RuleAction::Flag)
+            }
             RuleKey::RepeatedViolations => (RuleAction::TemporaryBan, RuleAction::TemporaryBan),
             RuleKey::RepeatedBans => (RuleAction::PermanentBan, RuleAction::PermanentBan),
             _ => (RuleAction::Note, RuleAction::PermanentBan),
@@ -223,6 +248,9 @@ impl Rule {
             (RuleAction::TemporaryBan, Some(hours)) if (1..=MAX_BAN_HOURS).contains(&hours) => {}
             (RuleAction::TemporaryBan, _) | (_, Some(_)) => return Err("ban_hours"),
             _ => {}
+        }
+        if self.strong_evidence && !self.key.can_be_strong() {
+            return Err("strong_evidence");
         }
         let specs = self.key.params();
         let valid = self.params.len() == specs.len()
@@ -283,6 +311,23 @@ mod tests {
             ..Rule::default_for(RuleKey::SharedAccess)
         };
         assert_eq!(severe.check(), Err("severity"));
+    }
+
+    #[test]
+    fn ant_005_only_automation_is_strong_evidence_until_staff_say_so() {
+        for key in RuleKey::ALL {
+            let rule = Rule::default_for(*key);
+            assert_eq!(rule.strong_evidence, *key == RuleKey::Automation);
+            let strict = Rule {
+                strong_evidence: true,
+                ..rule
+            };
+            let expected = match key {
+                RuleKey::Pushing | RuleKey::Automation | RuleKey::OneSidedTrade => Ok(()),
+                _ => Err("strong_evidence"),
+            };
+            assert_eq!(strict.check(), expected, "{key:?}");
+        }
     }
 
     #[test]

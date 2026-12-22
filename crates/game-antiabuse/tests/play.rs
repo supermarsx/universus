@@ -1,39 +1,13 @@
-//! The default rules against four weeks of simulated play.
-//!
-//! No record of real players exists. The habits below are assumptions, on the
-//! generous side for gifts, loans and odd hours, so the rates are an estimate of
-//! where the defaults go wrong and not a measurement. Nobody reviews a case
-//! here, which is the worst case for honest players: every finding stays open.
+//! The simulation that the defaults were tuned on: four weeks of play. What the
+//! defaults are worth is asked in `judge.rs`, with habits not looked at here.
 //!
 //! `cargo test -p game-antiabuse --test play -- --nocapture` prints the table.
 
-use std::collections::BTreeMap;
+mod common;
 
-use game_antiabuse::*;
+use common::{table, Dice, Player, World, DAY};
 
 const DAYS: i64 = 28;
-const DAY: i64 = 86_400;
-
-struct Dice(u64);
-
-impl Dice {
-    fn next(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as f64 / (1_u64 << 53) as f64
-    }
-    fn between(&mut self, low: f64, high: f64) -> f64 {
-        low + (high - low) * self.next()
-    }
-    fn chance(&mut self, chance: f64) -> bool {
-        self.next() < chance
-    }
-    /// Roughly normal.
-    fn around(&mut self, middle: f64, spread: f64) -> f64 {
-        middle + spread * ((0..12).map(|_| self.next()).sum::<f64>() - 6.0)
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Habit {
@@ -62,21 +36,10 @@ impl Habit {
     }
 }
 
-struct Player {
-    habit: Habit,
-    points: i64,
-    production: i64,
-    /// (second, receiver, value)
-    sent: Vec<(i64, usize, i64)>,
-    /// (second, partner, given, received)
-    trades: Vec<(i64, usize, i64, i64)>,
-    actions: Vec<i64>,
-}
-
-fn population() -> Vec<Player> {
+fn population() -> World<Habit> {
     let mut dice = Dice(0x5eed_1234_abcd_0001);
     let count = 3_000;
-    let mut players: Vec<Player> = (0..count)
+    let mut players: Vec<Player<Habit>> = (0..count)
         .map(|index| {
             let habit = match index % 100 {
                 0..=2 => Habit::Generous,
@@ -90,15 +53,7 @@ fn population() -> Vec<Player> {
                 _ => Habit::Ordinary,
             };
             let points = (10_f64).powf(dice.between(2.3, 5.3)) as i64;
-            Player {
-                habit,
-                points,
-                // About 60,000 at 1,000 points and 1.5 million at 100,000.
-                production: (60.0 * (points as f64).powf(0.7) * 8.0) as i64,
-                sent: Vec::new(),
-                trades: Vec::new(),
-                actions: Vec::new(),
-            }
+            Player::new(habit, points)
         })
         .collect();
     for index in 0..count {
@@ -178,135 +133,24 @@ fn population() -> Vec<Player> {
         }
         players[index].actions.sort_unstable();
     }
-    players
-}
-
-/// Runs the rules once a day, as the scheduler does more often, with a finding
-/// covering what it was made of.
-fn findings_of(players: &[Player], index: usize) -> Vec<(i64, i32, RuleKey)> {
-    let player = &players[index];
-    let mut found = Vec::new();
-    let rule = Rule::default_for(RuleKey::Pushing);
-    let mut covered: BTreeMap<usize, i64> = BTreeMap::new();
-    for day in 1..=DAYS + 4 {
-        let now = day * DAY;
-        let from = now - i64::from(rule.window_hours) * 3_600;
-        let mut sums: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
-        for (at, to, value) in &player.sent {
-            if *at < now && *at >= from.max(covered.get(to).copied().unwrap_or(0)) {
-                let sum = sums.entry(*to).or_default();
-                *sum = (sum.0 + 1, sum.1 + value);
-            }
-        }
-        for (to, (transports, sent_value)) in sums {
-            let back = now - rule.param("return_hours") * 3_600;
-            let between = |from: &Player, receiver: usize| -> i64 {
-                from.sent
-                    .iter()
-                    .filter(|(at, to, _)| *to == receiver && (back..now).contains(at))
-                    .map(|(_, _, value)| value)
-                    .sum()
-            };
-            let balance_value = between(player, to) - between(&players[to], index);
-            let seen = Transfers {
-                transports,
-                sent_value,
-                balance_value,
-                daily_production_value: player.production,
-                sender_points: player.points,
-                receiver_points: players[to].points,
-            };
-            if let Some(finding) = pushing(&rule, seen) {
-                covered.insert(to, now);
-                found.push((now, finding.severity, RuleKey::Pushing));
-            }
-        }
+    World {
+        days: DAYS,
+        players,
+        treasuries: Vec::new(),
     }
-    let window = i64::from(Rule::default_for(RuleKey::Automation).window_hours) * 3_600;
-    for step in 1..=DAYS * DAY / window {
-        let (from, to) = ((step - 1) * window, step * window);
-        let times: Vec<i64> = player
-            .actions
-            .iter()
-            .copied()
-            .filter(|at| (from..to).contains(at))
-            .collect();
-        if let Some(finding) = automation(&Rule::default_for(RuleKey::Automation), &times) {
-            found.push((to, finding.severity, RuleKey::Automation));
-        }
-        let mut sums: BTreeMap<usize, (i64, i64, i64)> = BTreeMap::new();
-        for (at, partner, given, received) in &player.trades {
-            if (from..to).contains(at) {
-                let sum = sums.entry(*partner).or_default();
-                *sum = (sum.0 + 1, sum.1 + given, sum.2 + received);
-            }
-        }
-        for (trades, given_value, received_value) in sums.into_values() {
-            let seen = Trades {
-                trades,
-                given_value,
-                received_value,
-                daily_production_value: player.production,
-            };
-            let rule = Rule::default_for(RuleKey::OneSidedTrade);
-            if let Some(finding) = one_sided_trade(&rule, seen) {
-                found.push((to, finding.severity, RuleKey::OneSidedTrade));
-            }
-        }
-    }
-    found
 }
 
 #[test]
-fn how_often_the_defaults_are_wrong() {
-    let players = population();
-    let repeated = Rule::default_for(RuleKey::RepeatedViolations);
-    // Players, with a case, with a finding that counts, banned.
-    let mut table: BTreeMap<Habit, [usize; 4]> = BTreeMap::new();
-    for index in 0..players.len() {
-        let found = findings_of(&players, index);
-        let banned = (1..=DAYS + 4).any(|day| {
-            let now = day * DAY;
-            let from = now - i64::from(repeated.window_hours) * 3_600;
-            let unresolved: Vec<(i64, i32)> = found
-                .iter()
-                .filter(|(at, _, _)| (from..=now).contains(at))
-                .map(|(at, severity, _)| (*at, *severity))
-                .collect();
-            violations_that_ban(&repeated, &unresolved).is_some()
-        });
-        let row = table.entry(players[index].habit).or_default();
-        row[0] += 1;
-        row[1] += usize::from(found.iter().any(|(_, severity, _)| *severity > 1));
-        row[2] += usize::from(found.iter().any(|(_, severity, _)| *severity > 2));
-        row[3] += usize::from(banned);
-    }
-    println!("habit             players  case  counts  banned (in {DAYS} days, no review)");
-    let mut honest = [0; 4];
-    for (habit, row) in &table {
-        println!(
-            "{:<17} {:>7} {:>4.1}% {:>5.1}% {:>5.1}%",
-            format!("{habit:?}"),
-            row[0],
-            100.0 * row[1] as f64 / row[0] as f64,
-            100.0 * row[2] as f64 / row[0] as f64,
-            100.0 * row[3] as f64 / row[0] as f64,
+fn what_the_defaults_were_tuned_on() {
+    let (rows, honest, _) = table(&population(), Habit::cheats);
+    let share = |count: usize, habit| count as f64 / rows[&habit].players as f64;
+    assert_eq!(honest.banned, 0);
+    assert!(share(rows[&Habit::ClockBot].banned, Habit::ClockBot) > 0.95);
+    for habit in [Habit::PushingAccount, Habit::TradePusher] {
+        assert!(
+            share(rows[&habit].severe, habit) > 0.9,
+            "{habit:?} gets a case"
         );
-        if !habit.cheats() {
-            for (sum, value) in honest.iter_mut().zip(row) {
-                *sum += value;
-            }
-        }
+        assert_eq!(rows[&habit].banned, 0, "{habit:?} waits for a person");
     }
-    println!("honest together: {honest:?}");
-    let share = |habit: Habit, column: usize| {
-        let row = table[&habit];
-        row[column] as f64 / row[0] as f64
-    };
-    assert!(share(Habit::PushingAccount, 3) > 0.9);
-    assert!(share(Habit::ClockBot, 3) > 0.9);
-    assert!(share(Habit::TradePusher, 3) > 0.7);
-    assert_eq!(share(Habit::Sleepless, 3), 0.0);
-    assert!(share(Habit::Ordinary, 3) < 0.005);
-    assert!(share(Habit::Household, 3) < 0.02);
 }

@@ -12,7 +12,29 @@ use serde_json::{json, Value};
 
 const HOME: [u8; 32] = [7; 32];
 
+/// Staff count gifts without a review here, so that a few of them ban.
 async fn world() -> World {
+    let world = default_world().await;
+    strict_pushing(&world).await;
+    world
+}
+
+async fn strict_pushing(world: &World) {
+    run(
+        world,
+        &format!(
+            "INSERT INTO antiabuse_rule_versions
+                (rule_key, version, mode, action, severity, window_hours, params, reason,
+                 strong_evidence)
+             VALUES ('pushing', 1, 'active', 'flag', 3, 24, '{}', 'test', TRUE)",
+            json!(game_antiabuse::Rule::default_for(game_antiabuse::RuleKey::Pushing).params)
+        ),
+    )
+    .await;
+}
+
+/// With the rules as they are delivered.
+async fn default_world() -> World {
     let world = World::create().await;
     score(&world, &world.attacker, 2_000).await;
     score(&world, &world.defender, 9_000).await;
@@ -640,6 +662,254 @@ async fn what_staff_have_judged_does_not_count() {
     assert_eq!(
         world.number("SELECT COUNT(*) FROM moderation_cases").await,
         2
+    );
+}
+
+async fn judge(
+    world: &World,
+    actor: &StaffActor,
+    finding: i64,
+    confirmed: bool,
+) -> Result<Value, StaffError> {
+    let judgement = StaffChange::JudgeFinding {
+        finding_id: finding,
+        confirmed,
+    };
+    change(world, actor, judgement).await
+}
+
+/// ANT-005: gifts open a case, and count towards a ban when a person has
+/// confirmed them. What was dismissed never does.
+#[tokio::test(flavor = "multi_thread")]
+async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
+    let world = default_world().await;
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    push_three_times(&world).await;
+    let done = pass(&world).await;
+    assert_eq!((done.findings, done.bans), (1, 0), "{done:?}");
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(rule_key || ' ' || severity || ' ' || is_strong, ',')
+             FROM antiabuse_findings"
+        )
+        .await,
+        "pushing 3 false,pushing 3 false,pushing 3 false"
+    );
+    // A stricter setting does not reach back.
+    strict_pushing(&world).await;
+    assert_eq!(pass(&world).await.bans, 0);
+
+    // The third is about gifts to the staff member.
+    let findings: Vec<i64> = world
+        .client
+        .query(
+            "SELECT id FROM antiabuse_findings ORDER BY other_id = $1, id",
+            &[&world.outsider.user_id],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("id"))
+        .collect();
+    assert_eq!(
+        judge(&world, &boss, findings[2], true).await,
+        Err(StaffError::Conflict("involved"))
+    );
+    judge(&world, &boss, findings[0], true).await.unwrap();
+    judge(&world, &boss, findings[1], true).await.unwrap();
+    assert_eq!(
+        judge(&world, &boss, findings[1], true).await,
+        Err(StaffError::Conflict("no_change"))
+    );
+    assert_eq!(pass(&world).await.bans, 0, "two are confirmed");
+    judge(&world, &boss, findings[1], false).await.unwrap();
+    send(&world, &world.attacker, &world.defender, 100_000).await;
+    // Strict by now, so this one is strong: one confirmed, one dismissed, one
+    // strong, one that nobody judged.
+    assert_eq!(pass(&world).await.bans, 0);
+    judge(&world, &boss, findings[1], true).await.unwrap();
+    assert_eq!(pass(&world).await.bans, 1);
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(COALESCE(found->>'verdict', 'strong'), ',')
+             FROM account_suspensions, jsonb_array_elements(evidence->'findings') AS found"
+        )
+        .await,
+        "confirmed,confirmed,strong"
+    );
+    assert_eq!(
+        world
+            .number("SELECT COUNT(*) FROM staff_audit_log WHERE action = 'finding.judge' AND result = 'done'")
+            .await,
+        4
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dismissed_findings_never_count_not_even_strong_ones() {
+    let world = world().await;
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    send(&world, &world.attacker, &world.defender, 100_000).await;
+    pass(&world).await;
+    let finding = world.number("SELECT id FROM antiabuse_findings").await;
+    judge(&world, &boss, finding, false).await.unwrap();
+    // Not even if the rule bans by itself.
+    set_rule(&world, "pushing", "active", "permanent_ban", None).await;
+    run(
+        &world,
+        "UPDATE antiabuse_findings SET action = 'permanent_ban'",
+    )
+    .await;
+    assert_eq!(pass(&world).await.bans, 0);
+    let case_id = world.number("SELECT id FROM moderation_cases").await;
+    let decision = StaffChange::DecideCase {
+        case_id,
+        decision: platform_db::CaseDecision::NoAction,
+    };
+    change(&world, &boss, decision).await.unwrap();
+    assert_eq!(
+        judge(&world, &boss, finding, true).await,
+        Err(StaffError::Conflict("case_closed"))
+    );
+}
+
+/// The way around the pushing rule: into the treasury, and out by somebody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn resources_passed_on_by_a_treasury_are_flagged_and_never_ban() {
+    use game_alliance::AllianceRank;
+    use platform_db::{AllianceFoundInput, CargoShips, TreasuryMove};
+    let world = default_world().await;
+    let database = &world.database;
+    let (giver, taker) = (&world.attacker, &world.defender);
+    let alliance = database
+        .found_alliance(
+            giver.user_id,
+            &AllianceFoundInput {
+                name: "Two of a kind".to_string(),
+                tag: "TWO".to_string(),
+                description: String::new(),
+                planet_id: giver.planet_id,
+            },
+        )
+        .await
+        .unwrap();
+    let application = database
+        .apply_to_alliance(taker.user_id, alliance, "Hello")
+        .await
+        .unwrap();
+    database
+        .answer_alliance_application(giver.user_id, application, true)
+        .await
+        .unwrap();
+    database
+        .change_alliance_rank(giver.user_id, taker.user_id, AllianceRank::Leader)
+        .await
+        .unwrap();
+    run(&world, "UPDATE planets SET large_cargo = 1000").await;
+    let carry = |player: &Player, direction, metal| {
+        let input = platform_db::TreasuryMoveInput {
+            command_id: platform_auth::generate_secure_id()[..20].to_string(),
+            planet_id: player.planet_id,
+            metal,
+            crystal: 0,
+            deuterium: 0,
+            ships: CargoShips {
+                small_cargo: 0,
+                large_cargo: 50,
+            },
+        };
+        let (world, user_id) = (&world, player.user_id);
+        async move {
+            world
+                .database
+                .move_alliance_treasury(user_id, direction, &input)
+                .await
+                .unwrap();
+            world.make_due().await;
+            world.tick().await;
+        }
+    };
+    carry(giver, TreasuryMove::Deposit, 300_000).await;
+    assert_eq!(
+        pass(&world).await,
+        AntiabusePass::default(),
+        "a deposit is no breach"
+    );
+    carry(giver, TreasuryMove::Withdrawal, 100_000).await;
+    assert_eq!(
+        pass(&world).await,
+        AntiabusePass::default(),
+        "nor is taking back what is one's own"
+    );
+    carry(taker, TreasuryMove::Withdrawal, 200_000).await;
+    let done = pass(&world).await;
+    assert_eq!((done.findings, done.bans), (1, 0), "{done:?}");
+    assert_eq!(
+        text(
+            &world,
+            "SELECT rule_key || ' ' || user_id || ' ' || other_id || ' ' || severity || ' '
+                    || action || ' ' || (evidence->>'sentValue') || ' '
+                    || (evidence->>'withdrawals') || ' ' || (case_id IS NOT NULL)
+             FROM antiabuse_findings"
+        )
+        .await,
+        format!(
+            "alliance_treasury {} {} 3 flag {} 1 true",
+            taker.user_id,
+            giver.user_id,
+            200_000 * game_marketplace::Resource::Metal.unit_value()
+        )
+    );
+    assert_eq!(pass(&world).await, AntiabusePass::default(), "once");
+    // Nobody can make it ban or count by itself.
+    for wrong in ["'temporary_ban', 1, FALSE", "'flag', NULL, TRUE"] {
+        let refused = world
+            .client
+            .batch_execute(&format!(
+                "INSERT INTO antiabuse_rule_versions (rule_key, version, mode, severity,
+                        window_hours, params, reason, action, ban_hours, strong_evidence)
+                 VALUES ('alliance_treasury', 9, 'active', 3, 24, '{{}}', 'x', {wrong})"
+            ))
+            .await;
+        assert!(refused.is_err(), "{wrong}");
+    }
+}
+
+/// Equal orders that wait in a shipyard start one after the other like a clock.
+/// Only when the player gave them says anything about the player.
+#[tokio::test(flavor = "multi_thread")]
+async fn orders_that_start_by_themselves_are_not_automation() {
+    let world = default_world().await;
+    run(
+        &world,
+        &format!(
+            "INSERT INTO shipyard_queue (planet_id, unit_type, quantity, start_time, end_time,
+                    metal_cost, crystal_cost, deuterium_cost, status, ordered_at)
+             SELECT {}, 'light_fighter', 1, now() - i * INTERVAL '20 minutes',
+                    now() - (i - 1) * INTERVAL '20 minutes', 0, 0, 0, 'completed',
+                    now() - INTERVAL '3 days' + i * INTERVAL '7 seconds'
+             FROM generate_series(1, 200) AS i",
+            world.attacker.planet_id
+        ),
+    )
+    .await;
+    assert_eq!(pass(&world).await, AntiabusePass::default());
+    // The same rhythm, but of orders.
+    run(
+        &world,
+        "UPDATE shipyard_queue SET ordered_at = start_time AT TIME ZONE current_setting('TimeZone')",
+    )
+    .await;
+    assert_eq!(pass(&world).await.findings, 1);
+    assert_eq!(
+        text(
+            &world,
+            "SELECT rule_key || ' ' || is_strong FROM antiabuse_findings"
+        )
+        .await,
+        "automation true"
     );
 }
 

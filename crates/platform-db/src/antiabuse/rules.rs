@@ -19,7 +19,7 @@ impl RuleSet {
 }
 
 const VERSIONS: &str = "SELECT rule_key, version, mode, action, severity, window_hours, ban_hours,
-        params, is_reset, changed_by, reason,
+        strong_evidence, params, is_reset, changed_by, reason,
         EXTRACT(EPOCH FROM changed_at)::BIGINT AS changed_at
      FROM antiabuse_rule_versions";
 
@@ -41,6 +41,7 @@ fn stored_rule(row: &tokio_postgres::Row) -> Option<Rule> {
             severity: row.get("severity"),
             window_hours: row.get("window_hours"),
             ban_hours: row.get("ban_hours"),
+            strong_evidence: row.get("strong_evidence"),
             params: serde_json::from_value(row.get("params")).ok()?,
         }
     };
@@ -135,8 +136,8 @@ pub(crate) async fn store_rule(
         .execute(
             "INSERT INTO antiabuse_rule_versions
                 (rule_key, version, mode, action, severity, window_hours, ban_hours, params,
-                 is_reset, changed_by, reason)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 is_reset, changed_by, reason, strong_evidence)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             &[
                 &after.key.as_str(),
                 &after.version,
@@ -149,6 +150,7 @@ pub(crate) async fn store_rule(
                 &is_reset,
                 &staff_id,
                 &reason,
+                &after.strong_evidence,
             ],
         )
         .await?;
@@ -174,6 +176,7 @@ impl Database {
                 json!({
                     "rule": rules.get(*key),
                     "default": Rule::default_for(*key),
+                    "canBeStrong": key.can_be_strong(),
                     "params": key.params().iter().map(|spec| json!({
                         "name": spec.name, "default": spec.default,
                         "min": spec.min, "max": spec.max,
