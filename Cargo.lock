@@ -277,6 +277,7 @@ dependencies = [
  "futures-util",
  "game-antiabuse",
  "game-chat",
+ "game-leaderboard",
  "game-universe",
  "hyper 0.14.32",
  "platform-auth",
@@ -344,6 +345,7 @@ dependencies = [
  "game-economy",
  "game-fleet",
  "game-galaxy",
+ "game-leaderboard",
  "game-messaging",
  "game-notifications",
  "game-planet-visuals",
@@ -362,6 +364,7 @@ dependencies = [
  "platform-observability",
  "platform-policy",
  "platform-testkit",
+ "redis",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
@@ -2223,9 +2226,6 @@ dependencies = [
 [[package]]
 name = "game-achievements"
 version = "0.1.0"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "game-acs"
@@ -4092,6 +4092,7 @@ dependencies = [
  "adapter-provider-payments",
  "base64 0.22.1",
  "deadpool-postgres",
+ "game-achievements",
  "game-alliance",
  "game-antiabuse",
  "game-chat",
@@ -4100,6 +4101,7 @@ dependencies = [
  "game-espionage",
  "game-fleet",
  "game-galaxy",
+ "game-leaderboard",
  "game-marketplace",
  "game-messaging",
  "game-moon",

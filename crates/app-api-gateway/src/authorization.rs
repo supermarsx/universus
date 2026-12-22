@@ -232,12 +232,13 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         }
     }
 
-    let mut response = next.run(request).await;
-    if is_view {
-        response
-            .headers_mut()
-            .insert(VIEW_HEADER, HeaderValue::from_static("read-only"));
+    if !is_view {
+        return next.run(request).await;
     }
+    let mut response = platform_db::looking_only(next.run(request)).await;
+    response
+        .headers_mut()
+        .insert(VIEW_HEADER, HeaderValue::from_static("read-only"));
     response
 }
 

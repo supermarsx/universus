@@ -61,7 +61,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 12] = [
+pub const JOBS: [Job; 13] = [
     queues::JOB,
     fleet::JOB,
     fleet::MOON_DESTROY_JOB,
@@ -71,6 +71,7 @@ pub const JOBS: [Job; 12] = [
     market::JOB,
     merges::JOB,
     rankings::JOB,
+    rankings::ACHIEVEMENTS_JOB,
     payments::JOB,
     anticheat::JOB,
     staff::JOB,

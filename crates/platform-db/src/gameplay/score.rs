@@ -47,15 +47,14 @@ impl Database {
         let Some(user_id) = parse_optional_id(user_id) else {
             return Ok(None);
         };
+        let rank = self
+            .player_standing(user_id)
+            .await?
+            .and_then(|standing| standing.ranks[0]);
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query_opt(
-                "SELECT
-                    (1 + (
-                        SELECT COUNT(*) FROM player_scores other
-                        WHERE other.total_score > score.total_score
-                    ))::BIGINT AS rank,
-                    alliance.tag AS alliance_tag
+                "SELECT alliance.tag AS alliance_tag
                  FROM users account
                  JOIN player_scores score ON score.user_id = account.id
                  LEFT JOIN alliances alliance ON alliance.id = account.alliance_id
@@ -65,7 +64,7 @@ impl Database {
             .await
             .map(|row| {
                 row.map(|row| GameplayProfileMetaRow {
-                    rank: row.get("rank"),
+                    rank,
                     alliance_tag: row.get("alliance_tag"),
                 })
             })

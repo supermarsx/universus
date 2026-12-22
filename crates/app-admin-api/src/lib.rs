@@ -6,6 +6,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
+pub mod achievements;
 pub mod ads;
 pub mod anticheat;
 pub mod audit;
@@ -45,6 +46,7 @@ pub const PUBLIC_POLICIES: &[RoutePolicy] = &[
 pub fn route_policies() -> Vec<RoutePolicy> {
     [
         PUBLIC_POLICIES,
+        achievements::POLICIES,
         ads::POLICIES,
         anticheat::POLICIES,
         audit::POLICIES,
@@ -71,6 +73,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
 /// the database role once more behind it.
 pub fn build_router(state: AppState) -> Router {
     let admin_router = Router::new()
+        .merge(achievements::router())
         .merge(ads::router())
         .merge(anticheat::router())
         .merge(audit::router())

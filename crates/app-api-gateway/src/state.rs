@@ -12,7 +12,6 @@ use players::GameState;
 use shards::ShardState;
 
 pub use analytics::*;
-pub use players::*;
 pub use shards::*;
 pub use themes::*;
 

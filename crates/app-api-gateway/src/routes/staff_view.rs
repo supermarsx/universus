@@ -41,6 +41,10 @@ pub const POLICIES: &[RouteAuthorization] = &[
 const READABLE: &[&str] = &[
     "/api/auth/staff-view",
     "/api/users/me",
+    "/api/users/:user_id/profile",
+    "/api/leaderboard",
+    "/api/leaderboard/players",
+    "/api/leaderboard/alliances",
     "/api/account/resources",
     "/api/account/vacation",
     "/api/meta/balance",

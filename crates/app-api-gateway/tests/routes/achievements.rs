@@ -1,61 +1,29 @@
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use tower::ServiceExt;
+//! Without a database. With one, see `rankings_postgres.rs`.
 
-use super::*;
+use axum::http::StatusCode;
+
+use super::leaderboard::status;
 
 #[tokio::test]
-async fn achievements_routes_and_awards_work() {
-    let app = build_router(TEST_SERVICE_NAME);
-
-    let public_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/achievements")
-                .method("GET")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(public_response.status(), StatusCode::OK);
-    let public_body = response_json(public_response).await;
-    assert_eq!(public_body["success"], true);
-    assert!(public_body["data"].is_array());
-
-    let award_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/achievements/user/17/achievements/1")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(award_response.status(), StatusCode::OK);
-    let award_body = response_json(award_response).await;
-    assert_eq!(award_body["success"], true);
-    assert_eq!(award_body["data"]["success"], true);
-
-    let user_achievements_response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/achievements/user/17/achievements")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(user_achievements_response.status(), StatusCode::OK);
-    let user_achievements_body = response_json(user_achievements_response).await;
-    assert_eq!(user_achievements_body["success"], true);
-    assert!(user_achievements_body["data"].is_array());
-    assert_eq!(user_achievements_body["data"][0]["id"], 1);
-    assert_eq!(user_achievements_body["data"][0]["progress"], 1);
+async fn achievements_are_never_invented() {
+    for (uri, needs_player) in [
+        ("/api/achievements", false),
+        ("/api/achievements/badges", false),
+        ("/api/achievements/rewards", false),
+        ("/api/achievements/ladders", true),
+        ("/api/achievements/ladders/1", true),
+        ("/api/achievements/hall-of-fame", true),
+    ] {
+        let without = if needs_player {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
+        assert_eq!(status(uri, false).await, without, "{uri}");
+        assert_eq!(
+            status(uri, true).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{uri}"
+        );
+    }
 }

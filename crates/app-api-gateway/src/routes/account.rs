@@ -90,7 +90,8 @@ struct AccountProfile {
     id: String,
     username: String,
     email: String,
-    rank: i64,
+    /// Among the players of the same universe; `null` for who is not ranked.
+    rank: Option<i64>,
     alliance_tag: String,
 }
 
@@ -525,7 +526,7 @@ async fn account_profile_handler(
                         Err(_) => return repository_unavailable(),
                     }
                 }
-                None => (0, String::new()),
+                None => (None, String::new()),
             };
             success(AccountProfile {
                 id: account.id,

@@ -12,7 +12,7 @@ use super::buildings::open_building_levels;
 use super::effects::{load_work_speeds, GameplayWorkSpeeds};
 use super::research::{map_research_row, network_laboratories, research_select_sql, Laboratory};
 use super::settle::{
-    lock_planet, map_planet_row, planet_select_sql, read_materialization_error, ON_VACATION,
+    finish_read, lock_planet, map_planet_row, planet_select_sql, read_materialization_error, ON_VACATION,
 };
 use super::site::Site;
 use super::types::{
@@ -192,10 +192,7 @@ impl Database {
             Err(GameplayWriteError::NotFound) => return Ok(None),
             Err(error) => return Err(read_materialization_error(error)),
         };
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
+        finish_read(transaction).await?;
         Ok(Some(context))
     }
 

@@ -1,1 +1,671 @@
-//! Rankings. No code yet.
+//! Rankings and what others see of a player (RNK-001 to RNK-010).
+//!
+//! PostgreSQL calculates every order from `player_scores`. A cache may keep an
+//! order, which is only who stands where, with the snapshot it was read in.
+//! Names and scores always come from here, and an order that is not current any
+//! more is not used, so the answer is the same with and without a cache.
+
+mod recount;
+
+pub use recount::*;
+
+use game_leaderboard::{page_of_rank, Board, ScoreCategory, MAX_PAGE_SIZE};
+use tokio_postgres::{IsolationLevel, Row, Transaction};
+
+use crate::achievements::badge_row;
+use crate::{BadgeRow, Database, DbResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RankingQuery {
+    pub universe_id: i64,
+    pub board: Board,
+    pub category: ScoreCategory,
+    /// From 1. `None` is the page with the viewer, or the first one.
+    pub page: Option<i64>,
+    pub page_size: i64,
+    /// Whose own place to add; on the alliance board that of the alliance.
+    pub viewer: Option<i32>,
+}
+
+/// Points per category in the order of [`ScoreCategory::ALL`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Scores {
+    pub total: i64,
+    pub economy: i64,
+    pub research: i64,
+    pub military: i64,
+}
+
+impl Scores {
+    pub const fn get(&self, category: ScoreCategory) -> i64 {
+        match category {
+            ScoreCategory::Total => self.total,
+            ScoreCategory::Economy => self.economy,
+            ScoreCategory::Research => self.research,
+            ScoreCategory::Military => self.military,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankingEntry {
+    pub rank: i64,
+    /// Of the player or the alliance.
+    pub id: i32,
+    pub name: String,
+    /// Of an alliance its own, of a player that of the alliance.
+    pub alliance: Option<(i32, String)>,
+    pub scores: Scores,
+    /// Rank in the last daily snapshot before today.
+    pub previous_rank: Option<i32>,
+    pub on_vacation: bool,
+    /// Only of an alliance.
+    pub members: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankingPage {
+    pub entries: Vec<RankingEntry>,
+    pub page: i64,
+    pub total: i64,
+    /// `None` if the viewer is not ranked.
+    pub own_rank: Option<i64>,
+}
+
+/// Everybody who is ranked, best first, and the moment for which that is true.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankingOrder {
+    pub snapshot: String,
+    pub ids: Vec<i32>,
+}
+
+/// Part of an order that a cache returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedRanking {
+    pub snapshot: String,
+    pub total: i64,
+    /// Rank of the viewer, or of their alliance.
+    pub own_rank: Option<i64>,
+    pub page: i64,
+    pub ids: Vec<i32>,
+}
+
+/// Where a player stands in each category; ranks are `None` if not ranked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerStanding {
+    pub scores: Scores,
+    pub ranks: [Option<i64>; 4],
+}
+
+/// What any player of the universe may see (RNK-009). Nothing private belongs
+/// in here: no address, no sign-in time and no location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerProfileRow {
+    pub id: i32,
+    pub username: String,
+    pub alliance: Option<(i32, String, String)>,
+    pub on_vacation: bool,
+    pub standing: PlayerStanding,
+    pub achievement_points: i64,
+    pub achievements_earned: i64,
+    /// Up to three, chosen by the player.
+    pub badges: Vec<BadgeRow>,
+}
+
+/// The player's own account, for `/api/users/me`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnAccountRow {
+    pub id: i32,
+    pub universe_id: i64,
+    pub username: String,
+    pub email: String,
+    pub dark_matter: i64,
+    /// Column of `research` and level.
+    pub research: serde_json::Value,
+}
+
+/// One day of the history of a player or an alliance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankingDay {
+    pub day: String,
+    pub scores: Scores,
+    pub ranks: [Option<i32>; 4],
+}
+
+/// `id`, `points` and `rank` of everybody on a board; `$1` is the universe.
+/// Equal scores: who reached the score first is first (RNK-005).
+fn order_sql(board: Board, category: ScoreCategory) -> String {
+    let category = category.key();
+    match board {
+        Board::Players => format!(
+            "SELECT score.user_id AS id,
+                    ROW_NUMBER() OVER (ORDER BY score.{category}_score DESC,
+                                       score.{category}_reached_at, score.user_id) AS rank
+             FROM ranked_accounts AS ranked
+             JOIN player_scores AS score ON score.user_id = ranked.user_id
+             WHERE ranked.universe_id = $1"
+        ),
+        // All members count, whether they are ranked themselves or not (RNK-004).
+        Board::Alliances => format!(
+            "SELECT alliance.id,
+                    ROW_NUMBER() OVER (ORDER BY SUM(score.{category}_score) DESC,
+                                       MAX(score.{category}_reached_at), alliance.id) AS rank
+             FROM alliances AS alliance
+             JOIN users AS founder ON founder.id = alliance.founder_id
+             JOIN alliance_members AS member ON member.alliance_id = alliance.id
+             JOIN player_scores AS score ON score.user_id = member.user_id
+             WHERE founder.universe_id = $1 AND alliance.disbanded_at IS NULL
+             GROUP BY alliance.id"
+        ),
+    }
+}
+
+impl Database {
+    /// A page of a ranking, calculated now.
+    pub async fn ranking_page(&self, query: &RankingQuery) -> DbResult<RankingPage> {
+        let size = query.page_size.clamp(1, MAX_PAGE_SIZE);
+        let mut client = self.pool.get().await.map_err(text)?;
+        let transaction = read_only(&mut client).await?;
+        let own_id = own_id(&transaction, query).await?;
+        let row = transaction
+            .query_one(
+                &format!(
+                    "WITH board AS MATERIALIZED ({order}),
+                     summary AS MATERIALIZED (
+                         SELECT COUNT(*) AS total,
+                                MAX(rank) FILTER (WHERE id = $2::INTEGER) AS own_rank FROM board
+                     ),
+                     wanted AS (
+                         SELECT GREATEST(COALESCE($3::BIGINT, (own_rank - 1) / $4 + 1, 1), 1)
+                             AS page
+                         FROM summary
+                     )
+                     SELECT summary.total, summary.own_rank, wanted.page,
+                            ARRAY(SELECT id FROM board
+                                  WHERE rank > (wanted.page - 1) * $4
+                                    AND rank <= wanted.page * $4
+                                  ORDER BY rank) AS ids
+                     FROM summary, wanted",
+                    order = order_sql(query.board, query.category)
+                ),
+                &[
+                    &query.universe_id,
+                    &own_id,
+                    &page_in_range(query.page),
+                    &size,
+                ],
+            )
+            .await
+            .map_err(text)?;
+        let page = row.get("page");
+        let ids: Vec<i32> = row.get("ids");
+        Ok(RankingPage {
+            entries: entries(&transaction, query, &ids, (page - 1) * size).await?,
+            page,
+            total: row.get("total"),
+            own_rank: row.get("own_rank"),
+        })
+    }
+
+    /// The same page from a cached order, or `None` if that is out of date.
+    pub async fn ranking_page_from_cache(
+        &self,
+        query: &RankingQuery,
+        cached: &CachedRanking,
+    ) -> DbResult<Option<RankingPage>> {
+        let size = query.page_size.clamp(1, MAX_PAGE_SIZE);
+        let mut client = self.pool.get().await.map_err(text)?;
+        let transaction = read_only(&mut client).await?;
+        let is_current: bool = transaction
+            .query_one(
+                "SELECT ranking_order_is_current($1::TEXT::PG_SNAPSHOT) AS yes",
+                &[&cached.snapshot],
+            )
+            .await
+            .map_err(text)?
+            .get("yes");
+        if !is_current {
+            return Ok(None);
+        }
+        let entries = entries(&transaction, query, &cached.ids, (cached.page - 1) * size).await?;
+        // Never a hole: an id without a row was not from this database.
+        if entries.len() != cached.ids.len() {
+            return Ok(None);
+        }
+        Ok(Some(RankingPage {
+            entries,
+            page: cached.page,
+            total: cached.total,
+            own_rank: cached.own_rank,
+        }))
+    }
+
+    /// The whole order, for a cache.
+    pub async fn ranking_order(
+        &self,
+        universe_id: i64,
+        board: Board,
+        category: ScoreCategory,
+    ) -> DbResult<RankingOrder> {
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client
+            .query_one(
+                &format!(
+                    "SELECT pg_current_snapshot()::TEXT AS snapshot,
+                            ARRAY(SELECT id FROM ({}) AS board ORDER BY rank) AS ids",
+                    order_sql(board, category)
+                ),
+                &[&universe_id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(RankingOrder {
+            snapshot: row.get("snapshot"),
+            ids: row.get("ids"),
+        })
+    }
+
+    /// On the alliance board the own place is that of the alliance.
+    pub async fn own_ranking_id(&self, query: &RankingQuery) -> DbResult<Option<i32>> {
+        let mut client = self.pool.get().await.map_err(text)?;
+        let transaction = read_only(&mut client).await?;
+        own_id(&transaction, query).await
+    }
+
+    /// Scores and ranks of one player, by one look at the universe.
+    pub async fn player_standing(&self, user_id: i32) -> DbResult<Option<PlayerStanding>> {
+        let mut client = self.pool.get().await.map_err(text)?;
+        let transaction = read_only(&mut client).await?;
+        standing(&transaction, user_id).await
+    }
+
+    /// `None` for an account of another universe and for one that is erased,
+    /// being erased, deleted or restricted. The player always sees the own one.
+    pub async fn player_profile(
+        &self,
+        universe_id: i64,
+        user_id: i32,
+        viewer: i32,
+    ) -> DbResult<Option<PlayerProfileRow>> {
+        let mut client = self.pool.get().await.map_err(text)?;
+        let transaction = read_only(&mut client).await?;
+        let Some(row) = transaction
+            .query_opt(
+                "SELECT account.id, account.username, account.vacation_mode,
+                        alliance.id AS alliance_id, alliance.tag, alliance.name,
+                        COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number
+                 FROM users AS account
+                 LEFT JOIN alliance_members AS member ON member.user_id = account.id
+                 LEFT JOIN alliances AS alliance
+                     ON alliance.id = member.alliance_id AND alliance.disbanded_at IS NULL
+                 LEFT JOIN LATERAL (
+                     SELECT SUM(points)::BIGINT AS points, COUNT(*) AS number
+                     FROM user_achievements
+                     WHERE user_id = account.id AND unlocked_at IS NOT NULL
+                 ) AS earned ON TRUE
+                 WHERE account.id = $1 AND account.universe_id = $2
+                   AND account.privacy_erased_at IS NULL
+                   AND (account.id = $3 OR (
+                       NOT account.privacy_erasure_pending
+                       AND NOT account.privacy_restriction_active
+                       AND account.deleted_at IS NULL
+                       AND account.account_status IS DISTINCT FROM 'deleted'))",
+                &[&user_id, &universe_id, &viewer],
+            )
+            .await
+            .map_err(text)?
+        else {
+            return Ok(None);
+        };
+        let badges = transaction
+            .query(
+                "SELECT badges.id, badges.code, badges.name, badges.description,
+                        EXTRACT(EPOCH FROM mine.earned_at)::BIGINT AS earned_at, mine.display_slot
+                 FROM user_badges AS mine JOIN badges ON badges.id = mine.badge_id
+                 WHERE mine.user_id = $1 AND mine.display_slot IS NOT NULL
+                 ORDER BY mine.display_slot",
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(Some(PlayerProfileRow {
+            id: row.get("id"),
+            username: row.get("username"),
+            alliance: row
+                .get::<_, Option<i32>>("alliance_id")
+                .map(|id| (id, row.get("tag"), row.get("name"))),
+            on_vacation: row.get("vacation_mode"),
+            standing: standing(&transaction, user_id).await?.unwrap_or_default(),
+            achievement_points: row.get("points"),
+            achievements_earned: row.get("number"),
+            badges: badges.iter().map(badge_row).collect(),
+        }))
+    }
+
+    pub async fn own_account(&self, user_id: i32) -> DbResult<Option<OwnAccountRow>> {
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client
+            .query_opt(
+                "SELECT account.id, account.universe_id, account.username, account.email,
+                        COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
+                        COALESCE(to_jsonb(research) - 'user_id' - 'created_at', '{}') AS research
+                 FROM users AS account LEFT JOIN research ON research.user_id = account.id
+                 WHERE account.id = $1 AND account.privacy_erased_at IS NULL",
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(row.map(|row| OwnAccountRow {
+            id: row.get("id"),
+            universe_id: row.get("universe_id"),
+            username: row.get("username"),
+            email: row.get("email"),
+            dark_matter: row.get("dark_matter"),
+            research: row.get("research"),
+        }))
+    }
+
+    /// Stores today's scores and ranks of every universe unless that is done,
+    /// and deletes what is older than six months (RNK-007). Returns the rows
+    /// added.
+    pub async fn take_ranking_snapshot(&self) -> DbResult<u64> {
+        let client = self.pool.get().await.map_err(text)?;
+        let place = |category: &str, partition: &str| {
+            format!(
+                "ROW_NUMBER() OVER ({partition} ORDER BY {category}_score DESC,
+                                    {category}_reached_at, id)"
+            )
+        };
+        let ranks = |partition: &str| {
+            ScoreCategory::ALL
+                .map(|category| place(category.key(), partition))
+                .join(", ")
+        };
+        let players = client
+            .execute(
+                &format!(
+                    "WITH source AS (
+                         SELECT score.*, score.user_id AS id, account.universe_id,
+                                ranked.user_id IS NOT NULL AS is_ranked
+                         FROM player_scores AS score
+                         JOIN users AS account ON account.id = score.user_id
+                             AND account.privacy_erased_at IS NULL
+                         LEFT JOIN ranked_accounts AS ranked ON ranked.user_id = score.user_id
+                         WHERE NOT EXISTS (
+                             SELECT 1 FROM player_ranking_history
+                             WHERE taken_on = (now() AT TIME ZONE 'UTC')::DATE)
+                     ), places (id, total, economy, research, military) AS (
+                         SELECT id, {} FROM source WHERE is_ranked
+                     )
+                     INSERT INTO player_ranking_history
+                     SELECT source.id, (now() AT TIME ZONE 'UTC')::DATE, total_score,
+                            economy_score, research_score, military_score,
+                            places.total, places.economy, places.research, places.military
+                     FROM source
+                     LEFT JOIN places ON places.id = source.id
+                     ORDER BY source.id
+                     ON CONFLICT DO NOTHING",
+                    ranks("PARTITION BY universe_id")
+                ),
+                &[],
+            )
+            .await
+            .map_err(text)?;
+        let sums = ScoreCategory::ALL
+            .map(|category| {
+                let key = category.key();
+                format!(
+                    "SUM(score.{key}_score)::BIGINT AS {key}_score,
+                     MAX(score.{key}_reached_at) AS {key}_reached_at"
+                )
+            })
+            .join(", ");
+        let alliances = client
+            .execute(
+                &format!(
+                    "INSERT INTO alliance_ranking_history
+                     SELECT id, (now() AT TIME ZONE 'UTC')::DATE, members, total_score,
+                            economy_score, research_score, military_score, {}
+                     FROM (
+                         SELECT alliance.id, founder.universe_id, COUNT(*) AS members, {sums}
+                         FROM alliances AS alliance
+                         JOIN users AS founder ON founder.id = alliance.founder_id
+                         JOIN alliance_members AS member ON member.alliance_id = alliance.id
+                         JOIN player_scores AS score ON score.user_id = member.user_id
+                         WHERE alliance.disbanded_at IS NULL AND NOT EXISTS (
+                             SELECT 1 FROM alliance_ranking_history
+                             WHERE taken_on = (now() AT TIME ZONE 'UTC')::DATE)
+                         GROUP BY alliance.id, founder.universe_id
+                     ) AS source
+                     ON CONFLICT DO NOTHING",
+                    ranks("PARTITION BY universe_id")
+                ),
+                &[],
+            )
+            .await
+            .map_err(text)?;
+        for table in ["player_ranking_history", "alliance_ranking_history"] {
+            client
+                .execute(
+                    &format!(
+                        "DELETE FROM {table}
+                         WHERE taken_on < (now() AT TIME ZONE 'UTC')::DATE - INTERVAL '6 months'"
+                    ),
+                    &[],
+                )
+                .await
+                .map_err(text)?;
+        }
+        // A cache keeps an order for minutes.
+        client
+            .execute(
+                "DELETE FROM ranking_changes WHERE created_at < now() - INTERVAL '1 day'",
+                &[],
+            )
+            .await
+            .map_err(text)?;
+        Ok(players + alliances)
+    }
+
+    /// Oldest first, at most six months. For an alliance, `id` is its number.
+    pub async fn ranking_history(&self, board: Board, id: i32) -> DbResult<Vec<RankingDay>> {
+        let (table, key) = match board {
+            Board::Players => ("player_ranking_history", "user_id"),
+            Board::Alliances => ("alliance_ranking_history", "alliance_id"),
+        };
+        let client = self.pool.get().await.map_err(text)?;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT taken_on::TEXT AS day, total_score, economy_score, research_score,
+                            military_score, total_rank, economy_rank, research_rank, military_rank
+                     FROM {table} WHERE {key} = $1 ORDER BY taken_on"
+                ),
+                &[&id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(rows
+            .iter()
+            .map(|row| RankingDay {
+                day: row.get("day"),
+                scores: scores_of(row),
+                ranks: ScoreCategory::ALL
+                    .map(|category| row.get(format!("{}_rank", category.key()).as_str())),
+            })
+            .collect())
+    }
+}
+
+/// All statements see the same moment.
+async fn read_only<'a>(
+    client: &'a mut deadpool_postgres::Client,
+) -> DbResult<deadpool_postgres::Transaction<'a>> {
+    client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .map_err(text)
+}
+
+/// Far beyond any ranking, and small enough to multiply.
+fn page_in_range(page: Option<i64>) -> Option<i64> {
+    page.map(|page| page.clamp(1, 1_000_000_000))
+}
+
+async fn own_id(transaction: &Transaction<'_>, query: &RankingQuery) -> DbResult<Option<i32>> {
+    match (query.board, query.viewer) {
+        (_, None) => Ok(None),
+        (Board::Players, viewer) => Ok(viewer),
+        (Board::Alliances, Some(viewer)) => transaction
+            .query_opt(
+                "SELECT alliance_id FROM alliance_members WHERE user_id = $1",
+                &[&viewer],
+            )
+            .await
+            .map(|row| row.map(|row| row.get("alliance_id")))
+            .map_err(text),
+    }
+}
+
+/// The rows of these players or alliances, the first with rank `before + 1`.
+async fn entries(
+    transaction: &Transaction<'_>,
+    query: &RankingQuery,
+    ids: &[i32],
+    before: i64,
+) -> DbResult<Vec<RankingEntry>> {
+    let category = query.category.key();
+    let sql = match query.board {
+        Board::Players => format!(
+            "SELECT wanted.place, account.id, account.username AS name,
+                    alliance.id AS alliance_id, alliance.tag, score.total_score,
+                    score.economy_score, score.research_score, score.military_score,
+                    account.vacation_mode, NULL::BIGINT AS members, past.rank AS previous_rank
+             FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
+             JOIN users AS account ON account.id = wanted.id
+             JOIN player_scores AS score ON score.user_id = wanted.id
+             LEFT JOIN alliance_members AS member ON member.user_id = wanted.id
+             LEFT JOIN alliances AS alliance
+                 ON alliance.id = member.alliance_id AND alliance.disbanded_at IS NULL
+             LEFT JOIN LATERAL (
+                 SELECT {category}_rank AS rank FROM player_ranking_history
+                 WHERE user_id = wanted.id AND taken_on < (now() AT TIME ZONE 'UTC')::DATE
+                 ORDER BY taken_on DESC LIMIT 1
+             ) AS past ON TRUE
+             ORDER BY wanted.place"
+        ),
+        Board::Alliances => format!(
+            "SELECT wanted.place, alliance.id, alliance.name, alliance.id AS alliance_id,
+                    alliance.tag, sums.*, FALSE AS vacation_mode, past.rank AS previous_rank
+             FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
+             JOIN alliances AS alliance ON alliance.id = wanted.id
+             JOIN LATERAL (
+                 SELECT SUM(score.total_score)::BIGINT AS total_score,
+                        SUM(score.economy_score)::BIGINT AS economy_score,
+                        SUM(score.research_score)::BIGINT AS research_score,
+                        SUM(score.military_score)::BIGINT AS military_score,
+                        COUNT(*) AS members
+                 FROM alliance_members AS member
+                 JOIN player_scores AS score ON score.user_id = member.user_id
+                 WHERE member.alliance_id = wanted.id
+             ) AS sums ON sums.members > 0
+             LEFT JOIN LATERAL (
+                 SELECT {category}_rank AS rank FROM alliance_ranking_history
+                 WHERE alliance_id = wanted.id AND taken_on < (now() AT TIME ZONE 'UTC')::DATE
+                 ORDER BY taken_on DESC LIMIT 1
+             ) AS past ON TRUE
+             ORDER BY wanted.place"
+        ),
+    };
+    let rows = transaction.query(&sql, &[&ids]).await.map_err(text)?;
+    Ok(rows
+        .iter()
+        .map(|row| RankingEntry {
+            rank: before + row.get::<_, i64>("place"),
+            id: row.get("id"),
+            name: row.get("name"),
+            alliance: row
+                .get::<_, Option<i32>>("alliance_id")
+                .map(|id| (id, row.get("tag"))),
+            scores: scores_of(row),
+            previous_rank: row.get("previous_rank"),
+            on_vacation: row.get("vacation_mode"),
+            members: row.get("members"),
+        })
+        .collect())
+}
+
+async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Option<PlayerStanding>> {
+    let ahead = ScoreCategory::ALL
+        .map(|category| {
+            let key = category.key();
+            format!(
+                "COUNT(*) FILTER (WHERE score.{key}_score > mine.{key}_score
+                     OR (score.{key}_score = mine.{key}_score
+                         AND (score.{key}_reached_at, score.user_id)
+                             < (mine.{key}_reached_at, mine.user_id))) AS {key}_ahead"
+            )
+        })
+        .join(", ");
+    let Some(row) = transaction
+        .query_opt(
+            &format!(
+                "SELECT mine.total_score, mine.economy_score, mine.research_score,
+                        mine.military_score, ahead.*,
+                        EXISTS (SELECT 1 FROM ranked_accounts WHERE user_id = mine.user_id)
+                            AS is_ranked
+                 FROM player_scores AS mine
+                 JOIN users AS account ON account.id = mine.user_id
+                 JOIN LATERAL (
+                     SELECT {ahead}
+                     FROM ranked_accounts AS ranked
+                     JOIN player_scores AS score ON score.user_id = ranked.user_id
+                     WHERE ranked.universe_id = account.universe_id
+                 ) AS ahead ON TRUE
+                 WHERE mine.user_id = $1"
+            ),
+            &[&user_id],
+        )
+        .await
+        .map_err(text)?
+    else {
+        return Ok(None);
+    };
+    let is_ranked: bool = row.get("is_ranked");
+    Ok(Some(PlayerStanding {
+        scores: scores_of(&row),
+        ranks: ScoreCategory::ALL.map(|category| {
+            is_ranked.then(|| 1 + row.get::<_, i64>(format!("{}_ahead", category.key()).as_str()))
+        }),
+    }))
+}
+
+fn scores_of(row: &Row) -> Scores {
+    Scores {
+        total: row.get("total_score"),
+        economy: row.get("economy_score"),
+        research: row.get("research_score"),
+        military: row.get("military_score"),
+    }
+}
+
+/// The page a cached order has to be read at.
+pub fn wanted_ranking_page(query: &RankingQuery, own_rank: Option<i64>) -> i64 {
+    let size = query.page_size.clamp(1, MAX_PAGE_SIZE);
+    page_in_range(query.page)
+        .or_else(|| own_rank.map(|rank| page_of_rank(rank, size)))
+        .unwrap_or(1)
+}
+
+fn text(error: impl std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text = format!("{text}: {error}");
+        cause = error.source();
+    }
+    text
+}

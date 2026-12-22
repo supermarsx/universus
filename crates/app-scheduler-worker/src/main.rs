@@ -724,6 +724,7 @@ mod tests {
                 "scheduler.market",
                 "scheduler.universe_merge",
                 "scheduler.rankings",
+                "scheduler.achievements",
                 "scheduler.payments",
                 "scheduler.anticheat",
                 "scheduler.staff",

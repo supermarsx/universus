@@ -332,7 +332,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
             .unwrap()
             .unwrap()
             .rank,
-        1
+        Some(1)
     );
     let first_planet = database
         .gameplay_planets_for_user(&first.id)

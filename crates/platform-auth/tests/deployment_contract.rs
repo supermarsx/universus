@@ -64,7 +64,7 @@ fn only_three_services_get_the_keys_of_the_payment_providers() {
             "rust-scheduler-worker"
         ]
     );
-    let secrets = |text: &str| text.matches("STRIPE_SECRET_KEY:").count();
+    let secrets = |text: &str| text.matches("STRIPE_SECRET_KEY: ").count();
     assert_eq!(secrets(&compose), 1, "nowhere outside the shared block");
 }
 

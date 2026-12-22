@@ -206,6 +206,17 @@ fn substitution_groups() -> Vec<Vec<String>> {
         texts(&["notifications", "chat_restrictions", "fleets"]),
         texts(&["fleets", "planets", "research_queue"]),
         texts(&["user_id"]),
+        // Rankings: the two histories with their keys, an order, and lists with
+        // one value for each of the four categories.
+        texts(&["player_ranking_history", "alliance_ranking_history"]),
+        texts(&["user_id", "alliance_id"]),
+        texts(&["SELECT user_id AS id, 1::BIGINT AS rank FROM ranked_accounts WHERE universe_id = $1"]),
+        vec![["total", "economy", "research", "military"].map(|key| format!(
+            "ROW_NUMBER() OVER (PARTITION BY universe_id ORDER BY {key}_score DESC, {key}_reached_at, id)"
+        )).join(", ")],
+        vec![["total", "economy", "research", "military"].map(|key| format!(
+            "SUM(score.{key}_score)::BIGINT AS {key}_score, MAX(score.{key}_reached_at) AS {key}_reached_at"
+        )).join(", ")],
     ]
 }
 

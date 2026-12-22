@@ -249,6 +249,7 @@ async fn request_with_token(method: &str, uri: &str, token: &str, body: &str) ->
 
 #[tokio::test]
 async fn signed_subject_owns_achievement_paths_and_admins_may_inspect() {
+    // Admitted, and then there is no database here. See rankings_postgres.rs.
     assert_eq!(
         direct_request(
             "GET",
@@ -257,7 +258,7 @@ async fn signed_subject_owns_achievement_paths_and_admins_may_inspect() {
             "",
         )
         .await,
-        StatusCode::OK
+        StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(
         direct_request(
@@ -277,7 +278,7 @@ async fn signed_subject_owns_achievement_paths_and_admins_may_inspect() {
             "",
         )
         .await,
-        StatusCode::OK
+        StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(
         direct_request(
@@ -297,7 +298,7 @@ async fn signed_subject_owns_achievement_paths_and_admins_may_inspect() {
             "",
         )
         .await,
-        StatusCode::OK
+        StatusCode::SERVICE_UNAVAILABLE
     );
 }
 
@@ -451,33 +452,14 @@ async fn refresh_token_is_never_accepted_by_gateway_api_authorization() {
     );
 }
 
+/// What it answers is in rankings_postgres.rs: it all comes from the database.
 #[tokio::test]
-async fn users_me_is_derived_from_signed_claims() {
-    let response = app()
-        .oneshot(
-            Request::builder()
-                .method("GET")
-                .uri("/api/users/me")
-                .header(
-                    "authorization",
-                    format!(
-                        "Bearer {}",
-                        token(TestActor::Admin, None).expect("admin token")
-                    ),
-                )
-                .body(Body::empty())
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = hyper::body::to_bytes(response.into_body())
-        .await
-        .expect("body");
-    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(body["role"], "admin");
-    assert_eq!(body["isAdmin"], true);
-    assert_eq!(body["username"], "admin-admin-1");
+async fn users_me_admits_signed_claims_and_invents_nothing_without_a_database() {
+    let token = token(TestActor::Admin, None).expect("admin token");
+    assert_eq!(
+        request_with_token("GET", "/api/users/me", &token, "").await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
 
 #[tokio::test]

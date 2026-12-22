@@ -1,26 +1,38 @@
+//! Without a database. With one, see `rankings_postgres.rs`.
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
 use super::*;
 
-#[tokio::test]
-async fn leaderboard_global_returns_ranked_entries() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/leaderboard")
-                .method("GET")
-                .body(Body::empty())
-                .unwrap(),
-        )
+pub(super) async fn status(uri: &str, signed_in: bool) -> StatusCode {
+    let mut request = Request::builder().uri(uri);
+    if signed_in {
+        request = request.header("authorization", format!("Bearer {}", dev_token()));
+    }
+    build_router(TEST_SERVICE_NAME)
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .status()
+}
 
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], true);
-    assert_eq!(body["data"]["scope"], "global");
-    assert_eq!(body["data"]["entries"][0]["rank"], 1);
+#[tokio::test]
+async fn rankings_need_a_player_and_a_database() {
+    for uri in [
+        "/api/leaderboard",
+        "/api/leaderboard/players",
+        "/api/leaderboard/alliances",
+        "/api/leaderboard/history",
+        "/api/users/leaderboard",
+        "/api/users/1/profile",
+    ] {
+        assert_eq!(status(uri, false).await, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(
+            status(uri, true).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{uri}: no ranking is better than an invented one"
+        );
+    }
 }

@@ -22,6 +22,27 @@ const MAX_PLANET_NAME: usize = 32;
 pub const BASE_METAL_PER_HOUR: f64 = 30.0;
 pub const BASE_CRYSTAL_PER_HOUR: f64 = 15.0;
 
+tokio::task_local! {
+    static LOOKING_ONLY: ();
+}
+
+/// Within `reads` a planet that is read is shown up to date, but nothing of it
+/// is stored. For staff who look at a player: the production would otherwise
+/// be counted for achievements at the time of the look (ACT-011).
+pub async fn looking_only<F: std::future::Future>(reads: F) -> F::Output {
+    LOOKING_ONLY.scope((), reads).await
+}
+
+pub(super) async fn finish_read(transaction: deadpool_postgres::Transaction<'_>) -> DbResult<()> {
+    let only_looking = LOOKING_ONLY.try_with(|()| ()).is_ok();
+    if only_looking {
+        transaction.rollback().await
+    } else {
+        transaction.commit().await
+    }
+    .map_err(|error| error.to_string())
+}
+
 impl Database {
     pub async fn gameplay_universe_speed(&self, universe_id: i64) -> DbResult<Option<i32>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
@@ -72,10 +93,7 @@ impl Database {
             energy: row.get("energy"),
             dark_matter: row.get("dark_matter"),
         });
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
+        finish_read(transaction).await?;
         Ok(resources)
     }
 
@@ -105,10 +123,7 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         let planets = rows.iter().map(map_planet_row).collect();
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
+        finish_read(transaction).await?;
         Ok(planets)
     }
 
@@ -140,10 +155,7 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         let planet = row.as_ref().map(map_planet_row);
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
+        finish_read(transaction).await?;
         Ok(planet)
     }
 
@@ -172,10 +184,7 @@ impl Database {
                 Err(error) => return Err(read_materialization_error(error)),
             };
         let projection = resource_projection_row(materialized, planet.on_vacation)?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| error.to_string())?;
+        finish_read(transaction).await?;
         Ok(Some(projection))
     }
 

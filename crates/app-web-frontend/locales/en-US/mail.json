@@ -44,6 +44,8 @@
   "mail.notice.under_attack.subject": "A hostile fleet is approaching",
   "mail.notice.under_attack.text": "A hostile fleet is on its way to one of your planets.",
   "mail.notice.under_attack.detail": "A hostile fleet is on its way to {place} [{coordinates}]. It arrives at {time}.",
+  "mail.notice.joint_attack_invitation.subject": "Invitation to a joint attack",
+  "mail.notice.joint_attack_invitation.text": "An ally asks you to join an attack.",
   "mail.notice.fleet_arrived.subject": "A fleet has arrived",
   "mail.notice.fleet_arrived.text": "One of your fleets has reached its destination.",
   "mail.notice.fleet_returned.subject": "A fleet has returned",

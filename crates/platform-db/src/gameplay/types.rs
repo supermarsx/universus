@@ -119,7 +119,8 @@ pub struct GameplayScoreRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameplayProfileMetaRow {
-    pub rank: i64,
+    /// Among the players of the same universe; `None` for who is not ranked.
+    pub rank: Option<i64>,
     pub alliance_tag: Option<String>,
 }
 

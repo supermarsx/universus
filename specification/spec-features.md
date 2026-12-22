@@ -72,13 +72,13 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **RNK-001** [OLD, CODE] A player earns 1 point per 1,000 resources spent on finished buildings, research, ships and defences. Categories: total, economy, research, military.
 - **RNK-002** [D14] Destroyed units and lost planets or moons lower the score by the points they gave.
 - **RNK-003** [PLAN] Score and rank change right after a completion or battle.
-- **RNK-004** [OLD] The alliance score is the sum of its members' scores.
-- **RNK-005** [OLD, PLAN] Rankings are per universe, paged, 50 per page, with name, alliance and score, and jump to the player's own row. Equal scores are ordered by who reached the score first. (Page size and order are `NEW`.)
-- **RNK-006** [PLAN] PostgreSQL is the source; Redis holds a cache. With Redis stopped, the same ranking is served.
-- **RNK-007** [PLAN] A daily snapshot allows a chart of score and rank for the last six months.
-- **RNK-008** [D23] Bots, staff test accounts and accounts banned for good are not ranked.
-- **RNK-009** [OLD, NEW] A profile shows name, alliance, scores, badges and worn cosmetics. It shows no email, address, sign-in time or location of colonies.
-- **RNK-010** [PLAN] A nightly check recalculates scores and reports any difference to staff.
+- **RNK-004** [OLD] The alliance score is the sum of its members' scores. All members count, also one who is not ranked.
+- **RNK-005** [OLD, PLAN] Rankings are per universe, paged, 50 per page, with name, alliance and score, and jump to the player's own row. Equal scores are ordered by who reached the score first. (Page size and order are `NEW`.) Rankings name players, so they are for signed-in players only. (`NEW`)
+- **RNK-006** [PLAN] PostgreSQL is the source; Redis holds a cache. With Redis stopped, the same ranking is served. The cache holds only an order. PostgreSQL checks each time whether that order is still current, and supplies names and scores.
+- **RNK-007** [PLAN] A daily snapshot allows a chart of score and rank for the last six months. It stores no names. A row also shows the rank of the day before.
+- **RNK-008** [D23] Bots, staff accounts and accounts banned for good are not ranked. Nor are accounts that are erased, waiting for erasure, deleted or restricted (GDPR). A ban with an end and a vacation change nothing; a vacation is shown. (The second and third sentence are `NEW`.)
+- **RNK-009** [OLD, NEW] A profile shows name, alliance, scores, badges and worn cosmetics. It shows no email, address, sign-in time or location of colonies. Players of the same universe can open it. An account that is erased, waiting for erasure, deleted or restricted has none. (`NEW`)
+- **RNK-010** [PLAN] A nightly check recalculates scores and reports any difference to staff. It corrects nothing. Finished orders count at what they cost, and units at their price: on planets and moons, in fleets, in missiles in flight, and reserved for a trade. The ship that founded a colony is used up, not destroyed, and keeps its points. (`NEW`)
 
 ## 7. Achievements
 
@@ -86,26 +86,55 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **ACH-002** [PLAN] Progress comes only from stored game events. A client cannot report progress.
 - **ACH-003** [PLAN] Each achievement is earned once per account, however often the event repeats or is delivered again.
 - **ACH-004** [PLAN] Earning it, its reward and its notification are saved together. Dark Matter rewards are written to the ledger as earned.
-- **ACH-005** [CODE] Counted statistics: fleets sent, metal, crystal and deuterium produced, victories, successful espionage, colonies, moons, highest building level, alliance wars won.
+- **ACH-005** [CODE] Counted statistics: fleets sent, metal, crystal and deuterium produced, victories, successful espionage, colonies, moons, highest building level, alliance wars won. Added by S4 (`NEW`): completed expeditions, expeditions of 48 hours, victories as defender, highest research level, units built, completed trades, alliances joined, places among the first three of a season. Fleets that the game sends for a trade or the alliance treasury do not count as sent. Production counts from the release of this feature on.
 - **ACH-006** [PLAN] The page shows earned and open achievements with progress, tier, points and date. A secret one shows only "Secret" until it is earned.
 - **ACH-007** [CODE] Badges are awarded with achievements. A player can choose up to three to show on the profile. (Three is `NEW`.)
-- **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons. A season whose dates have passed is closed and is not shown as running.
-- **ACH-009** [NEW] When a season ends, its ranking is frozen and rewards are paid once.
+- **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons, each for one universe and one score category. The rule is the score won since the start (the default) or the score at the end; rewards are Dark Matter by rank. (The rules are `NEW`.) A season whose dates have passed is closed and is not shown as running.
+- **ACH-009** [NEW] When a season ends, its ranking is frozen and rewards are paid once. An erased player keeps the place without a name. After a universe merge a season goes on in the target universe.
 - **ACH-010** [CODE] Initial catalogue: the table below. Every entry must have a test that earns it.
 - **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned.
-- **ACH-012** [NEW] "Secret expedition" had no trigger. Proposal: complete an expedition with a hold time of 48 hours.
+- **ACH-012** [NEW] "Secret expedition" had no trigger. It is earned by completing an expedition with a hold time of 48 hours, the longest there is.
 - **ACH-013** [PLAN] Names and descriptions are translated.
 - **ACH-014** [NEW] When an entry is added, past stored events within the retention period count towards it.
 
-| Key | Tier | Points | Condition | Reward |
-| --- | --- | --- | --- | --- |
-| first_fleet | bronze | 10 | Send 1 fleet | 500 Dark Matter, badge "cadet" |
-| million_metal | silver | 25 | Produce 1,000,000 metal | badge "industrialist" |
-| battle_hardened | gold | 50 | Win 100 battles | a booster (the badge "warlord" exists but is not linked; S4 links it) |
-| secret_expedition | platinum, secret | 100 | See ACH-012 | to be set by S4 |
-| alliance_diplomat | silver | 30 | Win 10 alliance wars | to be set by S4 |
+The first catalogue had five entries. S4 completed it to 32 (`NEW`): it kept the keys, tiers, points and conditions of the five, set the missing rewards, linked the badge "warlord", and corrected the text of `alliance_diplomat`, which spoke of diplomacy while its condition counts wars won.
 
-The current text of `alliance_diplomat` says "through diplomacy", while its condition counts wars won. The text must be changed to match the condition.
+Dark Matter by tier: bronze 100, silver 300, gold 1,000, platinum 2,500. Exceptions: `first_fleet` keeps its 500, and `million_metal`, `battle_hardened` and `season_podium` give what the table says.
+
+| Key | Category | Tier | Points | Condition | Reward |
+| --- | --- | --- | --- | --- | --- |
+| first_fleet | exploration | bronze | 10 | Send a fleet | 500 Dark Matter, badge "cadet" |
+| fleet_commander | exploration | silver | 25 | Send 100 fleets | 300 Dark Matter |
+| fleet_admiral | exploration | gold | 50 | Send 1,000 fleets | 1,000 Dark Matter, badge "admiral" |
+| first_colony | exploration | bronze | 10 | Found a colony | 100 Dark Matter |
+| star_empire | exploration | gold | 50 | Found eight colonies | 1,000 Dark Matter, badge "pioneer" |
+| moonrise | exploration | silver | 25 | Gain a moon | 300 Dark Matter, badge "moonwalker" |
+| pathfinder | exploration | bronze | 10 | Complete an expedition | 100 Dark Matter |
+| deep_space_veteran | exploration | silver | 25 | Complete 50 expeditions | 300 Dark Matter |
+| secret_expedition | exploration | platinum, secret | 100 | Complete an expedition that holds for 48 hours | 2,500 Dark Matter, badge "voyager" |
+| eyes_in_the_dark | exploration | bronze | 10 | Obtain an espionage report | 100 Dark Matter |
+| spymaster | exploration | silver | 25 | Obtain 100 espionage reports | 300 Dark Matter, badge "spymaster" |
+| million_metal | economy | silver | 25 | Produce one million metal | badge "industrialist" |
+| crystal_cutter | economy | silver | 25 | Produce one million crystal | 300 Dark Matter |
+| deuterium_refiner | economy | silver | 25 | Produce 500,000 deuterium | 300 Dark Matter |
+| metal_empire | economy | gold | 50 | Produce 100 million metal | 1,000 Dark Matter, badge "magnate" |
+| foundations | economy | bronze | 10 | Raise a building to level 5 | 100 Dark Matter |
+| architect | economy | silver | 25 | Raise a building to level 15 | 300 Dark Matter, badge "architect" |
+| megastructure | economy | gold | 50 | Raise a building to level 30 | 1,000 Dark Matter |
+| apprentice | economy | bronze | 10 | Reach level 3 in a technology | 100 Dark Matter |
+| scholar | economy | silver | 25 | Reach level 10 in a technology | 300 Dark Matter, badge "scholar" |
+| shipwright | economy | bronze | 10 | Build 100 ships or defences | 100 Dark Matter |
+| arsenal | economy | gold | 50 | Build 10,000 ships or defences | 1,000 Dark Matter |
+| first_trade | economy | bronze | 10 | Complete a trade | 100 Dark Matter |
+| merchant | economy | silver | 25 | Complete 50 trades | 300 Dark Matter, badge "merchant" |
+| first_victory | combat | bronze | 10 | Win a battle | 100 Dark Matter |
+| iron_wall | combat | silver | 25 | Win ten battles as the defender | 300 Dark Matter, badge "guardian" |
+| battle_hardened | combat | gold | 50 | Win 100 battles | metal production +20% for 7 days, badge "warlord" |
+| conqueror | combat | platinum | 100 | Win 1,000 battles | 2,500 Dark Matter, badge "conqueror" |
+| alliance_member | social | bronze | 10 | Join or found an alliance | 100 Dark Matter |
+| first_war_won | social | bronze | 15 | Win an alliance war | 100 Dark Matter |
+| alliance_diplomat | social | silver | 30 | Win ten alliance wars | 300 Dark Matter, badge "diplomat" |
+| season_podium | special | gold | 50 | Finish a season among the first three | badge "laureate" |
 
 ## 8. Marketplace
 

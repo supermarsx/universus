@@ -1598,13 +1598,7 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
             if table == "planet_images" {
                 continue;
             }
-            // Reading brings the stock up to date, as time passes anyway.
             let columns = match table.as_str() {
-                "planets" => {
-                    " - ARRAY['metal', 'crystal', 'deuterium', 'last_resource_update',
-                              'updated_at', 'energy', 'metal_production_remainder',
-                              'crystal_production_remainder', 'deuterium_production_remainder']"
-                }
                 // The admin session is used, and requests are counted.
                 "auth_sessions" | "staff_sessions" => " - 'last_used_at'",
                 "auth_throttle" | "auth_rate_limits" | "staff_audit_log" => continue,
@@ -1627,6 +1621,13 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
         }
         state
     };
+    // Hours of production wait to be settled. Whoever reads the planet for the
+    // player stores them, and they count for achievements; a look does not.
+    site.run(
+        "UPDATE planets SET metal_mine = 12, solar_plant = 20,
+                last_resource_update = clock_timestamp() - INTERVAL '3 hours'",
+    )
+    .await;
     let before = state().await;
     let (mut read, mut hidden, mut changes) = (0, 0, 0);
     for rule in ROUTE_AUTHORIZATION {

@@ -1,0 +1,327 @@
+//! The catalogue of achievements, seasons and the nightly check of scores
+//! (ACH-008, ACH-011, RNK-010).
+
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum::routing::{get, patch, post};
+use axum::{Extension, Json, Router};
+use game_leaderboard::{ScoreCategory, SeasonBasis, SeasonReward};
+use platform_auth::Permission;
+use platform_db::{AchievementChange, AchievementReward, SeasonInput, StaffError};
+use serde::{Deserialize, Deserializer};
+use serde_json::{json, Value};
+
+use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::commands::{read_command, Nothing};
+use crate::response::{ok, staff_error};
+use crate::state::AppState;
+
+const MANAGE: AdminPolicy = AdminPolicy::requires(Permission::GameEvents);
+const MONITOR: AdminPolicy = AdminPolicy::requires(Permission::MonitoringRead);
+
+pub const POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new("GET", "/api/admin/achievements", MANAGE),
+    RoutePolicy::new("PATCH", "/api/admin/achievements/:id", MANAGE),
+    RoutePolicy::new("GET", "/api/admin/seasons/:universe_id", MANAGE),
+    RoutePolicy::new("POST", "/api/admin/seasons/:universe_id", MANAGE),
+    RoutePolicy::new("POST", "/api/admin/seasons/:universe_id/:id/cancel", MANAGE),
+    RoutePolicy::new("GET", "/api/admin/score-checks/:universe_id", MONITOR),
+];
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/admin/achievements", get(catalogue))
+        .route("/api/admin/achievements/:id", patch(change_achievement))
+        .route(
+            "/api/admin/seasons/:universe_id",
+            get(seasons).post(create_season),
+        )
+        .route(
+            "/api/admin/seasons/:universe_id/:id/cancel",
+            post(cancel_season),
+        )
+        .route("/api/admin/score-checks/:universe_id", get(score_checks))
+}
+
+fn answer(result: Result<Value, StaffError>) -> Response {
+    match result {
+        Ok(data) => ok(data),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+fn reward_json(reward: &AchievementReward) -> Value {
+    match reward {
+        AchievementReward::DarkMatter(amount) => json!({"type": "darkMatter", "amount": amount}),
+        AchievementReward::Booster {
+            effect,
+            percent,
+            hours,
+        } => json!({"type": "booster", "effect": effect, "percent": percent, "hours": hours}),
+    }
+}
+
+async fn catalogue(State(state): State<AppState>) -> Response {
+    answer(
+        state
+            .database
+            .achievement_catalogue_for_staff()
+            .await
+            .map_err(StaffError::Database)
+            .map(|rows| {
+                json!({"achievements": rows
+                    .iter()
+                    .map(|row| json!({
+                        "id": row.id,
+                        "code": row.code,
+                        "name": row.name,
+                        "description": row.description,
+                        "category": row.category,
+                        "tier": row.tier,
+                        "points": row.points,
+                        "secret": row.is_secret,
+                        "active": row.is_active,
+                        "statistic": row.statistic,
+                        "threshold": row.threshold,
+                        "badge": row.badge_code,
+                        "reward": row.reward.as_ref().map(reward_json),
+                    }))
+                    .collect::<Vec<_>>()})
+            }),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum RewardBody {
+    DarkMatter {
+        amount: i32,
+    },
+    Booster {
+        effect: String,
+        percent: i32,
+        hours: i32,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChangeBody {
+    active: Option<bool>,
+    points: Option<i32>,
+    /// `null` takes the reward away; without the field it stays.
+    #[serde(default, deserialize_with = "present")]
+    reward: Option<Option<RewardBody>>,
+}
+
+fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<RewardBody>>, D::Error> {
+    Option::deserialize(value).map(Some)
+}
+
+async fn change_achievement(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        async {
+            let command = read_command::<ChangeBody>(body)?;
+            let change = AchievementChange {
+                is_active: command.body.active,
+                points: command.body.points,
+                reward: command.body.reward.map(|reward| {
+                    reward.map(|reward| match reward {
+                        RewardBody::DarkMatter { amount } => AchievementReward::DarkMatter(amount),
+                        RewardBody::Booster {
+                            effect,
+                            percent,
+                            hours,
+                        } => AchievementReward::Booster {
+                            effect,
+                            percent,
+                            hours,
+                        },
+                    })
+                }),
+            };
+            state
+                .database
+                .change_achievement(
+                    &staff.actor,
+                    id,
+                    &change,
+                    command.reason.as_deref().unwrap_or_default(),
+                )
+                .await?;
+            Ok(json!({"id": id}))
+        }
+        .await,
+    )
+}
+
+fn check_universe(
+    staff: &Staff,
+    permission: Permission,
+    universe_id: i64,
+) -> Result<(), StaffError> {
+    if staff.access.allows_in(permission, universe_id) {
+        Ok(())
+    } else {
+        Err(StaffError::PermissionDenied)
+    }
+}
+
+async fn seasons(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+) -> Response {
+    answer(
+        async {
+            check_universe(&staff, Permission::GameEvents, universe_id)?;
+            let seasons = state
+                .database
+                .seasons(universe_id, true)
+                .await
+                .map_err(StaffError::Database)?;
+            Ok(json!({"seasons": seasons
+                .iter()
+                .map(|season| json!({
+                    "id": season.id,
+                    "name": season.name,
+                    "description": season.description,
+                    "category": season.category,
+                    "basis": season.basis,
+                    "rewards": season.rewards,
+                    "startsAtUnix": season.starts_at_unix,
+                    "endsAtUnix": season.ends_at_unix,
+                    "state": season.state.as_str(),
+                    "final": season.ranking_is_final,
+                }))
+                .collect::<Vec<_>>()}))
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeasonBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    category: ScoreCategory,
+    #[serde(default)]
+    basis: SeasonBasis,
+    rewards: Vec<SeasonReward>,
+    starts_at_unix: i64,
+    ends_at_unix: i64,
+}
+
+async fn create_season(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        async {
+            let command = read_command::<SeasonBody>(body)?;
+            let input = SeasonInput {
+                command_id: command.command_id,
+                universe_id,
+                name: command.body.name,
+                description: command.body.description,
+                category: command.body.category,
+                basis: command.body.basis,
+                rewards: command.body.rewards,
+                starts_at_unix: command.body.starts_at_unix,
+                ends_at_unix: command.body.ends_at_unix,
+            };
+            let id = state
+                .database
+                .create_season(
+                    &staff.actor,
+                    &input,
+                    command.reason.as_deref().unwrap_or_default(),
+                )
+                .await?;
+            Ok(json!({"id": id}))
+        }
+        .await,
+    )
+}
+
+async fn cancel_season(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path((universe_id, id)): Path<(i64, i32)>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        async {
+            let command = read_command::<Nothing>(body)?;
+            state
+                .database
+                .cancel_season(
+                    &staff.actor,
+                    universe_id,
+                    id,
+                    command.reason.as_deref().unwrap_or_default(),
+                )
+                .await?;
+            Ok(json!({"id": id}))
+        }
+        .await,
+    )
+}
+
+/// The checks of the last month, and what the latest found in this universe.
+async fn score_checks(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+) -> Response {
+    answer(
+        async {
+            check_universe(&staff, Permission::MonitoringRead, universe_id)?;
+            let checks = state
+                .database
+                .score_checks()
+                .await
+                .map_err(StaffError::Database)?;
+            let differences = state
+                .database
+                .latest_score_differences(universe_id)
+                .await
+                .map_err(StaffError::Database)?;
+            Ok(json!({
+                "checks": checks
+                    .iter()
+                    .map(|check| json!({
+                        "day": check.checked_on,
+                        "finishedAtUnix": check.finished_at_unix,
+                        "players": check.players,
+                        "differences": check.differences,
+                    }))
+                    .collect::<Vec<_>>(),
+                "differences": differences
+                    .iter()
+                    .map(|found| json!({
+                        "userId": found.user_id,
+                        "category": found.category,
+                        "storedResources": found.stored,
+                        "recountedResources": found.recounted,
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
+        }
+        .await,
+    )
+}
