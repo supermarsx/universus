@@ -254,13 +254,28 @@ pub(crate) async fn load_production_history(
 ) -> Result<ProductionHistory, GameplayWriteError> {
     let rows = transaction
         .query(
+            // Before a merge brought the planet to its universe, the speed of the
+            // old one applied; the merge itself is a change of speed.
             "SELECT change.rate, change.value_before, change.value_after,
                     EXTRACT(EPOCH FROM change.changed_at - planet.last_resource_update)
                         ::DOUBLE PRECISION AS at_seconds
              FROM planets AS planet
-             JOIN production_rate_changes AS change
-               ON change.changed_at > planet.last_resource_update
-              AND (change.universe_id IS NULL OR change.universe_id = planet.universe_id)
+             LEFT JOIN universe_merges AS came
+               ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
+             CROSS JOIN LATERAL (
+                 SELECT entry.id, entry.rate, entry.value_before, entry.value_after,
+                        entry.changed_at
+                 FROM production_rate_changes AS entry
+                 WHERE entry.changed_at > planet.last_resource_update
+                   AND (entry.universe_id IS NULL
+                        OR (entry.universe_id = planet.universe_id
+                            AND (came.id IS NULL OR entry.changed_at > came.switched_at))
+                        OR (entry.universe_id = came.source_id
+                            AND entry.changed_at <= came.switched_at))
+                 UNION ALL
+                 SELECT 0, 'universe.speed', came.source_speed, came.target_speed, came.switched_at
+                 WHERE came.id IS NOT NULL
+             ) AS change
              WHERE planet.id = $1
              ORDER BY change.changed_at DESC, change.id DESC LIMIT $2",
             &[&planet_id, &HISTORY_LIMIT],
@@ -295,20 +310,33 @@ async fn load_timed_bonuses(
 ) -> Result<Vec<TimedBonus>, GameplayWriteError> {
     let rows = transaction
         .query(
+            // Those of a universe end or begin for a planet with its merge.
             "SELECT modifier.effect, modifier.bonus_percent,
-                    EXTRACT(EPOCH FROM modifier.starts_at - planet.last_resource_update)
+                    EXTRACT(EPOCH FROM period.starts_at - planet.last_resource_update)
                         ::DOUBLE PRECISION AS from_seconds,
-                    EXTRACT(EPOCH FROM modifier.ends_at - planet.last_resource_update)
+                    EXTRACT(EPOCH FROM period.ends_at - planet.last_resource_update)
                         ::DOUBLE PRECISION AS to_seconds,
-                    (modifier.ends_at IS NULL OR modifier.ends_at > clock_timestamp()) AS active
+                    (period.ends_at IS NULL OR period.ends_at > clock_timestamp()) AS active
              FROM planets AS planet
+             LEFT JOIN universe_merges AS came
+               ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
              JOIN gameplay_modifiers AS modifier
                ON modifier.user_id = planet.user_id
                OR modifier.universe_id = planet.universe_id
-             WHERE planet.id = $1 AND modifier.starts_at <= clock_timestamp()
-               AND (modifier.ends_at IS NULL
-                    OR modifier.ends_at > planet.last_resource_update)
-             ORDER BY modifier.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2",
+               OR modifier.universe_id = came.source_id
+             CROSS JOIN LATERAL (
+                 SELECT CASE WHEN modifier.universe_id = planet.universe_id
+                             THEN GREATEST(modifier.starts_at, came.switched_at)
+                             ELSE modifier.starts_at END AS starts_at,
+                        CASE WHEN modifier.universe_id = came.source_id
+                             THEN LEAST(modifier.ends_at, came.switched_at)
+                             ELSE modifier.ends_at END AS ends_at
+             ) AS period
+             WHERE planet.id = $1 AND period.starts_at <= clock_timestamp()
+               AND (period.ends_at IS NULL
+                    OR (period.ends_at > planet.last_resource_update
+                        AND period.ends_at > period.starts_at))
+             ORDER BY period.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2",
             &[&planet_id, &HISTORY_LIMIT],
         )
         .await

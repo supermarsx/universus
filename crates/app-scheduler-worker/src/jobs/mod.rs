@@ -9,6 +9,7 @@ pub mod alliances;
 pub mod anticheat;
 pub mod fleet;
 pub mod market;
+pub mod merges;
 pub mod missiles;
 pub mod payments;
 pub mod queues;
@@ -60,7 +61,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 11] = [
+pub const JOBS: [Job; 12] = [
     queues::JOB,
     fleet::JOB,
     fleet::MOON_DESTROY_JOB,
@@ -68,6 +69,7 @@ pub const JOBS: [Job; 11] = [
     alliances::JOB,
     shards::JOB,
     market::JOB,
+    merges::JOB,
     rankings::JOB,
     payments::JOB,
     anticheat::JOB,

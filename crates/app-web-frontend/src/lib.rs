@@ -12,12 +12,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use app_admin_web::{AdminConfig, AdminMode, AdminPage, SharedSite};
-use axum::extract::Extension;
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Extension, OriginalUri};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
-use axum::{Json, Router};
+use axum::{Json, RequestPartsExt, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
 
@@ -233,6 +233,10 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .expect("invalid admin base path"),
     );
     let shared_auth = Arc::clone(&shared);
+    let hiding = Arc::clone(&shared);
+    let hide_admin = middleware::from_fn(move |request, next| {
+        hide_admin_pages(Arc::clone(&hiding), request, next)
+    });
 
     public_routes
         .merge(
@@ -244,15 +248,48 @@ pub fn build_router_with_state(state: AppState) -> Router {
                 }))
                 .route_layer(renew_session.clone()),
         )
-        .merge(admin_routes.layer(renew_session))
+        .merge(admin_routes.layer(renew_session.clone()).layer(hide_admin))
         .route(planet_images::ROUTE, get(planet_images::planet_image))
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route(static_files::ROUTE, get(static_files::serve))
-        .fallback(get(pages::errors::not_found_page))
+        // Renews and asks like the admin pages do, which would differ otherwise.
+        .fallback(get(pages::errors::unknown_page).layer(renew_session))
         .layer(Extension(shared))
         .layer(middleware::from_fn(move |request, next| {
             security::add_headers(https, captcha, request, next)
         }))
+}
+
+/// Whoever may not see the admin pages gets the answer of an unknown address,
+/// so that nothing tells that they exist.
+async fn hide_admin_pages<B: Send>(
+    state: Arc<AppState>,
+    request: axum::http::Request<B>,
+    next: middleware::Next<B>,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let uri = parts.uri.clone();
+    let Ok(language) = parts.extract::<i18n::Language>().await;
+    let response = next.run(axum::http::Request::from_parts(parts, body)).await;
+    let renewed = response.headers().get_all(header::SET_COOKIE);
+    let mut hidden = match response.status() {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            pages::errors::not_found_page(Extension(state), language, OriginalUri(uri))
+                .await
+                .into_response()
+        }
+        // The session check is down.
+        StatusCode::SERVICE_UNAVAILABLE => {
+            pages::errors::unavailable_page(language.0, state.developer_pages)
+        }
+        _ => return response,
+    };
+    for cookie in renewed {
+        hidden
+            .headers_mut()
+            .append(header::SET_COOKIE, cookie.clone());
+    }
+    hidden
 }
 
 /// Lets the admin pages use this site's session and page shell while they
@@ -484,30 +521,37 @@ mod tests {
         assert!(!String::from_utf8_lossy(&body).contains("[workspace]"));
     }
 
-    #[tokio::test]
-    async fn admin_requires_auth() {
-        let app = test_router();
-        let resp = app
-            .oneshot(Request::get("/admin").body(Body::empty()).unwrap())
+    /// Status, headers and page, with the asked address left out.
+    async fn answer(path: &str, token: Option<&str>) -> (StatusCode, HeaderMap, String) {
+        let mut request = Request::get(path);
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = test_router()
+            .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let (parts, body) = response.into_parts();
+        let body = hyper::body::to_bytes(body).await.unwrap();
+        let page = String::from_utf8_lossy(&body).replace(path, "");
+        (parts.status, parts.headers, page)
     }
 
     #[tokio::test]
-    async fn admin_rejects_normal_user() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/admin")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    async fn admin_pages_look_like_unknown_ones_to_everyone_else() {
+        let player = user_token();
+        for token in [None, Some("forged"), Some(player.as_str())] {
+            let (status, mut headers, page) = answer("/no-such-page", token).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            headers.remove(header::CONTENT_LENGTH);
+            for path in ["/admin", "/admin/dashboard", "/admin/no-such-page"] {
+                let (found, mut found_headers, found_page) = answer(path, token).await;
+                found_headers.remove(header::CONTENT_LENGTH);
+                assert_eq!(found, status, "{path}");
+                assert_eq!(found_headers, headers, "{path}");
+                assert_eq!(found_page, page, "{path}");
+            }
+        }
     }
 
     #[tokio::test]

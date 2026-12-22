@@ -251,6 +251,10 @@ async fn only_a_superadmin_may_merge_or_close_a_universe() {
             let (status, _) = call(&app, "PATCH", &uri, &actor, Some(body.clone())).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{role} {uri}");
         }
+        for method in ["GET", "DELETE"] {
+            let (status, _) = call(&app, method, "/api/universe/1/merge", &actor, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role} {method}");
+        }
     }
     let superadmin = sign_in(&db, "Owner", "superadmin").await;
     let (status, body) = call(
@@ -275,6 +279,79 @@ async fn only_a_superadmin_may_merge_or_close_a_universe() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// UNI-008: the request starts the merge and does not wait for it.
+#[tokio::test]
+async fn a_merge_is_started_watched_cancelled_and_finished() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let owner = sign_in(&db, "Owner", "superadmin").await;
+    let vega = open_second_universe(&db, &app, &owner).await;
+    let ada = sign_in(&db, "Ada", "player").await;
+    let uri = format!("/api/universe/{vega}/merge");
+    let ask = |method: &'static str, body: Option<Value>| {
+        let (app, uri, owner) = (&app, &uri, &owner);
+        async move { call(app, method, uri, owner, body).await }
+    };
+    assert_eq!(ask("GET", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(ask("DELETE", None).await.0, StatusCode::NOT_FOUND);
+    for id in [vega, 1] {
+        let path = format!("{id}/maintenance/start");
+        staff_change(&app, &owner, "POST", &path, json!({})).await;
+    }
+
+    for cancelled in [true, false] {
+        let (status, body) = ask("PATCH", Some(json!({"targetUniverseId": 1}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let order = json!({"targetUniverseId": 1, "dryRun": false,
+                           "planId": body["data"]["plan"]["planId"]});
+        let (status, body) = ask("PATCH", Some(order.clone())).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(body["data"]["merged"], false);
+        assert_eq!(body["data"]["progress"]["phase"], "settling");
+        let (status, body) = ask("PATCH", Some(order)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "merge_running");
+        if cancelled {
+            let (status, body) = ask("DELETE", None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let progress = &body["data"]["progress"];
+            assert_eq!(progress["phase"], "cancelled");
+            assert!(progress["cancelReason"].as_str().unwrap().contains("Owner"));
+        }
+    }
+
+    let database = db.database();
+    let mut switched = false;
+    while database.advance_universe_merge().await.unwrap().is_some() {
+        let (status, body) = ask("GET", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if body["data"]["progress"]["phase"] == "moving" {
+            switched = true;
+            assert_eq!(body["data"]["progress"]["canCancel"], false);
+            assert_eq!(ask("DELETE", None).await.0, StatusCode::CONFLICT);
+        }
+        if body["data"]["merged"] == true {
+            break;
+        }
+    }
+    assert!(switched);
+    let (_, body) = ask("GET", None).await;
+    let progress = &body["data"]["progress"];
+    assert_eq!(progress["phase"], "done");
+    assert_eq!(
+        progress["rows"]["moved"], progress["rows"]["total"],
+        "{progress}"
+    );
+    let universe: i64 = db
+        .client()
+        .await
+        .query_one("SELECT universe_id FROM users WHERE id = $1", &[&ada.id])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(universe, 1);
 }
 
 /// DB-7: a failing query is not an empty universe.

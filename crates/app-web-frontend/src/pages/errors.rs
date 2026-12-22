@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use axum::extract::{Extension, OriginalUri};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::i18n::{Language, Locale};
 use crate::layout::{brand, escape, footer, Document};
-use crate::AppState;
+use crate::{session, AppState};
+use platform_auth::{SessionRejection, SessionRequirement};
 
 pub(crate) async fn not_found_page(
     Extension(state): Extension<Arc<AppState>>,
@@ -26,6 +27,22 @@ pub(crate) async fn not_found_page(
             &escape(&message),
         )),
     )
+}
+
+/// Any address that leads nowhere. Whoever has a session waits for its check, as
+/// on the admin pages: answering 404 only here would tell that those exist.
+pub(crate) async fn unknown_page(
+    state: Extension<Arc<AppState>>,
+    language: Language,
+    uri: OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(SessionRejection::Unavailable(_)) =
+        session::authenticate(&state, &headers, SessionRequirement::default()).await
+    {
+        return unavailable_page(language.0, state.developer_pages);
+    }
+    not_found_page(state, language, uri).await.into_response()
 }
 
 /// The session cannot be checked at the moment.

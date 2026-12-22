@@ -2,6 +2,7 @@
 
 mod merge;
 
+use merge::is_merging;
 pub use merge::*;
 
 use game_universe::{
@@ -13,7 +14,6 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Json;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
-use crate::gameplay::lock_planet;
 use crate::{Database, DbResult, GameplayWriteError};
 
 const WRITE_ATTEMPTS: usize = 3;
@@ -61,8 +61,8 @@ pub struct UniverseActor {
 pub enum UniverseChange {
     /// Only before the universe has planets.
     Seed(i64),
-    /// Production until now is credited at the old speed. Flights and orders
-    /// under way keep their times.
+    /// Production until now is credited at the old speed when a planet is next
+    /// read (`production_rate_changes`). Flights and orders keep their times.
     Speed {
         speed: Option<i64>,
         fleet_speed_multiplier_milli: Option<i64>,
@@ -431,10 +431,6 @@ pub(crate) async fn apply_universe_change(
     change: &UniverseChange,
     actor: UniverseActor,
 ) -> Result<UniverseRow, UniverseWriteError> {
-    if let UniverseChange::Speed { speed: Some(_), .. } = change {
-        // Planets first and the universe second, as a launch does.
-        settle_universe(transaction, id).await?;
-    }
     transaction
         .query_opt("SELECT id FROM universes WHERE id = $1 FOR UPDATE", &[&id])
         .await?
@@ -443,6 +439,11 @@ pub(crate) async fn apply_universe_change(
     if current.merged_into.is_some() {
         return Err(UniverseWriteError::Conflict(
             "This universe was merged into another".to_string(),
+        ));
+    }
+    if is_merging(transaction, id).await? {
+        return Err(UniverseWriteError::Conflict(
+            "A merge with this universe is running".to_string(),
         ));
     }
     let (action, before, after) = match change {
@@ -606,27 +607,6 @@ pub(crate) async fn one_universe(
         .map_err(UniverseWriteError::Database)?
         .pop()
         .ok_or(UniverseWriteError::NotFound)
-}
-
-/// Credit what every planet produced until now at the present speed.
-async fn settle_universe(
-    transaction: &Transaction<'_>,
-    universe_id: i64,
-) -> Result<(), UniverseWriteError> {
-    let planets = transaction
-        .query(
-            "SELECT id, user_id FROM planets WHERE universe_id = $1 ORDER BY id",
-            &[&universe_id],
-        )
-        .await?;
-    for planet in planets {
-        match lock_planet(transaction, planet.get("user_id"), planet.get("id"), None).await {
-            // Abandoned since the list was read.
-            Ok(_) | Err(GameplayWriteError::NotFound) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
 }
 
 async fn record_change(

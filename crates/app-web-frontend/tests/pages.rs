@@ -266,8 +266,8 @@ async fn shared_admin_pages_need_an_admin() {
     let site = site();
     for path in ADMIN {
         for (role, expected) in [
-            (None, StatusCode::UNAUTHORIZED),
-            (Some("player"), StatusCode::FORBIDDEN),
+            (None, StatusCode::NOT_FOUND),
+            (Some("player"), StatusCode::NOT_FOUND),
             (Some("admin"), StatusCode::OK),
             (Some("superadmin"), StatusCode::OK),
         ] {

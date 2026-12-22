@@ -67,7 +67,8 @@ async fn set_004_every_shipped_default_is_accepted_and_every_group_exists() {
     let database = db.database();
     let admin = admin(&database).await;
     let settings = database.settings(None).await.unwrap();
-    assert!(settings.len() > 70);
+    // 24 of the shipped settings are retired by step 228.
+    assert!(settings.len() > 60, "{}", settings.len());
     for setting in &settings {
         assert!(
             !setting.is_modified,
@@ -203,7 +204,7 @@ async fn set_002_a_refused_value_leaves_the_old_one_in_force() {
         ("combat.max_battle_rounds", "2.5"),
         ("combat.rapid_fire_enabled", "maybe"),
         ("resources.starting_metal", "1000001"),
-        ("notifications.templates", "{"),
+        ("fleet.expedition_outcomes", "{"),
         // Valid alone, but above moon.max_diameter.
         ("moon.min_diameter", "12001"),
     ] {
@@ -303,8 +304,19 @@ async fn secrets_are_stored_but_never_returned_or_recorded() {
     let db = TestDatabase::create().await;
     let database = db.database();
     let admin = admin(&database).await;
+    // No setting on offer is secret since step 228; the rule stays.
+    db.client()
+        .await
+        .batch_execute(
+            "INSERT INTO config_parameters (category_id, parameter_key, parameter_name, data_type,
+                                            current_value, default_value, is_secret)
+             SELECT category_id, 'events.provider_password', 'Password', 'string', '', '', TRUE
+             FROM config_categories WHERE category_name = 'events'",
+        )
+        .await
+        .unwrap();
     let saved = database
-        .set_setting("notifications.smtp_password", "hunter2-secret", admin, None)
+        .set_setting("events.provider_password", "hunter2-secret", admin, None)
         .await
         .unwrap();
     assert!(saved.is_secret && saved.is_modified);
@@ -319,7 +331,7 @@ async fn secrets_are_stored_but_never_returned_or_recorded() {
     let row = client
         .query_one(
             "SELECT (SELECT current_value FROM config_parameters
-                     WHERE parameter_key = 'notifications.smtp_password'),
+                     WHERE parameter_key = 'events.provider_password'),
                     (SELECT COUNT(*) FROM config_change_history
                      WHERE new_value LIKE '%hunter2%'),
                     (SELECT COUNT(*) FROM config_change_history)",

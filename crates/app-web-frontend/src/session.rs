@@ -709,8 +709,8 @@ mod tests {
         for (session, page, admin) in [
             (live("admin"), 200, 200),
             // The stored role counts, not the one in the token.
-            (live("player"), 200, 403),
-            ((StatusCode::UNAUTHORIZED, none.clone()), 303, 401),
+            (live("player"), 200, 404),
+            ((StatusCode::UNAUTHORIZED, none.clone()), 303, 404),
             // An outage is not a sign-out, on the shared admin pages either.
             ((StatusCode::SERVICE_UNAVAILABLE, none), 503, 503),
         ] {
@@ -725,6 +725,23 @@ mod tests {
         offline.api_gateway_url = "http://127.0.0.1:1".to_string();
         assert_eq!(open(&offline, "/overview", &cookie).await.status(), 503);
         assert_eq!(open(&offline, "/admin", &cookie).await.status(), 503);
+        // Nor does an outage tell that there are admin pages.
+        let mut answers = Vec::new();
+        for path in ["/no-such-page", "/admin", "/admin/dashboard"] {
+            for cookies in [cookie.as_str(), "", "universus_refresh=old"] {
+                let response = open(&offline, path, cookies).await;
+                let (parts, body) = response.into_parts();
+                let body = hyper::body::to_bytes(body).await.unwrap();
+                let page = String::from_utf8_lossy(&body).replace(path, "");
+                let mut headers = parts.headers;
+                headers.remove("content-length");
+                answers.push((parts.status, headers, page));
+            }
+        }
+        assert_eq!(answers[0].0, 503);
+        assert_eq!(answers[1].0, 404);
+        assert_eq!(answers[..3], answers[3..6]);
+        assert_eq!(answers[..3], answers[6..]);
     }
 
     #[tokio::test]

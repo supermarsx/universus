@@ -9,7 +9,7 @@ use std::fmt;
 
 use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
-use tokio_postgres::{GenericClient, Row, Transaction};
+use tokio_postgres::{error::SqlState, GenericClient, Row, Transaction};
 
 use crate::{Database, ExpeditionWeights};
 
@@ -763,6 +763,7 @@ pub(crate) async fn apply_setting_change(
              JOIN config_categories AS category USING (category_id)
              WHERE ($1::TEXT IS NULL OR category.category_name = $1)
                AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
+               AND setting.retired_at IS NULL
              ORDER BY setting.parameter_id
              FOR UPDATE OF setting",
             &[&category, &key],
@@ -822,7 +823,13 @@ async fn change_one(
             &[&parameter_id, &new_value],
         )
         .await
-        .map_err(change_database_error)?;
+        .map_err(|error| match error.as_db_error() {
+            // The map does not shrink past what lies on it.
+            Some(fault) if *fault.code() == SqlState::CHECK_VIOLATION => {
+                refused(fault.message().to_string())
+            }
+            _ => change_database_error(error),
+        })?;
     let recorded = !row.get::<_, bool>("is_secret");
     transaction
         .execute(
@@ -864,6 +871,7 @@ where
              JOIN config_categories AS category USING (category_id)
              WHERE ($1::TEXT IS NULL OR category.category_name = $1)
                AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
+               AND setting.retired_at IS NULL
              ORDER BY category.sort_order, category.category_name,
                       setting.sort_order, setting.parameter_key",
             &[&category, &key],

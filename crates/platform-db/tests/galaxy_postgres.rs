@@ -7,8 +7,8 @@ use game_universe::{LocalizedText, UniverseState};
 use platform_db::{
     registration_universe, universe_flight_settings, AccountCreateInput, Database, DebrisFilter,
     FleetLaunchInput, FleetSourceKind, RegistrationUniverseError, UniverseActor, UniverseChange,
-    UniverseCreateInput, UniverseFlightError, UniverseMergeError, UniverseMergePlan,
-    UniversePlayAccess, UniverseWriteError,
+    UniverseCreateInput, UniverseFlightError, UniverseMergeError, UniverseMergePhase,
+    UniverseMergePlan, UniversePlayAccess, UniverseWriteError,
 };
 use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
@@ -509,11 +509,7 @@ async fn a_speed_change_does_not_reach_back() {
         )
         .await
         .unwrap();
-    let credited = client
-        .query_one("SELECT metal FROM planets WHERE id = $1", &[&ada.planet])
-        .await
-        .unwrap()
-        .get::<_, i64>(0);
+    let credited = metal(ada.id).await;
     assert!(
         (credited - expected).abs() <= 5,
         "{credited}, not {expected}"
@@ -590,6 +586,10 @@ async fn whole_database(client: &Client) -> String {
     let mut all = String::new();
     for table in tables {
         let table = table.get::<_, String>(0);
+        // The record of what was tried stays.
+        if table == "universe_merges" {
+            continue;
+        }
         let digest = client
             .query_one(
                 &format!(
@@ -933,7 +933,14 @@ async fn a_merge_of_two_speeds_credits_each_planet_at_its_own() {
         let taken = client.query_one(&sql, &[]).await.unwrap().get::<_, i64>(0);
         assert_eq!(taken, 0, "{table} of the dissolved universe apply here");
     }
-    // From now on the moved planet earns at the speed of its new universe.
+    // From the merge on the moved planet earns at the speed of its new universe.
+    client
+        .execute(
+            "UPDATE universe_merges SET switched_at = switched_at - INTERVAL '3 hours'",
+            &[],
+        )
+        .await
+        .unwrap();
     client
         .execute(
             "UPDATE planets SET metal = 0,
@@ -1024,6 +1031,11 @@ async fn a_merge_that_fails_half_way_leaves_nothing_behind() {
         .await
         .unwrap();
     let plan = plan(&database, source, 1).await;
+    // Production is credited first, and that may stay done.
+    client
+        .batch_execute("UPDATE planets SET last_resource_update = now() + INTERVAL '1 hour'")
+        .await
+        .unwrap();
     let before = whole_database(&client).await;
     let guarded = guards(&client).await;
     let failed = database
@@ -1033,6 +1045,13 @@ async fn a_merge_that_fails_half_way_leaves_nothing_behind() {
         matches!(&failed, Err(UniverseMergeError::Database(error)) if error.contains("zz_later")),
         "{failed:?}"
     );
+    let known = database
+        .universe_merge_progress(source)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(known.phase, UniverseMergePhase::Cancelled);
+    assert!(known.cancel_reason.unwrap().contains("zz_later"));
     assert_eq!(whole_database(&client).await, before);
     assert_eq!(guards(&client).await, guarded);
 }
@@ -1062,8 +1081,13 @@ async fn a_role_that_owns_nothing_can_merge_but_not_move_rows_itself() {
     for id in [1, source] {
         set_state(&database, id, UniverseState::Maintenance).await;
     }
-    let alone = client.query_one("SELECT universe_move_rows(1)", &[]).await;
-    assert!(alone.is_err(), "rows move only inside a merge");
+    for alone in [
+        "SELECT universe_merge_switch(1)",
+        "SELECT universe_merge_move_history(1, 10)",
+    ] {
+        let refused = client.query_one(alone, &[]).await.unwrap_err();
+        assert_eq!(refused.code().map(|code| code.code()), Some("55000"));
+    }
 
     let plan = plan(&database, source, 1).await;
     let result = database

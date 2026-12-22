@@ -1189,7 +1189,12 @@ async fn act_013_settings_have_bounds_a_history_and_a_way_back() {
             "403 permission_denied"
         );
     }
-    // A secret can be written, and is shown nowhere.
+    // A secret can be written, and is shown nowhere. Those of today are retired.
+    site.run(
+        "UPDATE config_parameters SET retired_at = NULL
+         WHERE parameter_key = 'notifications.smtp_password'",
+    )
+    .await;
     let boss = site.staff("Boss", "superadmin").await;
     site.change(
         set,
@@ -2092,4 +2097,170 @@ async fn a_role_from_a_provider_stays_within_its_rank() {
             .await
             == 1
     );
+}
+
+/// An old installation may still hold the passwords of a mail provider. They are
+/// retired settings: no page, history, log or export has them, whoever asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_provider_passwords_are_shown_nowhere() {
+    const PASSWORD: &str = "Kept-From-Older-Days";
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    site.run(&format!(
+        "UPDATE config_parameters SET current_value = '{PASSWORD}', default_value = '{PASSWORD}'
+         WHERE is_secret;
+         INSERT INTO config_change_history
+             (parameter_id, change_kind, old_value, new_value, changed_by, change_reason)
+         SELECT parameter_id, 'set', '{PASSWORD}', '{PASSWORD}', {}, 'moved'
+         FROM config_parameters WHERE is_secret",
+        boss.id
+    ))
+    .await;
+    let held = format!("SELECT COUNT(*) FROM config_parameters WHERE current_value = '{PASSWORD}'");
+    assert_eq!(site.number(&held).await, 5);
+
+    let change = site
+        .number("SELECT MAX(change_id)::BIGINT FROM config_change_history")
+        .await;
+    let key = "notifications.smtp_password";
+    for (route, body) in [
+        (
+            "POST /api/admin/settings".to_string(),
+            json!({"key": key, "value": format!("{PASSWORD}!")}),
+        ),
+        ("POST /api/admin/settings/reset".into(), json!({"key": key})),
+        (
+            "POST /api/admin/settings/reset".into(),
+            json!({"category": "notifications"}),
+        ),
+        (
+            format!("POST /api/admin/settings/history/{change}/restore"),
+            json!({}),
+        ),
+    ] {
+        let (status, answer) = site.call(&route, &boss, Some(command(body))).await;
+        assert!(matches!(status, 400 | 404 | 409), "{route}: {status}");
+        assert!(!answer.to_string().contains(PASSWORD), "{route}: {answer}");
+    }
+
+    let mut routes = Vec::new();
+    for policy in app_admin_api::route_policies() {
+        routes.push((&site.admin, policy.method, policy.path.to_string()));
+    }
+    for rule in ROUTE_AUTHORIZATION {
+        routes.push((&site.game, rule.method, rule.path.to_string()));
+    }
+    for query in [
+        format!("history?key={key}"),
+        "history?limit=500".to_string(),
+        "history".to_string(),
+    ] {
+        routes.push((&site.admin, "GET", format!("/api/admin/settings/{query}")));
+        routes.push((&site.game, "GET", format!("/api/config/{query}")));
+    }
+    let mut answered = 0;
+    for (router, method, path) in routes {
+        if method != "GET" {
+            continue;
+        }
+        let route = format!("GET {}", concrete(&path, boss.id));
+        let (status, _, body) = Site::request(router, &route, &boss.token, None).await;
+        answered += i32::from(status == StatusCode::OK);
+        let body = String::from_utf8_lossy(&body);
+        assert!(!body.contains(PASSWORD), "{route}");
+    }
+    assert!(answered > 40, "{answered}");
+    let logged = format!(
+        "SELECT (SELECT COUNT(*) FROM staff_audit_log AS entry WHERE entry::TEXT LIKE '%{PASSWORD}%')
+              + (SELECT COUNT(*) FROM staff_commands AS entry WHERE entry::TEXT LIKE '%{PASSWORD}%')"
+    );
+    assert_eq!(site.number(&logged).await, 0);
+}
+
+/// ACT-013 and ACT-015 beside a merge that runs in steps: its universes keep
+/// still, and the map does not shrink past what lies on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_merge_and_the_map_refuse_what_would_harm_them() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let mut ids = Vec::new();
+    for name in ["Vega", "Lyra"] {
+        let body = json!({"name": name, "speed": 3, "registrationOpen": false, "seed": null});
+        let created = site.change("POST /api/admin/universes", &boss, body).await;
+        let id = created["createdUniverseId"].as_i64().unwrap();
+        for state in ["online", "maintenance"] {
+            let route = format!("PATCH /api/admin/universes/{id}");
+            let body = json!({"change": "state", "state": state});
+            site.change(&route, &boss, body).await;
+        }
+        ids.push(id);
+    }
+    let merge = format!("/api/universe/{}/merge", ids[0]);
+    let mut request = json!({"targetUniverseId": ids[1], "dryRun": true});
+    let route = format!("PATCH {merge}");
+    let (status, _, body) =
+        Site::request(&site.game, &route, &boss.token, Some(request.clone())).await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    request["dryRun"] = json!(false);
+    request["planId"] = body["data"]["plan"]["planId"].clone();
+    let (status, _, body) = Site::request(&site.game, &route, &boss.token, Some(request)).await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let entry = site.audited().await;
+    assert_eq!(
+        (entry.action.as_str(), entry.actor),
+        ("route.change", Some(boss.id))
+    );
+
+    for id in &ids {
+        let route = format!("PATCH /api/admin/universes/{id}");
+        for body in [
+            json!({"change": "speed", "speed": 5}),
+            json!({"change": "registration", "open": true}),
+            json!({"change": "state", "state": "online"}),
+        ] {
+            let refusal = site.refused(&route, &boss, body).await;
+            assert!(refusal.starts_with("409 "), "{refusal}");
+            assert_eq!(site.audited().await.result, "refused");
+        }
+        let stop = "POST /api/admin/maintenance/stop";
+        let refusal = site.refused(stop, &boss, json!({"universeId": id})).await;
+        assert!(refusal.starts_with("409 "), "{refusal}");
+    }
+    let (status, _, _) =
+        Site::request(&site.game, &format!("GET {merge}"), &boss.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) =
+        Site::request(&site.game, &format!("DELETE {merge}"), &boss.token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(site.audited().await.result, "done");
+    let route = format!("PATCH /api/admin/universes/{}", ids[0]);
+    site.change(&route, &boss, json!({"change": "speed", "speed": 5}))
+        .await;
+
+    site.run(&format!(
+        "UPDATE planets SET system = 300, galaxy = 2 WHERE id = {}",
+        boss.planet_id
+    ))
+    .await;
+    let systems = "SELECT current_value::BIGINT FROM config_parameters
+                   WHERE parameter_key = 'universe.max_systems'";
+    let before = site.number(systems).await;
+    let set = "PATCH /api/admin/settings";
+    for value in [299, 100_000] {
+        let body = json!({"key": "universe.max_systems", "value": value});
+        assert_eq!(
+            site.refused(set, &boss, body).await,
+            "400 value_not_accepted"
+        );
+        assert_eq!(site.audited().await.result, "refused");
+    }
+    assert_eq!(site.number(systems).await, before);
+    let body = json!({"key": "universe.max_systems", "value": 300});
+    site.change(set, &boss, body).await;
 }

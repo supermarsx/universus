@@ -211,7 +211,18 @@ async fn set_006_players_see_the_balance_without_secrets_or_limits() {
     let (_, admin) = sign_in(&db, "SecretAdmin", true).await;
     let (_, player) = sign_in(&db, "CuriousPlayer", false).await;
     let app = router(&db.database());
-    let password = "/api/config/parameters/notifications.smtp_password";
+    // No setting on offer is secret since step 228; the rule stays.
+    db.client()
+        .await
+        .batch_execute(
+            "INSERT INTO config_parameters (category_id, parameter_key, parameter_name, data_type,
+                                            current_value, default_value, is_secret)
+             SELECT category_id, 'events.provider_password', 'Password', 'string', '', '', TRUE
+             FROM config_categories WHERE category_name = 'events'",
+        )
+        .await
+        .unwrap();
+    let password = "/api/config/parameters/events.provider_password";
     let (status, body) = call(
         &app,
         "PUT",
