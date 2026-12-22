@@ -26,7 +26,7 @@ function page(answers) {
   const named = (key, value) => (texts[key] ? t(key) : value);
   const names = { ...known, place, named, missionName: (value) => named(`gameplay.mission.${value}`, value) };
   return new Function(...Object.keys(names), `${read('src/client/gameplay/fleet.js')}\n${read('src/client/gameplay/joint.js')}
-    return { incomingAttacks, incomingPanel, jointPanel, movementItem };`)(...Object.values(names));
+    return { flightTimes, incomingAttacks, incomingPanel, jointPanel, movementItem };`)(...Object.values(names));
 }
 
 const at = (position, kind = 'planet') => ({ kind, galaxy: 3, system: 77, position });
@@ -78,4 +78,14 @@ test('a single attack can become a joint one, and a holding defence be recalled'
   assert.deepEqual(has(fleet('acs_attack', 'outbound')), [false, true]);
   assert.deepEqual(has(fleet('acs_defend', 'holding')), [false, true]);
   assert.deepEqual(has(fleet('expedition', 'holding')), [false, false]);
+});
+
+test('a fleet that joins arrives with the group, any other one flight after it leaves', () => {
+  const { flightTimes } = page({});
+  const alone = { now: 1000, durationSeconds: 300, arrivesAt: 1300, returnsAt: 1600, latestDepartureAt: null };
+  assert.deepEqual(flightTimes(alone, 1000), { arrival: 1300, back: 1600 });
+  assert.deepEqual(flightTimes(alone, 1050), { arrival: 1350, back: 1650 });
+  const joins = { now: 1000, durationSeconds: 300, arrivesAt: 5000, returnsAt: 5300, latestDepartureAt: 4800 };
+  assert.deepEqual(flightTimes(joins, 1050), { arrival: 5000, back: 5300 });
+  assert.deepEqual(flightTimes(joins, 4750), { arrival: 5050, back: 5350 });
 });
