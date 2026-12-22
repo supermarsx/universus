@@ -774,6 +774,7 @@ mod tests {
                 "scheduler.alliance_wars",
                 "scheduler.shard_health",
                 "scheduler.market",
+                "scheduler.universe_merge",
                 "scheduler.rankings",
                 "scheduler.payments",
                 "scheduler.anticheat",

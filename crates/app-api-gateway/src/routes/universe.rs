@@ -4,14 +4,15 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use game_galaxy::Coordinates;
 use game_universe::{LocalizedText, UniverseState};
 use platform_auth::LiveSession;
 use platform_db::{
     Database, UniverseActor, UniverseChange, UniverseCreateInput, UniverseMergeError,
-    UniverseMergePlan, UniversePlayAccess, UniverseRow, UniverseWriteError,
+    UniverseMergePhase, UniverseMergePlan, UniverseMergeProgress, UniversePlayAccess, UniverseRow,
+    UniverseWriteError,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,9 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/universe/:id/lifecycle",
         ActorPolicy::SuperAdmin
     ),
+    rule!("GET", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
     rule!("PATCH", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
+    rule!("DELETE", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
 ];
 
 pub fn router() -> Router {
@@ -79,7 +82,9 @@ pub fn router() -> Router {
         )
         .route("/api/universe/:id/lifecycle", patch(lifecycle_handler))
         .route("/api/universe/:id/speed", patch(speed_handler))
+        .route("/api/universe/:id/merge", get(merge_progress_handler))
         .route("/api/universe/:id/merge", patch(merge_handler))
+        .route("/api/universe/:id/merge", delete(merge_cancel_handler))
         .route(
             "/api/universe/:id/announcement",
             patch(announcement_handler),
@@ -385,7 +390,8 @@ struct LifecycleRequest {
 }
 
 /// Without `dryRun: false` nothing is changed. A real merge names the plan that
-/// the dry run returned.
+/// the dry run returned. It is only started: the scheduler does the work, and
+/// `GET` on the same path tells how far it is.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MergeRequest {
@@ -587,20 +593,78 @@ async fn merge_handler(
                 .plan_id
                 .ok_or_else(|| bad_request("planId from the dry run is required"))?;
             require_recent_proof(session.as_deref())?;
-            let result = database
-                .merge_universes(id, target, &plan_id, actor(&user)?)
+            let started = database
+                .start_universe_merge(id, target, &plan_id, actor(&user)?)
                 .await
                 .map_err(merge_error)?;
-            Ok(success(json!({
-                "merged": true,
-                "mergeId": result.merge_id,
-                "plan": plan_view(&result.plan),
-                "movedRows": result.moved_rows,
-                "totals": result.totals,
-            })))
+            let mut answer = success(json!({
+                "merged": false, "progress": progress_view(&started),
+            }));
+            *answer.status_mut() = StatusCode::ACCEPTED;
+            Ok(answer)
         }
         .await,
     )
+}
+
+async fn merge_progress_handler(
+    Extension(database): Extension<Option<Database>>,
+    Path(id): Path<i64>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    match database.universe_merge_progress(id).await {
+        Ok(Some(merge)) => success(json!({
+            "merged": merge.phase == UniverseMergePhase::Done, "progress": progress_view(&merge),
+        })),
+        Ok(None) => not_found("This universe was never part of a merge"),
+        Err(error) => merge_error(error),
+    }
+}
+
+/// Until players have changed over, a merge can be given up.
+async fn merge_cancel_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<i64>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let reason = format!("cancelled by {} (user {})", user.username, user.user_id);
+    match database.cancel_universe_merge(id, &reason).await {
+        Ok(merge) => success(json!({"merged": false, "progress": progress_view(&merge)})),
+        Err(UniverseMergeError::NotFound) => not_found("No merge of this universe is running"),
+        Err(UniverseMergeError::Running(_)) => {
+            conflict("The players have changed over; this merge can only go on")
+        }
+        Err(error) => merge_error(error),
+    }
+}
+
+fn progress_view(merge: &UniverseMergeProgress) -> Value {
+    json!({
+        "mergeId": merge.merge_id,
+        "sourceUniverseId": merge.source_id,
+        "targetUniverseId": merge.target_id,
+        "phase": merge.phase.as_str(),
+        "canCancel": merge.switched_at_unix.is_none() && merge.completed_at_unix.is_none()
+            && merge.cancelled_at_unix.is_none(),
+        "planets": {"settled": merge.planets_settled, "total": merge.planets_total},
+        "rows": {"moved": merge.rows_moved, "total": merge.rows_total},
+        "notices": {"sent": merge.notices_sent, "total": merge.notices_total},
+        "requestedAtUnix": merge.requested_at_unix,
+        "updatedAtUnix": merge.updated_at_unix,
+        "switchedAtUnix": merge.switched_at_unix,
+        "completedAtUnix": merge.completed_at_unix,
+        "cancelledAtUnix": merge.cancelled_at_unix,
+        "cancelReason": merge.cancel_reason,
+        "lastError": merge.last_error,
+        "failures": merge.failures,
+        "movedRows": merge.moved_rows,
+        "totals": merge.totals,
+    })
 }
 
 fn merge_error(error: UniverseMergeError) -> Response {
@@ -624,6 +688,14 @@ fn merge_error(error: UniverseMergeError) -> Response {
             "The universes changed since the dry run; review the new plan",
             &plan,
         ),
+        UniverseMergeError::Running(merge) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "success": false, "code": "merge_running",
+                "error": "Another merge is not finished", "progress": progress_view(&merge),
+            })),
+        )
+            .into_response(),
         UniverseMergeError::NotConserved(difference) => {
             tracing::error!(%difference, "a universe merge was undone");
             conflict(&format!("The merge was undone: {difference}"))
@@ -772,9 +844,33 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
 
         let (status, body) = send(&app, "PATCH", &merge, run(&plan["planId"])).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(body["data"]["merged"], false);
+        assert_eq!(body["data"]["progress"]["phase"], "settling");
+        // Neither a second merge nor a change of these universes meanwhile.
+        let (status, body) = send(&app, "PATCH", &merge, run(&plan["planId"])).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "merge_running");
+        let stop = "/api/universe/1/maintenance/stop";
+        let (status, _) = send(&app, "POST", stop, json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        // Given up, then started again.
+        let (status, body) = send(&app, "DELETE", &merge, json!({})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(body["data"]["merged"], true);
-        assert_eq!(body["data"]["totals"]["planets.count"], "2");
+        assert_eq!(body["data"]["progress"]["phase"], "cancelled");
+        let (status, _) = send(&app, "DELETE", &merge, json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send(&app, "PATCH", &merge, run(&plan["planId"])).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        while database.advance_universe_merge().await.unwrap().is_some() {
+            let (status, body) = send(&app, "GET", &merge, json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let (_, body) = send(&app, "GET", &merge, json!({})).await;
+        assert_eq!(body["data"]["merged"], true, "{body}");
+        assert_eq!(body["data"]["progress"]["totals"]["planets.count"], "2");
+        assert_eq!(body["data"]["progress"]["planets"]["settled"], 1);
         let (_, body) = send(&app, "GET", "/api/universe", json!({})).await;
         assert_eq!(body["data"][0]["playerCount"], 2);
         assert_eq!(body["data"][1]["state"], "closed");

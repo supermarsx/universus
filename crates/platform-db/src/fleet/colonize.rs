@@ -24,11 +24,27 @@ pub(crate) async fn resolve_colonization(
             "SELECT (SELECT COUNT(*) FROM planets
                      WHERE universe_id = $1 AND user_id = $2)::BIGINT AS planets,
                     COALESCE((SELECT astrophysics FROM research
-                              WHERE user_id = $2), 0) AS astrophysics",
-            &[&mission.universe_id, &mission.user_id],
+                              WHERE user_id = $2), 0) AS astrophysics,
+                    map_place_allowed($3, $4, $5) AS on_map",
+            &[
+                &mission.universe_id,
+                &mission.user_id,
+                &mission.target_galaxy,
+                &mission.target_system,
+                &mission.target_position,
+            ],
         )
         .await
         .map_err(db_error_text)?;
+    if !row.get::<_, bool>("on_map") {
+        return refuse(
+            transaction,
+            mission,
+            "outside_map",
+            "The position is outside the known universe. Your fleet is returning.",
+        )
+        .await;
+    }
     if row.get::<_, i64>("planets") >= planet_limit(row.get("astrophysics")) {
         return refuse(
             transaction,

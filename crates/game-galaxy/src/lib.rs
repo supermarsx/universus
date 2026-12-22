@@ -120,21 +120,40 @@ pub fn nearest_free_position(
         return Some(found);
     }
 
-    let mut systems = (1..=config.max_galaxies)
-        .flat_map(|galaxy| (1..=config.max_systems).map(move |system| (galaxy, system)))
-        .filter(|system| *system != (from.galaxy, from.system))
-        .collect::<Vec<_>>();
-    systems.sort_by_key(|&(galaxy, system)| {
-        (
-            system_distance(from, galaxy, system),
-            (system - from.system).abs(),
-            galaxy,
-            system,
-        )
-    });
-    systems
-        .into_iter()
-        .find_map(|(galaxy, system)| free_in(galaxy, system))
+    // Outwards in both directions. No distance within the galaxy equals one to
+    // another galaxy, so the two walks only have to take turns.
+    let reach = (from.system - 1).max(config.max_systems - from.system);
+    let free_at = |galaxies: [i32; 2], away: i32| {
+        let sides = [from.system - away, from.system + away];
+        galaxies
+            .into_iter()
+            .enumerate()
+            .filter(|(index, galaxy)| *index == 0 || *galaxy != galaxies[0])
+            .flat_map(|(_, galaxy)| {
+                let both = if away == 0 { 1 } else { 2 };
+                sides.into_iter().take(both).map(move |side| (galaxy, side))
+            })
+            .filter(|(galaxy, system)| {
+                (1..=config.max_galaxies).contains(galaxy)
+                    && (1..=config.max_systems).contains(system)
+            })
+            .find_map(|(galaxy, system)| free_in(galaxy, system))
+    };
+    let mut away = 1;
+    for galaxies in 1..config.max_galaxies {
+        let ring = system_distance(from, from.galaxy + galaxies, from.system);
+        while away <= reach && system_distance(from, from.galaxy, from.system + away) < ring {
+            if let Some(found) = free_at([from.galaxy; 2], away) {
+                return Some(found);
+            }
+            away += 1;
+        }
+        let both = [from.galaxy - galaxies, from.galaxy + galaxies];
+        if let Some(found) = (0..=reach).find_map(|away| free_at(both, away)) {
+            return Some(found);
+        }
+    }
+    (away..=reach).find_map(|away| free_at([from.galaxy; 2], away))
 }
 
 #[cfg(test)]
@@ -204,6 +223,48 @@ mod tests {
             .flat_map(|number| system(1, number))
             .collect::<HashSet<_>>();
         assert_eq!(nearest(&taken), Some(Coordinates::new(1, 282, 8)));
+    }
+
+    /// The walk visits systems in the order in which sorting them would.
+    #[test]
+    fn the_walk_finds_what_a_sorted_search_finds() {
+        let config = GalaxyConfig {
+            max_galaxies: 6,
+            max_systems: 499,
+            max_positions: 3,
+        };
+        for seed in 0..300_i32 {
+            let from = Coordinates::new(seed % 6 + 1, seed * 131 % 499 + 1, seed % 3 + 1);
+            // Few places are free, so that the walk is long.
+            let is_free = |at: Coordinates| {
+                (at.galaxy * 7_919 + at.system * 104_729 + at.position * 31 + seed * 17)
+                    % (seed * 40 + 1)
+                    == 0
+            };
+            let sorted = (1..=6)
+                .flat_map(|galaxy| (1..=499).map(move |system| (galaxy, system)))
+                .flat_map(|(galaxy, system)| {
+                    (1..=3).map(move |position| Coordinates::new(galaxy, system, position))
+                })
+                .filter(|at| is_free(*at))
+                .min_by_key(|at| {
+                    let home = (at.galaxy, at.system) == (from.galaxy, from.system);
+                    (
+                        !home,
+                        system_distance(from, at.galaxy, at.system),
+                        (at.system - from.system).abs(),
+                        at.galaxy,
+                        at.system,
+                        (at.position - from.position).abs(),
+                        at.position,
+                    )
+                });
+            assert_eq!(
+                nearest_free_position(from, &config, is_free),
+                sorted,
+                "{from:?}"
+            );
+        }
     }
 
     #[test]
