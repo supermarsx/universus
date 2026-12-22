@@ -7,6 +7,14 @@ fn repo_file(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Read with LF line endings, which a Windows checkout may not have.
+fn read_repo_file(name: &str) -> String {
+    let path = repo_file(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        .replace("\r\n", "\n")
+}
+
 fn service_block(compose: &str, service: &str) -> String {
     let marker = format!("  {service}:");
     let mut block = String::new();
@@ -29,9 +37,7 @@ fn service_block(compose: &str, service: &str) -> String {
 
 #[test]
 fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
-    let compose_path = repo_file("docker-compose.yml");
-    let compose = std::fs::read_to_string(&compose_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", compose_path.display()));
+    let compose = read_repo_file("docker-compose.yml");
 
     assert!(
         compose.contains("x-runtime-environment: &runtime-environment")
@@ -116,9 +122,7 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
 
 #[test]
 fn compose_provisions_distinct_least_privilege_worker_credentials() {
-    let compose_path = repo_file("docker-compose.yml");
-    let compose = std::fs::read_to_string(&compose_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", compose_path.display()));
+    let compose = read_repo_file("docker-compose.yml");
 
     let bot = service_block(&compose, "rust-bot-worker");
     assert!(
@@ -133,7 +137,6 @@ fn compose_provisions_distinct_least_privilege_worker_credentials() {
             "rust-analytics-worker",
             "ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN",
         ),
-        ("rust-app-core-engine", "CORE_ENGINE_REALTIME_PUBLISH_TOKEN"),
         (
             "rust-notifications-worker",
             "NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN",
@@ -175,9 +178,7 @@ fn compose_provisions_distinct_least_privilege_worker_credentials() {
 
 #[test]
 fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
-    let compose_path = repo_file("docker-compose.yml");
-    let compose = std::fs::read_to_string(&compose_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", compose_path.display()));
+    let compose = read_repo_file("docker-compose.yml");
     let email = service_block(&compose, "rust-email-worker");
     let sms = service_block(&compose, "rust-sms-api");
 
@@ -256,9 +257,7 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
 
 #[test]
 fn example_environment_documents_asymmetric_keys_and_scoped_tokens() {
-    let example_path = repo_file(".env.example");
-    let example = std::fs::read_to_string(&example_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", example_path.display()));
+    let example = read_repo_file(".env.example");
 
     assert!(
         !example
@@ -275,7 +274,6 @@ fn example_environment_documents_asymmetric_keys_and_scoped_tokens() {
         "BOT_WORKER_SERVICE_TOKEN=",
         "BOT_WORKER_REALTIME_PUBLISH_TOKEN=",
         "ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN=",
-        "CORE_ENGINE_REALTIME_PUBLISH_TOKEN=",
         "NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN=",
         "CHAT_WORKER_REALTIME_PUBLISH_TOKEN=",
         "SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN=",
@@ -286,6 +284,10 @@ fn example_environment_documents_asymmetric_keys_and_scoped_tokens() {
             "missing production example {required}"
         );
     }
+    assert!(
+        !example.contains("CORE_ENGINE_REALTIME_PUBLISH_TOKEN"),
+        "the core engine publishes nothing, so no credential may be issued for it"
+    );
     assert!(
         example.contains("expose it only to rust-api-gateway")
             && example.contains("never reuse one token"),
@@ -302,9 +304,7 @@ fn example_environment_documents_asymmetric_keys_and_scoped_tokens() {
 
 #[test]
 fn example_environment_documents_fail_closed_communication_runtime() {
-    let example_path = repo_file(".env.example");
-    let example = std::fs::read_to_string(&example_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", example_path.display()));
+    let example = read_repo_file(".env.example");
 
     for required in [
         "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64=",

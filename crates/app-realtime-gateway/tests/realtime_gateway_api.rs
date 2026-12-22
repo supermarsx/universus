@@ -549,34 +549,6 @@ async fn realtime_auth_matrix_keeps_health_public_and_enforces_player_and_admin_
 }
 
 #[tokio::test]
-async fn string_jwt_subjects_use_a_server_derived_legacy_numeric_id() {
-    let app = build_router();
-    let subject = "user:durable-account-id";
-
-    let response = app
-        .oneshot(
-            authenticated_request("player", subject)
-                .method(Method::PUT)
-                .uri("/chat/messages/string-subject-message")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({ "userId": 999, "message": "Authenticated owner" }).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert_eq!(
-        body["message"]["userId"],
-        platform_auth::stable_numeric_subject_id(subject)
-    );
-    assert_ne!(body["message"]["userId"], 999);
-}
-
-#[tokio::test]
 async fn channels_endpoint_returns_empty_list_initially() {
     let app = build_router();
 
@@ -716,238 +688,6 @@ async fn chat_channels_parity_endpoint_returns_list_shape() {
 }
 
 #[tokio::test]
-async fn notifications_parity_endpoint_supports_unread_filter_and_paging() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/notifications?unreadOnly=true&limit=1&offset=0")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert!(body["notifications"].is_array());
-    assert!(body["total"].is_u64());
-    assert_eq!(body["notifications"].as_array().unwrap().len(), 1);
-    assert_eq!(body["notifications"][0]["read"], false);
-}
-
-#[tokio::test]
-async fn players_online_parity_endpoint_supports_alliance_filter() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/players/online?allianceId=10")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert_eq!(body["count"], 1);
-    assert_eq!(body["players"][0]["alliance_id"], 10);
-}
-
-#[tokio::test]
-async fn trade_offers_parity_endpoint_defaults_to_active_status() {
-    let app = build_router();
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/trade/offers")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    assert!(body["offers"].is_array());
-    assert_eq!(body["total"], 1);
-    assert_eq!(body["offers"][0]["status"], "active");
-}
-
-#[tokio::test]
-async fn realtime_prefixed_parity_aliases_match_family_shapes() {
-    let app = build_router();
-
-    let chat = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/chat/channels")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(chat.status(), StatusCode::OK);
-    let chat_body = json_body(chat).await;
-    assert!(chat_body["channels"].is_array());
-
-    let notifications = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/notifications")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(notifications.status(), StatusCode::OK);
-    let notifications_body = json_body(notifications).await;
-    assert!(notifications_body["notifications"].is_array());
-
-    let players = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/players/online")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(players.status(), StatusCode::OK);
-    let players_body = json_body(players).await;
-    assert!(players_body["players"].is_array());
-
-    let trade = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/trade/offers")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(trade.status(), StatusCode::OK);
-    let trade_body = json_body(trade).await;
-    assert!(trade_body["offers"].is_array());
-}
-
-#[tokio::test]
-async fn notifications_unread_count_and_preferences_update_work() {
-    let app = build_router();
-
-    let unread = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/notifications/unread/count")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(unread.status(), StatusCode::OK);
-    let unread_body = json_body(unread).await;
-    assert_eq!(unread_body["unread_count"], 1);
-
-    let update = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/notifications/preferences/trade")
-                .method(Method::PUT)
-                .header("content-type", "application/json")
-                .body(Body::from(json!({ "enabled": false }).to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(update.status(), StatusCode::OK);
-    let update_body = json_body(update).await;
-    assert_eq!(update_body["preferences"]["trade"], false);
-
-    let get_prefs = app
-        .oneshot(
-            Request::builder()
-                .uri("/notifications/preferences")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(get_prefs.status(), StatusCode::OK);
-    let get_prefs_body = json_body(get_prefs).await;
-    assert_eq!(get_prefs_body["preferences"]["trade"], false);
-}
-
-#[tokio::test]
-async fn conversations_and_trade_history_endpoints_return_expected_shapes() {
-    let app = build_router();
-
-    let conv = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/chat/conversations")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(conv.status(), StatusCode::OK);
-    let conv_body = json_body(conv).await;
-    assert!(conv_body["conversations"].is_array());
-    assert!(conv_body["total"].is_u64());
-
-    let messages = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/chat/conversations/conv-1/messages")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(messages.status(), StatusCode::OK);
-    let messages_body = json_body(messages).await;
-    assert_eq!(messages_body["conversation_id"], "conv-1");
-    assert!(messages_body["messages"].is_array());
-
-    let history = app
-        .oneshot(
-            Request::builder()
-                .uri("/trade/history")
-                .method(Method::GET)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(history.status(), StatusCode::OK);
-    let history_body = json_body(history).await;
-    assert!(history_body["entries"].is_array());
-    assert!(history_body["total"].is_u64());
-}
-
-#[tokio::test]
 async fn recent_events_endpoint_tracks_published_events() {
     let app = build_router();
 
@@ -1039,102 +779,94 @@ async fn chat_restriction_upsert_requires_database_url() {
     assert_eq!(body["error"], "DATABASE_URL not configured");
 }
 
+async fn call(app: &axum::Router, method: &str, path: &str, role: Option<&str>) -> StatusCode {
+    let mut request = HttpRequest::builder().method(method).uri(path);
+    if let Some(role) = role {
+        request = request.header(
+            "authorization",
+            format!("Bearer {}", auth_token(role, "11")),
+        );
+    }
+    app.clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Routes that used to answer with invented players, chat lines, trades and
+/// notifications, or that edited messages nobody had sent.
 #[tokio::test]
-async fn chat_message_moderation_endpoints_update_state() {
+async fn routes_without_a_real_source_answer_not_implemented_behind_the_same_authorization() {
+    const PLAYER_ROUTES: &[(&str, &str)] = &[
+        ("GET", "/notifications"),
+        ("GET", "/notifications/unread/count"),
+        ("GET", "/notifications/preferences"),
+        ("PUT", "/notifications/preferences/trade"),
+        ("GET", "/chat/conversations"),
+        ("GET", "/chat/conversations/conv-1/messages"),
+        ("PUT", "/chat/messages/msg-1"),
+        ("DELETE", "/chat/messages/msg-1"),
+        ("POST", "/chat/messages/msg-1/flag"),
+        ("POST", "/chat/messages/msg-1/reactions"),
+        ("GET", "/players/online"),
+        ("GET", "/trade/offers"),
+        ("GET", "/trade/history"),
+    ];
     let app = build_router();
+    for prefix in ["", "/api/realtime"] {
+        for (method, route) in PLAYER_ROUTES {
+            let path = format!("{prefix}{route}");
+            assert_eq!(
+                call(&app, method, &path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "{method} {path}"
+            );
+            assert_eq!(
+                call(&app, method, &path, Some("player")).await,
+                StatusCode::NOT_IMPLEMENTED,
+                "{method} {path}"
+            );
+        }
+        let pin = format!("{prefix}/chat/messages/msg-1/pin");
+        assert_eq!(
+            call(&app, "POST", &pin, None).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(&app, "POST", &pin, Some("player")).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&app, "POST", &pin, Some("admin")).await,
+            StatusCode::NOT_IMPLEMENTED
+        );
+    }
+}
 
-    let edit = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/chat/messages/msg-1")
-                .method(Method::PUT)
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "userId": 11,
-                        "message": "Updated message"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(edit.status(), StatusCode::OK);
-    let edit_body = json_body(edit).await;
-    assert_eq!(edit_body["message"]["edited"], true);
-    assert_eq!(edit_body["message"]["message"], "Updated message");
+/// A gateway that accepts the connection and never answers must not hold a
+/// publisher for longer than the publish timeout.
+#[tokio::test]
+async fn a_hung_realtime_server_delays_a_publisher_by_no_more_than_the_timeout() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind hung server");
+    let url = format!("http://{}", listener.local_addr().unwrap());
 
-    let pin = app
-        .clone()
-        .oneshot(
-            AdminRequest::builder()
-                .uri("/chat/messages/msg-1/pin")
-                .method(Method::POST)
-                .header("content-type", "application/json")
-                .body(Body::from(json!({ "isPinned": true }).to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(pin.status(), StatusCode::OK);
-    let pin_body = json_body(pin).await;
-    assert_eq!(pin_body["message"]["pinned"], true);
+    let started = std::time::Instant::now();
+    let error = platform_events::publish_http_with_token(
+        &url,
+        "ops.test",
+        &platform_events::build_event("test", &json!({})),
+        "irrelevant-token",
+    )
+    .await
+    .expect_err("a hung server never accepts the event");
+    let elapsed = started.elapsed();
 
-    let reaction = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/chat/messages/msg-1/reactions")
-                .method(Method::POST)
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "reactionType": "clap",
-                        "userId": 11
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reaction.status(), StatusCode::OK);
-    let reaction_body = json_body(reaction).await;
-    assert_eq!(reaction_body["reactionType"], "clap");
-    assert_eq!(reaction_body["count"], 1);
-
-    let forged_admin_claim = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/realtime/chat/messages/msg-1")
-                .method(Method::DELETE)
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({ "userId": 99, "isAdmin": true }).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(forged_admin_claim.status(), StatusCode::FORBIDDEN);
-
-    let delete_admin = app
-        .oneshot(
-            AdminRequest::builder()
-                .uri("/api/realtime/chat/messages/msg-1")
-                .method(Method::DELETE)
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({ "userId": 99, "isAdmin": false }).to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(delete_admin.status(), StatusCode::OK);
-    let delete_body = json_body(delete_admin).await;
-    assert_eq!(delete_body["success"], true);
+    assert!(error.contains("timed out"), "{error}");
+    assert!(elapsed >= platform_events::PUBLISH_TIMEOUT);
+    assert!(
+        elapsed < platform_events::PUBLISH_TIMEOUT + Duration::from_secs(2),
+        "{elapsed:?}"
+    );
+    drop(listener);
 }

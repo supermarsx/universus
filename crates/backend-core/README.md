@@ -98,8 +98,6 @@ The server is configurable via environment variables:
 - `CORE_BIND_ADDR` — gRPC listen address (default `0.0.0.0:50051`).
 - `CORE_MAX_WORKERS_PER_UNIVERSE` — maximum worker processes spawned per
 	universe (default `4`).
-- `CORE_SPAWN_BACKOFF_SECS` — seconds to wait between spawn attempts on
-	backoff (default `2`).
 - `CORE_WORKER_CONNECT_TIMEOUT_MS` — timeout for connecting to spawned
 	worker IPC endpoints (default `500`).
 - `CORE_IPC` — IPC mode for spawned workers: `tcp` (default) or `local`.

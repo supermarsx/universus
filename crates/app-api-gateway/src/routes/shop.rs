@@ -4,6 +4,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
 
 #[derive(Debug, Serialize)]
@@ -42,6 +43,12 @@ struct PurchasePreview {
     quantity: i64,
     total_dark_matter: i64,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/shop/offers", ActorPolicy::Public),
+    rule!("GET", "/api/shop/packages", ActorPolicy::Public),
+    rule!("POST", "/api/shop/purchase-preview", ActorPolicy::Public),
+];
 
 pub fn router() -> Router {
     Router::new()

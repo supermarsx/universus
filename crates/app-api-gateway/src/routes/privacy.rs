@@ -25,6 +25,7 @@ use platform_db::{
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 
 const DEFAULT_POLICY_VERSION: &str = "privacy-v1";
@@ -264,6 +265,39 @@ struct PrivacyApiError {
     code: &'static str,
     error: &'static str,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/privacy/requests", ActorPolicy::Player),
+    rule!("POST", "/api/privacy/requests", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/privacy/requests/:request_id",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/privacy/requests/:request_id/cancel",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/privacy/requests/:request_id/delivery",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/privacy/requests/:request_id/download",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/privacy/consents", ActorPolicy::Player),
+    rule!("PUT", "/api/privacy/consents/:channel", ActorPolicy::Player),
+    rule!("GET", "/api/privacy/communications", ActorPolicy::Player),
+    rule!(
+        "PUT",
+        "/api/privacy/communications/:channel/:category",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     router_with_config(PrivacyRouteConfig::from_env())

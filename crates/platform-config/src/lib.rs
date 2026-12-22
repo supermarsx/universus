@@ -844,9 +844,9 @@ mod tests {
 
     #[test]
     fn test_parse_f64_env() {
-        std::env::set_var("__PCFG_F64__", "3.14");
+        std::env::set_var("__PCFG_F64__", "2.75");
         let v = parse_f64_env("__PCFG_F64__", 0.0);
-        assert!((v - 3.14).abs() < f64::EPSILON);
+        assert!((v - 2.75).abs() < f64::EPSILON);
         std::env::remove_var("__PCFG_F64__");
     }
 

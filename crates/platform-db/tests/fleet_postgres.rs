@@ -1,47 +1,10 @@
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use platform_db::{
-    AccountCreateInput, Database, FleetLaunchInput, FleetSourceKind, FleetWriteError,
-};
-use tokio_postgres::{Client, NoTls};
+use platform_db::{AccountCreateInput, FleetLaunchInput, FleetSourceKind, FleetWriteError};
+use platform_testkit::TestDatabase;
+use tokio_postgres::Client;
 
-async fn connect(database_url: &str) -> (Client, tokio::task::JoinHandle<()>) {
-    let (client, connection) = tokio_postgres::connect(database_url, NoTls)
-        .await
-        .expect("connect to disposable PostgreSQL");
-    let connection = tokio::spawn(async move {
-        connection
-            .await
-            .expect("PostgreSQL connection remains healthy");
-    });
-    (client, connection)
-}
-
-async fn reset_and_apply_through_fleet(client: &Client) {
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    let steps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(&steps_dir)
-        .expect("read migration directory")
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let name = path.file_name()?.to_str()?.to_string();
-            let version = name.split_once('_')?.0.parse::<u32>().ok()?;
-            (version <= 55).then_some((version, name, path))
-        })
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    for (version, name, path) in steps {
-        let sql = std::fs::read_to_string(path).expect("read migration SQL");
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("apply migration {version} {name}: {error:?}"));
-    }
-
+async fn replay_fleet_migration(client: &Client) {
     // Interrupted deployments may replay the current step.
     client
         .batch_execute(include_str!(
@@ -236,13 +199,11 @@ async fn seed_due_transport(client: &Client, fixture: DueTransportFixture<'_>) -
 /// tenant isolation, ACS closure, lease expiry/reclaim, exact-once phase
 /// transitions, event immutability, restart processing, and conservation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = connect(&database_url).await;
-    reset_and_apply_through_fleet(&client).await;
-    let database = Database::from_database_url(&database_url).expect("database pool");
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    replay_fleet_migration(&client).await;
+    let database = db.database();
     database
         .fleet_repository_ready()
         .await
@@ -310,7 +271,7 @@ async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
         receiver_coordinates,
     );
     let before_launch = inventory(&client, sender_planet_id).await;
-    let restarted = Database::from_database_url(&database_url).expect("restarted pool");
+    let restarted = db.database();
     let (left, right) = tokio::join!(
         database.launch_fleet(launch.clone()),
         restarted.launch_fleet(launch.clone())
@@ -432,8 +393,8 @@ async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
     assert_eq!(after_arrival.status, "returning");
     assert_eq!(after_arrival.result["mission"], "transport");
 
-    let return_result = Database::from_database_url(&database_url)
-        .unwrap()
+    let return_result = db
+        .database()
         .process_due_fleet_missions("fleet-worker-after-restart", 10, 30)
         .await
         .unwrap();
@@ -527,8 +488,8 @@ async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
         },
     )
     .await;
-    let worker_one = Database::from_database_url(&database_url).unwrap();
-    let worker_two = Database::from_database_url(&database_url).unwrap();
+    let worker_one = db.database();
+    let worker_two = db.database();
     let (one, two) = tokio::join!(
         worker_one.process_due_fleet_missions("fleet-concurrent-a", 10, 30),
         worker_two.process_due_fleet_missions("fleet-concurrent-b", 10, 30)
@@ -571,5 +532,4 @@ async fn durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic() {
     drop(database);
     drop(restarted);
     drop(client);
-    connection.abort();
 }

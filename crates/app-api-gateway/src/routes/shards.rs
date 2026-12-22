@@ -5,6 +5,7 @@ use axum::{Extension, Json, Router};
 use platform_db::{CrossServerMessageCreateInput, Database, ShardServerUpsert};
 use serde::{Deserialize, Serialize};
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, success};
 use crate::state::{
     AppState, RegisterShardServerInput, RoutingStatsSnapshot, ShardHealthSnapshot,
@@ -121,6 +122,61 @@ struct RoutingStatsPayload {
     average_load_percent: f64,
     migration_count: i64,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/shards/health/overview", ActorPolicy::Admin),
+    rule!(
+        "GET",
+        "/api/shards/leaderboards/:category",
+        ActorPolicy::Admin
+    ),
+    rule!("GET", "/api/shards/messages/failed", ActorPolicy::Admin),
+    rule!("GET", "/api/shards/messages/status", ActorPolicy::Admin),
+    rule!("POST", "/api/shards/routing/calculate", ActorPolicy::Admin),
+    rule!("GET", "/api/shards/routing/player/:id", ActorPolicy::Admin),
+    rule!(
+        "GET",
+        "/api/shards/routing/servers/available",
+        ActorPolicy::Admin
+    ),
+    rule!("GET", "/api/shards/routing/stats", ActorPolicy::Admin),
+    rule!("GET", "/api/shards/servers", ActorPolicy::Admin),
+    rule!("GET", "/api/shards/servers/:id/health", ActorPolicy::Admin),
+    rule!("GET", "/api/shards/servers/stats", ActorPolicy::Admin),
+    rule!(
+        "POST",
+        "/api/shards/routing/migrate",
+        ActorPolicy::SuperAdmin
+    ),
+    rule!(
+        "POST",
+        "/api/shards/messages/broadcast",
+        ActorPolicy::AdminOrService {
+            scope: "shards.messages.write"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/shards/messages/enqueue",
+        ActorPolicy::AdminOrService {
+            scope: "shards.messages.write"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/shards/messages/requeue-failed",
+        ActorPolicy::AdminOrService {
+            scope: "shards.messages.write"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/shards/servers/register",
+        ActorPolicy::AdminOrService {
+            scope: "shards.servers.register"
+        }
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()

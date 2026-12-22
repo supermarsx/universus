@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::accounts::{AccountRepository, RepositoryError};
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{internal_error, service_unavailable, success, unauthorized};
 
 #[derive(Debug, Serialize)]
@@ -26,6 +27,11 @@ struct AccountResources {
     deuterium: i64,
     dark_matter: i64,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/account/profile", ActorPolicy::Player),
+    rule!("GET", "/api/account/resources", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()

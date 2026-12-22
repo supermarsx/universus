@@ -5,6 +5,7 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::BearerToken;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, success};
 use crate::state::AppState;
 
@@ -30,6 +31,16 @@ struct PlayerBlockPayload {
     scope: String,
     reason: Option<String>,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/player-blocks", ActorPolicy::Player),
+    rule!("POST", "/api/player-blocks", ActorPolicy::Player),
+    rule!(
+        "DELETE",
+        "/api/player-blocks/:target_identifier",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()

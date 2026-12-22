@@ -460,11 +460,9 @@ impl EspionageStore {
         }
 
         // Store report first (if any) to avoid double mutable borrow
-        let report_id = if let Some(mut report) = result.report {
-            Some(self.store_report_inner(&mut report))
-        } else {
-            None
-        };
+        let report_id = result
+            .report
+            .map(|mut report| self.store_report_inner(&mut report));
 
         let mission = self.missions.get_mut(&mission_id).unwrap();
 
@@ -520,7 +518,7 @@ impl EspionageStore {
             .filter(|r| r.attacker_id == player_id || r.defender_id == player_id)
             .collect();
         // Sort by id descending (most recent first)
-        reports.sort_by(|a, b| b.id.cmp(&a.id));
+        reports.sort_by_key(|report| std::cmp::Reverse(report.id));
         reports.truncate(limit);
         reports
     }

@@ -10,6 +10,7 @@ use super::gameplay::{
     GatewayGameplayError, RESEARCH,
 };
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 #[derive(Debug, Serialize)]
@@ -61,15 +62,19 @@ struct ResearchStartResponse {
     queued: bool,
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/research", ActorPolicy::Player),
+    rule!("POST", "/api/research/:tech_id/cost", ActorPolicy::Player),
+    rule!("GET", "/api/research/queue", ActorPolicy::Player),
+    rule!("POST", "/api/research/start", ActorPolicy::Player),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/research", get(list_research_handler))
         .route("/api/research/queue", get(research_queue_handler))
         .route("/api/research/:tech_id/cost", post(research_cost_handler))
-}
-
-pub fn protected_router() -> Router {
-    Router::new().route("/api/research/start", post(research_start_handler))
+        .route("/api/research/start", post(research_start_handler))
 }
 
 async fn list_research_handler(

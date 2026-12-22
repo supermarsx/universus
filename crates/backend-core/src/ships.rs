@@ -16,7 +16,3 @@ pub fn load_ships_for_universe(universe: &str) -> HashMap<String, ShipDef> {
 
     game_fleet::ships::load_ships_for_universe(universe)
 }
-
-pub fn load_default_ships() -> HashMap<String, ShipDef> {
-    game_fleet::ships::load_default_ships()
-}

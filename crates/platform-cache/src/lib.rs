@@ -698,7 +698,7 @@ mod tests {
         cache.set("k", "v", Some(600));
         let remaining = cache.ttl("k").unwrap();
         // Should be close to 600 (might lose a second due to timing).
-        assert!(remaining >= 598 && remaining <= 600);
+        assert!((598..=600).contains(&remaining));
     }
 
     #[test]

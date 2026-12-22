@@ -405,7 +405,7 @@ async fn main() {
 
                 // Periodic stats logging
                 let total = metrics.total_events();
-                if stats_interval > 0 && total > 0 && total % stats_interval == 0 {
+                if stats_interval > 0 && total > 0 && total.is_multiple_of(stats_interval) {
                     let snap = metrics.snapshot();
                     let rt_stats = runtime.stats().await;
                     tracing::info!(

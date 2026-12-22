@@ -1,0 +1,6 @@
+# The one place that decides which compiler builds Universus. The builder image
+# in crates/Dockerfile.service must name the same version; CI checks that.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

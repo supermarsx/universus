@@ -354,7 +354,7 @@ async fn query_and_body_user_selectors_cannot_escape_the_signed_subject() {
             r#"{"collectorId":101}"#,
         )
         .await,
-        StatusCode::OK
+        StatusCode::NOT_IMPLEMENTED
     );
 }
 

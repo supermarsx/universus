@@ -9,7 +9,6 @@ Environment variables
 - `CORE_BIND_ADDR` - bind address for the gRPC server (default `0.0.0.0:50051`).
 - `CORE_MIN_WORKERS_PER_UNIVERSE` - minimum number of prewarmed workers per universe (default `1`).
 - `CORE_MAX_WORKERS_PER_UNIVERSE` - maximum worker processes per universe (default `4`).
-- `CORE_SPAWN_BACKOFF_SECS` - spawn backoff in seconds to avoid spawn storms (default `2`).
 - `CORE_WORKER_CONNECT_TIMEOUT_MS` - timeout for connecting to a worker in milliseconds (default `500`).
 
 Metrics

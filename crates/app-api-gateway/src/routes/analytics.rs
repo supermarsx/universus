@@ -6,7 +6,7 @@ use platform_db::Database;
 use serde::Deserialize;
 
 use crate::auth_guard::{AuthUser, BearerToken};
-use crate::authorization::numeric_subject;
+use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
 use crate::state::AppState;
 
@@ -22,6 +22,11 @@ struct AnalyticsEventRequest {
 struct UsageQuery {
     days: Option<i32>,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("POST", "/api/analytics/events", ActorPolicy::Player),
+    rule!("GET", "/api/analytics/usage", ActorPolicy::Admin),
+];
 
 pub fn router() -> Router {
     Router::new()

@@ -633,8 +633,7 @@ impl AcsStore {
     pub fn check_expired_windows(&mut self, now: &str) -> Vec<i64> {
         let mut cancelled = Vec::new();
         for group in self.groups.values_mut() {
-            if group.status == AcsGroupStatus::Forming
-                && group.departure_window_end < now.to_string()
+            if group.status == AcsGroupStatus::Forming && group.departure_window_end.as_str() < now
             {
                 group.status = AcsGroupStatus::Cancelled;
                 cancelled.push(group.id);

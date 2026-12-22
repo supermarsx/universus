@@ -5,7 +5,7 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::BearerToken;
-use crate::authorization::numeric_subject;
+use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, success};
 use crate::state::{
     AppState, MarketplaceListFilters, MarketplaceListingInput, MarketplaceListingSnapshot,
@@ -113,6 +113,24 @@ struct MarketplaceDeleteResponse {
     success: bool,
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/marketplace/listings", ActorPolicy::Player),
+    rule!("POST", "/api/marketplace/listings", ActorPolicy::Player),
+    rule!(
+        "DELETE",
+        "/api/marketplace/listings/:id",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/marketplace/listings/:id", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/marketplace/listings/:id/accept",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/marketplace/my-history", ActorPolicy::Player),
+    rule!("GET", "/api/marketplace/my-listings", ActorPolicy::Player),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/marketplace/listings", get(listings_handler))
@@ -169,7 +187,10 @@ async fn create_listing_handler(
     let listing_type = input.listing_type.unwrap_or_else(|| "resource".to_string());
 
     let wanted_type = input.wanted_type.unwrap_or_else(|| "metal".to_string());
-    let wanted_amount = input.wanted_amount.unwrap_or(0);
+    let wanted_amount = match input.wanted_amount {
+        Some(value) if value > 0 => value,
+        _ => return bad_request("wanted_amount must be greater than zero"),
+    };
 
     let user_id = user_id_from_token(&token);
 
@@ -241,8 +262,10 @@ async fn create_listing_handler(
         _ => return bad_request("Invalid listing_type"),
     };
 
-    let listing = app_state.create_marketplace_listing(listing_input);
-    success(ListingResponse { listing })
+    match app_state.create_marketplace_listing(listing_input) {
+        Ok(listing) => success(ListingResponse { listing }),
+        Err(message) => bad_request(&message),
+    }
 }
 
 async fn accept_listing_handler(

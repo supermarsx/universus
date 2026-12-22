@@ -330,8 +330,8 @@ pub fn parse_webhook_event(payload: &str) -> Result<WebhookEvent, WebhookParseEr
     let payment_id = require_string(obj, "payment_id")?;
     let signature = require_string(obj, "signature")?;
 
-    let event_type = WebhookEventType::from_str(&event_type_str)
-        .map_err(|e| WebhookParseError::InvalidJson(e))?;
+    let event_type =
+        WebhookEventType::from_str(&event_type_str).map_err(WebhookParseError::InvalidJson)?;
 
     let data = obj
         .get("data")

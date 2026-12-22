@@ -7,16 +7,34 @@ use axum::{Json, RequestExt};
 use serde::Serialize;
 
 use crate::auth_guard::BearerToken;
+use crate::response::Rejection;
+use crate::routes::POLICY_GROUPS;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ActorPolicy {
+    /// Liveness, authentication entry points and public discovery.
     Public,
+    /// Signed human actors. Moderator and admin tiers retain normal player
+    /// access; service identities do not inherit player data access.
     Player,
+    /// Administrative and operational data.
     Admin,
+    /// Irreversible or broad operational changes require the top human tier.
     SuperAdmin,
-    Service { scope: &'static str },
-    AdminOrService { scope: &'static str },
-    SelfOrAdminPath { parameter: &'static str },
+    Service {
+        scope: &'static str,
+    },
+    /// Trusted service writers may grant outcomes and enqueue internal work;
+    /// admins retain an intentional manual recovery path.
+    AdminOrService {
+        scope: &'static str,
+    },
+    /// Signed-subject ownership. The numeric bridge supports both legacy numeric
+    /// subjects and current string account ids without trusting a
+    /// caller-supplied user id.
+    SelfOrAdminPath {
+        parameter: &'static str,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -28,430 +46,55 @@ pub struct RouteAuthorization {
 
 macro_rules! rule {
     ($method:literal, $path:literal, $policy:expr) => {
-        RouteAuthorization {
+        $crate::authorization::RouteAuthorization {
             method: $method,
             path: $path,
             policy: $policy,
         }
     };
 }
+pub(crate) use rule;
 
-/// Exhaustive authorization contract for every gateway route.
+/// Exhaustive authorization contract for every gateway route, assembled from
+/// the `POLICIES` each route module declares next to its `router()`.
 ///
 /// Runtime enforcement fails closed for any matched route absent from this
 /// table. A source-coverage test independently scans every router declaration
 /// and ensures this table cannot drift when routes are added or removed.
-pub const ROUTE_AUTHORIZATION: &[RouteAuthorization] = &[
-    // Liveness, readiness, authentication entry points and public discovery.
-    rule!("GET", "/health", ActorPolicy::Public),
-    rule!("GET", "/api/health", ActorPolicy::Public),
-    rule!("GET", "/metrics", ActorPolicy::Public),
-    rule!("GET", "/ready", ActorPolicy::Public),
-    rule!("POST", "/api/auth/login", ActorPolicy::Public),
-    rule!("POST", "/api/auth/register", ActorPolicy::Public),
-    rule!("POST", "/api/auth/refresh", ActorPolicy::Public),
-    rule!("POST", "/api/auth/logout", ActorPolicy::Player),
-    rule!("GET", "/api/auth/me", ActorPolicy::Player),
-    rule!("GET", "/api/auth/sessions", ActorPolicy::Player),
-    rule!("DELETE", "/api/auth/sessions", ActorPolicy::Player),
-    rule!(
-        "DELETE",
-        "/api/auth/sessions/:session_id",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/achievements", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/badges", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/ladders", ActorPolicy::Public),
-    rule!("GET", "/api/achievements/rewards", ActorPolicy::Public),
-    rule!("GET", "/api/alliance", ActorPolicy::Public),
-    rule!("GET", "/api/alliance/diplomacy", ActorPolicy::Public),
-    rule!("GET", "/api/alliance/members", ActorPolicy::Public),
-    rule!("GET", "/api/alliances", ActorPolicy::Public),
-    rule!("GET", "/api/alliances/diplomacy", ActorPolicy::Public),
-    rule!("GET", "/api/alliances/members", ActorPolicy::Public),
-    rule!("GET", "/api/galaxy", ActorPolicy::Public),
-    rule!("GET", "/api/galaxy/:galaxy/:system", ActorPolicy::Public),
-    rule!(
-        "GET",
-        "/api/galaxy/:galaxy/:system/:position",
-        ActorPolicy::Public
-    ),
-    rule!("GET", "/api/leaderboard", ActorPolicy::Public),
-    rule!("GET", "/api/leaderboard/alliances", ActorPolicy::Public),
-    rule!("GET", "/api/leaderboard/players", ActorPolicy::Public),
-    rule!("GET", "/api/moons/public/:moon_id", ActorPolicy::Public),
-    rule!("GET", "/api/shop/offers", ActorPolicy::Public),
-    rule!("GET", "/api/shop/packages", ActorPolicy::Public),
-    rule!("POST", "/api/shop/purchase-preview", ActorPolicy::Public),
-    rule!("GET", "/api/shop-enhanced/cosmetics", ActorPolicy::Public),
-    rule!("GET", "/api/shop-enhanced/flash-sales", ActorPolicy::Public),
-    rule!("GET", "/api/shop-enhanced/promotions", ActorPolicy::Public),
-    rule!("GET", "/api/themes", ActorPolicy::Public),
-    rule!("GET", "/api/themes/:id", ActorPolicy::Public),
-    rule!("GET", "/api/themes/current", ActorPolicy::Public),
-    rule!("GET", "/api/universe", ActorPolicy::Public),
-    rule!("GET", "/api/universe/:id", ActorPolicy::Public),
-    rule!("GET", "/api/users/leaderboard", ActorPolicy::Public),
-    // Signed human actors. Moderator/admin tiers retain normal player access;
-    // service identities do not inherit player data access.
-    rule!("GET", "/api/account/profile", ActorPolicy::Player),
-    rule!("GET", "/api/account/resources", ActorPolicy::Player),
-    rule!("GET", "/api/privacy/requests", ActorPolicy::Player),
-    rule!("POST", "/api/privacy/requests", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/privacy/requests/:request_id",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/privacy/requests/:request_id/cancel",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/privacy/requests/:request_id/delivery",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/privacy/requests/:request_id/download",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/privacy/consents", ActorPolicy::Player),
-    rule!("PUT", "/api/privacy/consents/:channel", ActorPolicy::Player),
-    rule!("GET", "/api/privacy/communications", ActorPolicy::Player),
-    rule!(
-        "PUT",
-        "/api/privacy/communications/:channel/:category",
-        ActorPolicy::Player
-    ),
-    rule!("POST", "/api/analytics/events", ActorPolicy::Player),
-    rule!("POST", "/api/combat/simulate", ActorPolicy::Player),
-    rule!("GET", "/api/debris", ActorPolicy::Player),
-    rule!("GET", "/api/debris/:id", ActorPolicy::Player),
-    rule!("POST", "/api/debris/:id/claim", ActorPolicy::Player),
-    rule!("GET", "/api/debris/claims/my", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/debris/location/:galaxy/:system/:position",
-        ActorPolicy::Player
-    ),
-    rule!("POST", "/api/debris/search", ActorPolicy::Player),
-    rule!("GET", "/api/debris/system/stats", ActorPolicy::Player),
-    rule!("GET", "/api/fleet", ActorPolicy::Player),
-    rule!("GET", "/api/fleet/:fleet_id", ActorPolicy::Player),
-    rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/combat/attacker-distribution",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/combat/defense-rebuild",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/espionage-outcome",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/harvest-collection",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/mission-cargo-transfer",
-        ActorPolicy::Player
-    ),
-    rule!("POST", "/api/fleet/helpers/movement", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/move", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/movement", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/send", ActorPolicy::Player),
-    rule!("GET", "/api/marketplace/listings", ActorPolicy::Player),
-    rule!("POST", "/api/marketplace/listings", ActorPolicy::Player),
-    rule!(
-        "DELETE",
-        "/api/marketplace/listings/:id",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/marketplace/listings/:id", ActorPolicy::Player),
-    rule!(
-        "POST",
-        "/api/marketplace/listings/:id/accept",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/marketplace/my-history", ActorPolicy::Player),
-    rule!("GET", "/api/marketplace/my-listings", ActorPolicy::Player),
-    rule!("GET", "/api/messages", ActorPolicy::Player),
-    rule!("GET", "/api/messages/:message_id", ActorPolicy::Player),
-    rule!("POST", "/api/messages/send", ActorPolicy::Player),
-    rule!("GET", "/api/messages/unread-count", ActorPolicy::Player),
-    rule!("GET", "/api/moons", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/destroy", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/jump-gate", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/phalanx", ActorPolicy::Player),
-    rule!("GET", "/api/moons/:planet_id", ActorPolicy::Player),
-    rule!("GET", "/api/moons/id/:moon_id", ActorPolicy::Player),
-    rule!("POST", "/moons/:moon_id/destroy", ActorPolicy::Player),
-    rule!("GET", "/api/notifications", ActorPolicy::Player),
-    rule!(
-        "POST",
-        "/api/notifications/:notification_id/read",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/notifications/preferences", ActorPolicy::Player),
-    rule!(
-        "PUT",
-        "/api/notifications/preferences/:category",
-        ActorPolicy::Player
-    ),
-    rule!("POST", "/api/notifications/read-all", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/notifications/unread-count",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/planets", ActorPolicy::Player),
-    rule!("GET", "/api/planets/:planet_id", ActorPolicy::Player),
-    rule!("POST", "/api/planets/:planet_id/build", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/planets/:planet_id/buildings",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/planets/:planet_id/build-quote",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "GET",
-        "/api/planets/:planet_id/build-queue",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/planets/:planet_id/rename",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "GET",
-        "/api/planets/:planet_id/resources",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/player-blocks", ActorPolicy::Player),
-    rule!("POST", "/api/player-blocks", ActorPolicy::Player),
-    rule!(
-        "DELETE",
-        "/api/player-blocks/:target_identifier",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/research", ActorPolicy::Player),
-    rule!("POST", "/api/research/:tech_id/cost", ActorPolicy::Player),
-    rule!("GET", "/api/research/queue", ActorPolicy::Player),
-    rule!("POST", "/api/research/start", ActorPolicy::Player),
-    rule!("POST", "/api/rips/destroyMoon", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/shipyard/:planet_id/build-options",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/shipyard/:planet_id/build-preview",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/shipyard/:planet_id/queue", ActorPolicy::Player),
-    rule!("POST", "/api/shipyard/build", ActorPolicy::Player),
-    rule!(
-        "GET",
-        "/api/shop-enhanced/matrix/progress",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "GET",
-        "/api/shop-enhanced/my-cosmetics",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/shop-enhanced/promotions/validate",
-        ActorPolicy::Player
-    ),
-    rule!("GET", "/api/themes/user/custom-css", ActorPolicy::Player),
-    rule!("PUT", "/api/themes/user/custom-css", ActorPolicy::Player),
-    rule!("GET", "/api/themes/user/preferences", ActorPolicy::Player),
-    rule!("PUT", "/api/themes/user/preferences", ActorPolicy::Player),
-    rule!("GET", "/api/users/me", ActorPolicy::Player),
-    // Signed-subject ownership. The numeric bridge supports both legacy
-    // numeric subjects and current string account ids without trusting a
-    // caller-supplied user id.
-    rule!(
-        "GET",
-        "/api/achievements/user/:user_id/achievements",
-        ActorPolicy::SelfOrAdminPath {
-            parameter: "user_id"
+pub const ROUTE_AUTHORIZATION: &[RouteAuthorization] =
+    &assemble::<{ policy_count(POLICY_GROUPS) }>(POLICY_GROUPS);
+
+const fn policy_count(groups: &[&[RouteAuthorization]]) -> usize {
+    let mut count = 0;
+    let mut group = 0;
+    while group < groups.len() {
+        count += groups[group].len();
+        group += 1;
+    }
+    count
+}
+
+const fn assemble<const COUNT: usize>(
+    groups: &[&[RouteAuthorization]],
+) -> [RouteAuthorization; COUNT] {
+    let mut table = [RouteAuthorization {
+        method: "",
+        path: "",
+        policy: ActorPolicy::SuperAdmin,
+    }; COUNT];
+    let mut next = 0;
+    let mut group = 0;
+    while group < groups.len() {
+        let mut entry = 0;
+        while entry < groups[group].len() {
+            table[next] = groups[group][entry];
+            next += 1;
+            entry += 1;
         }
-    ),
-    rule!(
-        "GET",
-        "/api/achievements/user/:user_id/badges",
-        ActorPolicy::SelfOrAdminPath {
-            parameter: "user_id"
-        }
-    ),
-    rule!(
-        "GET",
-        "/api/achievements/user/:user_id/rewards",
-        ActorPolicy::SelfOrAdminPath {
-            parameter: "user_id"
-        }
-    ),
-    // Administrative and operational data.
-    rule!("GET", "/api/analytics/usage", ActorPolicy::Admin),
-    rule!("GET", "/api/config/categories", ActorPolicy::Admin),
-    rule!(
-        "GET",
-        "/api/config/categories/:category",
-        ActorPolicy::Admin
-    ),
-    rule!("GET", "/api/config/game-config", ActorPolicy::Admin),
-    rule!(
-        "POST",
-        "/api/config/game-config/refresh",
-        ActorPolicy::Admin
-    ),
-    rule!("GET", "/api/config/history", ActorPolicy::Admin),
-    rule!("GET", "/api/config/parameters", ActorPolicy::Admin),
-    rule!("GET", "/api/config/parameters/:key", ActorPolicy::Admin),
-    rule!("PUT", "/api/config/parameters/:key", ActorPolicy::Admin),
-    rule!("POST", "/api/debris/generate", ActorPolicy::Player),
-    rule!("GET", "/api/shards/health/overview", ActorPolicy::Admin),
-    rule!(
-        "GET",
-        "/api/shards/leaderboards/:category",
-        ActorPolicy::Admin
-    ),
-    rule!("GET", "/api/shards/messages/failed", ActorPolicy::Admin),
-    rule!("GET", "/api/shards/messages/status", ActorPolicy::Admin),
-    rule!("POST", "/api/shards/routing/calculate", ActorPolicy::Admin),
-    rule!("GET", "/api/shards/routing/player/:id", ActorPolicy::Admin),
-    rule!(
-        "GET",
-        "/api/shards/routing/servers/available",
-        ActorPolicy::Admin
-    ),
-    rule!("GET", "/api/shards/routing/stats", ActorPolicy::Admin),
-    rule!("GET", "/api/shards/servers", ActorPolicy::Admin),
-    rule!("GET", "/api/shards/servers/:id/health", ActorPolicy::Admin),
-    rule!("GET", "/api/shards/servers/stats", ActorPolicy::Admin),
-    rule!("POST", "/api/universe/create", ActorPolicy::Admin),
-    rule!("POST", "/api/universe/:id/seed", ActorPolicy::Admin),
-    rule!("POST", "/api/universe/:id/place-player", ActorPolicy::Admin),
-    rule!("GET", "/api/universe/:id/stats", ActorPolicy::Admin),
-    rule!(
-        "POST",
-        "/api/universe/:id/maintenance/start",
-        ActorPolicy::Admin
-    ),
-    rule!(
-        "POST",
-        "/api/universe/:id/maintenance/population-balance",
-        ActorPolicy::Admin
-    ),
-    rule!(
-        "PATCH",
-        "/api/universe/:id/registration",
-        ActorPolicy::Admin
-    ),
-    rule!("PATCH", "/api/universe/:id/speed", ActorPolicy::Admin),
-    rule!(
-        "PATCH",
-        "/api/universe/:id/announcement",
-        ActorPolicy::Admin
-    ),
-    // Irreversible or broad operational changes require the top human tier.
-    rule!(
-        "POST",
-        "/api/shards/routing/migrate",
-        ActorPolicy::SuperAdmin
-    ),
-    rule!(
-        "PATCH",
-        "/api/universe/:id/lifecycle",
-        ActorPolicy::SuperAdmin
-    ),
-    rule!("PATCH", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
-    rule!(
-        "PATCH",
-        "/api/universe/:id/end-event",
-        ActorPolicy::SuperAdmin
-    ),
-    // Trusted service writers may grant outcomes and enqueue internal work;
-    // admins retain an intentional manual recovery path.
-    rule!(
-        "POST",
-        "/api/achievements/user/:user_id/achievements/:achievement_id",
-        ActorPolicy::AdminOrService {
-            scope: "achievements.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/achievements/user/:user_id/badges/:badge_id",
-        ActorPolicy::AdminOrService {
-            scope: "achievements.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/achievements/user/:user_id/rewards/:reward_id",
-        ActorPolicy::AdminOrService {
-            scope: "achievements.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/notifications",
-        ActorPolicy::AdminOrService {
-            scope: "notifications.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/shards/messages/broadcast",
-        ActorPolicy::AdminOrService {
-            scope: "shards.messages.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/shards/messages/enqueue",
-        ActorPolicy::AdminOrService {
-            scope: "shards.messages.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/shards/messages/requeue-failed",
-        ActorPolicy::AdminOrService {
-            scope: "shards.messages.write"
-        }
-    ),
-    rule!(
-        "POST",
-        "/api/shards/servers/register",
-        ActorPolicy::AdminOrService {
-            scope: "shards.servers.register"
-        }
-    ),
-];
+        group += 1;
+    }
+    table
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ActorRole {
@@ -590,9 +233,9 @@ pub fn subject_matches_numeric(subject: &str, requested: i64) -> bool {
 pub fn effective_numeric_user_id(
     user: &platform_auth::AuthUser,
     requested: Option<i64>,
-) -> Result<i64, Response> {
+) -> Result<i64, Rejection> {
     let Some(role) = ActorRole::from_claim(&user.role) else {
-        return Err(authorization_response(StatusCode::FORBIDDEN, "Forbidden"));
+        return Err(authorization_response(StatusCode::FORBIDDEN, "Forbidden").into());
     };
     let own_user_id = numeric_subject(&user.user_id);
     let selected = requested.unwrap_or(own_user_id);
@@ -602,7 +245,7 @@ pub fn effective_numeric_user_id(
     {
         Ok(selected)
     } else {
-        Err(authorization_response(StatusCode::FORBIDDEN, "Forbidden"))
+        Err(authorization_response(StatusCode::FORBIDDEN, "Forbidden").into())
     }
 }
 

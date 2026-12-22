@@ -1,0 +1,213 @@
+//! Gameplay types and the id and error helpers its modules share.
+
+use std::collections::BTreeMap;
+
+use tokio_postgres::error::SqlState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayResourcesRow {
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+    pub energy: i64,
+    pub dark_matter: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameplayResourceProjectionRow {
+    pub metal_per_hour: i64,
+    pub crystal_per_hour: i64,
+    /// Signed net change after fusion fuel consumption.
+    pub deuterium_per_hour: i64,
+    pub deuterium_gross_per_hour: i64,
+    pub fusion_fuel_per_hour: i64,
+    pub metal_storage: i64,
+    pub crystal_storage: i64,
+    pub deuterium_storage: i64,
+    pub energy_supply: i64,
+    pub energy_demand: i64,
+    /// Signed surplus (positive) or deficit (negative).
+    pub energy_net: i64,
+    pub production_factor: f64,
+    pub fusion_online: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayPlanetRow {
+    pub id: String,
+    pub user_id: String,
+    pub universe_id: i64,
+    pub name: String,
+    pub galaxy: i32,
+    pub system: i32,
+    pub position: i32,
+    pub temperature: i32,
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+    pub energy: i64,
+    pub buildings: BTreeMap<String, i32>,
+    pub ships: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayResearchRow {
+    pub user_id: String,
+    pub levels: BTreeMap<String, i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayScoreRow {
+    pub user_id: String,
+    pub total_score: i64,
+    pub economy_score: i64,
+    pub research_score: i64,
+    pub military_score: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayProfileMetaRow {
+    pub rank: i64,
+    pub alliance_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayQueueRow {
+    pub id: String,
+    pub planet_id: String,
+    pub item_type: String,
+    pub target_level: Option<i32>,
+    pub quantity: Option<i64>,
+    pub finishes_in_seconds: i64,
+    pub status: String,
+}
+
+/// A fully priced queue request produced by the game-domain/economy layer.
+/// The repository revalidates ownership, current level, affordability, and
+/// the single-active-queue invariant atomically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayQueueInput {
+    pub user_id: String,
+    pub planet_id: String,
+    pub item_type: String,
+    pub target_level: Option<i32>,
+    pub quantity: Option<i64>,
+    /// Trusted server-side callers must derive these costs and the duration
+    /// from canonical game-domain/game-economy definitions. The repository
+    /// validates structural invariants and non-negativity, but deliberately
+    /// does not duplicate economic formulas and must never receive raw client
+    /// prices.
+    pub metal_cost: i64,
+    pub crystal_cost: i64,
+    pub deuterium_cost: i64,
+    /// Energy is a capacity requirement and is not deducted.
+    pub energy_required: i64,
+    pub duration_seconds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameplayWriteError {
+    NotFound,
+    UniverseFull,
+    QueueBusy,
+    InsufficientResources,
+    StaleState,
+    Invalid(String),
+    /// A serialization failure or deadlock aborted the whole transaction.
+    /// No resources or queue state committed, so the operation may be retried.
+    Retryable(String),
+    Database(String),
+}
+
+impl GameplayWriteError {
+    /// Callers may safely retry only errors for which the complete transaction
+    /// was rolled back. Invalid domain state and a full universe are terminal.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameplayCompletionKind {
+    Building,
+    Research,
+    Shipyard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameplayCompletion {
+    pub kind: GameplayCompletionKind,
+    pub queue_id: String,
+    pub user_id: String,
+    pub planet_id: String,
+    pub item_type: String,
+    pub target_level: Option<i32>,
+    pub quantity: Option<i64>,
+    pub score_delta: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GameplayProcessResult {
+    pub buildings: usize,
+    pub research: usize,
+    pub ships: usize,
+    pub failed: usize,
+    /// Durable completion facts committed in the same transaction as the
+    /// inventory and score changes. Workers can publish these after commit;
+    /// replaying the worker cannot apply the queue twice.
+    pub completions: Vec<GameplayCompletion>,
+}
+
+pub(crate) fn map_process_db_error(error: tokio_postgres::Error) -> String {
+    if is_retryable_transaction_error(&error) {
+        format!("retryable gameplay transaction conflict: {error}")
+    } else {
+        error.to_string()
+    }
+}
+
+pub(crate) fn map_write_db_error(error: tokio_postgres::Error) -> GameplayWriteError {
+    if is_retryable_transaction_error(&error) {
+        GameplayWriteError::Retryable(error.to_string())
+    } else {
+        GameplayWriteError::Database(error.to_string())
+    }
+}
+
+fn is_retryable_transaction_error(error: &tokio_postgres::Error) -> bool {
+    matches!(
+        error.code(),
+        Some(&SqlState::T_R_DEADLOCK_DETECTED | &SqlState::T_R_SERIALIZATION_FAILURE)
+    )
+}
+
+pub(crate) fn parse_optional_id(value: &str) -> Option<i32> {
+    value.parse::<i32>().ok()
+}
+
+pub(crate) fn parse_id(value: &str) -> Result<i32, GameplayWriteError> {
+    value
+        .parse::<i32>()
+        .map_err(|_| GameplayWriteError::NotFound)
+}
+
+pub(crate) fn lookup_column(
+    entries: &[(&'static str, &'static str)],
+    item_type: &str,
+) -> Option<&'static str> {
+    entries
+        .iter()
+        .find_map(|(name, column)| (*name == item_type).then_some(*column))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_contract_only_marks_rolled_back_transaction_conflicts() {
+        assert!(GameplayWriteError::Retryable("serialization".to_string()).is_retryable());
+        assert!(!GameplayWriteError::UniverseFull.is_retryable());
+        assert!(!GameplayWriteError::InsufficientResources.is_retryable());
+    }
+}

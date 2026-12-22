@@ -4,7 +4,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::response::{bad_request, success};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_implemented, success};
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -39,12 +40,12 @@ struct SendMessageRequest {
     body: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SendMessageResult {
-    message_id: String,
-    queued: bool,
-}
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/messages", ActorPolicy::Player),
+    rule!("GET", "/api/messages/:message_id", ActorPolicy::Player),
+    rule!("POST", "/api/messages/send", ActorPolicy::Player),
+    rule!("GET", "/api/messages/unread-count", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()
@@ -92,10 +93,7 @@ async fn send_message_handler(Json(input): Json<SendMessageRequest>) -> Response
         return bad_request("To, subject and body are required");
     }
 
-    success(SendMessageResult {
-        message_id: format!("m-out-{}", input.to.trim().to_ascii_lowercase()),
-        queued: true,
-    })
+    not_implemented("Sending messages is not available yet")
 }
 
 fn seed_messages() -> Vec<MessageSummary> {

@@ -156,9 +156,7 @@ impl GalaxyStore {
 
     pub fn place_planet(
         &mut self,
-        galaxy: i32,
-        system: i32,
-        position: i32,
+        (galaxy, system, position): (i32, i32, i32),
         planet_id: i64,
         player_id: i64,
         player_name: &str,
@@ -375,9 +373,7 @@ pub fn generate_npc_planets(store: &mut GalaxyStore, count: usize, seed: u64) {
         let npc_player_id = 0_i64; // player 0 = NPC
 
         let result = store.place_planet(
-            g,
-            s,
-            p,
+            (g, s, p),
             npc_planet_id,
             npc_player_id,
             "NPC",
@@ -472,7 +468,7 @@ mod tests {
     #[test]
     fn place_planet_success() {
         let mut store = default_store();
-        let result = store.place_planet(1, 1, 1, 100, 10, "Alice", "Homeworld");
+        let result = store.place_planet((1, 1, 1), 100, 10, "Alice", "Homeworld");
         assert!(result.is_ok());
 
         let pos = store.get_position(1, 1, 1).unwrap();
@@ -486,17 +482,17 @@ mod tests {
     fn place_planet_rejects_occupied() {
         let mut store = default_store();
         store
-            .place_planet(1, 1, 1, 100, 10, "Alice", "Homeworld")
+            .place_planet((1, 1, 1), 100, 10, "Alice", "Homeworld")
             .unwrap();
 
-        let result = store.place_planet(1, 1, 1, 200, 20, "Bob", "Colony");
+        let result = store.place_planet((1, 1, 1), 200, 20, "Bob", "Colony");
         assert_eq!(result, Err(GalaxyError::PositionOccupied));
     }
 
     #[test]
     fn place_planet_rejects_out_of_bounds() {
         let mut store = default_store();
-        let result = store.place_planet(0, 1, 1, 100, 10, "Alice", "Homeworld");
+        let result = store.place_planet((0, 1, 1), 100, 10, "Alice", "Homeworld");
         assert!(matches!(result, Err(GalaxyError::OutOfBounds { .. })));
     }
 
@@ -506,7 +502,7 @@ mod tests {
     fn remove_planet_clears_position() {
         let mut store = default_store();
         store
-            .place_planet(3, 100, 8, 500, 42, "Charlie", "Mars")
+            .place_planet((3, 100, 8), 500, 42, "Charlie", "Mars")
             .unwrap();
 
         assert!(store.remove_planet(3, 100, 8));
@@ -522,12 +518,12 @@ mod tests {
     fn remove_planet_allows_reuse() {
         let mut store = default_store();
         store
-            .place_planet(1, 1, 1, 100, 10, "Alice", "Homeworld")
+            .place_planet((1, 1, 1), 100, 10, "Alice", "Homeworld")
             .unwrap();
         store.remove_planet(1, 1, 1);
 
         // The position is now free and can be re-occupied.
-        let result = store.place_planet(1, 1, 1, 200, 20, "Bob", "Colony");
+        let result = store.place_planet((1, 1, 1), 200, 20, "Bob", "Colony");
         assert!(result.is_ok());
         assert_eq!(store.get_position(1, 1, 1).unwrap().planet_id, Some(200));
     }
@@ -538,10 +534,10 @@ mod tests {
     fn system_view_returns_all_positions() {
         let mut store = default_store();
         store
-            .place_planet(1, 50, 3, 100, 10, "Alice", "Planet-A")
+            .place_planet((1, 50, 3), 100, 10, "Alice", "Planet-A")
             .unwrap();
         store
-            .place_planet(1, 50, 7, 101, 11, "Bob", "Planet-B")
+            .place_planet((1, 50, 7), 101, 11, "Bob", "Planet-B")
             .unwrap();
 
         let view = store.get_system_view(1, 50);
@@ -598,13 +594,15 @@ mod tests {
         // Occupy positions 1..=14.
         for p in 1..=14 {
             store
-                .place_planet(1, 1, p, p as i64, 1, "Test", &format!("P{p}"))
+                .place_planet((1, 1, p), p as i64, 1, "Test", &format!("P{p}"))
                 .unwrap();
         }
         assert_eq!(store.find_free_position(1, 1), Some(15));
 
         // Occupy position 15 -> system full.
-        store.place_planet(1, 1, 15, 15, 1, "Test", "P15").unwrap();
+        store
+            .place_planet((1, 1, 15), 15, 1, "Test", "P15")
+            .unwrap();
         assert_eq!(store.find_free_position(1, 1), None);
     }
 
@@ -630,7 +628,7 @@ mod tests {
         let mut id = 1i64;
         for s in 1..=2 {
             for p in 1..=2 {
-                store.place_planet(2, s, p, id, 1, "Filler", "X").unwrap();
+                store.place_planet((2, s, p), id, 1, "Filler", "X").unwrap();
                 id += 1;
             }
         }
@@ -647,14 +645,16 @@ mod tests {
     #[test]
     fn count_and_list_player_planets() {
         let mut store = default_store();
-        store.place_planet(1, 1, 1, 100, 10, "Alice", "P1").unwrap();
         store
-            .place_planet(2, 50, 8, 101, 10, "Alice", "P2")
+            .place_planet((1, 1, 1), 100, 10, "Alice", "P1")
             .unwrap();
         store
-            .place_planet(3, 200, 15, 102, 10, "Alice", "P3")
+            .place_planet((2, 50, 8), 101, 10, "Alice", "P2")
             .unwrap();
-        store.place_planet(1, 1, 2, 200, 20, "Bob", "P1").unwrap();
+        store
+            .place_planet((3, 200, 15), 102, 10, "Alice", "P3")
+            .unwrap();
+        store.place_planet((1, 1, 2), 200, 20, "Bob", "P1").unwrap();
 
         assert_eq!(store.count_planets_for_player(10), 3);
         assert_eq!(store.count_planets_for_player(20), 1);

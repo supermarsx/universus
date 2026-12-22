@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use app_admin_api::privacy;
 use axum::{
     body::Body,
@@ -8,35 +6,9 @@ use axum::{
 use platform_db::{
     AuthSessionCreateInput, Database, PrivacyRequestCreateInput, PrivacyRequestType,
 };
+use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
-use tokio_postgres::{Client, NoTls};
 use tower::ServiceExt;
-
-async fn apply_schema(client: &Client) {
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .unwrap();
-    let steps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(steps_dir)
-        .unwrap()
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let name = path.file_name()?.to_str()?.to_string();
-            let version = name.split_once('_')?.0.parse::<u32>().ok()?;
-            (version <= 56).then_some((version, name, path))
-        })
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    assert_eq!(steps.last().map(|step| step.0), Some(56));
-    for (version, name, path) in steps {
-        let sql = std::fs::read_to_string(path).unwrap();
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("migration {version} {name}: {error:?}"));
-    }
-}
 
 async fn token(database: &Database, user_id: i32, fixture: u8) -> String {
     let issue = database
@@ -108,16 +80,12 @@ async fn call(
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-/// Owns and resets `UNIVERSUS_TEST_DATABASE_URL`; use only a disposable DB.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
-    let url = std::env::var("UNIVERSUS_TEST_DATABASE_URL").unwrap();
     std::env::set_var("JWT_SECRET", "privacy-admin-integration-secret");
     std::env::set_var("AUTH_ALLOW_LEGACY_HS256", "true");
-    let (client, connection) = tokio_postgres::connect(&url, NoTls).await.unwrap();
-    tokio::spawn(async move { connection.await.unwrap() });
-    apply_schema(&client).await;
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
     client
         .execute(
             "INSERT INTO universes (id, name, speed, registration_open)
@@ -151,7 +119,7 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
     let player = id("PrivacyPlayer");
     let subject = id("PrivacySubject");
     let other = id("PrivacyOtherTenant");
-    let database = Database::from_database_url(&url).unwrap();
+    let database = db.database();
     let request = database
         .create_privacy_request(privacy_request(1, subject, "admin-erasure-one"))
         .await

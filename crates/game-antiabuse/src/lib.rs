@@ -354,7 +354,7 @@ impl AccountMonitor {
             .filter(|r| r.player_id == player_id)
             .cloned()
             .collect();
-        player_logins.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        player_logins.sort_by_key(|record| std::cmp::Reverse(record.timestamp));
         player_logins.truncate(limit);
         player_logins
     }
@@ -437,8 +437,8 @@ impl ViolationStore {
     ) -> Vec<Violation> {
         self.violations
             .iter()
-            .filter(|v| player_id.map_or(true, |pid| v.player_id == pid))
-            .filter(|v| resolved.map_or(true, |r| v.resolved == r))
+            .filter(|v| player_id.is_none_or(|pid| v.player_id == pid))
+            .filter(|v| resolved.is_none_or(|r| v.resolved == r))
             .cloned()
             .collect()
     }

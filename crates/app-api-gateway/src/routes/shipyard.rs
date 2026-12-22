@@ -10,6 +10,7 @@ use super::gameplay::{
     GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 #[derive(Debug, Serialize)]
@@ -90,6 +91,21 @@ struct ShipyardBuildResponse {
     queued: bool,
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!(
+        "GET",
+        "/api/shipyard/:planet_id/build-options",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/shipyard/:planet_id/build-preview",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/shipyard/:planet_id/queue", ActorPolicy::Player),
+    rule!("POST", "/api/shipyard/build", ActorPolicy::Player),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/shipyard/:planet_id/queue", get(queue_handler))
@@ -101,10 +117,7 @@ pub fn router() -> Router {
             "/api/shipyard/:planet_id/build-preview",
             post(build_preview_handler),
         )
-}
-
-pub fn protected_router() -> Router {
-    Router::new().route("/api/shipyard/build", post(shipyard_build_handler))
+        .route("/api/shipyard/build", post(shipyard_build_handler))
 }
 
 async fn queue_handler(

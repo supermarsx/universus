@@ -17,7 +17,7 @@ fn spawn_worker_and_prewarm() {
     let bin = std::env::var("BACKEND_CORE_BIN")
         .unwrap_or_else(|_| "../../target/debug/backend-core".to_string());
     let mut child = Command::new(bin)
-        .args(&["--worker", "--universe", "default", "--prewarm"])
+        .args(["--worker", "--universe", "default", "--prewarm"])
         .spawn()
         .expect("spawn worker process");
 
@@ -38,7 +38,7 @@ fn spawn_worker_and_prewarm() {
             let mut buf = [0u8; 1024];
             if let Ok(n) = s.read(&mut buf) {
                 let s = String::from_utf8_lossy(&buf[..n]);
-                assert!(s.contains("prewarmed") || s.contains("draining") || s.len() > 0);
+                assert!(s.contains("prewarmed") || s.contains("draining") || !s.is_empty());
             }
             connected = true;
             break;
@@ -47,5 +47,6 @@ fn spawn_worker_and_prewarm() {
 
     // cleanup child
     let _ = child.kill();
+    let _ = child.wait();
     assert!(connected, "could not find worker port to connect");
 }

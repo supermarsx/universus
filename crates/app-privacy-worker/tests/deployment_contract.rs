@@ -7,6 +7,14 @@ fn repo_file(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Read with LF line endings, which a Windows checkout may not have.
+fn read_repo_file(name: &str) -> String {
+    let path = repo_file(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        .replace("\r\n", "\n")
+}
+
 fn service_block(compose: &str, service: &str) -> String {
     let marker = format!("  {service}:");
     let mut block = String::new();
@@ -29,9 +37,7 @@ fn service_block(compose: &str, service: &str) -> String {
 
 #[test]
 fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
-    let compose_path = repo_file("docker-compose.yml");
-    let compose = std::fs::read_to_string(&compose_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", compose_path.display()));
+    let compose = read_repo_file("docker-compose.yml");
     let worker = service_block(&compose, "rust-privacy-worker");
     let gateway = service_block(&compose, "rust-api-gateway");
     let admin = service_block(&compose, "rust-admin-api");
@@ -110,9 +116,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
 
 #[test]
 fn example_environment_requires_explicit_non_fixture_secrets() {
-    let example_path = repo_file(".env.example");
-    let example = std::fs::read_to_string(&example_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", example_path.display()));
+    let example = read_repo_file(".env.example");
 
     for required in [
         "AUTH_SESSION_DIGEST_KEY=",

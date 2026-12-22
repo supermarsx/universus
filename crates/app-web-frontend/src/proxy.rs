@@ -1,0 +1,445 @@
+//! Same-origin bridge from the browser to the API gateway.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Extension, OriginalUri, Path};
+use axum::http::{
+    header::{
+        ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST,
+        ORIGIN, PRAGMA, SET_COOKIE,
+    },
+    HeaderMap, Method, StatusCode,
+};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+
+use crate::session::{bearer_value, expired_session_cookie, session_cookie_for_response};
+use crate::AppState;
+const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
+
+/// Relays the gateway's existing `/api/*` contract through the frontend
+/// origin. This lets the server-rendered UI work in browsers without a broad
+/// CORS policy and keeps the upstream host out of client-side configuration.
+pub(crate) async fn gateway_proxy_handler(
+    Path(path): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    Extension(state): Extension<Arc<AppState>>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if path != "health" && path != "ready" && !path.starts_with("api/") {
+        return proxy_error(StatusCode::NOT_FOUND, "Gateway path is not available");
+    }
+    if path.split('/').any(|segment| segment == "..") {
+        return proxy_error(StatusCode::BAD_REQUEST, "Invalid gateway path");
+    }
+    if !matches!(
+        method,
+        Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Method is not supported");
+    }
+    if !mutation_origin_allowed(&method, &headers, state.secure_cookies) {
+        return proxy_error(
+            StatusCode::FORBIDDEN,
+            "Cross-origin API mutations are not allowed",
+        );
+    }
+
+    let mut upstream_url = format!("{}/{}", state.api_gateway_url, path);
+    if let Some(query) = uri.query() {
+        upstream_url.push('?');
+        upstream_url.push_str(query);
+    }
+
+    let upstream_method = match reqwest::Method::from_bytes(method.as_str().as_bytes()) {
+        Ok(method) => method,
+        Err(_) => return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Invalid method"),
+    };
+    let mut request = state.http_client.request(upstream_method, upstream_url);
+    if let Some(value) = headers.get(ACCEPT).and_then(|value| value.to_str().ok()) {
+        request = request.header(reqwest::header::ACCEPT, value);
+    }
+    if let Some(value) = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    {
+        request = request.header(reqwest::header::CONTENT_TYPE, value);
+    }
+    if path.starts_with("api/privacy/requests/") && path.ends_with("/download") {
+        if let Some(value) = headers
+            .get(PRIVACY_DELIVERY_TOKEN_HEADER)
+            .and_then(|value| value.to_str().ok())
+        {
+            request = request.header(PRIVACY_DELIVERY_TOKEN_HEADER, value);
+        }
+    }
+    let bearer = bearer_value(&headers).map(str::to_string);
+    if let Some(value) = bearer.as_deref() {
+        request = request.bearer_auth(value);
+    }
+    if !body.is_empty() {
+        request = request.body(body);
+    }
+
+    let upstream = match request.send().await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, "api gateway proxy request failed");
+            let mut response = proxy_error(
+                StatusCode::BAD_GATEWAY,
+                "The game API is temporarily unavailable",
+            );
+            if path == "api/auth/logout" {
+                if let Ok(value) = expired_session_cookie(state.secure_cookies).parse() {
+                    response.headers_mut().insert(SET_COOKIE, value);
+                }
+            }
+            return response;
+        }
+    };
+    let status = upstream.status();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .cloned();
+    let cache_control = upstream
+        .headers()
+        .get(reqwest::header::CACHE_CONTROL)
+        .cloned();
+    let pragma = upstream.headers().get(reqwest::header::PRAGMA).cloned();
+    let content_disposition = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .cloned();
+    let bytes = match upstream.bytes().await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "api gateway proxy response failed");
+            return proxy_error(
+                StatusCode::BAD_GATEWAY,
+                "The game API returned an unreadable response",
+            );
+        }
+    };
+
+    let session_cookie =
+        session_cookie_for_response(&path, status, bytes.as_ref(), state.secure_cookies);
+    let mut response = (status, bytes.to_vec()).into_response();
+    if let Some(content_type) = content_type {
+        if let Ok(value) = content_type.to_str().unwrap_or_default().parse() {
+            response.headers_mut().insert(CONTENT_TYPE, value);
+        }
+    }
+    if let Some(cache_control) = cache_control {
+        if let Ok(value) = cache_control.to_str().unwrap_or_default().parse() {
+            response.headers_mut().insert(CACHE_CONTROL, value);
+        }
+    }
+    if let Some(pragma) = pragma {
+        if let Ok(value) = pragma.to_str().unwrap_or_default().parse() {
+            response.headers_mut().insert(PRAGMA, value);
+        }
+    }
+    if let Some(content_disposition) = content_disposition {
+        if let Ok(value) = content_disposition.to_str().unwrap_or_default().parse() {
+            response.headers_mut().insert(CONTENT_DISPOSITION, value);
+        }
+    }
+    if let Some(cookie) = session_cookie {
+        if let Ok(value) = cookie.parse() {
+            response.headers_mut().insert(SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+fn mutation_origin_allowed(method: &Method, headers: &HeaderMap, secure_cookies: bool) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD) {
+        return true;
+    }
+
+    let fetch_site = headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok());
+    if fetch_site.is_some_and(|value| value.eq_ignore_ascii_case("cross-site")) {
+        return false;
+    }
+
+    let Some(origin) = headers.get(ORIGIN).and_then(|value| value.to_str().ok()) else {
+        // Cookie-backed mutations and anonymous auth submissions must prove
+        // browser same-origin. Non-browser clients may omit Origin only when
+        // they use an explicit Authorization header and no session cookie.
+        return fetch_site.is_some_and(|value| value.eq_ignore_ascii_case("same-origin"))
+            || (headers.contains_key(AUTHORIZATION) && !headers.contains_key(COOKIE));
+    };
+    let Some(host) = headers.get(HOST).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| matches!(*value, "http" | "https"))
+        .unwrap_or(if secure_cookies { "https" } else { "http" });
+    let Ok(origin) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    let Ok(expected) = reqwest::Url::parse(&format!("{scheme}://{host}/")) else {
+        return false;
+    };
+
+    origin.scheme() == expected.scheme()
+        && origin
+            .host_str()
+            .zip(expected.host_str())
+            .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+        && origin.port_or_known_default() == expected.port_or_known_default()
+}
+
+fn proxy_error(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Json(serde_json::json!({
+            "success": false,
+            "error": message,
+        })),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_router_with_state;
+    use crate::test_support::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::get;
+    use axum::Router;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn logout_route_expires_cookie_even_when_gateway_is_offline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+
+        let mut state = test_state();
+        state.api_gateway_url = unavailable_url;
+        let app = build_router_with_state(state);
+        let resp = app
+            .oneshot(
+                Request::post("/game-api/api/auth/logout")
+                    .header("Host", "universus.test")
+                    .header("Origin", "http://universus.test")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .header("Cookie", "universus_token=signed.jwt.token")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        let cookie = resp
+            .headers()
+            .get(SET_COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .expect("logout clears cookie even during upstream outage");
+        assert!(cookie.contains("universus_token=;"));
+        assert!(cookie.contains("Max-Age=0"));
+        assert!(cookie.contains("HttpOnly"));
+        assert!(cookie.contains("SameSite=Lax"));
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_rejects_cross_origin_auth_and_game_mutations() {
+        let app = test_router();
+        for path in [
+            "/game-api/api/auth/login",
+            "/game-api/api/auth/register",
+            "/game-api/api/auth/logout",
+            "/game-api/api/fleet/send",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(path)
+                        .header("Host", "universus.test")
+                        .header("Origin", "https://attacker.example")
+                        .header("Sec-Fetch-Site", "cross-site")
+                        .header("Content-Type", "application/json")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            assert!(response.headers().get(SET_COOKIE).is_none(), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_rejects_cookie_mutation_without_origin_proof() {
+        let response = test_router()
+            .oneshot(
+                Request::post("/game-api/api/auth/logout")
+                    .header("Host", "universus.test")
+                    .header("Cookie", "universus_token=signed.jwt.token")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(response.headers().get(SET_COOKIE).is_none());
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_keeps_cross_origin_safe_reads_unblocked() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+
+        let mut state = test_state();
+        state.api_gateway_url = unavailable_url;
+        let response = build_router_with_state(state)
+            .oneshot(
+                Request::get("/game-api/health")
+                    .header("Host", "universus.test")
+                    .header("Origin", "https://attacker.example")
+                    .header("Sec-Fetch-Site", "cross-site")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_preserves_privacy_no_store_headers() {
+        let upstream = Router::new().route(
+            "/api/privacy/requests",
+            get(|| async {
+                (
+                    [(CACHE_CONTROL, "no-store, max-age=0"), (PRAGMA, "no-cache")],
+                    Json(serde_json::json!({"success": true, "data": []})),
+                )
+            }),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = axum::Server::from_tcp(listener)
+            .unwrap()
+            .serve(upstream.into_make_service());
+        let server = tokio::spawn(async move {
+            let _ = server.await;
+        });
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        let response = build_router_with_state(state)
+            .oneshot(
+                Request::get("/game-api/api/privacy/requests")
+                    .header(COOKIE, format!("universus_token={}", user_token()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            "no-store, max-age=0"
+        );
+        assert_eq!(response.headers().get(PRAGMA).unwrap(), "no-cache");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_preserves_private_delivery_header_and_attachment_metadata() {
+        let upstream = Router::new().route(
+            "/api/privacy/requests/77/download",
+            axum::routing::post(|headers: HeaderMap| async move {
+                assert_eq!(
+                    headers
+                        .get(PRIVACY_DELIVERY_TOKEN_HEADER)
+                        .and_then(|value| value.to_str().ok()),
+                    Some("one-time-test-token")
+                );
+                (
+                    [
+                        (CACHE_CONTROL, "no-store, max-age=0"),
+                        (PRAGMA, "no-cache"),
+                        (
+                            CONTENT_DISPOSITION,
+                            "attachment; filename=\"universus-data-export-77.json\"",
+                        ),
+                    ],
+                    [(CONTENT_TYPE, "application/json")],
+                    "{\"schemaVersion\":1}",
+                )
+            }),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = axum::Server::from_tcp(listener)
+            .unwrap()
+            .serve(upstream.into_make_service());
+        let server = tokio::spawn(async move {
+            let _ = server.await;
+        });
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        let response = build_router_with_state(state)
+            .oneshot(
+                Request::post("/game-api/api/privacy/requests/77/download")
+                    .header(HOST, "universus.test")
+                    .header(ORIGIN, "http://universus.test")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .header(COOKIE, format!("universus_token={}", user_token()))
+                    .header(PRIVACY_DELIVERY_TOKEN_HEADER, "one-time-test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"universus-data-export-77.json\""
+        );
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).unwrap(),
+            "no-store, max-age=0"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn gateway_bridge_rejects_non_api_paths_without_network_access() {
+        let app = test_router();
+        let resp = app
+            .oneshot(
+                Request::get("/game-api/internal/config")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+}

@@ -18,23 +18,37 @@ This repository now hosts the fully Rust-based Universus platform. All runtime s
 - Shared platform crates (`platform-*`, `game-*`, `adapter-*`): persistence, domain logic, adapter integration.
 
 ## Quick start — Docker
-1. Build the workspace (optional):
+You need Docker with Compose 2.24.4 or later, and nothing else. Run these from the repository root; they work in PowerShell and in a POSIX shell.
+
+1. Create throw-away local credentials. This writes `.env` and `secrets/`, and refuses to overwrite either. The first run compiles the workspace, which takes several minutes; later steps reuse it.
    ```
-   cargo build --workspace
+   docker build -f crates/Dockerfile.service --target local-env -t universus-local-env .
+   docker run --rm -v "${PWD}:/out" universus-local-env
    ```
-2. Start the hard-cut services:
+2. Build and start everything, and wait until it is healthy:
    ```
-   docker compose up -d rust-api-gateway rust-realtime-gateway rust-web-frontend rust-admin-api rust-bot-api rust-sms-api rust-core-engine rust-scheduler-worker rust-sharding-worker rust-privacy-worker rust-analytics-worker rust-email-worker rust-bot-worker database-migrate redis rabbitmq
+   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build --wait
    ```
-3. Open the services:
-   - UI: http://localhost:8080
-   - API gateway: http://localhost:3300
-   - Admin API: http://localhost:4302
-   - Bot API: http://localhost:4301
-4. Tear down:
+3. Open http://localhost:8080 and register. Use `localhost`, not `127.0.0.1`: live updates accept only that origin.
+4. Stop. Add `-v` to delete the data as well:
    ```
-   docker compose down
+   docker compose -f docker-compose.yml -f docker-compose.local.yml down
    ```
+
+`docker-compose.local.yml` allows plain HTTP and is for your own machine only. `docker-compose.yml` alone expects HTTPS in front of the frontend, and refuses registration over plain HTTP.
+
+| Service | Address | Port setting |
+| --- | --- | --- |
+| Game | http://localhost:8080 | `WEB_PORT` |
+| API gateway | http://localhost:3300 | `API_PORT` |
+| Admin API | http://localhost:4302 | `ADMIN_PORT` |
+| Bot API | http://localhost:4301 | `BOT_PORT` |
+| SMS API | http://localhost:4303 | `SMS_PORT` |
+| Realtime gateway | http://localhost:4304 | `REALTIME_PORT` |
+
+PostgreSQL, Redis, RabbitMQ and monitoring are published on `127.0.0.1` only. Locally, email and SMS have no provider, so messages queue and are never delivered.
+
+If you already have a `postgres_data` volume from an earlier `.env`, its old password still applies: remove the volume, if you do not need the data, or keep the old `.env`.
 
 ## Local development & validation
 - Run `scripts/rust/run-cutover-validation.ps1` (workspace `cargo check`, parity tests, scheduler/shard stress tests).
@@ -48,19 +62,7 @@ This repository now hosts the fully Rust-based Universus platform. All runtime s
   ```
 
 ## Environment
-- Copy `.env.example` (root or service-specific) and set:
-  ```
-  DATABASE_URL=postgres://postgres:<url-encoded-password>@localhost:5432/universus_rpg
-  POSTGRES_PASSWORD=<long-random-password>
-  DATABASE_URL_INTERNAL=postgres://postgres:<url-encoded-password>@database:5432/universus_rpg
-  REDIS_URL=redis://localhost:6379
-  RUST_LOG=info
-  API_PORT=3300
-  WEB_PORT=8080
-  PRIVACY_WORKER_ID=privacy-worker-1
-  PRIVACY_EXPORT_KEY_ID=v1:2026-07
-  PRIVACY_EXPORT_KEY_BASE64=<base64-encoded-32-byte-secret>
-  ```
+- For local use, let the quick start generate `.env`. For a deployment, copy `.env.example` and replace every placeholder; it explains how to create each key and token. Compose refuses to start while a required value is missing.
 - Initialize the database:
   ```
   createdb universus_rpg
@@ -72,18 +74,20 @@ This repository now hosts the fully Rust-based Universus platform. All runtime s
   every startup, including when `postgres_data` already exists.
 
 ## Testing & observability
-- `cargo check --workspace`
-- `cargo test --workspace` (standard)
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `scripts/test/pg-harness.sh cargo test --workspace` (or `pg-harness.ps1`; the PostgreSQL tests need Docker and start their own server)
 - `scripts/rust/run-cutover-validation.ps1`
 - `database/scripts/test-migrations.sh` (PostgreSQL 16 migration durability)
 
 Telemetry/logging:
 ```
 docker compose logs -f rust-api-gateway
-docker compose logs -f postgres
+docker compose logs -f database
 docker compose logs -f redis
 docker compose logs -f rust-realtime-gateway
 ```
+
+Prometheus, Grafana and the exporters start with `docker compose --profile monitoring up -d`. Alertmanager and the OpenTelemetry collector do not start yet: their configuration files need correcting first.
 
 ## Notes
 - Legacy Node/TypeScript sources have been deleted; any residual docs referencing Node should be considered historical artifacts.

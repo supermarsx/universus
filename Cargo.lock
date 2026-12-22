@@ -212,18 +212,27 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "chrono",
  "hyper 0.14.32",
- "platform-adapter",
  "platform-auth",
- "platform-consensus",
  "platform-db",
- "platform-migrations",
- "platform-tenancy",
+ "platform-testkit",
  "serde",
  "serde_json",
  "tokio",
- "tokio-postgres",
+ "tower 0.4.13",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "app-admin-web"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hyper 0.14.32",
+ "platform-auth",
+ "serde_json",
+ "tokio",
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
@@ -269,11 +278,11 @@ dependencies = [
  "platform-errors",
  "platform-events",
  "platform-observability",
+ "platform-testkit",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
  "tokio",
- "tokio-postgres",
  "tower 0.4.13",
  "tracing",
 ]
@@ -330,8 +339,6 @@ dependencies = [
  "game-combat",
  "game-fleet",
  "hyper 0.14.32",
- "platform-db",
- "platform-events",
  "serde",
  "serde_json",
  "tokio",
@@ -381,6 +388,7 @@ dependencies = [
  "platform-db",
  "platform-events",
  "platform-observability",
+ "platform-testkit",
  "rand 0.8.5",
  "serde",
  "serde_json",
@@ -424,6 +432,7 @@ dependencies = [
  "platform-scheduler",
  "platform-sharding",
  "platform-tenant-routing",
+ "platform-testkit",
  "platform-worker-runtime",
  "serde_json",
  "tokio",
@@ -468,6 +477,7 @@ dependencies = [
 name = "app-web-frontend"
 version = "0.1.0"
 dependencies = [
+ "app-admin-web",
  "axum",
  "hyper 0.14.32",
  "platform-auth",
@@ -2031,6 +2041,7 @@ dependencies = [
 name = "game-fleet"
 version = "0.1.0"
 dependencies = [
+ "game-economy",
  "serde",
  "serde_json",
 ]
@@ -2071,6 +2082,7 @@ dependencies = [
 name = "game-moon"
 version = "0.1.0"
 dependencies = [
+ "game-economy",
  "serde",
  "serde_json",
 ]
@@ -3664,6 +3676,7 @@ dependencies = [
  "game-fleet",
  "game-moon",
  "hmac",
+ "platform-testkit",
  "rand 0.8.5",
  "serde_json",
  "sha2",
@@ -3776,6 +3789,16 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "platform-testkit"
+version = "0.1.0"
+dependencies = [
+ "platform-db",
+ "rand 0.8.5",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

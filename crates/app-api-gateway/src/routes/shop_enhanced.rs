@@ -5,7 +5,8 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::BearerToken;
-use crate::response::{bad_request, success};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_implemented, success};
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -22,6 +23,27 @@ struct CosmeticItem {
 struct ValidatePromotionRequest {
     promo_code: String,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/shop-enhanced/cosmetics", ActorPolicy::Public),
+    rule!("GET", "/api/shop-enhanced/flash-sales", ActorPolicy::Public),
+    rule!("GET", "/api/shop-enhanced/promotions", ActorPolicy::Public),
+    rule!(
+        "GET",
+        "/api/shop-enhanced/matrix/progress",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "GET",
+        "/api/shop-enhanced/my-cosmetics",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/shop-enhanced/promotions/validate",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()
@@ -86,11 +108,7 @@ async fn validate_promotion_handler(
         return bad_request("promoCode is required");
     }
 
-    success(serde_json::json!({
-        "promoCode": input.promo_code,
-        "valid": true,
-        "discountPercent": 10
-    }))
+    not_implemented("Promotion codes are not available yet")
 }
 
 async fn my_cosmetics_handler(BearerToken(_token): BearerToken) -> Response {

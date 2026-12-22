@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use axum::extract::{Path, Query};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Extension;
 use axum::{Json, Router};
@@ -13,7 +13,9 @@ use platform_db::{
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::{AuthUser, BearerToken};
-use crate::authorization::{effective_numeric_user_id, numeric_subject};
+use crate::authorization::{
+    effective_numeric_user_id, numeric_subject, rule, ActorPolicy, RouteAuthorization,
+};
 use crate::response::{bad_request, success};
 
 fn store() -> &'static Mutex<NotificationStore> {
@@ -73,7 +75,35 @@ struct PreferencePayload {
     min_priority: u8,
 }
 
-pub fn protected_router() -> Router {
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/notifications", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/notifications/:notification_id/read",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/notifications/preferences", ActorPolicy::Player),
+    rule!(
+        "PUT",
+        "/api/notifications/preferences/:category",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/notifications/read-all", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/notifications/unread-count",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/notifications",
+        ActorPolicy::AdminOrService {
+            scope: "notifications.write"
+        }
+    ),
+];
+
+pub fn router() -> Router {
     Router::new()
         .route("/api/notifications", get(list_notifications_handler))
         .route("/api/notifications", post(create_notification_handler))
@@ -100,7 +130,7 @@ async fn list_notifications_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, query.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 {
         return bad_request("Invalid user id");
@@ -128,7 +158,7 @@ async fn unread_count_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, query.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 {
         return bad_request("Invalid user id");
@@ -211,7 +241,7 @@ async fn mark_read_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, query.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 || notification_id <= 0 {
         return bad_request("Invalid user id or notification id");
@@ -258,7 +288,7 @@ async fn mark_all_read_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, query.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 {
         return bad_request("Invalid user id");
@@ -310,7 +340,7 @@ async fn list_preferences_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, query.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 {
         return bad_request("Invalid user id");
@@ -355,7 +385,7 @@ async fn update_preference_handler(
 ) -> Response {
     let user_id = match effective_numeric_user_id(&user, input.user_id) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     if user_id <= 0 {
         return bad_request("Invalid user id");

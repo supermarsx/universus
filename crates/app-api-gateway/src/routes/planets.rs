@@ -10,6 +10,7 @@ use super::gameplay::{
     parse_building, CanonicalQuote, CatalogError, GatewayGameplayError, BUILDINGS,
 };
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 const PLANET_VISUAL_VERSION: &str = "game-planet-visuals@0.1.0";
@@ -136,6 +137,37 @@ struct ConstructionQueuePayload {
     status: String,
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/planets", ActorPolicy::Player),
+    rule!("GET", "/api/planets/:planet_id", ActorPolicy::Player),
+    rule!("POST", "/api/planets/:planet_id/build", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/planets/:planet_id/buildings",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/build-quote",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "GET",
+        "/api/planets/:planet_id/build-queue",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/rename",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "GET",
+        "/api/planets/:planet_id/resources",
+        ActorPolicy::Player
+    ),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/planets", get(list_planets_handler))
@@ -160,10 +192,7 @@ pub fn router() -> Router {
             "/api/planets/:planet_id/rename",
             post(rename_planet_handler),
         )
-}
-
-pub fn protected_router() -> Router {
-    Router::new().route("/api/planets/:planet_id/build", post(build_planet_handler))
+        .route("/api/planets/:planet_id/build", post(build_planet_handler))
 }
 
 async fn list_planets_handler(

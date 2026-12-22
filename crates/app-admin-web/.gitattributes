@@ -1,0 +1,2 @@
+# Embedded with include_str!; LF keeps the bytes the same on every platform.
+*.js text eol=lf

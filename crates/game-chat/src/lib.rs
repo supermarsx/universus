@@ -374,6 +374,17 @@ pub struct ModerationRecord {
     pub expires_at: Option<String>,
 }
 
+/// A moderation action to record; the store assigns the id.
+pub struct NewModerationAction {
+    pub room_id: i64,
+    pub target_user_id: i64,
+    pub moderator_id: i64,
+    pub action: ModerationAction,
+    pub reason: String,
+    pub created_at: String,
+    pub expires_at: Option<String>,
+}
+
 #[derive(Default)]
 pub struct ModerationStore {
     records: HashMap<i64, ModerationRecord>,
@@ -383,13 +394,15 @@ pub struct ModerationStore {
 impl ModerationStore {
     pub fn add_action(
         &mut self,
-        room_id: i64,
-        target_user_id: i64,
-        moderator_id: i64,
-        action: ModerationAction,
-        reason: String,
-        created_at: String,
-        expires_at: Option<String>,
+        NewModerationAction {
+            room_id,
+            target_user_id,
+            moderator_id,
+            action,
+            reason,
+            created_at,
+            expires_at,
+        }: NewModerationAction,
     ) -> ModerationRecord {
         self.next_id += 1;
         let record = ModerationRecord {
@@ -930,24 +943,24 @@ mod tests {
     #[test]
     fn moderation_add_and_get_actions() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Warn,
-            "spamming".into(),
-            "2025-01-01T00:00:00Z".into(),
-            None,
-        );
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Mute,
-            "continued spam".into(),
-            "2025-01-02T00:00:00Z".into(),
-            Some("2025-01-03T00:00:00Z".into()),
-        );
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Warn,
+            reason: "spamming".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: None,
+        });
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Mute,
+            reason: "continued spam".into(),
+            created_at: "2025-01-02T00:00:00Z".into(),
+            expires_at: Some("2025-01-03T00:00:00Z".into()),
+        });
         let actions = store.get_user_actions(10);
         assert_eq!(actions.len(), 2);
     }
@@ -955,15 +968,15 @@ mod tests {
     #[test]
     fn moderation_is_muted() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Mute,
-            "x".into(),
-            "2025-01-01T00:00:00Z".into(),
-            Some("2025-06-01T00:00:00Z".into()),
-        );
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Mute,
+            reason: "x".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: Some("2025-06-01T00:00:00Z".into()),
+        });
         assert!(store.is_muted(10, 1, "2025-03-01T00:00:00Z"));
         assert!(!store.is_muted(10, 1, "2025-07-01T00:00:00Z")); // expired
         assert!(!store.is_muted(10, 2, "2025-03-01T00:00:00Z")); // different room
@@ -972,30 +985,30 @@ mod tests {
     #[test]
     fn moderation_is_muted_permanent() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Mute,
-            "perm".into(),
-            "2025-01-01T00:00:00Z".into(),
-            None,
-        );
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Mute,
+            reason: "perm".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: None,
+        });
         assert!(store.is_muted(10, 1, "2099-01-01T00:00:00Z"));
     }
 
     #[test]
     fn moderation_is_banned() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Ban,
-            "toxic".into(),
-            "2025-01-01T00:00:00Z".into(),
-            Some("2025-12-31T00:00:00Z".into()),
-        );
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Ban,
+            reason: "toxic".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: Some("2025-12-31T00:00:00Z".into()),
+        });
         assert!(store.is_banned(10, 1, "2025-06-01T00:00:00Z"));
         assert!(!store.is_banned(10, 1, "2026-01-01T00:00:00Z"));
     }
@@ -1003,48 +1016,48 @@ mod tests {
     #[test]
     fn moderation_is_banned_not_banned() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Warn,
-            "x".into(),
-            "t".into(),
-            None,
-        );
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Warn,
+            reason: "x".into(),
+            created_at: "t".into(),
+            expires_at: None,
+        });
         assert!(!store.is_banned(10, 1, "2025-01-01T00:00:00Z"));
     }
 
     #[test]
     fn moderation_cleanup_expired() {
         let mut store = ModerationStore::default();
-        store.add_action(
-            1,
-            10,
-            99,
-            ModerationAction::Mute,
-            "a".into(),
-            "2025-01-01T00:00:00Z".into(),
-            Some("2025-02-01T00:00:00Z".into()),
-        );
-        store.add_action(
-            1,
-            11,
-            99,
-            ModerationAction::Ban,
-            "b".into(),
-            "2025-01-01T00:00:00Z".into(),
-            Some("2025-12-01T00:00:00Z".into()),
-        );
-        store.add_action(
-            1,
-            12,
-            99,
-            ModerationAction::Warn,
-            "c".into(),
-            "2025-01-01T00:00:00Z".into(),
-            None,
-        ); // permanent
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 10,
+            moderator_id: 99,
+            action: ModerationAction::Mute,
+            reason: "a".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: Some("2025-02-01T00:00:00Z".into()),
+        });
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 11,
+            moderator_id: 99,
+            action: ModerationAction::Ban,
+            reason: "b".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: Some("2025-12-01T00:00:00Z".into()),
+        });
+        store.add_action(NewModerationAction {
+            room_id: 1,
+            target_user_id: 12,
+            moderator_id: 99,
+            action: ModerationAction::Warn,
+            reason: "c".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            expires_at: None,
+        }); // permanent
         let removed = store.cleanup_expired("2025-06-01T00:00:00Z");
         assert_eq!(removed, 1);
         assert_eq!(store.get_user_actions(10).len(), 0);

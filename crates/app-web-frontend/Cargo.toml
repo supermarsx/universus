@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+app-admin-web = { path = "../app-admin-web" }
 axum = { workspace = true }
 platform-auth = { path = "../platform-auth" }
 serde = { workspace = true }

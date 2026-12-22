@@ -1,3 +1,112 @@
 #![forbid(unsafe_code)]
 
+use axum::middleware;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::Serialize;
+
+pub mod ads;
+pub mod anticheat;
+pub mod audit;
+pub mod auth;
+pub mod bots;
+pub mod config;
+pub mod dashboard;
+pub mod mcp_approvals;
+pub mod mcp_policy;
+pub mod moderation;
+pub mod payments;
+pub mod players;
 pub mod privacy;
+pub mod promotions;
+pub mod rbac;
+pub mod response;
+pub mod shards;
+pub mod state;
+pub mod universes;
+
+use auth::{AdminPolicy, RoutePolicy};
+use state::AppState;
+
+pub const SERVICE_NAME: &str = "app-admin-api";
+
+/// Routes served outside every admin guard.
+pub const PUBLIC_POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new("GET", "/health", AdminPolicy::Public),
+    RoutePolicy::new("GET", "/ready", AdminPolicy::Public),
+    RoutePolicy::new("GET", "/status", AdminPolicy::Public),
+];
+
+/// The authorization table of the whole service, assembled from the modules.
+pub fn route_policies() -> Vec<RoutePolicy> {
+    [
+        PUBLIC_POLICIES,
+        ads::POLICIES,
+        anticheat::POLICIES,
+        audit::POLICIES,
+        auth::POLICIES,
+        bots::POLICIES,
+        config::POLICIES,
+        dashboard::POLICIES,
+        mcp_approvals::POLICIES,
+        mcp_policy::POLICIES,
+        moderation::POLICIES,
+        payments::POLICIES,
+        players::POLICIES,
+        privacy::POLICIES,
+        promotions::POLICIES,
+        rbac::POLICIES,
+        shards::POLICIES,
+        universes::POLICIES,
+    ]
+    .concat()
+}
+
+/// Every admin route shares one guard, except privacy, which carries its own
+/// stricter one (live session, tenant and database role).
+pub fn build_router(state: AppState) -> Router {
+    let admin_router = Router::new()
+        .merge(ads::router())
+        .merge(anticheat::router())
+        .merge(audit::router())
+        .merge(auth::router())
+        .merge(bots::router())
+        .merge(config::router())
+        .merge(dashboard::router())
+        .merge(mcp_approvals::router())
+        .merge(mcp_policy::router())
+        .merge(moderation::router())
+        .merge(payments::router())
+        .merge(players::router())
+        .merge(promotions::router())
+        .merge(rbac::router())
+        .merge(shards::router())
+        .merge(universes::router())
+        .route_layer(middleware::from_fn(auth::require_admin_auth));
+
+    let privacy_router = privacy::router(state.database.clone());
+
+    Router::new()
+        .route("/health", get(service_status))
+        .route("/ready", get(service_status))
+        .route("/status", get(service_status))
+        .merge(admin_router)
+        .with_state(state)
+        .merge(privacy_router)
+}
+
+#[derive(Serialize)]
+struct ServiceStatus {
+    status: &'static str,
+    service: &'static str,
+}
+
+async fn service_status() -> Json<ServiceStatus> {
+    Json(ServiceStatus {
+        status: "ok",
+        service: SERVICE_NAME,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -4,7 +4,7 @@ use axum::{Extension, Json, Router};
 use serde::Serialize;
 
 use crate::auth_guard::AuthUser;
-use crate::authorization::numeric_subject;
+use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -54,6 +54,11 @@ struct LeaderboardEntry {
     research_score_value: i64,
     military_score_value: i64,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/users/leaderboard", ActorPolicy::Public),
+    rule!("GET", "/api/users/me", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()

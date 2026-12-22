@@ -1,51 +1,15 @@
-use std::path::Path;
-
 use platform_db::{
     CommunicationActor, CommunicationCategory, CommunicationChannel, CommunicationEnqueueInput,
     CommunicationError, CommunicationEvidenceKey, CommunicationPolicyInput, CommunicationState,
-    Database, COMMUNICATION_SCOPE_AUDIT_READ, COMMUNICATION_SCOPE_CONTACT_VERIFY,
+    COMMUNICATION_SCOPE_AUDIT_READ, COMMUNICATION_SCOPE_CONTACT_VERIFY,
     COMMUNICATION_SCOPE_DISPATCH, COMMUNICATION_SCOPE_ENQUEUE, COMMUNICATION_SCOPE_GLOBAL,
     COMMUNICATION_SCOPE_POLICY_WRITE, COMMUNICATION_SCOPE_RETENTION,
 };
-use tokio_postgres::{Client, NoTls};
+use platform_testkit::TestDatabase;
+use tokio_postgres::Client;
 use zeroize::Zeroizing;
 
-async fn connect(database_url: &str) -> (Client, tokio::task::JoinHandle<()>) {
-    let (client, connection) = tokio_postgres::connect(database_url, NoTls)
-        .await
-        .expect("connect to disposable PostgreSQL");
-    let connection = tokio::spawn(async move {
-        connection
-            .await
-            .expect("PostgreSQL connection remains healthy");
-    });
-    (client, connection)
-}
-
-async fn reset_and_apply_through_communications(client: &Client) {
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    let steps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(&steps_dir)
-        .expect("read migration directory")
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let name = path.file_name()?.to_str()?.to_string();
-            let version = name.split_once('_')?.0.parse::<u32>().ok()?;
-            (version <= 54).then_some((version, name, path))
-        })
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    for (version, name, path) in steps {
-        let sql = std::fs::read_to_string(path).expect("read migration SQL");
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("apply migration {version} {name}: {error:?}"));
-    }
-
+async fn replay_communication_migration(client: &Client) {
     // The schema step must be safe to replay during interrupted deploy recovery.
     client
         .batch_execute(include_str!(
@@ -125,14 +89,12 @@ fn enqueue_input(user_id: i32, suffix: &str, max_attempts: i32) -> Communication
 /// CAS, leases/restart/reclaim, snapshot tamper resistance, contact evidence,
 /// append-only audit, legal holds, and bounded retention against real PostgreSQL.
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enforced() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = connect(&database_url).await;
-    reset_and_apply_through_communications(&client).await;
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    replay_communication_migration(&client).await;
     let (held_user, free_user, admin_user) = seed_subjects(&client).await;
-    let database = Database::from_database_url(&database_url).expect("database pool");
+    let database = db.database();
     database
         .communication_repository_ready()
         .await
@@ -381,7 +343,7 @@ async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enfor
         )
         .await
         .expect("expire worker lease");
-    let restarted_database = Database::from_database_url(&database_url).expect("restarted pool");
+    let restarted_database = db.database();
     let reclaimed = restarted_database
         .claim_communications(
             1,
@@ -741,5 +703,4 @@ async fn durable_communications_are_tenant_scoped_restart_safe_and_privacy_enfor
     drop(database);
     drop(restarted_database);
     drop(client);
-    connection.await.expect("join PostgreSQL connection task");
 }

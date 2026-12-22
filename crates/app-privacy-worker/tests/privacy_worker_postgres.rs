@@ -9,10 +9,11 @@ use platform_db::{
     CommunicationEvidenceKey, Database, PrivacyAdminDecision, PrivacyAdminDecisionInput,
     PrivacyError, PrivacyRequestCreateInput, PrivacyRequestType,
 };
+use platform_testkit::TestDatabase;
 use sha2::{Digest, Sha256};
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 use tokio::time::sleep;
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::Client;
 use zeroize::Zeroizing;
 
 const TEST_KEY: [u8; 32] = [0x5a; 32];
@@ -80,50 +81,6 @@ fn worker(
     .unwrap()
 }
 
-async fn apply_canonical_privacy_schema(client: &Client) {
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    let steps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(&steps_dir)
-        .expect("read canonical migration directory")
-        .map(|entry| {
-            let path = entry.expect("read migration entry").path();
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .expect("UTF-8 migration filename")
-                .to_string();
-            let version = file_name
-                .split_once('_')
-                .and_then(|(version, _)| version.parse::<u32>().ok());
-            (version, file_name, path)
-        })
-        .filter_map(|(version, file_name, path)| {
-            version
-                .filter(|version| *version <= 56)
-                .map(|version| (version, file_name, path))
-        })
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    assert_eq!(steps.first().map(|step| step.0), Some(1));
-    assert_eq!(steps.last().map(|step| step.0), Some(56));
-    for duplicate in steps.windows(2) {
-        assert_ne!(
-            duplicate[0].0, duplicate[1].0,
-            "duplicate migration version"
-        );
-    }
-    for (version, file_name, path) in steps {
-        let sql = std::fs::read_to_string(path).expect("read canonical migration SQL");
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("apply migration {version} {file_name}: {error:?}"));
-    }
-}
-
 async fn seed_actors(client: &Client) -> Actors {
     client
         .execute(
@@ -169,22 +126,12 @@ async fn seed_actors(client: &Client) -> Actors {
     }
 }
 
-/// This test owns and resets the database named by
-/// `UNIVERSUS_TEST_DATABASE_URL`; use only a disposable PostgreSQL database.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn privacy_worker_encrypts_recovers_and_dead_letters_without_cross_tenant_claims() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
-        .await
-        .expect("connect disposable PostgreSQL");
-    tokio::spawn(async move {
-        connection.await.expect("PostgreSQL test connection");
-    });
-    apply_canonical_privacy_schema(&client).await;
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
     let actors = seed_actors(&client).await;
-    let database = Database::from_database_url(&database_url).unwrap();
+    let database = db.database();
     database.privacy_repository_ready().await.unwrap();
 
     // A subject-access export is authenticated and encrypted before the

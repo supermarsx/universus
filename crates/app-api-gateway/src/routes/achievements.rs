@@ -8,6 +8,7 @@ use game_achievements::{default_catalog, AchievementStore, Catalog};
 use serde::Deserialize;
 
 use crate::auth_guard::BearerToken;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
 
 fn catalog() -> &'static Catalog {
@@ -25,6 +26,56 @@ struct HallOfFameQuery {
     limit: Option<usize>,
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/achievements", ActorPolicy::Public),
+    rule!("GET", "/api/achievements/badges", ActorPolicy::Public),
+    rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Public),
+    rule!("GET", "/api/achievements/ladders", ActorPolicy::Public),
+    rule!("GET", "/api/achievements/rewards", ActorPolicy::Public),
+    rule!(
+        "GET",
+        "/api/achievements/user/:user_id/achievements",
+        ActorPolicy::SelfOrAdminPath {
+            parameter: "user_id"
+        }
+    ),
+    rule!(
+        "GET",
+        "/api/achievements/user/:user_id/badges",
+        ActorPolicy::SelfOrAdminPath {
+            parameter: "user_id"
+        }
+    ),
+    rule!(
+        "GET",
+        "/api/achievements/user/:user_id/rewards",
+        ActorPolicy::SelfOrAdminPath {
+            parameter: "user_id"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/achievements/user/:user_id/achievements/:achievement_id",
+        ActorPolicy::AdminOrService {
+            scope: "achievements.write"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/achievements/user/:user_id/badges/:badge_id",
+        ActorPolicy::AdminOrService {
+            scope: "achievements.write"
+        }
+    ),
+    rule!(
+        "POST",
+        "/api/achievements/user/:user_id/rewards/:reward_id",
+        ActorPolicy::AdminOrService {
+            scope: "achievements.write"
+        }
+    ),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/achievements", get(list_achievements_handler))
@@ -32,10 +83,6 @@ pub fn router() -> Router {
         .route("/api/achievements/rewards", get(list_rewards_handler))
         .route("/api/achievements/ladders", get(list_ladders_handler))
         .route("/api/achievements/hall-of-fame", get(hall_of_fame_handler))
-}
-
-pub fn protected_router() -> Router {
-    Router::new()
         .route(
             "/api/achievements/user/:user_id/achievements",
             get(list_user_achievements_handler),

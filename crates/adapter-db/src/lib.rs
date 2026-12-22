@@ -76,6 +76,12 @@ pub struct AdapterRegistry {
     tenants: Mutex<HashMap<String, Arc<dyn DatabaseAdapter>>>,
 }
 
+impl Default for AdapterRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AdapterRegistry {
     pub fn new() -> Self {
         Self {

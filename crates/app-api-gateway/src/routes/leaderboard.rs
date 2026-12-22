@@ -3,6 +3,7 @@ use axum::routing::get;
 use axum::Router;
 use serde::Serialize;
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 
 #[derive(Debug, Serialize)]
@@ -19,6 +20,12 @@ struct LeaderboardSnapshot {
     scope: &'static str,
     entries: Vec<LeaderboardEntry>,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/leaderboard", ActorPolicy::Public),
+    rule!("GET", "/api/leaderboard/alliances", ActorPolicy::Public),
+    rule!("GET", "/api/leaderboard/players", ActorPolicy::Public),
+];
 
 pub fn router() -> Router {
     Router::new()

@@ -1,0 +1,4 @@
+# These files are embedded with include_str!, which keeps line endings as they
+# are on disk. Checking them out as LF gives the same bytes on every platform.
+*.js text eol=lf
+tests/snapshots/* text eol=lf

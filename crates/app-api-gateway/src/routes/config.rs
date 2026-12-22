@@ -5,6 +5,7 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::BearerToken;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, success};
 use crate::state::{AppState, ConfigParameterSnapshot};
 
@@ -33,6 +34,25 @@ struct ConfigCategory {
     parameter_count: usize,
     modified_count: usize,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/config/categories", ActorPolicy::Admin),
+    rule!(
+        "GET",
+        "/api/config/categories/:category",
+        ActorPolicy::Admin
+    ),
+    rule!("GET", "/api/config/game-config", ActorPolicy::Admin),
+    rule!(
+        "POST",
+        "/api/config/game-config/refresh",
+        ActorPolicy::Admin
+    ),
+    rule!("GET", "/api/config/history", ActorPolicy::Admin),
+    rule!("GET", "/api/config/parameters", ActorPolicy::Admin),
+    rule!("GET", "/api/config/parameters/:key", ActorPolicy::Admin),
+    rule!("PUT", "/api/config/parameters/:key", ActorPolicy::Admin),
+];
 
 pub fn router() -> Router {
     Router::new()

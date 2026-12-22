@@ -1,0 +1,2 @@
+# Hashes in the manifest cover the exact bytes, so git must not convert line ends.
+* -text

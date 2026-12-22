@@ -5,17 +5,11 @@ use platform_db::{
     PrivacyRequestCreateInput, PrivacyRequestStatus, PrivacyRequestType,
     PRIVACY_EXPORT_DATA_INVENTORY,
 };
+use platform_testkit::TestDatabase;
 use tokio::time::{sleep, Duration};
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::Client;
 
 const PRIVACY_SCHEMA: &str = include_str!("../../../database/sql/steps/52_privacy_lifecycle.sql");
-const AUTH_SESSION_SCHEMA: &str = include_str!("../../../database/sql/steps/53_auth_sessions.sql");
-const COMMUNICATION_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/54_durable_communications_outbox.sql");
-const FLEET_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/55_durable_fleet_missions.sql");
-const PRIVACY_ADMIN_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/56_privacy_administration_and_execution.sql");
 
 #[derive(Debug, Clone, Copy)]
 struct Actors {
@@ -213,11 +207,6 @@ fn encrypted_request_input(user_id: i32, key: &str) -> PrivacyRequestCreateInput
 
 async fn seed_pre_privacy_schema(client: &Client) -> Actors {
     client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    apply_canonical_steps_before_privacy(client).await;
-    client
         .execute(
             "INSERT INTO universes (id, name, speed, registration_open)
              VALUES (2, 'Second Tenant', 1, TRUE)
@@ -267,47 +256,6 @@ async fn seed_pre_privacy_schema(client: &Client) -> Actors {
         .await
         .unwrap();
     actors
-}
-
-async fn apply_canonical_steps_before_privacy(client: &Client) {
-    let steps_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(&steps_dir)
-        .expect("read canonical migration directory")
-        .map(|entry| {
-            let path = entry.expect("read migration entry").path();
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .expect("UTF-8 migration filename")
-                .to_string();
-            let version = file_name
-                .split_once('_')
-                .and_then(|(version, _)| version.parse::<u32>().ok());
-            (version, file_name, path)
-        })
-        .filter_map(|(version, file_name, path)| {
-            version
-                .filter(|version| *version < 52)
-                .map(|version| (version, file_name, path))
-        })
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    assert_eq!(steps.first().map(|step| step.0), Some(1));
-    assert_eq!(steps.last().map(|step| step.0), Some(51));
-    for duplicate in steps.windows(2) {
-        assert_ne!(
-            duplicate[0].0, duplicate[1].0,
-            "duplicate migration version"
-        );
-    }
-    for (version, file_name, path) in steps {
-        let sql = std::fs::read_to_string(path).expect("read canonical migration SQL");
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("apply migration {version} {file_name}: {error:?}"));
-    }
 }
 
 async fn seed_extended_export_inventory(client: &Client, actors: Actors) {
@@ -560,25 +508,16 @@ async fn expect_sql_rejected(client: &Client, sql: &str) {
     );
 }
 
-/// This test intentionally owns and resets the database named by
-/// `UNIVERSUS_TEST_DATABASE_URL`; use only a disposable PostgreSQL database.
+/// Upgrades a database that holds rows from before migration 52, then
+/// exercises the repository on the full migration chain.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn privacy_lifecycle_repository_round_trip() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
-        .await
-        .expect("connect disposable PostgreSQL");
-    tokio::spawn(async move {
-        connection.await.expect("PostgreSQL test connection");
-    });
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(51).await;
+    let client = db.client().await;
 
     let actors = seed_pre_privacy_schema(&client).await;
-    client
-        .batch_execute(PRIVACY_SCHEMA)
-        .await
-        .expect("privacy migration first application");
+    db.migrate_through(52).await;
     let legacy_before_repeat = client
         .query_one(
             "SELECT id, version, legacy_content_redacted_at IS NOT NULL AS redacted
@@ -755,19 +694,9 @@ async fn privacy_lifecycle_repository_round_trip() {
     )
     .await;
 
-    for (name, schema) in [
-        ("auth sessions", AUTH_SESSION_SCHEMA),
-        ("durable communications", COMMUNICATION_SCHEMA),
-        ("durable fleet missions", FLEET_SCHEMA),
-        ("privacy administration", PRIVACY_ADMIN_SCHEMA),
-    ] {
-        client
-            .batch_execute(schema)
-            .await
-            .unwrap_or_else(|error| panic!("apply {name} migration after privacy: {error:?}"));
-    }
+    db.migrate().await;
 
-    let database = Database::from_database_url(&database_url).unwrap();
+    let database = db.database();
     database
         .privacy_repository_ready()
         .await

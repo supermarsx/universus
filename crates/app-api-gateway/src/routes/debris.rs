@@ -1,13 +1,13 @@
 use axum::extract::Path;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth_guard::AuthUser;
-use crate::authorization::effective_numeric_user_id;
-use crate::response::success;
+use crate::authorization::{effective_numeric_user_id, rule, ActorPolicy, RouteAuthorization};
+use crate::response::{not_implemented, success};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,18 +30,24 @@ struct DebrisSearchRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GenerateDebrisRequest {
-    galaxy: Option<i32>,
-    system: Option<i32>,
-    position: Option<i32>,
-    seed: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ClaimDebrisRequest {
     collector_id: Option<i64>,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/debris", ActorPolicy::Player),
+    rule!("GET", "/api/debris/:id", ActorPolicy::Player),
+    rule!("POST", "/api/debris/:id/claim", ActorPolicy::Player),
+    rule!("GET", "/api/debris/claims/my", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/debris/location/:galaxy/:system/:position",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/debris/search", ActorPolicy::Player),
+    rule!("GET", "/api/debris/system/stats", ActorPolicy::Player),
+    rule!("POST", "/api/debris/generate", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()
@@ -86,19 +92,8 @@ async fn debris_by_id_handler(Path(id): Path<i64>) -> Response {
     success(sample_debris_from_id(id))
 }
 
-async fn generate_debris_handler(Json(payload): Json<GenerateDebrisRequest>) -> Response {
-    let id = payload.seed.unwrap_or(1_001).abs().max(1);
-    let generated = sample_debris(
-        id,
-        payload.galaxy.unwrap_or(1),
-        payload.system.unwrap_or(120),
-        payload.position.unwrap_or(7),
-    );
-    success(json!({
-        "generated": true,
-        "seed": payload.seed.unwrap_or(id),
-        "field": generated
-    }))
+async fn generate_debris_handler() -> Response {
+    not_implemented("Generating debris is not available yet")
 }
 
 async fn system_stats_handler() -> Response {
@@ -113,30 +108,19 @@ async fn system_stats_handler() -> Response {
 
 async fn claim_debris_handler(
     AuthUser(user): AuthUser,
-    Path(id): Path<i64>,
+    Path(_id): Path<i64>,
     Json(payload): Json<ClaimDebrisRequest>,
 ) -> Response {
-    let collector_id = match effective_numeric_user_id(&user, payload.collector_id) {
-        Ok(user_id) => user_id,
-        Err(response) => return response,
-    };
-    success(json!({
-        "claimId": id.saturating_mul(10).saturating_add(1),
-        "debrisId": id,
-        "collectorId": collector_id,
-        "claimed": true,
-        "resources": {
-            "metal": 5_000i64,
-            "crystal": 2_000i64,
-            "deuterium": 750i64
-        }
-    }))
+    if let Err(rejection) = effective_numeric_user_id(&user, payload.collector_id) {
+        return rejection.into_response();
+    }
+    not_implemented("Claiming debris is not available yet")
 }
 
 async fn my_claims_handler(AuthUser(user): AuthUser) -> Response {
     let collector_id = match effective_numeric_user_id(&user, None) {
         Ok(user_id) => user_id,
-        Err(response) => return response,
+        Err(rejection) => return rejection.into_response(),
     };
     success(vec![
         json!({

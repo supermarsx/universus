@@ -1027,14 +1027,10 @@ mod tests {
         assert!(error.contains("authoritative gameplay processing failed"));
     }
 
-    /// Requires a pre-migrated disposable PostgreSQL database. The test owns
-    /// all data it creates but intentionally does not mutate shared schemas.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "requires pre-migrated disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
     async fn scheduler_completes_after_effects_and_retries_failures_exactly_once() {
-        let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-            .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable migrated database");
-        let database = Database::from_database_url(&database_url).expect("scheduler test pool");
+        let db = platform_testkit::TestDatabase::create().await;
+        let database = db.database();
         database
             .gameplay_repository_ready()
             .await
@@ -1126,7 +1122,7 @@ mod tests {
             "scheduler-pg-worker-a",
             30,
         );
-        let restarted = Database::from_database_url(&database_url).expect("restarted pool");
+        let restarted = db.database();
         let worker_b_payload = serde_json::json!({"worker": "b"});
         let concurrent_b = process_task(
             &restarted,
@@ -1144,8 +1140,7 @@ mod tests {
             1,
             "FOR UPDATE SKIP LOCKED must apply a due row exactly once"
         );
-        let second_restart =
-            Database::from_database_url(&database_url).expect("second restarted pool");
+        let second_restart = db.database();
         let restart_payload = serde_json::json!({"worker": "restart"});
         let replay = process_task(
             &second_restart,

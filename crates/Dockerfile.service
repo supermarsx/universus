@@ -1,17 +1,131 @@
-FROM rust:1.85-slim-bookworm AS builder
+# One Dockerfile for every service. The builder compiles the whole workspace
+# once, so building all images costs one compile:
+#
+#   docker build -f crates/Dockerfile.service --build-arg BIN_NAME=app-api-gateway .
+#
+# The `local-env` target creates throw-away credentials for local use; see readme.md.
 
-ARG BIN_NAME
-
+# Must match rust-toolchain.toml. That file is not copied in, because rustup
+# would then download rustfmt and clippy into the image build.
+FROM rust:1.95.0-slim-bookworm AS base
 WORKDIR /workspace
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Reduce the workspace to its manifests plus empty targets. The result only
+# changes when a manifest or the set of binaries does, which is what lets the
+# dependency layer below survive ordinary code changes.
+FROM base AS manifests
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+RUN set -eu; \
+    mkdir /skeleton; \
+    cp Cargo.toml Cargo.lock /skeleton/; \
+    find crates -mindepth 2 -maxdepth 2 -name Cargo.toml | while read -r manifest; do \
+        mkdir -p "/skeleton/$(dirname "$manifest")"; cp "$manifest" "/skeleton/$manifest"; \
+    done; \
+    find crates \( -path '*/src/main.rs' -o -path '*/src/bin/*.rs' -o -path 'crates/*/build.rs' \) \
+        | while read -r file; do \
+        mkdir -p "/skeleton/$(dirname "$file")"; echo 'fn main() {}' > "/skeleton/$file"; \
+    done; \
+    find crates -mindepth 3 -maxdepth 3 -path '*/src/lib.rs' | while read -r file; do \
+        mkdir -p "/skeleton/$(dirname "$file")"; : > "/skeleton/$file"; \
+    done; \
+    find /skeleton -exec touch -d @0 {} +
 
-RUN cargo build --release -p ${BIN_NAME}
+FROM base AS builder
+COPY --from=manifests /skeleton ./
+RUN cargo build --release --locked --workspace --bins
+
+COPY crates ./crates
+# Checked-out files can be older than the empty targets just compiled, and cargo
+# decides by timestamp, so mark the real sources as new.
+RUN find crates -name '*.rs' -exec touch {} + \
+    && cargo build --release --locked --workspace --bins \
+    && mkdir /out \
+    && find target/release -maxdepth 1 -type f -executable -exec cp {} /out/ \;
+
+FROM debian:bookworm-slim AS local-env
+COPY --from=builder /out/auth-keygen /out/issue-service-token /usr/local/bin/
+COPY <<'SCRIPT' /usr/local/bin/local-env
+#!/bin/bash
+# Writes .env and secrets/ into the directory mounted at /out. Local use only.
+set -euo pipefail
+umask 077
+cd /out
+for path in .env secrets; do
+    if [ -e "$path" ]; then
+        echo "refusing to overwrite existing $path" >&2
+        exit 1
+    fi
+done
+hex() { od -An -tx1 -N"$1" /dev/urandom | tr -d ' \n'; }
+b64() { head -c "$1" /dev/urandom | base64 -w0; }
+
+export UNIVERSUS_ENV=production AUTH_ALLOW_LEGACY_HS256=false AUTH_TOKEN_ISSUER=true
+export AUTH_JWT_ISSUER=https://auth.universus.internal
+export AUTH_EXPECTED_AUDIENCE=app-api-gateway AUTH_TOKEN_AUDIENCES=app-api-gateway
+keys=$(auth-keygen local)
+while IFS='=' read -r name value; do export "$name=$value"; done <<< "$keys"
+
+days=${LOCAL_TOKEN_DAYS:-90}
+token() { issue-service-token "$1" "$2" "$3" $((days * 86400)); }
+publish() { echo "$1=$(token "$2" app-realtime-gateway realtime.publish)"; }
+
+database_password=$(hex 24)
+work=$(mktemp -d /out/.local-env.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/secrets"
+token email-worker app-email-worker communications.dispatch,communications.global \
+    > "$work/secrets/email-worker-communications.jwt"
+token sms-worker app-sms-api communications.dispatch,communications.global \
+    > "$work/secrets/sms-worker-communications.jwt"
+{
+    echo "# Generated for local use. Worker tokens expire after $days days."
+    echo "POSTGRES_DB=universus_rpg"
+    echo "POSTGRES_USER=postgres"
+    echo "POSTGRES_PASSWORD=$database_password"
+    echo "DATABASE_URL=postgres://postgres:$database_password@localhost:5432/universus_rpg"
+    echo "DATABASE_URL_INTERNAL=postgres://postgres:$database_password@database:5432/universus_rpg"
+    echo "RABBITMQ_USER=universus"
+    echo "RABBITMQ_PASSWORD=$(hex 24)"
+    echo "GRAFANA_ADMIN_PASSWORD=$(hex 24)"
+    echo "REALTIME_ALLOWED_ORIGINS=http://localhost:8080"
+    echo "AUTH_JWT_ISSUER=$AUTH_JWT_ISSUER"
+    echo "$keys"
+    echo "AUTH_SESSION_DIGEST_KEY=$(b64 48)"
+    publish API_GATEWAY_REALTIME_PUBLISH_TOKEN api-gateway
+    echo "BOT_WORKER_SERVICE_TOKEN=$(token bot-worker app-bot-api bot.process)"
+    publish BOT_WORKER_REALTIME_PUBLISH_TOKEN bot-worker
+    publish ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN analytics-worker
+    publish NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN notifications-worker
+    publish CHAT_WORKER_REALTIME_PUBLISH_TOKEN chat-worker
+    publish SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN scheduler-worker
+    publish SHARDING_WORKER_REALTIME_PUBLISH_TOKEN sharding-worker
+    publish PRIVACY_WORKER_REALTIME_PUBLISH_TOKEN privacy-worker
+    echo "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64=$(b64 32)"
+    echo "EMAIL_WORKER_COMMUNICATION_TOKEN_FILE=./secrets/email-worker-communications.jwt"
+    echo "SMS_WORKER_COMMUNICATION_TOKEN_FILE=./secrets/sms-worker-communications.jwt"
+    echo "# No provider locally: .invalid never resolves, so nothing is sent."
+    echo "EMAIL_PROVIDER_URL=https://email-provider.invalid/v1/send"
+    echo "EMAIL_PROVIDER_BEARER_TOKEN=$(hex 24)"
+    echo "EMAIL_WORKER_UNIVERSE_ID=1"
+    echo "SMS_PROVIDER_URL=https://sms-provider.invalid/v1/send"
+    echo "SMS_PROVIDER_BEARER_TOKEN=$(hex 24)"
+    echo "SMS_WORKER_UNIVERSE_IDS=1"
+    echo "PRIVACY_WORKER_ID=privacy-worker-local"
+    echo "PRIVACY_EXPORT_ACTIVE_KEY_ID=v1:local"
+    echo "PRIVACY_EXPORT_KEYRING_JSON={\"v1:local\":\"$(b64 32)\"}"
+    echo "PRIVACY_REQUEST_IP_PEPPER=$(b64 48)"
+} > "$work/.env"
+# On Linux, hand the files to whoever owns the directory, not to root.
+chown -R "$(stat -c '%u:%g' /out)" "$work" 2>/dev/null || true
+mv "$work/secrets" "$work/.env" /out/
+echo "Wrote .env and secrets/. Both are gitignored; do not deploy them."
+SCRIPT
+RUN sed -i 's/\r$//' /usr/local/bin/local-env && chmod 0755 /usr/local/bin/local-env
+CMD ["/usr/local/bin/local-env"]
 
 FROM debian:bookworm-slim AS runtime
 
@@ -19,12 +133,47 @@ ARG BIN_NAME
 
 WORKDIR /app
 
-COPY --from=builder /workspace/target/release/${BIN_NAME} /usr/local/bin/${BIN_NAME}
+COPY --from=builder /out/${BIN_NAME} /usr/local/bin/${BIN_NAME}
 COPY --from=builder /etc/ssl/certs /etc/ssl/certs
 COPY assets /app/assets
+COPY <<'SCRIPT' /usr/local/bin/healthcheck
+#!/bin/bash
+# healthcheck http PORT PATH       the service answers 200
+# healthcheck connected PORT       the service holds a connection to that remote port
+# healthcheck reachable HOST:PORT...   everything the worker calls accepts connections
+set -euo pipefail
+mode=$1
+shift
+case "$mode" in
+    http)
+        exec 3<>"/dev/tcp/127.0.0.1/$1"
+        printf 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$2" >&3
+        IFS= read -r status <&3
+        [[ "$status" == *" 200 "* ]]
+        ;;
+    connected)
+        # /proc/net/tcp: field 3 is the remote address, field 4 the state; 01 is ESTABLISHED.
+        port=$(printf ':%04X' "$1")
+        awk -v port="$port" '$4 == "01" && substr($3, length($3) - 4) == port { found = 1 } END { exit !found }' \
+            /proc/net/tcp
+        ;;
+    reachable)
+        for target in "$@"; do
+            (exec 3<>"/dev/tcp/${target%:*}/${target##*:}")
+        done
+        ;;
+    *)
+        echo "unknown mode $mode" >&2
+        exit 2
+        ;;
+esac
+SCRIPT
 
-RUN test -n "${BIN_NAME}" \
+RUN sed -i 's/\r$//' /usr/local/bin/healthcheck \
+    && chmod 0755 /usr/local/bin/healthcheck \
+    && test -n "${BIN_NAME}" \
     && test -x "/usr/local/bin/${BIN_NAME}" \
+    && ! ldd "/usr/local/bin/${BIN_NAME}" | grep "not found" \
     && ln -s "/usr/local/bin/${BIN_NAME}" /usr/local/bin/service
 
 ENV RUST_LOG=info

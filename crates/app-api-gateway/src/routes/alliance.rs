@@ -3,6 +3,7 @@ use axum::routing::get;
 use axum::Router;
 use serde::Serialize;
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 
 #[derive(Debug, Serialize)]
@@ -30,6 +31,15 @@ struct AllianceDiplomacy {
     ally_tag: &'static str,
     relation: &'static str,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/alliance", ActorPolicy::Public),
+    rule!("GET", "/api/alliance/diplomacy", ActorPolicy::Public),
+    rule!("GET", "/api/alliance/members", ActorPolicy::Public),
+    rule!("GET", "/api/alliances", ActorPolicy::Public),
+    rule!("GET", "/api/alliances/diplomacy", ActorPolicy::Public),
+    rule!("GET", "/api/alliances/members", ActorPolicy::Public),
+];
 
 pub fn router() -> Router {
     Router::new()

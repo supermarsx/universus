@@ -6,6 +6,7 @@ use platform_db::{Database, UniverseCreateInput, UniverseRow};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 use crate::state::{AppState, UniverseSnapshot};
 
@@ -17,6 +18,47 @@ struct UniverseSummary {
     speed: i32,
     registration_open: bool,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/universe", ActorPolicy::Public),
+    rule!("GET", "/api/universe/:id", ActorPolicy::Public),
+    rule!("POST", "/api/universe/create", ActorPolicy::Admin),
+    rule!("POST", "/api/universe/:id/seed", ActorPolicy::Admin),
+    rule!("POST", "/api/universe/:id/place-player", ActorPolicy::Admin),
+    rule!("GET", "/api/universe/:id/stats", ActorPolicy::Admin),
+    rule!(
+        "POST",
+        "/api/universe/:id/maintenance/start",
+        ActorPolicy::Admin
+    ),
+    rule!(
+        "POST",
+        "/api/universe/:id/maintenance/population-balance",
+        ActorPolicy::Admin
+    ),
+    rule!(
+        "PATCH",
+        "/api/universe/:id/registration",
+        ActorPolicy::Admin
+    ),
+    rule!("PATCH", "/api/universe/:id/speed", ActorPolicy::Admin),
+    rule!(
+        "PATCH",
+        "/api/universe/:id/announcement",
+        ActorPolicy::Admin
+    ),
+    rule!(
+        "PATCH",
+        "/api/universe/:id/lifecycle",
+        ActorPolicy::SuperAdmin
+    ),
+    rule!("PATCH", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
+    rule!(
+        "PATCH",
+        "/api/universe/:id/end-event",
+        ActorPolicy::SuperAdmin
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()

@@ -856,7 +856,7 @@ mod tests {
         };
         let json_str = serde_json::to_string(&original).unwrap();
         let decoded: ErrorResponse = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(decoded.success, false);
+        assert!(!decoded.success);
         assert_eq!(decoded.error, "test error");
         assert_eq!(decoded.error_code, 1303);
         assert_eq!(decoded.details.unwrap()["x"], 1);

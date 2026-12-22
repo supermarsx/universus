@@ -65,6 +65,25 @@ struct IPCSimulateRequest {
     max_rounds: i32,
 }
 
+/// The request a worker passes to the simulation. The universe is left empty,
+/// as the simulation has always received it on this path.
+fn simulate_request(req: &IPCSimulateRequest) -> SimulateRequest {
+    SimulateRequest {
+        battle_id: req.battle_id.clone(),
+        attacker_ships: req.attacker_ships.clone(),
+        defender_ships: req.defender_ships.clone(),
+        defender_defenses: req.defender_defenses.clone(),
+        attacker_tech: req.attacker_tech.clone(),
+        defender_tech: req.defender_tech.clone(),
+        planet_metal: req.planet_metal,
+        planet_crystal: req.planet_crystal,
+        planet_deuterium: req.planet_deuterium,
+        seed: req.seed.clone(),
+        max_rounds: (req.max_rounds > 0).then_some(req.max_rounds),
+        ..Default::default()
+    }
+}
+
 /// IPC result returned by worker processes. This mirrors the essential
 /// fields returned by the simulation logic, encoded as JSON.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -78,14 +97,12 @@ struct IPCCombatResult {
     status: Option<String>,
 }
 
-/// Handle describing a spawned worker process: the IPC address, a simple
-/// atomic load counter and an optional child process handle (so the manager
-/// can terminate or inspect the child).
+/// Handle describing a spawned worker process: the IPC address and a simple
+/// atomic load counter.
 #[derive(Clone)]
 struct WorkerHandle {
     addr: String,
     load: Arc<AtomicUsize>,
-    child: Arc<tokio::sync::Mutex<Option<std::process::Child>>>,
 }
 
 /// Manager that maintains worker pools per universe and handles spawning
@@ -93,7 +110,6 @@ struct WorkerHandle {
 struct Manager {
     workers: dashmap::DashMap<String, Vec<WorkerHandle>>,
     max_workers: usize,
-    spawn_backoff_secs: u64,
     connect_timeout_ms: u64,
     ipc_mode: String,
 }
@@ -106,10 +122,6 @@ impl Manager {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(4usize);
-        let spawn_backoff = std::env::var("CORE_SPAWN_BACKOFF_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(2u64);
         let connect_to = std::env::var("CORE_WORKER_CONNECT_TIMEOUT_MS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -118,7 +130,6 @@ impl Manager {
         Self {
             workers: dashmap::DashMap::new(),
             max_workers,
-            spawn_backoff_secs: spawn_backoff,
             connect_timeout_ms: connect_to,
             ipc_mode,
         }
@@ -131,40 +142,37 @@ impl Manager {
     async fn spawn_worker(&self, universe: &str) -> anyhow::Result<WorkerHandle> {
         let mode = self.ipc_mode.clone();
         let uni = universe.to_string();
-        let (addr, child) = tokio::task::spawn_blocking(
-            move || -> anyhow::Result<(String, std::process::Child)> {
-                let exe = std::env::current_exe()?;
-                let mut cmd = std::process::Command::new(exe);
-                cmd.arg("--worker").arg("--universe").arg(&uni);
-                if mode == "local" {
-                    cmd.arg("--local");
-                } else {
-                    cmd.arg("--tcp");
-                }
-                cmd.stdout(Stdio::piped());
-                cmd.stderr(Stdio::inherit());
-                let mut child = cmd.spawn()?;
-                let stdout = child
-                    .stdout
-                    .take()
-                    .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
-                let mut rdr = std::io::BufReader::new(stdout);
-                let mut line = String::new();
-                rdr.read_line(&mut line)?;
-                let prefix = if mode == "local" { "SOCKET:" } else { "PORT:" };
-                let addr = line
-                    .trim()
-                    .strip_prefix(prefix)
-                    .map(|s| s.to_string())
-                    .ok_or_else(|| anyhow::anyhow!("no handshake line"))?;
-                Ok((addr, child))
-            },
-        )
+        let addr = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+            let exe = std::env::current_exe()?;
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--worker").arg("--universe").arg(&uni);
+            if mode == "local" {
+                cmd.arg("--local");
+            } else {
+                cmd.arg("--tcp");
+            }
+            cmd.stdout(Stdio::piped());
+            cmd.stderr(Stdio::inherit());
+            let mut child = cmd.spawn()?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
+            let mut rdr = std::io::BufReader::new(stdout);
+            let mut line = String::new();
+            rdr.read_line(&mut line)?;
+            let prefix = if mode == "local" { "SOCKET:" } else { "PORT:" };
+            let addr = line
+                .trim()
+                .strip_prefix(prefix)
+                .map(|s| s.to_string())
+                .ok_or_else(|| anyhow::anyhow!("no handshake line"))?;
+            Ok(addr)
+        })
         .await??;
         Ok(WorkerHandle {
             addr,
             load: Arc::new(AtomicUsize::new(0)),
-            child: Arc::new(tokio::sync::Mutex::new(Some(child))),
         })
     }
 
@@ -193,7 +201,7 @@ impl Manager {
         let wh = self.spawn_worker(universe).await?;
         self.workers
             .entry(universe.to_string())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(wh.clone());
         Ok(wh)
     }
@@ -318,7 +326,7 @@ impl GameLoop for CoreService {
             universe: universe.clone(),
             max_rounds: r.max_rounds.unwrap_or(0),
         };
-        let mut worker = match self.manager.pick_worker_or_spawn(&universe).await {
+        let worker = match self.manager.pick_worker_or_spawn(&universe).await {
             Ok(w) => w,
             Err(e) => return Err(Status::internal(format!("spawn failed: {}", e))),
         };
@@ -443,7 +451,7 @@ async fn worker_main(universe: &str) -> Result<(), Box<dyn std::error::Error>> {
             println!("SOCKET:{}", socket_path_s);
             for conn in listener.incoming() {
                 match conn {
-                    Ok(mut s) => {
+                    Ok(s) => {
                         std::thread::spawn(move || {
                             use std::io::{BufRead, Write};
                             // move stream into reader so we can use get_mut() to write later
@@ -480,23 +488,7 @@ async fn worker_main(universe: &str) -> Result<(), Box<dyn std::error::Error>> {
                                         let _ = rdr.get_mut().write_all(out.as_bytes());
                                         std::process::exit(0);
                                     } else {
-                                        let mut proto = core::SimulateRequest::default();
-                                        proto.battle_id = req.battle_id.clone();
-                                        proto.attacker_ships = req.attacker_ships.clone();
-                                        proto.defender_ships = req.defender_ships.clone();
-                                        proto.defender_defenses = req.defender_defenses.clone();
-                                        proto.attacker_tech = req.attacker_tech.clone();
-                                        proto.defender_tech = req.defender_tech.clone();
-                                        proto.planet_metal = req.planet_metal;
-                                        proto.planet_crystal = req.planet_crystal;
-                                        proto.planet_deuterium = req.planet_deuterium;
-                                        proto.seed = req.seed.clone();
-                                        proto.max_rounds = if req.max_rounds > 0 {
-                                            Some(req.max_rounds)
-                                        } else {
-                                            None
-                                        };
-                                        let cr = simulate_combat(&proto);
+                                        let cr = simulate_combat(&simulate_request(&req));
                                         let mut rounds = vec![];
                                         for r in cr.rounds.iter() {
                                             rounds.push((
@@ -575,23 +567,7 @@ async fn worker_main(universe: &str) -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             let req2 = req.clone();
                             let res = tokio::task::spawn_blocking(move || {
-                                let mut proto = core::SimulateRequest::default();
-                                proto.battle_id = req2.battle_id.clone();
-                                proto.attacker_ships = req2.attacker_ships.clone();
-                                proto.defender_ships = req2.defender_ships.clone();
-                                proto.defender_defenses = req2.defender_defenses.clone();
-                                proto.attacker_tech = req2.attacker_tech.clone();
-                                proto.defender_tech = req2.defender_tech.clone();
-                                proto.planet_metal = req2.planet_metal;
-                                proto.planet_crystal = req2.planet_crystal;
-                                proto.planet_deuterium = req2.planet_deuterium;
-                                proto.seed = req2.seed.clone();
-                                proto.max_rounds = if req2.max_rounds > 0 {
-                                    Some(req2.max_rounds)
-                                } else {
-                                    None
-                                };
-                                let cr = simulate_combat(&proto);
+                                let cr = simulate_combat(&simulate_request(&req2));
                                 let mut rounds = Vec::new();
                                 for r in cr.rounds.iter() {
                                     rounds.push((

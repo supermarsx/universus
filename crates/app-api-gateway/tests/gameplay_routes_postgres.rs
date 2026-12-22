@@ -4,20 +4,9 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use hyper::body::to_bytes;
 use platform_db::{AccountCreateInput, AccountRow, AuthSessionCreateInput, Database};
+use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
-use tokio_postgres::NoTls;
 use tower::ServiceExt;
-
-const CORE_SCHEMA: &str = include_str!("../../../database/sql/steps/01_core_schema.sql");
-const MOON_SCHEMA: &str = include_str!("../../../database/sql/steps/30_moon_schema.sql");
-const AUTH_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/48_auth_accounts_hardening.sql");
-const QUEUE_SCHEMA: &str = include_str!("../../../database/sql/steps/49_durable_gameplay_loop.sql");
-const GAMEPLAY_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/50_authoritative_gameplay_state.sql");
-const RESOURCE_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/51_resource_accrual_remainders.sql");
-const AUTH_SESSION_SCHEMA: &str = include_str!("../../../database/sql/steps/53_auth_sessions.sql");
 
 fn account_input(username: &str, email: &str) -> AccountCreateInput {
     AccountCreateInput {
@@ -89,35 +78,12 @@ async fn json_body(response: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// Owns and resets `UNIVERSUS_TEST_DATABASE_URL`; the database must be disposable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn signed_routes_use_authoritative_persisted_gameplay_state() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
-        .await
-        .expect("connect disposable PostgreSQL");
-    tokio::spawn(async move {
-        connection.await.expect("PostgreSQL test connection");
-    });
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .unwrap();
-    for schema in [
-        CORE_SCHEMA,
-        MOON_SCHEMA,
-        AUTH_SCHEMA,
-        QUEUE_SCHEMA,
-        GAMEPLAY_SCHEMA,
-        RESOURCE_SCHEMA,
-        AUTH_SESSION_SCHEMA,
-    ] {
-        client.batch_execute(schema).await.unwrap();
-    }
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
 
-    let database = Database::from_database_url(&database_url).unwrap();
+    let database = db.database();
     let first = database
         .register_account_with_starting_state(account_input("Commander", "one@example.com"))
         .await
@@ -570,7 +536,7 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
     let resources = json_body(resources).await;
     assert_eq!(resources["data"]["metal"], 99_996_000);
 
-    let restarted = Database::from_database_url(&database_url).unwrap();
+    let restarted = db.database();
     let restarted_app = build_router_with_dependencies(
         "gameplay-restart-test",
         Some(restarted.clone()),

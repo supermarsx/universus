@@ -1,0 +1,11 @@
+# PostgreSQL tests that fail because of a known product fault.
+#
+# Format: <test target>::<test path> | <gap ids from the plan> | <real cause>
+#
+# scripts/test/pg-harness runs these tests like any other. It fails if a test
+# fails without being listed here, and if a listed test passes. Whoever closes
+# the gap removes the line. Do not add a line to hide a new fault.
+
+timestamp_bindings_postgres::bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_lifecycles | DB-4 | chat_restrictions.user_id is INTEGER after migration 06, the repository binds i64: "error serializing parameter 0"
+sql_adapters::postgres_adapter_executes_script_and_logs | OPS-8 | the adapter passes the whole postgres:// URL as a host name, so the lookup fails
+sql_adapters::mysql_adapter_executes_script_and_logs | OPS-8 | the script runs, but the adapter ignores `logPath` (it reads `log_path`) and logs to database/logs instead

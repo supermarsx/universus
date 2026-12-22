@@ -461,6 +461,11 @@ pub fn user_notification_channel(user_id: impl fmt::Display) -> String {
     format!("{USER_NOTIFICATION_CHANNEL_PREFIX}{user_id}")
 }
 
+/// Longest a realtime publish may hold up its caller, from connecting to the
+/// end of the response. Publishing is best effort, so a stalled gateway must
+/// not stall the worker or request that produced the event.
+pub const PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub async fn publish_http(
     base_url: &str,
     channel: &str,
@@ -491,11 +496,21 @@ pub async fn publish_http_with_token(
     let body = build_publish_payload(channel, event);
     let response = reqwest::Client::new()
         .post(url)
+        .timeout(PUBLISH_TIMEOUT)
         .bearer_auth(service_token)
         .json(&body)
         .send()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            if error.is_timeout() {
+                format!(
+                    "realtime publish timed out after {}s",
+                    PUBLISH_TIMEOUT.as_secs()
+                )
+            } else {
+                error.to_string()
+            }
+        })?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!(

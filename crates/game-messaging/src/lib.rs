@@ -297,11 +297,11 @@ impl MessageStore {
             .filter(|m| {
                 m.recipient_id == user_id
                     && !m.is_deleted
-                    && message_type.map_or(true, |mt| m.message_type == mt)
+                    && message_type.is_none_or(|mt| m.message_type == mt)
             })
             .collect();
         // newest first (higher id = newer)
-        results.sort_by(|a, b| b.id.cmp(&a.id));
+        results.sort_by_key(|message| std::cmp::Reverse(message.id));
         results
             .into_iter()
             .skip(offset)
@@ -317,7 +317,7 @@ impl MessageStore {
             .values()
             .filter(|m| m.sender_id == Some(user_id) && !m.is_deleted)
             .collect();
-        results.sort_by(|a, b| b.id.cmp(&a.id));
+        results.sort_by_key(|message| std::cmp::Reverse(message.id));
         results
             .into_iter()
             .skip(offset)
@@ -347,7 +347,7 @@ impl MessageStore {
             if msg.recipient_id == user_id
                 && !msg.is_read
                 && !msg.is_deleted
-                && message_type.map_or(true, |mt| msg.message_type == mt)
+                && message_type.is_none_or(|mt| msg.message_type == mt)
             {
                 msg.is_read = true;
                 count += 1;
@@ -500,9 +500,8 @@ impl MessageStore {
             .unwrap_or(0);
         let cutoff = now_secs - (days * 86_400);
         let before = self.messages.len();
-        self.messages.retain(|_id, msg| {
-            parse_unix_timestamp(&msg.created_at).map_or(true, |ts| ts >= cutoff)
-        });
+        self.messages
+            .retain(|_id, msg| parse_unix_timestamp(&msg.created_at).is_none_or(|ts| ts >= cutoff));
         before.saturating_sub(self.messages.len())
     }
 }
@@ -905,7 +904,7 @@ mod tests {
 
         guard.cleanup_expired(200);
         // sender 1's entry at t=100 is expired at t=200 (100 <= 200 - 60)
-        assert!(guard.sends.get(&1).is_none() || guard.sends[&1].is_empty());
+        assert!(!guard.sends.contains_key(&1) || guard.sends[&1].is_empty());
         // sender 2 at t=200 is still within window at t=200
         assert!(guard.can_send(2, 200));
     }

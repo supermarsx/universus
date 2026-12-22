@@ -5,6 +5,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
+pub mod movement;
+
+pub use movement::{
+    flight_distance, plan_mission, ship_movement, DriveLevels, MissionPlan, MissionRequest,
+    MovementSettings, ShipMovement, MAX_HOLD_SECONDS, MIN_DESTROY_FLIGHT_SECONDS,
+};
+
 // ---------------------------------------------------------------------------
 // ships module (preserved from original)
 // ---------------------------------------------------------------------------
@@ -394,6 +401,9 @@ pub struct ShipStats {
 /// Ship types: light_fighter, heavy_fighter, cruiser, battleship,
 /// battlecruiser, bomber, destroyer, deathstar, small_cargo, large_cargo,
 /// colony_ship, recycler, espionage_probe, solar_satellite, pathfinder.
+///
+/// Superseded by [`game_economy::unit_spec`], which has defences, drives and
+/// complete rapid fire, and no pathfinder: that ship cannot be built or stored.
 pub fn get_ship_stats(ship_type: &str) -> Option<ShipStats> {
     let rf = |pairs: &[(&str, i32)]| -> HashMap<String, i32> {
         pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
@@ -766,6 +776,10 @@ impl fmt::Display for MissionPlanningError {
 /// Produce the complete movement plan from server-owned configuration and a
 /// canonical ship composition. Clients never supply speed, fuel, distance,
 /// duration, or cargo capacity.
+///
+/// Superseded by [`plan_mission`]: this one takes ten times the classic flight
+/// time (35,000 instead of 3,500) and ignores drive research. It stays
+/// unchanged until its last caller has moved.
 pub fn plan_authoritative_mission(
     mission_type: FleetMissionType,
     target_kind: FleetTargetKind,
@@ -775,25 +789,7 @@ pub fn plan_authoritative_mission(
     resources: &Resources,
     config: FleetPlanningConfig,
 ) -> Result<AuthoritativeMissionPlan, MissionPlanningError> {
-    if !mission_type.target_kind_allowed(target_kind) {
-        return Err(MissionPlanningError(format!(
-            "{} missions cannot target {}",
-            mission_type.as_str(),
-            target_kind.as_str()
-        )));
-    }
-    if !(1..=1_000).contains(&config.universe_speed)
-        || !(10..=100).contains(&config.speed_percent)
-        || !(1..=100_000).contains(&config.fuel_multiplier_milli)
-        || !(1..=100_000).contains(&config.cargo_multiplier_milli)
-        || !(1..=1_000).contains(&config.max_galaxies)
-        || !(1..=100_000).contains(&config.max_systems)
-        || !(1..=10_000).contains(&config.max_positions)
-    {
-        return Err(MissionPlanningError(
-            "fleet planning configuration is outside supported bounds".to_string(),
-        ));
-    }
+    validate_planning_bounds(mission_type, target_kind, config)?;
     match mission_type {
         FleetMissionType::AcsDefend if !(60..=48 * 60 * 60).contains(&config.hold_seconds) => {
             return Err(MissionPlanningError(
@@ -808,31 +804,7 @@ pub fn plan_authoritative_mission(
         }
         _ => {}
     }
-    validate_authoritative_coordinates(origin, false, config)?;
-    validate_authoritative_coordinates(
-        target,
-        matches!(target_kind, FleetTargetKind::ExpeditionSlot),
-        config,
-    )?;
-    if matches!(target_kind, FleetTargetKind::ExpeditionSlot)
-        && target.position != config.max_positions + 1
-    {
-        return Err(MissionPlanningError(
-            "expedition missions must target the configured expedition position".to_string(),
-        ));
-    }
-    if !matches!(target_kind, FleetTargetKind::ExpeditionSlot)
-        && target.position > config.max_positions
-    {
-        return Err(MissionPlanningError(
-            "only expedition missions may target the expedition position".to_string(),
-        ));
-    }
-    if resources.metal < 0 || resources.crystal < 0 || resources.deuterium < 0 {
-        return Err(MissionPlanningError(
-            "fleet cargo resources cannot be negative".to_string(),
-        ));
-    }
+    let cargo_total = validate_route_and_cargo(target_kind, origin, target, resources, config)?;
     let mut total_ships = 0_i128;
     let mut base_fuel = 0_i128;
     let mut base_cargo = 0_i128;
@@ -922,11 +894,6 @@ pub fn plan_authoritative_mission(
             / 1_000,
     )?;
     let usable_cargo_capacity = cargo_capacity.saturating_sub(fuel_required);
-    let cargo_total = resources
-        .metal
-        .checked_add(resources.crystal)
-        .and_then(|value| value.checked_add(resources.deuterium))
-        .ok_or_else(|| MissionPlanningError("fleet cargo overflow".to_string()))?;
     if cargo_total > usable_cargo_capacity {
         return Err(MissionPlanningError(format!(
             "fleet cargo exceeds usable capacity of {usable_cargo_capacity}"
@@ -1010,6 +977,76 @@ pub fn recall_return_duration_seconds(
         ));
     }
     Ok(recalled_at_unix - departed_at_unix)
+}
+
+/// Checks shared by both planners: the mission allows the target, and the
+/// server's settings are sane.
+fn validate_planning_bounds(
+    mission_type: FleetMissionType,
+    target_kind: FleetTargetKind,
+    config: FleetPlanningConfig,
+) -> Result<(), MissionPlanningError> {
+    if !mission_type.target_kind_allowed(target_kind) {
+        return Err(MissionPlanningError(format!(
+            "{} missions cannot target {}",
+            mission_type.as_str(),
+            target_kind.as_str()
+        )));
+    }
+    if !(1..=1_000).contains(&config.universe_speed)
+        || !(10..=100).contains(&config.speed_percent)
+        || !(1..=100_000).contains(&config.fuel_multiplier_milli)
+        || !(1..=100_000).contains(&config.cargo_multiplier_milli)
+        || !(1..=1_000).contains(&config.max_galaxies)
+        || !(1..=100_000).contains(&config.max_systems)
+        || !(1..=10_000).contains(&config.max_positions)
+    {
+        return Err(MissionPlanningError(
+            "fleet planning configuration is outside supported bounds".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks shared by both planners: the coordinates exist and the cargo is not
+/// negative. Returns the total cargo.
+fn validate_route_and_cargo(
+    target_kind: FleetTargetKind,
+    origin: &Coordinates,
+    target: &Coordinates,
+    resources: &Resources,
+    config: FleetPlanningConfig,
+) -> Result<i64, MissionPlanningError> {
+    validate_authoritative_coordinates(origin, false, config)?;
+    validate_authoritative_coordinates(
+        target,
+        matches!(target_kind, FleetTargetKind::ExpeditionSlot),
+        config,
+    )?;
+    if matches!(target_kind, FleetTargetKind::ExpeditionSlot)
+        && target.position != config.max_positions + 1
+    {
+        return Err(MissionPlanningError(
+            "expedition missions must target the configured expedition position".to_string(),
+        ));
+    }
+    if !matches!(target_kind, FleetTargetKind::ExpeditionSlot)
+        && target.position > config.max_positions
+    {
+        return Err(MissionPlanningError(
+            "only expedition missions may target the expedition position".to_string(),
+        ));
+    }
+    if resources.metal < 0 || resources.crystal < 0 || resources.deuterium < 0 {
+        return Err(MissionPlanningError(
+            "fleet cargo resources cannot be negative".to_string(),
+        ));
+    }
+    resources
+        .metal
+        .checked_add(resources.crystal)
+        .and_then(|value| value.checked_add(resources.deuterium))
+        .ok_or_else(|| MissionPlanningError("fleet cargo overflow".to_string()))
 }
 
 fn validate_authoritative_coordinates(

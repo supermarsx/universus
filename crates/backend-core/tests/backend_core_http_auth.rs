@@ -1,8 +1,6 @@
-#[path = "../src/bin/backend-core-http.rs"]
-mod backend_core_http;
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use backend_core::http as backend_core_http;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 

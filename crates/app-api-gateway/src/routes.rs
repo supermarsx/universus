@@ -1,8 +1,12 @@
 mod account;
 mod achievements;
+mod acs;
+mod ads;
 mod alliance;
 mod analytics;
+mod appeals;
 mod auth;
+mod chat;
 mod config;
 mod debris;
 mod fleet;
@@ -10,14 +14,19 @@ mod galaxy;
 mod gameplay;
 mod leaderboard;
 mod marketplace;
+mod mcp;
 mod messages;
 mod moons;
 mod notifications;
+mod oauth;
+mod payments;
 mod planets;
 mod player_blocks;
 mod privacy;
+mod reports;
 mod research;
 mod rips;
+mod second_factor;
 mod shards;
 mod shipyard;
 mod shop;
@@ -34,8 +43,97 @@ use platform_db::Database;
 use serde::Serialize;
 
 use crate::accounts::AccountRepository;
-use crate::authorization::enforce_route_authorization;
+use crate::authorization::{enforce_route_authorization, rule, ActorPolicy, RouteAuthorization};
+use crate::rate_limit::enforce_rate_limits;
+use crate::shard_route::route_to_shard;
 use crate::state::AppState;
+
+const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/health", ActorPolicy::Public),
+    rule!("GET", "/api/health", ActorPolicy::Public),
+    rule!("GET", "/metrics", ActorPolicy::Public),
+    rule!("GET", "/ready", ActorPolicy::Public),
+];
+
+/// Policies of every route module. A module listed here must also be merged in
+/// `feature_routes`. Tests compare the policies with the declared routes.
+pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
+    POLICIES,
+    account::POLICIES,
+    achievements::POLICIES,
+    acs::POLICIES,
+    ads::POLICIES,
+    alliance::POLICIES,
+    analytics::POLICIES,
+    appeals::POLICIES,
+    auth::POLICIES,
+    chat::POLICIES,
+    config::POLICIES,
+    debris::POLICIES,
+    fleet::POLICIES,
+    galaxy::POLICIES,
+    leaderboard::POLICIES,
+    marketplace::POLICIES,
+    mcp::POLICIES,
+    messages::POLICIES,
+    moons::POLICIES,
+    notifications::POLICIES,
+    oauth::POLICIES,
+    payments::POLICIES,
+    planets::POLICIES,
+    player_blocks::POLICIES,
+    privacy::POLICIES,
+    reports::POLICIES,
+    research::POLICIES,
+    rips::POLICIES,
+    second_factor::POLICIES,
+    shards::POLICIES,
+    shipyard::POLICIES,
+    shop::POLICIES,
+    shop_enhanced::POLICIES,
+    themes::POLICIES,
+    universe::POLICIES,
+    users::POLICIES,
+];
+
+fn feature_routes() -> Router {
+    Router::new()
+        .merge(account::router())
+        .merge(achievements::router())
+        .merge(acs::router())
+        .merge(ads::router())
+        .merge(alliance::router())
+        .merge(analytics::router())
+        .merge(appeals::router())
+        .merge(auth::router())
+        .merge(chat::router())
+        .merge(config::router())
+        .merge(debris::router())
+        .merge(fleet::router())
+        .merge(galaxy::router())
+        .merge(leaderboard::router())
+        .merge(marketplace::router())
+        .merge(mcp::router())
+        .merge(messages::router())
+        .merge(moons::router())
+        .merge(notifications::router())
+        .merge(oauth::router())
+        .merge(payments::router())
+        .merge(planets::router())
+        .merge(player_blocks::router())
+        .merge(privacy::router())
+        .merge(reports::router())
+        .merge(research::router())
+        .merge(rips::router())
+        .merge(second_factor::router())
+        .merge(shards::router())
+        .merge(shipyard::router())
+        .merge(shop::router())
+        .merge(shop_enhanced::router())
+        .merge(themes::router())
+        .merge(universe::router())
+        .merge(users::router())
+}
 
 #[derive(Serialize)]
 struct ServiceStatus {
@@ -56,45 +154,16 @@ pub fn build_router_with_dependencies(
     db: Option<Database>,
     accounts: AccountRepository,
 ) -> Router {
-    let protected_routes = Router::new()
-        .merge(account::router())
-        .merge(achievements::protected_router())
-        .merge(debris::router())
-        .merge(config::router())
-        .merge(planets::router())
-        .merge(planets::protected_router())
-        .merge(fleet::router())
-        .merge(fleet::protected_router())
-        .merge(marketplace::router())
-        .merge(messages::router())
-        .merge(moons::router())
-        .merge(notifications::protected_router())
-        .merge(player_blocks::router())
-        .merge(privacy::router())
-        .merge(research::router())
-        .merge(research::protected_router())
-        .merge(rips::router())
-        .merge(shipyard::router())
-        .merge(shipyard::protected_router())
-        .merge(shards::router())
-        .merge(universe::router())
-        .merge(users::router());
-
     Router::new()
         .route("/health", get(move || health(service_name)))
         .route("/api/health", get(move || health(service_name)))
         .route("/metrics", get(metrics))
         .route("/ready", get(move |accounts| ready(service_name, accounts)))
-        .merge(auth::router())
-        .merge(achievements::router())
-        .merge(alliance::router())
-        .merge(leaderboard::router())
-        .merge(galaxy::router())
-        .merge(shop::router())
-        .merge(shop_enhanced::router())
-        .merge(analytics::router())
-        .merge(themes::router())
-        .merge(protected_routes)
+        .merge(feature_routes())
+        // Layers run from the last one added to the first: authorization, then
+        // rate limits, then shard selection, then the handler.
+        .layer(middleware::from_fn(route_to_shard))
+        .layer(middleware::from_fn(enforce_rate_limits))
         .layer(middleware::from_fn(enforce_route_authorization))
         .layer(Extension(AppState::new()))
         .layer(Extension(accounts))

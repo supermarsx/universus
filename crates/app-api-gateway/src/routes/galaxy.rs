@@ -4,6 +4,7 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use serde::Serialize;
 
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
 use crate::state::AppState;
 
@@ -49,6 +50,16 @@ struct SystemView {
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/galaxy", ActorPolicy::Public),
+    rule!("GET", "/api/galaxy/:galaxy/:system", ActorPolicy::Public),
+    rule!(
+        "GET",
+        "/api/galaxy/:galaxy/:system/:position",
+        ActorPolicy::Public
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()

@@ -175,6 +175,12 @@ pub struct MigrationRunner {
     lease_ttl: Duration,
 }
 
+impl Default for MigrationRunner {
+    fn default() -> Self {
+        Self::new(Arc::new(LeaseCoordinator::new()), Duration::from_secs(30))
+    }
+}
+
 impl MigrationRunner {
     pub fn new(lease_coordinator: Arc<LeaseCoordinator>, lease_ttl: Duration) -> Self {
         Self {
@@ -182,10 +188,6 @@ impl MigrationRunner {
             lease_coordinator,
             lease_ttl,
         }
-    }
-
-    pub fn default() -> Self {
-        Self::new(Arc::new(LeaseCoordinator::new()), Duration::from_secs(30))
     }
 
     // --- Registration ---
@@ -513,6 +515,7 @@ pub struct MigrationTransferStatus {
     pub message: String,
 }
 
+#[derive(Default)]
 pub struct MigrationTransfer;
 
 impl MigrationTransfer {

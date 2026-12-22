@@ -1,0 +1,99 @@
+//! Pages, one module per area.
+//!
+//! An area lists its pages in `ROUTES` and supplies their contents through
+//! `body_for`. The admin pages are in the `app-admin-web` crate.
+
+use std::sync::LazyLock;
+
+pub(crate) mod account;
+pub(crate) mod ads;
+pub(crate) mod commerce;
+pub(crate) mod errors;
+pub(crate) mod gameplay;
+pub(crate) mod public;
+pub(crate) mod social;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccessLevel {
+    Public,
+    Authenticated,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RouteEntry {
+    pub(crate) path: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) access: AccessLevel,
+    pub(crate) nav_section: Option<&'static str>,
+    /// Position in the navigation, across all areas.
+    pub(crate) nav_order: u16,
+}
+
+/// All pages of the player site, in navigation order.
+pub(crate) fn routes() -> &'static [RouteEntry] {
+    static ROUTES: LazyLock<Vec<RouteEntry>> = LazyLock::new(|| {
+        let mut routes = [
+            public::ROUTES,
+            gameplay::ROUTES,
+            social::ROUTES,
+            commerce::ROUTES,
+            account::ROUTES,
+            ads::ROUTES,
+        ]
+        .concat();
+        routes.sort_by_key(|entry| entry.nav_order);
+        routes
+    });
+    &ROUTES
+}
+
+/// Generate contextual body HTML for each page type.
+pub(crate) fn page_body_for(title: &str) -> String {
+    public::body_for(title)
+        .or_else(|| gameplay::body_for(title))
+        .or_else(|| social::body_for(title))
+        .or_else(|| commerce::body_for(title))
+        .or_else(|| account::body_for(title))
+        .or_else(|| ads::body_for(title))
+        .unwrap_or_else(|| {
+            errors::contract_gap(
+                title,
+                "No supported server contract is currently mapped to this route.",
+                "/overview",
+                "Return to command center",
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_entries_have_valid_paths() {
+        for entry in routes() {
+            assert!(
+                entry.path.starts_with('/'),
+                "path must start with /: {}",
+                entry.path
+            );
+            assert!(
+                !entry.title.is_empty(),
+                "title must not be empty for {}",
+                entry.path
+            );
+        }
+    }
+
+    #[test]
+    fn no_duplicate_route_paths() {
+        let mut seen = std::collections::HashSet::new();
+        for entry in routes() {
+            assert!(
+                seen.insert(entry.path),
+                "duplicate route path: {}",
+                entry.path
+            );
+        }
+    }
+}

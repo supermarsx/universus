@@ -16,6 +16,7 @@ use tokio::sync::Semaphore;
 
 use crate::accounts::{AccountRepository, RepositoryError, SessionSecurityConfig};
 use crate::auth_guard::{AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{
     bad_request, conflict, internal_error, service_unavailable, success, unauthorized,
 };
@@ -115,6 +116,21 @@ struct ErrorPayload {
     success: bool,
     error: &'static str,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("POST", "/api/auth/login", ActorPolicy::Public),
+    rule!("POST", "/api/auth/register", ActorPolicy::Public),
+    rule!("POST", "/api/auth/refresh", ActorPolicy::Public),
+    rule!("POST", "/api/auth/logout", ActorPolicy::Player),
+    rule!("GET", "/api/auth/me", ActorPolicy::Player),
+    rule!("GET", "/api/auth/sessions", ActorPolicy::Player),
+    rule!("DELETE", "/api/auth/sessions", ActorPolicy::Player),
+    rule!(
+        "DELETE",
+        "/api/auth/sessions/:session_id",
+        ActorPolicy::Player
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()

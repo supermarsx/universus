@@ -954,7 +954,7 @@ mod tests {
 
     #[test]
     fn test_round_to() {
-        assert!((round_to(3.14159, 2) - 3.14).abs() < 1e-10);
+        assert!((round_to(1.23456, 2) - 1.23).abs() < 1e-10);
         assert!((round_to(2.5, 0) - 3.0).abs() < 1e-10);
     }
 

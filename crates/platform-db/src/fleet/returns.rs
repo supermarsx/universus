@@ -1,0 +1,161 @@
+//! Recall and the return leg.
+
+use game_fleet::recall_return_duration_seconds;
+use tokio_postgres::Transaction;
+
+use super::arrival::{add_resources, add_ships};
+use super::notices::append_fleet_event;
+use super::types::{
+    map_fleet_db_error, mission_origin_table_and_id, parse_i32, ClaimedMission, FleetMissionRow,
+    FleetWriteError,
+};
+use crate::{Database, DbResult};
+
+impl Database {
+    pub async fn recall_fleet(
+        &self,
+        user_id: &str,
+        universe_id: i64,
+        fleet_id: &str,
+    ) -> Result<FleetMissionRow, FleetWriteError> {
+        let user_id = parse_i32(user_id)?;
+        let fleet_id = parse_i32(fleet_id)?;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| FleetWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
+        let row = transaction
+            .query_opt(
+                "SELECT id, status,
+                        EXTRACT(EPOCH FROM departed_at)::BIGINT AS departed_at_unix,
+                        EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix,
+                        EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix,
+                        phase_generation
+                 FROM fleets
+                 WHERE universe_id = $1 AND user_id = $2 AND id = $3
+                 FOR UPDATE",
+                &[&universe_id, &user_id, &fleet_id],
+            )
+            .await
+            .map_err(map_fleet_db_error)?
+            .ok_or(FleetWriteError::NotFound)?;
+        if row.get::<_, String>("status") != "outbound" {
+            return Err(FleetWriteError::Invalid(
+                "only an outbound fleet can be recalled".to_string(),
+            ));
+        }
+        let departed_at = row.get::<_, i64>("departed_at_unix");
+        let arrives_at = row.get::<_, i64>("arrives_at_unix");
+        let now = row.get::<_, i64>("now_unix");
+        let duration = recall_return_duration_seconds(departed_at, arrives_at, now)
+            .map_err(|error| FleetWriteError::Invalid(error.0))?;
+        let return_at = now
+            .checked_add(duration)
+            .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
+        let generation = row.get::<_, i32>("phase_generation") + 1;
+        transaction
+            .execute(
+                "UPDATE fleets
+                 SET status = 'returning',
+                     recalled_at = to_timestamp(($4::BIGINT)::DOUBLE PRECISION),
+                     returns_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
+                     phase_due_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
+                     return_time = to_timestamp(($5::BIGINT)::DOUBLE PRECISION)
+                                   AT TIME ZONE 'UTC',
+                     phase_generation = $6,
+                     resolution_owner = NULL, resolution_expires_at = NULL
+                 WHERE universe_id = $1 AND user_id = $2 AND id = $3 AND status = 'outbound'",
+                &[
+                    &universe_id,
+                    &user_id,
+                    &fleet_id,
+                    &now,
+                    &return_at,
+                    &generation,
+                ],
+            )
+            .await
+            .map_err(map_fleet_db_error)?;
+        append_fleet_event(
+            &transaction,
+            universe_id,
+            fleet_id,
+            &format!("recall:{generation}"),
+            "recalled",
+            generation,
+            Some(user_id),
+            serde_json::json!({"recalledAt": now, "returnsAt": return_at}),
+        )
+        .await?;
+        transaction.commit().await.map_err(map_fleet_db_error)?;
+        self.fleet_mission_for_user(&user_id.to_string(), universe_id, &fleet_id.to_string())
+            .await
+            .map_err(FleetWriteError::Database)?
+            .ok_or(FleetWriteError::NotFound)
+    }
+}
+
+pub(crate) async fn restore_returning_fleet(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+    worker_id: &str,
+) -> DbResult<()> {
+    let (table, location_id) = mission_origin_table_and_id(mission)?;
+    add_resources(
+        transaction,
+        table,
+        location_id,
+        mission.cargo_metal,
+        mission.cargo_crystal,
+        mission.cargo_deuterium,
+    )
+    .await?;
+    add_ships(transaction, table, location_id, &mission.ships).await?;
+    transaction
+        .execute(
+            "UPDATE fleet_mission_ships SET current_count = 0 WHERE fleet_id = $1",
+            &[&mission.id],
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute(
+            "UPDATE fleets
+             SET status = 'completed', return_resolved_at = clock_timestamp(),
+                 terminal_at = clock_timestamp(), cargo_metal = 0, cargo_crystal = 0,
+                 cargo_deuterium = 0, resolution_owner = NULL, resolution_expires_at = NULL,
+                 phase_generation = phase_generation + 1,
+                 result = result || jsonb_build_object('returned', TRUE)
+             WHERE id = $1 AND universe_id = $2 AND status = 'returning'
+               AND phase_generation = $3 AND claim_attempt = $4
+               AND resolution_owner = $5
+               AND resolution_expires_at > clock_timestamp()
+               AND return_resolved_at IS NULL",
+            &[
+                &mission.id,
+                &mission.universe_id,
+                &mission.generation,
+                &mission.claim_attempt,
+                &worker_id,
+            ],
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("fleet return exact-once transition was lost".to_string());
+    }
+    append_fleet_event(
+        transaction,
+        mission.universe_id,
+        mission.id,
+        &format!("return:{}", mission.generation),
+        "returned",
+        mission.generation,
+        None,
+        serde_json::json!({"originKind": mission.origin_kind}),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}

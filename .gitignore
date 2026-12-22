@@ -4,6 +4,8 @@ dist/
 *.log
 .env
 .env.local
+# Service credentials mounted by Compose
+/secrets/
 
 # OS files
 .DS_Store
@@ -18,9 +20,6 @@ Thumbs.db
 # Database
 *.db
 *.sqlite
-
-# Docker
-.dockerignore
 
 # Coverage
 backend/coverage/

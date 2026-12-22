@@ -5,6 +5,7 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::BearerToken;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, success};
 use crate::state::AppState;
 
@@ -31,6 +32,16 @@ struct UpdateThemePreferencesRequest {
 struct UpdateCustomCssRequest {
     css: String,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/themes", ActorPolicy::Public),
+    rule!("GET", "/api/themes/:id", ActorPolicy::Public),
+    rule!("GET", "/api/themes/current", ActorPolicy::Public),
+    rule!("GET", "/api/themes/user/custom-css", ActorPolicy::Player),
+    rule!("PUT", "/api/themes/user/custom-css", ActorPolicy::Player),
+    rule!("GET", "/api/themes/user/preferences", ActorPolicy::Player),
+    rule!("PUT", "/api/themes/user/preferences", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()

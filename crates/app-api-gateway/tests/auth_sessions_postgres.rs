@@ -1,5 +1,4 @@
 use std::net::SocketAddr;
-use std::path::Path;
 
 use app_api_gateway::accounts::AccountRepository;
 use app_api_gateway::routes::build_router_with_dependencies;
@@ -7,46 +6,9 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use hyper::body::to_bytes;
-use platform_db::Database;
+use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
-use tokio_postgres::{Client, NoTls};
 use tower::ServiceExt;
-
-async fn apply_all_canonical_migrations(client: &Client) {
-    let steps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database/sql/steps");
-    let mut steps = std::fs::read_dir(&steps_dir)
-        .expect("read canonical migration directory")
-        .map(|entry| {
-            let path = entry.expect("read migration entry").path();
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .expect("UTF-8 migration filename")
-                .to_string();
-            let version = file_name
-                .split_once('_')
-                .and_then(|(version, _)| version.parse::<u32>().ok());
-            (version, file_name, path)
-        })
-        .filter_map(|(version, file_name, path)| version.map(|version| (version, file_name, path)))
-        .collect::<Vec<_>>();
-    steps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    assert_eq!(steps.first().map(|step| step.0), Some(1));
-    assert!(steps.last().is_some_and(|step| step.0 >= 53));
-    for duplicate in steps.windows(2) {
-        assert_ne!(
-            duplicate[0].0, duplicate[1].0,
-            "duplicate migration version"
-        );
-    }
-    for (version, file_name, path) in steps {
-        let sql = std::fs::read_to_string(path).expect("read canonical migration SQL");
-        client
-            .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|error| panic!("apply migration {version} {file_name}: {error:?}"));
-    }
-}
 
 fn request(
     method: &str,
@@ -155,9 +117,7 @@ fn auth_data(body: &Value, field: &str) -> String {
         .to_string()
 }
 
-/// Owns and resets `UNIVERSUS_TEST_DATABASE_URL`; the database must be disposable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn durable_session_rotation_replay_invalidation_and_throttling_journey() {
     std::env::set_var("UNIVERSUS_ENV", "test");
     std::env::set_var("JWT_SECRET", "integration-only-jwt-secret");
@@ -174,19 +134,8 @@ async fn durable_session_rotation_replay_invalidation_and_throttling_journey() {
     std::env::set_var("AUTH_REGISTRATION_IP_ATTEMPT_LIMIT", "2");
     std::env::set_var("AUTH_REGISTRATION_IP_BLOCK_SECONDS", "3600");
 
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
-        .await
-        .expect("connect disposable PostgreSQL");
-    tokio::spawn(async move {
-        connection.await.expect("PostgreSQL test connection");
-    });
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .unwrap();
-    apply_all_canonical_migrations(&client).await;
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
     // The forward migration must remain rerunnable for partially provisioned
     // environments and must never require editing an older checksum.
     client
@@ -208,7 +157,7 @@ async fn durable_session_rotation_replay_invalidation_and_throttling_journey() {
         .expect("seed user directly without gameplay/alliance fixtures")
         .get("id");
 
-    let database = Database::from_database_url(&database_url).unwrap();
+    let database = db.database();
     database.auth_repository_ready().await.unwrap();
     let app = build_router_with_dependencies(
         "auth-test",
@@ -274,7 +223,7 @@ async fn durable_session_rotation_replay_invalidation_and_throttling_journey() {
     assert_eq!(status, StatusCode::OK, "{persistent_login}");
     let persistent_access = auth_data(&persistent_login, "token");
     let persistent_session = auth_data(&persistent_login, "sessionId");
-    let restarted_database = Database::from_database_url(&database_url).unwrap();
+    let restarted_database = db.database();
     let restarted = build_router_with_dependencies(
         "auth-restarted-test",
         Some(restarted_database.clone()),

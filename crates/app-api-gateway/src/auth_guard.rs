@@ -7,7 +7,7 @@ use axum::RequestExt;
 use platform_auth::{AuthConfig, Claims};
 
 use crate::accounts::AccountRepository;
-use crate::response::unauthorized;
+use crate::response::{unauthorized, Rejection};
 
 /// Cached auth configuration loaded once from environment.
 fn auth_config() -> AuthConfig {
@@ -123,15 +123,15 @@ where
 ///
 /// ```ignore
 /// let user: AuthUser = /* extracted */;
-/// if let Err(resp) = require_role(&user.0, platform_auth::UserRole::Admin) {
-///     return resp;
+/// if let Err(rejection) = require_role(&user.0, platform_auth::UserRole::Admin) {
+///     return rejection.into_response();
 /// }
 /// ```
 pub fn require_role(
     user: &platform_auth::AuthUser,
     minimum: platform_auth::UserRole,
-) -> Result<(), Response> {
-    platform_auth::require_role(user, minimum).map_err(|e| unauthorized(&e.to_string()))
+) -> Result<(), Rejection> {
+    platform_auth::require_role(user, minimum).map_err(|e| unauthorized(&e.to_string()).into())
 }
 
 // ---------------------------------------------------------------------------

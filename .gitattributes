@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts run inside Linux containers. A CRLF shebang makes them
+# unstartable, so check them out with LF on every platform.
+*.sh text eol=lf

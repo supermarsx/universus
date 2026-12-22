@@ -1,0 +1,14 @@
+# Context for crates/Dockerfile.service: only what the image build copies.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!assets
+
+**/target
+**/node_modules
+**/.env
+**/.env.*
+**/secrets
+**/*.log
+**/*.pdb

@@ -6,46 +6,73 @@ on:
   pull_request:
     branches: [main, master]
 
-env:
-  RUSTUP_TOOLCHAIN: stable
+permissions:
+  contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# rust-toolchain.toml selects the compiler: rustup, which the runners ship,
+# installs that version with its components.
 jobs:
-  build-and-test:
+  checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
 
-      - name: Cache cargo artifacts
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Cargo check workspace
-        run: cargo check --workspace
-
-      - name: Run workspace tests
-        run: cargo test --workspace
-
-      - name: Run targeted parity tests
+      - name: The service image uses the pinned toolchain
         run: |
-          cargo test -p app-web-frontend all_template_routes_have_expected_auth_gating_and_render -- --nocapture
-          cargo test -p app-api-gateway --test routes debris_extended_parity_endpoints_return_expected_contracts -- --nocapture
-          cargo test -p app-api-gateway --test routes shards_extended_endpoints_return_expected_contracts -- --nocapture
+          version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$version"
+          grep -q "^FROM rust:${version}-slim-bookworm AS base" crates/Dockerfile.service
+
+      - name: Tests cannot reach a database they did not create
+        run: |
+          status=0
+          git grep -nE 'UNIVERSUS_TEST_DATABASE_URL|DROP[[:space:]]+SCHEMA' -- crates || status=$?
+          case "$status" in
+            0) echo "::error::Use the platform-testkit harness instead"; exit 1 ;;
+            1) ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+
+      # Everything, including the PostgreSQL tests: the harness starts its own
+      # server, runs the given command and cleans up.
+      - name: Workspace tests on a disposable PostgreSQL
+        run: bash scripts/test/pg-harness.sh cargo test --workspace --locked
 
       - name: Cutover validation
-        run: pwsh -NoProfile -File scripts/rust/run-cutover-validation.ps1
+        shell: pwsh
+        run: scripts/rust/run-cutover-validation.ps1
 
-  rust-integration-tests:
+  migrations:
     runs-on: ubuntu-latest
-    needs: build-and-test
     services:
       postgres:
         image: postgres:16
@@ -60,38 +87,22 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: testdb
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo artifacts
-        uses: actions/cache@v5
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
+      - uses: actions/checkout@v7
 
       - name: Apply database migrations
-        env:
-          PGHOST: localhost
-          PGPORT: 5432
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          PGDATABASE: testdb
         run: |
           chmod +x database/scripts/migrate-db.sh database/scripts/migrate-test-db.sh
           database/scripts/migrate-test-db.sh
 
       - name: Verify migration durability
-        env:
-          PGHOST: localhost
-          PGPORT: 5432
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          PGDATABASE: testdb
-        run: database/scripts/test-migrations.sh
+        run: sh database/scripts/test-migrations.sh
 
       - name: Verify Compose migration contract and lifecycle
         shell: pwsh
@@ -99,9 +110,41 @@ jobs:
           POSTGRES_PORT: 55432
         run: database/scripts/test-compose-migrations.ps1 -Lifecycle
 
-      - name: Run Rust integration tests
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/testdb
+  # Builds every image and runs them all. One job, because the images share one
+  # compile, which separate jobs would each repeat.
+  images-and-compose:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.local.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      - name: Create throw-away credentials
         run: |
-          cargo test -p app-api-gateway notifications_high_volume_create_flow_stays_consistent -- --nocapture
-          cargo test -p app-api-gateway sharding_registration_churn_keeps_routing_stats_coherent -- --nocapture
+          docker build -f crates/Dockerfile.service --target local-env -t universus-local-env .
+          docker run --rm -v "$PWD:/out" universus-local-env
+
+      - name: Build every image
+        run: docker compose --profile monitoring build
+
+      - name: Every service becomes healthy
+        run: docker compose up -d --wait --wait-timeout 300
+
+      - name: Registration works over plain HTTP on localhost
+        run: |
+          curl -fsS -o /dev/null http://localhost:8080/game-api/api/auth/register \
+            -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' \
+            -d '{"username":"ci_smoke","email":"ci-smoke@example.test","password":"Correct-Horse-42-Battery"}'
+
+      - name: Show service state and logs
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 100
+
+      - name: Remove the stack
+        if: always()
+        run: docker compose down -v

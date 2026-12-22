@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 pub fn call_sync(path: String, payload: &str, timeout_ms: u64) -> Result<String> {
     let start = Instant::now();
     loop {
-        match interprocess::local_socket::LocalSocketStream::connect(path.as_str()) {
+        match LocalSocketStream::connect(path.as_str()) {
             Ok(mut s) => {
                 s.write_all(payload.as_bytes())?;
                 s.write_all(b"\n")?;

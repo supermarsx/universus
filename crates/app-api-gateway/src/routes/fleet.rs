@@ -14,6 +14,7 @@ use platform_db::{
 use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::helpers::{
     attacker_distribution_handler, defense_rebuild_handler, espionage_outcome_handler,
     harvest_collection_handler, helper_movement_handler, mission_cargo_transfer_handler,
@@ -69,6 +70,43 @@ fn default_speed_percent() -> i32 {
     100
 }
 
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("POST", "/api/combat/simulate", ActorPolicy::Player),
+    rule!("GET", "/api/fleet", ActorPolicy::Player),
+    rule!("GET", "/api/fleet/:fleet_id", ActorPolicy::Player),
+    rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
+    rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/fleet/helpers/combat/attacker-distribution",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/fleet/helpers/combat/defense-rebuild",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/fleet/helpers/espionage-outcome",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/fleet/helpers/harvest-collection",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/fleet/helpers/mission-cargo-transfer",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/fleet/helpers/movement", ActorPolicy::Player),
+    rule!("POST", "/api/fleet/move", ActorPolicy::Player),
+    rule!("POST", "/api/fleet/movement", ActorPolicy::Player),
+    rule!("POST", "/api/fleet/send", ActorPolicy::Player),
+];
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/combat/simulate", post(simulate_combat_handler))
@@ -99,10 +137,7 @@ pub fn router() -> Router {
             "/api/fleet/helpers/harvest-collection",
             post(harvest_collection_handler),
         )
-}
-
-pub fn protected_router() -> Router {
-    Router::new().route("/api/fleet/send", post(send_fleet_handler))
+        .route("/api/fleet/send", post(send_fleet_handler))
 }
 
 async fn simulate_combat_handler(Json(input): Json<CombatInput>) -> Json<CombatResult> {

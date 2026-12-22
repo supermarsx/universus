@@ -2,10 +2,11 @@ use axum::extract::Path;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{Database, RipDestroyRequestCreateInput};
+use platform_db::Database;
 use serde::{Deserialize, Serialize};
 
-use crate::response::{bad_request, success};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_implemented, success};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +32,17 @@ struct DestroyMoonRequest {
     num_deathstars: Option<i32>,
     speed_percent: Option<f64>,
 }
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/moons/public/:moon_id", ActorPolicy::Public),
+    rule!("GET", "/api/moons", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/destroy", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/jump-gate", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/phalanx", ActorPolicy::Player),
+    rule!("GET", "/api/moons/:planet_id", ActorPolicy::Player),
+    rule!("GET", "/api/moons/id/:moon_id", ActorPolicy::Player),
+    rule!("POST", "/moons/:moon_id/destroy", ActorPolicy::Player),
+];
 
 pub fn router() -> Router {
     Router::new()
@@ -147,22 +159,16 @@ async fn phalanx_scan_handler(
 }
 
 async fn jump_gate_handler(
-    Path(moon_id): Path<i64>,
+    Path(_moon_id): Path<i64>,
     Json(payload): Json<JumpGateRequest>,
 ) -> Response {
     if payload.to_moon_id <= 0 || payload.fleet_ids.is_empty() {
         return bad_request("Invalid request");
     }
-    success(serde_json::json!({
-        "fromMoonId": moon_id,
-        "toMoonId": payload.to_moon_id,
-        "fleetsMoved": payload.fleet_ids.len(),
-        "accepted": true
-    }))
+    not_implemented("Jump gates are not available yet")
 }
 
 async fn destroy_moon_handler(
-    Extension(db): Extension<Option<Database>>,
     Path(source_moon_id): Path<i64>,
     Json(payload): Json<DestroyMoonRequest>,
 ) -> Response {
@@ -173,50 +179,14 @@ async fn destroy_moon_handler(
     if source_moon_id <= 0
         || target_moon_id <= 0
         || source_moon_id == target_moon_id
-        || num_deathstars < 1
-        || num_deathstars > 10_000
+        || !(1..=10_000).contains(&num_deathstars)
         || !speed_percent.is_finite()
         || !(10.0..=100.0).contains(&speed_percent)
     {
         return bad_request("Invalid destroy moon request");
     }
 
-    if let Some(database) = db {
-        let insert_input = RipDestroyRequestCreateInput {
-            mission_id: format!("rip-destroy-{}-{}", source_moon_id, target_moon_id),
-            source_moon_id,
-            target_moon_id,
-            num_deathstars,
-            speed_percent,
-            status: "queued".to_string(),
-            requested_at_unix: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_secs() as i64)
-                .unwrap_or(0),
-        };
-        if let Ok(row) = database.queue_rip_attack(insert_input).await {
-            let eta_seconds = ((10_000.0 / speed_percent) * 54.0).round() as i64;
-            return success(serde_json::json!({
-                "missionId": row.mission_id,
-                "sourceMoonId": row.source_moon_id,
-                "targetMoonId": row.target_moon_id,
-                "numDeathstars": row.num_deathstars,
-                "speedPercent": row.speed_percent,
-                "accepted": true,
-                "etaSeconds": eta_seconds.max(1)
-            }));
-        }
-    }
-
-    success(serde_json::json!({
-        "missionId": "rip-destroy-001",
-        "sourceMoonId": source_moon_id,
-        "targetMoonId": target_moon_id,
-        "numDeathstars": num_deathstars,
-        "speedPercent": speed_percent,
-        "accepted": true,
-        "etaSeconds": 5400
-    }))
+    not_implemented("Destroying a moon is not available yet")
 }
 
 fn sample_moon(id: i64, planet_id: i64) -> Moon {

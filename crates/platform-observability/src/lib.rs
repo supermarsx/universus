@@ -933,7 +933,7 @@ mod tests {
 
     #[test]
     fn test_log_level_variants() {
-        let levels = vec![
+        let levels = [
             LogLevel::Trace,
             LogLevel::Debug,
             LogLevel::Info,
@@ -1117,7 +1117,7 @@ mod tests {
 
     #[test]
     fn test_metric_value_serde_gauge() {
-        let val = MetricValue::GaugeValue(3.14);
+        let val = MetricValue::GaugeValue(2.75);
         let json = serde_json::to_string(&val).unwrap();
         let back: MetricValue = serde_json::from_str(&json).unwrap();
         assert_eq!(back, val);

@@ -1,6 +1,14 @@
 #![forbid(unsafe_code)]
 
+//! Moons: creation, buildings, phalanx, jump gate and destruction.
+//!
+//! [`mechanics`] implements the specification. The functions at the root of the
+//! crate are older, differ from it as noted on each, and stay only until their
+//! callers have moved.
+
 use serde::{Deserialize, Serialize};
+
+pub mod mechanics;
 
 // ---------------------------------------------------------------------------
 // Deterministic PRNG — Mulberry32 (same algorithm as game-combat)
@@ -84,6 +92,9 @@ pub fn should_create_moon(chance: f64, seed: u64) -> bool {
 /// Generates a moon diameter from the creation chance and a seed.
 ///
 /// diameter = (chance * 100 + random(10..20)) * 100, clamped to 3474..8944
+///
+/// Superseded by [`mechanics::roll_moon`]: this gives 8,944 at any chance of 1%
+/// or more.
 pub fn generate_moon_diameter(chance: f64, seed: u64) -> i32 {
     let mut rng = Mulberry32::new(seed as u32);
     // random value in [10, 20)
@@ -95,6 +106,9 @@ pub fn generate_moon_diameter(chance: f64, seed: u64) -> i32 {
 /// Calculates the maximum number of fields on a moon from its diameter.
 ///
 /// fields = floor(diameter / 1000)^2
+///
+/// Superseded by [`mechanics::moon_fields`]: the specification grants fields
+/// through the lunar base, not the diameter.
 pub fn calculate_moon_fields(diameter: i32) -> i32 {
     let base = diameter / 1000;
     base * base
@@ -103,6 +117,8 @@ pub fn calculate_moon_fields(diameter: i32) -> i32 {
 /// Orchestrates moon creation from combat debris.
 ///
 /// Returns `Some(Moon)` if the PRNG roll succeeds, otherwise `None`.
+///
+/// Superseded by [`mechanics::roll_moon`].
 pub fn create_moon_from_combat(
     planet_id: i64,
     planet_name: &str,
@@ -165,6 +181,10 @@ pub struct MoonDestructionResult {
 /// Fleet destruction chance: 0.5 * sqrt(diameter) / sqrt(rip_count),   clamped 0..100
 ///
 /// Both checks are resolved with a deterministic PRNG.
+///
+/// Superseded by [`mechanics::resolve_destruction`]: this one divides the loss
+/// chance by `sqrt(rip_count)`, rolls it even after a success, and treats no
+/// deathstars as one.
 pub fn calculate_moon_destruction(
     input: &MoonDestructionInput,
     seed: u64,
@@ -195,6 +215,9 @@ pub fn calculate_moon_destruction(
 /// Returns the scanning range in systems for a given sensor phalanx level.
 ///
 /// range = level^2 - 1
+///
+/// Superseded by [`mechanics::phalanx_reach`]: here level 0 looks like level 1,
+/// so [`can_phalanx`] lets a moon without a phalanx scan its own system.
 pub fn phalanx_range(level: i32) -> i32 {
     if level <= 0 {
         return 0;
@@ -256,7 +279,7 @@ pub struct MoonBuildingCost {
 ///
 /// Supported buildings:
 /// - `"lunar_base"`: 20_000 × 2^(level-1) metal, 40_000 × 2^(level-1)
-///   crystal, 20_000 × 2^(level-1) deuterium
+///   crystal, no deuterium (specification 4.1)
 /// - `"sensor_phalanx"`: 20_000 × 2^(level-1) metal, 40_000 × 2^(level-1)
 ///   crystal, 20_000 × 2^(level-1) deuterium
 /// - `"jump_gate"`: 2_000_000 × 2^(level-1) metal, 4_000_000 × 2^(level-1)
@@ -267,6 +290,8 @@ pub struct MoonBuildingCost {
 ///   100 × 2^(level-1) deuterium
 ///
 /// Unknown buildings return zero cost.
+///
+/// Superseded by [`mechanics::next_moon_building`].
 pub fn moon_building_cost(building: &str, level: i32) -> MoonBuildingCost {
     if level <= 0 {
         return MoonBuildingCost {
@@ -282,7 +307,7 @@ pub fn moon_building_cost(building: &str, level: i32) -> MoonBuildingCost {
         "lunar_base" => MoonBuildingCost {
             metal: 20_000 * multiplier,
             crystal: 40_000 * multiplier,
-            deuterium: 20_000 * multiplier,
+            deuterium: 0,
         },
         "sensor_phalanx" => MoonBuildingCost {
             metal: 20_000 * multiplier,
@@ -567,7 +592,7 @@ mod tests {
         let cost = moon_building_cost("lunar_base", 1);
         assert_eq!(cost.metal, 20_000);
         assert_eq!(cost.crystal, 40_000);
-        assert_eq!(cost.deuterium, 20_000);
+        assert_eq!(cost.deuterium, 0);
     }
 
     #[test]
@@ -576,7 +601,7 @@ mod tests {
         let cost = moon_building_cost("lunar_base", 3);
         assert_eq!(cost.metal, 80_000);
         assert_eq!(cost.crystal, 160_000);
-        assert_eq!(cost.deuterium, 80_000);
+        assert_eq!(cost.deuterium, 0);
     }
 
     #[test]

@@ -288,19 +288,22 @@ impl MarketplaceStore {
         let seed_now = "2026-02-13T20:00:00Z";
         let seed_expiry = "2026-02-15T20:00:00Z";
 
-        let seed_data: Vec<(
+        // Seller, planet, type, resource and quantity, fleet and quantity,
+        // unit price, total price, wanted type and amount.
+        type SeedListing = (
             i64,
             i64,
             ListingType,
-            Option<&str>,
+            Option<&'static str>,
             Option<i64>,
-            Option<&str>,
+            Option<&'static str>,
             Option<i64>,
             Option<i64>,
             Option<i64>,
-            &str,
+            &'static str,
             i64,
-        )> = vec![
+        );
+        let seed_data: Vec<SeedListing> = vec![
             (
                 501,
                 21,
@@ -469,35 +472,29 @@ impl MarketplaceStore {
                 filters
                     .listing_type
                     .as_ref()
-                    .map_or(true, |ft| l.listing_type == *ft)
+                    .is_none_or(|ft| l.listing_type == *ft)
             })
             .filter(|l| {
-                filters.resource_type.as_ref().map_or(true, |rt| {
-                    l.offer_resource_type.as_deref() == Some(rt.as_str())
-                })
+                filters
+                    .resource_type
+                    .as_ref()
+                    .is_none_or(|rt| l.offer_resource_type.as_deref() == Some(rt.as_str()))
             })
             .filter(|l| {
-                filters.fleet_type.as_ref().map_or(true, |ft| {
-                    l.offer_fleet_type.as_deref() == Some(ft.as_str())
-                })
+                filters
+                    .fleet_type
+                    .as_ref()
+                    .is_none_or(|ft| l.offer_fleet_type.as_deref() == Some(ft.as_str()))
             })
             .filter(|l| {
                 filters
                     .wanted_type
                     .as_ref()
-                    .map_or(true, |wt| l.wanted_type == *wt)
+                    .is_none_or(|wt| l.wanted_type == *wt)
             })
-            .filter(|l| {
-                filters
-                    .min_amount
-                    .map_or(true, |min| l.wanted_amount >= min)
-            })
-            .filter(|l| {
-                filters
-                    .max_amount
-                    .map_or(true, |max| l.wanted_amount <= max)
-            })
-            .filter(|l| filters.seller_id.map_or(true, |sid| l.seller_id == sid))
+            .filter(|l| filters.min_amount.is_none_or(|min| l.wanted_amount >= min))
+            .filter(|l| filters.max_amount.is_none_or(|max| l.wanted_amount <= max))
+            .filter(|l| filters.seller_id.is_none_or(|sid| l.seller_id == sid))
             .collect();
 
         // Sort newest first
@@ -724,11 +721,11 @@ impl MarketplaceStore {
                 let in_resource = l
                     .offer_resource_type
                     .as_ref()
-                    .map_or(false, |rt| rt.to_lowercase().contains(&q));
+                    .is_some_and(|rt| rt.to_lowercase().contains(&q));
                 let in_fleet = l
                     .offer_fleet_type
                     .as_ref()
-                    .map_or(false, |ft| ft.to_lowercase().contains(&q));
+                    .is_some_and(|ft| ft.to_lowercase().contains(&q));
                 let in_wanted = l.wanted_type.to_lowercase().contains(&q);
                 let in_listing_type = l.listing_type.to_string().contains(&q);
                 in_resource || in_fleet || in_wanted || in_listing_type
@@ -1052,7 +1049,7 @@ mod tests {
         let mut store = MarketplaceStore::new();
         for i in 0..10 {
             let mut input = make_resource_input(100 + i);
-            input.wanted_amount = 1000 + i as i64;
+            input.wanted_amount = 1000 + i;
             store.create_listing(input, now()).unwrap();
         }
         let filters = ListingFilters {

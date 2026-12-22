@@ -16,6 +16,31 @@ use platform_db::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::auth::{AdminPolicy, RoutePolicy};
+
+pub const POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/requests",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/requests/:request_id",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/requests/:request_id/decisions",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/retention/run",
+        AdminPolicy::LiveTenantAdmin,
+    ),
+];
+
 #[derive(Clone)]
 struct PrivacyAdminState {
     database: Database,

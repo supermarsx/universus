@@ -20,3 +20,4 @@ zeroize = "1.8"
 
 [dev-dependencies]
 tokio = { workspace = true }
+platform-testkit = { path = "../platform-testkit" }

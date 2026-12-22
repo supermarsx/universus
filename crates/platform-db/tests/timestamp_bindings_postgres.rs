@@ -1,8 +1,6 @@
-use platform_db::{
-    ChatRestrictionUpsert, CrossServerMessageCreateInput, Database, ScheduledTaskCreateInput,
-};
+use platform_db::{ChatRestrictionUpsert, CrossServerMessageCreateInput, ScheduledTaskCreateInput};
+use platform_testkit::TestDatabase;
 use tokio::time::{sleep, Duration};
-use tokio_postgres::NoTls;
 
 fn unix_timestamp() -> i64 {
     std::time::SystemTime::now()
@@ -11,34 +9,8 @@ fn unix_timestamp() -> i64 {
         .as_secs() as i64
 }
 
-async fn reset_disposable_schema(database_url: &str) {
-    let (client, connection) = tokio_postgres::connect(database_url, NoTls)
-        .await
-        .expect("connect to disposable PostgreSQL");
-    let connection_task = tokio::spawn(async move {
-        connection
-            .await
-            .expect("disposable PostgreSQL connection remains healthy");
-    });
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    drop(client);
-    connection_task
-        .await
-        .expect("join PostgreSQL connection task");
-}
-
-async fn expire_scheduler_lease(database_url: &str, task_id: i64) {
-    let (client, connection) = tokio_postgres::connect(database_url, NoTls)
-        .await
-        .expect("connect to expire scheduler lease");
-    let connection_task = tokio::spawn(async move {
-        connection
-            .await
-            .expect("lease-expiry PostgreSQL connection remains healthy");
-    });
+async fn expire_scheduler_lease(db: &TestDatabase, task_id: i64) {
+    let client = db.client().await;
     assert_eq!(
         client
             .execute(
@@ -49,20 +21,14 @@ async fn expire_scheduler_lease(database_url: &str, task_id: i64) {
             .expect("expire claimed scheduler lease"),
         1
     );
-    drop(client);
-    connection_task.await.expect("join lease-expiry task");
 }
 
 /// Exercises every dynamic SQL path that converts an i64 Unix timestamp or
-/// duration into PostgreSQL temporal types. The database is destroyed/reset;
-/// `UNIVERSUS_TEST_DATABASE_URL` must point at a disposable instance.
+/// duration into PostgreSQL temporal types, on the migrated schema.
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_lifecycles() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    reset_disposable_schema(&database_url).await;
-    let database = Database::from_database_url(&database_url).expect("database pool");
+    let db = TestDatabase::create().await;
+    let database = db.database();
 
     let now = unix_timestamp();
     let scheduled = database
@@ -92,7 +58,7 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
         .lease_until_unix
         .is_some_and(|lease| lease >= now + 5));
 
-    expire_scheduler_lease(&database_url, claimed.id).await;
+    expire_scheduler_lease(&db, claimed.id).await;
     let rolled_over = database
         .claim_due_scheduled_tasks("scheduler-binding-rollover", 1, 7)
         .await
@@ -198,6 +164,19 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
         .await
         .expect("acknowledge retried cross-server message"));
 
+    // The migrated table has foreign keys, so the rows it names must exist.
+    db.client()
+        .await
+        .batch_execute(
+            "INSERT INTO users (id, username, email, password_hash) VALUES
+                (41, 'RestrictedPlayer', 'restricted@example.test', '!test!'),
+                (99, 'Moderator', 'moderator@example.test', '!test!');
+             INSERT INTO chat_channels (id, channel_name, channel_type)
+             VALUES (7, 'Binding channel', 'global')
+             ON CONFLICT (id) DO NOTHING;",
+        )
+        .await
+        .expect("seed chat restriction subjects");
     let expires_at = unix_timestamp() + 60;
     let restriction = database
         .upsert_chat_restriction(ChatRestrictionUpsert {

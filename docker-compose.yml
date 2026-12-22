@@ -24,7 +24,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -57,8 +57,11 @@ services:
     build:
       context: ./redis
     container_name: universus_redis
+    # redis.conf keeps protected mode on and sets no password, which refuses
+    # every other container. The port is published on 127.0.0.1 only.
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--protected-mode", "no"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -68,15 +71,16 @@ services:
       retries: 5
 
   rabbitmq:
-    build:
-      context: ./rabbitmq
+    # The stock image, not ./rabbitmq: that one imports an empty definitions
+    # file at boot, which makes RabbitMQ skip creating the default user.
+    image: rabbitmq:3.13-management
     container_name: universus_rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: universus
-      RABBITMQ_DEFAULT_PASS: universus
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -99,8 +103,6 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      rust-core-engine:
-        condition: service_started
       rust-privacy-worker:
         condition: service_healthy
     environment:
@@ -121,7 +123,13 @@ services:
       PRIVACY_EXPORT_KEYRING_JSON: ${PRIVACY_EXPORT_KEYRING_JSON:?PRIVACY_EXPORT_KEYRING_JSON must contain the active and retained 32-byte export keys}
       PRIVACY_WORKER_INTERNAL_URL: http://rust-privacy-worker:3010
     ports:
-      - "3300:3000"
+      - "${API_PORT:-3300}:3000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3000", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-web-frontend:
@@ -133,7 +141,7 @@ services:
     container_name: universus_rust_web_frontend
     depends_on:
       rust-api-gateway:
-        condition: service_started
+        condition: service_healthy
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-web-frontend
@@ -142,7 +150,13 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
     ports:
-      - "8080:3005"
+      - "${WEB_PORT:-8080}:3005"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3005", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-admin-api:
@@ -162,6 +176,12 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
     ports:
       - "${ADMIN_PORT:-4302}:3001"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3001", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-bot-api:
@@ -181,9 +201,15 @@ services:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-bot-api
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      PORT: 4001
     ports:
-      - "4301:4001"
+      - "${BOT_PORT:-4301}:4001"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "4001", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-bot-worker:
@@ -195,7 +221,7 @@ services:
     container_name: universus_rust_bot_worker
     depends_on:
       rust-bot-api:
-        condition: service_started
+        condition: service_healthy
     environment:
       <<: *runtime-environment
       RUST_LOG: info
@@ -204,6 +230,14 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${BOT_WORKER_REALTIME_PUBLISH_TOKEN:?BOT_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       BOT_WORKER_INTERVAL_MS: 60000
+    # These workers have no status of their own yet: this proves only that the
+    # process runs and can reach what it calls, not that its cycles succeed.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "rust-bot-api:4001", "rust-realtime-gateway:4004"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-sms-api:
@@ -310,9 +344,14 @@ services:
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       RUST_LOG: info
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
-      RABBITMQ_URL: amqp://universus:universus@rabbitmq:5672
-      WORKER_INTERVAL_SECONDS: 10
-      ANALYTICS_BATCH_SIZE: 100
+      RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
+    # A consumer without its broker connection is doing nothing.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5672"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-realtime-gateway:
@@ -326,8 +365,6 @@ services:
       <<: *database-dependencies
       redis:
         condition: service_healthy
-      rust-core-engine:
-        condition: service_started
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-realtime-gateway
@@ -336,47 +373,18 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REDIS_URL: redis://redis:6379
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?REALTIME_ALLOWED_ORIGINS must list trusted browser origins}
+      REALTIME_WS_QUEUE_CAPACITY: ${REALTIME_WS_QUEUE_CAPACITY:-64}
+      REALTIME_WS_MAX_SUBSCRIPTIONS: ${REALTIME_WS_MAX_SUBSCRIPTIONS:-32}
+      REALTIME_WS_HEARTBEAT_INTERVAL_SECS: ${REALTIME_WS_HEARTBEAT_INTERVAL_SECS:-30}
+      REALTIME_WS_IDLE_TIMEOUT_SECS: ${REALTIME_WS_IDLE_TIMEOUT_SECS:-90}
     ports:
-      - "4304:4004"
-    restart: unless-stopped
-
-  rust-core-engine:
-    build:
-      context: .
-      dockerfile: crates/Dockerfile.service
-      args:
-        BIN_NAME: backend-core
-    container_name: universus_rust_core_engine
-    depends_on:
-      <<: *database-dependencies
-      redis:
-        condition: service_healthy
-    environment:
-      <<: *runtime-environment
-      CORE_BIND_ADDR: 0.0.0.0:50051
-    ports:
-      - "50051:50051"
-    restart: unless-stopped
-
-  rust-app-core-engine:
-    build:
-      context: .
-      dockerfile: crates/Dockerfile.service
-      args:
-        BIN_NAME: app-core-engine
-    container_name: universus_rust_app_core_engine
-    depends_on:
-      <<: *database-dependencies
-      rust-realtime-gateway:
-        condition: service_started
-    environment:
-      <<: *runtime-environment
-      PLATFORM_EVENTS_SERVICE_TOKEN: ${CORE_ENGINE_REALTIME_PUBLISH_TOKEN:?CORE_ENGINE_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
-      RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
-      REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
-    ports:
-      - "4307:3007"
+      - "${REALTIME_PORT:-4304}:4004"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "4004", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-notifications-worker:
@@ -397,8 +405,14 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       NOTIFICATION_CLEANUP_INTERVAL_SECS: 900
-      NOTIFICATION_RETENTION_DAYS: 30
-      NOTIFICATION_ARCHIVE_GRACE_DAYS: 7
+      NOTIFICATION_ARCHIVE_RETENTION_DAYS: 30
+    # Reachability only; see rust-bot-worker.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-chat-worker:
@@ -419,6 +433,13 @@ services:
       DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       CHAT_CLEANUP_INTERVAL_SECS: 300
+    # Reachability only; see rust-bot-worker.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-scheduler-worker:
@@ -445,6 +466,13 @@ services:
       SCHED_TASK_LEASE_SECS: 30
       SCHED_TASK_RETRY_DELAY_SECS: 15
       SCHED_TASK_MAX_ATTEMPTS: 3
+    # Polls every few seconds, so a healthy worker always holds a database connection.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5432"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
   rust-privacy-worker:
@@ -520,67 +548,110 @@ services:
       SHARD_MESSAGE_LEASE_SECS: 30
       SHARD_MESSAGE_RETRY_DELAY_SECS: 15
       SHARD_MESSAGE_MAX_ATTEMPTS: 3
+    # Reachability only; see rust-bot-worker.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     restart: unless-stopped
 
 
+  # Monitoring starts only with `--profile monitoring`. alertmanager and
+  # otel-collector exit at startup until their files in observability-service/
+  # are corrected: no SMTP host, and the removed `logging` exporter.
   prometheus:
+    profiles: [monitoring]
     build:
       context: ./observability-service
       dockerfile: Dockerfile.prometheus
     container_name: universus_prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml
     depends_on:
       - rust-api-gateway
       - node-exporter
       - blackbox-exporter
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   grafana:
+    profiles: [monitoring]
     build:
       context: ./observability-service
       dockerfile: Dockerfile.grafana
     container_name: universus_grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
   alertmanager:
-    image: prom/alertmanager:latest
+    profiles: [monitoring]
+    image: prom/alertmanager:v0.35.1
     container_name: universus_alertmanager
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     volumes:
       - ./observability-service/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   node-exporter:
-    image: prom/node-exporter:latest
+    profiles: [monitoring]
+    image: prom/node-exporter:v1.13.1
     container_name: universus_node_exporter
     ports:
-      - "9100:9100"
+      - "127.0.0.1:9100:9100"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   blackbox-exporter:
-    image: prom/blackbox-exporter:latest
+    profiles: [monitoring]
+    image: prom/blackbox-exporter:v0.30.0
     container_name: universus_blackbox_exporter
+    command: ["--config.file=/etc/blackbox_exporter/config.yml"]
     ports:
-      - "9115:9115"
+      - "127.0.0.1:9115:9115"
     volumes:
       - ./observability-service/blackbox.yml:/etc/blackbox_exporter/config.yml
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9115/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
+  # No health check: the image holds one binary, with no shell or HTTP client.
   otel-collector:
-    image: otel/opentelemetry-collector:latest
+    profiles: [monitoring]
+    image: otel/opentelemetry-collector:0.167.0
     container_name: universus_otel_collector
     command: ["--config=/etc/otel-collector-config.yaml"]
     volumes:
       - ./observability-service/otel-collector-config.yaml:/etc/otel-collector-config.yaml
     ports:
-      - "4317:4317"
-      - "4318:4318"
-      - "8889:8889"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8889:8889"
 
 volumes:
   postgres_data:

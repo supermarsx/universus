@@ -444,9 +444,7 @@ fn iso_to_unix(iso: &str) -> i64 {
         30,
         31,
     ];
-    for m in 0..(month - 1) as usize {
-        days += month_days[m];
-    }
+    days += month_days[..(month - 1) as usize].iter().sum::<i64>();
     days += day - 1;
 
     days * 86400 + hour * 3600 + minute * 60 + second
@@ -816,8 +814,7 @@ impl ShipyardQueue {
         let queue = self.items.entry(planet_id).or_default();
         let start = if let Some(last_active) = queue
             .iter()
-            .filter(|i| i.status == QueueStatus::InProgress || i.status == QueueStatus::Pending)
-            .last()
+            .rfind(|i| i.status == QueueStatus::InProgress || i.status == QueueStatus::Pending)
         {
             let last_finish_unix = iso_to_unix(&last_active.finish_time);
             let now_unix = iso_to_unix(now);

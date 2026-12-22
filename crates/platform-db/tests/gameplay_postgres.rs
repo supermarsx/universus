@@ -1,13 +1,9 @@
 use platform_db::{
-    AccountCreateInput, Database, GameplayCompletionKind, GameplayQueueInput, GameplayWriteError,
+    AccountCreateInput, GameplayCompletionKind, GameplayQueueInput, GameplayWriteError,
     STARTING_CRYSTAL, STARTING_DEUTERIUM, STARTING_METAL,
 };
-use tokio_postgres::NoTls;
+use platform_testkit::TestDatabase;
 
-const CORE_SCHEMA: &str = include_str!("../../../database/sql/steps/01_core_schema.sql");
-const MOON_SCHEMA: &str = include_str!("../../../database/sql/steps/30_moon_schema.sql");
-const AUTH_SCHEMA: &str =
-    include_str!("../../../database/sql/steps/48_auth_accounts_hardening.sql");
 const GAMEPLAY_SCHEMA: &str =
     include_str!("../../../database/sql/steps/49_durable_gameplay_loop.sql");
 const AUTHORITATIVE_GAMEPLAY_SCHEMA: &str =
@@ -38,36 +34,13 @@ fn building_input(user_id: &str, planet_id: &str) -> GameplayQueueInput {
     }
 }
 
-/// This test intentionally owns and resets the database named by
-/// `UNIVERSUS_TEST_DATABASE_URL`; use only a disposable PostgreSQL database.
+/// Upgrades a database that holds rows from before migration 49, then
+/// exercises the repository on the full migration chain.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires disposable PostgreSQL in UNIVERSUS_TEST_DATABASE_URL"]
 async fn durable_gameplay_schema_and_repository_round_trip() {
-    let database_url = std::env::var("UNIVERSUS_TEST_DATABASE_URL")
-        .expect("UNIVERSUS_TEST_DATABASE_URL must name a disposable PostgreSQL database");
-    let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
-        .await
-        .expect("connect disposable PostgreSQL");
-    tokio::spawn(async move {
-        connection.await.expect("PostgreSQL test connection");
-    });
-
-    client
-        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-        .await
-        .expect("reset disposable schema");
-    client
-        .batch_execute(CORE_SCHEMA)
-        .await
-        .expect("core schema");
-    client
-        .batch_execute(MOON_SCHEMA)
-        .await
-        .expect("moon schema");
-    client
-        .batch_execute(AUTH_SCHEMA)
-        .await
-        .expect("auth schema");
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(48).await;
+    let client = db.client().await;
 
     // Seed pre-status prototype rows. Valid unknown rows must be quarantined,
     // malformed rows terminalized, and moon work isolated from planet workers.
@@ -100,18 +73,12 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .await
         .expect("seed legacy queue rows");
 
-    client
-        .batch_execute(GAMEPLAY_SCHEMA)
-        .await
-        .expect("gameplay migration first application");
+    db.migrate_through(49).await;
     client
         .batch_execute(GAMEPLAY_SCHEMA)
         .await
         .expect("gameplay migration repeat application");
-    client
-        .batch_execute(AUTHORITATIVE_GAMEPLAY_SCHEMA)
-        .await
-        .expect("authoritative gameplay migration first application");
+    db.migrate_through(50).await;
     client
         .batch_execute(AUTHORITATIVE_GAMEPLAY_SCHEMA)
         .await
@@ -125,10 +92,13 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         )
         .await
         .expect("seed timezone-free resource timestamp across DST boundary");
+    // The runner connects on its own, so give it the hostile zone as well.
+    let set_zone = |zone: &str| format!("ALTER DATABASE {} SET timezone TO '{zone}'", db.name());
     client
-        .batch_execute(RESOURCE_ACCRUAL_SCHEMA)
+        .batch_execute(&set_zone("America/New_York"))
         .await
-        .expect("resource accrual migration first application");
+        .unwrap();
+    db.migrate_through(51).await;
     client
         .batch_execute(RESOURCE_ACCRUAL_SCHEMA)
         .await
@@ -144,6 +114,8 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .unwrap()
         .get::<_, bool>("interpreted_as_utc"));
     client.batch_execute("SET TIME ZONE 'UTC';").await.unwrap();
+    client.batch_execute(&set_zone("UTC")).await.unwrap();
+    db.migrate().await;
 
     let legacy_rows = client
         .query(
@@ -167,7 +139,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         "legacy_unclassified"
     );
 
-    let database = Database::from_database_url(&database_url).expect("test database pool");
+    let database = db.database();
     database
         .gameplay_repository_ready()
         .await
@@ -590,7 +562,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .unwrap();
     assert_eq!(after_deduction.metal, 940);
     assert_eq!(after_deduction.crystal, 985);
-    let accrual_restart = Database::from_database_url(&database_url).unwrap();
+    let accrual_restart = db.database();
     let after_restart = accrual_restart
         .gameplay_planet_for_user(&accrual_account.id, &accrual_planet.id)
         .await
@@ -732,7 +704,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         "completed rows must be exactly-once"
     );
 
-    let restarted = Database::from_database_url(&database_url).expect("restart database pool");
+    let restarted = db.database();
     let persisted_planet = restarted
         .gameplay_planet_for_user(&first.id, &first_planet.id)
         .await

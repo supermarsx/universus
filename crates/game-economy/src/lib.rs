@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod tech;
+pub mod units;
+
+pub use tech::{
+    missing_requirements, Building, Cost, Location, Requirement, RulesError, Technology,
+};
+pub use units::{unit_spec, Drive, Engine, Unit, UnitClass, UnitSpec};
+
 // ---------------------------------------------------------------------------
 // Core types
 // ---------------------------------------------------------------------------
@@ -251,6 +259,9 @@ pub fn deuterium_synthesizer_energy_consumption(level: i32) -> f64 {
 /// `MetalStorage`, `CrystalStorage`, `DeuteriumTank`,
 /// `ResearchLab`, `AllianceDepot`, `MissileSilo`, `Terraformer`,
 /// `SpaceDock`, `LunarBase`, `SensorPhalanx`, `JumpGate`.
+///
+/// Superseded by [`Building::cost`]: this returns zero for an unknown name and
+/// grows the space dock's energy by 5 per level instead of 2.5.
 pub fn building_cost(building_type: &str, level: i32) -> BuildingCost {
     if level <= 0 {
         return BuildingCost::zero();
@@ -274,7 +285,7 @@ pub fn building_cost(building_type: &str, level: i32) -> BuildingCost {
             "missilesilo" => (20_000.0, 20_000.0, 1000.0, 0.0, 2.0),
             "terraformer" => (0.0, 50_000.0, 100_000.0, 1000.0, 2.0),
             "spacedock" => (200.0, 0.0, 50.0, 50.0, 5.0),
-            "lunarbase" => (20_000.0, 40_000.0, 20_000.0, 0.0, 2.0),
+            "lunarbase" => (20_000.0, 40_000.0, 0.0, 0.0, 2.0),
             "sensorphalanx" => (20_000.0, 40_000.0, 20_000.0, 0.0, 2.0),
             "jumpgate" => (2_000_000.0, 4_000_000.0, 2_000_000.0, 0.0, 2.0),
             _ => return BuildingCost::zero(),
@@ -296,6 +307,9 @@ pub fn building_cost(building_type: &str, level: i32) -> BuildingCost {
 /// Returns the cost of researching `research_type` at the given `level`.
 ///
 /// Cost = base * 2^(level - 1)  unless stated otherwise.
+///
+/// Superseded by [`Technology::cost`]: this returns zero for an unknown name
+/// and for graviton technology, whose price is energy.
 pub fn research_cost(research_type: &str, level: i32) -> BuildingCost {
     if level <= 0 {
         return BuildingCost::zero();
@@ -336,24 +350,10 @@ pub fn research_cost(research_type: &str, level: i32) -> BuildingCost {
 // ---------------------------------------------------------------------------
 
 /// Returns the cost to build **one** ship of the given type.
+///
+/// Superseded by [`unit_spec`]: this returns zero for an unknown name.
 pub fn ship_cost(ship_type: &str) -> BuildingCost {
-    match ship_type.to_ascii_lowercase().replace(' ', "").as_str() {
-        "smallcargo" | "smallcargovessel" => BuildingCost::new(2000.0, 2000.0, 0.0, 0.0),
-        "largecargo" | "largecargovessel" => BuildingCost::new(6000.0, 6000.0, 0.0, 0.0),
-        "lightfighter" => BuildingCost::new(3000.0, 1000.0, 0.0, 0.0),
-        "heavyfighter" => BuildingCost::new(6000.0, 4000.0, 0.0, 0.0),
-        "cruiser" => BuildingCost::new(20_000.0, 7000.0, 2000.0, 0.0),
-        "battleship" => BuildingCost::new(45_000.0, 15_000.0, 0.0, 0.0),
-        "battlecruiser" => BuildingCost::new(30_000.0, 40_000.0, 15_000.0, 0.0),
-        "bomber" => BuildingCost::new(50_000.0, 25_000.0, 15_000.0, 0.0),
-        "destroyer" => BuildingCost::new(60_000.0, 50_000.0, 15_000.0, 0.0),
-        "deathstar" => BuildingCost::new(5_000_000.0, 4_000_000.0, 1_000_000.0, 0.0),
-        "recycler" => BuildingCost::new(10_000.0, 6000.0, 2000.0, 0.0),
-        "espionageprobe" => BuildingCost::new(0.0, 1000.0, 0.0, 0.0),
-        "solarsatellite" => BuildingCost::new(0.0, 2000.0, 500.0, 0.0),
-        "colonyship" => BuildingCost::new(10_000.0, 20_000.0, 10_000.0, 0.0),
-        _ => BuildingCost::zero(),
-    }
+    unit_cost_or_zero(ship_type, |class| class == UnitClass::Ship)
 }
 
 // ---------------------------------------------------------------------------
@@ -361,18 +361,20 @@ pub fn ship_cost(ship_type: &str) -> BuildingCost {
 // ---------------------------------------------------------------------------
 
 /// Returns the cost to build **one** defense unit of the given type.
+///
+/// Superseded by [`unit_spec`]: this returns zero for an unknown name.
 pub fn defense_cost(defense_type: &str) -> BuildingCost {
-    match defense_type.to_ascii_lowercase().replace(' ', "").as_str() {
-        "rocketlauncher" => BuildingCost::new(2000.0, 0.0, 0.0, 0.0),
-        "lightlaser" => BuildingCost::new(1500.0, 500.0, 0.0, 0.0),
-        "heavylaser" => BuildingCost::new(6000.0, 2000.0, 0.0, 0.0),
-        "gausscannon" => BuildingCost::new(20_000.0, 15_000.0, 2000.0, 0.0),
-        "ioncannon" => BuildingCost::new(5000.0, 3000.0, 0.0, 0.0),
-        "plasmaturret" => BuildingCost::new(50_000.0, 50_000.0, 30_000.0, 0.0),
-        "smallshielddome" => BuildingCost::new(10_000.0, 10_000.0, 0.0, 0.0),
-        "largeshielddome" => BuildingCost::new(50_000.0, 50_000.0, 0.0, 0.0),
-        "antiballisticmissile" | "abm" => BuildingCost::new(8000.0, 0.0, 2000.0, 0.0),
-        "interplanetarymissile" | "ipm" => BuildingCost::new(12_500.0, 2500.0, 10_000.0, 0.0),
+    unit_cost_or_zero(defense_type, |class| class != UnitClass::Ship)
+}
+
+fn unit_cost_or_zero(name: &str, accepts: impl Fn(UnitClass) -> bool) -> BuildingCost {
+    match unit_spec(name) {
+        Ok(spec) if accepts(spec.class) => BuildingCost::new(
+            spec.cost.metal as f64,
+            spec.cost.crystal as f64,
+            spec.cost.deuterium as f64,
+            spec.cost.energy as f64,
+        ),
         _ => BuildingCost::zero(),
     }
 }
