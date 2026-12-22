@@ -41,6 +41,9 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/oauth/second-factor", "Second Factor"),
     public("/conditions", "Conditions"),
     public("/appeal", "Appeal"),
+    // Public on purpose: staff have no session on the player site before the
+    // code after `#` is traded for one. Its handler is in `staff_view.rs`.
+    public("/staff-view", "Staff View"),
     public("/terms", "Terms"),
     public("/privacy-policy", "Privacy Policy"),
 ];
@@ -509,7 +512,7 @@ pub(crate) async fn home_page(
     Html(public_document(&state, locale, "/", "landing-page", &body))
 }
 
-fn render_public_page(
+pub(crate) fn render_public_page(
     state: &AppState,
     locale: &'static Locale,
     path: &str,

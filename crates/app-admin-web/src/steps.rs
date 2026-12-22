@@ -23,6 +23,7 @@ pub(crate) const ENROL: &str = r#"<form class="auth-form" method="post" data-ste
 </form>
 <form class="auth-form" method="post" data-step-form="enrol-code" novalidate hidden>
   <p>{{admin.enrol.add}}</p>
+  <div class="qr" data-qr hidden></div>
   <p class="secret-key"><code data-secret></code> <button type="button" class="secondary compact-button" data-copy>{{admin.copy}}</button></p>
   <p><a data-secret-link>{{admin.enrol.open_app}}</a></p>
   <div class="field"><label for="code">{{admin.enrol.code}}</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required aria-describedby="code-error"><p class="field-error" id="code-error" hidden></p></div>

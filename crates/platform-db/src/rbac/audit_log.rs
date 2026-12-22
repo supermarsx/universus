@@ -195,6 +195,8 @@ pub struct StaffAuditFilter {
     pub target_id: Option<String>,
     pub from_unix: Option<i64>,
     pub until_unix: Option<i64>,
+    /// `done` or `refused`.
+    pub result: Option<String>,
     /// Continue after this entry.
     pub before_id: Option<i64>,
     pub limit: i64,
@@ -406,6 +408,9 @@ impl Database {
         if !(1..=200).contains(&filter.limit) {
             return Err(StaffError::Invalid("limit"));
         }
+        if !matches!(filter.result.as_deref(), None | Some("done" | "refused")) {
+            return Err(StaffError::Invalid("result"));
+        }
         let universes = match scope {
             StaffScope::Everywhere => None,
             StaffScope::Universes(ids) => Some(ids.clone()),
@@ -430,6 +435,7 @@ impl Database {
                    AND ($6::BIGINT IS NULL OR log.occurred_at >= to_timestamp($6::BIGINT))
                    AND ($7::BIGINT IS NULL OR log.occurred_at < to_timestamp($7::BIGINT))
                    AND ($8::BIGINT IS NULL OR log.id < $8)
+                   AND ($10::TEXT IS NULL OR log.result = $10)
                  ORDER BY log.id DESC
                  LIMIT $9",
                 &[
@@ -442,6 +448,7 @@ impl Database {
                     &filter.until_unix,
                     &filter.before_id,
                     &filter.limit,
+                    &filter.result,
                 ],
             )
             .await?;

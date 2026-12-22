@@ -10,7 +10,7 @@ use platform_db::{IncidentInput, IncidentRow, StaffChange, StaffError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
 use crate::commands::run;
 use crate::response::{error, not_implemented, ok, staff_error};
 use crate::state::AppState;
@@ -20,6 +20,9 @@ const WRITE: AdminPolicy = AdminPolicy::requires(Permission::MonitoringWrite);
 
 pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("GET", "/api/admin/dashboard", READ),
+    // For every role: each count needs its own permission. The handler asks for
+    // an open admin session itself.
+    RoutePolicy::new("GET", "/api/admin/waiting", AdminPolicy::Staff),
     RoutePolicy::new("GET", "/api/admin/monitoring", READ),
     RoutePolicy::new(
         "GET",
@@ -41,6 +44,7 @@ pub const UNBUILT_POLICIES: &[RoutePolicy] = &[RoutePolicy::new(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/dashboard", get(dashboard))
+        .route("/api/admin/waiting", get(waiting))
         .route("/api/admin/monitoring", get(monitoring))
         .route("/api/admin/analytics", get(analytics))
         .route("/api/admin/events", get(not_implemented))
@@ -79,6 +83,38 @@ async fn dashboard(State(state): State<AppState>, Extension(staff): Extension<St
             },
             "mail": {"waiting": figures.mail_waiting, "dead": figures.mail_dead},
             "incidentsOpen": figures.incidents_open,
+        })),
+        Err(refused) => staff_error(refused),
+    }
+}
+
+/// How much waits for this person, and who they are.
+async fn waiting(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    if !staff.access.address_allowed {
+        return error(StatusCode::FORBIDDEN, "address_not_allowed");
+    }
+    if let Some(step) = missing_step(&staff.access) {
+        return error(StatusCode::FORBIDDEN, step);
+    }
+    match state.database.staff_waiting(&staff.access).await {
+        Ok(waiting) => ok(json!({
+            "userId": staff.access.user_id,
+            "cases": waiting.cases,
+            "anticheatCases": waiting.anticheat_cases,
+            "appeals": waiting.appeals,
+            "privacyRequests": waiting.privacy_requests,
+            "fleetsStuck": waiting.fleets_stuck,
+            "refundsOwed": waiting.refunds_owed,
+            "ordersDelayed": waiting.orders_delayed,
+            "deadMessages": waiting.dead_messages,
+            "mcpApprovals": waiting.mcp_approvals,
+            "otherApprovers": waiting.other_approvers,
+            "view": waiting.view.map(|view| json!({
+                "viewId": view.id,
+                "playerId": view.player_id,
+                "playerName": view.player_name,
+                "endsAtUnix": view.ends_at_unix,
+            })),
         })),
         Err(refused) => staff_error(refused),
     }

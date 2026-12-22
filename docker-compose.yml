@@ -308,6 +308,8 @@ services:
       ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
       ADMIN_API_URL: http://rust-admin-api:3001
       API_GATEWAY_URL: http://rust-api-gateway:3000
+      # Where a look at the game of a player opens.
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     ports:
       - "${ADMIN_WEB_BIND:-127.0.0.1}:${ADMIN_WEB_PORT:-4305}:3006"

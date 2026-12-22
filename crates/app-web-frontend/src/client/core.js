@@ -85,6 +85,8 @@
   }
 
   function sessionEnded() {
+    // Not the player's session, but a look by staff.
+    if (meta('staff-view')) return leaveSession('/staff-view?ended=1');
     const here = `${window.location.pathname}${window.location.search}`;
     leaveSession(`/login?ended=1&next=${encodeURIComponent(here)}`);
   }

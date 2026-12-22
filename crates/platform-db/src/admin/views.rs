@@ -11,7 +11,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::{tell_player, Done, Work};
-use crate::{Database, StaffActor, StaffError};
+use crate::{Database, StaffActor, StaffChange, StaffError, StaffRequest};
 
 /// Every session id of a view begins with this, and no other does.
 pub const STAFF_VIEW_PREFIX: &str = "view.";
@@ -225,6 +225,41 @@ impl Database {
                 };
                 (view, session)
             }))
+    }
+
+    /// Ends a view from inside the game, as the staff member who looks. `false`
+    /// if it is over already.
+    pub async fn end_staff_view(
+        &self,
+        view_id: &str,
+        address: Option<String>,
+    ) -> Result<bool, StaffError> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT id, staff_id, staff_session_id FROM staff_views
+                 WHERE view_id = $1 AND ended_at IS NULL AND ends_at > now()",
+                &[&view_id],
+            )
+            .await?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let number: i64 = row.get("id");
+        let session: String = row.get("staff_session_id");
+        let actor = StaffActor::session(row.get("staff_id"), &session, address);
+        let request = StaffRequest {
+            command_id: format!("view-end-{number}"),
+            reason: None,
+            change: StaffChange::EndView { view_id: number },
+        };
+        match self.staff_change(&actor, &request).await {
+            Ok(_) => Ok(true),
+            Err(StaffError::Conflict("view_over")) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Tells the players of views that ran out. Returns how many.

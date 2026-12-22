@@ -356,7 +356,7 @@ fn refusal(policy: AdminPolicy, access: &StaffAccess, second_person: bool) -> Op
 }
 
 /// What still separates a staff account from an open admin session.
-fn missing_step(access: &StaffAccess) -> Option<&'static str> {
+pub(crate) fn missing_step(access: &StaffAccess) -> Option<&'static str> {
     match (access.factor, access.session) {
         (StaffFactor::NotEnrolled, _) => Some("second_factor_enrolment_required"),
         (StaffFactor::NotApproved, _) => Some("activation_code_required"),

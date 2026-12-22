@@ -25,6 +25,7 @@ use crate::response::{bad_request, internal_error, service_unavailable, success,
 /// Set on every answer to a view, so that the page can never forget the banner.
 pub const VIEW_HEADER: &str = "x-universus-staff-view";
 pub const OPEN_PATH: &str = "/api/auth/staff-view/open";
+pub const END_PATH: &str = "/api/auth/staff-view/end";
 /// A service without a database asks here whether a change by staff may begin.
 pub const STAFF_ADMISSION_PATH: &str = "/api/staff-changes";
 
@@ -33,6 +34,9 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/auth/staff-view/open", ActorPolicy::Public),
     // Under /api/auth/, so that a restricted account cannot avoid the record.
     rule!("POST", "/api/auth/staff-refusals", ActorPolicy::Player),
+    // Public, because a view as a session changes nothing: the signed token of
+    // the view in the body is the proof, as the code is for opening.
+    rule!("POST", "/api/auth/staff-view/end", ActorPolicy::Public),
     rule!("POST", "/api/staff-changes", ActorPolicy::SuperAdmin),
 ];
 
@@ -104,6 +108,7 @@ pub fn router() -> Router {
         .route("/api/auth/staff-view", get(state_handler))
         .route("/api/auth/staff-view/open", post(open_handler))
         .route("/api/auth/staff-refusals", post(refusal_handler))
+        .route("/api/auth/staff-view/end", post(end_handler))
         .route("/api/staff-changes", post(admission_handler))
 }
 
@@ -235,6 +240,53 @@ async fn state_handler(
         Err(cause) => {
             tracing::error!(%cause, "reading a staff view failed");
             service_unavailable("The view cannot be read now")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndBody {
+    token: String,
+}
+
+/// The button in the banner. The player is told, as when the admin site ends it.
+async fn end_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    payload: Result<Json<EndBody>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = payload else {
+        return bad_request("token is required");
+    };
+    let claims = platform_auth::validate_token(&AuthConfig::from_env(), &body.token);
+    let (view_id, universe_id) = match claims {
+        Ok(claims) if is_view(&claims) => (claims.sid, claims.universe_id),
+        // The token lasts as long as the view, so nothing is left to end.
+        _ => return unauthorized("Unauthorized"),
+    };
+    let (Some(view_id), Some(universe_id)) = (view_id, universe_id) else {
+        return unauthorized("Unauthorized");
+    };
+    let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
+    let ended = async {
+        let accounts = accounts
+            .for_universe(universe_id)
+            .await
+            .map_err(|cause| format!("{cause:?}"))?
+            .ok_or("the universe of the view has no shard")?;
+        accounts
+            .durable()
+            .map_err(|cause| format!("{cause:?}"))?
+            .end_staff_view(&view_id, address)
+            .await
+            .map_err(|cause| cause.to_string())
+    };
+    match ended.await {
+        Ok(_) => success(json!({"active": false})),
+        Err(cause) => {
+            tracing::error!(%cause, "ending a staff view failed");
+            service_unavailable("The view cannot be ended now")
         }
     }
 }

@@ -137,5 +137,16 @@
   "shell.error.privacy_delivery_token_required": "The download has expired. Press Download again.",
   "shell.error.privacy_not_found": "This is no longer there. Reload the page.",
   "shell.error.privacy_correction_unavailable": "Corrections do not work at the moment. Try again later.",
-  "shell.error.privacy_repository_unavailable": "This does not work at the moment. Nothing was changed. Try again later."
+  "shell.error.privacy_repository_unavailable": "This does not work at the moment. Nothing was changed. Try again later.",
+  "page.staff-view": "The game as a player sees it",
+  "shell.staff_view.label": "Staff view",
+  "shell.staff_view.title": "You see the game of",
+  "shell.staff_view.text": "Nothing can be changed, and messages, payments and security stay hidden.",
+  "shell.staff_view.until": "Ends at {time}.",
+  "shell.staff_view.end": "End view",
+  "shell.staff_view.ended": "The view has ended. The player is told that staff looked at the account, and why. Open another one on the admin site.",
+  "shell.staff_view.opening": "Opening the game",
+  "shell.staff_view.no_code": "This page works only from the link on the admin site.",
+  "shell.error.view_code_invalid": "This link was used already or is older than a minute. Start the view again on the admin site.",
+  "shell.error.read_only_view": "Staff cannot see or change this while they look at the game as a player."
 }

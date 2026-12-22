@@ -1736,6 +1736,62 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// The button in the banner of the game.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_011_a_view_can_be_ended_from_the_game() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let end = "POST /api/auth/staff-view/end";
+    let started = site
+        .change(
+            &format!("POST /api/admin/users/{}/view", ada.id),
+            &boss,
+            json!({}),
+        )
+        .await;
+    let (_, _, body) = Site::request(
+        &site.game,
+        "POST /api/auth/staff-view/open",
+        "none",
+        Some(json!({"code": started["code"], "universeId": 1})),
+    )
+    .await;
+    let opened: Value = serde_json::from_slice(&body).unwrap();
+    let token = opened["data"]["accessToken"].as_str().unwrap();
+    let still_open = "SELECT COUNT(*) FROM staff_views WHERE ended_at IS NULL";
+    let open_views = || async {
+        site.sql
+            .query_one(still_open, &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+
+    // As a session the view changes nothing, not even itself.
+    let body = Some(json!({ "token": token }));
+    let (status, _, _) = Site::request(&site.game, end, token, body.clone()).await;
+    assert_eq!((status, open_views().await), (StatusCode::FORBIDDEN, 1));
+    // Neither the session of a player nor a made-up token ends one.
+    let (content, _) = token.rsplit_once('.').unwrap();
+    let (_, signature) = ada.token.rsplit_once('.').unwrap();
+    let forged = format!("{content}.{signature}");
+    for wrong in [ada.token.as_str(), forged.as_str(), "none"] {
+        let body = Some(json!({ "token": wrong }));
+        let (status, _, _) = Site::request(&site.game, end, "none", body).await;
+        assert_eq!((status, open_views().await), (StatusCode::UNAUTHORIZED, 1));
+    }
+
+    // Twice is once: the player is told a single time.
+    for _ in 0..2 {
+        let (status, _, _) = Site::request(&site.game, end, "none", body.clone()).await;
+        assert_eq!((status, open_views().await), (StatusCode::OK, 0));
+        assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
+    }
+    let (status, _, _) = Site::request(&site.game, "GET /api/planets", token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 /// A view ends with its time, with the admin session and with the permission.
 #[tokio::test(flavor = "multi_thread")]
 async fn act_011_a_view_ends_by_itself_and_the_player_is_told() {

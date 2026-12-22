@@ -386,3 +386,11 @@ main { flex: 1; min-width: 0; width: 100%; }
   .public-page { margin: 5rem auto 2rem; }
   .public-header { padding-block: .75rem; }
 }
+
+/* Staff look at the game of a player. It stays in sight on every page. */
+.staff-view-banner { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .5rem 1rem; background: var(--raised); border-block-end: 2px solid var(--sun); }
+.staff-view-banner p { margin: 0; }
+.staff-view-banner strong { color: var(--sun); }
+.staff-view-banner ~ .deck { position: relative; }
+/* No live events in a look. */
+.staff-view-banner ~ .deck .link-state { display: none; }

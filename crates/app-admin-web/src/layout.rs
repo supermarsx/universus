@@ -189,8 +189,10 @@ pub(crate) fn shell(
         title,
         // For scripts that leave out what the API would refuse.
         &format!(
-            r#"<meta name="permissions" content="{}">"#,
-            escape(&staff.permissions.join(" "))
+            r#"<meta name="permissions" content="{}">
+  <meta name="game-url" content="{}">"#,
+            escape(&staff.permissions.join(" ")),
+            escape(visit.game_url.as_deref().unwrap_or_default())
         ),
         r#"class="app admin""#,
         &[&before, body, &after].concat(),

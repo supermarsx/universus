@@ -268,6 +268,8 @@ fn only_known_routes_need_no_permission() {
             "POST /api/admin/session",
             "DELETE /api/admin/session",
             "POST /api/admin/session/activation",
+            // Counts only what the roles allow.
+            "GET /api/admin/waiting",
         ]
     );
 }
