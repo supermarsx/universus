@@ -161,6 +161,7 @@
   "gameplay.fleet.ships_label": "Ships",
   "gameplay.fleet.home_at": "Home at {time}",
   "gameplay.fleet.there_at": "There at {time}",
+  "gameplay.fleet.leaves_at": "Sets off for home at {time}",
   "gameplay.fleet.details_named": "Details of the flight {mission} to {place}",
   "gameplay.fleet.recall": "Recall",
   "gameplay.fleet.recall_named": "Recall the flight {mission} to {place}",
@@ -324,6 +325,14 @@
   "gameplay.moons.scan_note": "Times can be off by {seconds} s. The scan cost {cost} deuterium; {left} are left on the moon.",
   "gameplay.moons.no_second_gate": "A jump needs a second moon of yours with a jump gate.",
   "gameplay.moons.no_ships": "There are no ships on this moon.",
+  "gameplay.moons.needs_base": "Build a lunar base first.",
+  "gameplay.moons.base_complete": "The lunar base has reached its highest level, {level}.",
+  "gameplay.moons.no_field": {
+    "one": "The only building field of this moon is in use.",
+    "other": "All {count} building fields of this moon are in use."
+  },
+  "gameplay.moons.vacation": "Nothing can be built during your vacation.",
+  "gameplay.moons.unavailable": "This cannot be built now.",
   "gameplay.moons.jump_to": "Jump to",
   "gameplay.moons.gate_busy": "ready in {time}",
   "gameplay.moons.jump": "Jump",

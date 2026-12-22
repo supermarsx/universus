@@ -280,8 +280,8 @@
       for (let position = 1; position <= view.positions; position += 1) {
         const slot = view.slots.find((item) => item.position === position);
         const radius = first - sun.x + gap * (position - .5);
-        // Neighbours stand high and low in turn, so that names have room.
-        const swing = Math.min(.8, (across / 2 - 46) / radius) * Math.sin(position * 2.4) * ease;
+        // Neighbours stand high and low in turn, so that names have room. Below, the name needs some of it.
+        const swing = Math.min(.8, (across / 2 - 46) / radius) * ([.78, -.92, 0][position % 3] + .08 * Math.sin(position * 2.4)) * ease;
         const spot = point(sun.x + radius * Math.cos(swing), sun.y + radius * Math.sin(swing));
         const active = position === selected || position === hovered;
         context.beginPath();
@@ -375,7 +375,7 @@
       context.fillStyle = glow;
       context.fillRect(0, 0, width, height);
       const own = new Map();
-      planets.filter((planet) => planet.galaxy === state.galaxy).forEach((planet) => own.set(planet.system, planet.name));
+      planets.filter((planet) => planet.galaxy === state.galaxy).reverse().forEach((planet) => own.set(planet.system, planet.name));
       const mark = (text, at) => {
         context.font = mapFont(600, 12);
         context.textAlign = 'center';

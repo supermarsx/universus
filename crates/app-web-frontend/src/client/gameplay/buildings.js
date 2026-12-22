@@ -49,7 +49,9 @@
     const node = nodes?.get(key);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
-      const reason = missing ? requirementList(node.requirements, { onlyMissing: true }) : `<p class="order-reason">${icon('info')}${escapeHtml(item.unavailableReason || '')}</p>`;
+      const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
+        : item.missingRequirements?.length ? requirementList(item.missingRequirements)
+          : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
       return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, badge: levelChip(item.currentLevel), body: reason });
     }
     const cost = priceOf(item.quote);

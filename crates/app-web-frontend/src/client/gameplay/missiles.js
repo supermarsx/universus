@@ -10,7 +10,7 @@
       const { planet } = await chosenPlanet(root);
       const yard = `/api/shipyard/${id(planet.id)}`;
       const [buildings, options, queue, flights, tree, reports] = await Promise.all([
-        api(`/api/planets/${id(planet.id)}/buildings`), api(`${yard}/build-options`), api(`${yard}/queue`), api('/api/missiles'),
+        api(`/api/planets/${id(planet.id)}/buildings`), api(`${yard}/build-options?locked=true`), api(`${yard}/queue`), api('/api/missiles'),
         api(`/api/research/tech-tree?planetId=${id(planet.id)}`), api('/api/missiles/reports?limit=5')
       ]);
       const level = numeric(buildings.find((item) => ruleKey(item.buildingType) === 'missile_silo')?.currentLevel);
@@ -21,7 +21,7 @@
       const ordered = queue.reduce((total, order) => total + Math.max(0, numeric(order.count) - numeric(order.delivered)) * (SILO_SLOTS[ruleKey(order.shipType)] || 0), 0);
       const space = (key) => Math.max(0, Math.floor((slots - used - ordered) / SILO_SLOTS[key]));
       const stock = stockOf(planet);
-      const open = new Map(options.map((option) => [ruleKey(option.shipType), option]));
+      const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const rockets = held.interplanetary_missile;
       const target = parsePlace(query().get('to'));
@@ -29,7 +29,7 @@
       root.innerHTML = `
         <div class="play-top"><section class="panel"><h2>${escapeHtml(t('gameplay.missiles.silo'))}</h2><p class="big-number">${escapeHtml(t('gameplay.missiles.slots', { used, total: slots }))}</p><progress max="${Math.max(1, slots)}" value="${used}" aria-label="${escapeHtml(t('gameplay.missiles.silo'))}"></progress><p class="field-hint">${escapeHtml(level ? t('gameplay.missiles.slot_text', { level }) : t('gameplay.missiles.no_silo'))}</p>${unitTiles(held, t('gameplay.missiles.empty'))}</section>
         ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: t('gameplay.missiles.queue_empty'), items: queue.filter((order) => MISSILES.includes(ruleKey(order.shipType))).map(unitQueueItem) })}</div>
-        <section class="order-section"><h2>${escapeHtml(t('gameplay.missiles.build'))}</h2><ul class="order-grid">${MISSILES.map((key) => (open.has(key) ? unitCard(open.get(key), stock, held[key], space(key)) : lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key)))).join('')}</ul></section>
+        <section class="order-section"><h2>${escapeHtml(t('gameplay.missiles.build'))}</h2><ul class="order-grid">${MISSILES.map((key) => (byKey.get(key)?.available ? unitCard(byKey.get(key), stock, held[key], space(key)) : lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock))).join('')}</ul></section>
         <div class="columns"><section class="panel"><h2>${escapeHtml(t('gameplay.missiles.launch'))}</h2>${rockets ? `<form id="launch-form" novalidate><div class="target-row">${field('system', t('gameplay.galaxy.system'), target?.system ?? planet.system)}${field('position', t('gameplay.galaxy.position'), target?.position)}${field('missiles', t('gameplay.missiles.count'), 1, `max="${rockets}"`)}</div><div class="field"><label for="launch-primary">${escapeHtml(t('gameplay.missiles.primary'))}</label><select id="launch-primary" name="primary"><option value="">${escapeHtml(t('gameplay.missiles.any'))}</option>${DEFENCES.map((key) => `<option value="${key}">${escapeHtml(unitName(key))}</option>`).join('')}</select></div><div id="launch-plan" class="launch-plan" aria-live="polite"></div><button type="submit">${icon('missiles')}<span>${escapeHtml(t('gameplay.missiles.fire'))}</span></button><p class="form-feedback" role="status"></p></form>` : emptyState(t('gameplay.missiles.none_ready'))}</section>
         <section class="panel"><h2>${escapeHtml(t('gameplay.missiles.in_flight'))}</h2>${flights.length ? queueList(flights.map((flight) => ({ title: t('gameplay.count_of', { amount: numeric(flight.missiles), name: unitName('interplanetary_missile') }), detail: `${place(flight.origin)} → ${place(flight.target)}`, remaining: Math.max(0, numeric(flight.arrivesAt) - Date.now() / 1000), total: numeric(flight.arrivesAt) - numeric(flight.launchedAt) }))) : emptyState(t('gameplay.missiles.none_in_flight'))}<h3>${escapeHtml(t('gameplay.missiles.last'))}</h3>${reports.length ? `<ul class="report-list">${reports.map(missileRow).join('')}</ul>` : emptyState(t('gameplay.missiles.no_reports'))}</section></div>`;
       wireUnitForms(root, options, (shipType, quantity) => send('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);

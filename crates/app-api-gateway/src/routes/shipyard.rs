@@ -1,8 +1,11 @@
-use axum::extract::{rejection::JsonRejection, Path};
+use axum::extract::{
+    rejection::{JsonRejection, QueryRejection},
+    Path, Query,
+};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_economy::UnitClass;
+use game_economy::{Unit, UnitClass};
 use platform_db::{Database, GameplayCompletionKind, GameplayOrderContext};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +42,34 @@ struct BuildOption {
     metal: i64,
     crystal: i64,
     deuterium: i64,
-    build_time_seconds: i64,
+    /// Missing for a locked unit: what it still needs will change the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build_time_seconds: Option<i64>,
+    /// False if a prerequisite is missing. The tech tree tells which.
+    available: bool,
+}
+
+impl BuildOption {
+    fn new(unit: Unit, build_time_seconds: Option<i64>) -> Self {
+        let spec = unit.spec();
+        Self {
+            ship_type: camel_case(unit.key()),
+            class: unit.class(),
+            max_per_planet: spec.max_per_location,
+            metal: spec.cost.metal,
+            crystal: spec.cost.crystal,
+            deuterium: spec.cost.deuterium,
+            build_time_seconds,
+            available: build_time_seconds.is_some(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BuildOptionsQuery {
+    /// Also list units with missing prerequisites, after the others.
+    #[serde(default)]
+    locked: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,7 +213,11 @@ async fn build_options_handler(
     Path(planet_id): Path<String>,
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
+    query: Result<Query<BuildOptionsQuery>, QueryRejection>,
 ) -> Response {
+    let Ok(Query(query)) = query else {
+        return bad_request("locked must be true or false");
+    };
     let Some(database) = database else {
         return repository_unavailable();
     };
@@ -191,23 +225,20 @@ async fn build_options_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    match unit_options(&context) {
-        Ok(options) => success(
-            options
-                .into_iter()
-                .map(|option| BuildOption {
-                    ship_type: camel_case(option.unit.key()),
-                    class: option.unit.class(),
-                    max_per_planet: option.unit.spec().max_per_location,
-                    metal: option.cost.metal,
-                    crystal: option.cost.crystal,
-                    deuterium: option.cost.deuterium,
-                    build_time_seconds: option.build_time_seconds,
-                })
-                .collect::<Vec<_>>(),
-        ),
-        Err(error) => catalog_error(error),
-    }
+    let open = match unit_options(&context) {
+        Ok(options) => options,
+        Err(error) => return catalog_error(error),
+    };
+    let locked = Unit::ALL
+        .iter()
+        .filter(|unit| query.locked && open.iter().all(|option| option.unit != **unit))
+        .map(|unit| BuildOption::new(*unit, None));
+    success(
+        open.iter()
+            .map(|option| BuildOption::new(option.unit, Some(option.build_time_seconds)))
+            .chain(locked)
+            .collect::<Vec<_>>(),
+    )
 }
 
 async fn build_preview_handler(

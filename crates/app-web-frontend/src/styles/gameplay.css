@@ -89,7 +89,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-reason .icon { width: 1rem; height: 1rem; margin-block-start: .15rem; }
 .order-card.is-locked { background: var(--deck); border-style: dashed; }
 .order-card.is-locked .order-icon { color: var(--muted); box-shadow: none; }
-.requirements { display: grid; gap: .2rem; font-size: var(--text-s); }
+.requirements { display: grid; align-content: start; gap: .2rem; font-size: var(--text-s); }
 .requirements li { display: flex; align-items: start; gap: var(--space-2); }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }

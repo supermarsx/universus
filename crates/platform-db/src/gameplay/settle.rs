@@ -899,6 +899,9 @@ pub(crate) async fn load_economy_settings(
 
 /// Bring all planets of a player up to date, in the order of their ids.
 /// Returns false if the player does not exist.
+///
+/// The list is read before the rows are locked. A planet that its owner gave up
+/// while this waited for it is no longer theirs, and the rest go on without it.
 pub(crate) async fn materialize_owned_planets(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -922,7 +925,10 @@ pub(crate) async fn materialize_owned_planets(
         .map_err(map_write_db_error)?;
     for row in planet_ids {
         let planet_id = row.get::<_, i32>("id");
-        lock_planet(transaction, user_id, planet_id, None).await?;
+        match lock_planet(transaction, user_id, planet_id, None).await {
+            Ok(_) | Err(GameplayWriteError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(true)
 }

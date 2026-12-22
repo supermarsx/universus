@@ -63,15 +63,16 @@
 
   /** What is missing for a building, technology or unit, from the tech tree. */
   const requirementName = (requirement) => (texts[`gameplay.tech.${ruleKey(requirement.id)}`] ? techName(requirement.id) : buildingName(requirement.id));
+  const requirementText = (item) => t('gameplay.requirement', { name: requirementName(item), level: numeric(item.level), current: numeric(item.currentLevel) });
   function requirementList(requirements, { onlyMissing = false } = {}) {
     const shown = requirements.filter((item) => !onlyMissing || !item.met);
     if (!shown.length) return '';
-    return `<ul class="requirements">${shown.map((item) => `<li class="${item.met ? 'is-met' : ''}">${icon(item.met ? 'check' : 'lock')}<span>${escapeHtml(t('gameplay.requirement', { name: requirementName(item), level: numeric(item.level), current: numeric(item.currentLevel) }))}</span></li>`).join('')}</ul>`;
+    return `<ul class="requirements">${shown.map((item) => `<li class="${item.met ? 'is-met' : ''}">${icon(item.met ? 'check' : 'lock')}<span>${escapeHtml(requirementText(item))}</span></li>`).join('')}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. */
   function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, seconds = 0, body = '', action = '', locked = false, key = '' }) {
-    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-price">${costList(cost, stock)}<span class="order-time">${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}</span></div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
+    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}</span>` : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;
@@ -150,8 +151,10 @@
     });
   }
 
-  const lockedCard = (symbol, node, title, about) => orderCard({
-    symbol, title, about, key: ruleKey(node.id), locked: true,
+  /** `option` has the price of a unit. */
+  const lockedCard = (symbol, node, title, about, option, stock) => orderCard({
+    symbol, title, about, key: ruleKey(node.id), locked: true, stock,
+    cost: option ? { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium } : null,
     badge: `<span class="status-chip locked">${escapeHtml(t('gameplay.locked'))}</span>`,
     body: requirementList(node.requirements, { onlyMissing: true })
   });

@@ -153,12 +153,26 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
             "{building}"
         );
     }
+    let of = |catalogue: &Value, kind: &str| {
+        let items = catalogue["data"].as_array().unwrap();
+        items
+            .iter()
+            .find(|item| item["buildingType"] == kind)
+            .unwrap()
+            .clone()
+    };
+    let bare = world.get(&world.owner, &world.path("buildings")).await.1;
+    assert_eq!(of(&bare, "shipyard")["refusalCode"], "needs_lunar_base");
+    assert!(of(&bare, "lunarBase").get("refusalCode").is_none());
     let build = |building: &str| {
         let (path, body) = (world.path("build"), json!({ "buildingType": building }));
         let world = &world;
         async move { world.post(&world.owner, &path, body).await }
     };
-    assert_eq!(build("roboticsFactory").await.0, StatusCode::CONFLICT);
+    let (status, refused) = build("roboticsFactory").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "needs_lunar_base");
+    assert_eq!(refused["error"], "This moon needs a lunar base first");
     let (status, order) = build("lunarBase").await;
     assert_eq!(status, StatusCode::OK, "{order}");
     assert_eq!(order["data"]["levelTarget"], 1);
@@ -174,6 +188,41 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
     let (status, refund) = world.post(&world.owner, &cancel, json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(refund["data"]["refundedMetal"], 20_000);
+
+    world
+        .set_moon("lunar_base = 2, moon_robotics_factory = 1")
+        .await;
+    let (_, some) = world.get(&world.owner, &world.path("buildings")).await;
+    let shipyard = of(&some, "shipyard");
+    assert_eq!(shipyard["refusalCode"], "missing_requirements");
+    assert_eq!(
+        shipyard["missingRequirements"],
+        json!([{ "id": "roboticsFactory", "level": 2, "currentLevel": 1 }])
+    );
+    let (status, refused) = build("shipyard").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["code"], "missing_requirements");
+    assert_eq!(
+        refused["missingRequirements"],
+        shipyard["missingRequirements"]
+    );
+    world
+        .set_moon("lunar_base = 1, moon_robotics_factory = 3")
+        .await;
+    let (status, refused) = build("lunarBase").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        (&refused["code"], &refused["limit"]),
+        (&json!("no_free_field"), &json!(4))
+    );
+    world
+        .set_moon("lunar_base = 10, moon_robotics_factory = 0")
+        .await;
+    let (_, refused) = build("lunarBase").await;
+    assert_eq!(
+        (&refused["code"], &refused["limit"]),
+        (&json!("lunar_base_complete"), &json!(10))
+    );
 
     // A moon's own factories count, not those of its planet.
     world.set_moon("lunar_base = 3, moon_shipyard = 1").await;

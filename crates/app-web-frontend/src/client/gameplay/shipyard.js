@@ -18,19 +18,19 @@
       const { planet } = await chosenPlanet(root);
       const at = `/api/shipyard/${id(planet.id)}`;
       const [options, queue, tree] = await Promise.all([
-        api(`${at}/build-options`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
+        api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
       ]);
       const stock = stockOf(planet);
       const held = new Map(presentUnits(view.held(planet)));
-      const open = new Map(options.map((option) => [ruleKey(option.shipType), option]));
+      const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
-      const ready = view.show.filter((key) => open.has(key));
-      const locked = view.show.filter((key) => !open.has(key) && nodes.has(key));
+      const ready = view.show.filter((key) => byKey.get(key)?.available);
+      const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       root.innerHTML = `
         ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
         ${view.note?.() ?? ''}
-        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(open.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
-        ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key))).join('')}</ul></section>` : ''}`;
+        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
+        ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`;
       wireUnitForms(root, options, (shipType, quantity) => send('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
       startCountdowns(root, soon(reloadView));

@@ -35,7 +35,10 @@
       $$('[data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
       wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
       wireOrder(root, '[data-build]', async (button) => {
-        const answer = await send(`${at}/build`, { buildingType: button.dataset.build });
+        const answer = await send(`${at}/build`, { buildingType: button.dataset.build }).catch((error) => {
+          error.message = moonRefusal(error.code, error.answer) || error.message;
+          throw error;
+        });
         return t('gameplay.moons.ordered', { name: buildingName(answer.itemType ?? button.dataset.build) });
       }, reload);
       wireCancel($('#panel-buildings', root), (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
@@ -46,6 +49,16 @@
       startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
+  }
+
+  /** Why a building cannot be ordered on a moon, from the code and facts of the gateway. */
+  function moonRefusal(code, { limit, missingRequirements = [] } = {}) {
+    const text = {
+      needs_lunar_base: () => t('gameplay.moons.needs_base'), lunar_base_complete: () => t('gameplay.moons.base_complete', { level: numeric(limit) }),
+      no_free_field: () => t('gameplay.moons.no_field', { count: numeric(limit) }), on_vacation: () => t('gameplay.moons.vacation'),
+      missing_requirements: () => listFormat.format(missingRequirements.map(requirementText)), unavailable: () => t('gameplay.moons.unavailable')
+    }[code];
+    return text ? text() : '';
   }
 
   const lockedPart = (symbol, title, text) => `<section class="panel empty-page">${icon(symbol)}<h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p></section>`;

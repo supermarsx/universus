@@ -112,6 +112,7 @@
     error.status = status;
     error.code = code || 'request_failed';
     error.retryAfter = retryAfter;
+    error.answer = payload || {};
     return error;
   }
 
