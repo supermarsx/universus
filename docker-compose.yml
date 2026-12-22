@@ -7,6 +7,11 @@ x-hardened-service: &hardened-service
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  # Docker keeps logs without a limit by itself. The scheduler alone writes some
+  # 300 MB a day while nobody plays.
+  logging:
+    driver: json-file
+    options: {max-size: "50m", max-file: "5"}
 
 x-auth-verifier-environment: &auth-verifier-environment
   <<: *runtime-environment

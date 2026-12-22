@@ -31,6 +31,15 @@ impl World {
     async fn create() -> Self {
         let db = TestDatabase::create().await;
         let (app, client) = (router(&db), db.client().await);
+        // 40 launches at once are a race here, not a flood. Set before the first
+        // request, because the gateway keeps what it has read for a while.
+        client
+            .batch_execute(
+                "UPDATE config_parameters SET current_value = '1000'
+                 WHERE parameter_key = 'fleet.launches_per_hour'",
+            )
+            .await
+            .unwrap();
         let owner = sign_in(&db, "Owner", "superadmin").await;
         let dora = sign_in(&db, "Dora", "player").await;
         let emil = sign_in(&db, "Emil", "player").await;
@@ -67,9 +76,6 @@ impl World {
                  WHERE parameter_key = 'combat.noob_protection_enabled';
                  UPDATE config_parameters SET current_value = '50'
                  WHERE parameter_key = 'fleet.max_active_per_planet';
-                 -- 40 launches at once are a race here, not a flood.
-                 UPDATE config_parameters SET current_value = '1000'
-                 WHERE parameter_key = 'fleet.launches_per_hour';
                  -- Every player on the place of their number, with no production.
                  UPDATE planets SET galaxy = 1, system = 1, position = place.number,
                      metal = 2000000, crystal = 2000000, deuterium = 2000000,
