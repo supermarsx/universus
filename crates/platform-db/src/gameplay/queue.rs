@@ -30,8 +30,8 @@ use super::shipyard::deliver_units;
 use super::site::{lock_site, lock_site_row, Site};
 use super::types::{
     describe_db_error, map_write_db_error, parse_id, GameplayCancelledOrder, GameplayCompletion,
-    GameplayCompletionKind, GameplayFailedOrder, GameplayProcessResult, GameplayQueueInput,
-    GameplayQueueRow, GameplayWriteError,
+    GameplayCompletionKind, GameplayDelayedOrder, GameplayFailedOrder, GameplayProcessResult,
+    GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
 };
 use super::{buildings::complete_building, score::change_score};
 use crate::{notify, Database, DbResult, NotificationInput};
@@ -381,7 +381,56 @@ impl Database {
         self.failed_orders_of(None, limit).await
     }
 
-    /// The same, of some universes. `None` for all.
+    /// Open orders that went wrong and are tried again, for staff: the one
+    /// due first comes first. `None` for all universes.
+    pub async fn delayed_orders_of(
+        &self,
+        universes: Option<&[i64]>,
+        limit: i64,
+    ) -> DbResult<Vec<GameplayDelayedOrder>> {
+        let limit = limit.clamp(1, 500);
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let mut delayed = Vec::new();
+        for kind in GameplayCompletionKind::ALL {
+            let [item, ..] = kind.columns();
+            let rows = client
+                .query(
+                    &format!(
+                        "SELECT {ORDER_KEY}, {item} AS item, q.attempts,
+                                COALESCE(q.failure_reason, 'unknown') AS reason,
+                                EXTRACT(EPOCH FROM q.next_attempt_at)::BIGINT AS next_attempt_at
+                         FROM {source}
+                         WHERE q.status IN ('queued', 'waiting')
+                           AND (q.attempts > 0 OR q.next_attempt_at IS NOT NULL)
+                           AND ($2::BIGINT[] IS NULL
+                                OR COALESCE(m.universe_id, p.universe_id) = ANY($2))
+                         ORDER BY {due_at}, q.id LIMIT $1",
+                        source = kind.source(),
+                        due_at = kind.due_at(),
+                    ),
+                    &[&limit, &universes],
+                )
+                .await
+                .map_err(|error| describe_db_error(&error))?;
+            delayed.extend(rows.iter().map(|row| {
+                let key = OrderKey::from_row(kind, row);
+                GameplayDelayedOrder {
+                    kind,
+                    id: key.id.to_string(),
+                    user_id: key.user_id.to_string(),
+                    planet_id: key.planet_id.to_string(),
+                    moon_id: key.site.moon_id().map(|id| id.to_string()),
+                    item_type: row.get("item"),
+                    attempts: row.get("attempts"),
+                    next_attempt_at_unix: row.get("next_attempt_at"),
+                    reason: row.get("reason"),
+                }
+            }));
+        }
+        Ok(delayed)
+    }
+
+    /// The failed orders of some universes. `None` for all.
     pub async fn failed_orders_of(
         &self,
         universes: Option<&[i64]>,
@@ -493,7 +542,16 @@ async fn process_queue(
             handled.push(key.id);
             let settled = match settle_order(client, key).await {
                 Ok(settled) => settled,
-                Err(GameplayWriteError::Retryable(_)) => Settled::Nothing,
+                Err(GameplayWriteError::Retryable(reason)) => {
+                    // Someone else held the site. The next pass tries again.
+                    tracing::warn!(
+                        queue = kind.table(),
+                        order_id = key.id,
+                        reason,
+                        "a due order waits for the next pass"
+                    );
+                    Settled::Nothing
+                }
                 Err(error) => {
                     let failed = recover_order(client, key, &describe(error)).await;
                     if client.is_closed() {
@@ -634,7 +692,7 @@ async fn recover_order(
     let Some(attempts) = attempts else {
         return Ok(Settled::Nothing);
     };
-    tracing::warn!(
+    tracing::error!(
         queue = key.kind.table(),
         order_id = key.id,
         attempts,
@@ -1048,16 +1106,18 @@ async fn start_next_building(
         Err(error) => error,
     };
     run("ROLLBACK TO SAVEPOINT next_building").await?;
-    tracing::error!(?site, error = %describe(error), "a waiting building did not start");
+    let reason = describe(error);
+    tracing::error!(?site, error = %reason, "a waiting building did not start");
     transaction
         .execute(
             &format!(
                 "UPDATE construction_queue
-                 SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second'
+                 SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second',
+                     failure_reason = $3
                  WHERE {here} AND status = 'waiting'",
                 here = site.orders()
             ),
-            &[&site.id(), &(START_RETRY_SECONDS as f64)],
+            &[&site.id(), &(START_RETRY_SECONDS as f64), &reason],
         )
         .await
         .map(|_| ())

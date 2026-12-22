@@ -915,6 +915,23 @@ async fn a_failed_order_is_listed_and_paid_back_once() {
     let listed = site.read("/api/admin/orders/failed", &boss).await;
     assert_eq!(listed["orders"][0]["orderId"], order.to_string());
     assert_eq!(listed["orders"][0]["refunded"], false);
+    assert_eq!(listed["delayed"], json!([]));
+    site.run(&format!(
+        "INSERT INTO construction_queue
+            (planet_id, location_type, building_type, level, start_time, end_time, metal_cost,
+             crystal_cost, deuterium_cost, status, paid, attempts, next_attempt_at, failure_reason)
+         VALUES ({}, 'planet', 'solar_plant', 1, now(), now(), 75, 30, 0, 'queued', TRUE, 2,
+                 now() + INTERVAL '20 seconds', 'disk full')",
+        ada.planet_id
+    ))
+    .await;
+    let listed = site.read("/api/admin/orders/failed", &boss).await;
+    let delayed = &listed["delayed"][0];
+    assert_eq!(delayed["planetId"], ada.planet_id.to_string());
+    assert_eq!(delayed["item"], "solar_plant");
+    assert_eq!(delayed["attempts"], 2);
+    assert_eq!(delayed["failure"], "disk full");
+    assert!(delayed["nextAttemptAtUnix"].is_i64());
     let metal = format!(
         "SELECT metal::BIGINT FROM planets WHERE id = {}",
         ada.planet_id
