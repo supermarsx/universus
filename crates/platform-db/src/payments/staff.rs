@@ -4,9 +4,10 @@ use adapter_provider_payments::{Gateways, Provider};
 use serde_json::{json, Value};
 
 use super::checkout::{read_limits, read_packs};
+use super::flow::refund_room;
 use super::{
-    gateway_problem, mode_key, read_record, PaymentLimit, PaymentOrderRow, PaymentPack,
-    PaymentSettings, PurchaseError, ORDER_COLUMNS,
+    gateway_problem, mode_key, PaymentLimit, PaymentOrderRow, PaymentPack, PaymentSettings,
+    PurchaseError, ORDER_COLUMNS,
 };
 use crate::premium::{PremiumItem, ITEM_COLUMNS};
 use crate::Database;
@@ -118,7 +119,7 @@ impl Database {
         let row = client
             .query_opt(
                 &format!(
-                    "SELECT {ORDER_COLUMNS}, record, checkout_id, payment_id, country::TEXT AS country,
+                    "SELECT {ORDER_COLUMNS}, checkout_id, payment_id, country::TEXT AS country,
                             terms, shard_id
                      FROM payment_orders WHERE id = $1"
                 ),
@@ -126,7 +127,9 @@ impl Database {
             )
             .await?
             .ok_or(PurchaseError::NotFound)?;
-        let record = read_record(&row)?;
+        let room = refund_room(&**client, order_id, None)
+            .await?
+            .ok_or(PurchaseError::NotFound)?;
         let history: Value = client
             .query_one(
                 "SELECT jsonb_build_object(
@@ -165,7 +168,7 @@ impl Database {
         detail["country"] = json!(row.get::<_, Option<String>>("country"));
         detail["terms"] = row.get("terms");
         detail["shardId"] = json!(row.get::<_, String>("shard_id"));
-        detail["refundable"] = json!(record.refundable().minor());
+        detail["refundable"] = json!(room.left.max(0));
         Ok((PaymentOrderRow::read(&row), detail))
     }
 

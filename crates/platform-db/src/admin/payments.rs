@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use adapter_provider_payments::{Currency, Money, PaymentRecord};
+use adapter_provider_payments::{Currency, Money};
 use platform_auth::Permission;
 use serde_json::{json, Value};
 use tokio_postgres::types::Json;
 use tokio_postgres::GenericClient;
 
 use super::{Done, Work};
+use crate::payments::refund_room;
 use crate::premium::tell;
 use crate::{PaymentLimit, PaymentPack, PaymentSettings, StaffError, StaffTarget};
 
@@ -138,19 +139,20 @@ impl PaymentChange {
 }
 
 async fn refund(work: &Work<'_>, order_id: i64, amount_minor: i64) -> Result<Done, StaffError> {
-    let order = work
-        .transaction
+    // Refunds of one order follow one another, and are counted only after the
+    // lock is there.
+    work.transaction
         .query_opt(
-            "SELECT record, status,
-                    (SELECT COALESCE(SUM(amount_minor), 0)::BIGINT FROM payment_refunds
-                     WHERE order_id = payment_orders.id AND state = 'requested') AS waiting
-             FROM payment_orders WHERE id = $1 FOR UPDATE",
+            "SELECT id FROM payment_orders WHERE id = $1 FOR UPDATE",
             &[&order_id],
         )
         .await?
         .ok_or(StaffError::NotFound)?;
-    let record: Json<PaymentRecord> = order.try_get("record")?;
-    let left = record.0.refundable().minor() - order.get::<_, i64>("waiting");
+    let order = refund_room(work.transaction, order_id, None)
+        .await
+        .map_err(|error| StaffError::Database(error.to_string()))?
+        .ok_or(StaffError::NotFound)?;
+    let left = order.left;
     if amount_minor <= 0 {
         return Err(StaffError::Invalid("amount"));
     }
@@ -168,7 +170,7 @@ async fn refund(work: &Work<'_>, order_id: i64, amount_minor: i64) -> Result<Don
         .await?
         .get("id");
     Ok(Done::new(
-        json!({ "status": order.get::<_, String>("status"), "refundable": left }),
+        json!({ "status": order.status, "refundable": left }),
         json!({ "refundId": refund, "orderId": order_id, "amount": amount_minor,
                 "refundable": left - amount_minor }),
     ))
@@ -181,6 +183,7 @@ async fn review(work: &Work<'_>, order_id: i64, approve: bool) -> Result<Done, S
             "UPDATE payment_orders
              SET review = CASE WHEN $2 THEN 'approved' ELSE 'refused' END, reviewed_by = $3,
                  status = CASE WHEN $2 THEN status ELSE 'cancelled' END,
+                 can_be_paid = can_be_paid AND $2,
                  next_check_at = CASE WHEN $2 THEN now() + INTERVAL '7 days' END,
                  updated_at = now()
              WHERE id = $1 AND review = 'waiting' RETURNING user_id",

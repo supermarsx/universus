@@ -17,7 +17,7 @@ mod work;
 use std::fmt;
 
 use adapter_provider_payments::{
-    Gateways, Mode, Money, Off, PaymentError, PaymentRecord, Provider,
+    Gateways, Mode, Money, Off, PaymentError, PaymentRecord, PaymentStatus, Provider,
 };
 use serde_json::{json, Value};
 use tokio_postgres::types::Json;
@@ -233,6 +233,21 @@ fn read_record(row: &Row) -> Result<PaymentRecord, PurchaseError> {
     row.try_get::<_, Json<PaymentRecord>>("record")
         .map(|record| record.0)
         .map_err(PurchaseError::from)
+}
+
+/// The record together with the stored `status` and `can_be_paid`. Orders that
+/// staff refused, or that were given up before this was written into the
+/// record, are cancelled there too, so that no notice opens them again.
+fn read_order_record(row: &Row) -> Result<PaymentRecord, PurchaseError> {
+    let mut record = read_record(row)?;
+    let is_open = matches!(
+        record.status(),
+        PaymentStatus::Created | PaymentStatus::Pending | PaymentStatus::Failed
+    );
+    if is_open && row.try_get::<_, &str>("status")? == PaymentStatus::Cancelled.as_str() {
+        record.mark_cancelled(row.try_get("can_be_paid")?);
+    }
+    Ok(record)
 }
 
 /// For people: `9.99`, or `500` for a currency without a minor unit.
