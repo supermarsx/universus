@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use deadpool_postgres::Transaction;
 use game_antiabuse::{
     alliance_treasury, automation, one_sided_trade, passages, pushing, shared_access, Finding,
-    LedgerLine, Mode, Movement, Rule, RuleKey, SharedAccess, Trades, Transfers,
+    LedgerLine, Mode, Movement, Rule, RuleAction, RuleKey, SharedAccess, Trades, Transfers,
 };
 use game_marketplace::Resource;
 use serde_json::json;
@@ -69,7 +69,7 @@ async fn record(
     };
     // What the rule itself made less severe is for a person to judge.
     let action = if finding.severity < rule.severity && rule.action.bans() {
-        game_antiabuse::RuleAction::Flag
+        RuleAction::Flag
     } else {
         rule.action
     };
@@ -507,16 +507,22 @@ impl Database {
             };
             seen.daily_production_value = production;
             if let Some(mut finding) = one_sided_trade(rule, seen) {
-                // Given by the bot, received by the person.
+                // Given by the bot, received by the person. A bot that trades badly
+                // is our own mistake, so this is only noted: it opens no case, and
+                // without one it cannot count towards a ban.
+                let mut rule = rule.clone();
                 if row.get("from_bot") {
                     finding.evidence["fromBot"] = json!(true);
+                    finding.severity = 1;
+                    rule.action = RuleAction::Note;
+                    rule.strong_evidence = false;
                 }
                 let about = About {
                     universe_id: row.get("universe_id"),
                     user_id,
                     other_id: row.get("other_id"),
                 };
-                record(transaction, rule, &about, &finding, pass).await?;
+                record(transaction, &rule, &about, &finding, pass).await?;
             }
         }
         Ok(())

@@ -11,7 +11,7 @@ use platform_db::{StaffActor, StaffError};
 use serde::Serialize;
 
 use crate::accounts::AccountRepository;
-use crate::auth_guard::{refusal, BearerToken};
+use crate::auth_guard::{refusal, shard_accounts, BearerToken, RefusalCode};
 use crate::response::{service_unavailable, Rejection};
 use crate::routes::staff_view::{is_view, view_refusal, STAFF_ADMISSION_PATH, VIEW_HEADER};
 use crate::routes::POLICY_GROUPS;
@@ -176,14 +176,36 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         return next.run(request).await;
     }
 
+    let staff_route = matches!(
+        rule.policy,
+        ActorPolicy::Admin | ActorPolicy::SuperAdmin | ActorPolicy::AdminOrService { .. }
+    );
     if let Err(refusal) = request.extract_parts::<BearerToken>().await {
+        if staff_route && refusal.status() == StatusCode::FORBIDDEN {
+            let code = refusal
+                .extensions()
+                .get::<RefusalCode>()
+                .map_or("permission_denied", |code| code.0);
+            let refused = RefusedStaffRequest::of(&request, &matched_path, token_claims(&request));
+            if let Some(refused) = refused {
+                refused.note_after_guard(code).await;
+            }
+        }
         return refused_by_guard(refusal);
     }
 
     let Some(claims) = request.extensions().get::<platform_auth::Claims>() else {
         return authorization_response(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
+    let refused_staff = || {
+        staff_route
+            .then(|| RefusedStaffRequest::of(&request, &matched_path, Some(claims.clone())))
+            .flatten()
+    };
     let Some(role) = ActorRole::from_claim(&claims.role) else {
+        if let Some(refused) = refused_staff() {
+            refused.note("permission_denied").await;
+        }
         return authorization_response(StatusCode::FORBIDDEN, "Forbidden");
     };
 
@@ -210,13 +232,14 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     };
 
     if !allowed {
+        // Player routes stay out of the staff log: an account there is nobody's
+        // colleague, and somebody else's planet is no staff function.
+        if let Some(refused) = refused_staff() {
+            refused.note("permission_denied").await;
+        }
         return authorization_response(StatusCode::FORBIDDEN, "Forbidden");
     }
     let is_view = is_view(claims);
-    let staff_route = matches!(
-        rule.policy,
-        ActorPolicy::Admin | ActorPolicy::SuperAdmin | ActorPolicy::AdminOrService { .. }
-    );
     // A session of the admin site does not play, so whoever gets hold of its
     // cookie cannot do anything as the player.
     let from_staff_site = request
@@ -237,10 +260,10 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         let Some(accounts) = extensions.get::<AccountRepository>() else {
             return service_unavailable("Staff changes are unavailable");
         };
-        let address = extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|peer| peer.0.ip().to_string());
-        if let Err(refused) = admit_staff_change(accounts, claims, address, &route).await {
+        let template = format!("{} {matched_path}", request.method());
+        let address = client_address(&request);
+        let admitted = admit_staff_change(accounts, claims, address, &template, &route).await;
+        if let Err(refused) = admitted {
             return refused.into_response();
         }
     }
@@ -255,16 +278,75 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     response
 }
 
-fn carries_view(request: &Request<Body>) -> bool {
+fn client_address(request: &Request<Body>) -> Option<String> {
     request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0.ip().to_string())
+}
+
+/// A staff request on its way to the record of refusals (ADM-014). The caller
+/// is refused in every case.
+struct RefusedStaffRequest {
+    accounts: AccountRepository,
+    claims: platform_auth::Claims,
+    address: Option<String>,
+    template: String,
+    path: String,
+}
+
+impl RefusedStaffRequest {
+    fn of(
+        request: &Request<Body>,
+        template: &str,
+        claims: Option<platform_auth::Claims>,
+    ) -> Option<Self> {
+        let method = request.method();
+        Some(Self {
+            accounts: request.extensions().get::<AccountRepository>()?.clone(),
+            claims: claims?,
+            address: client_address(request),
+            template: format!("{method} {template}"),
+            path: format!("{method} {}", request.uri().path()),
+        })
+    }
+
+    async fn note(self, code: &str) {
+        // Accounts in memory exist in tests only, without a log.
+        if let Ok(database) = self.accounts.durable() {
+            database
+                .note_refused_caller(&self.claims, self.address, &self.template, &self.path, code)
+                .await;
+        }
+    }
+
+    /// The guard refused a live session, and then nothing has looked for the
+    /// shard of the account yet.
+    async fn note_after_guard(mut self, code: &str) {
+        match shard_accounts(&self.accounts, &self.claims).await {
+            Ok(Some(accounts)) => {
+                self.accounts = accounts;
+                self.note(code).await;
+            }
+            Ok(None) => {}
+            Err(cause) => {
+                tracing::error!(%cause, route = self.template, "a refused staff request was not recorded");
+            }
+        }
+    }
+}
+
+fn token_claims(request: &Request<Body>) -> Option<platform_auth::Claims> {
+    let token = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(platform_auth::extract_bearer_token)
-        .and_then(|token| {
-            platform_auth::validate_token(&platform_auth::AuthConfig::from_env(), token).ok()
-        })
-        .is_some_and(|claims| is_view(&claims))
+        .and_then(platform_auth::extract_bearer_token)?;
+    platform_auth::validate_token(&platform_auth::AuthConfig::from_env(), token).ok()
+}
+
+fn carries_view(request: &Request<Body>) -> bool {
+    token_claims(request).is_some_and(|claims| is_view(&claims))
 }
 
 /// A change by staff needs a sign-in proof of the last minutes and is put on
@@ -273,6 +355,7 @@ pub(crate) async fn admit_staff_change(
     accounts: &AccountRepository,
     claims: &platform_auth::Claims,
     address: Option<String>,
+    template: &str,
     route: &str,
 ) -> Result<(), Rejection> {
     let unavailable = || service_unavailable("Staff changes are unavailable");
@@ -287,7 +370,7 @@ pub(crate) async fn admit_staff_change(
     };
     let actor = StaffActor::session(user_id, session_id, address);
     database
-        .admit_staff_request(&actor, route)
+        .admit_staff_request(&actor, template, route)
         .await
         .map_err(|refused| {
             if refused.status() == 503 {

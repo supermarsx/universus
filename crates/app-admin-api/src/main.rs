@@ -143,11 +143,22 @@ async fn serve() -> Result<()> {
         .await
         .context("creating the address of the admin site")?;
     let limiter = platform_policy::RateLimiter::from_env().map_err(anyhow::Error::msg)?;
+    let evidence_key = match std::env::var("COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64") {
+        Ok(key) if !key.trim().is_empty() => Some(
+            platform_db::CommunicationEvidenceKey::from_base64(&key)
+                .map_err(|error| anyhow::anyhow!("{error}"))?,
+        ),
+        _ => {
+            tracing::warn!("without COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 no failed message can be queued again");
+            None
+        }
+    };
     let app = build_router(
         AppState::new(database)
             .with_proxies(proxies)
             .with_limiter(limiter)
-            .with_review(Review::from_environment()),
+            .with_review(Review::from_environment())
+            .with_evidence_key(evidence_key),
     );
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));

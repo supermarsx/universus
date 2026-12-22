@@ -38,6 +38,23 @@
     });
   }
 
+  /**
+   * Runs a change that needs a recent proof of identity, and asks for the proof
+   * if the last one is old. A provider takes the player away and back to `next`,
+   * where they press the button again. `null` if the change did not happen.
+   */
+  async function withIdentity(change, next) {
+    try { return await change(); }
+    catch (error) { if (error.code !== 'step_up_required') throw error; }
+    const { linked, hasPassword } = await api('/api/auth/oauth/links');
+    if (hasPassword) return await confirmPassword() ? change() : null;
+    const usable = linked.find((provider) => provider.available);
+    if (!usable) throw new Error(t('shell.error.password_not_set'));
+    const go = await confirmAction({ title: t('account.sign_in.confirm_title'), text: t('account.sign_in.confirm_at', { name: usable.label }), confirm: t('public.provider.continue', { name: usable.label }) });
+    if (go) await openProvider('/api/auth/oauth/confirm', usable.id, next);
+    return null;
+  }
+
   /** The result of coming back from a provider is in the address, once. */
   function takeProviderResult() {
     const query = new URLSearchParams(window.location.search);

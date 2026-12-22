@@ -949,6 +949,22 @@ async fn rules_leave_bots_alone_but_see_people_who_live_on_them() {
         yard.text(found).await,
         format!("{} {} true", person.id, bot.id)
     );
+    // The bots reckon with the prices of the rule, and never give more than they
+    // get by them (`decisions.rs`), so by themselves they make no such trade.
+    assert_eq!(
+        adapter_provider_bot::WORTH,
+        game_marketplace::Resource::ALL.map(game_marketplace::Resource::unit_value)
+    );
+    // Only a note: a bot that trades badly is our own mistake.
+    assert_eq!(
+        yard.text(
+            "SELECT severity || ' ' || action || ' ' || is_strong || ' '
+                    || (case_id IS NULL) || ' ' || (SELECT COUNT(*) FROM moderation_cases)
+             FROM antiabuse_findings"
+        )
+        .await,
+        "1 note false true 0"
+    );
 
     // The other way round it is about the one who loses, as between people.
     yard.run("DELETE FROM antiabuse_findings; DELETE FROM market_listings")

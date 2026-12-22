@@ -39,10 +39,12 @@ name = "adapter-provider-email"
 version = "0.1.0"
 dependencies = [
  "lettre",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tokio-rustls 0.26.4",
  "ureq",
  "url",
  "zeroize",

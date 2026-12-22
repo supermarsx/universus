@@ -62,7 +62,10 @@ missing there is taken from en-US. The language is `users.language`.
   ends as `dead`.
 - A receiver that the mail server refuses for good (`5.1.1` and the like) is
   blocked at once.
-- Staff can queue a dead message again, once, with a reason. It is audited.
+- Staff with `monitoring:read` see dead messages at
+  `GET /api/admin/deliveries/dead`, without text or address. With
+  `monitoring:write` and a recent sign-in proof they can queue one again, once,
+  with a reason: `POST /api/admin/deliveries/dead/:id/requeue`. It is audited.
 
 ## SMS costs
 
@@ -80,11 +83,12 @@ code allows five tries within ten minutes.
 | `PUBLIC_SITE_URL` | gateway, email | Address of the site in links; never taken from a request |
 | `AUTH_ACTION_TOKEN_KEY` | gateway, email | Key of the links; the same value |
 | `COMMUNICATION_PHONE_CODE_KEY` | gateway, SMS | Key of the codes; the same value |
-| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | gateway, email, SMS | Key of the digests; the same value |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | gateway, email, SMS, admin API | Key of the digests; the same value |
 | `SHARD_ID` | gateway, email | Name of the shard in unsubscribe links |
 | `EMAIL_PROVIDER_URL` | email | `smtps://host:465`, `smtp://host:587` (STARTTLS is required) or an `https://` JSON endpoint |
 | `EMAIL_FROM` | email | Sender, for SMTP |
 | `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | email | Login, for SMTP |
+| `EMAIL_SMTP_CA_FILE` | email | PEM file with the certificates of a private authority. The mail server must then have a certificate of that authority; public ones are no longer accepted. Certificate checks cannot be switched off |
 | `EMAIL_PROVIDER_BEARER_TOKEN` | email | For the JSON endpoint |
 | `EMAIL_WEBHOOK_SECRET` | gateway | Signs reports about emails |
 | `SMS_PROVIDER_URL` | SMS | `https://api.twilio.com` or a JSON endpoint |

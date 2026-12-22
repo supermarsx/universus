@@ -5,7 +5,8 @@
   const privacyVersionConflict = (error) => error?.code === 'privacy_version_conflict' || error?.status === 409;
 
   async function privacyDownload(requestId) {
-    const grant = await api(`/api/privacy/requests/${encodeURIComponent(requestId)}/delivery`, { method: 'POST' });
+    const grant = await withIdentity(() => api(`/api/privacy/requests/${encodeURIComponent(requestId)}/delivery`, { method: 'POST' }), '/account/privacy');
+    if (!grant) return false;
     let deliveryToken = String(grant.token || '');
     try {
       const response = await fetch(`${apiPrefix}/api/privacy/requests/${encodeURIComponent(requestId)}/download`, {
@@ -95,10 +96,11 @@
     const reload = () => loadPrivacy(root);
     loading(root, 'Loading privacy and communication controls…');
     try {
-      const [requests, consentCollection, communications] = await Promise.all([
+      const [requests, consentCollection, communications, { hasPassword }] = await Promise.all([
         api('/api/privacy/requests?limit=50'),
         api('/api/privacy/consents'),
-        api('/api/privacy/communications')
+        api('/api/privacy/communications'),
+        api('/api/auth/oauth/links')
       ]);
       const notice = root._privacyNotice;
       root._privacyNotice = '';
@@ -112,7 +114,7 @@
             <form class="privacy-action-card" data-privacy-request="export"><h3>Export my data</h3><p>Prepare an encrypted account export for short-lived, one-time JSON delivery.</p><button type="submit">Request export</button><p class="form-feedback" role="status" aria-live="polite"></p></form>
             <form class="privacy-action-card privacy-correction-card" data-privacy-request="correction"><h3>Correct my data</h3><p>Submit only the fields that need correction. Values are encrypted before the reviewed request is stored.</p><label>New username (optional)<input name="username" autocomplete="username" minlength="3" maxlength="32"></label><label>New email (optional)<input name="email" type="email" autocomplete="email" maxlength="254"></label><label>New phone in E.164 form (optional)<input name="phoneNumber" type="tel" autocomplete="tel" maxlength="16" placeholder="+441234567890"></label><label class="privacy-clear-phone"><input name="clearPhone" type="checkbox"> Remove my phone number</label><label>Type <code>APPLY MY CORRECTIONS</code><input name="confirmation" autocomplete="off" required></label><button type="submit">Submit encrypted correction</button><p class="form-feedback" role="status" aria-live="polite"></p></form>
             <form class="privacy-action-card danger-zone" data-privacy-request="restriction"><h3>Restrict my account</h3><p>Stops nonessential processing and communication and invalidates active access when applied.</p><label>Type <code>RESTRICT MY ACCOUNT</code><input name="confirmation" autocomplete="off" required></label><button type="submit" class="secondary">Request restriction</button><p class="form-feedback" role="status" aria-live="polite"></p></form>
-            <form class="privacy-action-card danger-zone" data-privacy-request="erasure"><h3>Erase my account</h3><p>Starts the cooling-off, legal review, dual approval, and access-invalidation lifecycle. This is not immediate deletion.</p><label>Type <code>ERASE MY ACCOUNT</code><input name="confirmation" autocomplete="off" required></label><label>Your password<input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label><button type="submit" class="secondary">Request erasure</button><p class="form-feedback" role="status" aria-live="polite"></p></form>
+            <form class="privacy-action-card danger-zone" data-privacy-request="erasure"><h3>Erase my account</h3><p>Starts the cooling-off, legal review, dual approval, and access-invalidation lifecycle. This is not immediate deletion.</p><label>Type <code>ERASE MY ACCOUNT</code><input name="confirmation" autocomplete="off" required></label>${hasPassword ? '<label>Your password<input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>' : ''}<button type="submit" class="secondary">Request erasure</button><p class="form-feedback" role="status" aria-live="polite"></p></form>
           </div>
         </section>
         <section class="privacy-request-layout"><article class="panel"><div class="panel-heading"><div><span class="eyebrow">Durable history</span><h2>My privacy requests</h2></div><span class="count-badge">${formatNumber(requests.length)}</span></div><div class="privacy-request-list">${requests.length ? requests.map(privacyRequestMarkup).join('') : '<div class="empty-state compact">No privacy requests have been created for this account.</div>'}</div></article><aside class="panel privacy-detail" id="privacy-request-detail" aria-live="polite"><div class="empty-state">Select a request to inspect its immutable timeline and cancellation state.</div></aside></section>
@@ -154,7 +156,8 @@
         withButtonLock(button, async () => {
           feedback(form, 'Recording your request…');
           try {
-            await api('/api/privacy/requests', { method: 'POST', body: jsonBody({ requestType, idempotencyKey: privacyIdempotencyKey(root, requestType), ...(confirmation ? { confirmation } : {}), ...(requestType === 'erasure' ? { password: form.elements.password.value } : {}), ...(changes ? { changes } : {}) }) });
+            const recorded = await withIdentity(() => api('/api/privacy/requests', { method: 'POST', body: jsonBody({ requestType, idempotencyKey: privacyIdempotencyKey(root, requestType), ...(confirmation ? { confirmation } : {}), ...(form.elements.password ? { password: form.elements.password.value } : {}), ...(changes ? { changes } : {}) }) }), '/account/privacy');
+            if (!recorded) return feedback(form, '');
             delete root._privacyRequestKeys[requestType];
             root._privacyNotice = { message: `${pretty(requestType)} request recorded.`, error: false };
             await reload();
@@ -170,7 +173,7 @@
           const note = $('.privacy-delivery-note', card);
           if (note) note.classList.remove('is-error');
           try {
-            await privacyDownload(button.dataset.privacyDownload);
+            if (await privacyDownload(button.dataset.privacyDownload) === false) return;
             root._privacyNotice = { message: 'Your one-time JSON export was delivered.', error: false };
           } catch (error) {
             if (note) {
@@ -241,6 +244,7 @@
         });
       }));
       finish(root);
+      takeProviderResult();
     } catch (error) { failure(root, error, reload); }
   }
 

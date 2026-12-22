@@ -339,6 +339,9 @@ services:
       PORT: 3001
       REDIS_URL: redis://redis:6379
       MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
+      # The same as for rust-api-gateway. Without it staff cannot queue a message
+      # again that could not be delivered.
+      COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:-}
       # Opinions of a language model on anti-cheat cases, off by default.
       ANTICHEAT_LLM_PROVIDER: ${ANTICHEAT_LLM_PROVIDER:-off}
       ANTICHEAT_LLM_API_KEY: ${ANTICHEAT_LLM_API_KEY:-}
@@ -545,6 +548,7 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_SMTP_USERNAME: ${EMAIL_SMTP_USERNAME:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_SMTP_CA_FILE: ${EMAIL_SMTP_CA_FILE:-}
       EMAIL_PROVIDER_BEARER_TOKEN: ${EMAIL_PROVIDER_BEARER_TOKEN:-}
       EMAIL_PROVIDER_KEY: ${EMAIL_PROVIDER_KEY:-}
       EMAIL_PROVIDER_TIMEOUT_SECONDS: ${EMAIL_PROVIDER_TIMEOUT_SECONDS:-15}

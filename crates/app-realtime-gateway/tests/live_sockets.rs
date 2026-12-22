@@ -490,6 +490,68 @@ async fn sockets_close_soon_after_the_session_ends() {
 }
 
 /// What a merge does to the sessions of its source, without an event for each.
+/// IDN-005: seven days without a verified address, then nothing until it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_past_the_verification_limit_loses_its_socket() {
+    let world = World::new().await;
+    let gateway = Gateway::start(world.database.clone(), None).await;
+    let http = |player: &Player| {
+        hyper::Request::get(format!("http://{}/api/realtime/channels", gateway.address))
+            .header("authorization", format!("Bearer {}", player.token))
+            .body(hyper::Body::empty())
+            .unwrap()
+    };
+    let ask = |request| async move {
+        hyper::Client::new()
+            .request(request)
+            .await
+            .unwrap()
+            .status()
+    };
+    // The time runs out by itself, which nobody writes down; and staff or a
+    // changed setting move it.
+    for (name, sooner) in [("Clock", "2 seconds"), ("Moved", "-1 seconds")] {
+        let player = world.player(name).await;
+        world
+            .run(&format!(
+                "UPDATE users SET email_verified = FALSE WHERE id = {}",
+                player.id
+            ))
+            .await;
+        let mut socket = gateway.open(&player).await;
+        // Until then everything arrives, also what it is told about the limit.
+        world.notice(&player).await;
+        socket.event("notification.created").await;
+        let limit = format!(
+            "UPDATE users SET verification_due_at = now() + interval '{sooner}' WHERE id = {}",
+            player.id
+        );
+        world.run(&limit).await;
+        assert_eq!(
+            socket.close_code(Duration::from_secs(5)).await,
+            Some(1008),
+            "{name}"
+        );
+        match gateway.try_open(&player).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 403, "{name}"),
+            Err(error) => panic!("{name}: {error}"),
+            Ok(_) => panic!("{name}: subscribed again"),
+        }
+        assert_eq!(ask(http(&player)).await, StatusCode::FORBIDDEN);
+
+        world
+            .run(&format!(
+                "UPDATE users SET email_verified = TRUE WHERE id = {}",
+                player.id
+            ))
+            .await;
+        let mut socket = gateway.open(&player).await;
+        world.notice(&player).await;
+        socket.event("notification.created").await;
+        assert_eq!(ask(http(&player)).await, StatusCode::OK);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_event_checks_every_session_of_a_universe() {
     let world = World::new().await;
