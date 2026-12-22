@@ -1,11 +1,381 @@
-//! Payments. Built by C2.
+//! Buying Dark Matter with money. The buyer's return from the gateway's page
+//! proves nothing: only a verified webhook or an answer of the gateway does.
 
-use axum::Router;
+use std::sync::{Arc, OnceLock};
 
-use crate::authorization::RouteAuthorization;
+use adapter_provider_payments::{
+    environment_setting, Gateways, Locale, Mode, Money, Provider, WebhookRequest,
+};
+use axum::body::Bytes;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, Path, Query};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use platform_db::{
+    decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentOrderInput,
+    PaymentOrderRow, PurchaseError,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-pub const POLICIES: &[RouteAuthorization] = &[];
+use super::shop::{email_unverified, player, Page};
+use crate::accounts::AccountRepository;
+use crate::auth_guard::{refusal, AuthUser};
+use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, not_found, service_unavailable, success, Rejection};
+
+const UNAVAILABLE: &str = "Purchases are unavailable";
+const MAX_WEBHOOK_BYTES: usize = 1024 * 1024;
+const PAGE: i64 = 50;
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/payments/offer", ActorPolicy::Player),
+    rule!("GET", "/api/payments/orders", ActorPolicy::Player),
+    rule!("POST", "/api/payments/orders", ActorPolicy::Player),
+    rule!("GET", "/api/payments/orders/:id", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/payments/orders/:id/checkout",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/payments/orders/:id/check",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/payments/orders/:id/cancel",
+        ActorPolicy::Player
+    ),
+    // The gateways sign these.
+    rule!(
+        "POST",
+        "/api/webhooks/payments/:provider",
+        ActorPolicy::Public
+    ),
+];
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/payments/offer", get(offer_handler))
+        .route("/api/payments/orders", get(orders_handler))
+        .route("/api/payments/orders", post(create_order_handler))
+        .route("/api/payments/orders/:id", get(order_handler))
+        .route("/api/payments/orders/:id/checkout", post(checkout_handler))
+        .route("/api/payments/orders/:id/check", post(check_handler))
+        .route("/api/payments/orders/:id/cancel", post(cancel_handler))
+        .merge(
+            Router::new()
+                .route("/api/webhooks/payments/:provider", post(webhook_handler))
+                .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BYTES)),
+        )
+}
+
+type Handled = Result<Response, Rejection>;
+/// Tests hand in local gateways. Otherwise those of the environment serve.
+type Configured = Option<Extension<Arc<Gateways>>>;
+
+fn gateways(configured: Configured) -> Arc<Gateways> {
+    static SHARED: OnceLock<Arc<Gateways>> = OnceLock::new();
+    configured.map_or_else(
+        || {
+            SHARED
+                .get_or_init(|| {
+                    Arc::new(Gateways::from_settings(
+                        environment_setting,
+                        &platform_auth::runtime_environment(),
+                    ))
+                })
+                .clone()
+        },
+        |Extension(gateways)| gateways,
+    )
+}
+
+fn site_url() -> Result<String, Rejection> {
+    platform_auth::public_site_url().map_err(|error| {
+        tracing::error!(%error, "purchases need the address of the site");
+        service_unavailable(UNAVAILABLE).into()
+    })
+}
+
+fn connected(database: Option<Database>) -> Result<Database, Rejection> {
+    database.ok_or_else(|| service_unavailable(UNAVAILABLE).into())
+}
+
+fn failed(error: PurchaseError) -> Rejection {
+    match error {
+        PurchaseError::Invalid(what) => bad_request(&format!("Invalid {what}")),
+        PurchaseError::NotFound => not_found("Not found"),
+        PurchaseError::EmailUnverified => return email_unverified(),
+        PurchaseError::Refused(code) => refusal(
+            StatusCode::CONFLICT,
+            code,
+            match code {
+                "provider_unavailable" | "live_payments_incomplete" => {
+                    "This way to pay is not available"
+                }
+                "terms_not_accepted" => "The terms must be accepted",
+                "delivery_not_accepted" => "The immediate delivery must be accepted",
+                "too_young" => "You must have the minimum age",
+                "country_not_served" => "Purchases are not possible in this country",
+                "currency_not_supported" => "This way to pay does not take this currency",
+                "daily_limit" => "The limit for one day is reached",
+                "monthly_limit" => "The limit for one month is reached",
+                "checkout_expired" => "The time to pay is over; place a new order",
+                _ => "This is not possible for this order",
+            },
+        ),
+        PurchaseError::Gateway(error) => {
+            tracing::warn!(%error, "a payment gateway did not do what was asked");
+            refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "provider_error",
+                "The payment provider does not answer; try again",
+            )
+        }
+        PurchaseError::Database(error) => {
+            tracing::error!(%error, "a purchase failed");
+            service_unavailable(UNAVAILABLE)
+        }
+    }
+    .into()
+}
+
+fn price_json(minor: i64, currency: &str) -> Value {
+    let text = currency
+        .parse()
+        .ok()
+        .and_then(|currency| Money::new(minor, currency).ok())
+        .map(decimal_amount);
+    json!({ "currency": currency, "amountMinor": minor, "amount": text })
+}
+
+fn order_json(order: &PaymentOrderRow) -> Value {
+    json!({
+        "id": order.id,
+        "reference": order.reference,
+        "pack": order.pack,
+        "darkMatter": order.dark_matter,
+        "price": price_json(order.amount_minor, &order.currency),
+        "provider": order.provider,
+        "isTest": !order.is_live,
+        "status": order.status,
+        "review": order.review,
+        "credited": order.credited,
+        "createdAt": order.created_at_unix,
+        "paidAt": order.paid_at_unix,
+    })
+}
+
+fn checkout_json(checkout: &PaymentCheckout) -> Value {
+    json!({ "order": order_json(&checkout.order), "redirectUrl": checkout.redirect_url })
+}
+
+async fn offer_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    configured: Configured,
+) -> Handled {
+    player(&user)?;
+    let offer = connected(database)?
+        .payment_offer(&gateways(configured))
+        .await
+        .map_err(failed)?;
+    Ok(success(json!({
+        "packs": offer.packs.iter().map(|pack| json!({
+            "code": pack.code,
+            "darkMatter": pack.dark_matter,
+            "prices": pack.prices.iter()
+                .map(|(currency, minor)| price_json(*minor, currency))
+                .collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "providers": offer.providers.iter().map(|(provider, mode)| json!({
+            "provider": provider.as_str(),
+            "isTest": *mode == Mode::Test,
+        })).collect::<Vec<_>>(),
+        "limits": offer.limits.iter().map(|limit| json!({
+            "currency": limit.currency,
+            "dailyMinor": limit.daily_minor,
+            "monthlyMinor": limit.monthly_minor,
+        })).collect::<Vec<_>>(),
+        "seller": offer.settings.seller(),
+        "allowedCountries": offer.settings.allowed_countries,
+        "minimumAge": offer.settings.minimum_age,
+        "termsVersion": offer.settings.terms_version,
+    })))
+}
+
+async fn orders_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Query(page): Query<Page>,
+) -> Handled {
+    let orders = connected(database)?
+        .payment_orders_of(player(&user)?, page.before, PAGE)
+        .await
+        .map_err(failed)?;
+    Ok(success(orders.iter().map(order_json).collect::<Vec<_>>()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OrderRequest {
+    command_id: String,
+    pack: String,
+    currency: String,
+    provider: String,
+    country: String,
+    accept_terms: bool,
+    accept_immediate_delivery: bool,
+    confirm_age: bool,
+    locale: Locale,
+}
+
+/// The body has no amount: the price is the server's.
+async fn create_order_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Extension(accounts): Extension<AccountRepository>,
+    configured: Configured,
+    body: Result<Json<OrderRequest>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid order"))?;
+    let provider = input
+        .provider
+        .parse::<Provider>()
+        .map_err(|_| bad_request("Invalid provider"))?;
+    let shard = accounts.shard().cloned();
+    let checkout = connected(database)?
+        .create_payment_order(
+            &gateways(configured),
+            &site_url()?,
+            shard.as_ref().map_or("primary", |shard| shard.shard_id()),
+            player(&user)?,
+            &PaymentOrderInput {
+                command_id: input.command_id,
+                pack: input.pack,
+                currency: input.currency,
+                provider,
+                country: input.country,
+                accepts_terms: input.accept_terms,
+                accepts_immediate_delivery: input.accept_immediate_delivery,
+                is_old_enough: input.confirm_age,
+                locale: input.locale,
+            },
+        )
+        .await
+        .map_err(failed)?;
+    Ok(success(checkout_json(&checkout)))
+}
+
+async fn order_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(order): Path<i64>,
+) -> Handled {
+    let order = connected(database)?
+        .payment_order(player(&user)?, order)
+        .await
+        .map_err(failed)?;
+    Ok(success(order_json(&order)))
+}
+
+#[derive(Deserialize)]
+struct CheckoutRequest {
+    locale: Locale,
+}
+
+/// Goes to the gateway's page again, or for the first time after a review.
+async fn checkout_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(order): Path<i64>,
+    configured: Configured,
+    body: Result<Json<CheckoutRequest>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid checkout"))?;
+    let checkout = connected(database)?
+        .open_payment_checkout(
+            &gateways(configured),
+            &site_url()?,
+            player(&user)?,
+            order,
+            input.locale,
+        )
+        .await
+        .map_err(failed)?;
+    Ok(success(checkout_json(&checkout)))
+}
+
+/// For the page that the buyer returns to: asks the gateway.
+async fn check_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(order): Path<i64>,
+    configured: Configured,
+) -> Handled {
+    let order = connected(database)?
+        .check_own_payment_order(&gateways(configured), player(&user)?, order)
+        .await
+        .map_err(failed)?;
+    Ok(success(order_json(&order)))
+}
+
+async fn cancel_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(order): Path<i64>,
+    configured: Configured,
+) -> Handled {
+    let order = connected(database)?
+        .cancel_payment_order(&gateways(configured), player(&user)?, order)
+        .await
+        .map_err(failed)?;
+    Ok(success(order_json(&order)))
+}
+
+async fn webhook_handler(
+    Path(provider): Path<String>,
+    Extension(database): Extension<Option<Database>>,
+    Extension(accounts): Extension<AccountRepository>,
+    configured: Configured,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Handled {
+    let provider = provider
+        .parse::<Provider>()
+        .map_err(|_| not_found("Not found"))?;
+    let databases: Vec<Database> = match accounts.several_shards() {
+        Some(router) => router
+            .shards()
+            .iter()
+            .map(|shard| shard.database().clone())
+            .collect(),
+        None => vec![connected(database)?],
+    };
+    let headers: Vec<(String, String)> = headers
+        .iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+        .collect();
+    receive_payment_webhook(
+        &databases,
+        &gateways(configured),
+        provider,
+        WebhookRequest {
+            headers: &headers,
+            body: &body,
+        },
+    )
+    .await
+    .map_err(|refused| {
+        let status =
+            StatusCode::from_u16(refused.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+        refusal(status, "webhook_refused", "The webhook was refused")
+    })?;
+    // Adyen may insist on this text; the others only read the status.
+    Ok("[accepted]".into_response())
 }

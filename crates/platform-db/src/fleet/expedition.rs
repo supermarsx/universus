@@ -6,9 +6,9 @@ use super::arrival::{destroy_fleet_ships, set_fleet_cargo};
 use super::config::load_fleet_server_config;
 use super::notices::notify_fleet_owner;
 use super::types::{
-    cargo_that_fits, db_error_text, hold_of, short_phase_seed, ArrivalDisposition, ClaimedMission,
+    cargo_that_fits, hold_of, short_phase_seed, ArrivalDisposition, ClaimedMission,
 };
-use crate::DbResult;
+use crate::{post_dark_matter, DbResult};
 
 const LARGEST_DARK_MATTER_FIND: u64 = 255;
 
@@ -135,16 +135,17 @@ pub(crate) async fn resolve_expedition(
         }
         Outcome::DarkMatter => {
             let amount = roll(mission, b"expedition-size", LARGEST_DARK_MATTER_FIND) as i32 + 1;
-            let updated = transaction
-                .execute(
-                    "UPDATE users SET dark_matter = dark_matter + $2
-                     WHERE universe_id = $1 AND id = $3",
-                    &[&mission.universe_id, &amount, &mission.user_id],
-                )
-                .await
-                .map_err(db_error_text)?;
-            if updated != 1 {
-                return Err("expedition owner is missing".to_string());
+            let found = post_dark_matter(
+                transaction,
+                mission.universe_id,
+                mission.user_id,
+                i64::from(amount),
+                "expedition",
+                &mission.id.to_string(),
+            )
+            .await?;
+            if !found {
+                return Err("the expedition found Dark Matter before".to_string());
             }
             (
                 "The expedition found Dark Matter.",

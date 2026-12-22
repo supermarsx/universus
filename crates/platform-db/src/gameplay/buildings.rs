@@ -22,7 +22,7 @@ use super::types::{
     building_fits, map_write_db_error, parse_id, parse_optional_id, GameplayCompletionKind,
     GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
 };
-use crate::{load_balance_settings, Database, DbResult};
+use crate::{load_balance_settings, premium_bonuses, Database, DbResult};
 
 /// Open orders of one player on planets, and on one moon. The time of a waiting
 /// order includes everything before it.
@@ -153,7 +153,12 @@ impl Database {
         }) {
             return Err(GameplayWriteError::QueueBusy);
         }
-        let limit = stock.economy.max_building_queue;
+        // The Commander of the premium shop (PRM-004).
+        let more = premium_bonuses(&*transaction, user_id)
+            .await
+            .map_err(map_write_db_error)?
+            .building_queue;
+        let limit = stock.economy.max_building_queue + more;
         if open.len() as i64 >= i64::from(limit) {
             return Err(GameplayWriteError::Conflict(format!(
                 "The building queue of a {} holds at most {limit} orders",

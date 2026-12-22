@@ -19,3 +19,7 @@ axum = "0.6"
 # many minutes; checks for overflow and debug assertions stay on.
 [profile.dev.package.game-planet-visuals]
 opt-level = 3
+
+# Tests make a fresh RSA key for the fake PayPal; unoptimised that takes long.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3

@@ -17,8 +17,10 @@ game-galaxy = { path = "../game-galaxy" }
 game-marketplace = { path = "../game-marketplace" }
 game-messaging = { path = "../game-messaging" }
 game-moon = { path = "../game-moon" }
+game-premium = { path = "../game-premium" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
+adapter-provider-payments = { path = "../adapter-provider-payments" }
 base64 = "0.22"
 hmac = "0.12"
 rand = "0.8"
@@ -29,5 +31,6 @@ tracing = { workspace = true }
 zeroize = "1.8"
 
 [dev-dependencies]
+adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
 tokio = { workspace = true }
 platform-testkit = { path = "../platform-testkit" }

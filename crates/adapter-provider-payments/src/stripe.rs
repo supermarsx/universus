@@ -441,7 +441,7 @@ impl PaymentGateway for StripeGateway {
         let found = match &notice.subject {
             Subject::Checkout(session) => self.read_session(session).await.map(Some),
             Subject::Payment(payment) => self.read_payment(payment).await,
-            Subject::Facts(_) => Err(PaymentError::Unsupported),
+            Subject::Facts(_) | Subject::Report(_) => Err(PaymentError::Unsupported),
         };
         crate::finish_resolve(self, notice, found)
     }

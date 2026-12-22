@@ -11,6 +11,7 @@ mod figures;
 mod fleets;
 mod holdings;
 mod mutes;
+mod payments;
 mod players;
 mod settings;
 mod views;
@@ -27,6 +28,7 @@ use tokio_postgres::Transaction;
 pub use bans::*;
 pub use cases::*;
 pub use figures::*;
+pub use payments::*;
 pub use players::*;
 pub use settings::*;
 pub use views::*;
@@ -206,6 +208,8 @@ pub enum StaffChange {
     EndView {
         view_id: i64,
     },
+    /// The shop and payments with money.
+    Payment(PaymentChange),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,6 +285,7 @@ impl StaffChange {
             Self::UpdateIncident { .. } => "incident.update",
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
+            Self::Payment(change) => change.name(),
         }
     }
 
@@ -313,6 +318,7 @@ impl StaffChange {
             | Self::EndMaintenance { .. } => Permission::UniverseManage,
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
+            Self::Payment(change) => change.permission(),
         }
     }
 
@@ -351,6 +357,7 @@ impl StaffChange {
                     }
                 )
             }
+            Self::Payment(change) => change.is_destructive(),
             _ => false,
         }
     }
@@ -525,6 +532,7 @@ impl StaffChange {
                     .await?;
                 owned("view", view_id.to_string(), row)
             }
+            Self::Payment(change) => change.target(&**client).await,
         }
     }
 
@@ -619,6 +627,7 @@ impl StaffChange {
             } => settings::update_incident(work, *incident_id, incident).await,
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
+            Self::Payment(change) => change.apply(work).await,
         }
     }
 }

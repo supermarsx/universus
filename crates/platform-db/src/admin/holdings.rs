@@ -10,6 +10,7 @@ use crate::gameplay::buildings::no_room_for;
 use crate::gameplay::queue::add_resources;
 use crate::gameplay::settings::scale_price;
 use crate::gameplay::site::{lock_site, Site};
+use crate::premium::{post_entry, NewEntry};
 use crate::{change_score, check_unit_capacity, GameplayCompletionKind, StaffError};
 
 /// Far more than anybody owns, and far from the end of the columns.
@@ -348,45 +349,33 @@ pub(super) async fn adjust_dark_matter(
     if amount == 0 {
         return Err(StaffError::Invalid("nothing_to_change"));
     }
-    let row = work
+    let before: i32 = work
         .transaction
         .query_opt(
-            "SELECT COALESCE(dark_matter, 0) AS balance, universe_id
-             FROM users WHERE id = $1 FOR NO KEY UPDATE",
+            "SELECT dark_matter FROM users WHERE id = $1 FOR NO KEY UPDATE",
             &[&user_id],
         )
         .await?
-        .ok_or(StaffError::NotFound)?;
-    let before: i32 = row.get("balance");
+        .ok_or(StaffError::NotFound)?
+        .get("dark_matter");
     let after = before
         .checked_add(amount)
         .ok_or(StaffError::Invalid("amount"))?;
-    if after < 0 {
+    // A balance that a refund made negative can still be raised.
+    if after < 0 && amount < 0 {
         return Err(StaffError::Conflict("below_zero"));
     }
-    work.transaction
-        .execute(
-            "UPDATE users SET dark_matter = $2 WHERE id = $1",
-            &[&user_id, &after],
-        )
-        .await?;
-    let entry: i64 = work
-        .transaction
-        .query_one(
-            "INSERT INTO dark_matter_ledger
-                (universe_id, user_id, amount, balance_after, kind, reason, staff_id)
-             VALUES ($1, $2, $3, $4, 'staff_adjustment', $5, $6) RETURNING id",
-            &[
-                &row.get::<_, i64>("universe_id"),
-                &user_id,
-                &amount,
-                &after,
-                &work.reason,
-                &work.staff_id,
-            ],
-        )
+    let entry = NewEntry {
+        user_id,
+        amount,
+        kind: "staff_adjustment",
+        reference: None,
+        note: Some(work.reason),
+        staff_id: Some(work.staff_id),
+    };
+    let posted = post_entry(work.transaction, &entry)
         .await?
-        .get("id");
+        .ok_or(StaffError::NotFound)?;
     tell_player(
         work.transaction,
         user_id,
@@ -398,6 +387,6 @@ pub(super) async fn adjust_dark_matter(
     .await?;
     Ok(Done::new(
         json!({"darkMatter": before}),
-        json!({"darkMatter": after, "ledgerEntryId": entry}),
+        json!({"darkMatter": after, "ledgerEntryId": posted.id}),
     ))
 }

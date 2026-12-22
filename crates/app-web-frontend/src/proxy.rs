@@ -39,9 +39,34 @@ const SIGNED_ROUTES: &[(Method, &str)] = &[
     (Method::POST, "api/communications/unsubscribe"),
     (Method::POST, "api/webhooks/email"),
     (Method::POST, "api/webhooks/sms"),
+    (Method::POST, "api/webhooks/payments/stripe"),
+    (Method::POST, "api/webhooks/payments/paypal"),
+    (Method::POST, "api/webhooks/payments/adyen"),
+    (Method::POST, "api/webhooks/payments/mollie"),
 ];
 const MAX_SIGNED_BODY: usize = 16 * 1024;
-const SIGNATURE_HEADERS: [&str; 2] = ["x-universus-signature", "x-twilio-signature"];
+/// Notices of payment gateways hold a whole order.
+const MAX_PAYMENT_NOTICE: usize = 1024 * 1024;
+const SIGNATURE_HEADERS: [&str; 8] = [
+    "x-universus-signature",
+    "x-twilio-signature",
+    "stripe-signature",
+    "paypal-auth-algo",
+    "paypal-cert-url",
+    "paypal-transmission-id",
+    "paypal-transmission-sig",
+    "paypal-transmission-time",
+];
+/// Adyen signs in with a name and password as well.
+const ADYEN_ROUTE: &str = "api/webhooks/payments/adyen";
+
+fn max_signed_body(path: &str) -> usize {
+    if path.starts_with("api/webhooks/payments/") {
+        MAX_PAYMENT_NOTICE
+    } else {
+        MAX_SIGNED_BODY
+    }
+}
 
 fn is_signed_route(method: &Method, path: &str) -> bool {
     SIGNED_ROUTES
@@ -79,7 +104,7 @@ pub(crate) async fn gateway_proxy_handler(
         return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Method is not supported");
     }
     let signed = is_signed_route(&method, &path);
-    if signed && body.len() > MAX_SIGNED_BODY {
+    if signed && body.len() > max_signed_body(&path) {
         return proxy_error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large");
     }
     if !signed && !mutation_origin_allowed(&method, &headers, state.secure_cookies) {
@@ -138,6 +163,11 @@ pub(crate) async fn gateway_proxy_handler(
         for name in SIGNATURE_HEADERS {
             if let Some(value) = headers.get(name) {
                 request = request.header(name, value.as_bytes());
+            }
+        }
+        if path == ADYEN_ROUTE {
+            if let Some(value) = headers.get(AUTHORIZATION) {
+                request = request.header(reqwest::header::AUTHORIZATION, value.as_bytes());
             }
         }
         None
@@ -478,7 +508,7 @@ mod tests {
                 String::from_utf8_lossy(&text),
                 format!("POST /{path}?token=t authorization=none cookie=none signature=sig")
             );
-            let large = Body::from(vec![b'a'; MAX_SIGNED_BODY + 1]);
+            let large = Body::from(vec![b'a'; max_signed_body(path) + 1]);
             let refused = send("POST", path, large).await.unwrap();
             assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
         }
@@ -490,12 +520,59 @@ mod tests {
             ("POST", "api/webhooks/email/more"),
             ("POST", "api/webhooks"),
             ("POST", "api/webhooks/other"),
+            ("POST", "api/webhooks/payments"),
+            ("POST", "api/webhooks/payments/other"),
+            ("POST", "api/webhooks/payments/stripe/more"),
+            ("POST", "api/payments/orders"),
             ("POST", "api/communications/unsubscribe2"),
             ("POST", "api/account/phone"),
             ("DELETE", "api/account/phone"),
         ] {
             let answer = send(method, path, Body::empty()).await.unwrap();
             assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_notices_keep_their_signature() {
+        let gateway = Router::new().fallback(|request: Request<Body>| async move {
+            let mut names: Vec<_> = request
+                .headers()
+                .iter()
+                .filter(|(_, value)| value.as_bytes() == b"proof")
+                .map(|(name, _)| name.to_string())
+                .collect();
+            names.sort();
+            names.join(" ")
+        });
+        let server =
+            axum::Server::bind(&([127, 0, 0, 1], 0).into()).serve(gateway.into_make_service());
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{}", server.local_addr());
+        tokio::spawn(server);
+        let app = build_router_with_state(state);
+        for (path, expected) in [("stripe", ""), ("adyen", "authorization ")] {
+            let mut request = Request::post(format!("/game-api/api/webhooks/payments/{path}"))
+                .header("Host", "universus.test")
+                .header("Authorization", "proof")
+                .header("X-Other", "proof");
+            for name in &SIGNATURE_HEADERS[2..] {
+                request = request.header(*name, "proof");
+            }
+            let answer = app
+                .clone()
+                .oneshot(request.body(Body::from("{}")).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            let text = hyper::body::to_bytes(answer.into_body()).await.unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&text),
+                format!(
+                    "{expected}paypal-auth-algo paypal-cert-url paypal-transmission-id \
+                     paypal-transmission-sig paypal-transmission-time stripe-signature"
+                )
+            );
         }
     }
 
