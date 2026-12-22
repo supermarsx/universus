@@ -1247,13 +1247,16 @@ async fn one_poisoned_row_does_not_stop_the_others() {
         .unwrap();
 }
 
-/// Keeps what is logged while it is the subscriber of a thread.
-#[derive(Clone, Default)]
-struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+thread_local! {
+    static LOGGED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keeps what each thread logs, for the test that runs on it.
+struct Logged;
 
 impl std::io::Write for Logged {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        LOGGED.with_borrow_mut(|logged| logged.extend_from_slice(bytes));
         Ok(bytes.len())
     }
 
@@ -1279,17 +1282,15 @@ async fn a_fault_while_settling_is_logged_and_shown_and_loses_nothing() {
     )
     .await;
 
-    let logged = Logged::default();
-    let writer = logged.clone();
-    let subscriber = tracing_subscriber::fmt()
+    // For all threads: a subscriber of one thread can miss a line that another
+    // thread reached first without one.
+    tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
+        .with_writer(|| Logged)
+        .init();
     let pass = database.process_due_gameplay_queues(10).await.unwrap();
-    drop(guard);
     assert_eq!(pass, Default::default(), "neither completed nor given up");
-    let log = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    let log = String::from_utf8(LOGGED.take()).unwrap();
     let line = log
         .lines()
         .find(|line| line.contains("an order could not be completed"))
