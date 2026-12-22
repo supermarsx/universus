@@ -1,160 +1,58 @@
-//! Moon destruction (RIP) requests.
+//! Destroying a moon ("RIP"), as far as it can be known before the battle.
+//!
+//! The attempt itself is part of a fleet mission: `fleet::combat` resolves it
+//! and `fleet::moon_hooks` ends the moon.
 
-use crate::{Database, DbResult};
+use game_moon::mechanics::{deathstar_loss_percent, destroy_chance_percent};
 
-#[derive(Clone)]
-pub struct RipDestroyRequestRow {
-    pub id: i64,
-    pub mission_id: String,
-    pub source_moon_id: i64,
-    pub target_moon_id: i64,
-    pub num_deathstars: i32,
-    pub speed_percent: f64,
-    pub status: String,
-    pub requested_at_unix: i64,
-}
+use crate::{load_balance_settings, Database, DbResult};
 
-#[derive(Clone)]
-pub struct RipDestroyRequestCreateInput {
-    pub mission_id: String,
-    pub source_moon_id: i64,
-    pub target_moon_id: i64,
-    pub num_deathstars: i32,
-    pub speed_percent: f64,
-    pub status: String,
-    pub requested_at_unix: i64,
-}
-
-#[derive(Clone)]
-pub struct RipDestroyRequestUpsert {
-    pub mission_id: String,
-    pub source_moon_id: i64,
-    pub target_moon_id: i64,
-    pub num_deathstars: i32,
-    pub speed_percent: f64,
-    pub status: String,
-    pub requested_at_unix: i64,
+/// What a destroy mission would face, before the battle (MOO-045).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoonDestructionOdds {
+    pub diameter: i32,
+    pub destroy_chance_percent: f64,
+    /// For each deathstar, if the moon survives.
+    pub deathstar_loss_percent: f64,
 }
 
 impl Database {
-    pub async fn queue_rip_attack(
+    /// The chance and the risk of a destroy mission at a moon in the player's
+    /// universe. Only the diameter counts, which the map shows.
+    pub async fn moon_destruction_odds(
         &self,
-        input: RipDestroyRequestCreateInput,
-    ) -> DbResult<RipDestroyRequestRow> {
+        viewer_id: &str,
+        (galaxy, system, position): (i32, i32, i32),
+        deathstars: i64,
+    ) -> DbResult<Option<MoonDestructionOdds>> {
+        let Ok(viewer_id) = viewer_id.parse::<i32>() else {
+            return Ok(None);
+        };
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_one(
-                "INSERT INTO rip_destroy_requests
-                    (mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 RETURNING id, mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix",
-                &[
-                    &input.mission_id,
-                    &input.source_moon_id,
-                    &input.target_moon_id,
-                    &input.num_deathstars,
-                    &input.speed_percent,
-                    &input.status,
-                    &input.requested_at_unix,
-                ],
-            )
+        let rules = load_balance_settings(&**client)
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_rip_destroy_request_row(&row))
-    }
-
-    pub async fn upsert_rip_attack(
-        &self,
-        input: RipDestroyRequestUpsert,
-    ) -> DbResult<RipDestroyRequestRow> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let row = client
-            .query_one(
-                "INSERT INTO rip_destroy_requests
-                    (mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (mission_id) DO UPDATE SET
-                    source_moon_id = EXCLUDED.source_moon_id,
-                    target_moon_id = EXCLUDED.target_moon_id,
-                    num_deathstars = EXCLUDED.num_deathstars,
-                    speed_percent = EXCLUDED.speed_percent,
-                    status = EXCLUDED.status,
-                    requested_at_unix = EXCLUDED.requested_at_unix,
-                    updated_at = now()
-                 RETURNING id, mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix",
-                &[
-                    &input.mission_id,
-                    &input.source_moon_id,
-                    &input.target_moon_id,
-                    &input.num_deathstars,
-                    &input.speed_percent,
-                    &input.status,
-                    &input.requested_at_unix,
-                ],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(map_rip_destroy_request_row(&row))
-    }
-
-    pub async fn rip_attack_by_mission_id(
-        &self,
-        mission_id: &str,
-    ) -> DbResult<Option<RipDestroyRequestRow>> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?
+            .moon;
         let row = client
             .query_opt(
-                "SELECT id, mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix
-                 FROM rip_destroy_requests
-                 WHERE mission_id = $1",
-                &[&mission_id],
+                "SELECT moon.diameter
+                 FROM moons AS moon
+                 JOIN users AS viewer
+                   ON viewer.id = $1 AND viewer.universe_id = moon.universe_id
+                 JOIN planets AS planet ON planet.id = moon.planet_id
+                 WHERE planet.galaxy = $2 AND planet.system = $3 AND planet.position = $4
+                   AND moon.destroyed_at IS NULL",
+                &[&viewer_id, &galaxy, &system, &position],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(row.map(|row| map_rip_destroy_request_row(&row)))
-    }
-
-    pub async fn list_rip_attacks(&self, limit: i64) -> DbResult<Vec<RipDestroyRequestRow>> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let safe_limit = limit.clamp(1, 500);
-        let rows = client
-            .query(
-                "SELECT id, mission_id, source_moon_id, target_moon_id, num_deathstars, speed_percent, status, requested_at_unix
-                 FROM rip_destroy_requests
-                 ORDER BY id DESC
-                 LIMIT $1",
-                &[&safe_limit],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| map_rip_destroy_request_row(&row))
-            .collect())
-    }
-
-    pub async fn delete_rip_attack(&self, mission_id: &str) -> DbResult<bool> {
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let affected = client
-            .execute(
-                "DELETE FROM rip_destroy_requests WHERE mission_id = $1",
-                &[&mission_id],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(affected > 0)
-    }
-}
-
-fn map_rip_destroy_request_row(row: &tokio_postgres::Row) -> RipDestroyRequestRow {
-    RipDestroyRequestRow {
-        id: row.get::<_, i64>("id"),
-        mission_id: row.get::<_, String>("mission_id"),
-        source_moon_id: row.get::<_, i64>("source_moon_id"),
-        target_moon_id: row.get::<_, i64>("target_moon_id"),
-        num_deathstars: row.get::<_, i32>("num_deathstars"),
-        speed_percent: row.get::<_, f64>("speed_percent"),
-        status: row.get::<_, String>("status"),
-        requested_at_unix: row.get::<_, i64>("requested_at_unix"),
+        Ok(row.map(|row| {
+            let diameter = row.get("diameter");
+            MoonDestructionOdds {
+                diameter,
+                destroy_chance_percent: destroy_chance_percent(deathstars, diameter, &rules),
+                deathstar_loss_percent: deathstar_loss_percent(diameter, &rules),
+            }
+        }))
     }
 }

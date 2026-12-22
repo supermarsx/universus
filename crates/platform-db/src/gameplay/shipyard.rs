@@ -1,6 +1,6 @@
 //! The queue of ships, defences and missiles.
 //!
-//! A planet builds one order at a time, unit after unit. Further orders wait
+//! A planet or moon builds one order at a time, unit after unit. Further orders wait
 //! and start when the one before them ends.
 
 use std::collections::BTreeMap;
@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use game_economy::{Unit, UnitClass};
 use tokio_postgres::Transaction;
 
-use super::defenses::check_unit_capacity;
+use super::defenses::{check_unit_capacity, rules_display_name};
 use super::queue::{
     deduct_resources, ensure_affordable, has_open_order, map_queue_insert_error, map_queue_row,
     start_next_order, validate_queue_input, Hopeless, Order,
 };
-use super::settle::lock_planet;
+use super::site::{lock_site, Site};
 use super::types::{
     lookup_column, map_write_db_error, parse_id, parse_optional_id, GameplayCompletionKind,
     GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
@@ -39,6 +39,22 @@ const OPEN_ORDERS: &str = "
     WHERE p.user_id = $1 AND q.location_type = 'planet'
       AND q.status IN ('queued', 'processing', 'waiting')
     ORDER BY q.planet_id, q.status = 'waiting', q.id";
+const OPEN_MOON_ORDERS: &str = "
+    SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
+           q.unit_type AS item_type, NULL::INTEGER AS target_level,
+           q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
+           CEIL(SUM(CASE WHEN q.status = 'waiting'
+                         THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
+                         ELSE GREATEST(0, EXTRACT(EPOCH FROM
+                                  q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP)))
+                    END) OVER (ORDER BY q.status = 'waiting', q.id))::BIGINT
+             AS finishes_in_seconds,
+           CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
+    FROM shipyard_queue q
+    JOIN moons m ON m.id = q.moon_id AND m.destroyed_at IS NULL
+    WHERE m.user_id = $1 AND m.id = $2 AND q.location_type = 'moon'
+      AND q.status IN ('queued', 'processing', 'waiting')
+    ORDER BY q.status = 'waiting', q.id";
 
 impl Database {
     pub async fn gameplay_shipyard_queue_for_user(
@@ -51,17 +67,54 @@ impl Database {
         self.query_gameplay_queue(OPEN_ORDERS, user_id).await
     }
 
+    /// Open unit orders of one moon of the player.
+    pub async fn moon_shipyard_queue(
+        &self,
+        user_id: &str,
+        moon_id: &str,
+    ) -> DbResult<Vec<GameplayQueueRow>> {
+        let (Some(user_id), Some(moon_id)) =
+            (parse_optional_id(user_id), parse_optional_id(moon_id))
+        else {
+            return Ok(Vec::new());
+        };
+        self.query_moon_queue(OPEN_MOON_ORDERS, user_id, moon_id)
+            .await
+    }
+
     /// Order ships, defences or missiles. The full price is taken now.
     pub async fn gameplay_enqueue_ships(
         &self,
         input: &GameplayQueueInput,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        let site = Site::Planet(parse_id(&input.planet_id)?);
+        self.enqueue_units(input, site).await
+    }
+
+    /// Order ships or defences on a moon. The planet of `input` is not looked
+    /// at.
+    pub async fn moon_enqueue_units(
+        &self,
+        moon_id: &str,
+        input: &GameplayQueueInput,
+    ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        let site = Site::Moon(parse_id(moon_id)?);
+        self.enqueue_units(input, site).await
+    }
+
+    async fn enqueue_units(
+        &self,
+        input: &GameplayQueueInput,
+        site: Site,
+    ) -> Result<GameplayQueueRow, GameplayWriteError> {
         validate_queue_input(input)?;
         let user_id = parse_id(&input.user_id)?;
-        let planet_id = parse_id(&input.planet_id)?;
         let unit = unit_by_key(&input.item_type).ok_or_else(|| {
             GameplayWriteError::Invalid(format!("unknown unit type: {}", input.item_type))
         })?;
+        if !site.can_build(unit) {
+            return Err(GameplayWriteError::Invalid(not_built_on_moons(unit)));
+        }
         if input.target_level.is_some() {
             return Err(GameplayWriteError::Invalid(
                 "shipyard queue cannot include target level".to_string(),
@@ -74,21 +127,22 @@ impl Database {
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        let planet = lock_planet(&transaction, user_id, planet_id, Some("missile_silo")).await?;
-        planet.refuse_vacation()?;
+        let silo = site.building_column("missile_silo");
+        let stock = lock_site(&transaction, user_id, site, silo).await?;
+        stock.refuse_vacation()?;
         let quantity = input
             .quantity
-            .filter(|quantity| (1..=planet.economy.max_units_per_order).contains(quantity))
+            .filter(|quantity| (1..=stock.economy.max_units_per_order).contains(quantity))
             .ok_or_else(|| {
                 GameplayWriteError::Invalid(format!(
                     "Quantity must be between 1 and {}",
-                    planet.economy.max_units_per_order
+                    stock.economy.max_units_per_order
                 ))
             })?;
         if has_open_order(
             &transaction,
             GameplayCompletionKind::Building,
-            planet_id,
+            site,
             Some("shipyard"),
         )
         .await?
@@ -97,49 +151,53 @@ impl Database {
                 "The shipyard is being upgraded".to_string(),
             ));
         }
-        let held = held_units(&transaction, planet_id).await?;
+        let held = held_units(&transaction, site).await?;
         let held = |unit: Unit| held.get(unit.key()).copied().unwrap_or(0);
         if held(unit) > highest_count(unit).saturating_sub(quantity) {
             return Err(GameplayWriteError::Invalid(
                 "unit inventory would overflow".to_string(),
             ));
         }
-        check_unit_capacity(unit, quantity, planet.current_level.unwrap_or(0), held)
+        check_unit_capacity(unit, quantity, stock.current_level.unwrap_or(0), held)
             .map_err(GameplayWriteError::Invalid)?;
 
         let row = transaction
             .query_one(
-                "SELECT COUNT(*) FILTER (WHERE status = 'waiting') AS waiting,
-                        COUNT(*) FILTER (WHERE status <> 'waiting') > 0 AS active
-                 FROM shipyard_queue
-                 WHERE location_type = 'planet' AND planet_id = $1
-                   AND status IN ('queued', 'processing', 'waiting')",
-                &[&planet_id],
+                &format!(
+                    "SELECT COUNT(*) FILTER (WHERE status = 'waiting') AS waiting,
+                            COUNT(*) FILTER (WHERE status <> 'waiting') > 0 AS active
+                     FROM shipyard_queue
+                     WHERE {here} AND status IN ('queued', 'processing', 'waiting')",
+                    here = site.orders()
+                ),
+                &[&site.id()],
             )
             .await
             .map_err(map_write_db_error)?;
         let waiting = row.get::<_, i64>("waiting");
         let must_wait = waiting > 0 || row.get::<_, bool>("active");
-        if must_wait && waiting >= planet.economy.max_waiting_unit_orders {
+        if must_wait && waiting >= stock.economy.max_waiting_unit_orders {
             return Err(GameplayWriteError::Conflict(format!(
                 "Only {} orders can wait in the shipyard",
-                planet.economy.max_waiting_unit_orders
+                stock.economy.max_waiting_unit_orders
             )));
         }
-        ensure_affordable(&planet, input)?;
-        deduct_resources(&transaction, planet_id, input).await?;
+        ensure_affordable(&stock, input)?;
+        deduct_resources(&transaction, site, input).await?;
 
         let duration = input.duration_seconds as f64;
         let status = if must_wait { "waiting" } else { "queued" };
+        let (planet_id, moon_id, location) = site.order_location();
         let id = transaction
             .query_one(
                 "INSERT INTO shipyard_queue
                     (planet_id, unit_type, quantity, start_time, end_time, next_unit_at,
-                     metal_cost, crystal_cost, deuterium_cost, energy_required, status)
+                     metal_cost, crystal_cost, deuterium_cost, energy_required, status,
+                     moon_id, location_type)
                  VALUES ($1, $2, $3::BIGINT, now(),
                          now() + ($8::DOUBLE PRECISION * INTERVAL '1 second'),
                          now() + ($8::DOUBLE PRECISION / $3::BIGINT * INTERVAL '1 second'),
-                         $4, $5, $6, $7, $9)
+                         $4, $5, $6, $7, $9, $10, $11)
                  RETURNING id::TEXT AS id",
                 &[
                     &planet_id,
@@ -151,22 +209,24 @@ impl Database {
                     &input.energy_required,
                     &duration,
                     &status,
+                    &moon_id,
+                    &location,
                 ],
             )
             .await
             .map_err(map_queue_insert_error)?
             .get::<_, String>("id");
         // Orders can wait behind one that ended outside this module.
-        start_next_order(
-            &transaction,
-            GameplayCompletionKind::Shipyard,
-            planet_id,
-            None,
-        )
-        .await?;
-        let queued = transaction
-            .query(OPEN_ORDERS, &[&user_id])
-            .await
+        start_next_order(&transaction, GameplayCompletionKind::Shipyard, site, None).await?;
+        let queued = match site {
+            Site::Planet(_) => transaction.query(OPEN_ORDERS, &[&user_id]).await,
+            Site::Moon(moon_id) => {
+                transaction
+                    .query(OPEN_MOON_ORDERS, &[&user_id, &moon_id])
+                    .await
+            }
+        };
+        let queued = queued
             .map_err(map_write_db_error)?
             .iter()
             .map(map_queue_row)
@@ -179,35 +239,38 @@ impl Database {
     }
 }
 
-/// Units on the planet plus those ordered and not yet delivered.
+/// Units on the site plus those ordered and not yet delivered.
 async fn held_units(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
 ) -> Result<BTreeMap<String, i64>, GameplayWriteError> {
-    let columns = Unit::ALL
-        .iter()
+    let table = site.table();
+    let columns = site
+        .stored_units()
         .map(|unit| format!("COALESCE({unit}, 0)::BIGINT AS {unit}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let planet = transaction
+    let counts = transaction
         .query_one(
-            &format!("SELECT {columns} FROM planets WHERE id = $1"),
-            &[&planet_id],
+            &format!("SELECT {columns} FROM {table} WHERE id = $1"),
+            &[&site.id()],
         )
         .await
         .map_err(map_write_db_error)?;
-    let mut held = Unit::ALL
-        .iter()
-        .map(|unit| (unit.key().to_string(), planet.get::<_, i64>(unit.key())))
+    let mut held = site
+        .stored_units()
+        .map(|unit| (unit.key().to_string(), counts.get::<_, i64>(unit.key())))
         .collect::<BTreeMap<_, _>>();
     let ordered = transaction
         .query(
-            "SELECT unit_type, SUM(quantity - delivered_quantity)::BIGINT AS open
-             FROM shipyard_queue
-             WHERE location_type = 'planet' AND planet_id = $1
-               AND status IN ('queued', 'processing', 'waiting')
-             GROUP BY unit_type",
-            &[&planet_id],
+            &format!(
+                "SELECT unit_type, SUM(quantity - delivered_quantity)::BIGINT AS open
+                 FROM shipyard_queue
+                 WHERE {here} AND status IN ('queued', 'processing', 'waiting')
+                 GROUP BY unit_type",
+                here = site.orders()
+            ),
+            &[&site.id()],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -218,7 +281,7 @@ async fn held_units(
     Ok(held)
 }
 
-/// Add finished units to the planet, which is locked and up to date, so new
+/// Add finished units to the site, which is locked and up to date, so new
 /// solar satellites count only from now on.
 pub(crate) async fn deliver_units(
     transaction: &Transaction<'_>,
@@ -231,14 +294,18 @@ pub(crate) async fn deliver_units(
     let Some(unit) = unit_by_key(&order.item) else {
         return Ok(Err(format!("unknown unit: {}", order.item)));
     };
+    if !order.site.can_build(unit) {
+        return Ok(Err(not_built_on_moons(unit)));
+    }
+    let table = order.site.table();
     let updated = transaction
         .execute(
             &format!(
-                "UPDATE planets SET {unit} = COALESCE({unit}, 0) + $2::BIGINT
+                "UPDATE {table} SET {unit} = COALESCE({unit}, 0) + $2::BIGINT
                  WHERE id = $1 AND COALESCE({unit}, 0) <= $3::BIGINT"
             ),
             &[
-                &order.planet_id,
+                &order.site.id(),
                 &units,
                 &highest_count(unit).saturating_sub(units),
             ],
@@ -248,8 +315,18 @@ pub(crate) async fn deliver_units(
     Ok(if updated == 1 {
         Ok(())
     } else {
-        Err("the planet cannot hold more units of this type".to_string())
+        Err(format!(
+            "the {} cannot hold more units of this type",
+            order.site.noun()
+        ))
     })
+}
+
+fn not_built_on_moons(unit: Unit) -> String {
+    format!(
+        "{} cannot be built on a moon",
+        rules_display_name(unit.key())
+    )
 }
 
 /// Largest number the unit's column can hold. Defences are `INTEGER`.

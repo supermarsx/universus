@@ -14,7 +14,10 @@
 //! `paused_at` stops an order while its owner is in vacation. Nothing here
 //! touches such an order; `vacation` sets and clears the mark.
 //!
-//! Every transaction locks the planet before the queue row. That is what makes
+//! An order belongs to a [`Site`], a planet or a moon. Orders of a destroyed moon
+//! are closed with it and never looked at again.
+//!
+//! Every transaction locks the site before the queue row. That is what makes
 //! completion and cancellation exclude each other.
 
 use tokio_postgres::error::SqlState;
@@ -22,8 +25,9 @@ use tokio_postgres::{Client, Transaction};
 
 use super::defenses::rules_display_name;
 use super::research::complete_research;
-use super::settle::{materialize_planet, LockedPlanet};
+use super::settle::LockedPlanet;
 use super::shipyard::deliver_units;
+use super::site::{lock_site, lock_site_row, Site};
 use super::types::{
     describe_db_error, map_write_db_error, parse_id, GameplayCancelledOrder, GameplayCompletion,
     GameplayCompletionKind, GameplayFailedOrder, GameplayProcessResult, GameplayQueueInput,
@@ -46,6 +50,24 @@ const START_RETRY_SECONDS: i64 = 5 * 60;
 const LOCK_WAIT: &str = "SET LOCAL lock_timeout = '2s'";
 /// Queue times have no time zone, like `now()` stored into them.
 const CLOCK: &str = "clock_timestamp()::TIMESTAMP";
+
+const BUILDING_SOURCE: &str = "construction_queue q
+     LEFT JOIN moons m
+       ON q.location_type = 'moon' AND m.id = q.moon_id AND m.destroyed_at IS NULL
+     JOIN planets p
+       ON p.id = CASE q.location_type WHEN 'moon' THEN m.planet_id ELSE q.planet_id END";
+const SHIPYARD_SOURCE: &str = "shipyard_queue q
+     LEFT JOIN moons m
+       ON q.location_type = 'moon' AND m.id = q.moon_id AND m.destroyed_at IS NULL
+     JOIN planets p
+       ON p.id = CASE q.location_type WHEN 'moon' THEN m.planet_id ELSE q.planet_id END";
+const RESEARCH_SOURCE: &str = "research_queue q
+     LEFT JOIN moons m ON FALSE
+     JOIN planets p ON p.id = q.planet_id";
+
+/// The columns of a source that [`OrderKey::from_row`] reads.
+const ORDER_KEY: &str = "q.id, p.id AS planet_id, m.id AS moon_id,
+     COALESCE(m.user_id, p.user_id) AS user_id";
 
 impl GameplayCompletionKind {
     const ALL: [Self; 3] = [Self::Building, Self::Research, Self::Shipyard];
@@ -72,13 +94,13 @@ impl GameplayCompletionKind {
         }
     }
 
-    /// Restricts a row to the planets this repository handles.
-    const fn on_planet(self) -> &'static str {
+    /// The queue as `q`, with the planet it belongs to as `p` and, for an order
+    /// on a moon, that moon as `m`. Orders without a standing site drop out.
+    const fn source(self) -> &'static str {
         match self {
-            Self::Building | Self::Shipyard => {
-                "q.location_type = 'planet' AND q.planet_id IS NOT NULL"
-            }
-            Self::Research => "TRUE",
+            Self::Building => BUILDING_SOURCE,
+            Self::Research => RESEARCH_SOURCE,
+            Self::Shipyard => SHIPYARD_SOURCE,
         }
     }
 
@@ -98,6 +120,8 @@ impl GameplayCompletionKind {
 pub(crate) struct Order {
     pub(crate) kind: GameplayCompletionKind,
     pub(crate) id: i32,
+    pub(crate) site: Site,
+    /// The site itself, or the planet below the moon.
     pub(crate) planet_id: i32,
     pub(crate) user_id: i32,
     pub(crate) item: String,
@@ -109,7 +133,7 @@ pub(crate) struct Order {
     finished: bool,
     status: String,
     cost: [i64; 3],
-    /// The cost was taken from the planet.
+    /// The cost was taken from the site.
     paid: bool,
 }
 
@@ -163,8 +187,21 @@ pub(crate) type Hopeless = String;
 struct OrderKey {
     kind: GameplayCompletionKind,
     id: i32,
+    site: Site,
     planet_id: i32,
     user_id: i32,
+}
+
+impl OrderKey {
+    fn from_row(kind: GameplayCompletionKind, row: &tokio_postgres::Row) -> Self {
+        Self {
+            kind,
+            id: row.get("id"),
+            site: Site::from_row(row),
+            planet_id: row.get("planet_id"),
+            user_id: row.get("user_id"),
+        }
+    }
 }
 
 enum Settled {
@@ -184,6 +221,21 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(sql, &[&user_id])
+            .await
+            .map_err(|error| describe_db_error(&error))?;
+        Ok(rows.iter().map(map_queue_row).collect())
+    }
+
+    /// For a statement about one moon, `$2`, of the player `$1`.
+    pub(crate) async fn query_moon_queue(
+        &self,
+        sql: &str,
+        user_id: i32,
+        moon_id: i32,
+    ) -> DbResult<Vec<GameplayQueueRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(sql, &[&user_id, &moon_id])
             .await
             .map_err(|error| describe_db_error(&error))?;
         Ok(rows.iter().map(map_queue_row).collect())
@@ -220,8 +272,8 @@ impl Database {
     /// Cancel an order and return the cost of what it has not delivered.
     ///
     /// `planet_id` limits the search to one planet. An order that belongs to
-    /// someone else is `NotFound`; one that is finished, failed or cancelled
-    /// already is a `Conflict` and returns nothing.
+    /// someone else or to a moon is `NotFound`; one that is finished, failed or
+    /// cancelled already is a `Conflict` and returns nothing.
     pub async fn gameplay_cancel_order(
         &self,
         kind: GameplayCompletionKind,
@@ -229,44 +281,63 @@ impl Database {
         planet_id: Option<&str>,
         order_id: &str,
     ) -> Result<GameplayCancelledOrder, GameplayWriteError> {
+        let planet_id = planet_id.map(parse_id).transpose()?;
+        self.cancel_order(kind, user_id, order_id, |site| match site {
+            Site::Planet(found) => planet_id.is_none_or(|expected| expected == found),
+            Site::Moon(_) => false,
+        })
+        .await
+    }
+
+    /// As [`Self::gameplay_cancel_order`], for an order on one moon.
+    pub async fn moon_cancel_order(
+        &self,
+        kind: GameplayCompletionKind,
+        user_id: &str,
+        moon_id: &str,
+        order_id: &str,
+    ) -> Result<GameplayCancelledOrder, GameplayWriteError> {
+        let moon = Site::Moon(parse_id(moon_id)?);
+        self.cancel_order(kind, user_id, order_id, |site| site == moon)
+            .await
+    }
+
+    async fn cancel_order(
+        &self,
+        kind: GameplayCompletionKind,
+        user_id: &str,
+        order_id: &str,
+        expected: impl Fn(Site) -> bool,
+    ) -> Result<GameplayCancelledOrder, GameplayWriteError> {
         let user_id = parse_id(user_id)?;
         let id = parse_id(order_id)?;
-        let expected_planet = planet_id.map(parse_id).transpose()?;
         let mut client = self
             .pool
             .get()
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        let planet_id = transaction
+        let key = transaction
             .query_opt(
                 &format!(
-                    "SELECT q.planet_id FROM {} q JOIN planets p ON p.id = q.planet_id
-                     WHERE q.id = $1 AND p.user_id = $2 AND {}",
-                    kind.table(),
-                    kind.on_planet()
+                    "SELECT {ORDER_KEY} FROM {source}
+                     WHERE q.id = $1 AND COALESCE(m.user_id, p.user_id) = $2",
+                    source = kind.source()
                 ),
                 &[&id, &user_id],
             )
             .await
             .map_err(map_write_db_error)?
-            .map(|row| row.get::<_, i32>("planet_id"))
-            .filter(|found| expected_planet.is_none_or(|expected| expected == *found))
+            .map(|row| OrderKey::from_row(kind, &row))
+            .filter(|key| expected(key.site))
             .ok_or(GameplayWriteError::NotFound)?;
+        let (site, planet_id) = (key.site, key.planet_id);
 
-        let (planet, _) = materialize_planet(&transaction, user_id, planet_id, None).await?;
+        let planet = lock_site(&transaction, user_id, site, None).await?;
         planet.refuse_vacation()?;
-        let mut order = lock_order(
-            &transaction,
-            OrderKey {
-                kind,
-                id,
-                planet_id,
-                user_id,
-            },
-        )
-        .await?
-        .ok_or(GameplayWriteError::NotFound)?;
+        let mut order = lock_order(&transaction, key)
+            .await?
+            .ok_or(GameplayWriteError::NotFound)?;
         let open = matches!(order.status.as_str(), "queued" | "waiting");
         if !open || (order.status == "queued" && order.finished) {
             return Err(GameplayWriteError::Conflict(
@@ -274,11 +345,11 @@ impl Database {
             ));
         }
         // Units finished by now are the player's, even if no pass has put
-        // them on the planet yet. Any that do not fit are refunded.
+        // them there yet. Any that do not fit are refunded.
         if order.status == "queued" && order.due > order.delivered {
             let _ = deliver_due_units(&transaction, &mut order).await?;
         }
-        add_resources(&transaction, planet_id, order.refund()).await?;
+        add_resources(&transaction, site, order.refund()).await?;
         close_order(
             &transaction,
             &order,
@@ -291,11 +362,12 @@ impl Database {
         let refund = order.refund();
         let [metal, crystal, deuterium] =
             std::array::from_fn(|index| refund[index].saturating_add(later[index]));
-        start_next_order(&transaction, kind, planet_id, None).await?;
+        start_next_order(&transaction, kind, site, None).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(GameplayCancelledOrder {
             id: order.id.to_string(),
             planet_id: planet_id.to_string(),
+            moon_id: site.moon_id().map(|id| id.to_string()),
             item_type: order.item,
             metal,
             crystal,
@@ -314,27 +386,29 @@ impl Database {
             let rows = client
                 .query(
                     &format!(
-                        "SELECT q.id, q.planet_id, p.user_id, {item} AS item, {level} AS level,
+                        "SELECT {ORDER_KEY}, {item} AS item, {level} AS level,
                                 {quantity} AS quantity, {delivered} AS delivered,
                                 q.metal_cost, q.crystal_cost, q.deuterium_cost, q.status,
                                 COALESCE(q.failure_reason, 'unknown') AS reason,
                                 q.refund_state = 'paid' AS refunded,
                                 EXTRACT(EPOCH FROM q.completed_at)::DOUBLE PRECISION AS failed_at
-                         FROM {} q JOIN planets p ON p.id = q.planet_id
+                         FROM {source}
                          WHERE q.status = 'failed' AND q.refund_state IS NOT NULL
                          ORDER BY q.completed_at DESC, q.id DESC LIMIT $1",
-                        kind.table()
+                        source = kind.source()
                     ),
                     &[&limit],
                 )
                 .await
                 .map_err(|error| describe_db_error(&error))?;
             for row in rows {
+                let key = OrderKey::from_row(kind, &row);
                 let order = Order {
                     kind,
-                    id: row.get("id"),
-                    planet_id: row.get("planet_id"),
-                    user_id: row.get("user_id"),
+                    id: key.id,
+                    site: key.site,
+                    planet_id: key.planet_id,
+                    user_id: key.user_id,
                     item: row.get("item"),
                     level: row.get("level"),
                     quantity: row.get("quantity"),
@@ -353,6 +427,7 @@ impl Database {
                         id: order.id.to_string(),
                         user_id: order.user_id.to_string(),
                         planet_id: order.planet_id.to_string(),
+                        moon_id: order.site.moon_id().map(|id| id.to_string()),
                         item_type: order.item,
                         target_level: order.level,
                         quantity: kind.only_units(order.quantity),
@@ -385,16 +460,14 @@ async fn process_queue(
         let due = client
             .query(
                 &format!(
-                    "SELECT q.id, q.planet_id, p.user_id
-                     FROM {} q JOIN planets p ON p.id = q.planet_id
-                     WHERE {} AND q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
+                    "SELECT {ORDER_KEY} FROM {source}
+                     WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
                        AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
                        AND q.id <> ALL($2)
                        AND NOT universe_is_held(p.universe_id)
                      ORDER BY {due_at}, q.id
                      LIMIT $1",
-                    kind.table(),
-                    kind.on_planet(),
+                    source = kind.source(),
                     due_at = kind.due_at(),
                 ),
                 &[&((limit - handled.len()) as i64), &handled],
@@ -405,12 +478,7 @@ async fn process_queue(
             break;
         }
         for row in due {
-            let key = OrderKey {
-                kind,
-                id: row.get("id"),
-                planet_id: row.get("planet_id"),
-                user_id: row.get("user_id"),
-            };
+            let key = OrderKey::from_row(kind, &row);
             handled.push(key.id);
             let settled = match settle_order(client, key).await {
                 Ok(settled) => settled,
@@ -452,7 +520,7 @@ async fn process_queue(
 async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, GameplayWriteError> {
     let transaction = begin(client).await?;
     // This also closes the production interval at the old levels.
-    let (planet, _) = materialize_planet(&transaction, key.user_id, key.planet_id, None).await?;
+    let planet = lock_site(&transaction, key.user_id, key.site, None).await?;
     if planet.on_vacation {
         // It started after the row was found.
         return Ok(Settled::Nothing);
@@ -485,7 +553,7 @@ async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, Gam
         Ok(score_delta) => {
             close_order(&transaction, &order, "completed", None, None).await?;
             notify_player(&transaction, &order, true).await?;
-            start_next_order(&transaction, key.kind, order.planet_id, Some(order.id)).await?;
+            start_next_order(&transaction, key.kind, order.site, Some(order.id)).await?;
             Settled::Completed(GameplayCompletion {
                 kind: key.kind,
                 queue_id: order.id.to_string(),
@@ -502,7 +570,7 @@ async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, Gam
     Ok(settled)
 }
 
-/// Put everything that is due on the planet and in the score. The caller
+/// Put everything that is due on the site and in the score. The caller
 /// stores the new `delivered`. Returns the points gained.
 async fn deliver_due_units(
     transaction: &Transaction<'_>,
@@ -566,7 +634,7 @@ async fn recover_order(
         return Ok(Settled::Nothing);
     }
     match give_up_order(client, key, reason, true).await {
-        // The planet row cannot be changed, so the refund has to wait.
+        // The row of the site cannot be changed, so the refund has to wait.
         Err(GameplayWriteError::Database(_) | GameplayWriteError::NotFound)
             if !client.is_closed() =>
         {
@@ -584,9 +652,9 @@ async fn give_up_order(
 ) -> Result<Settled, GameplayWriteError> {
     let transaction = begin(client).await?;
     if refund {
-        materialize_planet(&transaction, key.user_id, key.planet_id, None).await?;
+        lock_site(&transaction, key.user_id, key.site, None).await?;
     } else {
-        lock_planet_row(&transaction, key.planet_id).await?;
+        lock_site_row(&transaction, key.site).await?;
     }
     let order = match lock_order(&transaction, key).await? {
         Some(order) if order.status == "queued" => order,
@@ -604,7 +672,7 @@ async fn fail_order(
     refund: bool,
 ) -> Result<(), GameplayWriteError> {
     if refund {
-        add_resources(transaction, order.planet_id, order.refund()).await?;
+        add_resources(transaction, order.site, order.refund()).await?;
     }
     close_order(
         transaction,
@@ -616,7 +684,7 @@ async fn fail_order(
     .await?;
     notify_player(transaction, order, false).await?;
     drop_later_levels(transaction, order, refund).await?;
-    start_next_order(transaction, order.kind, order.planet_id, None).await
+    start_next_order(transaction, order.kind, order.site, None).await
 }
 
 /// End the waiting orders for higher levels of a building whose level will not
@@ -632,11 +700,13 @@ async fn drop_later_levels(
     }
     let later = transaction
         .query(
-            "SELECT id FROM construction_queue
-             WHERE location_type = 'planet' AND planet_id = $1 AND building_type = $2
-               AND status = 'waiting' AND id > $3
-             ORDER BY id",
-            &[&order.planet_id, &order.item, &order.id],
+            &format!(
+                "SELECT id FROM construction_queue
+                 WHERE {here} AND building_type = $2 AND status = 'waiting' AND id > $3
+                 ORDER BY id",
+                here = order.site.orders()
+            ),
+            &[&order.site.id(), &order.item, &order.id],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -644,6 +714,7 @@ async fn drop_later_levels(
         let key = OrderKey {
             kind: order.kind,
             id: row.get("id"),
+            site: order.site,
             planet_id: order.planet_id,
             user_id: order.user_id,
         };
@@ -651,7 +722,7 @@ async fn drop_later_levels(
             continue;
         };
         if refund {
-            add_resources(transaction, order.planet_id, dropped.refund()).await?;
+            add_resources(transaction, order.site, dropped.refund()).await?;
         }
         for (sum, amount) in returned.iter_mut().zip(dropped.refund()) {
             *sum = sum.saturating_add(amount);
@@ -677,24 +748,18 @@ async fn pay_owed_refunds(
     let owed = client
         .query(
             &format!(
-                "SELECT q.id, q.planet_id, p.user_id
-                 FROM {} q JOIN planets p ON p.id = q.planet_id
+                "SELECT {ORDER_KEY} FROM {source}
                  WHERE q.refund_state = 'owed'
                    AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
                  ORDER BY q.next_attempt_at NULLS FIRST, q.id LIMIT $1",
-                kind.table()
+                source = kind.source()
             ),
             &[&(limit as i64)],
         )
         .await
         .map_err(|error| describe_db_error(&error))?;
     for row in owed {
-        let key = OrderKey {
-            kind,
-            id: row.get("id"),
-            planet_id: row.get("planet_id"),
-            user_id: row.get("user_id"),
-        };
+        let key = OrderKey::from_row(kind, &row);
         let Err(error) = pay_owed_refund(client, key).await else {
             continue;
         };
@@ -724,7 +789,7 @@ async fn pay_owed_refunds(
 
 async fn pay_owed_refund(client: &mut Client, key: OrderKey) -> Result<(), GameplayWriteError> {
     let transaction = begin(client).await?;
-    materialize_planet(&transaction, key.user_id, key.planet_id, None).await?;
+    lock_site(&transaction, key.user_id, key.site, None).await?;
     let Some(order) = lock_order(&transaction, key).await? else {
         return Ok(());
     };
@@ -740,7 +805,7 @@ async fn pay_owed_refund(client: &mut Client, key: OrderKey) -> Result<(), Gamep
         .await
         .map_err(map_write_db_error)?;
     if claimed == 1 {
-        add_resources(&transaction, key.planet_id, order.refund()).await?;
+        add_resources(&transaction, key.site, order.refund()).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
     }
     Ok(())
@@ -755,22 +820,7 @@ async fn begin(client: &mut Client) -> Result<Transaction<'_>, GameplayWriteErro
     Ok(transaction)
 }
 
-/// Lock a planet without touching its stock.
-async fn lock_planet_row(
-    transaction: &Transaction<'_>,
-    planet_id: i32,
-) -> Result<(), GameplayWriteError> {
-    transaction
-        .query_opt(
-            "SELECT id FROM planets WHERE id = $1 FOR UPDATE",
-            &[&planet_id],
-        )
-        .await
-        .map(|_| ())
-        .map_err(map_write_db_error)
-}
-
-/// Lock and read an order. The caller already holds its planet.
+/// Lock and read an order. The caller already holds its site.
 async fn lock_order(
     transaction: &Transaction<'_>,
     key: OrderKey,
@@ -819,6 +869,7 @@ async fn lock_order(
         Order {
             kind: key.kind,
             id: key.id,
+            site: key.site,
             planet_id: key.planet_id,
             user_id: key.user_id,
             item: row.get("item"),
@@ -875,24 +926,60 @@ async fn close_order(
     }
 }
 
-/// Start the oldest waiting order of a planet if none is active. After a
+/// End all orders of a site that is being destroyed. Nothing is returned, not
+/// even a refund that is still owed. The caller holds the site.
+pub(crate) async fn drop_site_orders(
+    transaction: &Transaction<'_>,
+    site: Site,
+    reason: &str,
+) -> Result<(), GameplayWriteError> {
+    for kind in [
+        GameplayCompletionKind::Building,
+        GameplayCompletionKind::Shipyard,
+    ] {
+        transaction
+            .execute(
+                &format!(
+                    "UPDATE {table} SET status = 'cancelled', completed_at = now(),
+                            failure_reason = $2, next_attempt_at = NULL, paused_at = NULL
+                     WHERE {here} AND status IN ('queued', 'processing', 'waiting')",
+                    table = kind.table(),
+                    here = site.orders()
+                ),
+                &[&site.id(), &reason],
+            )
+            .await
+            .map_err(map_write_db_error)?;
+        transaction
+            .execute(
+                &format!(
+                    "UPDATE {table} SET refund_state = NULL, next_attempt_at = NULL
+                     WHERE {here} AND refund_state = 'owed'",
+                    table = kind.table(),
+                    here = site.orders()
+                ),
+                &[&site.id()],
+            )
+            .await
+            .map_err(map_write_db_error)?;
+    }
+    Ok(())
+}
+
+/// Start the oldest waiting order of a site if none is active. After a
 /// completed order it starts when that one ended, so downtime costs nothing.
-/// The caller holds the planet.
+/// The caller holds the site.
 pub(crate) async fn start_next_order(
     transaction: &Transaction<'_>,
     kind: GameplayCompletionKind,
-    planet_id: i32,
+    site: Site,
     completed: Option<i32>,
 ) -> Result<(), GameplayWriteError> {
     match kind {
         // An account runs one research at a time; none waits.
         GameplayCompletionKind::Research => Ok(()),
-        GameplayCompletionKind::Building => {
-            start_next_building(transaction, planet_id, completed).await
-        }
-        GameplayCompletionKind::Shipyard => {
-            start_next_units(transaction, planet_id, completed).await
-        }
+        GameplayCompletionKind::Building => start_next_building(transaction, site, completed).await,
+        GameplayCompletionKind::Shipyard => start_next_units(transaction, site, completed).await,
     }
 }
 
@@ -900,7 +987,7 @@ pub(crate) async fn start_next_order(
 /// it. It stays waiting and a later pass tries again.
 async fn start_next_building(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
     completed: Option<i32>,
 ) -> Result<(), GameplayWriteError> {
     let run = |command: &'static str| async move {
@@ -910,19 +997,22 @@ async fn start_next_building(
             .map_err(map_write_db_error)
     };
     run("SAVEPOINT next_building").await?;
-    let error = match pay_and_start_building(transaction, planet_id, completed).await {
+    let error = match pay_and_start_building(transaction, site, completed).await {
         Ok(()) => return run("RELEASE SAVEPOINT next_building").await,
         Err(error @ GameplayWriteError::Retryable(_)) => return Err(error),
         Err(error) => error,
     };
     run("ROLLBACK TO SAVEPOINT next_building").await?;
-    tracing::error!(planet_id, error = %describe(error), "a waiting building did not start");
+    tracing::error!(?site, error = %describe(error), "a waiting building did not start");
     transaction
         .execute(
-            "UPDATE construction_queue
-             SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second'
-             WHERE location_type = 'planet' AND planet_id = $1 AND status = 'waiting'",
-            &[&planet_id, &(START_RETRY_SECONDS as f64)],
+            &format!(
+                "UPDATE construction_queue
+                 SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second'
+                 WHERE {here} AND status = 'waiting'",
+                here = site.orders()
+            ),
+            &[&site.id(), &(START_RETRY_SECONDS as f64)],
         )
         .await
         .map(|_| ())
@@ -930,40 +1020,39 @@ async fn start_next_building(
 }
 
 /// Take the cost of the oldest waiting building and start it. One that the
-/// planet cannot pay for is dropped, and the next one gets its turn.
+/// site cannot pay for is dropped, and the next one gets its turn.
 async fn pay_and_start_building(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
     completed: Option<i32>,
 ) -> Result<(), GameplayWriteError> {
     loop {
         let next = transaction
             .query_opt(
-                "SELECT q.id, q.energy_required::BIGINT AS energy_required, p.user_id
-                 FROM construction_queue q JOIN planets p ON p.id = q.planet_id
-                 WHERE q.location_type = 'planet' AND q.planet_id = $1
-                   AND q.status = 'waiting' AND q.paused_at IS NULL
-                   AND NOT EXISTS (
-                         SELECT 1 FROM construction_queue active
-                         WHERE active.location_type = 'planet' AND active.planet_id = $1
-                           AND active.status IN ('queued', 'processing')
+                &format!(
+                    "SELECT {ORDER_KEY}, q.energy_required::BIGINT AS energy_required
+                     FROM {BUILDING_SOURCE}
+                     WHERE q.id = (
+                         SELECT id FROM construction_queue
+                         WHERE {here} AND status = 'waiting' AND paused_at IS NULL
+                         ORDER BY id LIMIT 1
                        )
-                 ORDER BY q.id LIMIT 1",
-                &[&planet_id],
+                       AND NOT EXISTS (
+                         SELECT 1 FROM construction_queue
+                         WHERE {here} AND status IN ('queued', 'processing')
+                       )",
+                    here = site.orders()
+                ),
+                &[&site.id()],
             )
             .await
             .map_err(map_write_db_error)?;
         let Some(next) = next else {
             return Ok(());
         };
-        let key = OrderKey {
-            kind: GameplayCompletionKind::Building,
-            id: next.get("id"),
-            planet_id,
-            user_id: next.get("user_id"),
-        };
+        let key = OrderKey::from_row(GameplayCompletionKind::Building, &next);
         // The building that just ended may have changed the energy.
-        let (planet, _) = materialize_planet(transaction, key.user_id, planet_id, None).await?;
+        let planet = lock_site(transaction, key.user_id, site, None).await?;
         let Some(order) = lock_order(transaction, key).await? else {
             return Ok(());
         };
@@ -980,7 +1069,7 @@ async fn pay_and_start_building(
                 drop_unpaid_building(transaction, &order, &missing).await?;
                 continue;
             }
-            add_resources(transaction, planet_id, order.cost.map(|cost| -cost)).await?;
+            add_resources(transaction, site, order.cost.map(|cost| -cost)).await?;
         }
         return transaction
             .execute(
@@ -1004,7 +1093,7 @@ async fn pay_and_start_building(
     }
 }
 
-/// What a planet lacks for a price, in words.
+/// What a site lacks for a price, in words.
 fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<String> {
     let missing = [
         (cost[0] - planet.metal, "metal"),
@@ -1051,7 +1140,7 @@ async fn drop_unpaid_building(
 
 async fn start_next_units(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
     completed: Option<i32>,
 ) -> Result<(), GameplayWriteError> {
     transaction
@@ -1068,16 +1157,16 @@ async fn start_next_units(
                        ) AS at) started
                  WHERE q.id = (
                          SELECT id FROM shipyard_queue
-                         WHERE location_type = 'planet' AND planet_id = $1 AND status = 'waiting'
+                         WHERE {here} AND status = 'waiting'
                          ORDER BY id LIMIT 1
                        )
                    AND NOT EXISTS (
                          SELECT 1 FROM shipyard_queue
-                         WHERE location_type = 'planet' AND planet_id = $1
-                           AND status IN ('queued', 'processing')
-                       )"
+                         WHERE {here} AND status IN ('queued', 'processing')
+                       )",
+                here = site.orders()
             ),
-            &[&planet_id, &completed],
+            &[&site.id(), &completed],
         )
         .await
         .map(|_| ())
@@ -1086,43 +1175,45 @@ async fn start_next_units(
 
 /// Waiting orders whose active order ended outside this module.
 async fn start_stranded_orders(client: &mut Client, limit: usize) -> DbResult<()> {
-    let planets = client
-        .query(
-            "SELECT DISTINCT q.planet_id FROM shipyard_queue q
-             JOIN planets p ON p.id = q.planet_id AND NOT universe_is_held(p.universe_id)
-             WHERE q.location_type = 'planet' AND q.planet_id IS NOT NULL
-               AND q.status = 'waiting' AND q.paused_at IS NULL
-               AND NOT EXISTS (
-                     SELECT 1 FROM shipyard_queue active
-                     WHERE active.location_type = 'planet' AND active.planet_id = q.planet_id
-                       AND active.status IN ('queued', 'processing')
-                   )
-             UNION
-             SELECT DISTINCT q.planet_id FROM construction_queue q
-             JOIN planets p ON p.id = q.planet_id AND NOT universe_is_held(p.universe_id)
-             WHERE q.location_type = 'planet' AND q.planet_id IS NOT NULL
-               AND q.status = 'waiting' AND q.paused_at IS NULL
+    let stranded = |kind: GameplayCompletionKind| {
+        format!(
+            "SELECT DISTINCT p.id AS planet_id, m.id AS moon_id,
+                    COALESCE(m.user_id, p.user_id) AS user_id
+             FROM {source}
+             WHERE q.status = 'waiting' AND q.paused_at IS NULL
                AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
+               AND NOT universe_is_held(p.universe_id)
                AND NOT EXISTS (
-                     SELECT 1 FROM construction_queue active
-                     WHERE active.location_type = 'planet' AND active.planet_id = q.planet_id
+                     SELECT 1 FROM {table} active
+                     WHERE active.location_type = q.location_type
+                       AND (active.planet_id = q.planet_id OR active.moon_id = q.moon_id)
                        AND active.status IN ('queued', 'processing')
-                   )
-             LIMIT $1",
+                   )",
+            source = kind.source(),
+            table = kind.table()
+        )
+    };
+    let sites = client
+        .query(
+            &format!(
+                "{} UNION {} LIMIT $1",
+                stranded(GameplayCompletionKind::Shipyard),
+                stranded(GameplayCompletionKind::Building)
+            ),
             &[&(limit as i64)],
         )
         .await
         .map_err(|error| describe_db_error(&error))?;
-    for row in planets {
-        let planet_id = row.get::<_, i32>("planet_id");
+    for row in sites {
+        let site = Site::from_row(&row);
         let started = async {
             let transaction = begin(client).await?;
-            lock_planet_row(&transaction, planet_id).await?;
-            if planet_owner_is_on_vacation(&transaction, planet_id).await? {
+            lock_site_row(&transaction, site).await?;
+            if owner_is_on_vacation(&transaction, row.get("user_id")).await? {
                 return Ok(());
             }
             for kind in GameplayCompletionKind::ALL {
-                start_next_order(&transaction, kind, planet_id, None).await?;
+                start_next_order(&transaction, kind, site, None).await?;
             }
             transaction.commit().await.map_err(map_write_db_error)
         }
@@ -1131,43 +1222,43 @@ async fn start_stranded_orders(client: &mut Client, limit: usize) -> DbResult<()
             if client.is_closed() {
                 return Err("the database connection was lost".to_string());
             }
-            tracing::error!(planet_id, error = %describe(error), "a waiting order did not start");
+            tracing::error!(?site, error = %describe(error), "a waiting order did not start");
         }
     }
     Ok(())
 }
 
-/// The caller holds the planet, so a vacation cannot start or end meanwhile.
-async fn planet_owner_is_on_vacation(
+/// The caller holds a site of the player, so a vacation cannot start or end
+/// meanwhile.
+async fn owner_is_on_vacation(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    user_id: i32,
 ) -> Result<bool, GameplayWriteError> {
     transaction
-        .query_one(
-            "SELECT u.vacation_mode FROM planets p JOIN users u ON u.id = p.user_id
-             WHERE p.id = $1",
-            &[&planet_id],
-        )
+        .query_one("SELECT vacation_mode FROM users WHERE id = $1", &[&user_id])
         .await
         .map(|row| row.get("vacation_mode"))
         .map_err(map_write_db_error)
 }
 
-/// Return resources to a planet that was just brought up to date. The refund
+/// Return resources to a site that was just brought up to date. The refund
 /// may exceed the storage capacity.
 async fn add_resources(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
     [metal, crystal, deuterium]: [i64; 3],
 ) -> Result<(), GameplayWriteError> {
     let updated = transaction
         .execute(
-            "UPDATE planets
-             SET metal = COALESCE(metal, 0) + $2,
-                 crystal = COALESCE(crystal, 0) + $3,
-                 deuterium = COALESCE(deuterium, 0) + $4
-             WHERE id = $1",
-            &[&planet_id, &metal, &crystal, &deuterium],
+            &format!(
+                "UPDATE {site_table}
+                 SET metal = COALESCE(metal, 0) + $2,
+                     crystal = COALESCE(crystal, 0) + $3,
+                     deuterium = COALESCE(deuterium, 0) + $4
+                 WHERE id = $1",
+                site_table = site.table()
+            ),
+            &[&site.id(), &metal, &crystal, &deuterium],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -1294,28 +1385,34 @@ async fn quarantine_stale_processing(client: &Client) -> DbResult<()> {
     Ok(())
 }
 
-/// Whether a planet has an open order in `kind`'s queue, optionally only for
-/// one item. The caller holds the planet, so the answer stays true.
+const PLANET_RESEARCH: &str = "planet_id = $1";
+
+/// Whether a site has an open order in `kind`'s queue, optionally only for
+/// one item. The caller holds the site, so the answer stays true.
 pub(crate) async fn has_open_order(
     transaction: &Transaction<'_>,
     kind: GameplayCompletionKind,
-    planet_id: i32,
+    site: Site,
     item: Option<&str>,
 ) -> Result<bool, GameplayWriteError> {
     let [item_column, ..] = kind.columns();
+    let here = match (kind, site) {
+        (GameplayCompletionKind::Research, Site::Planet(_)) => PLANET_RESEARCH,
+        (GameplayCompletionKind::Research, Site::Moon(_)) => return Ok(false),
+        _ => site.orders(),
+    };
     transaction
         .query_one(
             &format!(
                 "SELECT EXISTS (
-                     SELECT 1 FROM {} q
-                     WHERE {} AND q.planet_id = $1
+                     SELECT 1 FROM {table} q
+                     WHERE {here}
                        AND q.status IN ('queued', 'processing', 'waiting')
                        AND ($2::TEXT IS NULL OR {item_column} = $2)
                  ) AS open",
-                kind.table(),
-                kind.on_planet()
+                table = kind.table()
             ),
-            &[&planet_id, &item],
+            &[&site.id(), &item],
         )
         .await
         .map(|row| row.get("open"))
@@ -1339,18 +1436,21 @@ pub(crate) fn ensure_affordable(
 
 pub(crate) async fn deduct_resources(
     transaction: &Transaction<'_>,
-    planet_id: i32,
+    site: Site,
     input: &GameplayQueueInput,
 ) -> Result<(), GameplayWriteError> {
     let updated = transaction
         .execute(
-            "UPDATE planets
-             SET metal = COALESCE(metal, 0) - $2,
-                 crystal = COALESCE(crystal, 0) - $3,
-                 deuterium = COALESCE(deuterium, 0) - $4
-             WHERE id = $1",
+            &format!(
+                "UPDATE {site_table}
+                 SET metal = COALESCE(metal, 0) - $2,
+                     crystal = COALESCE(crystal, 0) - $3,
+                     deuterium = COALESCE(deuterium, 0) - $4
+                 WHERE id = $1",
+                site_table = site.table()
+            ),
             &[
-                &planet_id,
+                &site.id(),
                 &input.metal_cost,
                 &input.crystal_cost,
                 &input.deuterium_cost,

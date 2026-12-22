@@ -142,6 +142,8 @@ pub struct GameplayQueueRow {
 pub struct GameplayCancelledOrder {
     pub id: String,
     pub planet_id: String,
+    /// Set if the order was for the moon of that planet.
+    pub moon_id: Option<String>,
     pub item_type: String,
     pub metal: i64,
     pub crystal: i64,
@@ -157,6 +159,8 @@ pub struct GameplayFailedOrder {
     pub id: String,
     pub user_id: String,
     pub planet_id: String,
+    /// Set if the order was for the moon of that planet.
+    pub moon_id: Option<String>,
     pub item_type: String,
     pub target_level: Option<i32>,
     pub quantity: Option<i64>,
@@ -230,6 +234,7 @@ pub struct GameplayCompletion {
     pub kind: GameplayCompletionKind,
     pub queue_id: String,
     pub user_id: String,
+    /// For an order on a moon, the planet below it.
     pub planet_id: String,
     pub item_type: String,
     pub target_level: Option<i32>,

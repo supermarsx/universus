@@ -14,6 +14,7 @@ use super::research::{map_research_row, network_laboratories, research_select_sq
 use super::settle::{
     lock_planet, map_planet_row, planet_select_sql, read_materialization_error, ON_VACATION,
 };
+use super::site::Site;
 use super::types::{
     building_fits, map_write_db_error, parse_optional_id, GameplayPlanetRow, GameplayResearchRow,
     GameplayWriteError,
@@ -261,7 +262,7 @@ async fn read_order_context(
     Ok(GameplayOrderContext {
         universe_speed,
         speeds: load_work_speeds(transaction, user_id).await?,
-        open_buildings: open_building_levels(transaction, planet_id).await?,
+        open_buildings: open_building_levels(transaction, Site::Planet(planet_id)).await?,
         other_laboratories: super::research::other_laboratories(transaction, user_id, planet_id)
             .await?,
         on_vacation: locked.on_vacation,

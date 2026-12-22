@@ -9,6 +9,7 @@
 use tokio_postgres::Transaction;
 
 use super::settle::materialize_owned_planets;
+use super::site::lock_owned_moons;
 use super::types::{map_write_db_error, parse_id, GameplayWriteError};
 use crate::Database;
 
@@ -135,6 +136,7 @@ impl Database {
             return Err(GameplayVacationError::FleetsInFlight(fleets));
         }
         materialize_owned_planets(&transaction, user_id).await?;
+        lock_owned_moons(&transaction, user_id).await?;
         for statement in PAUSE_ORDERS {
             transaction
                 .execute(statement, &[&user_id])
@@ -176,6 +178,7 @@ impl Database {
         }
         // Moves the clock of every planet to now without producing anything.
         materialize_owned_planets(&transaction, user_id).await?;
+        lock_owned_moons(&transaction, user_id).await?;
         for statement in RESUME_ORDERS {
             transaction
                 .execute(statement, &[&user_id])

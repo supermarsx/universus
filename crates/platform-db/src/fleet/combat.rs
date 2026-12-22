@@ -15,14 +15,16 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 use super::arrival::{set_fleet_cargo, take_points};
+use super::moon_hooks::raze_moon;
 use super::notices::{notify_player, Notice, NoticeSubject};
 use super::types::{
     cargo_that_fits, db_error_text, derive_phase_seed, hold_of, location_table_and_id,
     mission_target_json, short_phase_seed, ArrivalDisposition, ClaimedMission, LocationState,
-    DEFENSE_TYPES, SHIP_TYPES, SOLAR_SATELLITE,
+    SOLAR_SATELLITE,
 };
 use crate::{
-    load_balance_settings, record_alliance_war_battle, save_ships_in_dock, CombatSettings, DbResult,
+    change_score, load_balance_settings, record_alliance_war_battle, save_ships_in_dock,
+    CombatSettings, DbResult, GameplayCompletionKind,
 };
 
 type Losses = BTreeMap<Unit, i64>;
@@ -92,6 +94,7 @@ pub(crate) async fn resolve_combat_arrival(
         .copied()
         .unwrap_or_default();
     let mut moon_destruction = None;
+    let mut buildings_lost = 0;
     if destroy_moon && report.outcome == BattleOutcome::Attacker && deathstars > 0 {
         let moon_id = target
             .moon_id
@@ -106,7 +109,7 @@ pub(crate) async fn resolve_combat_arrival(
             &settings.moon,
         );
         if attempt.moon_destroyed {
-            mark_moon_destroyed(transaction, moon_id).await?;
+            buildings_lost = raze_moon(transaction, moon_id).await?;
             // Whatever still stood on the moon goes down with it.
             for (unit, outcome) in &defender.units {
                 *defender_losses.entry(*unit).or_default() += outcome.survived + outcome.rebuilt;
@@ -203,6 +206,16 @@ pub(crate) async fn resolve_combat_arrival(
     scores.sort_by_key(|(user_id, _)| *user_id);
     for (user_id, lost) in &scores {
         take_points(transaction, *user_id, lost).await?;
+        if *user_id == target.owner_id && buildings_lost > 0 {
+            change_score(
+                transaction,
+                *user_id,
+                GameplayCompletionKind::Building,
+                -buildings_lost,
+            )
+            .await
+            .map_err(|error| format!("score of the moon: {error:?}"))?;
+        }
     }
 
     for (user_id, role) in [(mission.user_id, "attacker"), (target.owner_id, "defender")] {
@@ -593,30 +606,4 @@ async fn store_report(
         .await
         .map(|row| row.get("id"))
         .map_err(db_error_text)
-}
-
-async fn mark_moon_destroyed(transaction: &Transaction<'_>, moon_id: i32) -> DbResult<()> {
-    let zero_units = SHIP_TYPES
-        .iter()
-        .chain(DEFENSE_TYPES.iter())
-        .chain([&SOLAR_SATELLITE])
-        .map(|unit| format!("{unit} = 0"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let destroyed = transaction
-        .execute(
-            &format!(
-                "UPDATE moons SET destroyed_at = clock_timestamp(), metal = 0, crystal = 0,
-                                  deuterium = 0, {zero_units}
-                 WHERE id = $1 AND destroyed_at IS NULL"
-            ),
-            &[&moon_id],
-        )
-        .await
-        .map_err(db_error_text)?;
-    if destroyed == 1 {
-        Ok(())
-    } else {
-        Err("target moon disappeared during resolution".to_string())
-    }
 }

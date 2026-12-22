@@ -121,6 +121,16 @@ pub struct EconomySettings {
     pub max_waiting_unit_orders: i64,
 }
 
+/// Limits on what players do with moons. The rules themselves are [`MoonRules`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoonLimits {
+    /// Phalanx scans of one moon in a UTC day; 0 is no limit.
+    pub daily_scans: i64,
+    /// Time between two launches of destroy missions by a player at the same
+    /// moon; 0 turns the limit off.
+    pub destroy_launch_pause_seconds: i64,
+}
+
 /// All rule settings as they were at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BalanceSettings {
@@ -130,6 +140,7 @@ pub struct BalanceSettings {
     pub fleet: FleetSettings,
     pub economy: EconomySettings,
     pub moon: MoonRules,
+    pub moon_limits: MoonLimits,
 }
 
 const BALANCE_KEYS: &[&str] = &[
@@ -161,8 +172,10 @@ const BALANCE_KEYS: &[&str] = &[
     "moon.base_fields",
     "moon.chance_cap_percent",
     "moon.chance_unit",
+    "moon.daily_scan_limit",
     "moon.deathstar_loss_factor",
     "moon.destroy_factor",
+    "moon.destroy_launch_pause_seconds",
     "moon.diameter_jitter",
     "moon.diameter_per_percent",
     "moon.fields_per_lunar_base",
@@ -310,6 +323,10 @@ impl BalanceValues {
                 jump_gate_cooldown_seconds: self.get("moon.jump_gate_cooldown_seconds")?,
                 destroy_factor: self.get("moon.destroy_factor")?,
                 deathstar_loss_factor: self.get("moon.deathstar_loss_factor")?,
+            },
+            moon_limits: MoonLimits {
+                daily_scans: self.get("moon.daily_scan_limit")?,
+                destroy_launch_pause_seconds: self.get("moon.destroy_launch_pause_seconds")?,
             },
         };
         if settings.moon.min_diameter > settings.moon.max_diameter {

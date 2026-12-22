@@ -5,12 +5,13 @@
 //! mutating operation verifies ownership and performs affordability checks,
 //! resource deduction, and queue insertion in one PostgreSQL transaction.
 //!
-//! Lock order in every transaction: planet, research row, queue rows, score.
-//! Taking a queue row before its planet can deadlock with a completion.
+//! Lock order in every transaction: planet or moon, research row, queue rows, score.
+//! Taking a queue row before its site can deadlock with a completion.
 
 mod buildings;
 mod defenses;
 mod effects;
+mod moon;
 mod queue;
 mod readiness;
 mod registration;
@@ -19,13 +20,16 @@ mod score;
 mod settings;
 mod settle;
 mod shipyard;
+mod site;
 mod types;
 mod vacation;
 
 pub use buildings::*;
+pub use moon::*;
 pub use registration::*;
 pub use research::*;
 pub use shipyard::*;
+pub use site::*;
 pub use types::*;
 
 // Nothing public in these yet beyond `Database` methods; types added later are

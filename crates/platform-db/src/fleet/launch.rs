@@ -15,6 +15,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 use super::config::{load_fleet_server_config, FleetServerConfig};
+use super::moon_hooks::ensure_destroy_pause;
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{
     fingerprint_field, location_defense_select, location_ship_select, location_table_and_id,
@@ -457,6 +458,7 @@ async fn prepare_launch(
     if let (FleetMissionType::Espionage, Some(target)) = (mission_type, &target) {
         ensure_espionage_limits(transaction, account, target.owner_id, &config).await?;
     }
+    ensure_destroy_pause(transaction, account.user_id, mission_type, target.as_ref()).await?;
     ensure_source_inventory(&source, &input.ships)?;
     if input.speed_percent % 10 != 0 {
         return Err(FleetWriteError::Invalid(

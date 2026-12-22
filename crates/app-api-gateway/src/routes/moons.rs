@@ -1,214 +1,861 @@
-use axum::extract::Path;
-use axum::response::Response;
+//! Moons of the player: buildings, units, phalanx and jump gate.
+//!
+//! A moon of someone else is not found. What everyone may see is what the map
+//! shows. A moon is attacked with the fleet mission "destroy" only.
+
+use std::collections::BTreeMap;
+
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path, Query};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::Database;
+use game_economy::{Building, UnitClass};
+use platform_db::{
+    buildable_on_moon, moon_buildings, rules_display_name, Database, GameplayCompletionKind,
+    MoonActionError, MoonOrderContext, MoonRow, PHALANX_TIME_ERROR_SECONDS,
+};
 use serde::{Deserialize, Serialize};
 
+use super::gameplay::{
+    building_quote, camel_case, catalog_error, map_order_error, map_write_error, parse_unit,
+    unit_options, unit_quote, CancelledOrderPayload, CanonicalQuote, CatalogError,
+    GatewayGameplayError,
+};
+use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_implemented, success};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
+
+const NO_MOON: &str = "Moon not found";
+const RESOURCES_STAY: &str = "Only ships jump. Resources stay on the moon they leave";
+
+type Coordinates = (i32, i32, i32);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Moon {
-    id: i64,
-    planet_id: i64,
+struct MoonPayload {
+    id: i32,
+    planet_id: i32,
     name: String,
+    galaxy: i32,
+    system: i32,
+    position: i32,
     diameter: i32,
+    fields_used: i32,
+    fields_max: i32,
+    metal: i64,
+    crystal: i64,
+    deuterium: i64,
+    buildings: BTreeMap<String, i32>,
+    ships: BTreeMap<String, i64>,
+    defences: BTreeMap<String, i64>,
     has_jump_gate: bool,
+    /// Missing without the building.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phalanx_ready_in_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jump_gate_ready_in_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jump_gate_notice: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicMoonPayload {
+    id: i32,
+    name: String,
+    owner: String,
+    galaxy: i32,
+    system: i32,
+    position: i32,
+    diameter: i32,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct JumpGateRequest {
-    to_moon_id: i64,
-    fleet_ids: Vec<i64>,
+struct BuildRequest {
+    #[serde(alias = "building_type")]
+    building_type: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DestroyMoonRequest {
-    target_moon_id: Option<i64>,
-    num_deathstars: Option<i32>,
-    speed_percent: Option<f64>,
+struct UnitRequest {
+    #[serde(alias = "ship_type", alias = "unitType")]
+    ship_type: String,
+    #[serde(alias = "count")]
+    quantity: i64,
 }
 
-pub const POLICIES: &[RouteAuthorization] = &[
-    rule!("GET", "/api/moons/public/:moon_id", ActorPolicy::Public),
-    rule!("GET", "/api/moons", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/destroy", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/jump-gate", ActorPolicy::Player),
-    rule!("POST", "/api/moons/:moon_id/phalanx", ActorPolicy::Player),
-    rule!("GET", "/api/moons/:planet_id", ActorPolicy::Player),
-    rule!("GET", "/api/moons/id/:moon_id", ActorPolicy::Player),
-    rule!("POST", "/moons/:moon_id/destroy", ActorPolicy::Player),
-];
-
-pub fn router() -> Router {
-    Router::new()
-        .route("/api/moons", get(list_moons_handler))
-        .route("/api/moons/id/:moon_id", get(get_moon_by_id_handler))
-        .route("/api/moons/public/:moon_id", get(get_public_moon_handler))
-        .route("/api/moons/:planet_id", get(get_moon_by_planet_handler))
-        .route("/api/moons/:moon_id/phalanx", post(phalanx_scan_handler))
-        .route("/api/moons/:moon_id/jump-gate", post(jump_gate_handler))
-        .route("/api/moons/:moon_id/destroy", post(destroy_moon_handler))
-        .route("/moons/:moon_id/destroy", post(destroy_moon_handler))
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MoonBuildingPayload {
+    building_type: String,
+    name: String,
+    current_level: i32,
+    next_level: i32,
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<PricePayload>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_reason: Option<String>,
 }
 
-async fn list_moons_handler(Extension(db): Extension<Option<Database>>) -> Response {
-    if let Some(database) = db {
-        if let Ok(rows) = database.list_moons().await {
-            if !rows.is_empty() {
-                return success(rows.into_iter().map(map_db_moon).collect::<Vec<_>>());
-            }
-        }
-    }
-
-    success(sample_moons())
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PricePayload {
+    metal: i64,
+    crystal: i64,
+    deuterium: i64,
+    time_seconds: i64,
 }
 
-async fn get_moon_by_planet_handler(
-    Extension(db): Extension<Option<Database>>,
-    Path(planet_id): Path<i64>,
-) -> Response {
-    if let Some(database) = db {
-        if let Ok(Some(row)) = database.moon_by_planet_id(planet_id).await {
-            return success(map_db_moon(row));
-        }
-    }
-
-    success(sample_moon(planet_id + 100, planet_id))
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MoonUnitPayload {
+    ship_type: String,
+    class: UnitClass,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_per_moon: Option<i64>,
+    metal: i64,
+    crystal: i64,
+    deuterium: i64,
+    build_time_seconds: i64,
 }
 
-async fn get_moon_by_id_handler(
-    Extension(db): Extension<Option<Database>>,
-    Path(moon_id): Path<i64>,
-) -> Response {
-    if let Some(database) = db {
-        if let Ok(Some(row)) = database.moon_by_id(moon_id).await {
-            return success(map_db_moon(row));
-        }
-    }
-
-    success(sample_moon(moon_id, moon_id.saturating_sub(100).max(1)))
-}
-
-async fn get_public_moon_handler(
-    Extension(db): Extension<Option<Database>>,
-    Path(moon_id): Path<i64>,
-) -> Response {
-    let moon = if let Some(database) = db {
-        database
-            .moon_by_id(moon_id)
-            .await
-            .ok()
-            .flatten()
-            .map(map_db_moon)
-            .unwrap_or_else(|| sample_moon(moon_id, moon_id.saturating_sub(100).max(1)))
-    } else {
-        sample_moon(moon_id, moon_id.saturating_sub(100).max(1))
-    };
-
-    success(serde_json::json!({
-        "id": moon.id,
-        "diameter": moon.diameter,
-        "ownerAlias": "Commander",
-        "hasSensorPhalanx": true,
-        "hasJumpGate": moon.has_jump_gate,
-        "coordinates": {
-            "galaxy": 1,
-            "system": 120,
-            "position": 8
-        },
-        "createdAt": "2026-02-13T00:00:00Z"
-    }))
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MoonOrderPayload {
+    order_id: String,
+    moon_id: i32,
+    /// The building or unit.
+    item_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level_target: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantity: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivered: Option<i64>,
+    /// For a waiting order this includes the orders before it.
+    finishes_in_seconds: i64,
+    status: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PhalanxScanRequest {
+struct ScanRequest {
     target_galaxy: i32,
     target_system: i32,
     target_position: i32,
 }
 
-async fn phalanx_scan_handler(
-    Path(moon_id): Path<i64>,
-    Json(payload): Json<PhalanxScanRequest>,
-) -> Response {
-    if payload.target_galaxy <= 0 || payload.target_system <= 0 || payload.target_position <= 0 {
-        return bad_request("Invalid coordinates");
-    }
-
-    success(serde_json::json!({
-        "moonId": moon_id,
-        "target": {
-            "galaxy": payload.target_galaxy,
-            "system": payload.target_system,
-            "position": payload.target_position
-        },
-        "missions": [
-            {
-                "fleetId": "fleet-201",
-                "mission": "attack",
-                "arrivalInSeconds": 420
-            }
-        ]
-    }))
+#[derive(Debug, Serialize)]
+struct Place {
+    galaxy: i32,
+    system: i32,
+    position: i32,
 }
 
-async fn jump_gate_handler(
-    Path(_moon_id): Path<i64>,
-    Json(payload): Json<JumpGateRequest>,
-) -> Response {
-    if payload.to_moon_id <= 0 || payload.fleet_ids.is_empty() {
-        return bad_request("Invalid request");
+impl From<Coordinates> for Place {
+    fn from((galaxy, system, position): Coordinates) -> Self {
+        Self {
+            galaxy,
+            system,
+            position,
+        }
     }
-    not_implemented("Jump gates are not available yet")
 }
 
-async fn destroy_moon_handler(
-    Path(source_moon_id): Path<i64>,
-    Json(payload): Json<DestroyMoonRequest>,
-) -> Response {
-    let target_moon_id = payload.target_moon_id.unwrap_or(0);
-    let num_deathstars = payload.num_deathstars.unwrap_or(0);
-    let speed_percent = payload.speed_percent.unwrap_or(100.0);
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanPayload {
+    target: Place,
+    movements: Vec<MovementPayload>,
+    /// Every shown time can be off by this much.
+    time_error_seconds: i64,
+    deuterium_cost: i64,
+    deuterium_left: i64,
+    next_scan_in_seconds: i64,
+}
 
-    if source_moon_id <= 0
-        || target_moon_id <= 0
-        || source_moon_id == target_moon_id
-        || !(1..=10_000).contains(&num_deathstars)
-        || !speed_percent.is_finite()
-        || !(10.0..=100.0).contains(&speed_percent)
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MovementPayload {
+    mission: String,
+    returning: bool,
+    origin: Place,
+    destination: Place,
+    /// Unix seconds. Missing on the way back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arrives_at: Option<i64>,
+    /// Missing if the fleet stays at its destination.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    returns_at: Option<i64>,
+    speed: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanRecordPayload {
+    target: Place,
+    movements: i32,
+    deuterium_cost: i64,
+    scanned_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JumpRequest {
+    to_moon_id: i32,
+    ships: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JumpPayload {
+    from_moon_id: i32,
+    to_moon_id: i32,
+    ships: BTreeMap<String, i64>,
+    cooldown_seconds: i64,
+    notice: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+struct DestroyChanceQuery {
+    galaxy: i32,
+    system: i32,
+    position: i32,
+    deathstars: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DestroyChancePayload {
+    diameter: i32,
+    deathstars: i64,
+    destroy_chance_percent: f64,
+    /// For each deathstar, if the moon survives the attempt.
+    deathstar_loss_percent: f64,
+    notice: &'static str,
+}
+
+pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/moons", ActorPolicy::Player),
+    rule!("GET", "/api/moons/:planet_id", ActorPolicy::Player),
+    rule!("GET", "/api/moons/id/:moon_id", ActorPolicy::Player),
+    rule!("GET", "/api/moons/public/:moon_id", ActorPolicy::Player),
+    rule!("GET", "/api/moons/destroy-chance", ActorPolicy::Player),
+    rule!("GET", "/api/moons/:moon_id/buildings", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/build", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/moons/:moon_id/build-queue",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/moons/:moon_id/build-queue/:order_id/cancel",
+        ActorPolicy::Player
+    ),
+    rule!("GET", "/api/moons/:moon_id/units", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/units", ActorPolicy::Player),
+    rule!("GET", "/api/moons/:moon_id/unit-queue", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/moons/:moon_id/unit-queue/:order_id/cancel",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/moons/:moon_id/phalanx", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/moons/:moon_id/phalanx/scans",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/moons/:moon_id/jump-gate", ActorPolicy::Player),
+];
+
+pub fn router() -> Router {
+    Router::new()
+        .route("/api/moons", get(list_moons))
+        .route("/api/moons/id/:moon_id", get(own_moon))
+        .route("/api/moons/public/:moon_id", get(public_moon))
+        .route("/api/moons/destroy-chance", get(destroy_chance))
+        .route("/api/moons/:planet_id", get(moon_of_planet))
+        .route("/api/moons/:moon_id/buildings", get(buildings))
+        .route("/api/moons/:moon_id/build", post(build))
+        .route("/api/moons/:moon_id/build-queue", get(build_queue))
+        .route(
+            "/api/moons/:moon_id/build-queue/:order_id/cancel",
+            post(cancel_building),
+        )
+        .route("/api/moons/:moon_id/units", get(units))
+        .route("/api/moons/:moon_id/units", post(order_units))
+        .route("/api/moons/:moon_id/unit-queue", get(unit_queue))
+        .route(
+            "/api/moons/:moon_id/unit-queue/:order_id/cancel",
+            post(cancel_units),
+        )
+        .route("/api/moons/:moon_id/phalanx", post(scan))
+        .route("/api/moons/:moon_id/phalanx/scans", get(scan_log))
+        .route("/api/moons/:moon_id/jump-gate", post(jump))
+}
+
+async fn list_moons(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    match database.moons_for_user(&user.user_id).await {
+        Ok(moons) => success(moons.into_iter().map(moon_payload).collect::<Vec<_>>()),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn own_moon(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    match load_moon(&database, &user.user_id, &moon_id).await {
+        Ok(moon) => success(moon_payload(moon)),
+        Err(response) => response,
+    }
+}
+
+async fn moon_of_planet(
+    Path(planet_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok(planet_id) = planet_id.parse() else {
+        return not_found(NO_MOON);
+    };
+    match database
+        .moon_of_planet_for_user(&user.user_id, planet_id)
+        .await
     {
-        return bad_request("Invalid destroy moon request");
-    }
-
-    not_implemented("Destroying a moon is not available yet")
-}
-
-fn sample_moon(id: i64, planet_id: i64) -> Moon {
-    Moon {
-        id,
-        planet_id,
-        name: "Selene".to_string(),
-        diameter: 8_912,
-        has_jump_gate: true,
+        Ok(Some(moon)) => success(moon_payload(moon)),
+        Ok(None) => not_found(NO_MOON),
+        Err(_) => unavailable(),
     }
 }
 
-fn sample_moons() -> Vec<Moon> {
-    vec![sample_moon(101, 1), sample_moon(102, 2)]
+async fn public_moon(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok(moon_id) = moon_id.parse() else {
+        return not_found(NO_MOON);
+    };
+    match database.public_moon(&user.user_id, moon_id).await {
+        Ok(Some(moon)) => success(PublicMoonPayload {
+            id: moon.id,
+            name: moon.name,
+            owner: moon.owner,
+            galaxy: moon.galaxy,
+            system: moon.system,
+            position: moon.position,
+            diameter: moon.diameter,
+        }),
+        Ok(None) => not_found(NO_MOON),
+        Err(_) => unavailable(),
+    }
 }
 
-fn map_db_moon(row: platform_db::MoonRow) -> Moon {
-    Moon {
-        id: row.id,
-        planet_id: row.planet_id,
-        name: row.name,
-        diameter: row.diameter,
-        has_jump_gate: row.has_jump_gate,
+/// MOO-045: the chance and the risk before the launch.
+async fn destroy_chance(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    query: Result<Query<DestroyChanceQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return bad_request("Galaxy, system, position and deathstars are required");
+    };
+    if query.deathstars < 1 {
+        return bad_request("At least one deathstar is needed");
     }
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let target = (query.galaxy, query.system, query.position);
+    match database
+        .moon_destruction_odds(&user.user_id, target, query.deathstars)
+        .await
+    {
+        Ok(Some(odds)) => success(DestroyChancePayload {
+            diameter: odds.diameter,
+            deathstars: query.deathstars,
+            destroy_chance_percent: odds.destroy_chance_percent,
+            deathstar_loss_percent: odds.deathstar_loss_percent,
+            notice: "The attempt follows a won battle, with the deathstars that survive it",
+        }),
+        Ok(None) => not_found("There is no moon at these coordinates"),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn buildings(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let context = match load_context(database.as_ref(), &user.user_id, &moon_id).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    success(
+        moon_buildings()
+            .map(|building| {
+                let current_level = context.orders.building_level(building);
+                let (quote, unavailable_reason) =
+                    match moon_building_quote(&user.user_id, &context, building) {
+                        Ok(quote) => (Some(price(&quote)), None),
+                        Err(error) => (None, Some(error.to_string())),
+                    };
+                MoonBuildingPayload {
+                    building_type: camel_case(building.key()),
+                    name: rules_display_name(building.key()),
+                    current_level,
+                    next_level: context
+                        .orders
+                        .next_building_level(building)
+                        .unwrap_or(current_level),
+                    available: quote.is_some(),
+                    quote,
+                    unavailable_reason,
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+async fn build(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<BuildRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid build payload");
+    };
+    let Some(building) = Building::parse(&input.building_type)
+        .ok()
+        .filter(|building| moon_buildings().any(|allowed| allowed == *building))
+    else {
+        return bad_request("This building cannot stand on a moon");
+    };
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let context = match load_context(Some(&database), &user.user_id, &moon_id).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    let quote = match moon_building_quote(&user.user_id, &context, building) {
+        Ok(quote) => quote,
+        Err(error) => return catalog_error(error),
+    };
+    match database.moon_enqueue_building(&moon_id, &quote.input).await {
+        Ok(order) => success(order_payload(context.moon.id, order)),
+        Err(error) => gameplay_error(
+            map_order_error(error, &context.orders.planet, &quote.input),
+            NO_MOON,
+        ),
+    }
+}
+
+async fn build_queue(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let moon = match load_moon(&database, &user.user_id, &moon_id).await {
+        Ok(moon) => moon,
+        Err(response) => return response,
+    };
+    match database
+        .moon_construction_queue(&user.user_id, &moon_id)
+        .await
+    {
+        Ok(orders) => queue_payload(moon.id, orders),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn cancel_building(
+    Path((moon_id, order_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    cancel(
+        database,
+        GameplayCompletionKind::Building,
+        &user.user_id,
+        &moon_id,
+        &order_id,
+    )
+    .await
+}
+
+async fn units(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let context = match load_context(database.as_ref(), &user.user_id, &moon_id).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    match unit_options(&context.orders) {
+        Ok(options) => success(
+            options
+                .into_iter()
+                .filter(|option| buildable_on_moon(option.unit))
+                .map(|option| MoonUnitPayload {
+                    ship_type: camel_case(option.unit.key()),
+                    class: option.unit.class(),
+                    max_per_moon: option.unit.spec().max_per_location,
+                    metal: option.cost.metal,
+                    crystal: option.cost.crystal,
+                    deuterium: option.cost.deuterium,
+                    build_time_seconds: option.build_time_seconds,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Err(error) => catalog_error(error),
+    }
+}
+
+async fn order_units(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<UnitRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid shipyard build payload");
+    };
+    let Some(unit) = parse_unit(&input.ship_type) else {
+        return bad_request("Unit type not found");
+    };
+    if !buildable_on_moon(unit) {
+        return bad_request("This unit cannot be built on a moon");
+    }
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let context = match load_context(Some(&database), &user.user_id, &moon_id).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    let quote = match unit_quote(&user.user_id, &context.orders, unit, input.quantity) {
+        Ok(quote) => quote,
+        Err(error) => return catalog_error(error),
+    };
+    match database.moon_enqueue_units(&moon_id, &quote.input).await {
+        Ok(order) => success(order_payload(context.moon.id, order)),
+        Err(error) => gameplay_error(
+            map_order_error(error, &context.orders.planet, &quote.input),
+            NO_MOON,
+        ),
+    }
+}
+
+async fn unit_queue(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let moon = match load_moon(&database, &user.user_id, &moon_id).await {
+        Ok(moon) => moon,
+        Err(response) => return response,
+    };
+    match database.moon_shipyard_queue(&user.user_id, &moon_id).await {
+        Ok(orders) => queue_payload(moon.id, orders),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn cancel_units(
+    Path((moon_id, order_id)): Path<(String, String)>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    cancel(
+        database,
+        GameplayCompletionKind::Shipyard,
+        &user.user_id,
+        &moon_id,
+        &order_id,
+    )
+    .await
+}
+
+async fn scan(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<ScanRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid scan payload");
+    };
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok(moon_id) = moon_id.parse() else {
+        return not_found(NO_MOON);
+    };
+    let target = (
+        input.target_galaxy,
+        input.target_system,
+        input.target_position,
+    );
+    match database.phalanx_scan(&user.user_id, moon_id, target).await {
+        Ok(scan) => success(ScanPayload {
+            target: scan.target.into(),
+            movements: scan
+                .movements
+                .into_iter()
+                .map(|movement| MovementPayload {
+                    mission: movement.mission_type,
+                    returning: movement.returning,
+                    origin: movement.origin.into(),
+                    destination: movement.destination.into(),
+                    arrives_at: movement.arrives_at,
+                    returns_at: movement.returns_at,
+                    speed: movement.fleet_speed,
+                })
+                .collect(),
+            time_error_seconds: PHALANX_TIME_ERROR_SECONDS,
+            deuterium_cost: scan.deuterium_cost,
+            deuterium_left: scan.deuterium_left,
+            next_scan_in_seconds: scan.next_scan_in_seconds,
+        }),
+        Err(error) => action_error(error),
+    }
+}
+
+async fn scan_log(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok(moon_id) = moon_id.parse() else {
+        return not_found(NO_MOON);
+    };
+    match database.phalanx_scans(&user.user_id, moon_id).await {
+        Ok(Some(scans)) => success(
+            scans
+                .into_iter()
+                .map(|scan| ScanRecordPayload {
+                    target: scan.target.into(),
+                    movements: scan.movements,
+                    deuterium_cost: scan.deuterium_cost,
+                    scanned_at: scan.scanned_at,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Ok(None) => not_found(NO_MOON),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn jump(
+    Path(moon_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<JumpRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid jump payload");
+    };
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok(from_moon_id) = moon_id.parse() else {
+        return not_found(NO_MOON);
+    };
+    match database
+        .jump_ships(&user.user_id, from_moon_id, input.to_moon_id, &input.ships)
+        .await
+    {
+        Ok(jump) => success(JumpPayload {
+            from_moon_id,
+            to_moon_id: input.to_moon_id,
+            ships: api_keys(jump.ships),
+            cooldown_seconds: jump.cooldown_seconds,
+            notice: RESOURCES_STAY,
+        }),
+        Err(error) => action_error(error),
+    }
+}
+
+async fn cancel(
+    database: Option<Database>,
+    kind: GameplayCompletionKind,
+    user_id: &str,
+    moon_id: &str,
+    order_id: &str,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    match database
+        .moon_cancel_order(kind, user_id, moon_id, order_id)
+        .await
+    {
+        Ok(order) => success(CancelledOrderPayload::from(order)),
+        Err(error) => gameplay_error(map_write_error(error), "Order not found"),
+    }
+}
+
+async fn load_moon(database: &Database, user_id: &str, moon_id: &str) -> Result<MoonRow, Response> {
+    let moon_id = moon_id.parse().map_err(|_| not_found(NO_MOON))?;
+    database
+        .moon_for_user(user_id, moon_id)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| not_found(NO_MOON))
+}
+
+async fn load_context(
+    database: Option<&Database>,
+    user_id: &str,
+    moon_id: &str,
+) -> Result<MoonOrderContext, Response> {
+    database
+        .ok_or_else(unavailable)?
+        .moon_order_context(user_id, moon_id)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| not_found(NO_MOON))
+}
+
+fn moon_building_quote(
+    user_id: &str,
+    context: &MoonOrderContext,
+    building: Building,
+) -> Result<CanonicalQuote, CatalogError> {
+    match context.building_refusal(building) {
+        Some(reason) => Err(CatalogError::NotNow(reason)),
+        None => building_quote(user_id, &context.orders, building),
+    }
+}
+
+fn price(quote: &CanonicalQuote) -> PricePayload {
+    PricePayload {
+        metal: quote.input.metal_cost,
+        crystal: quote.input.crystal_cost,
+        deuterium: quote.input.deuterium_cost,
+        time_seconds: quote.input.duration_seconds,
+    }
+}
+
+fn queue_payload(moon_id: i32, orders: Vec<platform_db::GameplayQueueRow>) -> Response {
+    success(
+        orders
+            .into_iter()
+            .map(|order| order_payload(moon_id, order))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrderPayload {
+    MoonOrderPayload {
+        order_id: order.id,
+        moon_id,
+        item_type: camel_case(&order.item_type),
+        level_target: order.target_level,
+        quantity: order.quantity,
+        delivered: order.delivered,
+        finishes_in_seconds: order.finishes_in_seconds,
+        status: order.status,
+    }
+}
+
+fn moon_payload(moon: MoonRow) -> MoonPayload {
+    let has_jump_gate = moon.jump_ready_in_seconds.is_some();
+    MoonPayload {
+        id: moon.id,
+        planet_id: moon.planet_id,
+        name: moon.name,
+        galaxy: moon.galaxy,
+        system: moon.system,
+        position: moon.position,
+        diameter: moon.diameter,
+        fields_used: moon.fields.used,
+        fields_max: moon.fields.total,
+        metal: moon.metal,
+        crystal: moon.crystal,
+        deuterium: moon.deuterium,
+        buildings: api_keys(moon.buildings),
+        ships: api_keys(moon.ships),
+        defences: api_keys(moon.defences),
+        has_jump_gate,
+        phalanx_ready_in_seconds: moon.scan_ready_in_seconds,
+        jump_gate_ready_in_seconds: moon.jump_ready_in_seconds,
+        jump_gate_notice: has_jump_gate.then_some(RESOURCES_STAY),
+    }
+}
+
+fn api_keys<T>(entries: BTreeMap<String, T>) -> BTreeMap<String, T> {
+    entries
+        .into_iter()
+        .map(|(key, value)| (camel_case(&key), value))
+        .collect()
+}
+
+fn action_error(error: MoonActionError) -> Response {
+    match error {
+        MoonActionError::NotFound => not_found(NO_MOON),
+        MoonActionError::Invalid(message) => bad_request(&message),
+        MoonActionError::Conflict(message) => conflict(&message),
+        MoonActionError::Waiting { reason, seconds } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, seconds.to_string())],
+            Json(serde_json::json!({
+                "success": false,
+                "error": format!("{reason}. Try again in {seconds} seconds"),
+                "retryAfterSeconds": seconds
+            })),
+        )
+            .into_response(),
+        MoonActionError::Database(_) => unavailable(),
+    }
+}
+
+fn gameplay_error(error: GatewayGameplayError, not_found_message: &str) -> Response {
+    match error {
+        GatewayGameplayError::BadRequest(message) => bad_request(&message),
+        GatewayGameplayError::NotFound => not_found(not_found_message),
+        GatewayGameplayError::Conflict(message) => conflict(&message),
+        GatewayGameplayError::Unavailable => unavailable(),
+    }
+}
+
+fn unavailable() -> Response {
+    service_unavailable("Gameplay repository is unavailable")
 }

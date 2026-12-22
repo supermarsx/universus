@@ -190,6 +190,10 @@ fn substitution_groups() -> Vec<Vec<String>> {
         texts(&["economy_score", "research_score", "military_score"]),
         texts(&["economy", "research", "military"]),
         texts(&["", "FOR UPDATE OF q"]),
+        SITE_ORDERS
+            .iter()
+            .map(|(file, name)| constant(file, name))
+            .collect(),
         // Whole queries that a template extends.
         texts(&["SELECT * FROM planets"]),
         texts(&["SELECT * FROM fleets"]),
@@ -209,46 +213,72 @@ const QUEUE_FILE: &str = "gameplay/queue.rs";
 /// What `gameplay/queue.rs` puts into its templates for one queue. The values
 /// belong together, so they are checked together, as the code combines them.
 struct QueueValues {
-    /// Values of `{}`, in order.
-    positional: [&'static str; 2],
+    table: &'static str,
     named: [(&'static str, &'static str); 7],
+    /// Constant with the query's tables.
+    source: &'static str,
+    /// Constants that restrict it to one planet or moon, with their file.
+    sites: &'static [(&'static str, &'static str)],
+}
+
+const SITE_FILE: &str = "gameplay/site.rs";
+const SITE_ORDERS: &[(&str, &str)] = &[(SITE_FILE, "PLANET_ORDERS"), (SITE_FILE, "MOON_ORDERS")];
+
+/// The text of a string constant in a source file.
+fn constant(file: &str, name: &str) -> String {
+    let source = std::fs::read_to_string(source_dir().join(file))
+        .unwrap()
+        .replace("\r\n", "\n");
+    string_literals(&source)
+        .into_iter()
+        .find(|literal| literal.constant.as_deref() == Some(name))
+        .map(|literal| one_line(&literal.text))
+        .unwrap_or_else(|| panic!("{file} has no constant {name}"))
 }
 
 fn queue_values() -> [QueueValues; 3] {
-    let on_planet = "q.location_type = 'planet' AND q.planet_id IS NOT NULL";
     let shipyard_due = "LEAST(q.end_time, q.next_unit_at)";
     [
-        [
-            "construction_queue",
-            on_planet,
-            "q.building_type",
-            "q.level",
-            "1::BIGINT",
-            "0::BIGINT",
-            "q.end_time",
-        ],
-        [
-            "research_queue",
-            "TRUE",
-            "q.research_type",
-            "q.level",
-            "1::BIGINT",
-            "0::BIGINT",
-            "q.end_time",
-        ],
-        [
-            "shipyard_queue",
-            on_planet,
-            "q.unit_type",
-            "NULL::INTEGER",
-            "q.quantity",
-            "q.delivered_quantity",
-            shipyard_due,
-        ],
+        (
+            [
+                "construction_queue",
+                "q.building_type",
+                "q.level",
+                "1::BIGINT",
+                "0::BIGINT",
+                "q.end_time",
+            ],
+            "BUILDING_SOURCE",
+            SITE_ORDERS,
+        ),
+        (
+            [
+                "research_queue",
+                "q.research_type",
+                "q.level",
+                "1::BIGINT",
+                "0::BIGINT",
+                "q.end_time",
+            ],
+            "RESEARCH_SOURCE",
+            &[(QUEUE_FILE, "PLANET_RESEARCH")],
+        ),
+        (
+            [
+                "shipyard_queue",
+                "q.unit_type",
+                "NULL::INTEGER",
+                "q.quantity",
+                "q.delivered_quantity",
+                shipyard_due,
+            ],
+            "SHIPYARD_SOURCE",
+            SITE_ORDERS,
+        ),
     ]
     .map(
-        |[table, on_planet, item, level, quantity, delivered, due_at]| QueueValues {
-            positional: [table, on_planet],
+        |([table, item, level, quantity, delivered, due_at], source, sites)| QueueValues {
+            table,
             named: [
                 ("table", table),
                 ("item", item),
@@ -258,30 +288,49 @@ fn queue_values() -> [QueueValues; 3] {
                 ("delivered", delivered),
                 ("due_at", due_at),
             ],
+            source,
+            sites,
         },
     )
 }
 
-/// Like `check_template`, for the statements of the order queues.
+/// Like `check_template`, for the statements of the order queues. Each is
+/// prepared for every queue, on planets and on moons.
 async fn check_queue_template(client: &Client, template: &str) -> Option<String> {
-    for QueueValues { positional, named } in queue_values() {
+    for QueueValues {
+        table,
+        named,
+        source,
+        sites,
+    } in queue_values()
+    {
+        // No research waits, so nothing looks for a stranded one.
+        if template.contains("active.location_type") && table == "research_queue" {
+            continue;
+        }
         let mut sql = template.to_string();
         // Closing an order writes the delivered units of the shipyard only.
         if sql.contains("SET {delivered} status") {
-            let assignment = match positional[0] {
+            let assignment = match table {
                 "shipyard_queue" => "delivered_quantity = 1,",
                 _ => "",
             };
             sql = sql.replace("{delivered}", assignment);
         }
-        for value in positional {
-            sql = sql.replacen("{}", value, 1);
-        }
+        sql = sql.replacen("{}", table, 1);
         for (name, value) in named {
             sql = sql.replace(&format!("{{{name}}}"), value);
         }
-        if let Err(error) = client.prepare(&sql).await {
-            return Some(describe(&error));
+        sql = sql.replace("{source}", &constant(QUEUE_FILE, source));
+        for (file, name) in sites {
+            for site_table in ["planets", "moons"] {
+                let sql = sql
+                    .replace("{here}", &constant(file, name))
+                    .replace("{site_table}", site_table);
+                if let Err(error) = client.prepare(&sql).await {
+                    return Some(describe(&error));
+                }
+            }
         }
     }
     None
@@ -406,11 +455,8 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
         }
     }
     let queue_source = std::fs::read_to_string(source_dir().join(QUEUE_FILE)).unwrap();
-    for QueueValues { positional, named } in queue_values() {
-        for value in positional
-            .into_iter()
-            .chain(named.into_iter().map(|(_, value)| value))
-        {
+    for QueueValues { named, .. } in queue_values() {
+        for (_, value) in named {
             assert!(
                 queue_source.contains(&format!("\"{value}\"")),
                 "{QUEUE_FILE} no longer uses {value}; update queue_values()"
@@ -761,13 +807,15 @@ async fn dat_004_a_role_without_create_rights_can_run_the_repositories() {
         )
         .await
         .unwrap();
-    let moons = database.list_moons().await.expect("moons");
+    let viewer = player.to_string();
+    let moons = database.moons_for_user(&viewer).await.expect("moons");
     assert_eq!(moons.len(), 1, "a destroyed moon is not listed");
-    assert!(moons[0].has_jump_gate);
+    assert_eq!(moons[0].buildings["jump_gate"], 1);
+    assert_eq!(moons[0].jump_ready_in_seconds, Some(0));
     assert_eq!(moons[0].name, "Luna");
     assert_eq!(
         database
-            .moon_by_planet_id(moons[0].planet_id)
+            .moon_of_planet_for_user(&viewer, moons[0].planet_id)
             .await
             .unwrap()
             .unwrap()
@@ -775,13 +823,59 @@ async fn dat_004_a_role_without_create_rights_can_run_the_repositories() {
         moons[0].id
     );
     assert!(database
-        .moon_by_id(moons[0].id + 1)
+        .moon_for_user(&viewer, moons[0].id + 1)
         .await
         .unwrap()
         .is_none());
+    assert!(database
+        .moon_for_user(&(player + 1).to_string(), moons[0].id)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        database
+            .public_moon(&viewer, moons[0].id)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Luna"
+    );
+    let place = (moons[0].galaxy, moons[0].system, moons[0].position);
+    let odds = database
+        .moon_destruction_odds(&viewer, place, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(odds.diameter, 8_000);
+    assert!((odds.destroy_chance_percent - 10.557).abs() < 0.001);
+    assert_eq!(
+        database.phalanx_scans(&viewer, moons[0].id).await,
+        Ok(Some(Vec::new()))
+    );
+    assert!(database
+        .moon_order_context(&viewer, &moons[0].id.to_string())
+        .await
+        .unwrap()
+        .is_some());
+    // Generated statements name these columns.
+    let columns = Building::ALL
+        .iter()
+        .filter_map(|building| building.column(game_economy::tech::Location::Moon))
+        .chain(
+            Unit::ALL
+                .iter()
+                .filter(|unit| unit.class() != UnitClass::Missile)
+                .map(|unit| unit.key()),
+        )
+        .collect::<Vec<_>>()
+        .join(", ");
+    admin
+        .prepare(&format!("SELECT {columns} FROM moons"))
+        .await
+        .expect("every building and unit of a moon has a column");
 
     assert!(database.list_acs_groups().await.unwrap().is_empty());
-    assert!(database.list_rip_attacks(10).await.unwrap().is_empty());
     let universe = database.list_universes().await.unwrap()[0].id;
     let stats = database
         .universe_stats(universe)

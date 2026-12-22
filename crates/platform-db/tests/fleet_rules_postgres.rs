@@ -485,6 +485,10 @@ async fn a_failed_moon_attack_costs_single_deathstars_and_needs_a_victory() {
         ))
         .await
         .unwrap();
+    // This test is about losses, not the limit on launches at one moon.
+    world
+        .setting("moon.destroy_launch_pause_seconds", "0")
+        .await;
     let draw = world
         .launch(world.mission("draw", "destroy", "moon", &[("deathstar", 1)]))
         .await

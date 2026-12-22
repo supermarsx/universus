@@ -5,164 +5,96 @@ use tower::ServiceExt;
 
 use super::*;
 
-#[tokio::test]
-async fn moon_jump_gate_rejects_invalid_payload() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let payload = json!({
-        "toMoonId": 0,
-        "fleetIds": []
-    });
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/moons/101/jump-gate")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], false);
-    assert_eq!(body["error"], "Invalid request");
-}
-
-#[tokio::test]
-async fn moon_destroy_aliases_require_authentication() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let payload = json!({
-        "targetMoonId": 202,
-        "numDeathstars": 5,
-        "speedPercent": 90
-    });
-
-    for uri in ["/api/moons/101/destroy", "/moons/101/destroy"] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .method("POST")
-                    .header("content-type", "application/json")
-                    .body(Body::from(payload.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let body = response_json(response).await;
-        assert_eq!(body["success"], false);
-        assert_eq!(body["error"], "Unauthorized");
-    }
-}
-
-#[tokio::test]
-async fn moon_destroy_aliases_validate_then_report_not_implemented() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let payload = json!({
-        "targetMoonId": 202,
-        "numDeathstars": 5,
-        "speedPercent": 90
-    });
-
-    for uri in ["/api/moons/101/destroy", "/moons/101/destroy"] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .method("POST")
-                    .header("authorization", format!("Bearer {}", dev_token()))
-                    .header("content-type", "application/json")
-                    .body(Body::from(payload.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_not_implemented(response).await;
-
-        let invalid = post_as_commander(app.clone(), uri, json!({ "targetMoonId": 101 })).await;
-        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
-    }
-}
-
-#[tokio::test]
-async fn moons_extended_endpoints_return_expected_contracts() {
-    let app = build_router(TEST_SERVICE_NAME);
-
-    let by_id = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/moons/id/101")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(by_id.status(), StatusCode::OK);
-    let by_id_body = response_json(by_id).await;
-    assert_eq!(by_id_body["success"], true);
-    assert_eq!(by_id_body["data"]["id"], 101);
-
-    let public = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/moons/public/101")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(public.status(), StatusCode::OK);
-    let public_body = response_json(public).await;
-    assert_eq!(public_body["data"]["ownerAlias"], "Commander");
-
-    let phalanx = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/moons/101/phalanx")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "targetGalaxy": 1,
-                        "targetSystem": 200,
-                        "targetPosition": 8
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(phalanx.status(), StatusCode::OK);
-    let phalanx_body = response_json(phalanx).await;
-    assert_eq!(phalanx_body["data"]["target"]["system"], 200);
-    assert_eq!(phalanx_body["data"]["missions"][0]["mission"], "attack");
-}
-
-#[tokio::test]
-async fn moon_jump_gate_does_not_claim_to_move_fleets() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let response = post_as_commander(
-        app.clone(),
-        "/api/moons/101/jump-gate",
-        json!({ "toMoonId": 102, "fleetIds": [1, 2] }),
+async fn get_as_commander(app: axum::Router, uri: &str) -> axum::response::Response {
+    app.oneshot(
+        Request::builder()
+            .uri(uri)
+            .header("authorization", format!("Bearer {}", dev_token()))
+            .body(Body::empty())
+            .unwrap(),
     )
-    .await;
-    assert_not_implemented(response).await;
+    .await
+    .unwrap()
+}
+
+/// MOO-036: a moon is attacked with a fleet only.
+#[tokio::test]
+async fn the_direct_routes_to_destroy_a_moon_are_gone() {
+    let app = build_router(TEST_SERVICE_NAME);
+    let request = json!({ "targetMoonId": 202, "numDeathstars": 5 });
+    for uri in ["/api/moons/101/destroy", "/moons/101/destroy"] {
+        let response = post_as_commander(app.clone(), uri, request.clone()).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+/// Without a database there is no moon to show, and none is made up.
+#[tokio::test]
+async fn without_a_database_every_moon_route_is_unavailable() {
+    let app = build_router(TEST_SERVICE_NAME);
+    for uri in [
+        "/api/moons",
+        "/api/moons/1",
+        "/api/moons/id/101",
+        "/api/moons/public/101",
+        "/api/moons/destroy-chance?galaxy=1&system=1&position=1&deathstars=1",
+        "/api/moons/101/buildings",
+        "/api/moons/101/build-queue",
+        "/api/moons/101/units",
+        "/api/moons/101/unit-queue",
+        "/api/moons/101/phalanx/scans",
+    ] {
+        let response = get_as_commander(app.clone(), uri).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert_eq!(response_json(response).await["success"], false, "{uri}");
+    }
+    for (uri, body) in [
+        (
+            "/api/moons/101/build",
+            json!({ "buildingType": "lunarBase" }),
+        ),
+        (
+            "/api/moons/101/units",
+            json!({ "shipType": "lightFighter", "quantity": 1 }),
+        ),
+        ("/api/moons/101/build-queue/1/cancel", json!({})),
+        ("/api/moons/101/unit-queue/1/cancel", json!({})),
+        (
+            "/api/moons/101/phalanx",
+            json!({ "targetGalaxy": 1, "targetSystem": 200, "targetPosition": 8 }),
+        ),
+        (
+            "/api/moons/101/jump-gate",
+            json!({ "toMoonId": 102, "ships": { "cruiser": 1 } }),
+        ),
+    ] {
+        let response = post_as_commander(app.clone(), uri, body).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_moon_orders_are_refused() {
+    let app = build_router(TEST_SERVICE_NAME);
+    for (uri, body) in [
+        (
+            "/api/moons/101/build",
+            json!({ "buildingType": "metalMine" }),
+        ),
+        (
+            "/api/moons/101/build",
+            json!({ "buildingType": "missileSilo" }),
+        ),
+        (
+            "/api/moons/101/units",
+            json!({ "shipType": "solarSatellite", "quantity": 1 }),
+        ),
+        ("/api/moons/101/phalanx", json!({ "targetGalaxy": 1 })),
+        ("/api/moons/101/jump-gate", json!({ "toMoonId": 102 })),
+    ] {
+        let response = post_as_commander(app.clone(), uri, body.clone()).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri} {body}");
+    }
+    let response = get_as_commander(app, "/api/moons/destroy-chance?galaxy=1").await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

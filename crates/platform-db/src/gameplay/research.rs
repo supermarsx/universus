@@ -9,6 +9,7 @@ use super::queue::{
 };
 use super::settings::required_laboratory;
 use super::settle::lock_planet;
+use super::site::Site;
 use super::types::{
     lookup_column, map_write_db_error, parse_id, parse_optional_id, GameplayCompletionKind,
     GameplayQueueInput, GameplayQueueRow, GameplayResearchRow, GameplayWriteError,
@@ -115,7 +116,7 @@ impl Database {
         if has_open_order(
             &transaction,
             GameplayCompletionKind::Building,
-            planet_id,
+            Site::Planet(planet_id),
             Some("research_lab"),
         )
         .await?
@@ -135,7 +136,7 @@ impl Database {
             .map(|laboratory| laboratory.planet_id)
             .collect::<Vec<_>>();
         ensure_affordable(&planet, input)?;
-        deduct_resources(&transaction, planet_id, input).await?;
+        deduct_resources(&transaction, Site::Planet(planet_id), input).await?;
 
         let duration = input.duration_seconds as f64;
         let row = transaction
