@@ -1,0 +1,233 @@
+/* Pages of the community, the alliance and the shop. */
+
+.bot-chip { display: inline-block; padding: 0 .35rem; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--muted); font-size: .6875rem; font-weight: 600; line-height: 1.4; vertical-align: .08em; }
+.player-link { overflow-wrap: anywhere; }
+.amount { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.amount .icon { width: 1.05rem; height: 1.05rem; color: var(--tone); }
+.panel + .columns, .columns + .panel, .panel + .order-section, .columns + .columns { margin-block-start: var(--gap); }
+.panel-heading > .count-badge:not(:last-child) { margin-inline-end: auto; }
+.order-section > p { margin-block-end: var(--space-3); }
+.panel > p + :is(div, form, ul, table) { margin-block-start: var(--space-3); }
+#notice-choices > * + * { margin-block-start: var(--space-4); }
+#notice-choices caption { color: var(--text); font-size: var(--text-l); font-weight: 560; }
+.narrow-panel { max-width: 46rem; }
+.danger-panel { border-color: var(--danger); }
+.roomy-form { display: grid; gap: var(--space-4); margin-block-start: var(--space-3); }
+.roomy-form > button { justify-self: start; }
+.roomy-form .form-feedback, dialog .form-feedback { min-height: 0; }
+.roomy-form .form-feedback:empty, dialog .form-feedback:empty { display: none; }
+.check-line { display: flex; align-items: center; gap: var(--space-2); }
+.check-line input { flex: none; }
+.chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-block-start: var(--space-2); }
+.page-bar { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0 var(--space-4); }
+.page-bar > button { margin-block-end: var(--space-3); }
+.page-bar .tabs { flex: 1 1 auto; }
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--space-4); padding-block-start: var(--space-4); color: var(--muted); font-size: var(--text-s); }
+
+/* Plain rows: text on one side, what can be done on the other. */
+.plain-list > li, .winner-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: .6rem 0; }
+.plain-list > li + li, .winner-list > li + li { border-block-start: 1px solid var(--line); }
+.plain-list > li > :first-child { flex: 1 1 12rem; min-width: 0; }
+.plain-list small { display: block; }
+.plain-list + button { margin-block-start: var(--space-3); }
+.quoted { display: block; margin-block-start: var(--space-1); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-strong); white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Rankings. */
+.ranked { display: inline-flex; align-items: center; gap: var(--space-3); font-weight: 550; }
+.ranked .rank-badge, .winner-list .rank-badge { min-width: 2.75rem; justify-content: center; }
+.ranking-tools, .mail-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-block-end: var(--space-4); }
+.score-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); }
+.score-scale { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: var(--text-xs); text-align: end; }
+.score-plot svg { display: block; width: 100%; height: 11rem; touch-action: pan-y; }
+.score-plot path { fill: none; vector-effect: non-scaling-stroke; }
+.score-plot .grid { stroke: var(--line); }
+.score-plot .line { stroke: var(--sun); stroke-width: 2; stroke-linejoin: round; }
+.score-plot .cross { stroke: var(--line-strong); }
+.score-days { grid-column: 2; display: flex; justify-content: space-between; color: var(--muted); font-size: var(--text-xs); padding-block-start: var(--space-1); }
+.score-readout { min-height: 1.5rem; margin-block: var(--space-2); }
+.more-numbers summary { min-height: 1.75rem; cursor: pointer; color: var(--ice); }
+
+/* A player, badges and achievements. */
+.player-head, .alliance-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3) var(--space-4); }
+.player-portrait { width: 5rem; height: 5rem; }
+.player-portrait .icon { width: 2.75rem; height: 2.75rem; stroke-width: 1.1; }
+.badge-tiles, .badge-choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3); }
+.badge-tiles li, .achievement { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
+.badge-tiles small, .badge-choice small { display: block; }
+.badge-choice label { display: grid; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--deck); cursor: pointer; }
+.badge-choice label:has(:checked) { border-color: var(--sun); }
+.badge-form { display: grid; gap: var(--space-3); justify-items: start; }
+.badge-form > ul { width: 100%; }
+.achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: 0 var(--space-6); }
+.achievement { padding: .7rem 0; border-block-end: 1px solid var(--line); align-items: start; }
+.achievement h3 { margin: 0; }
+.achievement p { color: var(--muted); font-size: var(--text-s); }
+.achievement progress { margin-block: var(--space-2) var(--space-1); }
+.achievement:not(.is-earned) .order-icon { color: var(--muted); }
+.achievement.is-earned .order-icon { color: var(--sun); }
+.achievement-worth { text-align: end; font-size: var(--text-s); }
+.achievement-worth small { display: block; }
+.achievement-sum progress { margin-block-start: var(--space-2); }
+.season-pick { max-width: 24rem; margin-block-end: var(--space-3); }
+
+/* Messages and notifications. */
+.mail-layout { display: grid; grid-template-columns: minmax(17rem, 2fr) minmax(0, 3fr); gap: var(--gap); align-items: start; }
+.mail-layout > .panel { margin: 0; min-width: 0; }
+.mail-open { position: sticky; inset-block-start: calc(var(--deck-height) + 1rem); }
+.message-line { width: 100%; min-height: 0; background: none; border: 0; border-block-end: 1px solid var(--line); border-radius: 0; text-align: start; font-weight: 450; line-height: 1.4; }
+.message-line strong { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-line[aria-current="true"] { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
+.message-line.is-unread strong { font-weight: 700; }
+.message-line:not(.is-unread) .order-icon { color: var(--muted); }
+.unread-word { color: var(--sun); }
+.mail > * + * { margin-block-start: var(--space-3); }
+.mail h2 { overflow-wrap: anywhere; }
+.mail-head { color: var(--muted); font-size: var(--text-s); }
+.mail-body { max-width: 70ch; white-space: pre-line; overflow-wrap: anywhere; }
+.notice-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: .65rem var(--space-2); }
+.notice-row + .notice-row { border-block-start: 1px solid var(--line); }
+.notice-row .order-icon { width: 2.5rem; height: 2.5rem; }
+.notice-row .order-icon .icon { width: 1.35rem; height: 1.35rem; }
+.notice-row.is-unread { box-shadow: inset 2px 0 var(--sun); }
+.notice-row:not(.is-unread) .order-icon { color: var(--muted); }
+.notice-row .report-text > .button { justify-self: start; margin-block-start: var(--space-2); }
+.notice-row .is-bad { color: var(--danger); }
+.notice-row > .button, .notice-row > .button-row { justify-self: end; }
+.notice-group summary { cursor: pointer; }
+.notice-group summary small { display: block; }
+.notice-group details { min-width: 0; }
+.notice-group details > ul { margin-block-start: var(--space-2); }
+
+/* Chat. */
+.chat-room { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); height: clamp(22rem, 68dvh, 46rem); }
+.chat-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.chat-scroll > button { margin: 0 auto var(--space-3); display: flex; }
+.chat-scroll > button[hidden] { display: none; }
+.chat-line { position: relative; padding: .4rem 4.75rem .4rem .6rem; padding-inline: .6rem 4.75rem; border-radius: var(--radius); }
+.chat-line:hover { background: var(--tint); }
+.chat-line p { max-width: 75ch; overflow-wrap: anywhere; }
+.chat-line.is-mine { box-shadow: inset 2px 0 var(--sun); }
+.line-tools { position: absolute; inset-block-start: .25rem; inset-inline-end: .25rem; display: flex; }
+.line-tools .tool { width: 2rem; height: 2rem; min-height: 0; color: var(--muted); }
+.line-tools .tool:hover { color: var(--sun-bright); }
+.line-tools .icon { width: 1rem; height: 1rem; }
+.chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+.chat-form .form-feedback { grid-column: 1 / -1; min-height: 0; }
+.chat-form .form-feedback:empty { display: none; }
+.new-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--sun); }
+.new-dot[hidden] { display: none; }
+
+/* Market and depot. */
+.trade { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-5); padding: .75rem 0; }
+.trade + .trade { border-block-start: 1px solid var(--line); }
+.trade small { display: block; }
+.trade > .delivery-list { grid-column: 1 / -1; }
+.trade-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font-weight: 600; }
+.trade-arrow { display: inline-flex; color: var(--muted); }
+.trade-arrow .icon { width: 1.05rem; height: 1.05rem; }
+.trade-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
+.delivery-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-3); padding: .45rem 0; }
+.delivery-list > li > span { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.delivery-list > li > .icon { color: var(--sun); }
+.market-filter { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin-block-end: var(--space-4); }
+.market-filter .field { flex: 0 1 14rem; }
+.sell-layout { margin: 0; }
+.depot-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); }
+.depot-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
+
+/* Alliances. */
+.alliance-logo { display: grid; place-items: center; flex: none; width: 4.5rem; height: 4.5rem; overflow: hidden; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--deck); color: var(--sun); }
+.alliance-logo img { width: 100%; height: 100%; object-fit: contain; }
+.alliance-logo .icon { width: 2.75rem; height: 2.75rem; stroke-width: 1.2; }
+.alliance-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: .6rem 0; }
+.alliance-list > li + li { border-block-start: 1px solid var(--line); }
+.alliance-list small { display: block; }
+.alliance-list .alliance-logo { width: 3rem; height: 3rem; }
+.alliance-list .alliance-logo .icon { width: 1.75rem; height: 1.75rem; }
+.logo-choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); gap: var(--space-2); max-width: 26rem; margin-block: var(--space-4); }
+.logo-choice legend { grid-column: 1 / -1; }
+.logo-choice label { position: relative; }
+.logo-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.logo-choice label > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--deck); }
+.logo-choice :checked + span { border-color: var(--sun); color: var(--sun); box-shadow: inset 0 -2px var(--sun); }
+.logo-choice :focus-visible + span { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
+.treasury-stock { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3); margin-block-end: var(--space-3); }
+.treasury-stock li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-3); }
+.treasury-stock .icon { color: var(--tone); }
+.treasury-stock span { color: var(--muted); font-size: var(--text-s); }
+.treasury-stock strong { grid-column: 2; }
+.war { padding: var(--space-4) 0; }
+.war + .war { border-block-start: 1px solid var(--line); }
+.war h3 { margin: 0; }
+.war > progress { height: .5rem; margin-block: var(--space-2); --tone: var(--good); background: var(--danger); }
+.war > progress::-webkit-progress-bar { background: var(--danger); }
+.war-score { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin-block: var(--space-2); }
+.war-score dt { color: var(--muted); font-size: var(--text-xs); }
+.war-score dd { font-weight: 600; }
+
+/* Shop. */
+.balance-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); margin-block-end: var(--space-4); }
+.balance-head .amount .icon { width: 1.5rem; height: 1.5rem; }
+.effect-list { display: grid; gap: var(--space-1); font-size: var(--text-s); }
+.effect-list strong { margin-inline-end: var(--space-2); }
+.effects { display: grid; gap: .2rem; font-size: var(--text-s); }
+.item-price { font-size: var(--text-l); font-weight: 600; }
+.sale-note { font-size: var(--text-s); color: var(--muted); }
+.money-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.money-list strong { font-size: var(--text-l); }
+.test-mode { border-inline-start-color: var(--warn); background: var(--warn-tint); }
+.checkout-facts { display: grid; margin-block: var(--space-3); }
+.checkout-facts > div { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); gap: var(--space-3); padding: .5rem 0; border-block-end: 1px solid var(--line); }
+.checkout-facts dt { color: var(--muted); }
+.checkout-facts dd { font-weight: 600; overflow-wrap: anywhere; }
+.checkout-facts dd > span[dir] { display: block; }
+.consents { display: grid; gap: var(--space-3); }
+.consents label { font-weight: 450; }
+.loading-line { display: flex; align-items: center; gap: var(--space-3); margin-block: var(--space-3); color: var(--muted); }
+.order-page { max-width: 46rem; }
+.order-page .button-row { margin-block-start: var(--space-4); }
+.ledger-amount { text-align: end; }
+.rarity { color: var(--muted); }
+.rarity.is-rare { color: var(--crystal); border-color: var(--crystal); }
+.rarity.is-epic { color: var(--dark-matter); border-color: var(--dark-matter); }
+.rarity.is-legendary { color: var(--sun); border-color: var(--sun); }
+.matrix-head progress { height: .5rem; margin-block: var(--space-2) var(--space-4); }
+.matrix-track > li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: .6rem 0; min-height: 3.5rem; }
+.matrix-track > li + li { border-block-start: 1px solid var(--line); }
+.matrix-track .rank-badge { width: auto; justify-content: center; }
+.matrix-track .is-reached .rank-badge { color: var(--good); border-color: var(--good); }
+.matrix-track small { display: block; }
+.matrix-track .icon { color: var(--muted); }
+
+@media (max-width: 60rem) {
+  .mail-layout { grid-template-columns: minmax(0, 1fr); }
+  .mail-open { position: static; }
+  /* An open message comes before the list. */
+  .mail-layout:has(.mail, form) .mail-open { order: -1; }
+  .mail-layout:not(:has(.mail, form)) .mail-open { display: none; }
+}
+@media (max-width: 47.9rem) {
+  .player-head, .alliance-head { grid-template-columns: auto minmax(0, 1fr); }
+  .player-head > :nth-child(3), .alliance-head > :nth-child(3) { grid-column: 1 / -1; }
+  .player-portrait { width: 3.5rem; height: 3.5rem; }
+  .player-portrait .icon { width: 2rem; height: 2rem; }
+  .trade { grid-template-columns: minmax(0, 1fr); }
+  .trade-end { justify-content: flex-start; }
+  .notice-row { grid-template-columns: auto minmax(0, 1fr); }
+  .notice-row > .button, .notice-row > .button-row, .notice-row > button { grid-column: 2; justify-self: start; }
+  .chat-line { padding-inline-end: .6rem; }
+  .line-tools { position: static; float: inline-end; margin-block-start: -1.9rem; }
+}
+
+/* A mark right behind a name. */
+a + .status-chip { margin-inline-start: var(--space-2); }
+
+/* A choice in a table is as wide as its longest text. */
+.panel td select { width: auto; min-width: 9.5rem; }
+
+/* Many columns: their names may wrap. */
+:is(#panel-ranks, #panel-choices) thead th { white-space: normal; vertical-align: bottom; }
+
+@media (max-width: 40rem) {
+  table.stack td:has(select) { grid-column: span 2; }
+}

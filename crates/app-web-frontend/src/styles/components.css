@@ -85,7 +85,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel, .notice-card { background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); padding: var(--pad); }
 .panel + .panel { margin-block-start: var(--gap); }
 /* A grid has its own gaps. */
-:is(.columns, .dashboard-grid, .messages-layout) > .panel { margin: 0; }
+:is(.columns, .dashboard-grid) > .panel { margin: 0; }
 .panel > h2 { margin-block-end: var(--space-3); }
 .panel > .eyebrow + h2 { margin-block-end: var(--space-4); }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .75rem; }

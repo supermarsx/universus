@@ -1,11 +1,117 @@
+  // --- Shop -----------------------------------------------------------------------------
+
+  const LEDGER_PAGE = 50;
+
   async function loadShop(root) {
     const reload = () => loadShop(root);
-    loading(root, 'Loading verified marketplace catalogue…');
+    const wantedOrder = query().get('order');
+    if (wantedOrder) return showOrder(root, wantedOrder);
+    loading(root, t('gameplay.loading'));
     try {
-      const [offers, packages, resources] = await Promise.all([api('/api/shop/offers'), api('/api/shop/packages'), api('/api/account/resources')]);
-      root.innerHTML = `<section class="metric-grid compact-metrics"><article class="metric-card"><span>Available dark matter</span><strong>${formatNumber(resources.darkMatter)}</strong></article><article class="metric-card"><span>Officer offers</span><strong>${offers.length}</strong></article><article class="metric-card"><span>Resource packages</span><strong>${packages.length}</strong></article></section><section class="panel"><span class="eyebrow">Officer contracts</span><h2>Temporary command staff</h2><div class="card-grid">${offers.map((offer) => `<article class="shop-card"><span class="rarity">Contract</span><h3>${escapeHtml(offer.item)}</h3><strong>${formatNumber(offer.priceDarkMatter)} DM</strong></article>`).join('')}</div></section><section class="panel"><span class="eyebrow">Purchase planner</span><h2>Resource packages</h2><div class="card-grid">${packages.map((item) => `<article class="shop-card"><h3>${escapeHtml(pretty(item.packageId))}</h3><dl class="mini-cost"><div><dt>Metal</dt><dd>${formatNumber(item.resources.metal)}</dd></div><div><dt>Crystal</dt><dd>${formatNumber(item.resources.crystal)}</dd></div><div><dt>Deuterium</dt><dd>${formatNumber(item.resources.deuterium)}</dd></div></dl><label>Quantity<input type="number" min="1" value="1" class="package-quantity"></label><button type="button" class="preview-package" data-package="${escapeHtml(item.packageId)}">Preview ${formatNumber(item.priceDarkMatter)} DM</button><p class="inline-result" aria-live="polite"></p></article>`).join('')}</div><p class="contract-note">The current gateway exposes purchase preview only. No charge is presented until a transaction endpoint exists.</p></section>`;
-      $$('.preview-package', root).forEach((button) => button.addEventListener('click', async () => { const card = button.closest('.shop-card'); const result = $('.inline-result', card); try { const preview = await api('/api/shop/purchase-preview', { method: 'POST', body: jsonBody({ package_id: button.dataset.package, quantity: Number($('.package-quantity', card).value) }) }); result.textContent = `Preview total: ${formatNumber(preview.totalDarkMatter)} dark matter.`; } catch (error) { result.textContent = error.message; } }));
+      const [shop, offer, gifts, ledger, orders, home, me] = await Promise.all([
+        api('/api/shop'), captureApi('/api/payments/offer'), api('/api/shop/gifts'), api('/api/shop/dark-matter'), captureApi('/api/payments/orders'), chosenPlanet(root), api('/api/users/me')
+      ]);
+      const waiting = gifts.filter((gift) => !gift.isOwn && gift.state === 'sent');
+      const tabs = [['items', t('commerce.tab.items')], ['buy', t('commerce.tab.buy')], ['gifts', t('commerce.tab.gifts'), waiting.length], ['history', t('commerce.tab.history')]];
+      const chosen = wantedTab(root, tabs);
+      const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
+      root.innerHTML = `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > Date.now() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
+        ${tabStrip(t('page.shop'), tabs, chosen)}
+        ${tabPanel('items', chosen, itemGroups(shop))}
+        ${tabPanel('buy', chosen, offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`)}
+        ${tabPanel('gifts', chosen, giftList(gifts))}
+        ${tabPanel('history', chosen, `<section class="panel">${panelHead(t('commerce.orders'))}<div id="order-list">${orders.ok ? orderTable(orders.value) : `<p class="plan-hint is-error">${escapeHtml(orders.error)}</p>`}</div></section><section class="panel">${panelHead(t('commerce.ledger'))}${ledger.length ? `<ul class="plain-list" id="ledger">${ledger.map(ledgerRow).join('')}</ul>${olderButton(ledger, LEDGER_PAGE)}` : emptyState(t('commerce.ledger_empty'))}</section>`)}`;
+      keepTab(root);
+      $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
+      $$('[data-pack]', root).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack))));
+      wireDeeds(root, '[data-gift]', async ({ dataset }) => {
+        const accept = dataset.answer === 'accept';
+        await send(`/api/shop/gifts/${id(dataset.gift)}`, { accept });
+        shell.refresh();
+        return t(accept ? 'commerce.gift.accepted' : 'commerce.gift.declined');
+      }, reload);
+      wireOlder($('#panel-history', root), '[data-older]', () => $('#ledger', root), (before) => api(`/api/shop/dark-matter?before=${id(before)}`), ledgerRow, LEDGER_PAGE);
+      startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
+
+  // --- Things for Dark Matter ---
+
+  function itemCard(item, shop) {
+    const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
+    const isWaiting = isMoment(next) && unixOf(next) * 1000 > Date.now();
+    const symbol = { booster: item.group === 'ad_free' ? 'eye-off' : 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
+    const isPack = item.category === 'resource_pack';
+    const about = isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;
+    return orderCard({
+      symbol, title: premiumName(item), key: item.code,
+      about: item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day'),
+      body: `${about}${saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft })}<p class="item-price">${darkMatter(item.price)}</p>${isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : ''}`,
+      action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? ' disabled' : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
+    });
+  }
+  function itemGroups(shop) {
+    const groups = [...new Set(shop.items.map((item) => item.category))];
+    if (!groups.length) return `<section class="panel">${emptyState(t('commerce.no_items'))}</section>`;
+    return groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop)).join('')}</ul></section>`).join('');
+  }
+
+  /** For whom, at which price, with which code. Nothing is spent before the button. */
+  function openPurchase(item, { shop, home, me, reload, keys }) {
+    const isPack = item.category === 'resource_pack';
+    const name = premiumName(item);
+    let price = numeric(item.price);
+    formDialog({
+      title: t('commerce.purchase.title', { name }), submit: t('commerce.purchase.pay', { price: darkMatterText(price) }),
+      fields: `${isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`}<dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd>${darkMatter(shop.balance)}</dd></div></dl>
+        ${isPack ? choiceHtml({ fieldId: 'pack-to', name: 'planet', label: t('commerce.purchase.colony'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })
+          : fieldHtml({ fieldId: 'gift-to', name: 'giftTo', label: t('commerce.gift.to'), required: false, max: 50, hint: t('commerce.gift.hint'), more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}
+        <div class="rename-form">${fieldHtml({ fieldId: 'item-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
+      opened: (form) => {
+        $('[data-try]', form).addEventListener('click', (event) => withButtonLock(event.currentTarget, async () => {
+          const code = form.elements.code.value.trim();
+          feedback(form, '');
+          try {
+            const found = code ? codePrice(await send('/api/shop-enhanced/promotions/validate', { promoCode: code }), item.code) : numeric(item.price);
+            if (found === null) throw new Error(t('commerce.error.code_not_applicable'));
+            price = found;
+            $('[data-price]', form).innerHTML = `${price < item.price ? `<s>${formatNumber(item.price)}</s> ` : ''}${darkMatter(price)}`;
+            $('[type="submit"]', form).textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
+            if (code) feedback(form, t('commerce.code.works'));
+          } catch (error) { feedback(form, reasonOf(error), true); }
+        }));
+        form.elements.code.addEventListener('input', () => {
+          price = numeric(item.price);
+          $('[data-price]', form).innerHTML = darkMatter(price);
+          $('[type="submit"]', form).textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
+        });
+      },
+      task: async (fields) => {
+        const giftTo = fields.giftTo?.value.trim();
+        const code = fields.code.value.trim();
+        if (giftTo && giftTo === me.username) throw new Error(t('commerce.error.not_as_a_gift'));
+        const answer = await send('/api/shop/purchases', keys.sign({
+          item: item.code, price, ...(isPack ? { planetId: numeric(fields.planet.value) } : {}), ...(giftTo ? { giftTo } : {}), ...(code ? { promoCode: code } : {})
+        }));
+        keys.done();
+        shell.refresh();
+        reload();
+        return answer.giftId ? t('commerce.gift.sent', { item: name, name: giftTo }) : t('commerce.purchase.done', { name });
+      }
+    });
+  }
+
+  /** The price of one thing with a code, or null if the code does not count for it. */
+  function codePrice(answer, code, currency = null) {
+    const found = answer.prices.find((price) => price.code === code && (currency === null || price.currency === currency));
+    return found ? numeric(found.price) : null;
+  }
+
+  function giftList(gifts) {
+    const row = (gift) => `<li><span><strong>${escapeHtml(premiumName(gift.item))}</strong><small>${escapeHtml(gift.isOwn ? t('commerce.gift.you_to') : t('commerce.gift.from'))} ${playerName(gift.isOwn ? gift.to : gift.from)} · ${momentOf(gift.createdAt)}${gift.state === 'sent' ? ` · ${escapeHtml(t('social.alliance.until'))} ${momentOf(gift.expiresAt)}` : ''}</small></span>${!gift.isOwn && gift.state === 'sent' ? `<span class="button-row"><button type="button" class="compact-button" data-gift="${escapeHtml(gift.id)}" data-answer="accept">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-gift="${escapeHtml(gift.id)}" data-answer="decline">${escapeHtml(t('social.decline'))}</button></span>` : statusChip(named(`commerce.gift.state_${gift.state}`, gift.state), gift.state === 'accepted' ? 'good' : '')}</li>`;
+    return `<section class="panel">${panelHead(t('commerce.tab.gifts'))}<p>${escapeHtml(t('commerce.gift.about'))}</p>${gifts.length ? `<ul class="plain-list">${gifts.map(row).join('')}</ul>` : emptyState(t('commerce.gift.none'))}</section>`;
+  }
+
+  const ledgerRow = (entry) => `<li><span><strong>${escapeHtml(named(`commerce.ledger_kind.${entry.kind}`, entry.kind))}</strong><small>${escapeHtml(t(`commerce.origin.${entry.origin}`))} · ${momentOf(entry.createdAt)}</small></span><span class="ledger-amount"><strong class="${entry.amount < 0 ? 'negative' : 'positive'}">${escapeHtml(signed(entry.amount))}</strong><small>${escapeHtml(t('commerce.balance_after', { amount: numeric(entry.balanceAfter) }))}</small></span></li>`;
 

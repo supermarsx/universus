@@ -1,6 +1,5 @@
-//! Alliance, message, chat, ranking and notification pages.
+//! Alliance, message, chat, market, ranking and notification pages.
 
-use super::errors::contract_gap;
 use super::{AccessLevel, RouteEntry};
 
 pub(crate) const ROUTES: &[RouteEntry] = &[
@@ -61,6 +60,27 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         nav_order: 120,
     },
     RouteEntry {
+        path: "/marketplace",
+        title: "Marketplace",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("social"),
+        nav_order: 130,
+    },
+    RouteEntry {
+        path: "/achievements",
+        title: "Achievements",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("social"),
+        nav_order: 140,
+    },
+    RouteEntry {
+        path: "/players",
+        title: "Player Profile",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("social"),
+        nav_order: 150,
+    },
+    RouteEntry {
         path: "/alliance",
         title: "Alliance Dashboard",
         access: AccessLevel::Authenticated,
@@ -73,6 +93,20 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         access: AccessLevel::Authenticated,
         nav_section: Some("alliance"),
         nav_order: 210,
+    },
+    RouteEntry {
+        path: "/alliance/treasury",
+        title: "Alliance Treasury",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("alliance"),
+        nav_order: 212,
+    },
+    RouteEntry {
+        path: "/alliance/depot",
+        title: "Alliance Depot",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("alliance"),
+        nav_order: 214,
     },
     RouteEntry {
         path: "/alliance/wars",
@@ -95,76 +129,69 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         nav_section: Some("alliance"),
         nav_order: 240,
     },
+    RouteEntry {
+        path: "/alliance/find",
+        title: "Find Alliances",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("alliance"),
+        nav_order: 250,
+    },
 ];
 
+/// The scripts in `client/social` fill these pages. `data-view` names the view.
 pub(crate) fn body_for(title: &str) -> Option<String> {
-    let body = match title {
-        "Leaderboard" => r#"<section data-view="leaderboard"><div id="leaderboard-tabs" class="tabs" role="tablist" aria-label="Leaderboard scope"><button class="tab active" data-scope="players" role="tab" aria-selected="true">Commanders</button><button class="tab" data-scope="alliances" role="tab" aria-selected="false">Alliances</button></div><div id="leaderboard-table" class="panel"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Loading standings…</div></div></section>"#.to_string(),
-        "Messages" => r#"<section data-view="messages" class="messages-layout"><div class="panel"><div id="message-folders" class="panel-heading"><div><span class="eyebrow">Secure channel</span><h2>Inbox</h2></div></div><div id="message-list"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Receiving messages…</div></div></div><div class="panel"><div id="message-detail" class="empty-state compact">Select a message to read its contents.</div><hr><h2>Compose</h2><form id="compose-form" class="stacked-form"><label>Recipient<input name="to" required></label><label>Subject<input name="subject" required></label><label>Message<textarea name="body" rows="5" required></textarea></label><button type="submit">Queue message</button><p class="form-feedback" role="status" aria-live="polite"></p></form></div></section>"#.to_string(),
-        "Notifications" => r#"<section data-view="notifications"><div class="panel-heading"><div><span class="eyebrow">Command alerts</span><h2>Notification center</h2></div><button type="button" id="mark-all-read" class="secondary">Mark all read</button></div><p id="notification-feedback" role="status"></p><div id="notification-list"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Checking alerts…</div></div></section>"#.to_string(),
-        "Alliance Dashboard" | "Alliance Wars" | "Alliance Diplomacy" => r#"<div id="alliance-info" data-view="alliance"><div id="alliance-members" class="loading-state"><span class="spinner" aria-hidden="true"></span>Opening alliance command net…</div><div id="war-list" class="sr-only">War status is represented by diplomatic relations.</div><div id="diplomacy-status" class="sr-only">Diplomacy pending</div></div>"#.to_string(),
-        "Alliance Management" => contract_gap("Alliance administration", "The gateway currently publishes alliance, roster, and diplomacy reads but no membership, role, or diplomacy mutation contract.", "/alliance/dashboard", "Return to alliance dashboard"),
-        "Chat" => contract_gap("Realtime chat", "Chat rooms and message delivery are owned by the realtime gateway and are not yet exposed through the web frontend bridge.", "/messages", "Open asynchronous messages"),
+    let view = match title {
+        "Leaderboard" => "leaderboard",
+        "Messages" => "messages",
+        "Notifications" => "notifications",
+        "Chat" => "chat",
+        "Marketplace" => "marketplace",
+        "Achievements" => "achievements",
+        "Player Profile" => "player",
+        "Alliance Dashboard" => "alliance",
+        "Alliance Treasury" => "alliance-treasury",
+        "Alliance Depot" => "alliance-depot",
+        "Alliance Wars" => "alliance-wars",
+        "Alliance Diplomacy" => "alliance-diplomacy",
+        "Alliance Management" => "alliance-manage",
+        "Find Alliances" => "alliance-find",
         _ => return None,
     };
-    Some(body)
+    Some(super::view(view))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::client::CLIENT_JS;
-    use crate::pages::page_body_for;
-    use crate::test_support::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn alliance_dashboard_page() {
-        let app = test_router();
-        let token = user_token();
-        let resp = app
-            .oneshot(
-                Request::get("/alliance/dashboard")
-                    .header("Authorization", format!("Bearer {}", token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = hyper::body::to_bytes(resp.into_body()).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("alliance-info"));
-        assert!(html.contains("alliance-members"));
+    /// A page without a view of its own would stay at its loading sign.
+    #[test]
+    fn every_page_has_a_registered_view() {
+        for entry in ROUTES {
+            let body = body_for(entry.title).unwrap_or_else(|| panic!("{} is empty", entry.path));
+            let view = body.split('"').nth(1).unwrap();
+            assert!(
+                CLIENT_JS.contains(&format!("registerView('{view}'")),
+                "{view} has no loader"
+            );
+        }
     }
 
     #[test]
-    fn social_views_are_progressive_and_contract_wired() {
-        for (title, view) in [
-            ("Leaderboard", "leaderboard"),
-            ("Messages", "messages"),
-            ("Notifications", "notifications"),
-            ("Alliance Dashboard", "alliance"),
-        ] {
-            let body = page_body_for(title);
-            assert!(
-                body.contains(&format!("data-view=\"{view}\"")),
-                "{title} must declare its progressive view"
-            );
-            assert!(!body.contains("Content for"));
-        }
-
+    fn the_scripts_call_the_routes_of_the_gateway() {
         for endpoint in [
             "/api/leaderboard/",
             "/api/messages/send",
             "/api/notifications/read-all",
             "/api/alliance/diplomacy",
+            "/api/alliance/treasury",
+            "/api/chat/channels",
+            "/api/marketplace/listings/quote",
+            "/api/player-blocks",
+            "/api/depot/",
         ] {
-            assert!(
-                CLIENT_JS.contains(endpoint),
-                "missing UI contract {endpoint}"
-            );
+            assert!(CLIENT_JS.contains(endpoint), "{endpoint} is not used");
         }
     }
 }

@@ -8,7 +8,7 @@
   };
   const REPORT_PAGE = 20;
 
-  const reportRow = ({ kind, report, symbol, tone, title, text, at }) => `<li><a class="report-row" href="/reports?${kind}=${id(report)}"><span class="order-icon ${tone}">${icon(symbol)}</span><span class="report-text"><strong dir="auto">${escapeHtml(title)}</strong><small dir="auto">${escapeHtml(text)}</small></span><small>${escapeHtml(shortMoment(at))}</small></a></li>`;
+  const reportRow = ({ kind, report, symbol, tone, title, text, at }) => `<li><a class="report-row" href="/reports?${kind}=${id(report)}"><span class="order-icon ${tone}">${icon(symbol)}</span><span class="report-text"><strong dir="auto">${markBots(title)}</strong><small dir="auto">${escapeHtml(text)}</small></span><small>${escapeHtml(shortMoment(at))}</small></a></li>`;
 
   /** Won, lost or neither, seen from the player. */
   const battleEnd = (report) => (report.winner === report.role ? 'won' : report.winner === 'draw' ? 'draw' : 'lost');
@@ -83,10 +83,10 @@
       moon && numeric(moon.chancePercent) > 0 ? [t('gameplay.battle.moon'), escapeHtml(moon.created ? t('gameplay.battle.moon_made') : t('gameplay.battle.moon_not_made', { percent: numeric(moon.chancePercent) }))] : null,
       sum(report.defensesRebuilt) ? [t('gameplay.battle.rebuilt'), escapeHtml(t('gameplay.battle.rebuilt_count', { count: sum(report.defensesRebuilt) }))] : null
     ].filter(Boolean);
-    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${escapeHtml(nameOf('attacker'))}</span> ${icon('m-attack')} <span dir="auto">${escapeHtml(nameOf('defender'))}</span></p></section>
+    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${markBots(nameOf('attacker'))}</span> ${icon('m-attack')} <span dir="auto">${markBots(nameOf('defender'))}</span></p></section>
       ${facts.length ? `<dl class="battle-facts">${facts.map(([label, value]) => `<div class="panel"><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
       ${report.rounds.length ? `<section class="panel replay" aria-labelledby="replay-title"><div class="panel-heading"><h2 id="replay-title">${escapeHtml(t('gameplay.battle.replay'))}</h2><div class="button-row"><button type="button" class="secondary compact-button" data-step="-1">${escapeHtml(t('gameplay.battle.previous'))}</button><button type="button" class="compact-button" data-play>${escapeHtml(t('gameplay.battle.play'))}</button><button type="button" class="secondary compact-button" data-step="1">${escapeHtml(t('gameplay.battle.next'))}</button></div></div><label class="sr-only" for="round-range">${escapeHtml(t('gameplay.battle.round_choice'))}</label><input type="range" id="round-range" min="1" max="${report.rounds.length + 1}" step="1" value="1"><div id="round" aria-live="polite"></div></section>` : ''}
-      <div class="columns">${['attacker', 'defender'].map((name) => `<section class="panel"><h2 dir="auto">${escapeHtml(t(`gameplay.battle.${name}_named`, { name: nameOf(name) }))}</h2>${technologyLine(side(name).technology)}${lossTable(side(name), name === 'defender' ? report.defensesRebuilt : null)}</section>`).join('')}</div>`;
+      <div class="columns">${['attacker', 'defender'].map((name) => `<section class="panel"><h2 dir="auto">${markBots(t(`gameplay.battle.${name}_named`, { name: nameOf(name) }))}</h2>${technologyLine(side(name).technology)}${lossTable(side(name), name === 'defender' ? report.defensesRebuilt : null)}</section>`).join('')}</div>`;
     if (report.rounds.length) wireReplay(target, report, root);
   }
 
@@ -169,14 +169,14 @@
     };
     const at = report.target;
     const hides = (name) => report.unknown.includes(name);
-    target.innerHTML = `<section class="battle-head"><p>${moment(report.createdAt)} · ${galaxyLink(at)} · ${escapeHtml(placeKind(at.kind))}</p><h2 dir="auto">${escapeHtml(at.username ?? t('gameplay.reports.unknown_player'))}</h2><p>${escapeHtml(t('gameplay.reports.probes', { count: numeric(report.probesSent) }))}</p><div class="button-row">${fightAgain(at, at.kind)}<a class="button secondary compact" href="/fleet?mission=espionage&to=${placeKey(at)}&kind=${escapeHtml(at.kind)}">${icon('m-espionage')}<span>${escapeHtml(missionName('espionage'))}</span></a></div></section>
+    target.innerHTML = `<section class="battle-head"><p>${moment(report.createdAt)} · ${galaxyLink(at)} · ${escapeHtml(placeKind(at.kind))}</p><h2 dir="auto">${markBots(at.username ?? t('gameplay.reports.unknown_player'))}</h2><p>${escapeHtml(t('gameplay.reports.probes', { count: numeric(report.probesSent) }))}</p><div class="button-row">${fightAgain(at, at.kind)}<a class="button secondary compact" href="/fleet?mission=espionage&to=${placeKey(at)}&kind=${escapeHtml(at.kind)}">${icon('m-espionage')}<span>${escapeHtml(missionName('espionage'))}</span></a></div></section>
       <div class="columns">${part(t('gameplay.reports.resources'), costList(report.resources || {}), !report.resources)}${part(t('gameplay.fleet.ships_label'), unitTiles(report.ships, t('gameplay.reports.nothing')), hides('ships'))}${part(t('page.defences'), unitTiles(report.defenses, t('gameplay.reports.nothing')), hides('defenses'))}${part(t('page.buildings'), levels(report.buildings, 'b', buildingName), hides('buildings'))}${part(t('page.research'), levels(report.research, 't', techName), hides('research'))}</div>`;
   }
 
   function showMissiles(target, report) {
     const hits = numeric(report.missiles) - numeric(report.intercepted);
     const opponent = report.opponent ?? t('gameplay.reports.unknown_player');
-    target.innerHTML = `<section class="battle-head"><p>${moment(report.resolvedAt)} · ${galaxyLink(report.origin)} → ${galaxyLink(report.target)}</p><h2 dir="auto">${escapeHtml(t(report.role === 'attacker' ? 'gameplay.missiles.sent_at' : 'gameplay.missiles.received_from', { name: opponent }))}</h2></section>
+    target.innerHTML = `<section class="battle-head"><p>${moment(report.resolvedAt)} · ${galaxyLink(report.origin)} → ${galaxyLink(report.target)}</p><h2 dir="auto">${markBots(t(report.role === 'attacker' ? 'gameplay.missiles.sent_at' : 'gameplay.missiles.received_from', { name: opponent }))}</h2></section>
       <dl class="battle-facts"><div class="panel"><dt>${escapeHtml(t('gameplay.missiles.count'))}</dt><dd>${formatNumber(report.missiles)}</dd></div><div class="panel"><dt>${escapeHtml(t('gameplay.missiles.intercepted'))}</dt><dd>${formatNumber(report.intercepted)}</dd></div><div class="panel"><dt>${escapeHtml(t('gameplay.missiles.hit'))}</dt><dd>${formatNumber(hits)}</dd></div>${report.primaryTarget ? `<div class="panel"><dt>${escapeHtml(t('gameplay.missiles.primary'))}</dt><dd>${escapeHtml(unitName(report.primaryTarget))}</dd></div>` : ''}</dl>
       <section class="panel"><h2>${escapeHtml(t('gameplay.missiles.destroyed'))}</h2>${unitTiles(report.destroyed, t('gameplay.missiles.nothing_destroyed'))}</section>`;
   }

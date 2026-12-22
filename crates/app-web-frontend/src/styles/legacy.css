@@ -1,36 +1,15 @@
 /* Pages that have not been rebuilt with the components yet. An owner who
    rebuilds a page removes its rules here. */
-.dashboard-grid,.messages-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
-.dashboard-grid.wide-first{grid-template-columns:minmax(0,2fr) minmax(260px,1fr)}
-.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:1rem 0;background:var(--surface) var(--lit);border:1px solid var(--line);border-block-start-color:var(--edge);border-radius:var(--radius);overflow:hidden}
-.metric-grid.compact-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
-.metric-card{box-shadow:1px 0 var(--line),0 1px var(--line);padding:.7rem 1rem}
-.metric-card span{display:block;color:var(--muted);font-size:.8125rem;text-transform:none}
-.metric-card strong{display:block;margin-top:.25rem;font-size:1.18rem;color:var(--text)}
-.hero-panel{position:relative;overflow:hidden;min-height:210px;padding:1.25rem;border:1px solid var(--edge);border-radius:var(--radius);background:var(--surface);display:flex;flex-direction:column;justify-content:flex-end}
-.hero-panel h2{font-size:1.7rem}
-.hero-panel progress{width:min(460px,100%)}
-.card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.75rem;margin-top:.8rem}
-.shop-card{background:var(--void);border:1px solid var(--line);border-radius:var(--radius);padding:.85rem;display:grid;gap:.55rem}
-.shop-card:hover{border-color:var(--line-strong)}
-.matrix-only{box-shadow:inset 0 0 25px var(--tint)}
-.movement-list,.relation-list,.action-list{display:grid;gap:.4rem;margin-top:.65rem}
-.message-row{width:100%;display:grid;grid-template-columns:auto 1fr auto;align-items:center;text-align:start;font-weight:450;text-decoration:none;gap:.7rem;background:var(--void);border:1px solid transparent;color:var(--text);padding:.65rem;border-radius:var(--radius)}
-.message-row:hover{border-color:var(--line-strong);background:var(--surface);text-decoration:none}
-.message-row small{display:block}
+.dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
+.action-list{display:grid;gap:.4rem;margin-top:.65rem}
 .inline-result:not(:empty){margin-top:.8rem;color:var(--muted)}
-.message-row.unread{border-inline-start:3px solid var(--sun)}
-.unread-dot{width:.45rem;height:.45rem;background:var(--sun);border-radius:50%}
-.message-row:not(.unread) .unread-dot{opacity:0}
 .detail-list{display:grid;margin-top:.7rem}
-.detail-list>div,.mini-cost>div,.relation-row{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
-.detail-list dt,.mini-cost dt{color:var(--muted)}
-.detail-list dd,.mini-cost dd{text-align:end}
+.detail-list>div{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+.detail-list dt{color:var(--muted)}
+.detail-list dd{text-align:end}
 .action-list a{display:flex;justify-content:space-between;padding:.65rem;border:1px solid var(--line);border-radius:var(--radius)}
 .contract-note{color:var(--muted);font-size:.8125rem;margin-top:.8rem}
 .inline-result.is-error{color:var(--danger)}
-.notification-row{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.85rem;border-bottom:1px solid var(--line)}
-.notification-row.unread{background:var(--tint)}
 .message-detail{display:grid;gap:.5rem}
 .contract-gap{max-width:720px}
 .contract-gap .button{margin-top:1rem}
@@ -89,10 +68,9 @@
 .privacy-request-layout{grid-template-columns:1fr}
 .privacy-detail{position:static}
 }
-@media(max-width:1000px){.metric-grid{grid-template-columns:repeat(2,1fr)}
-.privacy-consent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1000px){.privacy-consent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media(max-width:760px){.dashboard-grid,.dashboard-grid.wide-first,.messages-layout{grid-template-columns:1fr}
+@media(max-width:760px){.dashboard-grid{grid-template-columns:1fr}
 .privacy-action-grid,.privacy-consent-grid,.privacy-channel-grid{grid-template-columns:1fr}
 .privacy-correction-card{grid-column:auto}
 .privacy-toggle-row{grid-template-columns:minmax(0,1fr) auto}

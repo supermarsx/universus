@@ -22,7 +22,7 @@ const PUBLIC: [(&str, &str); 9] = [
     ("/undo-email", "Undo the address change"),
 ];
 
-const SIGNED_IN: [(&str, &str); 41] = [
+const SIGNED_IN: [(&str, &str); 47] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -48,12 +48,18 @@ const SIGNED_IN: [(&str, &str); 41] = [
     ("/notifications.html", "Notifications"),
     ("/chat", "Chat"),
     ("/chat.html", "Chat"),
+    ("/marketplace", "Marketplace"),
+    ("/achievements", "Achievements"),
+    ("/players", "Player profile"),
     ("/shop", "Shop"),
     ("/shop.html", "Shop"),
     ("/matrix-shop", "Matrix shop"),
     ("/matrix-shop.html", "Matrix shop"),
     ("/alliance", "Alliance"),
     ("/alliance/dashboard", "Alliance"),
+    ("/alliance/treasury", "Treasury"),
+    ("/alliance/depot", "Alliance depot"),
+    ("/alliance/find", "Find alliances"),
     ("/alliance/wars", "Wars"),
     ("/alliance/diplomacy", "Diplomacy"),
     ("/alliance/manage", "Manage alliance"),

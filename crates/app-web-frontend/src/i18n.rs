@@ -580,7 +580,7 @@ mod tests {
     /// The pages of each area are checked once they are translated (L1).
     #[test]
     fn the_shell_has_no_hardcoded_text() {
-        const FILES: [&str; 22] = [
+        const FILES: [&str; 37] = [
             "nav.rs",
             "layout.rs",
             "language.rs",
@@ -603,6 +603,21 @@ mod tests {
             "client/gameplay/missiles.js",
             "client/gameplay/reports.js",
             "client/gameplay/vacation.js",
+            "client/social/shared.js",
+            "client/social/leaderboard.js",
+            "client/social/players.js",
+            "client/social/messages.js",
+            "client/social/chat.js",
+            "client/social/market.js",
+            "client/social/notifications.js",
+            "client/social/alliance.js",
+            "client/social/diplomacy.js",
+            "client/social/manage.js",
+            "client/social/depot.js",
+            "client/commerce/shared.js",
+            "client/commerce/shop.js",
+            "client/commerce/checkout.js",
+            "client/commerce/matrix-shop.js",
         ];
         // Names of keys, headers and browser functions.
         const NAMES: [&str; 10] = [
