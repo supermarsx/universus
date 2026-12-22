@@ -8,6 +8,7 @@ mod appeals;
 mod auth;
 mod chat;
 mod colonies;
+mod communications;
 mod config;
 mod debris;
 mod fleet;
@@ -71,6 +72,7 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     auth::POLICIES,
     chat::POLICIES,
     colonies::POLICIES,
+    communications::POLICIES,
     config::POLICIES,
     debris::POLICIES,
     fleet::POLICIES,
@@ -112,6 +114,7 @@ fn feature_routes() -> Router {
         .merge(auth::router())
         .merge(chat::router())
         .merge(colonies::router())
+        .merge(communications::router())
         .merge(config::router())
         .merge(debris::router())
         .merge(fleet::router())

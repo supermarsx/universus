@@ -215,10 +215,14 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
     for required in [
         "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?",
         "COMMUNICATION_SERVICE_TOKEN_FILE: /run/secrets/email_worker_communication_token",
-        "EMAIL_PROVIDER_URL: ${EMAIL_PROVIDER_URL:?",
-        "EMAIL_PROVIDER_BEARER_TOKEN: ${EMAIL_PROVIDER_BEARER_TOKEN:?",
+        "AUTH_ACTION_TOKEN_KEY: ${AUTH_ACTION_TOKEN_KEY:?",
+        "PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}",
+        // Optional: without a provider email is off.
+        "EMAIL_PROVIDER_URL: ${EMAIL_PROVIDER_URL:-}",
+        "EMAIL_PROVIDER_BEARER_TOKEN: ${EMAIL_PROVIDER_BEARER_TOKEN:-}",
+        "EMAIL_FROM: ${EMAIL_FROM:-}",
         "EMAIL_PROVIDER_TIMEOUT_SECONDS: ${EMAIL_PROVIDER_TIMEOUT_SECONDS:-15}",
-        "EMAIL_WORKER_UNIVERSE_ID: ${EMAIL_WORKER_UNIVERSE_ID:?",
+        "EMAIL_WORKER_UNIVERSE_ID: ${EMAIL_WORKER_UNIVERSE_ID:-}",
         "EMAIL_WORKER_LEASE_SECONDS: ${EMAIL_WORKER_LEASE_SECONDS:-90}",
         "EMAIL_WORKER_HEALTH_PORT: ${EMAIL_WORKER_HEALTH_PORT:-3002}",
         "EMAIL_READINESS_MAX_STALENESS_SECONDS: ${EMAIL_READINESS_MAX_STALENESS_SECONDS:-30}",
@@ -237,10 +241,11 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
     for required in [
         "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?",
         "COMMUNICATION_SERVICE_TOKEN_FILE: /run/secrets/sms_worker_communication_token",
-        "SMS_PROVIDER_URL: ${SMS_PROVIDER_URL:?",
-        "SMS_PROVIDER_BEARER_TOKEN: ${SMS_PROVIDER_BEARER_TOKEN:?",
+        "COMMUNICATION_PHONE_CODE_KEY: ${COMMUNICATION_PHONE_CODE_KEY:-}",
+        "SMS_PROVIDER_URL: ${SMS_PROVIDER_URL:-}",
+        "SMS_PROVIDER_BEARER_TOKEN: ${SMS_PROVIDER_BEARER_TOKEN:-}",
         "SMS_PROVIDER_TIMEOUT_SECONDS: ${SMS_PROVIDER_TIMEOUT_SECONDS:-15}",
-        "SMS_WORKER_UNIVERSE_IDS: ${SMS_WORKER_UNIVERSE_IDS:?",
+        "SMS_WORKER_UNIVERSE_IDS: ${SMS_WORKER_UNIVERSE_IDS:-}",
         "SMS_DISPATCH_LEASE_SECONDS: ${SMS_DISPATCH_LEASE_SECONDS:-90}",
         "SMS_READINESS_MAX_STALENESS_SECONDS: ${SMS_READINESS_MAX_STALENESS_SECONDS:-30}",
         "source: sms_worker_communication_token",
@@ -251,6 +256,13 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
     ] {
         assert!(sms.contains(required), "SMS deployment missing {required}");
     }
+    // The key of the emailed links goes to the gateway and the email worker.
+    assert_eq!(
+        compose.matches("\n      AUTH_ACTION_TOKEN_KEY:").count(),
+        2,
+        "no other service may be able to make links"
+    );
+    assert!(!sms.contains("\n      AUTH_ACTION_TOKEN_KEY:"));
 
     assert!(
         compose.contains("email_worker_communication_token:\n    file: ${EMAIL_WORKER_COMMUNICATION_TOKEN_FILE:?")
@@ -314,14 +326,14 @@ fn example_environment_documents_fail_closed_communication_runtime() {
         "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64=",
         "EMAIL_WORKER_COMMUNICATION_TOKEN_FILE=",
         "SMS_WORKER_COMMUNICATION_TOKEN_FILE=",
-        "EMAIL_PROVIDER_URL=https://",
+        "EMAIL_PROVIDER_URL=",
         "EMAIL_PROVIDER_BEARER_TOKEN=",
         "EMAIL_PROVIDER_TIMEOUT_SECONDS=",
         "EMAIL_WORKER_UNIVERSE_ID=",
         "EMAIL_WORKER_LEASE_SECONDS=",
         "EMAIL_WORKER_HEALTH_PORT=",
         "EMAIL_READINESS_MAX_STALENESS_SECONDS=",
-        "SMS_PROVIDER_URL=https://",
+        "SMS_PROVIDER_URL=",
         "SMS_PROVIDER_BEARER_TOKEN=",
         "SMS_PROVIDER_TIMEOUT_SECONDS=",
         "SMS_WORKER_UNIVERSE_IDS=",

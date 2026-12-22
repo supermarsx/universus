@@ -11,8 +11,14 @@ use zeroize::Zeroizing;
 
 use crate::Database;
 
+mod delivery;
+mod phone;
+mod reports;
 mod types;
 
+pub use delivery::*;
+pub use phone::*;
+pub use reports::*;
 pub use types::*;
 
 const MAX_CLAIM_LIMIT: i64 = 100;
@@ -150,6 +156,8 @@ impl Database {
         })
     }
 
+    /// [`claim_due_communications`](Self::claim_due_communications) for one
+    /// universe.
     #[allow(clippy::too_many_arguments)]
     pub async fn claim_communications(
         &self,
@@ -161,11 +169,44 @@ impl Database {
         actor: &CommunicationActor,
         evidence_key: &CommunicationEvidenceKey,
     ) -> Result<Vec<CommunicationJob>, CommunicationError> {
+        let claim = CommunicationClaim {
+            universe_ids: Some(vec![universe_id]),
+            channel,
+            worker_id,
+            limit,
+            lease_seconds,
+            security_only: false,
+            repeat_unknown: true,
+        };
+        self.claim_due_communications(&claim, actor, evidence_key)
+            .await
+    }
+
+    /// Leases messages that are due, security messages first. A lease is not an
+    /// attempt: a worker that dies or is slow uses none up (DLV-003).
+    pub async fn claim_due_communications(
+        &self,
+        claim: &CommunicationClaim<'_>,
+        actor: &CommunicationActor,
+        evidence_key: &CommunicationEvidenceKey,
+    ) -> Result<Vec<CommunicationJob>, CommunicationError> {
         actor.require_scope(COMMUNICATION_SCOPE_DISPATCH)?;
-        actor.require_universe(universe_id)?;
+        match &claim.universe_ids {
+            None => actor.require_global()?,
+            Some(ids) => ids.iter().try_for_each(|id| actor.require_universe(*id))?,
+        }
+        let CommunicationClaim {
+            universe_ids,
+            channel,
+            worker_id,
+            limit,
+            lease_seconds,
+            security_only,
+            repeat_unknown,
+        } = claim;
         validate_tokenish(worker_id, 3, 96, "worker id is invalid")?;
-        if !(1..=MAX_CLAIM_LIMIT).contains(&limit)
-            || !(1..=MAX_LEASE_SECONDS).contains(&lease_seconds)
+        if !(1..=MAX_CLAIM_LIMIT).contains(limit)
+            || !(1..=MAX_LEASE_SECONDS).contains(lease_seconds)
         {
             return Err(CommunicationError::InvalidInput(
                 "claim limit or lease duration is invalid",
@@ -176,11 +217,11 @@ impl Database {
         let exhausted_ready = transaction
             .query(
                 "SELECT id FROM communication_outbox
-                 WHERE universe_id = $1 AND channel = $2 AND state IN ('pending', 'retry')
+                 WHERE ($1::BIGINT[] IS NULL OR universe_id = ANY ($1)) AND channel = $2 AND state IN ('pending', 'retry')
                    AND available_at <= now() AND attempts >= max_attempts
                  ORDER BY available_at, id
                  FOR UPDATE SKIP LOCKED LIMIT $3",
-                &[&universe_id, &channel.as_str(), &limit],
+                &[universe_ids, &channel.as_str(), limit],
             )
             .await
             .map_err(database_error)?;
@@ -214,18 +255,19 @@ impl Database {
         }
         let candidates = transaction
             .query(
-                "SELECT id, state, attempts, max_attempts
+                "SELECT id, state, attempts, max_attempts, send_started_at IS NOT NULL AS unknown
                  FROM communication_outbox
-                 WHERE universe_id = $1 AND channel = $2
+                 WHERE ($1::BIGINT[] IS NULL OR universe_id = ANY ($1)) AND channel = $2
                    AND (
                        (state IN ('pending', 'retry') AND available_at <= now()
                         AND attempts < max_attempts)
                        OR (state = 'leased' AND lease_until <= now())
                    )
-                 ORDER BY available_at, id
+                   AND (NOT $4 OR category = 'security')
+                 ORDER BY category <> 'security', available_at, id
                  FOR UPDATE SKIP LOCKED
                  LIMIT $3",
-                &[&universe_id, &channel.as_str(), &limit],
+                &[universe_ids, &channel.as_str(), limit, security_only],
             )
             .await
             .map_err(database_error)?;
@@ -235,19 +277,28 @@ impl Database {
             let reclaimed = candidate.get::<_, String>("state") == "leased";
             let attempts: i32 = candidate.get("attempts");
             let max_attempts: i32 = candidate.get("max_attempts");
-            if reclaimed && attempts >= max_attempts {
+            // A worker ended between handing the message over and noting it.
+            let unknown = reclaimed && candidate.get::<_, bool>("unknown");
+            let give_up = if unknown && !repeat_unknown {
+                Some("delivery_unknown")
+            } else if reclaimed && attempts >= max_attempts {
+                Some("maximum_attempts_exhausted")
+            } else {
+                None
+            };
+            if let Some(reason) = give_up {
                 let row = transaction
                     .query_one(
                         "UPDATE communication_outbox
                          SET state = 'dead', terminal_at = now(), updated_at = now(),
-                             last_reason_code = 'maximum_attempts_exhausted',
+                             last_reason_code = $2, send_started_at = NULL,
                              lease_owner = NULL, lease_until = NULL
                          WHERE id = $1 AND state = 'leased' AND lease_until <= now()
                          RETURNING id, universe_id, user_id, channel, category, template_key,
                             payload_identity, idempotency_key, state, attempts, max_attempts,
                             lease_owner, EXTRACT(EPOCH FROM lease_until)::BIGINT AS lease_until_unix,
                             EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix",
-                        &[&id],
+                        &[&id, &reason],
                     )
                     .await
                     .map_err(database_error)?;
@@ -257,7 +308,7 @@ impl Database {
                     &job,
                     "dead",
                     CommunicationState::Dead,
-                    Some("maximum_attempts_exhausted"),
+                    Some(reason),
                     actor_hmac(actor, evidence_key),
                 )
                 .await?;
@@ -266,7 +317,7 @@ impl Database {
             let row = transaction
                 .query_one(
                     "UPDATE communication_outbox
-                     SET state = 'leased', attempts = attempts + 1,
+                     SET state = 'leased', send_started_at = NULL,
                          lease_owner = $2,
                          lease_until = now() + ($3::BIGINT * INTERVAL '1 second'),
                          updated_at = now(), terminal_at = NULL
@@ -275,7 +326,7 @@ impl Database {
                         payload_identity, idempotency_key, state, attempts, max_attempts,
                         lease_owner, EXTRACT(EPOCH FROM lease_until)::BIGINT AS lease_until_unix,
                         EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix",
-                    &[&id, &worker_id, &lease_seconds],
+                    &[&id, worker_id, lease_seconds],
                 )
                 .await
                 .map_err(database_error)?;
@@ -815,7 +866,7 @@ impl Database {
             .query_opt(
                 "UPDATE communication_outbox
                  SET state = $3, provider_key = $4, last_reason_code = $5,
-                     lease_owner = NULL, lease_until = NULL, updated_at = now(),
+                     send_started_at = NULL, lease_owner = NULL, lease_until = NULL, updated_at = now(),
                      available_at = CASE WHEN $3 = 'retry'
                         THEN now() + ($6::BIGINT * INTERVAL '1 second') ELSE available_at END,
                      terminal_at = CASE WHEN $3 = 'dead' THEN now() ELSE NULL END
@@ -880,7 +931,7 @@ impl Database {
                 "UPDATE communication_outbox
                  SET state = $3, provider_key = $4, last_reason_code = $5,
                      provider_message_hmac = $6, destination_hmac = $7,
-                     destination_masked = $8,
+                     destination_masked = $8, send_started_at = NULL,
                      lease_owner = NULL, lease_until = NULL,
                      updated_at = now(), terminal_at = now(),
                      sent_at = CASE WHEN $3 = 'sent' THEN now() ELSE NULL END

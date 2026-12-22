@@ -179,7 +179,7 @@ Compose refuses to start when one is missing:
 
 | Variable | Value | Provision to |
 | --- | --- | --- |
-| `AUTH_ACTION_TOKEN_KEY` | `openssl rand -base64 48`; signs the links in password reset and address messages | API gateway |
+| `AUTH_ACTION_TOKEN_KEY` | `openssl rand -base64 48`; signs the links in password reset and address messages | API gateway and email worker, with the same value |
 | `AUTH_SECOND_FACTOR_KEYS` | `id:<key>` with a key from `openssl rand -base64 32`; encrypts stored second factor secrets | API gateway |
 | `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | the value the email, SMS and privacy workers already use | API gateway as well |
 

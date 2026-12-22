@@ -91,8 +91,15 @@ pub fn router() -> Router {
 // ---------------------------------------------------------------------------
 
 /// What works in every state of a universe: signing in and out, privacy
-/// requests, and the list that shows the state.
-const ALWAYS_OPEN: &[&str] = &["/api/auth/", "/api/privacy/", "/api/universe"];
+/// requests, the list that shows the state, unsubscribing and the reports of
+/// providers.
+const ALWAYS_OPEN: &[&str] = &[
+    "/api/auth/",
+    "/api/communications/unsubscribe",
+    "/api/privacy/",
+    "/api/universe",
+    "/api/webhooks/",
+];
 
 /// Refuses a player while the universe of the session is not online (UNI-006).
 /// Staff pass. `database` is the one that holds this universe. The map routes
