@@ -329,6 +329,52 @@ pub async fn record_alliance_war_battle(
     attacker_lost: &[(Unit, i64)],
     defender_lost: &[(Unit, i64)],
 ) -> AllianceResult<bool> {
+    record_war_losses(
+        transaction,
+        WarEvent::Battle(combat_report_id),
+        attacker_id,
+        defender_id,
+        attacker_lost,
+        defender_lost,
+    )
+    .await
+}
+
+/// The same for the impact of missiles, which has no combat report.
+pub async fn record_alliance_war_missiles(
+    transaction: &Transaction<'_>,
+    missile_attack_id: i32,
+    attacker_id: i32,
+    defender_id: i32,
+    attacker_lost: &[(Unit, i64)],
+    defender_lost: &[(Unit, i64)],
+) -> AllianceResult<bool> {
+    record_war_losses(
+        transaction,
+        WarEvent::Missiles(missile_attack_id),
+        attacker_id,
+        defender_id,
+        attacker_lost,
+        defender_lost,
+    )
+    .await
+}
+
+/// What the losses come from. Each counts once in a war.
+#[derive(Debug, Clone, Copy)]
+enum WarEvent {
+    Battle(i32),
+    Missiles(i32),
+}
+
+async fn record_war_losses(
+    transaction: &Transaction<'_>,
+    event: WarEvent,
+    attacker_id: i32,
+    defender_id: i32,
+    attacker_lost: &[(Unit, i64)],
+    defender_lost: &[(Unit, i64)],
+) -> AllianceResult<bool> {
     let Some(war) = transaction
         .query_opt(
             "SELECT war.id, attacker.alliance_id AS attacker_side,
@@ -353,13 +399,18 @@ pub async fn record_alliance_war_battle(
         resource_value(attacker_lost)?,
         resource_value(defender_lost)?,
     );
+    let (combat_report_id, missile_attack_id) = match event {
+        WarEvent::Battle(id) => (Some(id), None),
+        WarEvent::Missiles(id) => (None, Some(id)),
+    };
     let inserted = transaction
         .execute(
             "INSERT INTO war_battles
                 (war_id, combat_id, attacker_user_id, defender_user_id,
-                 attacker_alliance_id, defender_alliance_id, attacker_losses, defender_losses)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT (war_id, combat_id) WHERE combat_id IS NOT NULL DO NOTHING",
+                 attacker_alliance_id, defender_alliance_id, attacker_losses, defender_losses,
+                 missile_attack_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT DO NOTHING",
             &[
                 &war_id,
                 &combat_report_id,
@@ -369,6 +420,7 @@ pub async fn record_alliance_war_battle(
                 &war.get::<_, i32>("defender_side"),
                 &attacker_losses,
                 &defender_losses,
+                &missile_attack_id,
             ],
         )
         .await?;

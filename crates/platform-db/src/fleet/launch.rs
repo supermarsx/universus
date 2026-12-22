@@ -933,6 +933,70 @@ async fn lock_and_validate_target(
     Ok(location)
 }
 
+/// The target of an attack that every rule for attack fleets allows.
+pub(crate) struct AdmittedAttack {
+    pub(crate) target: LocationState,
+    pub(crate) impulse_drive: i32,
+    pub(crate) config: FleetServerConfig,
+}
+
+/// Apply the rules of an attack launch to an attack on a planet that is not
+/// flown by ships: state of the account, protection, vacation, alliances and
+/// the state of the universe.
+///
+/// It locks the players, then the target. Lock both players and then the
+/// starting planet before the call, which gives the order of a fleet launch.
+/// It changes nothing: no fleet slot is used, and no limit is counted.
+pub(crate) async fn admit_attack(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    universe_id: i64,
+    coordinates: &Coordinates,
+) -> Result<AdmittedAttack, FleetWriteError> {
+    let input = FleetLaunchInput {
+        user_id: user_id.to_string(),
+        universe_id,
+        command_id: String::new(),
+        mission_type: FleetMissionType::Attack.as_str().to_string(),
+        source_kind: FleetSourceKind::Planet,
+        origin_planet_id: String::new(),
+        origin_moon_id: None,
+        target_kind: FleetTargetKind::Planet.as_str().to_string(),
+        target_galaxy: coordinates.galaxy,
+        target_system: coordinates.system,
+        target_position: coordinates.position,
+        acs_group_id: None,
+        ships: BTreeMap::new(),
+        cargo_metal: 0,
+        cargo_crystal: 0,
+        cargo_deuterium: 0,
+        speed_percent: 100,
+        hold_seconds: 0,
+    };
+    let (account, target_owner) = lock_launch_players(transaction, &input).await?;
+    let config = load_fleet_server_config(transaction, universe_id).await?;
+    let target = lock_and_validate_target(
+        transaction,
+        &input,
+        &account,
+        FleetMissionType::Attack,
+        FleetTargetKind::Planet,
+        &config,
+    )
+    .await?
+    .ok_or(FleetWriteError::NotFound)?;
+    if Some(target.owner_id) != target_owner {
+        return Err(FleetWriteError::Retryable(
+            "the target changed during the launch".to_string(),
+        ));
+    }
+    Ok(AdmittedAttack {
+        target,
+        impulse_drive: account.drives.impulse,
+        config,
+    })
+}
+
 fn alliance_rule_error(error: AllianceError) -> FleetWriteError {
     match error {
         AllianceError::Retryable(message) => FleetWriteError::Retryable(message),

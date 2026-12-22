@@ -16,6 +16,7 @@ mod leaderboard;
 mod marketplace;
 mod mcp;
 mod messages;
+mod missiles;
 mod moons;
 mod notifications;
 mod oauth;
@@ -76,6 +77,7 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     marketplace::POLICIES,
     mcp::POLICIES,
     messages::POLICIES,
+    missiles::POLICIES,
     moons::POLICIES,
     notifications::POLICIES,
     oauth::POLICIES,
@@ -115,6 +117,7 @@ fn feature_routes() -> Router {
         .merge(marketplace::router())
         .merge(mcp::router())
         .merge(messages::router())
+        .merge(missiles::router())
         .merge(moons::router())
         .merge(notifications::router())
         .merge(oauth::router())

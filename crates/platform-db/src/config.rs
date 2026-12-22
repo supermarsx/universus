@@ -131,6 +131,15 @@ pub struct MoonLimits {
     pub destroy_launch_pause_seconds: i64,
 }
 
+/// Range and speed of interplanetary missiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissileSettings {
+    pub range_per_drive_level: i64,
+    pub range_reduction: i64,
+    pub flight_base_seconds: i64,
+    pub flight_seconds_per_system: i64,
+}
+
 /// All rule settings as they were at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BalanceSettings {
@@ -141,6 +150,7 @@ pub struct BalanceSettings {
     pub economy: EconomySettings,
     pub moon: MoonRules,
     pub moon_limits: MoonLimits,
+    pub missiles: MissileSettings,
 }
 
 const BALANCE_KEYS: &[&str] = &[
@@ -168,6 +178,10 @@ const BALANCE_KEYS: &[&str] = &[
     "fleet.min_destroy_flight_seconds",
     "fleet.ship_speed_multiplier",
     "fleet.speed_multiplier",
+    "missiles.flight_base_seconds",
+    "missiles.flight_seconds_per_system",
+    "missiles.range_per_drive_level",
+    "missiles.range_reduction",
     "moon.base_diameter",
     "moon.base_fields",
     "moon.chance_cap_percent",
@@ -327,6 +341,12 @@ impl BalanceValues {
             moon_limits: MoonLimits {
                 daily_scans: self.get("moon.daily_scan_limit")?,
                 destroy_launch_pause_seconds: self.get("moon.destroy_launch_pause_seconds")?,
+            },
+            missiles: MissileSettings {
+                range_per_drive_level: self.get("missiles.range_per_drive_level")?,
+                range_reduction: self.get("missiles.range_reduction")?,
+                flight_base_seconds: self.get("missiles.flight_base_seconds")?,
+                flight_seconds_per_system: self.get("missiles.flight_seconds_per_system")?,
             },
         };
         if settings.moon.min_diameter > settings.moon.max_diameter {
