@@ -14,6 +14,8 @@ use crate::{PaymentError, Provider, Secret};
 
 const ATTEMPTS: u32 = 3;
 const LARGEST_ANSWER: usize = 2 * 1024 * 1024;
+/// A day's report is larger than any other answer.
+const LARGEST_REPORT: usize = 32 * 1024 * 1024;
 const LONGEST_PAUSE: Duration = Duration::from_secs(3);
 
 /// Where a gateway's API lives.
@@ -166,6 +168,7 @@ pub(crate) struct Http {
     client: Client,
     pub endpoint: Endpoint,
     provider: Provider,
+    largest_answer: usize,
 }
 
 enum Failure {
@@ -186,10 +189,24 @@ enum Performed {
 
 impl Http {
     pub fn new(provider: Provider, endpoint: Endpoint) -> Result<Self, &'static str> {
+        Self::with_limits(provider, endpoint, Duration::from_secs(10), LARGEST_ANSWER)
+    }
+
+    /// For downloading reports.
+    pub fn for_reports(provider: Provider, endpoint: Endpoint) -> Result<Self, &'static str> {
+        Self::with_limits(provider, endpoint, Duration::from_secs(20), LARGEST_REPORT)
+    }
+
+    fn with_limits(
+        provider: Provider,
+        endpoint: Endpoint,
+        timeout: Duration,
+        largest_answer: usize,
+    ) -> Result<Self, &'static str> {
         let mut builder = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(10))
+            .timeout(timeout)
             .https_only(!endpoint.is_test_override)
             .user_agent("universus-payments/1");
         if endpoint.is_test_override {
@@ -201,6 +218,7 @@ impl Http {
                 .map_err(|_| "the HTTP client could not be created")?,
             endpoint,
             provider,
+            largest_answer,
         })
     }
 
@@ -328,7 +346,7 @@ impl Http {
         let mut body = Vec::new();
         loop {
             match response.chunk().await {
-                Ok(Some(chunk)) if body.len() + chunk.len() > LARGEST_ANSWER => {
+                Ok(Some(chunk)) if body.len() + chunk.len() > self.largest_answer => {
                     return Err(Failure::Final(
                         self.unexpected("an answer that is too large"),
                     ));

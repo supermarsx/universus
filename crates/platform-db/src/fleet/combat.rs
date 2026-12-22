@@ -23,8 +23,8 @@ use super::types::{
     SOLAR_SATELLITE,
 };
 use crate::{
-    change_score, load_balance_settings, record_alliance_war_battle, save_ships_in_dock,
-    CombatSettings, DbResult, GameplayCompletionKind,
+    change_score, load_balance_settings, premium_bonuses, record_alliance_war_battle,
+    save_ships_in_dock, CombatSettings, DbResult, GameplayCompletionKind,
 };
 
 type Losses = BTreeMap<Unit, i64>;
@@ -50,7 +50,14 @@ pub(crate) async fn resolve_combat_arrival(
     let settings = load_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?;
-    let rules = combat_rules(&settings.combat).map_err(|error| error.to_string())?;
+    let mut rules = combat_rules(&settings.combat).map_err(|error| error.to_string())?;
+    // PRM-004: what the owner of the target has, and only once. Guests lose nothing
+    // to a raid, so theirs does not count.
+    let protection = premium_bonuses(transaction, target.owner_id)
+        .await
+        .map_err(db_error_text)?
+        .protection_percent;
+    rules.loot_share = (f64::from(rules.loot_share) / (1.0 + protection.max(0.0) / 100.0)) as u32;
     let mut battle = Battle {
         attackers: Vec::with_capacity(attackers.len()),
         defenders: vec![garrison(transaction, target).await?],
@@ -494,20 +501,39 @@ async fn fleet_in_battle(
     .map_err(|error| error.to_string())?;
     fleet.cargo_multiplier_milli = u32::try_from(mission.cargo_multiplier_milli)
         .map_err(|_| "persisted cargo multiplier is negative".to_string())?;
+    apply_officers(transaction, mission.user_id, &mut fleet).await?;
     Ok(fleet)
 }
 
 /// Ships at rest, satellites and defences of the target.
 async fn garrison(transaction: &Transaction<'_>, target: &LocationState) -> DbResult<Combatant> {
     let satellites = BTreeMap::from([(SOLAR_SATELLITE.to_string(), target.solar_satellites)]);
-    Combatant::from_names(
+    let mut garrison = Combatant::from_names(
         combat_technology(transaction, target.owner_id).await?,
         present(&target.ships)
             .chain(present(&target.defenses))
             .chain(present(&satellites)),
         0,
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    apply_officers(transaction, target.owner_id, &mut garrison).await?;
+    Ok(garrison)
+}
+
+/// Admiral and engineer (PRM-004). Stored with the battle, so a replay needs
+/// no officer.
+async fn apply_officers(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    side: &mut Combatant,
+) -> DbResult<()> {
+    let bonuses = premium_bonuses(transaction, user_id)
+        .await
+        .map_err(db_error_text)?;
+    side.defence_multiplier_milli =
+        1_000 + (bonuses.defence_percent.clamp(0.0, 900.0) * 10.0).round() as u32;
+    side.ships_saved = (bonuses.ship_losses_percent.clamp(0.0, 100.0) * 100.0).round() as u32;
+    Ok(())
 }
 
 /// Units there are any of. A negative count is passed on, to be refused.

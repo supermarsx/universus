@@ -27,7 +27,8 @@ use super::types::{
     FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
 use crate::{
-    alliance_attack_rule, alliance_may_fight_together, AllianceError, AttackRule, Database,
+    alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
+    Database,
 };
 
 const MAX_COMMAND_ID_BYTES: usize = 128;
@@ -521,6 +522,13 @@ async fn prepare_launch(
         input.cargo_crystal,
         input.cargo_deuterium,
     );
+    let mut movement = config.movement(input.speed_percent, input.hold_seconds);
+    let faster = premium_bonuses(transaction, account.user_id)
+        .await
+        .map_err(map_fleet_db_error)?
+        .fleet_speed_percent;
+    movement.fleet_speed_multiplier_milli =
+        (f64::from(movement.fleet_speed_multiplier_milli) * (1.0 + faster.max(0.0) / 100.0)) as i32;
     let plan = plan_mission(
         MissionRequest {
             mission_type,
@@ -535,7 +543,7 @@ async fn prepare_launch(
             cargo: &cargo,
         },
         account.drives,
-        config.movement(input.speed_percent, input.hold_seconds),
+        movement,
     )
     .map_err(|error| FleetWriteError::Invalid(error.0))?
     .base;
@@ -1220,7 +1228,11 @@ pub(crate) async fn ensure_fleet_slots(
         )
         .await
         .map_err(map_fleet_db_error)?;
-    let user_limit = 1_i64 + i64::from(account.computer_technology.max(0));
+    let more = premium_bonuses(transaction, account.user_id)
+        .await
+        .map_err(map_fleet_db_error)?
+        .fleet_slots;
+    let user_limit = 1_i64 + i64::from(account.computer_technology.max(0)) + i64::from(more.max(0));
     if counts.get::<_, i64>("user_active") >= user_limit
         || counts.get::<_, i64>("location_active") >= config.rules.max_active_per_location
     {

@@ -565,3 +565,31 @@ fn a_battle_and_its_rules_survive_storage() {
     .unwrap();
     assert_eq!(old, Combatant::default());
 }
+
+/// PRM-004: 5% of the ships that a fleet loses come through, unless it is wiped
+/// out. Defences with an officer hit and withstand more.
+#[test]
+fn officers_save_ships_and_strengthen_defences() {
+    let plain = battle(&[(Unit::Cruiser, 5_000)], &[(Unit::RocketLauncher, 10_000)]);
+    let mut led = plain.clone();
+    led.attackers[0].ships_saved = 500;
+    let mut defended = plain.clone();
+    defended.defenders[0].defence_multiplier_milli = 1_100;
+    let lost =
+        |battle: &Battle, seed| resolve(battle, seed).attackers[0].units[&Unit::Cruiser].lost;
+    let mut totals = [0, 0];
+    for seed in 0..16 {
+        let without = lost(&plain, seed);
+        assert_eq!(lost(&led, seed), without - without / 20);
+        totals[0] += without;
+        totals[1] += lost(&defended, seed);
+    }
+    assert!(totals[1] > totals[0], "{totals:?}");
+
+    let mut doomed = battle(&[(Unit::LightFighter, 10)], &[(Unit::Deathstar, 10)]);
+    doomed.attackers[0].ships_saved = 500;
+    assert_eq!(
+        resolve(&doomed, 1).attackers[0].units[&Unit::LightFighter].survived,
+        0
+    );
+}

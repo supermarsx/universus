@@ -5,12 +5,15 @@ mod fleet_support;
 use std::time::Duration;
 
 use fleet_support::{Holdings, Player, World};
+use game_combat::{resolve_battle, Battle, CombatRules, Combatant, CombatantReport};
+use game_economy::Unit;
 use game_messaging::MessageKind;
 use platform_db::{
     AccountCreateInput, BlockScope, BlockTarget, CombatReportRow, CommunicationEvidenceKey,
     DepotSupplyInput, FleetLaunchInput, FleetMissionRow, FleetWriteError, LiveAudience,
-    LiveContent, LiveEvent, MessageBox, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    PrivacyRequestCreateInput, PrivacyRequestType, RuleBan, UniverseActor, UniverseChange,
+    LiveContent, LiveEvent, MessageBox, PremiumPurchaseInput, PrivacyAdminDecision,
+    PrivacyAdminDecisionInput, PrivacyRequestCreateInput, PrivacyRequestType, RuleBan,
+    UniverseActor, UniverseChange,
 };
 
 /// Raider, Wingman and Reserve are allied, and so are Settler and Guardian.
@@ -447,14 +450,7 @@ async fn two_attackers_and_an_ally_of_the_defender_fight_one_battle() {
         (after.metal, after.crystal, after.deuterium),
         (before.metal, before.crystal, before.deuterium)
     );
-    let lost = world
-        .number(
-            "SELECT SUM(lost.value::BIGINT)::BIGINT
-             FROM combat_report_participants AS part, jsonb_each_text(part.losses) AS lost
-             WHERE lost.key IN ('cruiser', 'large_cargo')",
-        )
-        .await;
-    assert_eq!(after.ships, before.ships - lost);
+    assert_eq!(after.ships, before.ships - ships_lost(world).await);
 
     // The war counts the battle once, with the losses of both attackers.
     assert_eq!(front.count("war_battles").await, 1);
@@ -1526,7 +1522,7 @@ async fn an_attack_is_seen_coming_by_the_target_and_its_guests_only() {
     for player in [&world.attacker, &front.second] {
         world.stock(player.planet_id, "espionage_probe = 5").await;
     }
-    world
+    let spy = world
         .launch(front.order(
             &world.attacker,
             "spy",
@@ -1541,6 +1537,13 @@ async fn an_attack_is_seen_coming_by_the_target_and_its_guests_only() {
         .ok();
     assert_eq!(told().await, nobody);
     assert_eq!(seen(&world.defender).await, []);
+    // Nor may its recall give it away.
+    world
+        .database
+        .recall_fleet(&world.attacker.id, world.universe_id, &spy.id)
+        .await
+        .unwrap();
+    assert_eq!(told().await, nobody);
 
     let (_, lead, second) = front.joint(&[("cruiser", 3)]).await;
     assert_eq!(told().await, watchers);
@@ -1644,4 +1647,123 @@ async fn an_attack_is_seen_coming_by_the_target_and_its_guests_only() {
     assert_eq!(world.tick().await.failed, 0);
     assert!(told().await[1]);
     assert_eq!(seen(&world.defender).await, []);
+}
+
+async fn buy(world: &World, player: &Player, code: &str) {
+    world
+        .client
+        .execute(
+            "INSERT INTO dark_matter_ledger (universe_id, user_id, amount, balance_after, kind)
+             VALUES ($1, $2, 10000, 0, 'test')",
+            &[&world.universe_id, &player.user_id],
+        )
+        .await
+        .unwrap();
+    let price = world
+        .client
+        .query_one("SELECT price FROM premium_items WHERE code = $1", &[&code])
+        .await
+        .unwrap()
+        .get(0);
+    world
+        .database
+        .buy_premium_item(
+            player.user_id,
+            &PremiumPurchaseInput {
+                command_id: format!("buy-{code}"),
+                item_code: code.to_string(),
+                price,
+                planet_id: None,
+                gift_to: None,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// PRM-004 in a joint battle: an officer helps the ships of the player who hired
+/// it and nobody else's, and the protection of the target counts once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn premium_effects_count_for_their_owner_only_and_once() {
+    let front = Front::create().await;
+    let world = &front.world;
+    let planet = world.defender.planet_id;
+    front.guard(&[("cruiser", 40)], 7_200).await;
+    world
+        .stock(
+            planet,
+            "heavy_laser = 300, metal = 300000, crystal = 0, deuterium = 0",
+        )
+        .await;
+    buy(world, &world.attacker, "officer-admiral").await;
+    for code in ["officer-engineer", "booster-protection"] {
+        buy(world, &world.defender, code).await;
+    }
+    for code in ["officer-admiral", "booster-protection"] {
+        buy(world, &front.friend, code).await;
+    }
+    front.joint(&[("cruiser", 100), ("large_cargo", 50)]).await;
+    let before = front.all_holdings().await;
+    front.arrive().await;
+    assert_eq!(world.tick().await.arrivals, 1);
+    let report = front.only_report().await;
+    let row = world
+        .client
+        .query_one(
+            "SELECT battle_input, battle_seed, loot_metal::BIGINT AS loot, winner,
+                    (SELECT jsonb_agg(losses ORDER BY side, slot)
+                     FROM combat_report_participants WHERE report_id = report.id) AS losses
+             FROM combat_reports AS report",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>("winner"), "attacker");
+    let input = row.get::<_, serde_json::Value>("battle_input");
+    let mut battle: Battle = serde_json::from_value(input["battle"].clone()).unwrap();
+    let rules: CombatRules = serde_json::from_value(input["rules"].clone()).unwrap();
+    let seed: [u8; 32] = row.get::<_, Vec<u8>>("battle_seed").try_into().unwrap();
+    let effects = |side: &[Combatant]| {
+        side.iter()
+            .map(|part| (part.ships_saved, part.defence_multiplier_milli))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(effects(&battle.attackers), [(500, 1_000), (0, 1_000)]);
+    assert_eq!(effects(&battle.defenders), [(0, 1_100), (500, 1_000)]);
+
+    // The same battle without the admirals: only the leader loses more. The guest
+    // is wiped out, and nothing is saved of a fleet that is gone.
+    for part in battle.attackers.iter_mut().chain(&mut battle.defenders) {
+        part.ships_saved = 0;
+    }
+    let plain = resolve_battle(&battle, &rules, &seed).unwrap();
+    let losses = row.get::<_, serde_json::Value>("losses");
+    let lost = |part: usize| losses[part]["cruiser"].as_i64().unwrap_or(0);
+    let without = |part: &CombatantReport| part.units[&Unit::Cruiser].lost;
+    let (leader, second) = (without(&plain.attackers[0]), without(&plain.attackers[1]));
+    assert!(leader >= 20, "too few losses to save any: {leader}");
+    assert_eq!(lost(0), leader - leader / 20);
+    assert_eq!(lost(1), second);
+    assert_eq!((lost(3), without(&plain.defenders[1])), (40, 40));
+
+    // Half of the stock divided by 1.5, once, although the guest has it too.
+    assert_eq!(rules.loot_share, 3_333);
+    assert_eq!(row.get::<_, i64>("loot"), 300_000 * 3_333 / 10_000);
+    front.check_shares(&report).await;
+    let after = front.all_holdings().await;
+    assert_eq!(
+        (after.metal, after.crystal, after.deuterium),
+        (before.metal, before.crystal, before.deuterium)
+    );
+    assert_eq!(after.ships, before.ships - ships_lost(world).await);
+}
+
+async fn ships_lost(world: &World) -> i64 {
+    world
+        .number(
+            "SELECT SUM(lost.value::BIGINT)::BIGINT
+             FROM combat_report_participants AS part, jsonb_each_text(part.losses) AS lost
+             WHERE lost.key IN ('cruiser', 'large_cargo')",
+        )
+        .await
 }

@@ -580,7 +580,7 @@ impl PaymentGateway for PayPalGateway {
         let found = match &notice.subject {
             Subject::Checkout(order) => self.read_order(order).await.map(Some),
             Subject::Payment(capture) => self.read_capture(capture).await,
-            Subject::Facts(_) => Err(PaymentError::Unsupported),
+            Subject::Facts(_) | Subject::Report(_) => Err(PaymentError::Unsupported),
         };
         crate::finish_resolve(self, notice, found)
     }
