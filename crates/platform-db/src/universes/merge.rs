@@ -20,6 +20,7 @@ use game_universe::UniverseState;
 use serde_json::{json, Value};
 use tokio_postgres::{error::SqlState, GenericClient, IsolationLevel, Transaction};
 
+use super::landing::{close_for_merge, give_up, reopen, under_way};
 use super::{one_universe, record_change, UniverseActor, UniverseRow, UniverseWriteError};
 use crate::gameplay::lock_planet;
 use crate::{load_balance_settings, notify, Database, GameplayWriteError, NotificationInput};
@@ -172,6 +173,8 @@ pub struct UniverseMergeResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UniverseMergePhase {
+    /// Nothing new starts, and everything under way lands. See `landing`.
+    Announced,
     Settling,
     Switching,
     Moving,
@@ -181,7 +184,8 @@ pub enum UniverseMergePhase {
 }
 
 impl UniverseMergePhase {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::Announced,
         Self::Settling,
         Self::Switching,
         Self::Moving,
@@ -192,6 +196,7 @@ impl UniverseMergePhase {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Announced => "announced",
             Self::Settling => "settling",
             Self::Switching => "switching",
             Self::Moving => "moving",
@@ -219,6 +224,9 @@ pub struct UniverseMergeProgress {
     pub notices_total: i32,
     pub notices_sent: i32,
     pub requested_at_unix: i64,
+    /// Of an announced merge: what still flies then is brought home.
+    pub landing_until_unix: Option<i64>,
+    pub starts_automatically: bool,
     /// The last step. Long ago means that no scheduler is running.
     pub updated_at_unix: i64,
     /// From here on a merge cannot be cancelled.
@@ -239,6 +247,7 @@ const PROGRESS_COLUMNS: &str = "id, source_id, target_id, phase, plan->>'digest'
     planets_total, planets_settled, rows_total, rows_moved,
     jsonb_array_length(notices) AS notices_total, notices_sent,
     EXTRACT(EPOCH FROM requested_at)::BIGINT AS requested_at,
+    EXTRACT(EPOCH FROM landing_until)::BIGINT AS landing_until, starts_automatically,
     EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at,
     EXTRACT(EPOCH FROM switched_at)::BIGINT AS switched_at,
     EXTRACT(EPOCH FROM completed_at)::BIGINT AS completed_at,
@@ -270,6 +279,8 @@ fn progress(row: &tokio_postgres::Row) -> Result<UniverseMergeProgress, Universe
         notices_total: row.get("notices_total"),
         notices_sent: row.get("notices_sent"),
         requested_at_unix: row.get("requested_at"),
+        landing_until_unix: row.get("landing_until"),
+        starts_automatically: row.get("starts_automatically"),
         updated_at_unix: row.get("updated_at"),
         switched_at_unix: row.get("switched_at"),
         completed_at_unix: row.get("completed_at"),
@@ -286,6 +297,7 @@ fn progress(row: &tokio_postgres::Row) -> Result<UniverseMergeProgress, Universe
 pub enum UniverseMergeError {
     SameUniverse,
     NotFound,
+    Invalid(String),
     /// See `blockers` of the plan.
     Blocked(Box<UniverseMergePlan>),
     /// The universes changed since the plan was reviewed. The new plan.
@@ -304,6 +316,7 @@ impl std::fmt::Display for UniverseMergeError {
         match self {
             Self::SameUniverse => formatter.write_str("a universe cannot be merged into itself"),
             Self::NotFound => formatter.write_str("not found"),
+            Self::Invalid(message) => formatter.write_str(message),
             Self::Blocked(plan) => {
                 formatter.write_str("the merge cannot run now")?;
                 for blocker in &plan.blockers {
@@ -367,7 +380,8 @@ impl Database {
     }
 
     /// Begin to merge `source` into `target` as described by the plan with this
-    /// digest. Nothing has moved when this returns.
+    /// digest. Nothing has moved when this returns. An announced merge of the same
+    /// universes closes them first.
     pub async fn start_universe_merge(
         &self,
         source_id: i64,
@@ -383,50 +397,16 @@ impl Database {
         let transaction = client.transaction().await?;
         begin_step(&transaction).await?;
         lock_universes(&transaction, source_id, target_id).await?;
-        if let Some(open) = open_merge(&*transaction).await? {
-            return Err(UniverseMergeError::Running(Box::new(open)));
-        }
-        let plan = make_plan(&transaction, source_id, target_id).await?;
-        if !plan.blockers.is_empty() {
-            return Err(UniverseMergeError::Blocked(Box::new(plan)));
-        }
-        if plan.digest != digest {
-            return Err(UniverseMergeError::PlanChanged(Box::new(plan)));
-        }
-        let rows_total = plan
-            .rows
-            .as_object()
-            .into_iter()
-            .flat_map(|rows| rows.values())
-            .filter_map(Value::as_i64)
-            .sum::<i64>()
-            // Combined with the field at the same place instead of moved.
-            - i64::try_from(plan.debris_merges.len()).unwrap_or(0);
-        let started = transaction
-            .query_one(
-                &format!(
-                    "INSERT INTO universe_merges
-                        (source_id, target_id, actor_user_id, actor_universe_id, plan,
-                         source_speed, target_speed, planets_total, rows_total, notices)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                     RETURNING {PROGRESS_COLUMNS}"
-                ),
-                &[
-                    &source_id,
-                    &target_id,
-                    &actor.user_id,
-                    &actor.universe_id,
-                    &plan.record(),
-                    &plan.source.speed,
-                    &plan.target.speed,
-                    &plan.planets_moving,
-                    &rows_total,
-                    &json!(notices(&plan)),
-                ],
-            )
-            .await?;
+        let started = start_merge(
+            &transaction,
+            source_id,
+            target_id,
+            Some(digest),
+            Some(actor),
+        )
+        .await?;
         transaction.commit().await?;
-        progress(&started)
+        Ok(started)
     }
 
     /// The merge of this shard that is not finished.
@@ -465,7 +445,8 @@ impl Database {
             .transpose()
     }
 
-    /// Give up a merge that has not switched yet. Nothing has to be undone.
+    /// Give up a merge that has not switched yet. Nothing has to be undone. The
+    /// universes of an announced one are open again.
     pub async fn cancel_universe_merge(
         &self,
         universe_id: i64,
@@ -478,15 +459,20 @@ impl Database {
             .map_err(|error| UniverseMergeError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
         begin_step(&transaction).await?;
+        // Universes first, as at the start and at the switch.
+        let known = open_merge(&*transaction)
+            .await?
+            .filter(|open| [open.source_id, open.target_id].contains(&universe_id))
+            .ok_or(UniverseMergeError::NotFound)?;
+        lock_universes(&transaction, known.source_id, known.target_id).await?;
         let row = transaction
             .query_opt(
                 &format!(
                     "SELECT {PROGRESS_COLUMNS} FROM universe_merges
-                     WHERE (source_id = $1 OR target_id = $1)
-                       AND completed_at IS NULL AND cancelled_at IS NULL
+                     WHERE id = $1 AND completed_at IS NULL AND cancelled_at IS NULL
                      FOR UPDATE"
                 ),
-                &[&universe_id],
+                &[&known.merge_id],
             )
             .await?
             .ok_or(UniverseMergeError::NotFound)?;
@@ -494,13 +480,13 @@ impl Database {
         if open.switched_at_unix.is_some() {
             return Err(UniverseMergeError::Running(Box::new(open)));
         }
-        let cancelled = cancel(&transaction, open.merge_id, reason).await?;
+        let cancelled = give_up(&transaction, &open, reason).await?;
         transaction.commit().await?;
         Ok(cancelled)
     }
 
     /// Do the next step of the open merge, a fraction of a second of work in one
-    /// transaction. `None` if there is no open merge, or another worker is at it.
+    /// transaction. `None` if no merge has started, or another worker is at it.
     ///
     /// A step that fails changes nothing and can be tried again. One that can
     /// never succeed before the switch cancels the merge.
@@ -527,12 +513,17 @@ impl Database {
         let Some(open) = open_merge(&*transaction).await? else {
             return Ok(None);
         };
+        if open.phase == UniverseMergePhase::Announced {
+            return Ok(None);
+        }
         let step = match open.phase {
             UniverseMergePhase::Settling => settle_some(&transaction, &open).await,
             UniverseMergePhase::Switching => switch(&transaction, &open).await,
             UniverseMergePhase::Moving => move_history(&transaction, &open).await,
             UniverseMergePhase::Telling => tell_some(&transaction, &open).await,
-            UniverseMergePhase::Done | UniverseMergePhase::Cancelled => Ok(()),
+            UniverseMergePhase::Announced
+            | UniverseMergePhase::Done
+            | UniverseMergePhase::Cancelled => Ok(()),
         };
         let error = match step {
             Ok(()) => {
@@ -552,7 +543,7 @@ impl Database {
             Err(error) => error,
         };
         transaction.rollback().await?;
-        let give_up = open.switched_at_unix.is_none()
+        let hopeless = open.switched_at_unix.is_none()
             && match &error {
                 UniverseMergeError::Busy => false,
                 UniverseMergeError::Blocked(_) | UniverseMergeError::PlanChanged(_) => true,
@@ -560,8 +551,9 @@ impl Database {
             };
         let transaction = client.transaction().await?;
         begin_step(&transaction).await?;
-        if give_up {
-            cancel(&transaction, open.merge_id, &error.to_string()).await?;
+        if hopeless {
+            lock_universes(&transaction, open.source_id, open.target_id).await?;
+            give_up(&transaction, &open, &error.to_string()).await?;
         } else {
             transaction
                 .execute(
@@ -620,9 +612,130 @@ impl Database {
     }
 }
 
+/// Record the merge, and for an announced one close its universes. Without a
+/// digest the plan of this moment holds, without an actor the one who announced
+/// it. If this fails, the caller rolls back.
+pub(super) async fn start_merge(
+    transaction: &Transaction<'_>,
+    source_id: i64,
+    target_id: i64,
+    digest: Option<&str>,
+    actor: Option<UniverseActor>,
+) -> Result<UniverseMergeProgress, UniverseMergeError> {
+    lock_universes(transaction, source_id, target_id).await?;
+    let announced = match open_merge(transaction).await? {
+        Some(open)
+            if open.phase == UniverseMergePhase::Announced
+                && (open.source_id, open.target_id) == (source_id, target_id) =>
+        {
+            close_for_merge(transaction, &open).await?;
+            Some(open.merge_id)
+        }
+        Some(open) => return Err(UniverseMergeError::Running(Box::new(open))),
+        None => None,
+    };
+    let mut plan = make_plan(transaction, source_id, target_id).await?;
+    if announced.is_some() {
+        // Listings of other merges move along. These players were told that
+        // theirs end.
+        let landing = under_way(transaction, source_id, target_id).await?;
+        if landing.listings > 0 {
+            plan.blockers.push(MergeBlocker {
+                code: "listings_open",
+                message: "Trades are not finished",
+                count: landing.listings,
+            });
+        }
+    }
+    if !plan.blockers.is_empty() {
+        return Err(UniverseMergeError::Blocked(Box::new(plan)));
+    }
+    if digest.is_some_and(|digest| plan.digest != digest) {
+        return Err(UniverseMergeError::PlanChanged(Box::new(plan)));
+    }
+    let rows_total = plan
+        .rows
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.values())
+        .filter_map(Value::as_i64)
+        .sum::<i64>()
+        // Combined with the field at the same place instead of moved.
+        - i64::try_from(plan.debris_merges.len()).unwrap_or(0);
+    let merge_id = match announced {
+        Some(merge_id) => merge_id,
+        None => {
+            let actor = actor.ok_or_else(|| {
+                UniverseMergeError::Database("a merge without an actor".to_string())
+            })?;
+            transaction
+                .query_one(
+                    "INSERT INTO universe_merges
+                        (source_id, target_id, actor_user_id, actor_universe_id, plan)
+                     VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                    &[
+                        &source_id,
+                        &target_id,
+                        &actor.user_id,
+                        &actor.universe_id,
+                        &plan.record(),
+                    ],
+                )
+                .await?
+                .get("id")
+        }
+    };
+    let row = transaction
+        .query_one(
+            &format!(
+                "UPDATE universe_merges
+                 SET phase = 'settling', plan = $2, source_speed = $3, target_speed = $4,
+                     planets_total = $5, rows_total = $6, notices = $7,
+                     actor_user_id = COALESCE($8, actor_user_id),
+                     actor_universe_id = CASE WHEN $8::INTEGER IS NULL
+                                              THEN actor_universe_id ELSE $9 END,
+                     last_error = NULL, failures = 0, updated_at = clock_timestamp()
+                 WHERE id = $1 RETURNING {PROGRESS_COLUMNS}, actor_user_id, actor_universe_id"
+            ),
+            &[
+                &merge_id,
+                &plan.record(),
+                &plan.source.speed,
+                &plan.target.speed,
+                &plan.planets_moving,
+                &rows_total,
+                &json!(notices(&plan)),
+                &actor.map(|actor| actor.user_id),
+                &actor.and_then(|actor| actor.universe_id),
+            ],
+        )
+        .await?;
+    if announced.is_some() {
+        let actor = UniverseActor {
+            user_id: row.get("actor_user_id"),
+            universe_id: row.get("actor_universe_id"),
+        };
+        let record = json!({"mergeId": merge_id, "source": source_id, "target": target_id,
+                            "byItself": digest.is_none()});
+        for universe_id in [source_id, target_id] {
+            let record = Some(record.clone());
+            record_change(
+                transaction,
+                universe_id,
+                "merge_started",
+                actor,
+                None,
+                record,
+            )
+            .await?;
+        }
+    }
+    progress(&row)
+}
+
 /// Settings of every transaction of a merge. It gives up a lock soon, because
 /// others queue behind it, and its rows are no events for the windows of players.
-async fn begin_step(transaction: &Transaction<'_>) -> Result<(), UniverseMergeError> {
+pub(super) async fn begin_step(transaction: &Transaction<'_>) -> Result<(), UniverseMergeError> {
     transaction
         .batch_execute(
             "SET LOCAL lock_timeout = '1s';
@@ -633,7 +746,7 @@ async fn begin_step(transaction: &Transaction<'_>) -> Result<(), UniverseMergeEr
 }
 
 /// No launch, registration or change of a setting can start meanwhile.
-async fn lock_universes(
+pub(super) async fn lock_universes(
     transaction: &Transaction<'_>,
     source_id: i64,
     target_id: i64,
@@ -647,7 +760,7 @@ async fn lock_universes(
     Ok(())
 }
 
-async fn open_merge<C: GenericClient + Sync>(
+pub(super) async fn open_merge<C: GenericClient + Sync>(
     client: &C,
 ) -> Result<Option<UniverseMergeProgress>, UniverseMergeError> {
     client
@@ -664,7 +777,8 @@ async fn open_merge<C: GenericClient + Sync>(
         .transpose()
 }
 
-/// Whether this universe is part of an open merge and must stay as it is.
+/// Whether this universe is part of a merge that has started and must stay as it
+/// is. Until then staff may still change it.
 pub(super) async fn is_merging(
     transaction: &Transaction<'_>,
     universe_id: i64,
@@ -673,14 +787,14 @@ pub(super) async fn is_merging(
         .query_opt(
             "SELECT 1 FROM universe_merges
              WHERE completed_at IS NULL AND cancelled_at IS NULL
-               AND $1 IN (source_id, target_id)",
+               AND phase <> 'announced' AND $1 IN (source_id, target_id)",
             &[&universe_id],
         )
         .await?
         .is_some())
 }
 
-async fn cancel(
+pub(super) async fn cancel(
     transaction: &Transaction<'_>,
     merge_id: i64,
     reason: &str,
@@ -948,6 +1062,8 @@ async fn finish(
             &[&source_id, &target_id],
         )
         .await?;
+    // Players of an announced merge need not wait for staff.
+    reopen(transaction, merge.merge_id, &[target_id]).await?;
     let actor = transaction
         .query_one(
             "UPDATE universe_merges
@@ -1005,7 +1121,7 @@ impl UniverseMergePlan {
         })
     }
 
-    fn record(&self) -> Value {
+    pub(super) fn record(&self) -> Value {
         let mut record = self.effects();
         record["digest"] = json!(self.digest);
         record["rows"] = self.rows.clone();
@@ -1013,7 +1129,7 @@ impl UniverseMergePlan {
     }
 }
 
-async fn make_plan(
+pub(super) async fn make_plan(
     transaction: &Transaction<'_>,
     source_id: i64,
     target_id: i64,
@@ -1025,6 +1141,11 @@ async fn make_plan(
     let target = one_universe(transaction, target_id).await?;
 
     let mut blockers = Vec::new();
+    // The start of an announced merge closes both itself.
+    let announced = open_merge(transaction).await?.is_some_and(|open| {
+        open.phase == UniverseMergePhase::Announced
+            && (open.source_id, open.target_id) == (source_id, target_id)
+    });
     for (universe, code, message) in [
         (
             &source,
@@ -1037,7 +1158,7 @@ async fn make_plan(
             "The receiving universe is not in maintenance",
         ),
     ] {
-        if universe.state != UniverseState::Maintenance {
+        if universe.state != UniverseState::Maintenance && !announced {
             blockers.push(MergeBlocker {
                 code,
                 message,

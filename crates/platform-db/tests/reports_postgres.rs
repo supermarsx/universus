@@ -87,10 +87,17 @@ async fn both_sides_read_a_battle_and_nobody_else() {
         )
         .await
         .unwrap();
-    let fleets = database
+    let mut fleets = database
         .fleet_missions_for_user(&world.attacker.id, universe)
         .await
         .unwrap();
+    fleets.extend(
+        database
+            .past_fleet_missions_for_user(&world.attacker.id, universe, None, 100)
+            .await
+            .unwrap(),
+    );
+    assert!(!fleets.is_empty());
     let mut readable = format!("{attacker_view:?}{defender_view:?}{fleets:?}");
     for fleet in &fleets {
         let events = database

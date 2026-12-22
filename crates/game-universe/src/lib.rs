@@ -155,6 +155,46 @@ pub fn validate_notice(texts: LocalizedText) -> Result<Option<LocalizedText>, In
     Ok(Some(accepted))
 }
 
+/// Tells the players of two universes that a merge is coming. `until` is a date
+/// and time in UTC.
+pub fn merge_notice(source: &str, target: &str, until: &str) -> LocalizedText {
+    [
+        ("de-DE", format!(
+            "Die Universen {source} und {target} werden zusammengelegt. Ab sofort starten keine \
+             neuen Flotten, Handel und Raketen. Alles, was unterwegs ist, kommt noch an. Was am \
+             {until} UTC noch fliegt, kehrt sofort heim. Danach folgt eine kurze Wartung."
+        )),
+        ("en-US", format!(
+            "The universes {source} and {target} will be joined. From now on no new fleets, trades \
+             or missiles start. Everything under way still arrives. Whatever still flies on {until} \
+             UTC comes home at once. A short maintenance follows."
+        )),
+        ("es-ES", format!(
+            "Los universos {source} y {target} se van a unir. Desde ahora no salen nuevas flotas, \
+             comercios ni misiles. Todo lo que está en camino llegará. Lo que siga en vuelo el \
+             {until} UTC volverá de inmediato. Después habrá un breve mantenimiento."
+        )),
+        ("fr-FR", format!(
+            "Les univers {source} et {target} vont être réunis. Dès maintenant, aucune flotte, \
+             aucun échange et aucun missile ne peut partir. Tout ce qui est en route arrivera. Ce \
+             qui vole encore le {until} UTC rentrera aussitôt. Une courte maintenance suivra."
+        )),
+        ("it-IT", format!(
+            "Gli universi {source} e {target} saranno uniti. Da ora non partono nuove flotte, \
+             scambi o missili. Tutto ciò che è in viaggio arriverà. Ciò che sarà ancora in volo il \
+             {until} UTC rientrerà subito. Seguirà una breve manutenzione."
+        )),
+        ("pt-PT", format!(
+            "Os universos {source} e {target} vão ser unidos. A partir de agora não partem novas \
+             frotas, trocas nem mísseis. Tudo o que está a caminho ainda chega. O que ainda voar \
+             em {until} UTC regressa de imediato. Segue-se uma curta manutenção."
+        )),
+    ]
+    .into_iter()
+    .map(|(locale, text)| (locale.to_string(), text))
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +204,18 @@ mod tests {
             .iter()
             .map(|(locale, text)| (locale.to_string(), text.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_notice_of_a_merge_is_a_valid_text_in_every_language() {
+        let long = "x".repeat(*NAME_LENGTH.end());
+        let notice = merge_notice(&long, "Vega", "2030-01-02 03:04");
+        assert_eq!(notice.len(), LOCALES.len());
+        for text in notice.values() {
+            assert!(text.contains(&long) && text.contains("Vega"), "{text}");
+            assert!(text.contains("2030-01-02 03:04 UTC"), "{text}");
+        }
+        assert_eq!(validate_notice(notice.clone()), Ok(Some(notice)));
     }
 
     #[test]

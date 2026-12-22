@@ -10,9 +10,10 @@ use game_galaxy::Coordinates;
 use game_universe::{LocalizedText, UniverseState};
 use platform_auth::LiveSession;
 use platform_db::{
-    Database, UniverseActor, UniverseChange, UniverseCreateInput, UniverseMergeError,
-    UniverseMergePhase, UniverseMergePlan, UniverseMergeProgress, UniversePlayAccess, UniverseRow,
-    UniverseWriteError,
+    Database, MergeAnnouncement, UniverseActor, UniverseChange, UniverseCreateInput,
+    UniverseLanding, UniverseLandingInput, UniverseMergeError, UniverseMergePhase,
+    UniverseMergePlan, UniverseMergeProgress, UniversePlayAccess, UniverseRow, UniverseWriteError,
+    DEFAULT_LANDING_HOURS, MAX_LANDING_HOURS, MIN_LANDING_HOURS,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
     rule!("PATCH", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
     rule!("DELETE", "/api/universe/:id/merge", ActorPolicy::SuperAdmin),
+    rule!(
+        "POST",
+        "/api/universe/:id/merge/announcement",
+        ActorPolicy::SuperAdmin
+    ),
 ];
 
 pub fn router() -> Router {
@@ -85,6 +91,10 @@ pub fn router() -> Router {
         .route("/api/universe/:id/merge", get(merge_progress_handler))
         .route("/api/universe/:id/merge", patch(merge_handler))
         .route("/api/universe/:id/merge", delete(merge_cancel_handler))
+        .route(
+            "/api/universe/:id/merge/announcement",
+            post(merge_announcement_handler),
+        )
         .route(
             "/api/universe/:id/announcement",
             patch(announcement_handler),
@@ -172,12 +182,32 @@ struct UniverseSummary {
     registration_open: bool,
     announcement: Option<Value>,
     maintenance_notice: Option<Value>,
+    /// Set while a merge is announced: nothing new starts.
+    merge: Option<Value>,
+}
+
+/// Why nothing starts, and until when at the latest.
+fn announcement_view(merge: &MergeAnnouncement) -> Value {
+    json!({"until": merge.until_unix, "notice": merge.notice})
+}
+
+/// The answer to a launch, trade or missile while a merge is announced.
+pub(super) fn merging_refusal(merge: &MergeAnnouncement, message: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "success": false, "code": "universe_merging", "error": message,
+            "until": merge.until_unix, "notice": merge.notice,
+        })),
+    )
+        .into_response()
 }
 
 impl From<UniverseRow> for UniverseSummary {
     fn from(row: UniverseRow) -> Self {
         Self {
             registration_open: row.accepts_registrations(),
+            merge: row.announced_merge().as_ref().map(announcement_view),
             id: row.id,
             name: row.name,
             speed: row.speed,
@@ -408,6 +438,29 @@ struct MergeRequest {
     plan_id: Option<String>,
 }
 
+/// Without `dryRun: false` nothing is changed. The answer tells what is under way
+/// and what the merge would do as things are now.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MergeAnnouncementRequest {
+    target_universe_id: i64,
+    #[serde(default = "default_true")]
+    dry_run: bool,
+    /// Hours until what still flies is brought home.
+    #[serde(default = "default_landing_hours")]
+    landing_hours: i64,
+    /// Start the merge as soon as nothing is under way.
+    #[serde(default = "default_true")]
+    start_automatically: bool,
+    /// Shown to players instead of the standard text.
+    #[serde(default)]
+    text: LocalizedText,
+}
+
+fn default_landing_hours() -> i64 {
+    DEFAULT_LANDING_HOURS
+}
+
 async fn create_handler(
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
@@ -614,20 +667,104 @@ async fn merge_handler(
     )
 }
 
+/// Universes in play cannot be merged, and maintenance would hold their fleets.
+/// This stops new launches and lets everything land first.
+async fn merge_announcement_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+    session: Option<Extension<LiveSession>>,
+    Path(id): Path<i64>,
+    payload: Result<Json<MergeAnnouncementRequest>, JsonRejection>,
+) -> Response {
+    answer(
+        async {
+            let database = database.ok_or_else(unavailable)?;
+            let request = body(payload)?;
+            let target = request.target_universe_id;
+            if request.dry_run {
+                let (plan, landing) = database
+                    .plan_universe_landing(id, target)
+                    .await
+                    .map_err(merge_error)?;
+                return Ok(success(json!({
+                    "announced": false, "plan": plan_view(&plan),
+                    "underWay": landing_view(&landing),
+                    "landingHours": {"min": MIN_LANDING_HOURS, "max": MAX_LANDING_HOURS,
+                                     "default": DEFAULT_LANDING_HOURS},
+                })));
+            }
+            require_recent_proof(session.as_deref())?;
+            let announced = database
+                .announce_universe_merge(
+                    id,
+                    target,
+                    &UniverseLandingInput {
+                        landing_hours: request.landing_hours,
+                        starts_automatically: request.start_automatically,
+                        text: request.text,
+                    },
+                    actor(&user)?,
+                )
+                .await
+                .map_err(merge_error)?;
+            let mut view = progress_view(&announced);
+            view["landing"] = landing_progress(&database, &announced).await?;
+            let mut answer = success(json!({"announced": true, "progress": view}));
+            *answer.status_mut() = StatusCode::ACCEPTED;
+            Ok(answer)
+        }
+        .await,
+    )
+}
+
+fn landing_view(landing: &UniverseLanding) -> Value {
+    json!({
+        "fleets": landing.fleets, "stuckFleets": landing.stuck_fleets,
+        "missiles": landing.missiles, "jointAttacks": landing.joint_attacks,
+        "listings": landing.listings, "lastHomeAt": landing.last_home_at_unix,
+    })
+}
+
+/// Null once the merge has started.
+async fn landing_progress(
+    database: &Database,
+    merge: &UniverseMergeProgress,
+) -> Result<Value, Rejection> {
+    if merge.phase != UniverseMergePhase::Announced {
+        return Ok(Value::Null);
+    }
+    let landing = database
+        .universe_landing(merge.source_id, merge.target_id)
+        .await
+        .map_err(merge_error)?;
+    Ok(json!({
+        "until": merge.landing_until_unix,
+        "startsAutomatically": merge.starts_automatically,
+        "isOver": landing.is_over(),
+        "underWay": landing_view(&landing),
+    }))
+}
+
 async fn merge_progress_handler(
     Extension(database): Extension<Option<Database>>,
     Path(id): Path<i64>,
 ) -> Response {
-    let Some(database) = database else {
-        return unavailable();
-    };
-    match database.universe_merge_progress(id).await {
-        Ok(Some(merge)) => success(json!({
-            "merged": merge.phase == UniverseMergePhase::Done, "progress": progress_view(&merge),
-        })),
-        Ok(None) => not_found("This universe was never part of a merge"),
-        Err(error) => merge_error(error),
-    }
+    answer(
+        async {
+            let database = database.ok_or_else(unavailable)?;
+            let merge = database
+                .universe_merge_progress(id)
+                .await
+                .map_err(merge_error)?
+                .ok_or_else(|| not_found("This universe was never part of a merge"))?;
+            let mut view = progress_view(&merge);
+            view["landing"] = landing_progress(&database, &merge).await?;
+            Ok(success(json!({
+                "merged": merge.phase == UniverseMergePhase::Done, "progress": view,
+            })))
+        }
+        .await,
+    )
 }
 
 /// Until players have changed over, a merge can be given up.
@@ -687,6 +824,7 @@ fn merge_error(error: UniverseMergeError) -> Response {
     match error {
         UniverseMergeError::SameUniverse => bad_request("A universe cannot be merged into itself"),
         UniverseMergeError::NotFound => not_found("Universe not found"),
+        UniverseMergeError::Invalid(message) => bad_request(&message),
         UniverseMergeError::Blocked(plan) => {
             refused("merge_blocked", "The merge cannot run now", &plan)
         }

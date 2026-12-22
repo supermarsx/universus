@@ -5,6 +5,7 @@ use game_acs::latest_arrival;
 use tokio_postgres::Transaction;
 
 use crate::fleet::acs::{ensure_verified, group_id_from};
+use crate::fleet::config::load_fleet_server_config;
 use crate::fleet::launch::{alliance_rule_error, lock_account, lock_players};
 use crate::fleet::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use crate::fleet::types::{map_fleet_db_error, parse_i32};
@@ -194,6 +195,8 @@ impl Database {
             .map_err(|error| FleetWriteError::Database(error.to_string()))?
             .fleet
             .acs_max_participants;
+        // No more fleets could join (step 251).
+        load_fleet_server_config(&transaction, universe_id).await?;
         // The alliance is left out: the group outlives it if it is dissolved.
         let group_id = transaction
             .query_one(
@@ -289,6 +292,7 @@ impl Database {
         lock_players(&transaction, &[user_id, invited]).await?;
         lock_account(&transaction, user_id, universe_id).await?;
         ensure_verified(&transaction, user_id).await?;
+        load_fleet_server_config(&transaction, universe_id).await?;
         if !may_be_invited(&transaction, &group, universe_id, user_id, invited).await? {
             return refuse(CANNOT_INVITE);
         }
