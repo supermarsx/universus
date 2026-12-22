@@ -52,6 +52,7 @@ const STATIC_ROUTES: &[&str] = &[
     "/api/communications/unsubscribe",
     "/api/webhooks/email",
     "/api/webhooks/sms",
+    "/assets/planets/:image",
 ];
 
 pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Response {

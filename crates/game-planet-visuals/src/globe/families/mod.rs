@@ -115,6 +115,8 @@ pub(crate) struct GlobeSpec {
     pub(crate) land_in_view: Option<f32>,
     /// Whether there is ground or a deck to settle on.
     pub(crate) solid: bool,
+    /// Whether a closed cloud deck hides the ground.
+    pub(crate) veiled: bool,
     /// Whether settlement lights show on the dark side of every phase.
     pub(crate) lit_nights: bool,
     pub(crate) tints: Tints,

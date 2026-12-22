@@ -15,6 +15,7 @@ mod social;
 fn script(gallery: &str) -> String {
     [
         include_str!("core.js"),
+        include_str!("pictures.js"),
         include_str!("components.js"),
         gameplay::SHARED,
         include_str!("realtime.js"),

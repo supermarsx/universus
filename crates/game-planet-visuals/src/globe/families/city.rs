@@ -123,6 +123,7 @@ pub(super) fn spec(profile: &PlanetVisualProfile) -> GlobeSpec {
         regolith: 0.0,
         land_in_view: None,
         solid: true,
+        veiled: false,
         lit_nights: true,
         tints: Tints {
             deep: hex(sea),
@@ -273,7 +274,15 @@ impl SurfaceModel for City {
 
         let busy = clamp01(0.42 + regions * 0.7 + hub * 1.2 - green * 0.6);
         let points = towns(base, 0.35 + busy * 0.6, s ^ 0x31, lod);
-        let lanes = streets * (0.35 + busy);
+        // Streets fade out of sight between the districts.
+        let district = smoothstep(-0.30, 0.45, regions + noise(base * 5.0, s ^ 0x34) * 0.35);
+        let lanes = streets
+            * (0.35 + busy)
+            * if self.machine {
+                1.0
+            } else {
+                0.25 + district * 0.55
+            };
         let flicker = 0.7 + 0.6 * ridged(base, 9.0, 3, 0.5, s ^ 0x32, lod);
         let light = busy * busy * 0.10 + points * busy * 1.0 + lanes * 0.55 * flicker;
         let lights = self.lamp * (light * (0.85 + noise(base * 6.0, s ^ 0x33) * 0.3));

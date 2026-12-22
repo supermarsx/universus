@@ -38,7 +38,7 @@ RabbitMQ: analytics events
 | Bot API | `app-bot-api` | 4301 |
 | SMS API | `app-sms-api` | 4303 |
 | MCP gateway | `app-mcp-gateway` | set by its executor |
-| Workers | `app-scheduler-worker`, `app-privacy-worker`, `app-email-worker`, `app-analytics-worker`, `app-notifications-worker`, `app-chat-worker`, `app-bot-worker`, `app-sharding-worker` | none public |
+| Workers | `app-scheduler-worker`, `app-privacy-worker`, `app-email-worker`, `app-planet-worker`, `app-analytics-worker`, `app-notifications-worker`, `app-chat-worker`, `app-bot-worker`, `app-sharding-worker` | none public |
 
 Ports are the defaults of `docker-compose.yml`, which is the authority.
 

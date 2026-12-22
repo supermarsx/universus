@@ -108,6 +108,7 @@ docker compose up -d \
   rust-sharding-worker \
   rust-analytics-worker \
   rust-email-worker \
+  rust-planet-worker \
   rust-bot-worker >/dev/null
 log_info "Waiting for services to initialize..."
 sleep 10

@@ -125,6 +125,7 @@ pub(super) fn temperate(profile: &PlanetVisualProfile) -> GlobeSpec {
         regolith: 0.0,
         land_in_view: Some(land_in_view),
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints,
     }
@@ -185,6 +186,7 @@ pub(super) fn ocean(profile: &PlanetVisualProfile) -> GlobeSpec {
         regolith: 0.0,
         land_in_view: Some(0.03),
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints,
     }
@@ -257,7 +259,7 @@ pub(super) fn exotic(profile: &PlanetVisualProfile) -> GlobeSpec {
     } else {
         rolls.range(0.38, 0.66)
     });
-    let thick = if titan { 1.35 } else { 0.75 };
+    let thick = if titan { 1.0 } else { 0.75 };
     let tints = surface.palette.tints();
     GlobeSpec {
         surface: Box::new(surface),
@@ -280,10 +282,11 @@ pub(super) fn exotic(profile: &PlanetVisualProfile) -> GlobeSpec {
         },
         relief_scale: 0.040,
         exposure: 1.0,
-        saturation: 1.12,
+        saturation: if titan { 0.98 } else { 1.12 },
         regolith: 0.0,
         land_in_view: Some(if titan { 0.62 } else { 0.42 }),
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints,
     }

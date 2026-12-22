@@ -36,7 +36,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 33;
+pub const GLOBE_RENDERER_VERSION: u32 = 34;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
@@ -201,6 +201,9 @@ impl View {
 pub(crate) struct Globe {
     spec: GlobeSpec,
     seed: u64,
+    /// Differs between kinds of planet, so that equal seeds do not settle in
+    /// equal places.
+    colony_seed: u64,
     time_days: f32,
     view: View,
     scene: GlobeScene,
@@ -262,6 +265,7 @@ impl Globe {
         Self {
             spec: GlobeFamily::of(profile).spec(profile, scene.phase.sun()),
             seed: profile.seed,
+            colony_seed: colony_seed(profile),
             time_days: profile.snapshot_time_days,
             view,
             scene,
@@ -487,8 +491,10 @@ impl Globe {
         }
 
         let thickness = frame.clouds[i];
+        let mut cover = 0.0;
         if thickness > 0.002 {
             let (lit, opacity) = self.cloud_light(frame, n, i, thickness, sun, mu);
+            cover = opacity;
             let cloud = self.spec.clouds.colour;
             let cloud_colour = mul3(cloud, sunlight * (lit * facing) + sky * 1.25);
             colour = colour.lerp(cloud_colour, opacity);
@@ -501,7 +507,7 @@ impl Globe {
             if self.scene.phase == GlobePhase::Night || self.spec.lit_nights {
                 colour += material.lights * (dark * clear);
             }
-            colour += colony.light(p, material.water, lod) * (dark * clear);
+            colour += colony.light(p, material.water, cover, lod) * dark;
         }
         colour
     }
@@ -632,19 +638,33 @@ impl Globe {
 struct Colony {
     sites: Vec<(Vec3, f32)>,
     seed: u32,
+    /// The settlements lie under a closed cloud deck.
+    veiled: bool,
+}
+
+fn colony_seed(profile: &PlanetVisualProfile) -> u64 {
+    // FNV-1a over the archetype.
+    let kind = profile
+        .archetype_key
+        .bytes()
+        .fold(0xCBF2_9CE4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
+        });
+    profile.seed ^ kind
 }
 
 impl Colony {
     fn new(globe: &Globe, pose: &Pose, sun: Vec3) -> Self {
         let mut colony = Self {
             sites: Vec::new(),
-            seed: globe.seed as u32 ^ 0x0C01,
+            seed: globe.colony_seed as u32 ^ 0x0C01,
+            veiled: globe.spec.veiled,
         };
         let stage = globe.scene.development.min(MAX_DEVELOPMENT);
         if stage == 0 || !globe.spec.solid {
             return colony;
         }
-        let mut rolls = Rolls::new(globe.seed, 0xC017);
+        let mut rolls = Rolls::new(globe.colony_seed, 0xC017);
         let lod = Lod {
             max_frequency: 24.0,
         };
@@ -671,7 +691,9 @@ impl Colony {
         colony
     }
 
-    fn light(&self, p: Vec3, water: f32, lod: Lod) -> Vec3 {
+    /// `cover` is the share of the ground that cloud hides. Cloud spreads the
+    /// light of a town into a faint glow and hides its points.
+    fn light(&self, p: Vec3, water: f32, cover: f32, lod: Lod) -> Vec3 {
         let mut people = 0.0_f32;
         for (site, size) in &self.sites {
             let offset = p - *site;
@@ -684,8 +706,13 @@ impl Colony {
             return Vec3::ZERO;
         }
         let people = people.min(1.0) * (1.0 - water);
+        let warm = Vec3::new(1.0, 0.62, 0.29);
+        if self.veiled {
+            return warm * (people * people * 0.045);
+        }
         let points = features::towns(p, 0.35 + people * 0.6, self.seed, lod);
-        Vec3::new(1.0, 0.62, 0.29) * (people * (0.10 + points * 1.5))
+        let open = 1.0 - cover;
+        warm * (people * (0.10 * (1.0 - cover * 0.7) + points * 1.5 * open * open))
     }
 }
 

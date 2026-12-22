@@ -1,0 +1,26 @@
+[package]
+name = "app-planet-worker"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+game-planet-visuals = { path = "../game-planet-visuals" }
+image = { version = "0.25", default-features = false }
+platform-db = { path = "../platform-db" }
+platform-observability = { path = "../platform-observability" }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
+tracing = { workspace = true }
+# Encodes only. The bundled libwebp (BSD licence) needs a C compiler.
+webp = { version = "=0.3.1", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["webp"] }
+platform-testkit = { path = "../platform-testkit" }
+app-api-gateway = { path = "../app-api-gateway" }
+hyper = "0.14"
+platform-auth = { path = "../platform-auth" }
+serde_json = "1"
+tokio-postgres = "0.7"
+tower = "0.4"

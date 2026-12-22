@@ -95,10 +95,10 @@
       const planet = colony.current;
       $('[data-name]', switcher).textContent = planet ? planet.name : t('shell.colony.none');
       $('[data-coordinates]', switcher).textContent = planet ? coordinates(planet) : '';
-      $('.colony-button [data-globe]', switcher).outerHTML = globe(planet?.iconUrl);
+      $('.colony-button [data-globe]', switcher).outerHTML = globe(planet);
       const choices = $('[data-colonies]', switcher);
       const focused = document.activeElement?.dataset?.colony;
-      choices.innerHTML = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item.iconUrl)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small></span></button></li>`).join('');
+      choices.innerHTML = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small></span></button></li>`).join('');
       if (focused) $$('[data-colony]', choices).find((button) => button.dataset.colony === focused)?.focus();
     }
 

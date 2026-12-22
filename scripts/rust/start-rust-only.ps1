@@ -24,6 +24,7 @@ $services = @(
   "rust-bot-worker",
   "rust-sms-api",
   "rust-email-worker",
+  "rust-planet-worker",
   "rust-analytics-worker",
   "rust-realtime-gateway",
   "rust-notifications-worker",

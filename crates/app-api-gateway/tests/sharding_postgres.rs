@@ -298,8 +298,11 @@ async fn content(db: &TestDatabase) -> BTreeMap<String, String> {
     let mut content = BTreeMap::new();
     for table in tables {
         let table: String = table.get(0);
-        // The directory and limits per address are common to the shards.
-        if table.starts_with("directory_") || table == "auth_login_throttles" {
+        // The directory, limits per address and pictures are common to the shards.
+        if table.starts_with("directory_")
+            || table == "auth_login_throttles"
+            || table == "planet_images"
+        {
             continue;
         }
         let digest = client

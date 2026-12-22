@@ -1,0 +1,82 @@
+// How src/client/pictures.js waits for pictures of planets. Run by
+// tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const source = readFileSync(new URL('../../src/client/pictures.js', import.meta.url), 'utf8');
+
+function page() {
+  const seen = { asked: [], waits: [], images: [], drawn: [], ok: true };
+  let next = null;
+  const helpers = {
+    signedOut: false,
+    $: () => seen.images.find((image) => image.dataset.waiting) || null,
+    $$: () => seen.images.filter((image) => image.dataset.waiting),
+    escapeHtml: String,
+    safeAssetPath: (value) => (/^\/assets\/[A-Za-z0-9_./-]+$/.test(value || '') ? value : ''),
+    captureApi: async (path) => { seen.asked.push(path); return seen.ok ? { ok: true, value: { drawn: seen.drawn } } : { ok: false }; },
+    document: { visibilityState: 'visible', addEventListener() {} },
+    window: { setTimeout: (run, wait) => { next = run; seen.waits.push(wait); return 1; }, clearTimeout() {} },
+    Image: class { async decode() {} }
+  };
+  const pictures = new Function(...Object.keys(helpers), `${source}\nreturn pictures;`)(...Object.values(helpers));
+  /** Puts the markup into the "page", with the picture that the browser chose. */
+  const show = (html, chosen) => {
+    const attributes = Object.fromEntries([...html.matchAll(/ ([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+    const image = {
+      attributes, currentSrc: chosen && `https://game.test${chosen}`, dataset: { waiting: attributes['data-waiting'] },
+      classList: { remove() {} },
+      hasAttribute: (name) => name in attributes,
+      getAttribute: (name) => attributes[name],
+      setAttribute: (name, value) => { attributes[name] = value; }
+    };
+    seen.images.push(image);
+    return image;
+  };
+  return { seen, pictures, show, tick: async () => { const run = next; next = null; await run?.(); } };
+}
+
+const planet = { iconUrl: '/assets/planets/icon.webp', bannerUrl: '/assets/planets/b.webp', bannerLargeUrl: '/assets/planets/c.webp', picturesPending: ['iconUrl', 'bannerUrl', 'bannerLargeUrl'] };
+
+test('a finished picture has its size and nobody asks for it', () => {
+  const { seen, pictures } = page();
+  const html = pictures.html({ ...planet, picturesPending: [] }, 'iconUrl', { alt: 'Planet Ada', width: 40, height: 40 });
+  assert.match(html, /src="\/assets\/planets\/icon\.webp" alt="Planet Ada" width="40" height="40"/);
+  assert.doesNotMatch(html, /data-waiting/);
+  assert.deepEqual(seen.waits, []);
+  assert.equal(pictures.html({ iconUrl: 'javascript:x' }, 'iconUrl', {}), '');
+  assert.equal(pictures.html(null, 'iconUrl', {}), '');
+});
+
+test('the picture replaces the stand-in, and later drawings use it at once', async () => {
+  const { seen, pictures, show, tick } = page();
+  const icon = show(pictures.html(planet, 'iconUrl', { width: 40, height: 40 }), planet.iconUrl);
+  const banner = show(pictures.html(planet, 'bannerUrl', { width: 1280, height: 480, wide: 'bannerLargeUrl' }), planet.bannerLargeUrl);
+  show(pictures.html(planet, 'iconUrl', { width: 40, height: 40, lazy: true }), '');
+  await tick();
+  assert.deepEqual(seen.asked, ['/api/planet-images?names=icon.webp,c.webp'], 'only what is shown, in one request');
+  assert.equal(icon.attributes.src, planet.iconUrl);
+  seen.drawn = ['icon.webp', 'c.webp'];
+  await tick();
+  assert.equal(icon.attributes.src, '/assets/planets/icon.webp?drawn');
+  assert.equal(icon.dataset.waiting, undefined);
+  assert.equal(banner.attributes.srcset, '/assets/planets/b.webp 1280w, /assets/planets/c.webp?drawn 1920w');
+  assert.equal(banner.attributes.src, '/assets/planets/b.webp');
+  assert.match(pictures.html(planet, 'iconUrl', { width: 40, height: 40 }), /icon\.webp\?drawn"/);
+});
+
+test('it asks less and less often while nothing comes, also after an error', async () => {
+  const { seen, pictures, show, tick } = page();
+  show(pictures.html(planet, 'iconUrl', { width: 40, height: 40 }), planet.iconUrl);
+  seen.ok = false;
+  for (let round = 0; round < 12; round += 1) await tick();
+  assert.deepEqual(seen.waits.slice(0, 3), [2000, 3000, 4500]);
+  assert.equal(seen.waits.at(-1), 30000);
+  seen.images.length = 0;
+  await tick();
+  const { length } = seen.asked;
+  await tick();
+  assert.equal(seen.asked.length, length, 'it stops when the pictures are gone');
+});

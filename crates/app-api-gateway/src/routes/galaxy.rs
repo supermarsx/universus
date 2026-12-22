@@ -6,7 +6,9 @@ use game_galaxy::{validate_coordinates, validate_system, Coordinates, GalaxyConf
 use platform_db::{Database, GalaxySlotRow};
 use serde::Serialize;
 
+use super::planet_images::{Pictures, PublicPictures, Subject};
 use super::universe::check_universe_is_playable;
+use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, service_unavailable, success, unauthorized, Rejection};
@@ -25,6 +27,8 @@ struct GalaxyOverview {
 struct MoonView {
     name: String,
     diameter: i32,
+    #[serde(flatten)]
+    pictures: Option<PublicPictures>,
 }
 
 /// What everyone in the universe may know about a position. Stocks, units and
@@ -36,6 +40,8 @@ struct SystemSlot {
     /// `empty`, `active` or `vacation`.
     status: &'static str,
     planet_name: Option<String>,
+    #[serde(flatten)]
+    pictures: Option<PublicPictures>,
     occupant: Option<String>,
     alliance_tag: Option<String>,
     is_own: bool,
@@ -152,6 +158,7 @@ async fn galaxy_overview_handler(
 }
 
 async fn system_view_handler(
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
     Path((galaxy, system)): Path<(i32, i32)>,
@@ -165,7 +172,7 @@ async fn system_view_handler(
                 galaxy,
                 system,
                 positions: map.bounds.max_positions,
-                slots: slots(&map, galaxy, system).await?,
+                slots: slots(&map, &accounts, galaxy, system).await?,
             }))
         }
         .await,
@@ -173,6 +180,7 @@ async fn system_view_handler(
 }
 
 async fn position_view_handler(
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
     Path((galaxy, system, position)): Path<(i32, i32, i32)>,
@@ -182,7 +190,7 @@ async fn position_view_handler(
             let map = MapReader::new(database, &user).await?;
             validate_coordinates(Coordinates::new(galaxy, system, position), &map.bounds)
                 .map_err(|error| bad_request(&error.to_string()))?;
-            let slot = slots(&map, galaxy, system)
+            let slot = slots(&map, &accounts, galaxy, system)
                 .await?
                 .into_iter()
                 .find(|slot| slot.position == position)
@@ -201,13 +209,50 @@ async fn position_view_handler(
     )
 }
 
-async fn slots(map: &MapReader, galaxy: i32, system: i32) -> Result<Vec<SystemSlot>, Rejection> {
+async fn slots(
+    map: &MapReader,
+    accounts: &AccountRepository,
+    galaxy: i32,
+    system: i32,
+) -> Result<Vec<SystemSlot>, Rejection> {
     let rows = map
         .database
         .galaxy_system(map.universe_id, map.player_id, galaxy, system)
         .await
         .map_err(map_fault)?;
-    Ok(rows.into_iter().map(slot_view).collect())
+    let places = rows
+        .iter()
+        .filter_map(|row| row.planet.as_ref())
+        .flat_map(|planet| {
+            let moon = planet.moon.as_ref();
+            [
+                Some(Subject::planet(
+                    &planet.visual_archetype,
+                    planet.visual_seed,
+                )),
+                moon.map(|moon| Subject::moon(moon.visual_seed)),
+            ]
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    let mut pictures = Pictures::new(accounts, &Some(map.database.clone()))
+        .public(&places)
+        .await
+        .into_iter();
+    // In the same order as above.
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let mut slot = slot_view(row);
+            if slot.planet_name.is_some() {
+                slot.pictures = pictures.next();
+            }
+            if let Some(moon) = &mut slot.moon {
+                moon.pictures = pictures.next();
+            }
+            slot
+        })
+        .collect())
 }
 
 fn slot_view(row: GalaxySlotRow) -> SystemSlot {
@@ -215,6 +260,7 @@ fn slot_view(row: GalaxySlotRow) -> SystemSlot {
         position: row.position,
         status: "empty",
         planet_name: None,
+        pictures: None,
         occupant: None,
         alliance_tag: None,
         is_own: false,
@@ -238,6 +284,7 @@ fn slot_view(row: GalaxySlotRow) -> SystemSlot {
         slot.moon = planet.moon.map(|moon| MoonView {
             name: moon.name,
             diameter: moon.diameter,
+            pictures: None,
         });
     }
     slot

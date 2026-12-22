@@ -13,3 +13,8 @@ scrape_configs:
   - job_name: 'node'
     static_configs:
       - targets: ['node-exporter:9100']
+
+  # Planet pictures: alert on universus_planet_images_failing > 0 for an hour.
+  - job_name: 'app-planet-worker'
+    static_configs:
+      - targets: ['rust-planet-worker:3011']

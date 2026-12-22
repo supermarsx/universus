@@ -12,7 +12,7 @@
 .hero-panel progress{width:min(460px,100%)}
 .planet-hero{padding:0}
 .planet-banner{width:100%;height:260px;object-fit:cover;display:block}
-.planet-banner.asset-missing{visibility:hidden}
+.asset-missing{visibility:hidden}
 .planet-hero:has(.asset-missing){background:var(--surface)}
 .hero-overlay{position:absolute;inset:auto 0 0;padding:3.5rem 1.25rem 1.25rem;background:linear-gradient(transparent,var(--void))}
 .card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.75rem;margin-top:.8rem}
@@ -25,7 +25,7 @@
 .planet-row small,.movement-row small,.message-row small{display:block}
 .movement-row>:last-child,.planet-row>:last-child{text-align:end}
 .inline-result:not(:empty){margin-top:.8rem;color:var(--muted)}
-.planet-dot{width:1.1rem;height:1.1rem;border-radius:50%;background:radial-gradient(circle at 32% 28%,var(--ice),var(--hover) 55%,var(--void) 80%)}
+.planet-dot{width:2.5rem;height:2.5rem;display:block}
 .mission-icon{display:grid;place-items:center;width:2rem;height:2rem;border-radius:var(--radius);background:var(--hover);color:var(--text)}
 .message-row.unread{border-inline-start:3px solid var(--sun)}
 .unread-dot{width:.45rem;height:.45rem;background:var(--sun);border-radius:50%}
@@ -68,8 +68,11 @@
 .galaxy-slot-grid{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:.65rem}
 .galaxy-slot{position:relative;min-height:180px;border:1px solid var(--line);background:var(--surface);padding:.65rem;border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;gap:.25rem;text-align:center}
 .slot-number{position:absolute;inset-inline-start:.55rem;top:.4rem;color:var(--muted);font-size:.8125rem}
-.planet-orbit{width:58px;height:58px;border-radius:50%;margin:.55rem;background:radial-gradient(circle at 32% 28%,var(--ice),var(--hover) 55%,var(--void) 80%)}
-.planet-orbit.vacant{background:transparent;border:1px dashed var(--line);box-shadow:none}
+.planet-place{position:relative;margin:.55rem}
+.planet-orbit{width:88px;height:88px;display:block}
+.planet-moon{position:absolute;width:28px;height:28px;inset-block-end:-2px;inset-inline-end:-16px}
+.planet-orbit.vacant{width:58px;height:58px;border-radius:50%;border:1px dashed var(--line)}
+.galaxy-slot.empty>.planet-orbit{margin:1.5rem .55rem}
 .galaxy-slot.empty{background:var(--deck);border-style:dashed}
 .galaxy-slot.empty strong{font-weight:450;color:var(--muted)}
 .galaxy-slot.empty small{display:none}
@@ -153,14 +156,16 @@
 .galaxy-shell .toolbar button{padding-inline:.75rem}
 .galaxy-slot-grid{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
 .galaxy-slot-grid>.loading-state{border:0}
-.galaxy-slot,.galaxy-slot.empty{display:grid;grid-template-columns:1.5rem 2.25rem minmax(0,1fr) auto;gap:0 .6rem;min-height:3.6rem;align-items:center;align-content:center;padding:.4rem .75rem;border:0;border-radius:0;text-align:start}
+.galaxy-slot,.galaxy-slot.empty{display:grid;grid-template-columns:1.5rem 3rem minmax(0,1fr) auto;gap:0 .6rem;min-height:3.6rem;align-items:center;align-content:center;padding:.4rem .75rem;border:0;border-radius:0;text-align:start}
 .galaxy-slot+.galaxy-slot{border-top:1px solid var(--line)}
 .galaxy-slot .slot-number{position:static;grid-row:1/4;align-self:center}
-.galaxy-slot .planet-orbit{width:2.1rem;height:2.1rem;margin:0;grid-area:1/2/4/3;align-self:center}
+.galaxy-slot .planet-place{margin:0;grid-area:1/2/4/3;align-self:center;justify-self:center}
+.galaxy-slot .planet-orbit{width:3rem;height:3rem}
+.galaxy-slot .planet-moon{width:1.1rem;height:1.1rem;inset-inline-end:-.35rem}
 .galaxy-slot strong,.galaxy-slot small{grid-column:3}
 .galaxy-slot .slot-status{grid-area:1/4/3/5}
 .galaxy-slot.empty{min-height:2.6rem}
-.galaxy-slot.empty .planet-orbit{width:1.4rem;height:1.4rem;justify-self:center}
+.galaxy-slot.empty>.planet-orbit{width:1.4rem;height:1.4rem;margin:0;grid-area:1/2/4/3;align-self:center;justify-self:center}
 .privacy-action-grid,.privacy-consent-grid,.privacy-channel-grid{grid-template-columns:1fr}
 .privacy-correction-card{grid-column:auto}
 .privacy-toggle-row{grid-template-columns:minmax(0,1fr) auto}

@@ -29,7 +29,7 @@ Implemented renderer outputs:
 - `render_orbital_banner_with_progress` draws the orbital view.
 - `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
 
-### Globe renderer (version 33)
+### Globe renderer (version 34)
 
 `src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
 
@@ -74,7 +74,7 @@ The approved `480p` canonical family under `assets/planet-rust-prototype` was pr
 
 ```powershell
 cargo build -p game-planet-visuals --release --bin render_planet
-target\release\render_planet.exe --backend cpu --preset 480p --quality ultra --supersample 3 --progress quiet --emit-manifest --output-dir target\renderer-promotion-v32
+target\release\render_planet.exe --backend cpu --preset 480p --quality ultra --supersample 3 --progress quiet --emit-manifest --output-dir target\renderer-promotion-v34
 ```
 
 The delivered products are a `854x480` day banner, `854x480` night banner and `480x480` day/night icons. Icons are drawn at `4x` (`1920x1920`). Banners are drawn at native size and smooth their own edges, so the manifest records a banner supersample of `1`. The files must keep their exact bytes, so `assets/planet-rust-prototype/.gitattributes` turns off line-end conversion there.
@@ -82,7 +82,7 @@ The delivered products are a `854x480` day banner, `854x480` night banner and `4
 Renderer AOV validation is intentionally separate from beauty generation:
 
 ```powershell
-target\release\render_planet.exe --backend cpu --progress quiet --diagnostic-aovs-only --output-dir target\renderer-diagnostics-v32
+target\release\render_planet.exe --backend cpu --progress quiet --diagnostic-aovs-only --output-dir target\renderer-diagnostics-v34
 cargo test -p game-planet-visuals --test terrain_diagnostic_aov_contract -- --nocapture
 ```
 
@@ -277,61 +277,38 @@ This should replace ad-hoc sharpening as the main quality path. Sharpening can r
 
 ## Cache And Versioning
 
-Rendered assets should be treated as derived artifacts. The cache key must include every input that can affect pixels:
+A picture is known by everything that can change its pixels: renderer version, image kind (which fixes size and format), archetype, seed, phase and stage of construction. `GLOBE_RENDERER_VERSION` must rise whenever pixels change. The table `planet_images` has a unique key over these six, so no picture is drawn or stored twice.
 
-- `renderer`: crate name plus `GLOBE_RENDERER_VERSION`. The crate version alone does not change when pixels do.
-- `algorithm`: profile/map algorithm, such as `procedural-planet-rust-v1`.
-- `backend`: `raster-cpu` or future `wgpu`.
-- `quality`: sample count, supersampling factor, tone map, and downscale filter.
-- `input`: universe ID, planet ID, coordinates, seed, planet class, and serialized profile hash.
-- `taxonomy`: archetype ID, archetype version, ordered modifier stack hash, and modifier algorithm versions.
-- `camera`: output-family camera descriptor, surface anchor, orbital phase, field of view, and backdrop policy.
-- `output`: kind, width, height, format, and color space.
+| Image | Pixels | Use |
+| --- | --- | --- |
+| `globe-128`, `globe-512` | transparent square | lists, galaxy map, detail |
+| `orbit-1280`, `orbit-1920` | 1280 x 480, 1920 x 720 | overview banner |
+| `surface-1280`, `surface-1920` | 1280 x 480, 1920 x 720 | landscape |
 
-Suggested manifest shape:
+**Addresses.** `/assets/planets/<token>.webp`. The token is the key above, encrypted and signed (AES-256-GCM, with keys derived from `AUTH_ACTION_TOKEN_KEY`). Equal pictures have equal addresses on every gateway. An address tells neither seed nor construction, and one that the server did not make answers 404 before any database access. Changing `AUTH_ACTION_TOKEN_KEY` changes all addresses but no stored picture.
 
-```json
-{
-  "cacheKey": "planet:...",
-  "renderer": "game-planet-visuals@0.1.0",
-  "algorithm": "procedural-planet-rust-v1",
-  "backend": "raster-cpu",
-  "quality": "standard",
-  "outputs": {
-    "planetIcon": "assets/planet-cache/.../planet-icon.png",
-    "galaxyThumbnail": "assets/planet-cache/.../galaxy-thumbnail.png",
-    "overviewBanner": "assets/planet-cache/.../overview-banner.png"
-  }
-}
+**What others may see.** The day globe never shows construction, so its address is the same for owner and strangers. Banners, landscapes and night globes show it and are given to the owner only.
+
+**Stage of construction**, from the sum of building levels: planets 1, 10, 40, 90, 150; moons 1, 3, 6, 10, 15.
+
+**Answers.** A finished picture is sent with `Cache-Control: public, max-age=31536000, immutable`. Until then the address answers 200 with a stand-in and `no-store`: the same place as it looked before, or else a typical planet of the same family. `x-planet-image` says which: `own`, `earlier` or `base`. Browsers without WebP get PNG.
+
+The stand-ins are part of the gateway program (`crates/app-api-gateway/planet_base`). Redraw them after any change of the renderer:
+
+```sh
+cargo run --release -p app-planet-worker -- base-set crates/app-api-gateway/planet_base
 ```
 
-Cache invalidation should be version-forward: a renderer version bump or algorithm bump creates new artifacts instead of mutating old paths. `platform-cache` can hold hot metadata and lookup state, while durable files or object storage hold the actual raster outputs.
-
-The modifier stack has direct cache impact. The stack must be normalized before hashing so equivalent inputs produce the same key, but the normalized representation must preserve ordering where ordering affects pixels. Examples:
-
-- `venus-analog + post-apocalyptic-runaway-greenhouse` is not the same as `post-apocalyptic-dust-winter + venus-analog`.
-- `mars-analog + polar-caps + dust-storm` should perturb atmosphere, clouds, albedo, and overview sky keys.
-- `gas-giant + great-storm + ring-shadow` should perturb cloud-layer, backdrop, and orbital render keys but not create unused rocky heightfield products.
-- `tidally-locked-exoplanet + terminator-habitable-band` should perturb local surface camera selection because the overview banner should prefer the terminator region when that modifier is active.
-
-Preview and archive renders can share high-level profile/cache metadata, but their output keys must differ by backend, quality, sample count, and downscale filter.
+**Upgrades.** Each worker draws only for its own renderer version, so old and new ones can run together. Nothing is drawn in advance: only pictures that somebody looks at are ordered, the latest first, and at most 5000 wait. Pictures of an older version stand in until the new one is there, then they are removed.
 
 ## Integration Points
 
-Frontend and API crates should consume renderer products, not recreate planet visuals.
+- `app-api-gateway`: `routes/planet_images.rs` makes and opens addresses, answers them and orders missing pictures. It never draws. `/api/planets`, `/api/moons` and the galaxy routes carry the addresses and `picturesPending`; `/api/planet-images?names=` says which of up to 40 pictures are ready.
+- `platform-db`: `planet_images.rs` is the queue and the store. It lives in the directory database, or in the only database if there is one, so gateways need no shared files.
+- `app-planet-worker`: draws one picture at a time and holds it with a lease of 60 seconds. A picture appears in the table in one statement, so a crash leaves no half of one. Any number of workers can run. Settings: `DATABASE_URL` or `DIRECTORY_DATABASE_URL`, `PLANET_WORKER_THREADS` (default: half the cores), `PLANET_IMAGES_MAX_MB` (default 2048; the pictures not used for longest go first), `PLANET_WORKER_HEALTH_PORT` (default 3011; `/health`, `/ready`, `/metrics`).
+- `app-web-frontend`: relays the pictures from its own origin. `client/pictures.js` waits for those that are pending and swaps them without a reload.
 
-- `app-api-gateway`: exposes planet visual metadata and signed/static asset URLs alongside `/api/planets`, galaxy, and overview responses.
-- `app-web-frontend`: uses the overview banner and thumbnail URLs in the existing `/overview` and `/galaxy` pages.
-- `game-galaxy` and `game-universe`: provide stable coordinates, universe settings, and placement context for profile generation.
-- `platform-cache`: stores resolved manifests and prevents repeated generation for hot planets.
-- `platform-worker-runtime`: runs async/batch render jobs when a cache miss is too expensive for request time.
-
-Request-time behavior should be:
-
-1. API asks for visual manifest by planet identity and requested output kind.
-2. Cache hit returns URLs and metadata immediately.
-3. Cache miss enqueues or runs a bounded preview render depending on quality and route.
-4. Frontend receives either the finished asset URL or a stable placeholder keyed by the same profile.
+Without a worker the game shows the stand-ins and goes on.
 
 The current `render_banner` function should be treated as the prototype entrypoint for `OverviewBanner`, meaning the surface-establishing output described above. It should not be reused for `GalaxyThumbnail`. `render_icon` maps to `PlanetIcon`, while `GalaxyThumbnail` and future orbital detail renders should use explicit orbital output kinds with their own camera, background, and downsampling policy.
 

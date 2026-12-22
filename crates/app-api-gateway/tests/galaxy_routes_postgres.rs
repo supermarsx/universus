@@ -120,15 +120,18 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
             "debrisCrystal",
             "debrisDeuterium",
             "debrisMetal",
+            "globeUrl",
+            "iconUrl",
             "isOwn",
             "isVacation",
             "moon",
             "occupant",
+            "picturesPending",
             "planetName",
             "position",
             "status"
         ],
-        "a stranger learns only what the map shows"
+        "a stranger learns only what the map shows; the pictures say nothing of buildings"
     );
 
     let (_, seen_by_clara) = call(&app, "GET", system, &clara, None).await;

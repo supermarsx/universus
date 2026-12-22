@@ -10,6 +10,7 @@ fn browser_script_tests_pass() {
         .args([
             "--test",
             "--test-reporter=spec",
+            "pictures.test.mjs",
             "realtime.test.mjs",
             "register.test.mjs",
             "challenge.test.mjs",

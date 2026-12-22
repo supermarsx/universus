@@ -1588,6 +1588,11 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
             if table.starts_with("directory_") {
                 continue;
             }
+            // Pictures belong to nobody: any look at a place, signed in or not, orders
+            // them, and a row says what is on the picture and not whose it is.
+            if table == "planet_images" {
+                continue;
+            }
             // Reading brings the stock up to date, as time passes anyway.
             let columns = match table.as_str() {
                 "planets" => {

@@ -8,10 +8,9 @@
   const statusChip = (text, tone = '') => `<span class="status-chip ${escapeHtml(tone)}">${escapeHtml(text)}</span>`;
   const emptyState = (text) => `<div class="empty-state compact">${escapeHtml(text)}</div>`;
 
-  /** A planet's picture, or a drawn planet while there is none. */
-  function globe(imageUrl) {
-    const path = safeAssetPath(imageUrl);
-    return `<span class="globe" data-globe>${path ? `<img src="${escapeHtml(path)}" alt="" width="40" height="40">` : icon('overview')}</span>`;
+  /** The picture of a planet or moon, or an icon if there is none. The name stands beside it. */
+  function globe(place) {
+    return `<span class="globe" data-globe>${pictures.html(place, 'iconUrl', { width: 40, height: 40 }) || icon('overview')}</span>`;
   }
   // `error` events of images do not bubble, but they can be captured.
   document.addEventListener('error', (event) => {

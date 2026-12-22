@@ -104,6 +104,7 @@ pub(super) fn spec(profile: &PlanetVisualProfile, sun: Vec3) -> GlobeSpec {
         regolith: 0.0,
         land_in_view: None,
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints: Tints {
             deep: hex(deep),
@@ -208,7 +209,7 @@ impl SurfaceModel for Eyeball {
         };
         ground = ground.lerp(self.green, belt * 0.85);
         if self.desert {
-            let burnt = smoothstep(0.62, 0.78, inward + drift * 0.16 + grain * 0.03);
+            let burnt = smoothstep(0.56, 0.98, inward + drift * 0.30 + grain * 0.05);
             // A pale pan needs darker ground around it.
             let pale = smoothstep(0.3, 0.6, self.pan.y);
             let around = smoothstep(0.30, 0.50, inward) * pale * 0.75;

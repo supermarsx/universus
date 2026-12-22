@@ -617,6 +617,35 @@ services:
     stop_grace_period: 80s
     restart: unless-stopped
 
+  rust-planet-worker:
+    build:
+      context: .
+      dockerfile: crates/Dockerfile.service
+      args:
+        BIN_NAME: app-planet-worker
+    container_name: universus_rust_planet_worker
+    init: true
+    depends_on:
+      <<: *database-dependencies
+    environment:
+      RUST_LOG: info
+      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      # The same value as the gateway's, if the directory has a database of its own.
+      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
+      PLANET_WORKER_THREADS: ${PLANET_WORKER_THREADS:-}
+      PLANET_IMAGES_MAX_MB: ${PLANET_IMAGES_MAX_MB:-2048}
+      PLANET_WORKER_HEALTH_PORT: 3011
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3011", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    # Drawing must not slow down the game on the same machine.
+    cpu_shares: 256
+    mem_limit: 768m
+    restart: unless-stopped
+
   rust-sharding-worker:
     build:
       context: .

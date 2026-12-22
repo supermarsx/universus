@@ -17,12 +17,17 @@ pub struct GalaxySummaryRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GalaxyMoonRow {
     pub name: String,
+    /// For the picture only. Players see its sealed address, not the seed.
+    pub visual_seed: i64,
     pub diameter: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GalaxyPlanetRow {
     pub name: String,
+    /// These two for the picture only, as for moons.
+    pub visual_archetype: String,
+    pub visual_seed: i64,
     pub owner: String,
     pub alliance_tag: Option<String>,
     pub on_vacation: bool,
@@ -128,6 +133,7 @@ impl Database {
             .query(
                 "WITH here AS (
                      SELECT planet.id, planet.position, planet.name,
+                            planet.visual_archetype, planet.visual_seed,
                             planet.user_id = $2 AS own, owner.username AS owner,
                             owner.vacation_mode, alliance.tag AS alliance_tag
                      FROM planets AS planet
@@ -144,7 +150,9 @@ impl Database {
                  )
                  SELECT COALESCE(here.position, debris.position) AS position,
                         here.name, here.owner, here.own, here.vacation_mode,
-                        here.alliance_tag,
+                        here.alliance_tag, here.visual_archetype, here.visual_seed,
+                        COALESCE(moon.visual_seed, moon_visual_seed(moon.id, moon.planet_id))
+                            AS moon_seed,
                         moon.name::TEXT AS moon_name, moon.diameter AS moon_diameter,
                         COALESCE(debris.metal, 0) AS debris_metal,
                         COALESCE(debris.crystal, 0) AS debris_crystal,
@@ -243,6 +251,8 @@ fn map_slot(row: &Row) -> GalaxySlotRow {
         .get::<_, Option<String>>("name")
         .map(|name| GalaxyPlanetRow {
             name,
+            visual_archetype: row.get("visual_archetype"),
+            visual_seed: row.get("visual_seed"),
             owner: row.get("owner"),
             alliance_tag: row.get("alliance_tag"),
             on_vacation: row.get("vacation_mode"),
@@ -251,6 +261,7 @@ fn map_slot(row: &Row) -> GalaxySlotRow {
                 .get::<_, Option<String>>("moon_name")
                 .map(|name| GalaxyMoonRow {
                     name,
+                    visual_seed: row.get("moon_seed"),
                     diameter: row.get("moon_diameter"),
                 }),
         });

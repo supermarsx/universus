@@ -1,0 +1,175 @@
+//! The pictures the game shows, each fully described by a [`PictureSpec`].
+//!
+//! The gateway names pictures, the worker draws them and the base set has one
+//! per family. All three use this list, so none can know a view the others do
+//! not.
+
+use image::RgbaImage;
+
+use crate::{
+    known_planet_archetype_keys, render_globe, render_orbital_view, render_surface_view,
+    GlobeFamily, GlobePhase, GlobeScene, PlanetVisualProfile, ProfileSeedInput,
+    RenderExecutionMode, RenderOptions, RenderSize, SurfaceScene, MAX_DEVELOPMENT,
+};
+
+const CATALOG_PREFIX: &str = "catalog.archetype.";
+
+/// A view and its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PictureKind {
+    Globe128,
+    Globe512,
+    Orbit1280,
+    Orbit1920,
+    Surface1280,
+    Surface1920,
+}
+
+impl PictureKind {
+    pub const ALL: [Self; 6] = [
+        Self::Globe128,
+        Self::Globe512,
+        Self::Orbit1280,
+        Self::Orbit1920,
+        Self::Surface1280,
+        Self::Surface1920,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Globe128 => "globe-128",
+            Self::Globe512 => "globe-512",
+            Self::Orbit1280 => "orbit-1280",
+            Self::Orbit1920 => "orbit-1920",
+            Self::Surface1280 => "surface-1280",
+            Self::Surface1920 => "surface-1920",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    pub const fn size(self) -> RenderSize {
+        let (width, height) = match self {
+            Self::Globe128 => (128, 128),
+            Self::Globe512 => (512, 512),
+            Self::Orbit1280 | Self::Surface1280 => (1280, 480),
+            Self::Orbit1920 | Self::Surface1920 => (1920, 720),
+        };
+        RenderSize { width, height }
+    }
+
+    /// Whether the picture has transparent parts.
+    pub const fn is_globe(self) -> bool {
+        matches!(self, Self::Globe128 | Self::Globe512)
+    }
+}
+
+/// Everything that decides what a picture shows, except the renderer version.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureSpec {
+    pub kind: PictureKind,
+    /// Key without the prefix `catalog.archetype.`.
+    pub archetype: &'static str,
+    pub seed: u64,
+    pub phase: GlobePhase,
+    /// 0 to [`MAX_DEVELOPMENT`].
+    pub development: u8,
+}
+
+/// The renderer's own copy of an archetype key, with or without the prefix.
+pub fn known_archetype(key: &str) -> Option<&'static str> {
+    let key = key.strip_prefix(CATALOG_PREFIX).unwrap_or(key);
+    known_planet_archetype_keys()
+        .filter_map(|known| known.strip_prefix(CATALOG_PREFIX))
+        .find(|known| *known == key)
+}
+
+/// The kind of moon a seed stands for.
+pub fn moon_archetype(seed: u64) -> &'static str {
+    // The low bits also place its craters; these are not used elsewhere.
+    ["captured-moon", "exomoon", "dwarf-asteroid-like"][((seed >> 40) % 8 / 3) as usize]
+}
+
+impl PictureSpec {
+    pub fn profile(&self) -> PlanetVisualProfile {
+        PlanetVisualProfile::from_seed_input(
+            ProfileSeedInput::new(self.seed)
+                .with_archetype_key(format!("{CATALOG_PREFIX}{}", self.archetype)),
+        )
+    }
+
+    pub fn family(&self) -> GlobeFamily {
+        GlobeFamily::of(&self.profile())
+    }
+
+    /// The same bytes for the same spec, whatever the number of threads.
+    pub fn draw(&self, mode: RenderExecutionMode) -> RgbaImage {
+        let (profile, size) = (self.profile(), self.kind.size());
+        let development = self.development.min(MAX_DEVELOPMENT);
+        match self.kind {
+            PictureKind::Globe128 | PictureKind::Globe512 => render_globe(
+                &profile,
+                size.width,
+                RenderOptions::standard(),
+                GlobeScene {
+                    phase: self.phase,
+                    development,
+                },
+                mode,
+            ),
+            PictureKind::Orbit1280 | PictureKind::Orbit1920 => {
+                render_orbital_view(&profile, size, development, mode)
+            }
+            PictureKind::Surface1280 | PictureKind::Surface1920 => render_surface_view(
+                &profile,
+                size,
+                SurfaceScene {
+                    night: self.phase == GlobePhase::Night,
+                    development,
+                },
+                mode,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_name_the_size_that_is_drawn() {
+        for kind in PictureKind::ALL {
+            assert_eq!(PictureKind::from_key(kind.key()), Some(kind));
+            assert!(kind.key().ends_with(&kind.size().width.to_string()));
+        }
+        assert_eq!(PictureKind::from_key("globe-4096"), None);
+    }
+
+    #[test]
+    fn archetypes_are_found_with_and_without_the_prefix() {
+        assert_eq!(known_archetype("ocean"), Some("ocean"));
+        assert_eq!(known_archetype("catalog.archetype.ocean"), Some("ocean"));
+        assert_eq!(known_archetype("ocean "), None);
+    }
+
+    #[test]
+    fn every_moon_is_drawn_as_a_moon() {
+        let mut seen = std::collections::BTreeSet::new();
+        for index in 0..64_u64 {
+            let seed = index << 38;
+            let spec = PictureSpec {
+                kind: PictureKind::Globe128,
+                archetype: known_archetype(moon_archetype(seed)).unwrap(),
+                seed,
+                phase: GlobePhase::Day,
+                development: 0,
+            };
+            assert_eq!(spec.family(), GlobeFamily::Moon);
+            seen.insert(spec.archetype);
+        }
+        assert_eq!(seen.len(), 3);
+    }
+}
