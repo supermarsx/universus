@@ -3650,7 +3650,11 @@ async fn a_cancel_that_waits_behind_the_start_of_a_building_is_refunded() {
             free += 1;
         }
         database.process_due_gameplay_queues(10).await.unwrap();
-        assert!(player.building_queue(&database).await.is_empty());
+        // The stored rows say why, should an order be left.
+        let left = "SELECT COALESCE(json_agg(q)::TEXT || clock_timestamp()::TEXT, '')
+                    FROM construction_queue q WHERE status IN ('queued', 'waiting')";
+        let left = text(&client, left).await;
+        assert_eq!(left, "", "round {round}, worker first: {worker_first}");
         let planet = player.planet(&database).await;
         assert_eq!(planet.buildings["metal_mine"], mine + 1);
         assert_eq!(planet.buildings["solar_plant"], 0);

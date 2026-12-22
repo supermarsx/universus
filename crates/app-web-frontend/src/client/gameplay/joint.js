@@ -65,6 +65,14 @@
     refreshPage();
   }
 
+  /** When a planned flight arrives and is back if it leaves at `now`. The clock
+   * runs on, but a fleet that joins waits for the group. */
+  function flightTimes(trip, now) {
+    const flown = now + trip.durationSeconds;
+    const arrival = trip.latestDepartureAt ? Math.max(trip.arrivesAt, flown) : flown;
+    return { arrival, back: arrival + numeric(trip.returnsAt) - trip.arrivesAt };
+  }
+
   // On the fleet page the form takes over; from other pages the way leads there.
   function joinJointAttack(group) {
     const joinIn = page?.root._fleet?.joinIn;
