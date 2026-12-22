@@ -353,7 +353,7 @@ impl Database {
             .query_opt(
                 "SELECT universe_id, EXISTS (
                     SELECT 1 FROM staff_role_grants AS held WHERE held.user_id = users.id
-                 ) AS is_staff
+                 ) AS is_staff, is_bot
                  FROM users WHERE id = $1",
                 &[&ban.user_id],
             )
@@ -361,6 +361,10 @@ impl Database {
             .ok_or(StaffError::NotFound)?;
         if row.get("is_staff") {
             return Err(StaffError::Outranked);
+        }
+        // What a bot does is the server's doing (BOT-009).
+        if row.get("is_bot") {
+            return Err(StaffError::Conflict("account_is_a_bot"));
         }
         let (before, notice) = store_ban(
             &transaction,

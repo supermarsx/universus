@@ -28,9 +28,9 @@ dependencies = [
 
 [[package]]
 name = "adapter-provider-bot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "serde",
+ "game-economy",
  "serde_json",
 ]
 
@@ -274,12 +274,14 @@ dependencies = [
  "app-bot-api",
  "app-realtime-gateway",
  "axum 0.6.20",
+ "base64 0.22.1",
  "futures-util",
  "game-antiabuse",
  "game-chat",
  "game-leaderboard",
  "game-universe",
  "hyper 0.14.32",
+ "image",
  "platform-auth",
  "platform-db",
  "platform-mcp",
@@ -382,13 +384,19 @@ dependencies = [
 name = "app-bot-api"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-bot",
  "axum 0.6.20",
+ "futures-util",
+ "game-economy",
  "hyper 0.14.32",
  "platform-auth",
+ "platform-db",
+ "platform-testkit",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-postgres",
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
@@ -2929,6 +2937,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4087,6 +4097,7 @@ dependencies = [
 name = "platform-db"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-bot",
  "adapter-provider-payments",
  "base64 0.22.1",
  "deadpool-postgres",
@@ -7589,4 +7600,19 @@ checksum = "91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
 ]

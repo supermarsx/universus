@@ -8,6 +8,7 @@
 mod ads;
 mod anticheat;
 mod bans;
+mod bots;
 mod cases;
 mod figures;
 mod fleets;
@@ -31,6 +32,7 @@ use tokio_postgres::Transaction;
 
 pub use ads::*;
 pub use bans::*;
+pub use bots::*;
 pub use cases::*;
 pub use figures::*;
 pub use payments::*;
@@ -239,6 +241,24 @@ pub enum StaffChange {
     Promotion(PromotionChange),
     /// Advertising.
     Ads(AdChange),
+    CreateBots {
+        universe_id: i64,
+        count: i32,
+        settings: NewBots,
+    },
+    /// What is `None` stays as it is.
+    ConfigureBot {
+        user_id: i32,
+        change: BotChange,
+    },
+    PauseBots {
+        scope: BotScope,
+        paused: bool,
+    },
+    /// Out of the game for good, as a deleted account.
+    RemoveBots {
+        scope: BotScope,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,6 +341,11 @@ impl StaffChange {
             Self::DecideAppeal { .. } => "appeal.decide",
             Self::Promotion(change) => change.name(),
             Self::Ads(change) => change.name(),
+            Self::CreateBots { .. } => "bot.create",
+            Self::ConfigureBot { .. } => "bot.configure",
+            Self::PauseBots { paused: true, .. } => "bot.pause",
+            Self::PauseBots { paused: false, .. } => "bot.resume",
+            Self::RemoveBots { .. } => "bot.remove",
         }
     }
 
@@ -362,6 +387,9 @@ impl StaffChange {
             Self::Payment(change) => change.permission(),
             Self::Promotion(change) => change.permission(),
             Self::Ads(change) => change.permission(),
+            Self::CreateBots { .. } => Permission::UniverseGenerateBots,
+            Self::ConfigureBot { .. } => Permission::BotConfig,
+            Self::PauseBots { .. } | Self::RemoveBots { .. } => Permission::BotManage,
         }
     }
 
@@ -393,7 +421,8 @@ impl StaffChange {
             | Self::StartView { .. }
             | Self::SetAntiabuseRule { .. }
             | Self::ResetAntiabuseRule { .. }
-            | Self::DecideAppeal { .. } => true,
+            | Self::DecideAppeal { .. }
+            | Self::RemoveBots { .. } => true,
             Self::ChangeUniverse { change, .. } => {
                 matches!(
                     change,
@@ -609,6 +638,16 @@ impl StaffChange {
             }
             Self::Promotion(change) => change.target(&**client).await,
             Self::Ads(change) => Ok(change.target()),
+            Self::CreateBots { universe_id, .. } => Ok(StaffTarget::in_universe(
+                *universe_id,
+                "universe",
+                universe_id,
+                None,
+            )),
+            Self::ConfigureBot { user_id, .. } => BotScope::One(*user_id).target(&client).await,
+            Self::PauseBots { scope, .. } | Self::RemoveBots { scope } => {
+                scope.target(&client).await
+            }
         }
     }
 
@@ -718,6 +757,14 @@ impl StaffChange {
             }
             Self::Promotion(change) => change.apply(work).await,
             Self::Ads(change) => change.apply(work).await,
+            Self::CreateBots {
+                universe_id,
+                count,
+                settings,
+            } => bots::create(work, *universe_id, *count, settings).await,
+            Self::ConfigureBot { user_id, change } => bots::configure(work, *user_id, change).await,
+            Self::PauseBots { scope, paused } => bots::pause(work, *scope, *paused).await,
+            Self::RemoveBots { scope } => bots::remove(work, *scope).await,
         }
     }
 }

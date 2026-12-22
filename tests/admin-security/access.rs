@@ -177,6 +177,35 @@ async fn pages_and_calls_follow_the_role() {
         assert_eq!(get(&admin.browser).await, StatusCode::OK);
         assert_eq!(get(&support.browser).await, StatusCode::FORBIDDEN);
 
+        // The admin API of every area is behind the address, for staff only.
+        let nobody = Browser::new(site, &stack.slug());
+        for path in [
+            "bots",
+            "bots/overview",
+            "promotions",
+            "shop/purchases",
+            "ads",
+            "ads/counts",
+            "ads/consent",
+            "payments/orders",
+            "mcp/tokens",
+            "mcp/policy",
+            "mcp/calls",
+            "anticheat/rules",
+            "anticheat/cases",
+            "anticheat/appeals",
+            "achievements",
+        ] {
+            let path = format!("/api/admin/{path}");
+            let ask = |browser: &Browser| {
+                let mut browser = browser.clone();
+                let (stack, path) = (&stack, path.clone());
+                async move { browser.call(stack, Method::GET, &path, Value::Null).await.0 }
+            };
+            assert_eq!(ask(&admin.browser).await, StatusCode::OK, "{path}");
+            assert_eq!(ask(&nobody).await, StatusCode::UNAUTHORIZED, "{path}");
+        }
+
         // Own sessions: both kinds are listed, and ending one works at once.
         let (_, sessions) = admin
             .browser

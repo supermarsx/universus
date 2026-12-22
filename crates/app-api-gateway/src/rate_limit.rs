@@ -83,6 +83,20 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     (&Method::GET, "/api/users/leaderboard", "rankings", 60, 60),
     (&Method::GET, "/api/users/:user_id/profile", "rankings", 60, 60),
     (&Method::PUT, "/api/achievements/badges/shown", "badges", 10, 60),
+    // Each names a code somebody may be guessing. Wrong ones are also counted in
+    // the database, 10 an hour.
+    (&Method::POST, "/api/shop-enhanced/promotions/validate", "promotions", 20, 60),
+    (&Method::POST, "/api/shop-enhanced/promotions/redeem", "promotions", 20, 60),
+    (&Method::POST, "/api/shop-enhanced/purchases", "purchases", 30, 60),
+    (&Method::GET, "/api/shop-enhanced/matrix/progress", "matrix", 30, 60),
+    (&Method::POST, "/api/shop-enhanced/matrix/visit", "matrix", 30, 60),
+    (&Method::POST, "/api/shop-enhanced/matrix/claim", "matrix", 30, 60),
+    (&Method::GET, "/api/shop-enhanced/worn", "worn", 120, 60),
+    (&Method::GET, "/api/ads/page", "ad-pages", 120, 60),
+    (&Method::POST, "/api/ads/slots", "ad-slots", 60, 60),
+    // Clicks are counted for the advertiser.
+    (&Method::POST, "/api/ads/clicks", "ad-clicks", 20, 60),
+    (&Method::PUT, "/api/privacy/advertising", "ad-consent", 20, 60),
 ];
 
 /// Payment gateways send their notices in bursts from few addresses. They have

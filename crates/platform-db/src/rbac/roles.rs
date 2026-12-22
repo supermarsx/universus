@@ -624,13 +624,15 @@ pub(super) async fn require_eligible(
     let row = transaction
         .query_opt(
             "SELECT is_banned OR privacy_restriction_active OR privacy_erasure_pending
-                    OR privacy_erased_at IS NOT NULL AS disabled
+                    OR privacy_erased_at IS NOT NULL AS disabled, is_bot
              FROM users WHERE id = $1 FOR UPDATE",
             &[&user_id],
         )
         .await?
         .ok_or(StaffError::NotFound)?;
-    if row.get("disabled") {
+    if row.get("is_bot") {
+        Err(StaffError::Conflict("account_is_a_bot"))
+    } else if row.get("disabled") {
         Err(StaffError::Conflict("account_disabled"))
     } else {
         Ok(())

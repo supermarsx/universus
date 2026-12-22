@@ -1,5 +1,6 @@
 //! What a universe merge and an erasure do with the tables of the shop, the
-//! payments, MCP, anti-cheat, joint attacks and achievements. A later table
+//! payments, MCP, anti-cheat, joint attacks, achievements, promotions,
+//! cosmetics, advertising and bots. A later table
 //! that belongs to a player is added to [`seed`] and to one of the lists.
 
 use platform_db::{
@@ -13,21 +14,26 @@ use tokio_postgres::Client;
 /// Gone with the account, whoever the row belonged to.
 const ERASED: &[&str] = &[
     "acs_invitations",
+    "ad_views_today",
     "alliance_depot_supplies",
     "antiabuse_access",
     "antiabuse_findings",
     "antiabuse_opinions",
     "household_declarations",
+    "matrix_claims",
+    "matrix_progress",
     "mcp_calls",
     "mcp_connections",
     "mcp_refresh_tokens",
     "mcp_tokens",
+    "player_cosmetics",
     "player_events",
     "player_ranking_history",
     "player_statistics",
     "premium_effects",
     "premium_gifts",
     "premium_purchases",
+    "promotion_attempts",
     "score_check_differences",
 ];
 
@@ -41,10 +47,20 @@ const KEPT: &[&str] = &[
     "payment_events",
     "payment_orders",
     "payment_refunds",
+    "shop_discount_uses",
 ];
 
 /// Belongs to nobody in particular.
-const OF_THE_GAME: &[&str] = &["alliance_ranking_history"];
+const OF_THE_GAME: &[&str] = &[
+    "ad_campaigns",
+    "ad_counts",
+    "ad_networks",
+    "alliance_ranking_history",
+    "bot_turns",
+    "bots",
+    "promotion_codes",
+    "shop_sales",
+];
 
 /// Two players, Anna and Ben, with a row about each of them in every table.
 async fn seed(client: &Client, universe: i64) -> (i32, i32) {
@@ -75,7 +91,29 @@ async fn seed(client: &Client, universe: i64) -> (i32, i32) {
              SELECT id, current_date, 1, 1, 1, 1, 1, 1, 1, 1, 1 FROM alliances
              WHERE founder_id = {ben};
              INSERT INTO score_checks (checked_on, players)
-             VALUES (current_date - {universe}::INTEGER, 2);"
+             VALUES (current_date - {universe}::INTEGER, 2);
+             INSERT INTO users (username, email, password_hash, universe_id, is_bot)
+             VALUES ('Vega{universe} [BOT]', 'vega{universe}@bots.invalid', '!', {universe}, TRUE);
+             INSERT INTO bots (user_id, personality, difficulty, seed, active_from_hour,
+                               active_hours, actions_per_hour, created_by)
+             SELECT id, 'miner', 5, 1, 0, 24, 6, {ben} FROM users
+             WHERE is_bot AND universe_id = {universe};
+             INSERT INTO bot_turns (user_id, turn, kind, action_key, action, why)
+             SELECT id, 1, 'build', 'x', '{{}}', 'test' FROM users
+             WHERE is_bot AND universe_id = {universe};
+             INSERT INTO promotion_codes (code, kind, area, percent, starts_at, ends_at)
+             VALUES ('CODE-{universe}', 'percent', 'shop', 10, now(), now() + INTERVAL '1 day');
+             INSERT INTO shop_sales (target_kind, target_code, price, starts_at, ends_at)
+             VALUES ('item', 'sale-{universe}', 5, now(), now() + INTERVAL '1 day');
+             INSERT INTO ad_networks (name, privacy_url, hosts)
+             VALUES ('Network {universe}', 'https://ads.example/privacy', '{{ads.example}}');
+             INSERT INTO ad_campaigns (name, starts_at, placements, daily_cap, network_id,
+                                       frame_url, frame_host)
+             SELECT name, now(), '{{footer}}', 3, id, 'https://ads.example/', 'ads.example'
+             FROM ad_networks WHERE name = 'Network {universe}';
+             INSERT INTO ad_counts (campaign_id, day, placement, shown)
+             SELECT id, current_date, 'footer', 2 FROM ad_campaigns
+             WHERE name = 'Network {universe}';"
         ))
         .await
         .unwrap();
@@ -90,6 +128,10 @@ async fn seed(client: &Client, universe: i64) -> (i32, i32) {
             .unwrap();
         client
             .batch_execute(&battles_and_progress(universe, own, other))
+            .await
+            .unwrap();
+        client
+            .batch_execute(&offers_and_ads(universe, own))
             .await
             .unwrap();
     }
@@ -123,6 +165,22 @@ fn purchases(universe: i64, own: i32, other: i32) -> String {
                 CASE WHEN command_id LIKE 'gone%' THEN 'declined' ELSE 'sent' END,
                 now() + INTERVAL '10 days', CASE WHEN command_id LIKE 'gone%' THEN now() END
          FROM premium_purchases WHERE user_id = {own} AND recipient_id IS NOT NULL;"
+    )
+}
+
+fn offers_and_ads(universe: i64, own: i32) -> String {
+    format!(
+        "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, worn)
+         VALUES ({own}, 'comet-avatar', 'avatar', 'purchase', TRUE);
+         INSERT INTO matrix_progress (user_id, source, points) VALUES ({own}, 'visit', 10);
+         INSERT INTO matrix_claims (user_id, level) VALUES ({own}, 1);
+         INSERT INTO promotion_attempts (user_id) VALUES ({own});
+         INSERT INTO shop_discount_uses (user_id, code_id, command_id, purchase_id, state)
+         SELECT {own}, code.id, 'use-{own}', purchase.id, 'used'
+         FROM promotion_codes AS code, premium_purchases AS purchase
+         WHERE code.code = 'CODE-{universe}' AND purchase.command_id = 'own-{own}-xxx';
+         INSERT INTO ad_views_today (user_id, campaign_id, day, shown)
+         SELECT {own}, id, current_date, 1 FROM ad_campaigns WHERE name = 'Network {universe}';"
     )
 }
 
@@ -385,6 +443,15 @@ async fn an_erasure_reaches_the_rows_of_every_table() {
         let sql = sql.replace('$', &anna.to_string());
         assert_eq!(count(&client, &sql).await, 0, "{sql}");
     }
+    // A used code stays used, by nobody in particular.
+    for (condition, expected) in [
+        (format!("user_id = {anna}"), 0),
+        ("user_id IS NULL AND command_id IS NULL".to_string(), 1),
+        (format!("user_id = {ben}"), 1),
+    ] {
+        let sql = format!("SELECT COUNT(*) FROM shop_discount_uses WHERE {condition}");
+        assert_eq!(count(&client, &sql).await, expected, "{condition}");
+    }
     // The financial records are there, and the balance still is their sum.
     for (sql, expected) in [
         ("SELECT COUNT(*) FROM payment_orders", 2),
@@ -406,6 +473,11 @@ async fn an_erasure_reaches_the_rows_of_every_table() {
         "antiabuse_access",
         "player_statistics",
         "player_events",
+        "player_cosmetics",
+        "matrix_progress",
+        "matrix_claims",
+        "promotion_attempts",
+        "ad_views_today",
     ] {
         let kept = format!("SELECT COUNT(*) FROM {table} WHERE user_id = {ben}");
         assert!(count(&client, &kept).await > 0, "{table}");

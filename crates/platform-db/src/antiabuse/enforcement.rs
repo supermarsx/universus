@@ -27,6 +27,7 @@ const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_i
        ON moderation_case.id = finding.case_id AND moderation_case.status = 'open'
      JOIN users AS player ON player.id = finding.user_id
      WHERE NOT finding.is_trial AND finding.verdict IS DISTINCT FROM 'dismissed' AND NOT player.is_banned
+       AND NOT player.is_bot
        AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
        AND NOT player.privacy_restriction_active
        AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban

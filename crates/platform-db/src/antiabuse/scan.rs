@@ -21,7 +21,7 @@ const PASS_LOCK: i64 = 7_614_882_175;
 /// the game's own bots do is no offence (BOT-009).
 const ACCUSABLE: &str = "NOT player.is_banned AND player.privacy_erased_at IS NULL
     AND NOT player.privacy_erasure_pending AND NOT player.privacy_restriction_active
-    AND player.universe_id IS NOT NULL
+    AND player.universe_id IS NOT NULL AND NOT player.is_bot
     AND NOT EXISTS (SELECT 1 FROM bot_profiles AS bot WHERE bot.user_id = player.id)";
 
 /// Since when play of `player` counts for rule $1: not what an earlier finding
@@ -430,7 +430,8 @@ impl Database {
         Ok(())
     }
 
-    /// The one who loses by the trades of a pair is the one asked about it.
+    /// The one who loses by the trades of a pair is the one asked about it. A
+    /// bot cannot be asked, so then it is the person who gains by them.
     async fn find_one_sided_trades(
         &self,
         transaction: &Transaction<'_>,
@@ -447,9 +448,10 @@ impl Database {
                                ('deuterium', $5::BIGINT)
                      )
                      SELECT about.user_id, about.other_id, player.universe_id,
+                            giver.id AS giver_id, giver.is_bot AS from_bot,
                             COUNT(*) AS trades,
-                            LEAST(SUM(about.given), $6::BIGINT)::BIGINT AS given,
-                            LEAST(SUM(about.received), $6::BIGINT)::BIGINT AS received
+                            LEAST(SUM(side.given), $6::BIGINT)::BIGINT AS given,
+                            LEAST(SUM(side.received), $6::BIGINT)::BIGINT AS received
                      FROM market_listings AS listing
                      JOIN price AS offered ON offered.resource = listing.offered_resource
                      JOIN price AS wanted ON wanted.resource = listing.wanted_resource
@@ -460,15 +462,20 @@ impl Database {
                         (listing.buyer_id, listing.seller_id,
                          listing.wanted_amount::NUMERIC * wanted.value,
                          listing.offered_amount::NUMERIC * offered.value)
-                     ) AS about (user_id, other_id, given, received)
+                     ) AS side (giver_id, receiver_id, given, received)
+                     JOIN users AS giver ON giver.id = side.giver_id
+                     CROSS JOIN LATERAL (SELECT
+                        CASE WHEN giver.is_bot THEN side.receiver_id ELSE giver.id END,
+                        CASE WHEN giver.is_bot THEN giver.id ELSE side.receiver_id END
+                     ) AS about (user_id, other_id)
                      JOIN users AS player ON player.id = about.user_id
                      WHERE listing.accepted_at > now() - make_interval(hours => $2)
                        AND listing.status IN ('under_way', 'completed')
                        AND about.other_id IS NOT NULL AND about.other_id <> about.user_id
                        AND {ACCUSABLE}
                        AND listing.accepted_at > {COUNTED_SINCE}
-                     GROUP BY about.user_id, about.other_id, player.universe_id
-                     HAVING SUM(about.given) > SUM(about.received)
+                     GROUP BY about.user_id, about.other_id, player.universe_id, giver.id
+                     HAVING SUM(side.given) > SUM(side.received)
                         AND MAX(listing.accepted_at) > to_timestamp($7::BIGINT)
                      ORDER BY about.user_id, about.other_id"
                 ),
@@ -494,11 +501,16 @@ impl Database {
                 continue;
             }
             let user_id = row.get("user_id");
-            let Some(production) = self.daily_production_value(transaction, user_id).await? else {
+            let giver_id = row.get("giver_id");
+            let Some(production) = self.daily_production_value(transaction, giver_id).await? else {
                 continue;
             };
             seen.daily_production_value = production;
-            if let Some(finding) = one_sided_trade(rule, seen) {
+            if let Some(mut finding) = one_sided_trade(rule, seen) {
+                // Given by the bot, received by the person.
+                if row.get("from_bot") {
+                    finding.evidence["fromBot"] = json!(true);
+                }
                 let about = About {
                     universe_id: row.get("universe_id"),
                     user_id,
@@ -594,6 +606,7 @@ async fn find_shared_access(
                  JOIN users AS partner ON partner.id =
                     CASE WHEN young.is_banned THEN pair.younger_id ELSE pair.older_id END
                  WHERE {ACCUSABLE}
+                   AND NOT partner.is_bot
                    AND NOT EXISTS (SELECT 1 FROM bot_profiles WHERE user_id = partner.id)
                    AND NOT EXISTS (
                        SELECT 1 FROM antiabuse_findings AS earlier

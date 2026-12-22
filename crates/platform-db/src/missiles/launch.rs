@@ -2,7 +2,7 @@
 
 use game_economy::tech::{Building, Requirement};
 use game_economy::{Unit, UnitClass};
-use game_fleet::Coordinates;
+use game_fleet::{Coordinates, FleetMissionType};
 use sha2::{Digest, Sha256};
 use tokio_postgres::types::Json;
 use tokio_postgres::{Row, Transaction};
@@ -12,6 +12,7 @@ use super::{
     map_attack, tell_player, MissileAttackRow, MissileLaunchInput, MissileLaunchResult,
     MissileNotice, MissilePreview,
 };
+use crate::bots::ensure_bot_limits;
 use crate::fleet::{
     admit_attack, fingerprint_field, lock_players, map_fleet_db_error, parse_i32, position_json,
 };
@@ -250,6 +251,13 @@ async fn prepare(
     let origin = Coordinates::new(silo.get("galaxy"), silo.get("system"), silo.get("position"));
     let admitted =
         admit_attack(transaction, order.user_id, input.universe_id, &order.target).await?;
+    ensure_bot_limits(
+        transaction,
+        order.user_id,
+        admitted.target.owner_id,
+        FleetMissionType::Attack,
+    )
+    .await?;
 
     let needed = silo_level_needed();
     if silo.get::<_, i32>("silo_level") < needed {

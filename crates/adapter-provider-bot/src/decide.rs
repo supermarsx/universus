@@ -1,0 +1,1150 @@
+//! From what a bot knows to one order.
+
+use std::collections::BTreeMap;
+
+use game_economy::{Building, Requirement, Technology, Unit, UnitClass};
+use serde_json::{json, Value};
+
+use crate::world::{
+    amounts, dice, worth, Amounts, Personality, Place, Planet, Profile, Report, Target, World,
+    WORTH,
+};
+
+const REPORT_USABLE_SECONDS: i64 = 6 * 3_600;
+/// A bot waits this long for the best order before it takes a lesser one.
+const PATIENCE_HOURS: f64 = 3.0;
+const SMALLEST_TRADE: i64 = 2_000;
+const OPEN_LISTINGS: i64 = 2;
+/// A fleet that carries home less than this is not worth its fuel.
+const SMALLEST_LOOT: i64 = 3_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Rest,
+    Build {
+        planet_id: i32,
+        building: Building,
+    },
+    Research {
+        planet_id: i32,
+        technology: Technology,
+    },
+    Produce {
+        planet_id: i32,
+        unit: Unit,
+        quantity: i64,
+    },
+    Launch {
+        planet_id: i32,
+        mission: &'static str,
+        target_kind: &'static str,
+        target: Place,
+        ships: BTreeMap<Unit, i64>,
+        cargo: Amounts,
+        hold_seconds: i64,
+        /// Worth of what the flight should bring. 0 if it does not have to pay.
+        expected: i64,
+    },
+    Offer {
+        planet_id: i32,
+        gives: usize,
+        gives_amount: i64,
+        wants: usize,
+        wants_amount: i64,
+        ships: BTreeMap<Unit, i64>,
+    },
+    Accept {
+        planet_id: i32,
+        listing_id: i64,
+        ships: BTreeMap<Unit, i64>,
+    },
+}
+
+impl Action {
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Rest => "rest",
+            Self::Build { .. } => "build",
+            Self::Research { .. } => "research",
+            Self::Produce { .. } => "produce",
+            Self::Launch { .. } => "launch",
+            Self::Offer { .. } => "offer",
+            Self::Accept { .. } => "accept",
+        }
+    }
+
+    /// Names what is tried, so that a refused order is not tried again at once.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Rest => String::new(),
+            Self::Build {
+                planet_id,
+                building,
+            } => format!("build:{planet_id}:{}", building.key()),
+            Self::Research { technology, .. } => format!("research:{}", technology.key()),
+            Self::Produce {
+                planet_id, unit, ..
+            } => format!("produce:{planet_id}:{unit}"),
+            Self::Launch {
+                mission, target, ..
+            } => launch_key(mission, *target),
+            Self::Offer {
+                planet_id,
+                gives,
+                wants,
+                ..
+            } => format!("offer:{planet_id}:{gives}:{wants}"),
+            Self::Accept { listing_id, .. } => format!("accept:{listing_id}"),
+        }
+    }
+
+    /// For the record of the turn, which staff can read.
+    pub fn facts(&self) -> Value {
+        let units = |ships: &BTreeMap<Unit, i64>| {
+            ships
+                .iter()
+                .map(|(unit, count)| (unit.key().to_string(), json!(count)))
+                .collect::<serde_json::Map<_, _>>()
+        };
+        match self {
+            Self::Rest => json!({}),
+            Self::Build {
+                planet_id,
+                building,
+            } => json!({"planetId": planet_id, "building": building.key()}),
+            Self::Research {
+                planet_id,
+                technology,
+            } => json!({"planetId": planet_id, "research": technology.key()}),
+            Self::Produce {
+                planet_id,
+                unit,
+                quantity,
+            } => json!({"planetId": planet_id, "unit": unit.key(), "quantity": quantity}),
+            Self::Launch {
+                planet_id,
+                mission,
+                target,
+                ships,
+                cargo,
+                ..
+            } => json!({
+                "planetId": planet_id, "mission": mission, "ships": units(ships), "cargo": cargo,
+                "target": [target.galaxy, target.system, target.position],
+            }),
+            Self::Offer {
+                planet_id,
+                gives,
+                gives_amount,
+                wants,
+                wants_amount,
+                ..
+            } => json!({
+                "planetId": planet_id, "gives": gives, "givesAmount": gives_amount,
+                "wants": wants, "wantsAmount": wants_amount,
+            }),
+            Self::Accept {
+                planet_id,
+                listing_id,
+                ..
+            } => json!({"planetId": planet_id, "listingId": listing_id}),
+        }
+    }
+}
+
+fn launch_key(mission: &str, target: Place) -> String {
+    format!(
+        "launch:{mission}:{}:{}:{}",
+        target.galaxy, target.system, target.position
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub action: Action,
+    /// A short code, for staff.
+    pub why: &'static str,
+}
+
+fn because(why: &'static str, action: Action) -> Decision {
+    Decision { action, why }
+}
+
+/// The one order of this turn. The same arguments always give the same order.
+pub fn decide(world: &World, profile: &Profile, turn: i64) -> Decision {
+    let mind = Mind {
+        world,
+        profile,
+        turn,
+    };
+    if let Some(decision) = mind.save_from_attack() {
+        return decision;
+    }
+    // Weak players do not see every chance.
+    if mind.dice(10) % 100 < u32::from(10 - profile.difficulty.clamp(1, 10)) * 4 {
+        return because("hesitates", Action::Rest);
+    }
+    // Fleets first on some turns only: a planet that never grows raids nobody.
+    let fleets_first = mind.dice(11) % 100 < mind.fleet_share();
+    let fleet = || mind.fly();
+    if fleets_first {
+        if let Some(decision) = fleet() {
+            return decision;
+        }
+    }
+    mind.trade()
+        .or_else(|| mind.develop())
+        .or_else(|| if fleets_first { None } else { fleet() })
+        .unwrap_or_else(|| because("nothing_affordable", Action::Rest))
+}
+
+struct Mind<'a> {
+    world: &'a World,
+    profile: &'a Profile,
+    turn: i64,
+}
+
+/// Something the bot would like to have next.
+struct Wish {
+    action: Action,
+    why: &'static str,
+    cost: Amounts,
+    energy: i64,
+    score: f64,
+}
+
+#[derive(Clone, Copy)]
+enum Goal {
+    Building(Building, i32),
+    Technology(Technology, i32),
+}
+
+impl Mind<'_> {
+    fn dice(&self, use_: u64) -> u32 {
+        dice(self.profile.seed, self.turn, use_)
+    }
+
+    fn allowed(&self, action: &Action) -> bool {
+        !self.world.avoid.contains(&action.key())
+    }
+
+    /// Percent of the turns on which fleets come before the economy.
+    fn fleet_share(&self) -> u32 {
+        match self.profile.personality {
+            Personality::Aggressive => 60,
+            Personality::Explorer => 50,
+            Personality::Balanced => 35,
+            Personality::Trader => 20,
+            Personality::Defensive | Personality::Miner => 15,
+        }
+    }
+
+    // --- Under attack -----------------------------------------------------
+
+    /// Ships and goods leave a planet that is about to be attacked, if there
+    /// is another one. Without one, `develop` spends what would be looted.
+    fn save_from_attack(&self) -> Option<Decision> {
+        let refuge = |from: &Planet| {
+            self.world
+                .planets
+                .iter()
+                .find(|planet| planet.id != from.id && planet.attack_in.is_none())
+        };
+        self.world
+            .planets
+            .iter()
+            .filter(|planet| planet.attack_in.is_some())
+            .find_map(|planet| {
+                let refuge = refuge(planet)?;
+                if self.world.free_fleet_slots < 1 {
+                    return None;
+                }
+                let ships = mobile(&planet.units);
+                if ships.is_empty() {
+                    return None;
+                }
+                let mut room = capacity(&ships) - fuel_reserve(&ships);
+                // The dearest goods first; some deuterium is needed to fly.
+                let mut cargo = [0; 3];
+                for kind in [2, 1, 0] {
+                    let free = match kind {
+                        2 => planet.stock[2] - fuel_reserve(&ships),
+                        _ => planet.stock[kind],
+                    };
+                    cargo[kind] = free.min(room).max(0);
+                    room -= cargo[kind];
+                }
+                let action = Action::Launch {
+                    planet_id: planet.id,
+                    mission: "deploy",
+                    target_kind: "planet",
+                    target: refuge.place,
+                    ships,
+                    cargo,
+                    hold_seconds: 0,
+                    expected: 0,
+                };
+                self.allowed(&action)
+                    .then(|| because("saves_from_attack", action))
+            })
+    }
+
+    // --- Economy ----------------------------------------------------------
+
+    fn develop(&self) -> Option<Decision> {
+        let threatened = self
+            .world
+            .planets
+            .iter()
+            .any(|planet| planet.attack_in.is_some());
+        let mut wishes = Vec::new();
+        for (index, planet) in self.world.planets.iter().enumerate() {
+            self.wishes_for(planet, index == 0, &mut wishes);
+        }
+        wishes.retain(|wish| wish.score.is_finite() && self.allowed(&wish.action));
+        // Weak players misjudge what is best.
+        let doubt = f64::from(10 - self.profile.difficulty.clamp(1, 10)) * 0.06;
+        for (index, wish) in wishes.iter_mut().enumerate() {
+            let noise = f64::from(self.dice(100 + index as u64) % 1_000) / 1_000.0;
+            wish.score *= 1.0 + doubt * (noise * 2.0 - 1.0);
+        }
+        // The key decides between equal scores.
+        wishes.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.action.key().cmp(&b.action.key()))
+        });
+        let mut saving_for: BTreeMap<i32, i64> = BTreeMap::new();
+        for wish in &wishes {
+            let planet = self.planet_of(&wish.action)?;
+            let price = worth(&wish.cost);
+            if wish.energy > planet.energy.max(0) {
+                continue;
+            }
+            // What is saved for a better wish is not spent on a large lesser one.
+            if saving_for
+                .get(&planet.id)
+                .is_some_and(|goal| price * 5 > *goal)
+            {
+                continue;
+            }
+            if affordable(&planet.stock, &wish.cost) {
+                return Some(because(wish.why, wish.action.clone()));
+            }
+            let full = (0..3).any(|kind| planet.stock[kind] >= planet.capacity[kind]);
+            if !threatened && !full && hours_until(planet, &wish.cost) <= PATIENCE_HOURS {
+                saving_for.entry(planet.id).or_insert(price);
+            }
+        }
+        None
+    }
+
+    fn planet_of(&self, action: &Action) -> Option<&Planet> {
+        let id = match action {
+            Action::Build { planet_id, .. }
+            | Action::Research { planet_id, .. }
+            | Action::Produce { planet_id, .. } => *planet_id,
+            _ => return None,
+        };
+        self.world.planets.iter().find(|planet| planet.id == id)
+    }
+
+    fn wishes_for(&self, planet: &Planet, home: bool, wishes: &mut Vec<Wish>) {
+        // Worth of an hour of this planet, the measure for everything else.
+        let income = worth(&planet.per_hour).max(100) as f64;
+        // The benefit of one step is counted in hours of income.
+        let score = |benefit_hours: f64, cost: &Amounts| {
+            benefit_hours * income / (worth(cost) as f64 + income * 0.5)
+        };
+        let build = |building: Building, benefit_hours: f64, why: &'static str| {
+            let offer = planet.buildings.iter().find(|one| one.item == building)?;
+            if !planet.building.is_empty()
+                || (building == Building::Shipyard && !planet.producing.is_empty())
+                || (building == Building::ResearchLab && self.world.researching)
+            {
+                return None;
+            }
+            let cost = amounts(&offer.cost);
+            Some(Wish {
+                action: Action::Build {
+                    planet_id: planet.id,
+                    building,
+                },
+                why,
+                cost,
+                energy: offer.cost.energy,
+                score: score(benefit_hours, &cost),
+            })
+        };
+
+        let short_of_energy = planet.energy < 0;
+        if planet.energy < 20 + planet.level(Building::MetalMine) as i64 {
+            let weight = if short_of_energy { 60.0 } else { 14.0 };
+            wishes.extend(build(Building::SolarPlant, weight, "needs_energy"));
+            if planet.level(Building::SolarPlant) >= 16 {
+                wishes.extend(build(Building::FusionReactor, weight, "needs_energy"));
+            }
+        }
+        for (kind, storage) in [
+            Building::MetalStorage,
+            Building::CrystalStorage,
+            Building::DeuteriumTank,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let filled = planet.stock[kind] as f64 / planet.capacity[kind].max(1) as f64;
+            let soon = planet.stock[kind] + planet.per_hour[kind] * 8 >= planet.capacity[kind];
+            if filled >= 0.75 || soon {
+                wishes.extend(build(storage, 10.0 * (0.5 + filled), "needs_storage"));
+            }
+        }
+        if !short_of_energy {
+            let zeal = match self.profile.personality {
+                Personality::Miner => 1.6,
+                Personality::Trader => 1.25,
+                Personality::Aggressive => 0.85,
+                _ => 1.0,
+            };
+            for (mine, gain) in mine_gains(planet) {
+                // What the mine brings in 60 hours, in hours of income.
+                wishes.extend(build(mine, zeal * gain * 60.0 / income, "grows_mines"));
+            }
+        }
+        for (goal, weight) in self.goals(planet, home) {
+            match self.next_step(planet, goal, 0) {
+                Some(Goal::Building(building, _)) => {
+                    wishes.extend(build(building, weight, "prepares"));
+                }
+                Some(Goal::Technology(technology, _)) => {
+                    if let Some(wish) = self.research(planet, technology, weight, &score) {
+                        wishes.push(wish);
+                    }
+                }
+                None => {}
+            }
+        }
+        self.units(planet, home, income, wishes);
+    }
+
+    fn research(
+        &self,
+        planet: &Planet,
+        technology: Technology,
+        weight: f64,
+        score: &dyn Fn(f64, &Amounts) -> f64,
+    ) -> Option<Wish> {
+        if self.world.researching || planet.building.contains(&Building::ResearchLab) {
+            return None;
+        }
+        // Research runs on one planet; the others do not wait for it.
+        let offer = planet.research.iter().find(|one| one.item == technology)?;
+        let cost = amounts(&offer.cost);
+        Some(Wish {
+            action: Action::Research {
+                planet_id: planet.id,
+                technology,
+            },
+            why: "researches",
+            cost,
+            energy: offer.cost.energy,
+            score: score(weight, &cost),
+        })
+    }
+
+    /// What this personality wants to reach, with how much it wants it. The
+    /// levels grow with the mines.
+    fn goals(&self, planet: &Planet, home: bool) -> Vec<(Goal, f64)> {
+        use Building as B;
+        use Technology as T;
+        let mines = (planet.level(B::MetalMine) + planet.level(B::CrystalMine)) / 2;
+        let tier = |divisor: i32, most: i32| (mines / divisor).min(most);
+        let mut goals = vec![
+            (Goal::Building(B::RoboticsFactory, tier(3, 10)), 6.0),
+            (Goal::Building(B::Shipyard, tier(4, 8)), 4.0),
+        ];
+        if mines >= 20 {
+            goals.push((Goal::Building(B::NaniteFactory, tier(10, 4)), 8.0));
+        }
+        // Fields: the terraformer before the last ones are gone.
+        if planet.buildings.len() == 1 && planet.buildings[0].item == B::Terraformer {
+            goals.push((
+                Goal::Building(B::Terraformer, planet.level(B::Terraformer) + 1),
+                20.0,
+            ));
+        }
+        if !home {
+            return goals;
+        }
+        goals.extend([
+            (Goal::Building(B::ResearchLab, tier(3, 10)), 5.0),
+            (Goal::Technology(T::EnergyTechnology, tier(3, 12)), 3.0),
+            (Goal::Technology(T::ComputerTechnology, tier(3, 10)), 4.0),
+            (Goal::Technology(T::EspionageTechnology, tier(3, 8)), 3.0),
+            (Goal::Technology(T::CombustionDrive, tier(3, 8)), 3.5),
+            (Goal::Technology(T::ImpulseDrive, tier(4, 8)), 3.0),
+        ]);
+        let mut like = |list: &[(Goal, f64)]| goals.extend_from_slice(list);
+        match self.profile.personality {
+            Personality::Aggressive => like(&[
+                (Goal::Technology(T::WeaponsTechnology, tier(3, 14)), 5.0),
+                (Goal::Technology(T::ShieldingTechnology, tier(3, 14)), 4.0),
+                (Goal::Technology(T::ArmourTechnology, tier(3, 14)), 5.0),
+                (Goal::Technology(T::LaserTechnology, tier(3, 10)), 4.0),
+                (Goal::Technology(T::IonTechnology, tier(6, 5)), 4.0),
+                (Goal::Technology(T::HyperspaceDrive, tier(6, 6)), 4.0),
+            ]),
+            Personality::Defensive => like(&[
+                (Goal::Technology(T::ShieldingTechnology, tier(3, 14)), 5.0),
+                (Goal::Technology(T::ArmourTechnology, tier(3, 14)), 4.0),
+                (Goal::Technology(T::LaserTechnology, tier(3, 10)), 5.0),
+                (Goal::Technology(T::WeaponsTechnology, tier(4, 12)), 4.0),
+                (Goal::Technology(T::IonTechnology, tier(5, 6)), 3.0),
+                (Goal::Technology(T::PlasmaTechnology, tier(7, 7)), 4.0),
+            ]),
+            Personality::Explorer => like(&[
+                (Goal::Technology(T::Astrophysics, tier(3, 12)), 8.0),
+                (Goal::Technology(T::HyperspaceDrive, tier(7, 5)), 3.0),
+            ]),
+            Personality::Trader => like(&[
+                (Goal::Technology(T::Astrophysics, tier(5, 8)), 4.0),
+                (Goal::Technology(T::ShieldingTechnology, tier(6, 6)), 2.0),
+            ]),
+            Personality::Miner => like(&[
+                (Goal::Technology(T::Astrophysics, tier(4, 10)), 5.0),
+                (Goal::Technology(T::PlasmaTechnology, tier(7, 7)), 3.0),
+            ]),
+            Personality::Balanced => like(&[
+                (Goal::Technology(T::Astrophysics, tier(4, 9)), 5.0),
+                (Goal::Technology(T::WeaponsTechnology, tier(4, 10)), 3.0),
+                (Goal::Technology(T::ShieldingTechnology, tier(4, 10)), 3.0),
+                (Goal::Technology(T::ArmourTechnology, tier(4, 10)), 3.0),
+                (Goal::Technology(T::LaserTechnology, tier(4, 8)), 3.0),
+            ]),
+        }
+        goals
+    }
+
+    /// The goal itself, or what has to be built or researched first.
+    fn next_step(&self, planet: &Planet, goal: Goal, depth: u8) -> Option<Goal> {
+        let (reached, requirements) = match goal {
+            Goal::Building(building, level) => {
+                (planet.level(building) >= level, building.requirements())
+            }
+            Goal::Technology(technology, level) => (
+                self.world.technology(technology) >= level,
+                technology.requirements(),
+            ),
+        };
+        if reached || depth > 12 {
+            return None;
+        }
+        let missing = requirements.iter().find_map(|requirement| {
+            let step = match *requirement {
+                Requirement::Building(building, level) => Goal::Building(building, level),
+                Requirement::Technology(technology, level) => Goal::Technology(technology, level),
+            };
+            self.next_step(planet, step, depth + 1)
+        });
+        Some(missing.unwrap_or(goal))
+    }
+
+    // --- Ships and defences -------------------------------------------------
+
+    fn units(&self, planet: &Planet, home: bool, income: f64, wishes: &mut Vec<Wish>) {
+        if planet.building.contains(&Building::Shipyard) || planet.producing.len() >= 3 {
+            return;
+        }
+        let threatened = planet.attack_in.is_some();
+        let full = (0..3).any(|kind| planet.stock[kind] * 10 >= planet.capacity[kind] * 9);
+        // Part of the stock that one order may take.
+        let share = match (threatened, full) {
+            (true, _) => 1.0,
+            (_, true) => 0.6,
+            _ => 0.3,
+        };
+        let held = |unit: Unit| {
+            let flying: i64 = if home {
+                self.world
+                    .fleets
+                    .iter()
+                    .filter_map(|fleet| fleet.ships.get(&unit))
+                    .sum()
+            } else {
+                0
+            };
+            planet.count(unit) + planet.producing.get(&unit).copied().unwrap_or(0) + flying
+        };
+        let mut order = |unit: Unit, wanted: i64, weight: f64, why: &'static str| {
+            let Some(offer) = planet.shipyard.iter().find(|one| one.item == unit) else {
+                return;
+            };
+            let one = amounts(&offer.cost);
+            let payable = (0..3)
+                .filter(|kind| one[*kind] > 0)
+                .map(|kind| (planet.stock[kind] as f64 * share) as i64 / one[kind])
+                .min()
+                .unwrap_or(0);
+            let quantity = wanted
+                .min(payable.max(1))
+                .min(self.world.max_units_per_order.max(1));
+            if quantity < 1 {
+                return;
+            }
+            let cost = one.map(|amount| amount.saturating_mul(quantity));
+            // Units bring no income, so their score does not fall with the
+            // number ordered.
+            wishes.push(Wish {
+                action: Action::Produce {
+                    planet_id: planet.id,
+                    unit,
+                    quantity,
+                },
+                why,
+                cost,
+                energy: offer.cost.energy,
+                score: weight * income / (worth(&one) as f64 + income * 0.5),
+            });
+        };
+
+        let personality = self.profile.personality;
+        let mines = i64::from(planet.level(Building::MetalMine));
+        if home {
+            let cargo = match personality {
+                Personality::Trader => mines,
+                Personality::Aggressive | Personality::Explorer => mines / 2,
+                _ => mines / 4,
+            };
+            order(
+                Unit::SmallCargo,
+                cargo - held(Unit::SmallCargo) - 5 * held(Unit::LargeCargo),
+                3.0,
+                "needs_cargo_ships",
+            );
+            if personality.raids() || personality == Personality::Explorer {
+                order(
+                    Unit::EspionageProbe,
+                    mines / 3 - held(Unit::EspionageProbe),
+                    3.0,
+                    "needs_probes",
+                );
+                order(
+                    Unit::Recycler,
+                    mines / 8 - held(Unit::Recycler),
+                    4.0,
+                    "needs_recyclers",
+                );
+            }
+            if self.world.free_colony_slots > 0 {
+                order(
+                    Unit::ColonyShip,
+                    1 - held(Unit::ColonyShip),
+                    30.0,
+                    "wants_a_colony",
+                );
+            }
+        }
+        if planet.energy < 0 && planet.max_temperature > 0 {
+            order(Unit::SolarSatellite, 5, 10.0, "needs_energy");
+        }
+
+        // Hours of income that stand in defences and in war ships.
+        let (defence_hours, fleet_hours) = match personality {
+            Personality::Aggressive => (10.0, 60.0),
+            Personality::Defensive => (60.0, 4.0),
+            Personality::Trader => (16.0, 2.0),
+            Personality::Explorer => (8.0, 14.0),
+            Personality::Miner => (24.0, 0.0),
+            Personality::Balanced => (20.0, 20.0),
+        };
+        let mut arm = |class: UnitClass, hours: f64, why: &'static str| {
+            if hours <= 0.0 || (class == UnitClass::Ship && !home) {
+                return;
+            }
+            let of_class = || {
+                Unit::ALL
+                    .iter()
+                    .copied()
+                    .filter(move |unit| fights_well(*unit) && unit.class() == class)
+            };
+            let have: i64 = of_class()
+                .map(|unit| worth(&amounts(&unit.spec().cost)).saturating_mul(held(unit)))
+                .sum();
+            let want = hours * income;
+            let mut missing = 1.0 - have as f64 / want;
+            if (threatened && class == UnitClass::Defence) || full {
+                missing = missing.max(0.6);
+            }
+            if missing <= 0.0 {
+                return;
+            }
+            // The dearest type of which several can be paid; one in three
+            // orders is for something cheaper, which makes a mixed force.
+            let mut types = of_class()
+                .filter(|unit| {
+                    planet.shipyard.iter().any(|offer| {
+                        offer.item == *unit
+                            && amounts(&offer.cost)
+                                .iter()
+                                .zip(planet.stock)
+                                .all(|(price, stock)| price * 3 <= (stock as f64 * share) as i64)
+                    }) && unit
+                        .spec()
+                        .max_per_location
+                        .is_none_or(|most| held(*unit) < most)
+                })
+                .collect::<Vec<_>>();
+            types.sort_by_key(|unit| (worth(&amounts(&unit.spec().cost)), *unit));
+            let use_ = 20 + class as u64;
+            let cheaper = usize::from(types.len() > 1 && self.dice(use_).is_multiple_of(3));
+            let Some(unit) = types.iter().rev().nth(cheaper).copied() else {
+                return;
+            };
+            let price = worth(&amounts(&unit.spec().cost)).max(1);
+            let most = unit.spec().max_per_location.unwrap_or(i64::MAX);
+            let wanted = ((want * missing) as i64 / price).clamp(1, most);
+            let weight = if threatened { 20.0 } else { 2.5 };
+            order(unit, wanted, weight * missing, why);
+        };
+        arm(UnitClass::Defence, defence_hours, "defends");
+        arm(UnitClass::Ship, fleet_hours, "arms");
+    }
+
+    // --- Fleets -------------------------------------------------------------
+
+    fn fly(&self) -> Option<Decision> {
+        // One slot is kept for saving the fleet.
+        let spare = self.world.free_fleet_slots > 1
+            || (self.world.free_fleet_slots == 1 && self.world.planets.len() == 1);
+        if !spare {
+            return None;
+        }
+        let home = self.world.planets.first()?;
+        if home.attack_in.is_some() {
+            return None;
+        }
+        self.colonise(home)
+            .or_else(|| self.raid(home))
+            .or_else(|| self.harvest(home))
+            .or_else(|| self.explore(home))
+            .or_else(|| self.spy(home))
+            .filter(|decision| self.allowed(&decision.action))
+    }
+
+    fn is_flying(&self, mission: &str, target: Place) -> bool {
+        self.world
+            .fleets
+            .iter()
+            .any(|fleet| fleet.mission == mission && fleet.target == target)
+    }
+
+    /// The first place that no own fleet flies to and that was not refused.
+    fn free_target<'t, T>(
+        &self,
+        mission: &str,
+        places: impl Iterator<Item = &'t T>,
+        place: impl Fn(&T) -> Place,
+    ) -> Option<&'t T> {
+        places.into_iter().find(|one| {
+            let place = place(one);
+            !self.is_flying(mission, place)
+                && !self.world.avoid.contains(&launch_key(mission, place))
+        })
+    }
+
+    fn colonise(&self, home: &Planet) -> Option<Decision> {
+        let colonising = |fleet: &crate::Fleet| fleet.mission == "colonize";
+        if self.world.free_colony_slots < 1
+            || home.count(Unit::ColonyShip) < 1
+            || self.world.fleets.iter().any(colonising)
+        {
+            return None;
+        }
+        let place = self.free_target("colonize", self.world.empty_places.iter(), |place| *place)?;
+        Some(because(
+            "founds_a_colony",
+            launch(
+                home,
+                "colonize",
+                "empty_coordinate",
+                *place,
+                [(Unit::ColonyShip, 1)].into(),
+            ),
+        ))
+    }
+
+    fn spy(&self, home: &Planet) -> Option<Decision> {
+        let probes = home.count(Unit::EspionageProbe);
+        if !self.profile.personality.raids() || probes < 1 || power(&warships(&home.units)) <= 0.0 {
+            return None;
+        }
+        let target = self.free_target(
+            "espionage",
+            self.world.targets.iter().filter(|target| {
+                target
+                    .report
+                    .as_ref()
+                    .is_none_or(|report| report.age_seconds > REPORT_USABLE_SECONDS)
+            }),
+            |target| target.place,
+        )?;
+        // More, if the last ones did not see all.
+        let blind = target
+            .report
+            .as_ref()
+            .is_some_and(|report| report_power(report).is_none());
+        let usual = 2 + i64::from(self.profile.difficulty) / 2;
+        let sent = probes.min(if blind { 3 * usual } else { usual });
+        Some(because(
+            "spies",
+            launch(
+                home,
+                "espionage",
+                "planet",
+                target.place,
+                [(Unit::EspionageProbe, sent)].into(),
+            ),
+        ))
+    }
+
+    fn raid(&self, home: &Planet) -> Option<Decision> {
+        if !self.profile.personality.raids() {
+            return None;
+        }
+        let fighters = warships(&home.units);
+        let strength = power(&fighters);
+        if strength <= 0.0 {
+            return None;
+        }
+        // Careful players want a clearer advantage. A better player judges
+        // more exactly and dares more.
+        let mut ratio = 2.6 - f64::from(self.profile.difficulty) * 0.1;
+        if self.profile.personality == Personality::Balanced {
+            ratio += 0.5;
+        }
+        let (target, ships, loot) = self
+            .world
+            .targets
+            .iter()
+            .filter(|target| {
+                !self.is_flying("attack", target.place)
+                    && !self
+                        .world
+                        .avoid
+                        .contains(&launch_key("attack", target.place))
+            })
+            .filter_map(|target| {
+                let report = usable_report(target)?;
+                let defenders = report_power(report)?;
+                if strength < defenders * ratio {
+                    return None;
+                }
+                let mut ships = fighters.clone();
+                // An attacker takes half of what lies there, at most.
+                let prize: i64 = report.stock.iter().map(|amount| amount / 2).sum();
+                for carrier in [Unit::LargeCargo, Unit::SmallCargo] {
+                    let missing = prize - capacity(&ships);
+                    let each = carrier.spec().cargo;
+                    let sent = ((missing + each - 1) / each).clamp(0, home.count(carrier));
+                    if sent > 0 {
+                        ships.insert(carrier, sent);
+                    }
+                }
+                let carried = capacity(&ships).min(prize) as f64 / prize.max(1) as f64;
+                let loot = (worth(&report.stock) as f64 / 2.0 * carried) as i64;
+                (loot >= SMALLEST_LOOT).then_some((target, ships, loot))
+            })
+            .max_by_key(|(target, _, loot)| (*loot, std::cmp::Reverse(target.place)))?;
+        let mut action = launch(home, "attack", "planet", target.place, ships);
+        if let Action::Launch { expected, .. } = &mut action {
+            *expected = loot;
+        }
+        Some(because("raids", action))
+    }
+
+    fn harvest(&self, home: &Planet) -> Option<Decision> {
+        let recyclers = home.count(Unit::Recycler);
+        if recyclers < 1 {
+            return None;
+        }
+        let (place, amount) = self.free_target("harvest", self.world.debris.iter(), |one| one.0)?;
+        let each = Unit::Recycler.spec().cargo;
+        let sent = ((amount + each - 1) / each).clamp(1, recyclers);
+        let mut action = launch(
+            home,
+            "harvest",
+            "debris",
+            *place,
+            [(Unit::Recycler, sent)].into(),
+        );
+        if let Action::Launch { expected, .. } = &mut action {
+            *expected = (sent * each).min(*amount) * WORTH[0];
+        }
+        Some(because("collects_debris", action))
+    }
+
+    fn explore(&self, home: &Planet) -> Option<Decision> {
+        let wants = match self.profile.personality {
+            Personality::Explorer => true,
+            Personality::Balanced | Personality::Trader => self.dice(12).is_multiple_of(4),
+            _ => false,
+        };
+        if !wants || self.world.free_expedition_slots < 1 {
+            return None;
+        }
+        let mut ships = BTreeMap::new();
+        for unit in [Unit::SmallCargo, Unit::LargeCargo, Unit::LightFighter] {
+            let sent = (home.count(unit) + 1) / 2;
+            if sent > 0 {
+                ships.insert(unit, sent);
+            }
+        }
+        if capacity(&ships) < Unit::SmallCargo.spec().cargo {
+            return None;
+        }
+        let target = Place {
+            position: self.world.expedition_position,
+            ..home.place
+        };
+        let mut action = launch(home, "expedition", "expedition_slot", target, ships);
+        if let Action::Launch { hold_seconds, .. } = &mut action {
+            *hold_seconds = self.world.expedition_hold_seconds;
+        }
+        Some(because("explores", action))
+    }
+
+    // --- Market -------------------------------------------------------------
+
+    /// Turns what lies idle into what is short, never below its worth, so that
+    /// nobody gets rich on a bot.
+    fn trade(&self) -> Option<Decision> {
+        let home = self.world.planets.first()?;
+        let trader = self.profile.personality == Personality::Trader;
+        if home.attack_in.is_some()
+            || self.world.free_fleet_slots < 1
+            || self.dice(13) % 100 >= if trader { 50 } else { 12 }
+        {
+            return None;
+        }
+        // How long the stock would last to fill again, by kind.
+        let fill = |kind: usize| home.stock[kind] as f64 / home.capacity[kind].max(1) as f64;
+        let most = (0..3).max_by(|a, b| fill(*a).total_cmp(&fill(*b)))?;
+        let least = (0..3).min_by(|a, b| fill(*a).total_cmp(&fill(*b)))?;
+        let enough = if trader { 0.3 } else { 0.6 };
+        if most == least || fill(most) < enough || fill(least) > fill(most) / 2.0 {
+            return None;
+        }
+        let spare = home.stock[most] / 4;
+        let accept = self
+            .world
+            .market
+            .iter()
+            .filter(|offer| {
+                offer.gives == least
+                    && offer.wants == most
+                    && offer.wants_amount <= spare
+                    && offer.wants_amount.saturating_mul(WORTH[most])
+                        <= offer.gives_amount.saturating_mul(WORTH[least])
+            })
+            .max_by_key(|offer| (offer.gives_amount, std::cmp::Reverse(offer.id)));
+        if let Some(offer) = accept {
+            let action = Action::Accept {
+                planet_id: home.id,
+                listing_id: offer.id,
+                ships: carriers(home, offer.wants_amount)?,
+            };
+            if self.allowed(&action) {
+                return Some(because("accepts_a_trade", action));
+            }
+        }
+        if self.world.own_listings >= OPEN_LISTINGS {
+            return None;
+        }
+        // Whole lots of the wanted goods, so that nothing is lost in rounding.
+        let wants_amount = spare * WORTH[most] / WORTH[least] / 100 * 100;
+        let gives_amount = wants_amount * WORTH[least] / WORTH[most];
+        if gives_amount < SMALLEST_TRADE {
+            return None;
+        }
+        let action = Action::Offer {
+            planet_id: home.id,
+            gives: most,
+            gives_amount,
+            wants: least,
+            wants_amount,
+            ships: carriers(home, gives_amount)?,
+        };
+        self.allowed(&action)
+            .then(|| because("offers_a_trade", action))
+    }
+}
+
+fn launch(
+    from: &Planet,
+    mission: &'static str,
+    target_kind: &'static str,
+    target: Place,
+    ships: BTreeMap<Unit, i64>,
+) -> Action {
+    Action::Launch {
+        planet_id: from.id,
+        mission,
+        target_kind,
+        target,
+        ships,
+        cargo: [0; 3],
+        hold_seconds: 0,
+        expected: 0,
+    }
+}
+
+fn affordable(stock: &Amounts, cost: &Amounts) -> bool {
+    stock.iter().zip(cost).all(|(have, price)| have >= price)
+}
+
+/// Infinite for something that production alone never pays for.
+fn hours_until(planet: &Planet, cost: &Amounts) -> f64 {
+    (0..3)
+        .map(|kind| {
+            let missing = cost[kind] - planet.stock[kind];
+            if missing <= 0 {
+                0.0
+            } else if planet.per_hour[kind] <= 0 || cost[kind] > planet.capacity[kind] {
+                f64::INFINITY
+            } else {
+                missing as f64 / planet.per_hour[kind] as f64
+            }
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Worth per hour that the next level of each mine adds at this planet.
+fn mine_gains(planet: &Planet) -> [(Building, f64); 3] {
+    let (metal, crystal, deuterium) = (
+        planet.level(Building::MetalMine),
+        planet.level(Building::CrystalMine),
+        planet.level(Building::DeuteriumSynthesizer),
+    );
+    let temperature = planet.max_temperature;
+    let gain = |produced: &dyn Fn(i32) -> f64, level: i32| produced(level + 1) - produced(level);
+    let gains = [
+        gain(&|level| game_economy::metal_production(level, 1), metal),
+        gain(&|level| game_economy::crystal_production(level, 1), crystal),
+        gain(
+            &|level| game_economy::deuterium_production(level, temperature, 1),
+            deuterium,
+        ),
+    ];
+    // Speed and settings, from what the planet really makes.
+    let plain = worth(&[
+        game_economy::metal_production(metal, 1) as i64,
+        game_economy::crystal_production(crystal, 1) as i64,
+        game_economy::deuterium_production(deuterium, temperature, 1) as i64,
+    ]);
+    let factor = if plain > 0 {
+        (worth(&planet.per_hour) as f64 / plain as f64).clamp(1.0, 1_000.0)
+    } else {
+        1.0
+    };
+    [
+        (Building::MetalMine, gains[0] * factor * WORTH[0] as f64),
+        (Building::CrystalMine, gains[1] * factor * WORTH[1] as f64),
+        (
+            Building::DeuteriumSynthesizer,
+            gains[2] * factor * WORTH[2] as f64,
+        ),
+    ]
+}
+
+fn mobile(units: &BTreeMap<Unit, i64>) -> BTreeMap<Unit, i64> {
+    units
+        .iter()
+        .filter(|(unit, count)| unit.spec().is_mobile() && **count > 0)
+        .map(|(unit, count)| (*unit, *count))
+        .collect()
+}
+
+/// Built to fight, and not to carry, spy or shine.
+fn fights_well(unit: Unit) -> bool {
+    match unit.class() {
+        UnitClass::Missile => false,
+        UnitClass::Defence => true,
+        UnitClass::Ship => {
+            unit.spec().is_mobile()
+                && !matches!(
+                    unit,
+                    Unit::SmallCargo
+                        | Unit::LargeCargo
+                        | Unit::Recycler
+                        | Unit::EspionageProbe
+                        | Unit::ColonyShip
+                )
+        }
+    }
+}
+
+fn warships(units: &BTreeMap<Unit, i64>) -> BTreeMap<Unit, i64> {
+    let mut ships = mobile(units);
+    ships.retain(|unit, _| fights_well(*unit));
+    ships
+}
+
+fn capacity(ships: &BTreeMap<Unit, i64>) -> i64 {
+    ships
+        .iter()
+        .map(|(unit, count)| unit.spec().cargo.saturating_mul(*count))
+        .sum()
+}
+
+/// Enough deuterium for a flight between two own planets in most cases. If it
+/// is not, the game refuses the launch.
+fn fuel_reserve(ships: &BTreeMap<Unit, i64>) -> i64 {
+    ships
+        .iter()
+        .map(|(unit, count)| {
+            let fuel = unit.spec().engines.iter().map(|engine| engine.fuel).max();
+            fuel.unwrap_or(0).saturating_mul(*count)
+        })
+        .sum()
+}
+
+/// Lanchester's square law: what a force can deal times what it can take.
+fn power(units: &BTreeMap<Unit, i64>) -> f64 {
+    let (mut deals, mut takes) = (0.0, 0.0);
+    for (unit, count) in units {
+        let spec = unit.spec();
+        if spec.fights() {
+            deals += spec.weapon * *count as f64;
+            takes += (spec.hull() + spec.shield) * *count as f64;
+        }
+    }
+    (deals * takes).sqrt()
+}
+
+fn usable_report(target: &Target) -> Option<&Report> {
+    target
+        .report
+        .as_ref()
+        .filter(|report| report.age_seconds <= REPORT_USABLE_SECONDS)
+}
+
+/// `None` if the probes did not see everything that fights.
+fn report_power(report: &Report) -> Option<f64> {
+    let mut all = report.ships.clone()?;
+    for (unit, count) in report.defences.as_ref()? {
+        *all.entry(*unit).or_insert(0) += count;
+    }
+    Some(power(&all))
+}
+
+/// Cargo ships for these goods, if enough stand there.
+fn carriers(planet: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
+    [Unit::LargeCargo, Unit::SmallCargo]
+        .into_iter()
+        .find_map(|unit| {
+            let each = unit.spec().cargo;
+            // The fuel is in the hold as well.
+            let needed = (amount + amount / 4 + each - 1) / each;
+            (needed > 0 && needed <= planet.count(unit)).then(|| [(unit, needed)].into())
+        })
+}

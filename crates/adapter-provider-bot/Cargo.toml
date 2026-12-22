@@ -1,11 +1,11 @@
 [package]
 name = "adapter-provider-bot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
-serde = { workspace = true, features = ["derive"] }
+game-economy = { path = "../game-economy" }
 serde_json = "1"

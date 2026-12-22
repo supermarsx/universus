@@ -1,0 +1,682 @@
+//! One turn of a computer player: look, decide, write it down, do it.
+//!
+//! Everything it does goes through the functions behind the pages of the game,
+//! so every rule, price and limit for people holds for bots (BOT-001).
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use adapter_provider_bot::{
+    decide, worth, Action, Amounts, Decision, Fleet, MarketOffer, Offer, Place, Planet, Report,
+    Target, World,
+};
+use game_economy::{Building, Location, Technology, Unit};
+use platform_db::{
+    quotes, BotPlan, BotTurn, CargoShips, Database, EspionageReportRow, FleetLaunchInput,
+    FleetSourceKind, FleetWriteError, GameplayOrderContext, GameplayQueueInput, GameplayQueueRow,
+    GameplayWriteError, MarketAcceptInput, MarketError, MarketFilter, MarketListingInput,
+    BOT_TURN_SECONDS,
+};
+use serde::Serialize;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+
+/// Turns at the same time. Each holds one database connection and uses a
+/// second one, of the sixteen that the service has.
+pub const TURNS_AT_ONCE: usize = 4;
+
+const GOODS: [&str; 3] = ["metal", "crystal", "deuterium"];
+const EXPEDITION_SECONDS: i64 = 3_600;
+/// Flights looked at in one turn before the bot does something else.
+const FLIGHTS_TRIED: usize = 4;
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct Played {
+    /// Bots that had their turn.
+    pub processed: u64,
+    /// Turns with an order that the game accepted.
+    pub acted: u64,
+    pub refused: u64,
+    /// Turns that ended with a fault. The bots try again later.
+    pub failed: u64,
+    /// Bots still waiting for their turn.
+    pub remaining: i64,
+}
+
+enum Outcome {
+    Rested,
+    Acted,
+    Refused,
+}
+
+/// Plays bots whose turn has come until none is left or `budget` is used up.
+/// `places` limits the turns at once over all calls.
+pub async fn play_due_bots(
+    database: &Database,
+    places: &Arc<Semaphore>,
+    budget: Duration,
+) -> Result<Played, String> {
+    let deadline = Instant::now() + budget;
+    let counts = Arc::new([(); 4].map(|()| AtomicU64::new(0)));
+    let mut players = JoinSet::new();
+    for _ in 0..TURNS_AT_ONCE {
+        let (database, places, counts) = (database.clone(), places.clone(), counts.clone());
+        players.spawn(async move {
+            while Instant::now() < deadline {
+                let _place = places.acquire().await.map_err(|error| error.to_string())?;
+                let Some(turn) = database.claim_bot_turn().await? else {
+                    break;
+                };
+                let index = match play(&database, turn).await {
+                    Ok(Outcome::Rested) => 0,
+                    Ok(Outcome::Acted) => 1,
+                    Ok(Outcome::Refused) => 2,
+                    Err(()) => 3,
+                };
+                counts[index].fetch_add(1, Ordering::Relaxed);
+            }
+            Ok::<_, String>(())
+        });
+    }
+    while let Some(player) = players.join_next().await {
+        player.map_err(|error| error.to_string())??;
+    }
+    let [rested, acted, refused, failed] =
+        [0, 1, 2, 3].map(|one| counts[one].load(Ordering::Relaxed));
+    Ok(Played {
+        processed: rested + acted + refused + failed,
+        acted,
+        refused,
+        failed,
+        remaining: database.due_bots().await?,
+    })
+}
+
+async fn play(database: &Database, turn: BotTurn) -> Result<Outcome, ()> {
+    let limit = Duration::from_secs(BOT_TURN_SECONDS.unsigned_abs());
+    let result = tokio::time::timeout(limit, take_turn(database, &turn))
+        .await
+        .unwrap_or_else(|_| Err("the turn took too long".to_string()));
+    let (user_id, number) = (turn.user_id, turn.turn);
+    let ended = turn.finish(result.as_ref().err().map(String::as_str)).await;
+    if let Err(cause) = result
+        .as_ref()
+        .err()
+        .map_or(ended, |cause| Err(cause.clone()))
+    {
+        tracing::error!(bot = user_id, turn = number, %cause, "a bot's turn failed");
+        return Err(());
+    }
+    result.map_err(|_| ())
+}
+
+async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, String> {
+    if turn.removing {
+        database.remove_bot_step(turn).await?;
+        return Ok(Outcome::Rested);
+    }
+    if turn.is_asleep() {
+        return Ok(Outcome::Rested);
+    }
+    let Some(mut view) = look(database, turn).await? else {
+        return Ok(Outcome::Rested);
+    };
+    let decision = choose(database, turn, &mut view.world).await?;
+    if decision.action == Action::Rest {
+        return Ok(Outcome::Rested);
+    }
+    let plan = BotPlan {
+        kind: decision.action.kind(),
+        key: decision.action.key(),
+        action: decision.action.facts(),
+        why: decision.why,
+    };
+    if !database.plan_bot_turn(turn, &plan).await? {
+        // Paused since the turn began.
+        return Ok(Outcome::Rested);
+    }
+    match act(database, turn, &view, &decision.action).await {
+        Ok(()) => {
+            database.close_bot_turn(turn, None).await?;
+            Ok(Outcome::Acted)
+        }
+        Err(Failure::Refused(reason)) => {
+            database.close_bot_turn(turn, Some(&reason)).await?;
+            Ok(Outcome::Refused)
+        }
+        // The plan stays open: the next turn finds out what became of it.
+        Err(Failure::Fault(cause)) => Err(cause),
+    }
+}
+
+/// Decides, and looks at a flight as the launch page does before it is ordered.
+/// One that the game would refuse, or that is not worth its fuel, is struck out
+/// and the bot decides again.
+pub async fn choose(
+    database: &Database,
+    turn: &BotTurn,
+    world: &mut World,
+) -> Result<Decision, String> {
+    for _ in 0..FLIGHTS_TRIED {
+        let decision = decide(world, &turn.profile, turn.turn);
+        let Some(input) = flight(turn, &decision.action) else {
+            return Ok(decision);
+        };
+        let (mission, expected) = match &decision.action {
+            Action::Launch {
+                mission, expected, ..
+            } => (*mission, *expected),
+            _ => ("", 0),
+        };
+        match database.preview_fleet(input).await.map_err(Failure::from) {
+            Ok(flight) => {
+                let fuel: Amounts = [0, 0, flight.fuel_required];
+                if expected == 0 || worth(&fuel) * 2 <= expected {
+                    return Ok(decision);
+                }
+                tracing::debug!(bot = turn.user_id, mission, fuel = fuel[2], "not worth it");
+            }
+            Err(Failure::Refused(reason)) => {
+                tracing::debug!(bot = turn.user_id, mission, %reason, "no such flight");
+            }
+            Err(Failure::Fault(cause)) => return Err(cause),
+        }
+        match mission {
+            // Another place would cost as much.
+            "colonize" => world.free_colony_slots = 0,
+            "expedition" => world.free_expedition_slots = 0,
+            _ => {
+                world.avoid.insert(decision.action.key());
+            }
+        }
+    }
+    // Something on the ground instead.
+    world.free_fleet_slots = 0;
+    world.free_expedition_slots = 0;
+    world.free_colony_slots = 0;
+    let decision = decide(world, &turn.profile, turn.turn);
+    Ok(match decision.action {
+        Action::Launch { .. } => Decision {
+            action: Action::Rest,
+            why: "no_flight_possible",
+        },
+        _ => decision,
+    })
+}
+
+// --- Look -------------------------------------------------------------------
+
+pub struct View {
+    pub world: World,
+    contexts: BTreeMap<i32, GameplayOrderContext>,
+    research: Option<GameplayOrderContext>,
+}
+
+fn place((galaxy, system, position): (i32, i32, i32)) -> Place {
+    Place {
+        galaxy,
+        system,
+        position,
+    }
+}
+
+fn units<'a>(counts: impl IntoIterator<Item = (&'a String, &'a i64)>) -> BTreeMap<Unit, i64> {
+    counts
+        .into_iter()
+        .filter(|(_, count)| **count > 0)
+        .filter_map(|(key, count)| Some((Unit::parse(key).ok()?, *count)))
+        .collect()
+}
+
+/// `None` if the account cannot act: vacation, a restriction, or no planet.
+pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, String> {
+    let account = turn.user_id.to_string();
+    let reach = 10 + 4 * i32::from(turn.profile.difficulty);
+    let around = database
+        .bot_surroundings(
+            turn.user_id,
+            turn.universe_id,
+            turn.profile.personality.raids(),
+            reach,
+        )
+        .await?;
+    if around.on_vacation || around.restricted {
+        return Ok(None);
+    }
+    let buildings = database
+        .gameplay_construction_queue_for_user(&account)
+        .await?;
+    let research = database.gameplay_research_queue_for_user(&account).await?;
+    let shipyard = database.gameplay_shipyard_queue_for_user(&account).await?;
+    let laboratory = database.gameplay_research_context(&account).await?;
+
+    let mut world = World {
+        researching: !research.is_empty(),
+        fleets: around
+            .fleets
+            .iter()
+            .map(|fleet| Fleet {
+                mission: fleet.mission.clone(),
+                target: place(fleet.target),
+                ships: units(&fleet.ships),
+            })
+            .collect(),
+        free_fleet_slots: around.free_fleet_slots,
+        free_expedition_slots: around.free_expedition_slots,
+        free_colony_slots: around.free_colony_slots,
+        debris: around
+            .debris
+            .iter()
+            .map(|(at, amount)| (place(*at), *amount))
+            .collect(),
+        empty_places: around.empty_places.iter().copied().map(place).collect(),
+        expedition_position: around.expedition_position,
+        expedition_hold_seconds: EXPEDITION_SECONDS,
+        avoid: around.avoid.into_iter().collect(),
+        ..World::default()
+    };
+    if let Some(context) = &laboratory {
+        world.max_units_per_order = context.economy.max_units_per_order;
+        world.technologies = Technology::ALL
+            .iter()
+            .map(|one| (*one, context.research_level(*one)))
+            .collect();
+    }
+    let mut contexts = BTreeMap::new();
+    for row in database.gameplay_planets_for_user(&account).await? {
+        let Some(context) = database.gameplay_order_context(&account, &row.id).await? else {
+            continue;
+        };
+        let Some(flow) = database
+            .gameplay_resource_projection_for_user(&account, &row.id)
+            .await?
+        else {
+            continue;
+        };
+        let id: i32 = row.id.parse().map_err(|_| "a planet without a number")?;
+        let here = |orders: &[GameplayQueueRow]| {
+            orders
+                .iter()
+                .filter(|order| order.planet_id == row.id)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut producing = BTreeMap::new();
+        for order in here(&shipyard) {
+            if let Ok(unit) = Unit::parse(&order.item_type) {
+                *producing.entry(unit).or_insert(0) +=
+                    order.quantity.unwrap_or(0) - order.delivered.unwrap_or(0);
+            }
+        }
+        let planet = &context.planet;
+        world.planets.push(Planet {
+            id,
+            place: place((planet.galaxy, planet.system, planet.position)),
+            stock: [planet.metal, planet.crystal, planet.deuterium],
+            capacity: [
+                flow.metal_storage,
+                flow.crystal_storage,
+                flow.deuterium_storage,
+            ],
+            per_hour: [
+                flow.metal_per_hour,
+                flow.crystal_per_hour,
+                flow.deuterium_per_hour,
+            ],
+            energy: flow.energy_net,
+            max_temperature: planet.temperature,
+            levels: Building::ALL
+                .iter()
+                .map(|one| (*one, context.building_level(*one)))
+                .collect(),
+            units: units(planet.ships.iter().chain(&planet.defences)),
+            building: here(&buildings)
+                .iter()
+                .filter_map(|order| Building::parse(&order.item_type).ok())
+                .collect(),
+            producing,
+            buildings: Building::ALL
+                .iter()
+                .filter(|one| one.allowed_on(Location::Planet))
+                .filter_map(|one| {
+                    offer(*one, quotes::building_quote(&account, &context, *one).ok()?)
+                })
+                .collect(),
+            research: laboratory
+                .iter()
+                .filter(|context| context.planet.id == row.id)
+                .flat_map(|context| {
+                    Technology::ALL.iter().filter_map(|one| {
+                        offer(*one, quotes::research_quote(&account, context, *one).ok()?)
+                    })
+                })
+                .collect(),
+            shipyard: Unit::ALL
+                .iter()
+                .filter_map(|one| {
+                    offer(*one, quotes::unit_quote(&account, &context, *one, 1).ok()?)
+                })
+                .collect(),
+            attack_in: around
+                .attacks
+                .iter()
+                .find(|(planet, _)| *planet == id)
+                .map(|(_, seconds)| *seconds),
+        });
+        contexts.insert(id, context);
+    }
+    if world.planets.is_empty() {
+        return Ok(None);
+    }
+    if turn.profile.personality.raids() {
+        let reports = database
+            .espionage_reports_for_user(&account, turn.universe_id, None, 50)
+            .await?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_secs() as i64;
+        world.targets = around
+            .targets
+            .iter()
+            .map(|target| Target {
+                place: place(target.place),
+                report: reports
+                    .iter()
+                    .find(|report| {
+                        report.target_kind == "planet"
+                            && (report.galaxy, report.system, report.position) == target.place
+                    })
+                    .map(|report| read_report(report, now)),
+            })
+            .collect();
+    }
+    let kind = |name: &str| GOODS.iter().position(|one| *one == name);
+    let (offers, _) = database
+        .market_listings(
+            turn.user_id,
+            &MarketFilter {
+                page: 1,
+                page_size: 50,
+                ..MarketFilter::default()
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    world.market = offers
+        .iter()
+        .filter(|listing| listing.seller_id != turn.user_id)
+        .filter_map(|listing| {
+            Some(MarketOffer {
+                id: listing.id,
+                gives: kind(&listing.offered_resource)?,
+                gives_amount: listing.offered_amount,
+                wants: kind(&listing.wanted_resource)?,
+                wants_amount: listing.wanted_amount,
+            })
+        })
+        .collect();
+    world.own_listings = database
+        .own_market_listings(turn.user_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .len() as i64;
+    Ok(Some(View {
+        world,
+        contexts,
+        research: laboratory,
+    }))
+}
+
+fn offer<T>(item: T, quote: GameplayQueueInput) -> Option<Offer<T>> {
+    let cost = game_economy::Cost {
+        metal: quote.metal_cost,
+        crystal: quote.crystal_cost,
+        deuterium: quote.deuterium_cost,
+        energy: quote.energy_required,
+    };
+    Some(Offer { item, cost })
+}
+
+fn read_report(report: &EspionageReportRow, now: i64) -> Report {
+    let counts = |seen: &Option<serde_json::Value>| {
+        seen.as_ref()?.as_object().map(|seen| {
+            seen.iter()
+                .filter_map(|(key, count)| Some((Unit::parse(key).ok()?, count.as_i64()?)))
+                .filter(|(_, count)| *count > 0)
+                .collect::<BTreeMap<_, _>>()
+        })
+    };
+    Report {
+        age_seconds: (now - report.created_at_unix).max(0),
+        stock: GOODS.map(|one| report.resources[one].as_i64().unwrap_or(0)),
+        ships: counts(&report.ships),
+        defences: counts(&report.defenses),
+    }
+}
+
+// --- Act --------------------------------------------------------------------
+
+enum Failure {
+    /// The game said no. Nothing has changed.
+    Refused(String),
+    /// Nobody knows whether anything has changed.
+    Fault(String),
+}
+
+impl From<GameplayWriteError> for Failure {
+    fn from(error: GameplayWriteError) -> Self {
+        match error {
+            GameplayWriteError::Database(cause) | GameplayWriteError::Retryable(cause) => {
+                Self::Fault(cause)
+            }
+            other => Self::Refused(format!("{other:?}")),
+        }
+    }
+}
+
+impl From<FleetWriteError> for Failure {
+    fn from(error: FleetWriteError) -> Self {
+        match error {
+            FleetWriteError::Database(cause) | FleetWriteError::Retryable(cause) => {
+                Self::Fault(cause)
+            }
+            other => Self::Refused(other.to_string()),
+        }
+    }
+}
+
+impl From<MarketError> for Failure {
+    fn from(error: MarketError) -> Self {
+        match error {
+            MarketError::Database(cause) | MarketError::Retryable(cause) => Self::Fault(cause),
+            other => Self::Refused(other.to_string()),
+        }
+    }
+}
+
+impl From<quotes::CatalogError> for Failure {
+    fn from(error: quotes::CatalogError) -> Self {
+        Self::Refused(error.to_string())
+    }
+}
+
+async fn act(
+    database: &Database,
+    turn: &BotTurn,
+    view: &View,
+    action: &Action,
+) -> Result<(), Failure> {
+    let account = turn.user_id.to_string();
+    let context = |planet: &i32| {
+        view.contexts
+            .get(planet)
+            .ok_or_else(|| Failure::Refused("the planet is gone".to_string()))
+    };
+    match action {
+        Action::Rest => {}
+        Action::Build {
+            planet_id,
+            building,
+        } => {
+            let order = quotes::building_quote(&account, context(planet_id)?, *building)?;
+            database.gameplay_enqueue_building(&order).await?;
+        }
+        Action::Research { technology, .. } => {
+            let context = view
+                .research
+                .as_ref()
+                .ok_or_else(|| Failure::Refused("there is no laboratory".to_string()))?;
+            let order = quotes::research_quote(&account, context, *technology)?;
+            database.gameplay_enqueue_research(&order).await?;
+        }
+        Action::Produce {
+            planet_id,
+            unit,
+            quantity,
+        } => {
+            let order = quotes::unit_quote(&account, context(planet_id)?, *unit, *quantity)?;
+            database.gameplay_enqueue_ships(&order).await?;
+        }
+        Action::Launch { .. } => {
+            if let Some(input) = flight(turn, action) {
+                database.launch_fleet(input).await?;
+            }
+        }
+        Action::Offer {
+            planet_id,
+            gives,
+            gives_amount,
+            wants,
+            wants_amount,
+            ships,
+        } => {
+            let input = MarketListingInput {
+                command_id: turn.command_id(),
+                planet_id: *planet_id,
+                offered_resource: GOODS[*gives].to_string(),
+                offered_amount: *gives_amount,
+                wanted_resource: GOODS[*wants].to_string(),
+                wanted_amount: *wants_amount,
+                ships: carriers(ships),
+            };
+            database.create_market_listing(turn.user_id, &input).await?;
+        }
+        Action::Accept {
+            planet_id,
+            listing_id,
+            ships,
+        } => {
+            let input = MarketAcceptInput {
+                command_id: turn.command_id(),
+                listing_id: *listing_id,
+                planet_id: *planet_id,
+                ships: carriers(ships),
+            };
+            database.accept_market_listing(turn.user_id, &input).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The order for a flight, or `None` for anything else.
+fn flight(turn: &BotTurn, action: &Action) -> Option<FleetLaunchInput> {
+    let Action::Launch {
+        planet_id,
+        mission,
+        target_kind,
+        target,
+        ships,
+        cargo,
+        hold_seconds,
+        ..
+    } = action
+    else {
+        return None;
+    };
+    Some(FleetLaunchInput {
+        user_id: turn.user_id.to_string(),
+        universe_id: turn.universe_id,
+        command_id: turn.command_id(),
+        mission_type: mission.to_string(),
+        source_kind: FleetSourceKind::Planet,
+        origin_planet_id: planet_id.to_string(),
+        origin_moon_id: None,
+        target_kind: target_kind.to_string(),
+        target_galaxy: target.galaxy,
+        target_system: target.system,
+        target_position: target.position,
+        acs_group_id: None,
+        ships: ships
+            .iter()
+            .map(|(unit, count)| (unit.key().to_string(), *count))
+            .collect(),
+        cargo_metal: cargo[0],
+        cargo_crystal: cargo[1],
+        cargo_deuterium: cargo[2],
+        speed_percent: 100,
+        hold_seconds: *hold_seconds,
+    })
+}
+
+fn carriers(ships: &BTreeMap<Unit, i64>) -> CargoShips {
+    let count = |unit| ships.get(&unit).copied().unwrap_or(0);
+    CargoShips {
+        small_cargo: count(Unit::SmallCargo),
+        large_cargo: count(Unit::LargeCargo),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_is_told_from_a_refusal() {
+        assert!(matches!(
+            Failure::from(GameplayWriteError::InsufficientResources),
+            Failure::Refused(_)
+        ));
+        assert!(matches!(
+            Failure::from(GameplayWriteError::Database("gone".to_string())),
+            Failure::Fault(_)
+        ));
+        assert!(matches!(
+            Failure::from(FleetWriteError::RateLimited {
+                retry_after_seconds: 5
+            }),
+            Failure::Refused(_)
+        ));
+        assert!(matches!(
+            Failure::from(MarketError::Retryable("busy".to_string())),
+            Failure::Fault(_)
+        ));
+    }
+
+    #[test]
+    fn units_that_were_not_seen_are_not_zero() {
+        let row = EspionageReportRow {
+            id: 1,
+            created_at_unix: 100,
+            target_username: "Someone".to_string(),
+            target_kind: "planet".to_string(),
+            galaxy: 1,
+            system: 1,
+            position: 4,
+            detail_level: "fleet".to_string(),
+            probes_sent: 1,
+            resources: serde_json::json!({"metal": 7, "crystal": 8, "deuterium": 9}),
+            ships: Some(serde_json::json!({"cruiser": 2, "bomber": 0})),
+            defenses: None,
+            buildings: None,
+            research: None,
+        };
+        let report = read_report(&row, 160);
+        assert_eq!(report.age_seconds, 60);
+        assert_eq!(report.stock, [7, 8, 9]);
+        assert_eq!(report.ships, Some([(Unit::Cruiser, 2)].into()));
+        assert_eq!(report.defences, None);
+    }
+}

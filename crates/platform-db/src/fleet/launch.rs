@@ -26,6 +26,7 @@ use super::types::{
     map_fleet_db_error, map_location_row, parse_i32, position_json, FleetLaunchInput,
     FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
+use crate::bots::ensure_bot_limits;
 use crate::{
     alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
     Database,
@@ -502,6 +503,9 @@ async fn prepare_launch(
     }
     if let (FleetMissionType::Espionage, Some(target)) = (mission_type, &target) {
         ensure_espionage_limits(transaction, account, target.owner_id, &config).await?;
+    }
+    if let Some(target) = &target {
+        ensure_bot_limits(transaction, account.user_id, target.owner_id, mission_type).await?;
     }
     ensure_destroy_pause(transaction, account.user_id, mission_type, target.as_ref()).await?;
     ensure_source_inventory(&source, &input.ships)?;
