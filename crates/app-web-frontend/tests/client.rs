@@ -10,10 +10,12 @@ fn browser_script_tests_pass() {
         .args([
             "--test",
             "--test-reporter=spec",
+            "commands.test.mjs",
             "pictures.test.mjs",
             "realtime.test.mjs",
             "register.test.mjs",
             "challenge.test.mjs",
+            "refusals.test.mjs",
         ])
         .current_dir(folder)
         .output()

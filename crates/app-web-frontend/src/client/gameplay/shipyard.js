@@ -1,86 +1,39 @@
-  async function loadShipyard(root) {
-    const reload = () => loadShipyard(root);
-    clearLiveTimers(root);
-    loading(root, 'Opening orbital shipyard…');
+
+  // --- Shipyard and defences --------------------------------------------------
+
+  const loadShipyard = (root) => loadUnits(root, {
+    show: [...FLYING, 'solar_satellite'], held: (planet) => planet.ships,
+    title: () => t('gameplay.shipyard.ships'), empty: () => t('gameplay.shipyard.queue_empty')
+  });
+  const loadDefences = (root) => loadUnits(root, {
+    show: DEFENCES, held: (planet) => planet.defences,
+    title: () => t('gameplay.shipyard.defences'), empty: () => t('gameplay.shipyard.defence_queue_empty'),
+    note: () => `<p class="play-note">${icon('missiles')}<span>${escapeHtml(t('gameplay.shipyard.silo_note'))} <a href="/missiles">${escapeHtml(t('page.missiles'))}</a></span></p>`
+  });
+
+  async function loadUnits(root, view) {
+    const reload = () => loadUnits(root, view);
+    loading(root, t('gameplay.loading'));
     try {
-      const planets = await api('/api/planets');
-      const planet = planets.find((item) => String(item.id) === root.dataset.selectedPlanet) || planets[0];
-      if (!planet) {
-        root.innerHTML = '<div class="empty-state">A colonized planet is required before opening the shipyard.</div>';
-        finish(root);
-        return;
-      }
-      root.dataset.selectedPlanet = String(planet.id);
-      const [projection, options, queue] = await Promise.all([
-        api(`/api/planets/${encodeURIComponent(planet.id)}/resources`),
-        api(`/api/shipyard/${encodeURIComponent(planet.id)}/build-options`),
-        api(`/api/shipyard/${encodeURIComponent(planet.id)}/queue`)
+      const { planet } = await chosenPlanet(root);
+      const at = `/api/shipyard/${id(planet.id)}`;
+      const [options, queue, tree] = await Promise.all([
+        api(`${at}/build-options`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
       ]);
-      const previews = await Promise.all(SHIP_CATALOG.map((ship) => captureApi(
-        `/api/shipyard/${encodeURIComponent(planet.id)}/build-preview`, {
-          method: 'POST', body: jsonBody({ shipType: ship.shipType, quantity: 1 })
-        }
-      )));
-      const published = new Map(options.map((option) => [String(option.shipType), option]));
-      const ships = SHIP_CATALOG.map((ship, index) => {
-        const option = published.get(ship.shipType);
-        const preview = previews[index];
-        const unavailableReason = !preview.ok
-          ? preview.error
-          : !option
-            ? 'The gateway did not publish this hull as buildable for the selected colony.'
-            : '';
-        return { ...ship, preview, prerequisitesSatisfied: Boolean(option && preview.ok), unavailableReason };
-      });
-      const available = ships.filter((ship) => ship.prerequisitesSatisfied);
-      root.innerHTML = `<div class="progression-toolbar">${planetPicker(planets, planet.id, 'shipyard-planet-select', 'Shipyard colony')}<button type="button" class="secondary" id="shipyard-refresh">Refresh queue and catalogue</button></div><div id="shipyard-resources">${resourceTelemetry(planet, projection)}</div><section class="progression-layout"><article class="panel progression-catalog"><div class="panel-heading"><div><span class="eyebrow">${escapeHtml(planet.name)} orbital yard</span><h2>All ship classes</h2></div><span class="count-badge">${ships.length}</span></div><p class="contract-note">The completeness index supplies labels only. Every cost, duration, availability decision, and lock reason below comes from the gateway.</p><div class="card-grid ship-catalog">${ships.map((ship) => `<article class="tech-card ${ship.prerequisitesSatisfied ? '' : 'is-locked'}"><h3>${escapeHtml(ship.name)}</h3>${ship.preview.ok ? costMarkup(ship.preview.value, 'totalBuildTimeSeconds') : ''}${ship.unavailableReason ? `<p class="unavailable-reason" role="note">${escapeHtml(ship.unavailableReason)}</p>` : ''}<span class="status-chip ${ship.prerequisitesSatisfied ? 'available' : 'locked'}">${ship.prerequisitesSatisfied ? 'Prerequisites satisfied' : 'Unavailable — see reason'}</span></article>`).join('')}</div></article><aside class="progression-sidebar"><section class="panel"><div class="panel-heading"><div><span class="eyebrow">Assembly queue</span><h2>Active orders</h2></div><button type="button" class="secondary compact-button" id="shipyard-queue-refresh">Refresh</button></div>${queue.length ? queue.map((item) => `<div class="queue-item"><strong>${formatNumber(item.count)} × ${escapeHtml(pretty(item.shipType))}</strong><span>${queueCountdown(item.completesInSeconds)}</span></div>`).join('') : '<div class="empty-state compact">No hulls are under construction.</div>'}</section><section class="panel"><span class="eyebrow">Exact quantity quote</span><h2>Schedule production</h2>${available.length ? `<form id="shipyard-form" class="stacked-form"><label for="shipyard-type">Hull<select id="shipyard-type" name="shipType">${available.map((ship) => `<option value="${escapeHtml(ship.shipType)}">${escapeHtml(ship.name)}</option>`).join('')}</select></label><label for="shipyard-quantity">Quantity<input id="shipyard-quantity" type="number" name="quantity" min="1" max="1000000000" value="1" inputmode="numeric" required></label><div id="shipyard-quote" class="quote-preview" aria-live="polite"></div><button type="button" class="secondary" id="preview-build">Refresh exact quote</button><button type="submit" ${queue.length ? 'disabled' : ''}>${queue.length ? 'Shipyard queue occupied' : 'Add to queue'}</button><p class="form-feedback ${queue.length ? 'is-error' : ''}" role="status" aria-live="polite">${queue.length ? 'The durable repository permits one active shipyard order for this colony. Wait for it to complete before enqueueing another.' : ''}</p></form>` : '<div class="empty-state compact">No ship class currently meets its authoritative prerequisites.</div>'}</section></aside></section>`;
-      $('#shipyard-planet-select', root)?.addEventListener('change', (event) => {
-        root.dataset.selectedPlanet = event.currentTarget.value;
-        reload();
-      });
-      $('#shipyard-refresh', root)?.addEventListener('click', reload);
-      $('#shipyard-queue-refresh', root)?.addEventListener('click', reload);
-      const form = $('#shipyard-form', root);
-      const refreshPreview = async () => {
-        if (!form) return null;
-        const data = Object.fromEntries(new FormData(form));
-        const target = $('#shipyard-quote', form);
-        target.textContent = 'Refreshing authoritative quantity quote…';
-        try {
-          const preview = await api(`/api/shipyard/${encodeURIComponent(planet.id)}/build-preview`, { method: 'POST', body: jsonBody({ shipType: data.shipType, quantity: Number(data.quantity) }) });
-          target.classList.remove('is-error');
-          target.innerHTML = `<strong>${formatNumber(preview.count)} × ${escapeHtml(pretty(preview.shipType))}</strong>${costMarkup(preview, 'totalBuildTimeSeconds')}`;
-          return preview;
-        } catch (error) {
-          target.textContent = error.message;
-          target.classList.add('is-error');
-          return null;
-        }
-      };
-      if (form) {
-        $('#preview-build', form)?.addEventListener('click', refreshPreview);
-        form.elements.shipType.addEventListener('change', refreshPreview);
-        form.elements.quantity.addEventListener('change', refreshPreview);
-      }
-      form?.addEventListener('submit', (event) => {
-        event.preventDefault();
-        if (queue.length) return feedback(form, 'The shipyard queue is occupied for this colony.', true);
-        const submit = $('button[type="submit"]', form);
-        withButtonLock(submit, async () => {
-          feedback(form, 'Validating current price and prerequisites…');
-          const preview = await refreshPreview();
-          if (!preview) return feedback(form, 'Production cannot be queued without a current server quote.', true);
-          try {
-            const result = await api('/api/shipyard/build', { method: 'POST', body: jsonBody({ planetId: planet.id, shipType: preview.shipType, quantity: preview.count }) });
-            feedback(form, `${result.quantity} × ${pretty(result.shipType)} queued · ${formatDuration(result.completesInSeconds)}.`);
-            await reload();
-          } catch (error) { feedback(form, error.message, true); }
-        });
-      });
-      if (form) await refreshPreview();
-      wireCountdowns(root);
-      installResourcePolling(root, planet.id, '#shipyard-resources');
+      const stock = stockOf(planet);
+      const held = new Map(presentUnits(view.held(planet)));
+      const open = new Map(options.map((option) => [ruleKey(option.shipType), option]));
+      const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
+      const ready = view.show.filter((key) => open.has(key));
+      const locked = view.show.filter((key) => !open.has(key) && nodes.has(key));
+      root.innerHTML = `
+        ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
+        ${view.note?.() ?? ''}
+        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(open.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
+        ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key))).join('')}</ul></section>` : ''}`;
+      wireUnitForms(root, options, (shipType, quantity) => send('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
+      wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
+      startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
-

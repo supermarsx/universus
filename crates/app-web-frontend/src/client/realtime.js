@@ -5,8 +5,8 @@
    * waiting longer each time, and ends for good with the session.
    *
    * An event is a hint that something changed; the API has the truth. So after
-   * a gap listeners get `{ type: 'resync' }` and load again. Every event also
-   * reaches the document as `universus:event`.
+   * a gap, or a slow first connection, listeners get `{ type: 'resync' }` and
+   * load again. Every event also reaches the document as `universus:event`.
    */
   const realtime = (() => {
     const FIRST_WAIT = 1000;
@@ -14,6 +14,8 @@
     const CONNECT_LIMIT = 10000;
     const PING_EVERY = 25000;
     const ANSWER_LIMIT = 10000;
+    /** A first connection that takes longer may have missed an event. */
+    const QUICK_START = 1000;
 
     const listeners = new Set();
     const stateListeners = new Set();
@@ -22,6 +24,7 @@
     let state = 'idle';
     let running = false;
     let wasLive = false;
+    let startedAt = 0;
     let failures = 0;
     let retryAt = 0;
     let retryTimer = 0;
@@ -78,7 +81,7 @@
         pingTimer = window.setInterval(ping, PING_EVERY);
         // A connection that breaks at once does not count as recovered.
         steadyTimer = window.setTimeout(() => { failures = 0; }, 20000);
-        const missedSomething = wasLive;
+        const missedSomething = wasLive || Date.now() - startedAt >= QUICK_START;
         wasLive = true;
         setState('live');
         if (missedSomething) emit({ type: 'resync' });
@@ -124,6 +127,7 @@
     function start() {
       if (running) return;
       running = true;
+      startedAt = Date.now();
       connect();
     }
 

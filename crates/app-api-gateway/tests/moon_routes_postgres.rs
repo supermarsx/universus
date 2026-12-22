@@ -261,3 +261,69 @@ async fn the_chance_to_destroy_a_moon_is_shown_before_the_launch() {
     let (status, _) = world.get(&world.stranger, &chance).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// Units are a secret: others learn of them by espionage only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn units_of_a_planet_and_its_moon_are_apart_and_shown_to_the_owner_only() {
+    use game_economy::units::{Unit, UnitClass};
+
+    let world = World::create().await;
+    world
+        .client
+        .batch_execute(&format!(
+            "UPDATE planets SET cruiser = 7311, rocket_launcher = 7312,
+                    interplanetary_missile = 7313 WHERE id = {}",
+            world.planet
+        ))
+        .await
+        .unwrap();
+    world
+        .set_moon("cruiser = 7321, rocket_launcher = 7322")
+        .await;
+
+    let one = format!("/api/planets/{}", world.planet);
+    let (_, list) = world.get(&world.owner, "/api/planets").await;
+    let (_, single) = world.get(&world.owner, &one).await;
+    for planet in [&list["data"][0], &single["data"]] {
+        assert_eq!(planet["ships"]["cruiser"], 7311, "{planet}");
+        assert_eq!(planet["defences"]["rocketLauncher"], 7312);
+        assert_eq!(planet["missiles"]["interplanetaryMissile"], 7313);
+        for (field, class) in [
+            ("ships", UnitClass::Ship),
+            ("defences", UnitClass::Defence),
+            ("missiles", UnitClass::Missile),
+        ] {
+            let shown = planet[field].as_object().unwrap();
+            assert_eq!(shown.len(), Unit::of_class(class).count(), "{field}");
+            for key in shown.keys() {
+                assert_eq!(Unit::parse(key).unwrap().class(), class, "{key}");
+            }
+        }
+    }
+    let (_, moon) = world
+        .get(&world.owner, &format!("/api/moons/id/{}", world.moon))
+        .await;
+    assert_eq!(moon["data"]["ships"]["cruiser"], 7321, "{moon}");
+    assert_eq!(moon["data"]["defences"]["rocketLauncher"], 7322);
+
+    let (status, refused) = world.get(&world.stranger, &one).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let (galaxy, system) = {
+        let planet = &single["data"];
+        (planet["galaxy"].clone(), planet["system"].clone())
+    };
+    let position = &single["data"]["position"];
+    for path in [
+        "/api/planets".to_string(),
+        one,
+        format!("/api/galaxy/{galaxy}/{system}"),
+        format!("/api/galaxy/{galaxy}/{system}/{position}"),
+        format!("/api/moons/public/{}", world.moon),
+    ] {
+        let (_, body) = world.get(&world.stranger, &path).await;
+        let body = body.to_string();
+        for count in ["7311", "7312", "7313", "7321", "7322"] {
+            assert!(!body.contains(count), "{path} shows units: {body}");
+        }
+    }
+}

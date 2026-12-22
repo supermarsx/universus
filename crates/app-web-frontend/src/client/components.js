@@ -108,6 +108,9 @@
         select(tabs[(next + tabs.length) % tabs.length], true);
       });
     });
+    // On a phone the chosen tab may lie outside the row, which scrolls.
+    const chosen = tabs.find((tab) => tab.tabIndex === 0);
+    if (chosen) list.scrollLeft += Math.max(0, chosen.getBoundingClientRect().right - list.getBoundingClientRect().right);
   }
 
   /** Opens a `<dialog>`. The browser keeps the focus inside, closes it with Escape and returns the focus. */

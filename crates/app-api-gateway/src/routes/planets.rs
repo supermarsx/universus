@@ -50,6 +50,11 @@ struct PlanetPayload {
     temperature_max: i32,
     /// In kilometres.
     diameter: i32,
+    /// What stands on the planet, without its moon. For the owner only: others
+    /// learn it by espionage.
+    ships: BTreeMap<String, i64>,
+    defences: BTreeMap<String, i64>,
+    missiles: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -574,7 +579,7 @@ async fn space_dock_handler(
         Ok(dock) => success(SpaceDockPayload {
             planet_id,
             level: dock.level,
-            ships: api_ship_keys(dock.ships),
+            ships: api_unit_keys(dock.ships),
             expires_in_seconds: dock.expires_in_seconds,
         }),
         Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
@@ -595,14 +600,14 @@ async fn claim_dock_ships_handler(
     {
         Ok(ships) => success(ClaimedShipsPayload {
             planet_id,
-            ships: api_ship_keys(ships),
+            ships: api_unit_keys(ships),
         }),
         Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
     }
 }
 
-fn api_ship_keys(ships: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
-    ships
+fn api_unit_keys(units: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
+    units
         .into_iter()
         .map(|(key, count)| (camel_case(&key).to_string(), count))
         .collect()
@@ -649,6 +654,9 @@ fn planet_payload(planet: GameplayPlanetRow, pictures: OwnPictures) -> PlanetPay
         temperature_min: planet.temperature_min,
         temperature_max: planet.temperature,
         diameter: planet.diameter,
+        ships: api_unit_keys(planet.ships),
+        defences: api_unit_keys(planet.defences),
+        missiles: api_unit_keys(planet.missiles),
     }
 }
 

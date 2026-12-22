@@ -2,12 +2,17 @@
 
   // Views that have not moved to `registerView` in their own files yet.
   const LIVE = { live: true };
-  registerView('overview', loadOverview, LIVE);
+  registerView('overview', loadOverview, { live: true, notices: true });
   registerView('buildings', loadBuildings, LIVE);
   registerView('research', loadResearch, LIVE);
   registerView('shipyard', loadShipyard, LIVE);
-  registerView('fleet', loadFleet, LIVE);
-  registerView('galaxy', loadGalaxy);
+  registerView('defences', loadDefences, LIVE);
+  registerView('fleet', loadFleet, { live: true, refresh: refreshFleet, notices: true });
+  registerView('galaxy', loadGalaxy, { live: true, refresh: () => {} });
+  registerView('moons', loadMoons, LIVE);
+  registerView('missiles', loadMissiles, LIVE);
+  registerView('reports', loadReports, { live: true, refresh: refreshReports });
+  registerView('vacation', loadVacation, LIVE);
   registerView('leaderboard', loadLeaderboard);
   registerView('messages', loadMessages);
   registerView('shop', loadShop);
@@ -44,6 +49,21 @@
     page.view.load(page.root);
   }
 
+  /** After an event or an order: what the view itself updates, or all of it. */
+  function refreshPage() {
+    if (page?.view.refresh) page.view.refresh(page.root);
+    else reloadView();
+  }
+
+  /** News about messages changes nothing on a game page, but a notice can tell of an attack. Several events at once are one reload. */
+  let refreshSoon = 0;
+  function onNews(event) {
+    const [topic] = (event.data?.eventType || '').split('.');
+    if (['message', 'chat'].includes(topic) || (topic === 'notification' && !page.view.notices)) return;
+    window.clearTimeout(refreshSoon);
+    refreshSoon = window.setTimeout(refreshPage, 300);
+  }
+
   function startView() {
     const root = $('[data-view]');
     const view = root && views.get(root.dataset.view);
@@ -63,7 +83,7 @@
         // Without a choice the view took the first colony, as the shell did.
         if (!first) view.load(root);
       });
-      realtime.on(reloadView);
+      realtime.on(onNews);
     }
     view.load(root);
   }
