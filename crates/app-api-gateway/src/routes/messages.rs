@@ -1,116 +1,387 @@
-use axum::extract::Path;
-use axum::response::Response;
-use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+//! Private messages, the inbox and reports to moderators (MSG-001 to MSG-009).
+//!
+//! Subjects, texts and names are written by players: they are sent as stored and
+//! the page escapes them. Reports have no text of their own. `kind` and `report`
+//! say what a row is; `subject` and `body` of reports are plain English for pages
+//! that do not write their own.
 
-use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_implemented, success};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
+use game_messaging::{MessageKind, ReportReason};
+use platform_db::{Database, MessageBox, MessageRow, MessageSendInput, MessagingError};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct MessageSummary {
-    id: &'static str,
-    from: &'static str,
-    subject: &'static str,
-    unread: bool,
-    sent_at: &'static str,
-}
+use crate::auth_guard::AuthUser;
+use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MessageDetail {
-    id: &'static str,
-    from: &'static str,
-    subject: &'static str,
-    body: &'static str,
-    unread: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnreadCount {
-    unread_count: i64,
-}
-
-#[derive(Debug, Deserialize)]
-struct SendMessageRequest {
-    to: String,
-    subject: String,
-    body: String,
-}
+const DEFAULT_PAGE: i64 = 25;
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/messages", ActorPolicy::Player),
-    rule!("GET", "/api/messages/:message_id", ActorPolicy::Player),
-    rule!("POST", "/api/messages/send", ActorPolicy::Player),
     rule!("GET", "/api/messages/unread-count", ActorPolicy::Player),
+    rule!("POST", "/api/messages/send", ActorPolicy::Player),
+    rule!("POST", "/api/messages/read", ActorPolicy::Player),
+    rule!("GET", "/api/messages/:message_id", ActorPolicy::Player),
+    rule!("DELETE", "/api/messages/:message_id", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/messages/:message_id/report",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/player-reports", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
         .route("/api/messages", get(list_messages_handler))
         .route("/api/messages/unread-count", get(unread_count_handler))
-        .route("/api/messages/:message_id", get(get_message_handler))
         .route("/api/messages/send", post(send_message_handler))
+        .route("/api/messages/read", post(mark_read_handler))
+        .route("/api/messages/:message_id", get(open_message_handler))
+        .route("/api/messages/:message_id", delete(delete_message_handler))
+        .route(
+            "/api/messages/:message_id/report",
+            post(report_message_handler),
+        )
+        .route("/api/player-reports", post(report_player_handler))
 }
 
-async fn list_messages_handler() -> Response {
-    success(seed_messages())
+pub(super) type Handled = Result<Response, Rejection>;
+pub(super) type Db = Extension<Option<Database>>;
+pub(super) type Body<T> = Result<Json<T>, JsonRejection>;
+
+/// The signed-in player and the database.
+pub(super) fn caller(
+    user: &platform_auth::AuthUser,
+    database: Option<Database>,
+) -> Result<(i32, Database), Rejection> {
+    let database = database.ok_or_else(|| Rejection::from(unavailable()))?;
+    let user_id = i32::try_from(numeric_subject(&user.user_id))
+        .map_err(|_| Rejection::from(bad_request("Invalid user id")))?;
+    Ok((user_id, database))
 }
 
-async fn unread_count_handler() -> Response {
-    let unread = seed_messages().into_iter().filter(|msg| msg.unread).count() as i64;
-    success(UnreadCount {
-        unread_count: unread,
-    })
+pub(super) fn body<T>(payload: Body<T>) -> Result<T, Rejection> {
+    payload
+        .map(|Json(value)| value)
+        .map_err(|_| bad_request("Invalid request body").into())
 }
 
-async fn get_message_handler(Path(message_id): Path<String>) -> Response {
-    let detail = match message_id.as_str() {
-        "m-001" => MessageDetail {
-            id: "m-001",
-            from: "High Command",
-            subject: "Sector Scan Complete",
-            body: "Recon confirms no hostile fleets in [1:120:8].",
-            unread: true,
-        },
-        "m-002" => MessageDetail {
-            id: "m-002",
-            from: "Alliance Council",
-            subject: "Operation Dawn",
-            body: "Attack window begins at server tick +6.",
-            unread: false,
-        },
-        _ => return bad_request("Message not found"),
-    };
-    success(detail)
-}
-
-async fn send_message_handler(Json(input): Json<SendMessageRequest>) -> Response {
-    if input.to.trim().is_empty() || input.subject.trim().is_empty() || input.body.trim().is_empty()
-    {
-        return bad_request("To, subject and body are required");
+pub(super) fn refuse(error: MessagingError) -> Rejection {
+    let message = error.to_string();
+    match error {
+        MessagingError::NotFound(_) | MessagingError::Undeliverable => not_found(&message),
+        MessagingError::Invalid(_) => bad_request(&message),
+        MessagingError::BlockedByYou
+        | MessagingError::Conflict(_)
+        | MessagingError::IdempotencyConflict => conflict(&message),
+        MessagingError::Restricted => (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "success": false, "error": message })),
+        )
+            .into_response(),
+        MessagingError::RateLimited {
+            retry_after_seconds,
+        } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after_seconds.to_string())],
+            Json(json!({
+                "success": false,
+                "error": message,
+                "retryAfterSeconds": retry_after_seconds
+            })),
+        )
+            .into_response(),
+        MessagingError::Retryable(_) => {
+            tracing::warn!(%message, "messaging action rolled back");
+            unavailable()
+        }
+        MessagingError::Database(_) => {
+            tracing::error!(%message, "messaging database error");
+            unavailable()
+        }
     }
-
-    not_implemented("Sending messages is not available yet")
+    .into()
 }
 
-fn seed_messages() -> Vec<MessageSummary> {
-    vec![
-        MessageSummary {
-            id: "m-001",
-            from: "High Command",
-            subject: "Sector Scan Complete",
-            unread: true,
-            sent_at: "2026-01-15T10:00:00Z",
-        },
-        MessageSummary {
-            id: "m-002",
-            from: "Alliance Council",
-            subject: "Operation Dawn",
-            unread: false,
-            sent_at: "2026-01-14T18:30:00Z",
-        },
-    ]
+fn unavailable() -> Response {
+    service_unavailable("Messages are unavailable")
+}
+
+fn message_id(value: &str) -> Result<i32, Rejection> {
+    value
+        .parse::<i32>()
+        .map_err(|_| not_found("Message not found").into())
+}
+
+fn message_kind(value: Option<&str>) -> Result<Option<MessageKind>, Rejection> {
+    value
+        .map(|key| {
+            MessageKind::parse(key).ok_or_else(|| Rejection::from(bad_request("Unknown kind")))
+        })
+        .transpose()
+}
+
+fn report_reason(value: &str) -> Result<ReportReason, Rejection> {
+    ReportReason::parse(value).ok_or_else(|| bad_request("Unknown reason").into())
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    /// `inbox` (default) or `outbox`.
+    #[serde(rename = "box")]
+    message_box: Option<String>,
+    kind: Option<String>,
+    /// Id of the last message of the previous page.
+    before: Option<i32>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendMessageRequest {
+    command_id: String,
+    to: String,
+    subject: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkReadRequest {
+    kind: Option<String>,
+    /// The newest id the player has seen.
+    up_to: i32,
+}
+
+#[derive(Deserialize)]
+struct ReportMessageRequest {
+    reason: String,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportPlayerRequest {
+    /// `player_name` or `alliance_text`.
+    kind: String,
+    target_id: i32,
+    reason: String,
+    note: Option<String>,
+}
+
+async fn list_messages_handler(
+    AuthUser(user): AuthUser,
+    Query(query): Query<ListQuery>,
+    Extension(database): Db,
+) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    let message_box = match query.message_box.as_deref() {
+        None | Some("inbox") => MessageBox::Inbox,
+        Some("outbox") => MessageBox::Outbox,
+        Some(_) => return Err(bad_request("box must be inbox or outbox").into()),
+    };
+    let kind = message_kind(query.kind.as_deref())?;
+    let messages = database
+        .list_player_messages(
+            user_id,
+            message_box,
+            kind,
+            query.before,
+            query.limit.unwrap_or(DEFAULT_PAGE),
+        )
+        .await
+        .map_err(refuse)?;
+    let messages = messages.iter().map(message_payload).collect::<Vec<_>>();
+    Ok(success(messages))
+}
+
+async fn unread_count_handler(AuthUser(user): AuthUser, Extension(database): Db) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    let counts = database
+        .unread_player_messages(user_id)
+        .await
+        .map_err(refuse)?;
+    let count_of = |kind: MessageKind| {
+        counts
+            .iter()
+            .find(|(present, _)| *present == kind)
+            .map_or(0, |(_, count)| *count)
+    };
+    let by_kind = MessageKind::ALL
+        .into_iter()
+        .map(|kind| (kind.key().to_string(), json!(count_of(kind))))
+        .collect::<serde_json::Map<_, _>>();
+    let total = counts.iter().map(|(_, count)| count).sum::<i64>();
+    Ok(success(json!({ "unreadCount": total, "byKind": by_kind })))
+}
+
+async fn open_message_handler(
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Extension(database): Db,
+) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    let message = database
+        .open_player_message(user_id, message_id(&id)?)
+        .await
+        .map_err(refuse)?;
+    Ok(success(message_payload(&message)))
+}
+
+async fn send_message_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Db,
+    payload: Body<SendMessageRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let (user_id, database) = caller(&user, database)?;
+    let sent = database
+        .send_player_message(
+            user_id,
+            &MessageSendInput {
+                command_id: &input.command_id,
+                recipient: &input.to,
+                subject: &input.subject,
+                body: &input.body,
+            },
+        )
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({
+        "messageId": sent.message_id,
+        "sentAt": sent.sent_at,
+        "alreadySent": sent.already_sent
+    })))
+}
+
+async fn mark_read_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Db,
+    payload: Body<MarkReadRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let kind = message_kind(input.kind.as_deref())?;
+    let (user_id, database) = caller(&user, database)?;
+    let changed = database
+        .mark_player_messages_read(user_id, kind, input.up_to)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({ "markedRead": changed })))
+}
+
+async fn delete_message_handler(
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Extension(database): Db,
+) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    database
+        .delete_player_message(user_id, message_id(&id)?)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({ "deleted": true })))
+}
+
+async fn report_message_handler(
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Extension(database): Db,
+    payload: Body<ReportMessageRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let reason = report_reason(&input.reason)?;
+    let (user_id, database) = caller(&user, database)?;
+    database
+        .report_player_message(user_id, message_id(&id)?, reason, input.note.as_deref())
+        .await
+        .map_err(refuse)?;
+    Ok(reported())
+}
+
+async fn report_player_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Db,
+    payload: Body<ReportPlayerRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let reason = report_reason(&input.reason)?;
+    let (user_id, database) = caller(&user, database)?;
+    let note = input.note.as_deref();
+    match input.kind.as_str() {
+        "player_name" => {
+            database
+                .report_player_name(user_id, input.target_id, reason, note)
+                .await
+        }
+        "alliance_text" => {
+            database
+                .report_alliance_text(user_id, input.target_id, reason, note)
+                .await
+        }
+        _ => return Err(bad_request("kind must be player_name or alliance_text").into()),
+    }
+    .map_err(refuse)?;
+    Ok(reported())
+}
+
+/// Without the number of the case: it would tell how many others there are.
+fn reported() -> Response {
+    success(json!({ "reported": true }))
+}
+
+fn message_payload(message: &MessageRow) -> Value {
+    let name = message.other.as_ref().map(|other| {
+        other
+            .username
+            .clone()
+            .unwrap_or_else(|| "Deleted player".to_string())
+    });
+    let mut payload = json!({
+        "id": message.id,
+        "kind": message.kind.key(),
+        "subject": message.subject,
+        "unread": message.unread,
+        "sentAt": message.sent_at
+    });
+    let party = if message.sent_by_reader { "to" } else { "from" };
+    payload[party] = json!(name);
+    payload[format!("{party}UserId")] = json!(message.other.as_ref().map(|other| other.user_id));
+    payload[format!("{party}Deleted")] = json!(message
+        .other
+        .as_ref()
+        .is_some_and(|other| other.username.is_none()));
+    if let Some(tag) = &message.alliance_tag {
+        payload["allianceTag"] = json!(tag);
+    }
+    if let Some(body) = &message.body {
+        payload["body"] = json!(body);
+    }
+    if let Some(report) = &message.report {
+        let (title, path) = match message.kind {
+            MessageKind::Espionage => ("Espionage report", "espionage"),
+            _ => ("Battle report", "combat"),
+        };
+        let place = format!("{}:{}:{}", report.galaxy, report.system, report.position);
+        payload["subject"] = json!(format!("{title} {place}"));
+        if message.body.is_some() {
+            payload["body"] = json!(format!("{title} for {place}. The report has the details."));
+        }
+        payload["report"] = json!({
+            "id": report.report_id,
+            "url": format!("/api/reports/{path}/{}", report.report_id),
+            "galaxy": report.galaxy,
+            "system": report.system,
+            "position": report.position,
+            "role": report.role,
+            "winner": report.winner
+        });
+    }
+    payload
 }

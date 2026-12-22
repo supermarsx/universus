@@ -13,6 +13,7 @@ game-combat = { path = "../game-combat" }
 game-espionage = { path = "../game-espionage" }
 game-fleet = { path = "../game-fleet" }
 game-galaxy = { path = "../game-galaxy" }
+game-messaging = { path = "../game-messaging" }
 game-moon = { path = "../game-moon" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }

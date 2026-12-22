@@ -17,6 +17,7 @@ game-domain = { path = "../game-domain" }
 game-economy = { path = "../game-economy" }
 game-fleet = { path = "../game-fleet" }
 game-galaxy = { path = "../game-galaxy" }
+game-messaging = { path = "../game-messaging" }
 game-marketplace = { path = "../game-marketplace" }
 game-notifications = { path = "../game-notifications" }
 game-planet-visuals = { path = "../game-planet-visuals" }

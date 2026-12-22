@@ -1,0 +1,228 @@
+//! Message and block routes on PostgreSQL. The rules are tested in
+//! `platform-db/tests/messaging_postgres.rs`; this is who gets which answer.
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use signed_in::{call, router, sign_in, Actor};
+use tower::ServiceExt;
+
+const SEND: &str = "/api/messages/send";
+
+async fn ok(app: &Router, method: &str, uri: &str, actor: &Actor, body: Option<Value>) -> Value {
+    let (status, body) = call(app, method, uri, actor, body).await;
+    assert_eq!(status, StatusCode::OK, "{method} {uri}: {body}");
+    assert_eq!(body["success"], true);
+    body["data"].clone()
+}
+
+async fn refused(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    actor: &Actor,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let (status, body) = call(app, method, uri, actor, body).await;
+    assert_eq!(body["success"], false, "{method} {uri}");
+    assert!(body.get("data").is_none());
+    (status, body["error"].as_str().unwrap().to_string())
+}
+
+fn letter(key: &str, to: &str) -> Option<Value> {
+    Some(
+        json!({ "commandId": key, "to": to, "subject": "<b>Hi</b>", "body": "<script>1</script>" }),
+    )
+}
+
+#[tokio::test]
+async fn a_message_goes_from_one_inbox_to_the_other() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let admin = sign_in(&db, "Boss", "superadmin").await;
+
+    for actor in [&anna, &ben] {
+        let empty = ok(&app, "GET", "/api/messages", actor, None).await;
+        assert_eq!(empty, json!([]), "no invented messages");
+    }
+    let sent = ok(&app, "POST", SEND, &anna, letter("k1", "ben")).await;
+    let again = ok(&app, "POST", SEND, &anna, letter("k1", "ben")).await;
+    assert_eq!(sent["messageId"], again["messageId"]);
+    assert_eq!(
+        (&sent["alreadySent"], &again["alreadySent"]),
+        (&json!(false), &json!(true))
+    );
+
+    let inbox = ok(&app, "GET", "/api/messages", &ben, None).await;
+    assert_eq!(inbox.as_array().unwrap().len(), 1);
+    let row = &inbox[0];
+    assert_eq!(
+        (&row["from"], &row["kind"]),
+        (&json!("Anna"), &json!("player"))
+    );
+    assert_eq!(row["subject"], "<b>Hi</b>", "kept as written");
+    assert_eq!(row["unread"], true);
+    let outbox = ok(&app, "GET", "/api/messages?box=outbox", &anna, None).await;
+    assert_eq!(outbox[0]["to"], "Ben");
+    assert_eq!(outbox[0]["unread"], false);
+
+    let one = format!("/api/messages/{}", row["id"]);
+    // Being an administrator opens nobody's messages.
+    let report = format!("{one}/report");
+    for (method, uri, body) in [
+        ("GET", &one, None),
+        ("DELETE", &one, None),
+        ("POST", &report, Some(json!({ "reason": "spam" }))),
+    ] {
+        let (status, _) = refused(&app, method, uri, &admin, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+    }
+    let count = "/api/messages/unread-count";
+    let unread = ok(&app, "GET", count, &ben, None).await;
+    assert_eq!(
+        (&unread["unreadCount"], &unread["byKind"]["player"]),
+        (&json!(1), &json!(1))
+    );
+    let opened = ok(&app, "GET", &one, &ben, None).await;
+    assert_eq!(opened["body"], "<script>1</script>");
+    assert_eq!(ok(&app, "GET", count, &ben, None).await["unreadCount"], 0);
+
+    ok(
+        &app,
+        "POST",
+        &report,
+        &ben,
+        Some(json!({ "reason": "insult", "note": "!" })),
+    )
+    .await;
+    let (status, _) = refused(&app, "POST", &report, &ben, Some(json!({ "reason": "x" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let name = json!({ "kind": "player_name", "targetId": anna.id, "reason": "insult" });
+    ok(&app, "POST", "/api/player-reports", &ben, Some(name)).await;
+
+    ok(&app, "DELETE", &one, &ben, None).await;
+    assert_eq!(
+        ok(&app, "GET", "/api/messages", &ben, None).await,
+        json!([])
+    );
+    assert_eq!(ok(&app, "GET", &one, &anna, None).await["to"], "Ben");
+}
+
+#[tokio::test]
+async fn a_blocked_sender_cannot_tell_it_from_an_unknown_name() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let block = Some(json!({ "username": "anna", "reason": "rude" }));
+    let made = ok(&app, "POST", "/api/player-blocks", &ben, block).await;
+    assert_eq!(
+        (&made["blockedUserId"], &made["scope"]),
+        (&json!(anna.id), &json!("all"))
+    );
+
+    let blocked = refused(&app, "POST", SEND, &anna, letter("k1", "Ben")).await;
+    let unknown = refused(&app, "POST", SEND, &anna, letter("k2", "Nobody")).await;
+    assert_eq!(blocked, unknown);
+    assert_eq!(blocked.0, StatusCode::NOT_FOUND);
+    let (status, _) = refused(&app, "POST", SEND, &ben, letter("k1", "Anna")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let blocks = ok(&app, "GET", "/api/player-blocks", &ben, None).await;
+    assert_eq!(blocks[0]["username"], "Anna");
+    assert_eq!(
+        ok(&app, "GET", "/api/player-blocks", &anna, None).await,
+        json!([])
+    );
+    for (body, expected) in [
+        (json!({ "username": "Nobody" }), StatusCode::NOT_FOUND),
+        (json!({ "blockedUserId": 999_999 }), StatusCode::NOT_FOUND),
+        (json!({ "blockedUserId": ben.id }), StatusCode::BAD_REQUEST),
+        (json!({}), StatusCode::BAD_REQUEST),
+        (
+            json!({ "username": "Anna", "scope": "x" }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, _) =
+            refused(&app, "POST", "/api/player-blocks", &ben, Some(body.clone())).await;
+        assert_eq!(status, expected, "{body}");
+    }
+    let uri = format!("/api/player-blocks/{}", anna.id);
+    ok(&app, "DELETE", &uri, &ben, None).await;
+    let (status, _) = refused(&app, "DELETE", "/api/player-blocks/Anna", &ben, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    ok(&app, "POST", SEND, &anna, letter("k1", "Ben")).await;
+}
+
+#[tokio::test]
+async fn refusals_have_the_right_status() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    sign_in(&db, "Ben", "player").await;
+    let long = "x".repeat(5_001);
+    for body in [
+        json!({ "to": "Ben", "subject": "a", "body": "b" }),
+        json!({ "commandId": "k", "to": "Ben", "subject": "", "body": "b" }),
+        json!({ "commandId": "k", "to": "Ben", "subject": "a", "body": long }),
+        json!({ "commandId": "k", "to": "Ben", "subject": "a", "body": "b\u{202E}c" }),
+        json!({ "commandId": "k", "to": "Anna", "subject": "a", "body": "b" }),
+    ] {
+        let (status, _) = refused(&app, "POST", SEND, &anna, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    for uri in ["/api/messages?box=other", "/api/messages?kind=other"] {
+        let (status, _) = refused(&app, "GET", uri, &anna, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    for number in 0..10 {
+        ok(
+            &app,
+            "POST",
+            SEND,
+            &anna,
+            letter(&format!("k{number}"), "Ben"),
+        )
+        .await;
+    }
+    let changed = Some(json!({ "commandId": "k0", "to": "Ben", "subject": "a", "body": "b" }));
+    let (status, _) = refused(&app, "POST", SEND, &anna, changed).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let request = Request::builder()
+        .method("POST")
+        .uri(SEND)
+        .header(header::AUTHORIZATION, format!("Bearer {}", anna.token))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(letter("k10", "Ben").unwrap().to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let wait: i64 = response.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&wait));
+
+    db.client()
+        .await
+        .batch_execute("ALTER TABLE messages RENAME TO messages_away")
+        .await
+        .unwrap();
+    for (method, uri, body) in [
+        ("GET", "/api/messages", None),
+        ("POST", SEND, letter("k11", "Ben")),
+    ] {
+        let (status, error) = refused(&app, method, uri, &anna, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error, "Messages are unavailable");
+    }
+}
