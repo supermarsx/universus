@@ -358,7 +358,7 @@ impl Site {
         let (status, body) = self
             .post(
                 "/api/auth/register",
-                json!({"username": name, "email": email, "password": PASSWORD}),
+                platform_testkit::sign_up_body(name, &email, PASSWORD),
             )
             .await;
         assert_eq!(status, 200, "{body}");

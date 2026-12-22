@@ -21,8 +21,7 @@ fn visitor() -> Actor {
 }
 
 fn registration(name: &str, universe_id: Option<i64>) -> Value {
-    let mut body = json!({"username": name, "email": format!("{name}@example.com"),
-                          "password": PASSWORD});
+    let mut body = platform_testkit::sign_up_body(name, &format!("{name}@example.com"), PASSWORD);
     if let Some(universe_id) = universe_id {
         body["universeId"] = universe_id.into();
     }
@@ -60,12 +59,25 @@ async fn maintenance_blocks_play_and_not_staff_or_account_routes() {
         "/api/universe",
         "/api/auth/me",
         "/api/auth/sessions",
+        "/api/auth/conditions",
+        "/api/auth/oauth/links",
         "/api/users/me",
         "/api/privacy/requests",
         "/api/privacy/consents",
     ] {
         let (status, body) = call(&app, "GET", uri, &ada, None).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    }
+
+    for (uri, body) in [
+        (
+            "/api/auth/terms",
+            json!({"acceptTerms": true, "confirmAge": true}),
+        ),
+        ("/api/auth/email/verification", json!({})),
+    ] {
+        let (status, answer) = call(&app, "POST", uri, &ada, Some(body)).await;
+        assert!(status.is_success(), "{uri}: {answer}");
     }
 
     // Nobody signs up, but those who have an account sign in and out.
@@ -118,8 +130,9 @@ async fn a_player_chooses_the_universe_and_a_closed_one_refuses() {
     let register = |name: &'static str, wanted| {
         let app = app.clone();
         async move {
-            let body = Some(registration(name, wanted));
-            call(&app, "POST", "/api/auth/register", &visitor(), body).await
+            let (app, visitor) = (&app, &visitor());
+            let send = move |body| call(app, "POST", "/api/auth/register", visitor, Some(body));
+            platform_testkit::solving_challenges(registration(name, wanted), send).await
         }
     };
     let (status, answer) = register("Refused", Some(1)).await;

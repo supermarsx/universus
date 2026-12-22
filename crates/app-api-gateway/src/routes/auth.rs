@@ -9,21 +9,27 @@ use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{LiveSession, ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER};
 use platform_db::{
-    normalize_account_email, AccountCreateInput, AccountRow, AuthActionPurpose, AuthAttemptScope,
-    AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
-    AuthSessionError, AuthSessionProof, SecondFactorAttempt, SecondFactorOutcome,
+    normalize_account_email, password_is_usable, AccountCreateInput, AccountRow, AuthActionPurpose,
+    AuthAttemptScope, AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy,
+    AuthSessionCreateInput, AuthSessionError, AuthSessionProof, ProviderRegistration,
+    RegistrationDetails, SecondFactorAttempt, SecondFactorOutcome, NO_PASSWORD,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
+use super::oauth::AlreadyRegistered;
 use crate::accounts::{
     AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
 };
 use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
+use crate::providers::SignInProviders;
 use crate::response::{
     bad_request, conflict, internal_error, service_unavailable, success, unauthorized, Rejection,
 };
+
+use crate::terms::{TermsAnswer, TermsSettings};
 
 const INVALID_CREDENTIALS: &str = "Invalid email or password";
 const KDF_CONCURRENCY_LIMIT: usize = 4;
@@ -46,6 +52,8 @@ struct LoginRequest {
     code: Option<String>,
     #[serde(default, alias = "deviceLabel")]
     device_label: Option<String>,
+    #[serde(default)]
+    challenge: Option<ChallengeAnswer>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +66,10 @@ struct RegisterRequest {
     /// The first open universe if absent.
     #[serde(default, alias = "universeId")]
     universe_id: Option<i64>,
+    #[serde(flatten)]
+    terms: TermsAnswer,
+    #[serde(default)]
+    challenge: Option<ChallengeAnswer>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +124,9 @@ struct AuthPayload {
     /// Set on registration: whether the verification mail could be queued.
     #[serde(skip_serializing_if = "Option::is_none")]
     verification_queued: Option<bool>,
+    /// Where to go on, after signing in at a provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,6 +170,9 @@ struct ErrorPayload {
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/auth/login", ActorPolicy::Public),
     rule!("POST", "/api/auth/register", ActorPolicy::Public),
+    rule!("GET", "/api/auth/options", ActorPolicy::Public),
+    rule!("GET", "/api/auth/conditions", ActorPolicy::Player),
+    rule!("POST", "/api/auth/terms", ActorPolicy::Player),
     rule!("POST", "/api/auth/refresh", ActorPolicy::Public),
     rule!("POST", "/api/auth/logout", ActorPolicy::Player),
     rule!("GET", "/api/auth/me", ActorPolicy::Player),
@@ -173,6 +191,9 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/auth/login", post(login_handler))
         .route("/api/auth/register", post(register_handler))
+        .route("/api/auth/options", get(options_handler))
+        .route("/api/auth/conditions", get(conditions_handler))
+        .route("/api/auth/terms", post(accept_terms_handler))
         .route("/api/auth/logout", post(logout_handler))
         .route("/api/auth/me", get(me_handler))
         .route("/api/auth/session", get(session_handler))
@@ -186,8 +207,78 @@ pub fn router() -> Router {
         )
 }
 
+/// What the pages for signing in and signing up have to offer.
+async fn options_handler(Extension(providers): Extension<SignInProviders>) -> Response {
+    match terms_settings() {
+        Ok(terms) => success(serde_json::json!({
+            "terms": terms,
+            "providers": provider_buttons(&providers),
+        })),
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+pub(super) fn provider_buttons(providers: &SignInProviders) -> Vec<serde_json::Value> {
+    providers
+        .all()
+        .iter()
+        .map(|provider| {
+            let config = provider.config();
+            serde_json::json!({ "id": config.id, "label": config.label })
+        })
+        .collect()
+}
+
+fn terms_settings() -> Result<TermsSettings, Rejection> {
+    TermsSettings::from_environment().map_err(|error| {
+        tracing::error!(%error, "invalid terms settings");
+        service_unavailable("Account service is unavailable").into()
+    })
+}
+
+/// What the account has to do before it can go on playing.
+async fn conditions_handler(session: Option<Extension<LiveSession>>) -> Response {
+    let conditions = session
+        .map(|Extension(session)| session.conditions)
+        .unwrap_or_default();
+    match terms_settings() {
+        Ok(terms) => success(serde_json::json!({
+            "termsRequired": terms.outstanding(conditions.accepted_terms.as_ref()),
+            "verificationRequired": conditions.verification_overdue,
+            "terms": terms,
+        })),
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+async fn accept_terms_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthenticatedClaims(claims): AuthenticatedClaims,
+    payload: Result<Json<TermsAnswer>, JsonRejection>,
+) -> Response {
+    let Ok(Json(answer)) = payload else {
+        return bad_request("Invalid answer");
+    };
+    let result = async {
+        let accepted = terms_settings()?.confirm(&answer)?;
+        let user_id = claims
+            .sub
+            .parse()
+            .map_err(|_| unauthorized("Unauthorized"))?;
+        accounts
+            .durable()
+            .map_err(session_repository_error)?
+            .accept_terms(user_id, &accepted)
+            .await
+            .map_err(session_repository_error)?;
+        Ok::<_, Rejection>(success(serde_json::json!({ "accepted": accepted })))
+    };
+    result.await.unwrap_or_else(IntoResponse::into_response)
+}
+
 async fn login_handler(
     Extension(accounts): Extension<AccountRepository>,
+    Extension(providers): Extension<SignInProviders>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     payload: Result<Json<LoginRequest>, JsonRejection>,
@@ -212,7 +303,8 @@ async fn login_handler(
         }
     };
     let account_digest = security.digest_account(&email);
-    let ip_digest = security.digest_ip(client_block(connect_info.as_ref()).as_deref());
+    let client = client_block(connect_info.as_ref());
+    let ip_digest = security.digest_ip(client.as_deref());
     let user_agent_digest = security.digest_user_agent(
         headers
             .get(header::USER_AGENT)
@@ -225,6 +317,35 @@ async fn login_handler(
         Ok(status) if status.blocked => return rate_limited(status.retry_after_seconds),
         Ok(_) => {}
         Err(error) => return session_repository_error(error),
+    }
+    let challenge = async {
+        let window = security.throttle_policy.window_seconds;
+        let count = |scope, digest: Vec<u8>| {
+            let accounts = &accounts;
+            async move {
+                accounts
+                    .auth_attempt_count(scope, &digest, window)
+                    .await
+                    .map(|count| count.failures)
+                    .map_err(session_repository_error)
+            }
+        };
+        // Counted for unknown addresses too, so this tells nobody anything.
+        let mut failures = count(AuthAttemptScope::Account, account_digest.clone()).await?;
+        if let Some(digest) = &ip_digest {
+            failures = failures.max(count(AuthAttemptScope::Ip, digest.clone()).await?);
+        }
+        ChallengeGate {
+            accounts: &accounts,
+            security: &security,
+            providers: &providers,
+            client: client.as_deref(),
+        }
+        .pass(ChallengeForm::Login, failures, input.challenge.as_ref())
+        .await
+    };
+    if let Err(rejection) = challenge.await {
+        return rejection.into_response();
     }
 
     // From here on, for an unknown address as well, on one shard.
@@ -242,7 +363,7 @@ async fn login_handler(
             Err(KdfError::Saturated) => return kdf_busy(),
             Err(KdfError::Failed) => return internal_error("Unable to verify account credentials"),
         };
-    let Some(account) = account.filter(|account| password_matches && !account.is_banned) else {
+    let Some(account) = account.filter(|_| password_matches) else {
         // A failure that cannot be counted must not become a free guess.
         return match accounts
             .record_auth_login_failure(
@@ -262,6 +383,9 @@ async fn login_handler(
             Ok(used) => used,
             Err(rejection) => return rejection.into_response(),
         };
+    if account.is_banned {
+        return banned(&on_shard, &account.id).await;
+    }
 
     create_session_payload(
         &on_shard,
@@ -273,14 +397,43 @@ async fn login_handler(
             ip_digest,
             user_agent_digest,
             second_factor,
-            verification_queued: None,
+            ..SessionOrigin::default()
         },
     )
     .await
 }
 
+/// ACT-002: why, and until when. Only for somebody who has just proved that the
+/// account is theirs; everybody else hears what a wrong password is told.
+pub(super) async fn banned(accounts: &AccountRepository, account_id: &str) -> Response {
+    // The memory store of local runs keeps no reasons.
+    let ban = match accounts.durable() {
+        Ok(database) => match database.active_ban(account_id).await {
+            Ok(ban) => ban,
+            Err(error) => {
+                tracing::error!(%error, "the ban of an account could not be read");
+                return service_unavailable("Account service is unavailable");
+            }
+        },
+        Err(error) => return session_repository_error(error),
+    };
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "success": false,
+            "code": "account_banned",
+            "error": "This account is banned.",
+            "reason": ban.as_ref().map(|ban| &ban.reason),
+            "startsAtUnix": ban.as_ref().map(|ban| ban.started_at_unix),
+            "endsAtUnix": ban.as_ref().and_then(|ban| ban.ends_at_unix),
+        })),
+    )
+        .into_response()
+}
+
 async fn register_handler(
     Extension(accounts): Extension<AccountRepository>,
+    Extension(providers): Extension<SignInProviders>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     payload: Result<Json<RegisterRequest>, JsonRejection>,
@@ -289,104 +442,154 @@ async fn register_handler(
         Ok(value) => value,
         Err(_) => return bad_request("Invalid register payload"),
     };
+    let sign_up = SignUp {
+        username: input.username,
+        email: input.email,
+        password: Some(input.password),
+        device_label: input.device_label,
+        universe_id: input.universe_id,
+        terms: input.terms,
+        challenge: input.challenge,
+        provider: None,
+    };
+    register(
+        &accounts,
+        &providers,
+        client_block(connect_info.as_ref()),
+        &headers,
+        sign_up,
+    )
+    .await
+    .map_or_else(IntoResponse::into_response, |(_, response)| response)
+}
+
+/// A new account, with a password or through a provider.
+pub(super) struct SignUp {
+    pub(super) username: String,
+    pub(super) email: String,
+    pub(super) password: Option<String>,
+    pub(super) device_label: Option<String>,
+    pub(super) universe_id: Option<i64>,
+    pub(super) terms: TermsAnswer,
+    pub(super) challenge: Option<ChallengeAnswer>,
+    pub(super) provider: Option<ProviderRegistration>,
+}
+
+/// The one way to create a player account. Returns it with the answer that signs
+/// it in.
+pub(super) async fn register(
+    accounts: &AccountRepository,
+    providers: &SignInProviders,
+    client: Option<String>,
+    headers: &HeaderMap,
+    input: SignUp,
+) -> Result<(AccountRow, Response), Rejection> {
     let username = input.username.trim();
     let email = normalize_account_email(&input.email);
     if !valid_username(username) {
-        return bad_request("Username must be 3-32 characters using letters, numbers, '_' or '-'");
+        return Err(bad_request(
+            "Username must be 3-32 characters using letters, numbers, '_' or '-'",
+        )
+        .into());
     }
     if !valid_email(&email) {
-        return bad_request("A valid email address is required");
+        return Err(bad_request("A valid email address is required").into());
     }
-    if input.password.len() > 1024 {
-        return bad_request("Password is too long");
-    }
-    if let Err(error) = platform_auth::validate_password_strength(&input.password) {
-        return bad_request(&error.to_string());
-    }
-    let device_label = match normalize_device_label(input.device_label) {
-        Ok(label) => label,
-        Err(message) => return bad_request(message),
-    };
-    let security = match SessionSecurityConfig::from_environment() {
-        Ok(config) => config,
-        Err(error) => {
-            tracing::error!(%error, "invalid session security configuration");
-            return service_unavailable("Account service is unavailable");
+    if let Some(password) = &input.password {
+        if password.len() > 1024 {
+            return Err(bad_request("Password is too long").into());
         }
-    };
-    let peer_ip = client_block(connect_info.as_ref());
-    let registration_ip_digest = security.digest_registration_ip(peer_ip.as_deref());
-    match accounts
-        .admit_auth_registration(
+        platform_auth::validate_password_strength(password)
+            .map_err(|error| bad_request(&error.to_string()))?;
+    }
+    let device_label = normalize_device_label(input.device_label).map_err(bad_request)?;
+    let accepted_terms = terms_settings()?.confirm(&input.terms)?;
+    let security = session_security()?;
+    let registration_ip_digest = security.digest_registration_ip(client.as_deref());
+    let policy = security.registration_throttle_policy;
+    let attempts = accounts
+        .auth_attempt_count(
+            AuthAttemptScope::RegistrationIp,
             &registration_ip_digest,
-            security.registration_throttle_policy,
+            policy.window_seconds,
         )
         .await
-    {
-        Ok(status) if status.blocked => {
-            return registration_rate_limited(status.retry_after_seconds)
-        }
-        Ok(_) => {}
-        Err(error) => return session_repository_error(error),
+        .map_err(session_repository_error)?;
+    if attempts.blocked_seconds > 0 {
+        return Err(registration_rate_limited(attempts.blocked_seconds).into());
+    }
+    ChallengeGate {
+        accounts,
+        security: &security,
+        providers,
+        client: client.as_deref(),
+    }
+    .pass(
+        ChallengeForm::Register,
+        attempts.failures,
+        input.challenge.as_ref(),
+    )
+    .await?;
+    let status = accounts
+        .admit_auth_registration(&registration_ip_digest, policy)
+        .await
+        .map_err(session_repository_error)?;
+    if status.blocked {
+        return Err(registration_rate_limited(status.retry_after_seconds).into());
     }
 
-    let password_hash = match hash_password_off_thread(input.password.clone()).await {
-        Ok(hash) => hash,
-        // Nothing was hashed, and the answer asks the player to try again. An
-        // attempt that did get a slot stays counted, whatever comes of it.
-        Err(KdfError::Saturated) => {
-            return match accounts
-                .refund_auth_registration(&registration_ip_digest)
-                .await
-            {
-                Ok(()) => kdf_busy(),
-                Err(error) => session_repository_error(error),
+    let password_hash = match input.password {
+        None => NO_PASSWORD.to_string(),
+        Some(password) => match hash_password_off_thread(password).await {
+            Ok(hash) => hash,
+            // Nothing was hashed, and the answer asks the player to try again. An
+            // attempt that did get a slot stays counted, whatever comes of it.
+            Err(KdfError::Saturated) => {
+                accounts
+                    .refund_auth_registration(&registration_ip_digest)
+                    .await
+                    .map_err(session_repository_error)?;
+                return Err(kdf_busy().into());
             }
-        }
-        Err(KdfError::Failed) => return internal_error("Unable to secure account credentials"),
+            Err(KdfError::Failed) => {
+                return Err(internal_error("Unable to secure account credentials").into())
+            }
+        },
     };
     let account = AccountCreateInput {
         username: username.to_string(),
         email,
         password_hash,
     };
-    let (accounts, account) = match accounts.register(account, input.universe_id).await {
-        Ok(registered) => registered,
-        Err(RegistrationError::Refused(refused)) => {
-            return refusal(StatusCode::CONFLICT, refused.code, &refused.message)
-        }
-        Err(RegistrationError::Repository(RepositoryError::Duplicate)) => {
-            return refusal(
-                StatusCode::CONFLICT,
-                "account_exists",
-                "Username or email is already registered",
-            )
-        }
-        Err(RegistrationError::Repository(error)) => return repository_error(error),
+    let details = RegistrationDetails {
+        accepted_terms: Some(accepted_terms),
+        provider: input.provider,
     };
+    let (accounts, account) = accounts
+        .register_with(account, input.universe_id, details)
+        .await
+        .map_err(|error| match error {
+            RegistrationError::Refused(refused) => {
+                refusal(StatusCode::CONFLICT, refused.code, &refused.message)
+            }
+            RegistrationError::Repository(RepositoryError::Duplicate) => {
+                let mut response = refusal(
+                    StatusCode::CONFLICT,
+                    "account_exists",
+                    "Username or email is already registered",
+                );
+                response.extensions_mut().insert(AlreadyRegistered);
+                response
+            }
+            RegistrationError::Repository(error) => repository_error(error),
+        })?;
+    // Queues nothing if the provider has verified the address.
     let verification_queued = queue_first_verification(&accounts, &account.id).await;
-
-    let account_digest = security.digest_account(&account.email);
-    let ip_digest = security.digest_ip(peer_ip.as_deref());
-    let user_agent_digest = security.digest_user_agent(
-        headers
-            .get(header::USER_AGENT)
-            .and_then(|value| value.to_str().ok()),
-    );
-    create_session_payload(
-        &accounts,
-        &account,
-        &security,
-        SessionOrigin {
-            device_label,
-            account_digest,
-            ip_digest,
-            user_agent_digest,
-            second_factor: false,
-            verification_queued,
-        },
-    )
-    .await
+    let mut origin = SessionOrigin::new(&security, client.as_deref(), headers, &account);
+    origin.device_label = device_label;
+    origin.verification_queued = verification_queued;
+    let response = create_session_payload(&accounts, &account, &security, origin).await;
+    Ok((account, response))
 }
 
 /// The account exists by now, so a failure here must not look like a failed
@@ -423,6 +626,7 @@ async fn session_handler(
             proof_age_seconds: None,
             second_factor_verified: false,
             second_factor_enrolled: false,
+            conditions: Default::default(),
         },
         |Extension(session)| session,
     ))
@@ -527,6 +731,15 @@ pub(super) async fn confirm_password(
         .await
         .map_err(repository_error)?
         .ok_or_else(|| unauthorized("Unauthorized"))?;
+    if !password_is_usable(&account.password_hash) {
+        clear_attempts(accounts, AuthAttemptScope::PasswordConfirmation, &digest).await?;
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            "password_not_set",
+            "This account has no password yet. Set one with \"Forgot password\" first.",
+        )
+        .into());
+    }
     let matches = match verify_with_non_enumerating_fallback(Some(&account), password).await {
         Ok(matches) => matches,
         Err(error) => {
@@ -785,16 +998,39 @@ async fn revoke_all_sessions_handler(
     }
 }
 
-struct SessionOrigin {
-    device_label: Option<String>,
+#[derive(Default)]
+pub(super) struct SessionOrigin {
+    pub(super) device_label: Option<String>,
     account_digest: Vec<u8>,
     ip_digest: Option<Vec<u8>>,
     user_agent_digest: Option<Vec<u8>>,
-    second_factor: bool,
+    pub(super) second_factor: bool,
+    pub(super) needs_step_up: bool,
     verification_queued: Option<bool>,
+    pub(super) next: Option<String>,
 }
 
-async fn create_session_payload(
+impl SessionOrigin {
+    pub(super) fn new(
+        security: &SessionSecurityConfig,
+        client: Option<&str>,
+        headers: &HeaderMap,
+        account: &AccountRow,
+    ) -> Self {
+        Self {
+            account_digest: security.digest_account(&normalize_account_email(&account.email)),
+            ip_digest: security.digest_ip(client),
+            user_agent_digest: security.digest_user_agent(
+                headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok()),
+            ),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) async fn create_session_payload(
     accounts: &AccountRepository,
     account: &AccountRow,
     security: &SessionSecurityConfig,
@@ -820,11 +1056,18 @@ async fn create_session_payload(
             AuthSessionProof {
                 password_hash: Some(account.password_hash.clone()),
                 second_factor: origin.second_factor,
+                needs_step_up: origin.needs_step_up,
             },
         )
         .await;
     match issue {
-        Ok(issue) => issue_auth_payload(issue, refresh_token, security, origin.verification_queued),
+        Ok(issue) => signed_in_payload(
+            issue,
+            refresh_token,
+            security,
+            origin.verification_queued,
+            origin.next,
+        ),
         Err(AuthSessionError::AccountDisabled) => unauthorized(INVALID_CREDENTIALS),
         Err(error) => session_repository_error(error),
     }
@@ -835,6 +1078,16 @@ pub(super) fn issue_auth_payload(
     refresh_token: String,
     security: &SessionSecurityConfig,
     verification_queued: Option<bool>,
+) -> Response {
+    signed_in_payload(issue, refresh_token, security, verification_queued, None)
+}
+
+fn signed_in_payload(
+    issue: platform_db::AuthSessionIssue,
+    refresh_token: String,
+    security: &SessionSecurityConfig,
+    verification_queued: Option<bool>,
+    next: Option<String>,
 ) -> Response {
     let config = platform_auth::AuthConfig::from_env();
     let refresh_expires_in_seconds = issue
@@ -861,6 +1114,7 @@ pub(super) fn issue_auth_payload(
         refresh_expires_in_seconds,
         session_id: issue.session_id,
         verification_queued,
+        next,
     });
     for (name, value) in [
         (ACCESS_TOKEN_HEADER, token),
@@ -944,7 +1198,7 @@ pub(super) fn repository_error(error: RepositoryError) -> Response {
     }
 }
 
-pub(super) fn session_repository_error(error: AuthSessionError) -> Response {
+pub(crate) fn session_repository_error(error: AuthSessionError) -> Response {
     tracing::error!(?error, "authentication session repository operation failed");
     match error {
         AuthSessionError::InvalidToken | AuthSessionError::ReplayDetected => {
@@ -961,6 +1215,8 @@ async fn verify_with_non_enumerating_fallback(
     password: &str,
 ) -> Result<bool, KdfError> {
     static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    // An account without a password takes as long as one that does not exist.
+    let account = account.filter(|account| password_is_usable(&account.password_hash));
     let account_exists = account.is_some();
     let stored_hash = account.map(|account| account.password_hash.clone());
     let password = password.to_string();
@@ -1144,17 +1400,29 @@ mod tests {
     }
 
     fn sign_up(app: &Router, name: &str) -> impl std::future::Future<Output = StatusCode> {
-        let body = serde_json::json!({
-            "username": name,
-            "email": format!("{name}@example.test"),
-            "password": "Str0ng-Commander-Password"
-        });
-        let request = axum::http::Request::post("/api/auth/register")
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(body.to_string()))
-            .unwrap();
-        let answer = tower::ServiceExt::oneshot(app.clone(), request);
-        async move { answer.await.unwrap().status() }
+        let body = platform_testkit::sign_up_body(
+            name,
+            &format!("{name}@example.test"),
+            "Str0ng-Commander-Password",
+        );
+        let app = app.clone();
+        async move {
+            let send = move |body: serde_json::Value| {
+                let request = axum::http::Request::post("/api/auth/register")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(body.to_string()))
+                    .unwrap();
+                let app = app.clone();
+                async move {
+                    let answer = tower::ServiceExt::oneshot(app, request).await.unwrap();
+                    let status = answer.status();
+                    let body = hyper::body::to_bytes(answer.into_body()).await.unwrap();
+                    let body = serde_json::from_slice(&body).unwrap_or_default();
+                    (status, body)
+                }
+            };
+            platform_testkit::solving_challenges(body, send).await.0
+        }
     }
 
     async fn sign_up_together(app: &Router, prefix: &str, count: usize) -> Vec<StatusCode> {
@@ -1174,7 +1442,9 @@ mod tests {
 
     /// The limit is the default, five from one address.
     async fn busy_answers_are_given_back(accounts: AccountRepository) {
-        let app = router().layer(Extension(accounts));
+        let app = router()
+            .layer(Extension(accounts))
+            .layer(Extension(SignInProviders::none()));
         let busy = BusyHasher::start().await;
         for attempt in 0..12 {
             assert_eq!(

@@ -70,20 +70,20 @@ async fn administrator(base: &str, db: &TestDatabase, client: &Client) -> Player
 }
 
 async fn sign_up(base: &str, name: &str) -> (StatusCode, Value) {
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .post(format!("{base}/api/auth/register"))
-        .json(&json!({
-            "username": name,
-            "email": format!("{name}@example.test"),
-            "password": "Str0ng-Commander-Password"
-        }))
-        .send()
-        .await
-        .unwrap();
-    (response.status(), response.json().await.unwrap())
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let body = platform_testkit::sign_up_body(
+        name,
+        &format!("{name}@example.test"),
+        "Str0ng-Commander-Password",
+    );
+    platform_testkit::solving_challenges(body, |body| {
+        let request = http.post(format!("{base}/api/auth/register")).json(&body);
+        async move {
+            let response = request.send().await.unwrap();
+            (response.status(), response.json().await.unwrap())
+        }
+    })
+    .await
 }
 
 async fn patch(admin: &Player, path: &str, body: Value) {

@@ -21,6 +21,8 @@ use super::auth::{
 use crate::accounts::{AccountRepository, RepositoryError};
 use crate::auth_guard::{refusal, AuthUser, AuthenticatedClaims};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
+use crate::providers::SignInProviders;
 use crate::response::{
     bad_request, conflict, internal_error, service_unavailable, success, unauthorized, Rejection,
 };
@@ -49,6 +51,8 @@ const fn hourly(attempt_limit: i32) -> AuthRegistrationThrottlePolicy {
 #[derive(Deserialize)]
 struct ForgotPasswordRequest {
     email: String,
+    #[serde(default)]
+    challenge: Option<ChallengeAnswer>,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +155,7 @@ fn finish(result: Result<Response, Rejection>) -> Response {
 /// The same answer, after the same time, for every address.
 async fn forgot_password_handler(
     Extension(accounts): Extension<AccountRepository>,
+    Extension(providers): Extension<SignInProviders>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     payload: Result<Json<ForgotPasswordRequest>, JsonRejection>,
 ) -> Response {
@@ -166,10 +171,34 @@ async fn forgot_password_handler(
         let security = session_security()?;
         let keys = identity_keys()?;
         let client = client_block(connect_info.as_ref());
+        let client_digest = security.digest_registration_ip(client.as_deref());
+        let attempts = accounts
+            .auth_attempt_count(
+                AuthAttemptScope::RecoveryIp,
+                &client_digest,
+                RECOVERY_IP_LIMIT.window_seconds,
+            )
+            .await
+            .map_err(session_repository_error)?;
+        // A client that is blocked is told so below.
+        if attempts.blocked_seconds == 0 {
+            ChallengeGate {
+                accounts: &accounts,
+                security: &security,
+                providers: &providers,
+                client: client.as_deref(),
+            }
+            .pass(
+                ChallengeForm::Reset,
+                attempts.failures,
+                input.challenge.as_ref(),
+            )
+            .await?;
+        }
         admit(
             &accounts,
             AuthAttemptScope::RecoveryIp,
-            &security.digest_registration_ip(client.as_deref()),
+            &client_digest,
             RECOVERY_IP_LIMIT,
         )
         .await?;

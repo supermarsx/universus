@@ -37,6 +37,11 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/verify-email", "Verify Email"),
     public("/confirm-email", "Confirm Email"),
     public("/undo-email", "Undo Email Change"),
+    public("/oauth/register", "Register With Provider"),
+    public("/oauth/second-factor", "Second Factor"),
+    public("/conditions", "Conditions"),
+    public("/terms", "Terms"),
+    public("/privacy-policy", "Privacy Policy"),
 ];
 
 /// Public pages have their own handlers.
@@ -59,6 +64,34 @@ fn field(id: &str, label: &str, attributes: &str, hint: Option<&str>) -> String 
     )
 }
 
+/// Two boxes, both empty: neither stands for the other. The script adds the age
+/// limit and the addresses of the texts.
+fn terms_fields() -> String {
+    r#"<fieldset class="auth-form" data-terms><legend>{{public.terms.legend}}</legend>
+  <p class="field-hint" data-terms-draft hidden>{{public.terms.draft}}</p>
+  <div class="field field-check"><input id="accept-terms" type="checkbox" name="accept_terms" required aria-describedby="accept-terms-hint accept-terms-error"><label for="accept-terms">{{public.terms.accept}}</label><p class="field-hint" id="accept-terms-hint"><a href="/terms" target="_blank" rel="noopener" data-terms-link>{{public.terms.read_terms}}</a> &middot; <a href="/privacy-policy" target="_blank" rel="noopener" data-privacy-link>{{public.terms.read_privacy}}</a></p><p class="field-error" id="accept-terms-error" hidden></p></div>
+  <div class="field field-check"><input id="confirm-age" type="checkbox" name="confirm_age" required aria-describedby="confirm-age-error"><label for="confirm-age" data-age-label>{{public.terms.age_loading}}</label><p class="field-error" id="confirm-age-error" hidden></p></div>
+</fieldset>"#
+        .to_string()
+}
+
+/// Buttons of the configured providers. Stays hidden if there are none.
+const PROVIDERS: &str = r#"<section class="auth-form auth-switch" data-providers aria-labelledby="providers-title" hidden><h2 id="providers-title">{{public.provider.or}}</h2><div class="auth-form" data-provider-list></div><p class="form-feedback" role="status" aria-live="polite"></p></section>"#;
+
+/// Why a sign-in at a provider did not work, from the address of the page.
+fn problem_key(code: &str) -> &'static str {
+    match code {
+        "sign_in_expired" => "shell.error.sign_in_expired",
+        "provider_declined" => "shell.error.provider_declined",
+        "provider_unavailable" => "shell.error.provider_unavailable",
+        "provider_refused" => "shell.error.provider_refused",
+        "account_banned" => "shell.error.account_banned",
+        "gateway_unavailable" => "shell.error.gateway_unavailable",
+        "too_many" => "shell.error.too_many",
+        _ => "shell.error.provider_failed",
+    }
+}
+
 const FEEDBACK: &str = r#"<p class="form-feedback" role="status" aria-live="polite"></p>"#;
 
 /// A local path to return to after signing in, or `None`.
@@ -75,6 +108,7 @@ pub(crate) fn local_path(next: &str) -> Option<&str> {
 pub(crate) struct SignInQuery {
     next: Option<String>,
     ended: Option<String>,
+    problem: Option<String>,
 }
 
 fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
@@ -94,18 +128,7 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
         r#"type="password" name="password" required autocomplete="current-password""#,
         None,
     );
-    let authenticator = field(
-        "code",
-        "public.login.code",
-        r#"type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" spellcheck="false" disabled required"#,
-        Some("public.login.code_hint"),
-    );
-    let backup = field(
-        "backup-code",
-        "public.login.backup",
-        r#"type="text" name="backup" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled required"#,
-        Some("public.login.backup_hint"),
-    );
+    let (authenticator, backup) = code_fields();
     format!(
         r#"{notice}
 <form id="login-form" class="auth-form" data-auth-form="login" data-next="{next}" method="post" novalidate>
@@ -126,8 +149,26 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
   <button type="submit" class="wide">{{{{public.login.submit}}}}</button>
   {FEEDBACK}
 </form>
+{PROVIDERS}
 <p class="auth-switch">{{{{public.login.no_account}}}} <a href="/register">{{{{public.login.register}}}}</a></p>"#
     )
+}
+
+/// Fields for a code of the authenticator app and for a backup code.
+fn code_fields() -> (String, String) {
+    let authenticator = field(
+        "code",
+        "public.login.code",
+        r#"type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" spellcheck="false" disabled required"#,
+        Some("public.login.code_hint"),
+    );
+    let backup = field(
+        "backup-code",
+        "public.login.backup",
+        r#"type="text" name="backup" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled required"#,
+        Some("public.login.backup_hint"),
+    );
+    (authenticator, backup)
 }
 
 pub(crate) async fn login_page(
@@ -136,6 +177,7 @@ pub(crate) async fn login_page(
     Query(query): Query<SignInQuery>,
 ) -> Html<String> {
     let notice = match (&query.ended, &query.next) {
+        _ if query.problem.is_some() => query.problem.as_deref().map(problem_key),
         (Some(_), _) => Some("public.login.ended"),
         (None, Some(_)) => Some("public.login.required"),
         (None, None) => None,
@@ -160,12 +202,27 @@ pub(crate) fn sign_in_redirect(uri: &Uri, had_session: bool) -> Response {
     Redirect::to(&format!("/login?{query}")).into_response()
 }
 
+/// Signing up with a password, or after signing in at a provider.
 pub(crate) async fn register_page(
     Extension(state): Extension<Arc<AppState>>,
     Language(locale): Language,
+    OriginalUri(uri): OriginalUri,
 ) -> Html<String> {
+    let provider = uri.path() == "/oauth/register";
+    let (lead, form) = if provider {
+        (
+            r#"<p class="lead" data-provider-lead>{{public.provider.register_lead}}</p>"#,
+            r#"<form id="register-form" class="auth-form" data-auth-form="register" data-with-provider method="post" novalidate>"#,
+        )
+    } else {
+        (
+            "",
+            r#"<form id="register-form" class="auth-form" data-auth-form="register" method="post" novalidate>"#,
+        )
+    };
     let body = [
-        r#"<form id="register-form" class="auth-form" data-auth-form="register" method="post" novalidate>"#.to_string(),
+        lead.to_string(),
+        form.to_string(),
         field(
             "username",
             "public.field.username",
@@ -178,16 +235,97 @@ pub(crate) async fn register_page(
             r#"type="email" name="email" required autocomplete="email" spellcheck="false""#,
             Some("public.register.email_hint"),
         ),
-        new_password_fields(),
+        if provider {
+            String::new()
+        } else {
+            new_password_fields()
+        },
         // Shown by the script when there is a choice.
         r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>"#.to_string(),
+        terms_fields(),
         format!(
-            r#"<button type="submit" class="wide">{{{{public.register.submit}}}}</button>{FEEDBACK}</form>
-<p class="auth-switch">{{{{public.register.have_account}}}} <a href="/login">{{{{public.register.login}}}}</a></p>"#
+            r#"<button type="submit" class="wide">{{{{public.register.submit}}}}</button>{FEEDBACK}</form>{providers}
+<p class="auth-switch">{{{{public.register.have_account}}}} <a href="/login">{{{{public.register.login}}}}</a></p>"#,
+            providers = if provider { "" } else { PROVIDERS },
         ),
     ]
     .concat();
-    Html(render_public_page(&state, locale, "/register", &body))
+    let path = if provider {
+        "/oauth/register"
+    } else {
+        "/register"
+    };
+    Html(render_public_page(&state, locale, path, &body))
+}
+
+/// The code after signing in at a provider.
+pub(crate) async fn second_factor_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let (authenticator, backup) = code_fields();
+    let body = format!(
+        r#"<form id="provider-code-form" class="auth-form" data-auth-form="provider-code" method="post" novalidate>
+  <div data-method="authenticator">{authenticator}</div>
+  <div data-method="backup" hidden>{backup}</div>
+  <div class="button-row"><button type="button" class="link-button" data-switch-method>{{{{public.login.use_backup}}}}</button></div>
+  <button type="submit" class="wide">{{{{public.login.submit}}}}</button>
+  {FEEDBACK}
+</form>
+<p class="auth-switch"><a href="/login">{{{{public.login.back}}}}</a></p>"#
+    );
+    Html(render_public_page(
+        &state,
+        locale,
+        "/oauth/second-factor",
+        &body,
+    ))
+}
+
+/// What an account has to do before it can go on playing: accept the current
+/// terms or confirm its address. The script asks the API which it is.
+pub(crate) async fn conditions_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    Query(query): Query<SignInQuery>,
+) -> Html<String> {
+    let next = escape(
+        query
+            .next
+            .as_deref()
+            .and_then(local_path)
+            .unwrap_or("/overview"),
+    );
+    let body = format!(
+        r#"<p class="lead" role="status" data-conditions-lead>{{{{public.email.progress}}}}</p>
+<form id="conditions-form" class="auth-form" data-auth-form="conditions" data-next="{next}" method="post" novalidate hidden>
+  {terms}
+  <button type="submit" class="wide">{{{{public.conditions.submit}}}}</button>
+  {FEEDBACK}
+</form>
+<form class="auth-form" data-verification method="post" novalidate hidden>
+  <button type="submit" class="wide">{{{{public.email.resend}}}}</button>
+  {FEEDBACK}
+</form>
+<p class="auth-switch"><a href="/account/privacy">{{{{public.conditions.privacy}}}}</a> &middot; <button type="button" class="link-button" data-leave>{{{{public.conditions.logout}}}}</button></p>"#,
+        terms = terms_fields(),
+    );
+    Html(render_public_page(&state, locale, "/conditions", &body))
+}
+
+/// Stands where the operator's own terms and privacy policy belong.
+pub(crate) async fn draft_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    OriginalUri(uri): OriginalUri,
+) -> Html<String> {
+    let path = if uri.path() == "/terms" {
+        "/terms"
+    } else {
+        "/privacy-policy"
+    };
+    let body = r#"<p class="callout" role="note"><strong>{{public.draft.title}}</strong><br>{{public.draft.text}}</p><p class="auth-switch"><a href="/register">{{public.home.register}}</a></p>"#;
+    Html(render_public_page(&state, locale, path, body))
 }
 
 fn new_password_fields() -> String {
@@ -409,6 +547,11 @@ mod tests {
             ("/verify-email", r#"data-action="verify""#),
             ("/confirm-email", r#"data-action="confirm""#),
             ("/undo-email", r#"data-action="undo""#),
+            ("/oauth/register", "data-with-provider"),
+            ("/oauth/second-factor", r#"data-auth-form="provider-code""#),
+            ("/conditions", r#"data-auth-form="conditions""#),
+            ("/terms", "Placeholder"),
+            ("/privacy-policy", "Placeholder"),
         ] {
             let (status, html) = page(Request::get(path)).await;
             assert_eq!(status, StatusCode::OK, "{path}");
@@ -468,6 +611,37 @@ mod tests {
             assert_eq!(response.status(), StatusCode::SEE_OTHER);
             assert_eq!(response.headers()["location"], expected);
         }
+    }
+
+    #[tokio::test]
+    async fn a_problem_at_a_provider_is_told_in_our_words() {
+        for (code, text) in [
+            ("provider_declined", "You did not finish"),
+            ("%3Cscript%3E", "Logging in there did not work"),
+        ] {
+            let (_, html) = page(Request::get(format!("/login?problem={code}"))).await;
+            assert!(html.contains(text), "{code}");
+            assert!(!html.contains("<script>"), "{code}");
+        }
+    }
+
+    /// Terms and age are asked for one by one, whichever way somebody signs up.
+    #[tokio::test]
+    async fn both_boxes_start_empty_and_nothing_else_is_asked_with_them() {
+        for path in ["/register", "/oauth/register", "/conditions"] {
+            let (_, html) = page(Request::get(path)).await;
+            assert_eq!(html.matches(r#"type="checkbox""#).count(), 2, "{path}");
+            assert!(!html.contains("checked"), "{path}");
+            for name in ["accept_terms", "confirm_age"] {
+                assert!(
+                    html.contains(&format!(r#"name="{name}" required"#)),
+                    "{path}"
+                );
+            }
+            assert!(!html.to_lowercase().contains("marketing"), "{path}");
+        }
+        let (_, html) = page(Request::get("/oauth/register")).await;
+        assert!(!html.contains(r#"type="password""#));
     }
 
     /// The script needs these to offer a universe.

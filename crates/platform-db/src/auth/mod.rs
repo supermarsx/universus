@@ -6,11 +6,17 @@ mod second_factors;
 mod sessions;
 mod throttle;
 mod types;
+mod verification;
 
 pub use accounts::*;
 pub use action_tokens::*;
 pub use second_factors::*;
 pub use types::*;
+pub use verification::*;
+
+pub(crate) use action_tokens::{mark_address_verified, queue_notice};
+pub(crate) use sessions::locked_principal;
+pub(crate) use verification::insert_terms_acceptance;
 
 // Nothing public in these yet beyond `Database` methods; types added later are
 // exported without another edit here.

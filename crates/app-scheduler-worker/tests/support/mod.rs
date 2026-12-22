@@ -27,28 +27,30 @@ impl Player {
         let limit = Instant::now() + Duration::from_secs(20);
         // Several tests share one process, which checks few passwords at once
         // and asks the others to come back.
-        let response = loop {
-            let response = http
-                .post(format!("{base}/api/auth/register"))
-                .json(&json!({
-                    "username": name,
-                    "email": format!("{}@example.test", name.to_ascii_lowercase()),
-                    "password": "Str0ng-Commander-Password"
-                }))
-                .send()
-                .await
-                .unwrap();
-            if response.status() != StatusCode::SERVICE_UNAVAILABLE || Instant::now() > limit {
-                break response;
+        let ((status, token), body) = loop {
+            let body = platform_testkit::sign_up_body(
+                name,
+                &format!("{}@example.test", name.to_ascii_lowercase()),
+                "Str0ng-Commander-Password",
+            );
+            let answer = platform_testkit::solving_challenges(body, |body| {
+                let request = http.post(format!("{base}/api/auth/register")).json(&body);
+                async move {
+                    let response = request.send().await.unwrap();
+                    let token = response
+                        .headers()
+                        .get(platform_auth::ACCESS_TOKEN_HEADER)
+                        .map(|value| value.to_str().unwrap().to_string());
+                    let status = response.status();
+                    ((status, token), response.json::<Value>().await.unwrap())
+                }
+            })
+            .await;
+            if answer.0 .0 != StatusCode::SERVICE_UNAVAILABLE || Instant::now() > limit {
+                break answer;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
-        let status = response.status();
-        let token = response
-            .headers()
-            .get(platform_auth::ACCESS_TOKEN_HEADER)
-            .map(|value| value.to_str().unwrap().to_string());
-        let body = response.json::<Value>().await.unwrap();
         assert!(status.is_success(), "register {name}: {status} {body}");
         let token = token.unwrap_or_else(|| panic!("no token for {name}: {body}"));
         let planet = client
@@ -60,6 +62,7 @@ impl Player {
             )
             .await
             .unwrap();
+        platform_testkit::verify_address(client, planet.get("user_id")).await;
         Self {
             id: planet.get("user_id"),
             http,

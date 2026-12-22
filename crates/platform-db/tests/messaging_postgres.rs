@@ -31,7 +31,14 @@ impl World {
         }
     }
 
+    /// A player who may write to others.
     async fn player(&self, name: &str) -> i32 {
+        let id = self.unverified_player(name).await;
+        platform_testkit::verify_address(&self.client, id).await;
+        id
+    }
+
+    async fn unverified_player(&self, name: &str) -> i32 {
         self.database
             .register_account_with_starting_state(AccountCreateInput {
                 username: name.to_string(),
@@ -973,4 +980,18 @@ async fn an_export_does_not_tell_what_the_other_side_did_with_a_message() {
             assert!(!text.contains(&format!("\"{hidden}\"")), "{hidden}: {text}");
         }
     }
+}
+
+#[tokio::test]
+async fn an_unverified_player_reads_but_does_not_write() {
+    let world = World::new().await;
+    let anna = world.unverified_player("Anna").await;
+    let ben = world.player("Ben").await;
+    assert_eq!(
+        world.try_send(anna, "Ben", "key-1", "Hello").await,
+        Err(MessagingError::EmailUnverified)
+    );
+    world.send(ben, "Anna", "key-2").await;
+    platform_testkit::verify_address(&world.client, anna).await;
+    world.try_send(anna, "Ben", "key-1", "Hello").await.unwrap();
 }

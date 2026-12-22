@@ -160,16 +160,10 @@ impl Shards {
     async fn register_as(&self, name: &str, email: &str, universe_id: i64) -> Answer {
         // Every registration from its own address, because of the limit.
         let ip = rand_ip();
-        self.send_from(
-            ip,
-            "POST",
-            "/api/auth/register",
-            None,
-            &[],
-            json!({"username": name, "email": email, "password": PASSWORD,
-                   "universeId": universe_id}),
-        )
-        .await
+        let mut body = platform_testkit::sign_up_body(name, email, PASSWORD);
+        body["universeId"] = json!(universe_id);
+        self.send_from(ip, "POST", "/api/auth/register", None, &[], body)
+            .await
     }
 
     async fn login(&self, email: &str, password: &str) -> Answer {
@@ -215,6 +209,26 @@ async fn send_to(
     headers: &[(&str, &str)],
     body: Value,
 ) -> Answer {
+    let ((status, headers), body) = platform_testkit::solving_challenges(body, move |body| {
+        send_once(app.clone(), ip, method, path, token, headers, body)
+    })
+    .await;
+    Answer {
+        status,
+        headers,
+        body,
+    }
+}
+
+async fn send_once(
+    app: Router,
+    ip: [u8; 4],
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Value,
+) -> ((StatusCode, HeaderMap), Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -233,11 +247,8 @@ async fn send_to(
     let status = response.status();
     let headers = response.headers().clone();
     let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
-    Answer {
-        status,
-        headers,
-        body: serde_json::from_slice(&bytes).unwrap_or_default(),
-    }
+    let body = serde_json::from_slice(&bytes).unwrap_or_default();
+    ((status, headers), body)
 }
 
 fn rand_ip() -> [u8; 4] {
@@ -596,7 +607,8 @@ async fn messages_trades_missiles_moons_and_colonies_stay_on_their_shard() {
              SELECT id, user_id, universe_id, '{name}Moon', 6400, 1 FROM planets
              WHERE user_id = {user} AND position = 5;
              INSERT INTO research (user_id) SELECT id FROM users ON CONFLICT DO NOTHING;
-             UPDATE research SET impulse_drive = 1, computer_technology = 10;"
+             UPDATE research SET impulse_drive = 1, computer_technology = 10;
+             UPDATE users SET email_verified = TRUE;"
         ))
         .await
         .unwrap();
@@ -1042,7 +1054,7 @@ async fn maintenance_and_closed_registration_are_those_of_the_players_shard() {
         .change_universe(UNIVERSES[0], UniverseChange::Registration(false), ADMIN)
         .await
         .unwrap();
-    let body = json!({"username": "Elena", "email": "elena@example.test", "password": PASSWORD});
+    let body = platform_testkit::sign_up_body("Elena", "elena@example.test", PASSWORD);
     let elena = shards
         .send_from(rand_ip(), "POST", "/api/auth/register", None, &[], body)
         .await;

@@ -16,7 +16,10 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
-use crate::{notify, player_has_blocked, BlockArea, Database, NotificationInput, NotifyError};
+use crate::{
+    email_is_verified, notify, player_has_blocked, BlockArea, Database, NotificationInput,
+    NotifyError,
+};
 
 pub const MAX_MESSAGE_PAGE: i64 = 100;
 pub const MAX_REPORTS_PER_HOUR: i64 = 20;
@@ -31,6 +34,8 @@ pub enum MessagingError {
     /// The sender has blocked the recipient.
     BlockedByYou,
     Restricted,
+    /// Only accounts with a verified address write to others (IDN-005).
+    EmailUnverified,
     Conflict(&'static str),
     /// The key was used for another message.
     IdempotencyConflict,
@@ -54,6 +59,9 @@ impl fmt::Display for MessagingError {
                 formatter.write_str("You have blocked this player. Remove the block to write")
             }
             Self::Restricted => formatter.write_str("This account is restricted"),
+            Self::EmailUnverified => {
+                formatter.write_str("Verify your email address before you write messages")
+            }
             Self::Conflict(message) => formatter.write_str(message),
             Self::IdempotencyConflict => {
                 formatter.write_str("commandId was already used for another message")
@@ -236,6 +244,9 @@ impl Database {
         let transaction = client.transaction().await?;
         // One send of a player at a time, so that retries and the limit hold.
         let universe_id = lock_player(&transaction, sender_id).await?;
+        if !email_is_verified(&*transaction, sender_id).await? {
+            return Err(MessagingError::EmailUnverified);
+        }
         let earlier = transaction
             .query_opt(
                 "SELECT id, request_fingerprint,

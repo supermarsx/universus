@@ -31,8 +31,8 @@ use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDeli
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
 use crate::gameplay::lock_planet;
 use crate::{
-    notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult, GameplayWriteError,
-    NotificationInput,
+    email_is_verified, notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult,
+    GameplayWriteError, NotificationInput,
 };
 
 const COMMAND_ID_MAX_BYTES: usize = 64;
@@ -44,6 +44,8 @@ const SWEEP_LIMIT: usize = 1_000;
 pub enum MarketError {
     NotFound(&'static str),
     Forbidden(&'static str),
+    /// Only accounts with a verified address trade (IDN-005).
+    EmailUnverified,
     Invalid(String),
     /// The present state does not allow it.
     Conflict(&'static str),
@@ -66,6 +68,9 @@ impl fmt::Display for MarketError {
             Self::NotFound(what) => write!(formatter, "{what} not found"),
             Self::Forbidden(message) | Self::Conflict(message) => formatter.write_str(message),
             Self::Invalid(message) => formatter.write_str(message),
+            Self::EmailUnverified => {
+                formatter.write_str("Verify your email address before you trade")
+            }
             Self::Gone => formatter.write_str("This listing is no longer open"),
             Self::InsufficientShips => formatter.write_str("Not enough cargo ships on this planet"),
             Self::InsufficientResources => {
@@ -336,6 +341,7 @@ impl Database {
         // The lock on the account makes the limits below hold for simultaneous
         // listings.
         let account = lock_launch_account(&transaction, &site).await?;
+        require_verified(&transaction, user_id).await?;
         if let Some(row) = transaction
             .query_opt(
                 "SELECT id FROM market_listings WHERE seller_id = $1 AND command_id = $2",
@@ -449,6 +455,7 @@ impl Database {
         lock_players(&transaction, &[user_id, listing.seller_id]).await?;
         let buyer_site = delivery_site(user_id, universe_id, input.planet_id);
         let buyer = lock_launch_account(&transaction, &buyer_site).await?;
+        require_verified(&transaction, user_id).await?;
         if either_has_blocked(&transaction, user_id, listing.seller_id).await? {
             return Err(MarketError::Conflict(
                 "Trade with this player is not possible",
@@ -878,6 +885,14 @@ async fn universe_of(transaction: &Transaction<'_>, user_id: i32) -> MarketResul
         .await?
         .map(|row| row.get("universe_id"))
         .ok_or(MarketError::NotFound("Player"))
+}
+
+async fn require_verified(transaction: &Transaction<'_>, user_id: i32) -> MarketResult<()> {
+    if email_is_verified(transaction, user_id).await? {
+        Ok(())
+    } else {
+        Err(MarketError::EmailUnverified)
+    }
 }
 
 /// The caller holds the lock on the seller.

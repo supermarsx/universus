@@ -141,7 +141,7 @@ impl IssuedTokens {
     }
 }
 
-fn cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String {
+pub(crate) fn cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String {
     let secure = if secure { "; Secure" } else { "" };
     format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
 }

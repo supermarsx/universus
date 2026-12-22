@@ -48,9 +48,12 @@ use serde::Serialize;
 
 use crate::accounts::AccountRepository;
 use crate::authorization::{enforce_route_authorization, rule, ActorPolicy, RouteAuthorization};
+use crate::providers::SignInProviders;
 use crate::rate_limit::enforce_rate_limits;
 use crate::shard_route::route_to_shard;
 use crate::state::AppState;
+
+pub(crate) use auth::session_repository_error;
 
 const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/health", ActorPolicy::Public),
@@ -166,6 +169,15 @@ pub fn build_router_with_dependencies(
     db: Option<Database>,
     accounts: AccountRepository,
 ) -> Router {
+    build_router_with_providers(service_name, db, accounts, SignInProviders::shared())
+}
+
+pub fn build_router_with_providers(
+    service_name: &'static str,
+    db: Option<Database>,
+    accounts: AccountRepository,
+    providers: SignInProviders,
+) -> Router {
     Router::new()
         .route("/health", get(move || health(service_name)))
         .route("/api/health", get(move || health(service_name)))
@@ -179,6 +191,7 @@ pub fn build_router_with_dependencies(
         .layer(middleware::from_fn(enforce_route_authorization))
         .layer(Extension(AppState::new()))
         .layer(Extension(accounts))
+        .layer(Extension(providers))
         .layer(Extension(db))
 }
 

@@ -16,6 +16,15 @@ pub(crate) const CONTENT_POLICY: &str = "default-src 'none'; script-src 'self'; 
     style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; \
     base-uri 'none'; frame-ancestors 'none'";
 
+/// The same for forms that may ask for a challenge, where the operator has
+/// turned on the third-party check. Its script is loaded only after consent.
+const CAPTCHA_POLICY: &str = "default-src 'none'; \
+    script-src 'self' https://challenges.cloudflare.com; \
+    frame-src https://challenges.cloudflare.com; \
+    style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; \
+    base-uri 'none'; frame-ancestors 'none'";
+const CAPTCHA_PAGES: [&str; 4] = ["/login", "/register", "/forgot-password", "/oauth/register"];
+
 const HEADERS: [(HeaderName, &str); 7] = [
     (CONTENT_SECURITY_POLICY, CONTENT_POLICY),
     (X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -36,11 +45,23 @@ const HEADERS: [(HeaderName, &str); 7] = [
     ),
 ];
 
-pub(crate) async fn add_headers(https: bool, request: Request<Body>, next: Next<Body>) -> Response {
+pub(crate) async fn add_headers(
+    https: bool,
+    captcha: bool,
+    request: Request<Body>,
+    next: Next<Body>,
+) -> Response {
+    let with_captcha = captcha && CAPTCHA_PAGES.contains(&request.uri().path());
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     for (name, value) in HEADERS {
         headers.insert(name, HeaderValue::from_static(value));
+    }
+    if with_captcha {
+        headers.insert(
+            CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CAPTCHA_POLICY),
+        );
     }
     if https {
         headers.insert(
@@ -154,6 +175,30 @@ mod tests {
             for word in ["eval(", "new Function", "setAttribute('style'"] {
                 assert!(!script.contains(word), "{word}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_third_party_check_is_allowed_on_forms_only_and_only_if_configured() {
+        for (captcha, path, allowed) in [
+            (false, "/login", false),
+            (true, "/login", true),
+            (true, "/oauth/register", true),
+            (true, "/", false),
+            (true, "/oauth/second-factor", false),
+        ] {
+            let mut state = test_state();
+            state.captcha = captcha;
+            let response = crate::build_router_with_state(state)
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let policy = response.headers()[CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap();
+            assert_eq!(policy.contains("cloudflare"), allowed, "{path}");
+            assert!(!policy.contains('*') && !policy.contains("unsafe"));
+            assert_eq!(policy == CONTENT_POLICY, !allowed);
         }
     }
 

@@ -314,3 +314,33 @@ async fn no_route_launches_a_delivery_by_hand() {
         .get::<_, i64>(0);
     assert_eq!(fleets, 0);
 }
+
+#[tokio::test]
+async fn an_unverified_player_neither_sells_nor_buys() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let (seller, seller_planet) = trader(&db, "Seller", 5).await;
+    let (buyer, buyer_planet) = trader(&db, "Buyer", 6).await;
+    let order = Some(offer("one", seller_planet));
+    let listing = ok(&app, "POST", LISTINGS, &seller, order).await["listing"].clone();
+    db.client()
+        .await
+        .execute("UPDATE users SET email_verified = FALSE", &[])
+        .await
+        .unwrap();
+    let accept = json!({
+        "commandId": "buy", "planetId": buyer_planet, "ships": { "large_cargo": 1 }
+    });
+    let uri = format!("{LISTINGS}/{}", listing["id"]);
+    let accept_uri = format!("{uri}/accept");
+    for (uri, actor, body) in [
+        (LISTINGS, &seller, offer("two", seller_planet)),
+        (accept_uri.as_str(), &buyer, accept),
+    ] {
+        let (status, answer) = call(&app, "POST", uri, actor, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert_eq!(answer["code"], "email_unverified");
+    }
+    // Taking back what was offered before stays possible.
+    ok(&app, "DELETE", &uri, &seller, None).await;
+}

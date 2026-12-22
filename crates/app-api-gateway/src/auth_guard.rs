@@ -20,6 +20,16 @@ use crate::routes::staff_view::{is_view, view_refusal};
 /// session, password, address and second factor.
 const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &["/api/privacy/", "/api/auth/"];
 
+/// Whether a route stays open to somebody who has not verified their address or
+/// accepted the terms: to do that, to leave, and to use their privacy rights.
+fn unconditional(parts: &Parts) -> bool {
+    parts.extensions.get::<MatchedPath>().is_some_and(|path| {
+        RESTRICTED_ACCOUNT_PREFIXES
+            .iter()
+            .any(|prefix| path.as_str().starts_with(prefix))
+    })
+}
+
 /// Cached auth configuration loaded once from environment.
 fn auth_config() -> AuthConfig {
     AuthConfig::from_env()
@@ -60,6 +70,9 @@ where
             }
         }
         if let Some(session) = session {
+            if !unconditional(parts) {
+                crate::terms::require_conditions(&session).map_err(IntoResponse::into_response)?;
+            }
             parts.extensions.insert(session);
         }
         let user_id = claims.sub.clone();
@@ -305,11 +318,7 @@ async fn authenticate(
         .get::<AccountRepository>()
         .ok_or_else(|| SessionRejection::Unavailable("no account repository".to_string()))?;
     let requirement = SessionRequirement {
-        allow_restricted: parts.extensions.get::<MatchedPath>().is_some_and(|path| {
-            RESTRICTED_ACCOUNT_PREFIXES
-                .iter()
-                .any(|prefix| path.as_str().starts_with(prefix))
-        }),
+        allow_restricted: unconditional(parts),
         ..SessionRequirement::default()
     };
     let sessions = ShardSessions {

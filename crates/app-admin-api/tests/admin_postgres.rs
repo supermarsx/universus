@@ -371,6 +371,29 @@ async fn act_002_a_ban_ends_sessions_stops_play_and_ends_by_itself() {
         (notice.reason.as_str(), notice.ends_at_unix),
         ("Testing", Some(ends))
     );
+    // Signing in says why and until when, to the owner only.
+    let hash = platform_auth::hash_password("CorrectHorse1").unwrap();
+    site.sql
+        .execute(
+            "UPDATE users SET password_hash = $1 WHERE id = $2",
+            &[&hash, &ada.id],
+        )
+        .await
+        .unwrap();
+    for (password, expected) in [("CorrectHorse1", 403), ("WrongHorse1", 401)] {
+        let body = json!({"email": "ada@example.test", "password": password});
+        let (status, _, body) =
+            Site::request(&site.game, "POST /api/auth/login", "none", Some(body)).await;
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status.as_u16(), expected, "{body}");
+        if expected == 403 {
+            assert_eq!(body["code"], "account_banned");
+            assert_eq!(body["reason"], "Testing");
+            assert_eq!(body["endsAtUnix"], ends);
+        } else {
+            assert!(!body.to_string().contains("ban"), "{body}");
+        }
+    }
     // The planets are at rest (ACT-004).
     let resting = format!(
         "SELECT COUNT(*) FROM users WHERE id = {} AND vacation_mode",
@@ -2013,4 +2036,55 @@ async fn a_mute_and_a_ban_reach_an_open_window_within_seconds() {
         "{heard:?}"
     );
     assert!(his.wait_for("anything").await.is_empty());
+}
+
+/// IDN-028 with ACT-001: a role from the groups of a provider is a role like any
+/// other, below those above it and gone with its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_from_a_provider_stays_within_its_rank() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let equal = site.staff("Equal", "game_master").await;
+    let ada = site.player("Ada").await;
+    let guest = site.player("Guest").await;
+    let wanted = ["game_master", "superadmin"].map(str::to_string);
+    let roles = site
+        .database
+        .sync_provider_roles(guest.id, "authentik", &wanted)
+        .await
+        .unwrap();
+    assert_eq!(roles.held, ["game_master"]);
+    let guest = site.sign_in(guest.id).await;
+    site.db.open_staff_session(&guest.session).await;
+
+    let forever = || json!({"endsAtUnix": null});
+    let block = |target: &Account| format!("POST /api/admin/users/{}/block", target.id);
+    for (target, expected) in [
+        (&boss, "403 target_outranks"),
+        (&equal, "403 target_outranks"),
+        (&guest, "403 own_account"),
+    ] {
+        assert_eq!(
+            site.refused(&block(target), &guest, forever()).await,
+            expected
+        );
+    }
+    site.change(&block(&ada), &guest, forever()).await;
+    assert_eq!(site.audited().await.actor, Some(guest.id));
+
+    // Out of the group at the provider, and so out of the role here.
+    let left = site
+        .database
+        .sync_provider_roles(guest.id, "authentik", &[])
+        .await
+        .unwrap();
+    assert!(left.held.is_empty());
+    let unblock = format!("POST /api/admin/users/{}/unblock", ada.id);
+    let (status, _) = site.call(&unblock, &guest, Some(command(json!({})))).await;
+    assert!(matches!(status, 401 | 403), "{status}");
+    assert!(
+        site.number("SELECT COUNT(*) FROM users WHERE is_banned")
+            .await
+            == 1
+    );
 }

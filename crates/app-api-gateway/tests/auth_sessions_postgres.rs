@@ -67,23 +67,18 @@ async fn login(
     password: &str,
     ip: [u8; 4],
 ) -> (StatusCode, Value) {
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/api/auth/login",
-            None,
-            Some(json!({
-                "email": email,
-                "password": password,
-                "deviceLabel": "Integration browser"
-            })),
-            ip,
-        ))
-        .await
-        .unwrap();
-    let status = response.status();
-    (status, auth_answer(response).await)
+    let body = json!({
+        "email": email,
+        "password": password,
+        "deviceLabel": "Integration browser"
+    });
+    platform_testkit::solving_challenges(body, |body| async {
+        let request = request("POST", "/api/auth/login", None, Some(body), ip);
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, auth_answer(response).await)
+    })
+    .await
 }
 
 async fn register(
@@ -93,24 +88,15 @@ async fn register(
     password: &str,
     ip: [u8; 4],
 ) -> (StatusCode, Value) {
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/api/auth/register",
-            None,
-            Some(json!({
-                "username": username,
-                "email": email,
-                "password": password,
-                "deviceLabel": "Registration integration browser"
-            })),
-            ip,
-        ))
-        .await
-        .unwrap();
-    let status = response.status();
-    (status, auth_answer(response).await)
+    let mut body = platform_testkit::sign_up_body(username, email, password);
+    body["deviceLabel"] = json!("Registration integration browser");
+    platform_testkit::solving_challenges(body, |body| async {
+        let request = request("POST", "/api/auth/register", None, Some(body), ip);
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, auth_answer(response).await)
+    })
+    .await
 }
 
 async fn refresh(app: &axum::Router, token: &str, ip: [u8; 4]) -> (StatusCode, Value) {

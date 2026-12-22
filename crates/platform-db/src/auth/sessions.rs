@@ -1,7 +1,7 @@
 //! Session creation, refresh rotation, validation and revocation.
 
 use deadpool_postgres::Transaction;
-use platform_auth::{Claims, LiveSession, SessionLookup};
+use platform_auth::{AcceptedTerms, AccountConditions, Claims, LiveSession, SessionLookup};
 use tokio_postgres::Row;
 
 use super::throttle::reset_throttles;
@@ -32,7 +32,7 @@ impl Database {
                         SELECT 1 FROM pg_constraint
                         WHERE conrelid = to_regclass('public.auth_login_throttles')
                           AND contype = 'c'
-                          AND pg_get_constraintdef(oid) LIKE '%password_confirmation%'
+                          AND pg_get_constraintdef(oid) LIKE '%oauth_ip%'
                     )
                     AND (SELECT COUNT(*) = 5
                          FROM information_schema.columns
@@ -113,7 +113,8 @@ impl Database {
                     authenticated_at, second_factor_at
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                            now() + ($9::BIGINT * interval '1 second'),
-                           now(), CASE WHEN $10 THEN now() END)
+                           CASE WHEN NOT $11 THEN now() END,
+                           CASE WHEN $10 THEN now() END)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
@@ -126,6 +127,7 @@ impl Database {
                     &input.user_agent_digest,
                     &input.refresh_expiry_seconds,
                     &proof.second_factor,
+                    &proof.needs_step_up,
                 ],
             )
             .await
@@ -352,6 +354,9 @@ impl Database {
                 "SELECT CASE WHEN users.is_admin AND staff_session_is_open(session.session_id)
                              THEN 'superadmin' ELSE 'player' END AS role,
                         users.privacy_restriction_active AS restricted,
+                        NOT users.email_verified AND users.verification_due_at <= now()
+                            AS verification_overdue,
+                        accepted.terms_version, accepted.minimum_age,
                         GREATEST(0, EXTRACT(EPOCH FROM now() - session.authenticated_at))::BIGINT
                             AS proof_age_seconds,
                         session.authenticated_at IS NOT NULL AS proved,
@@ -365,6 +370,10 @@ impl Database {
                            AND users.universe_id = session.universe_id
                  LEFT JOIN auth_second_factors AS factor
                            ON factor.user_id = users.id AND factor.confirmed_at IS NOT NULL
+                 LEFT JOIN LATERAL (
+                    SELECT terms_version, minimum_age FROM account_terms_acceptances
+                    WHERE user_id = users.id ORDER BY accepted_at DESC LIMIT 1
+                 ) AS accepted ON TRUE
                  WHERE session.session_id = $1
                    AND session.user_id = $2
                    AND users.auth_epoch = $3
@@ -405,6 +414,15 @@ impl Database {
                 .then(|| row.get("proof_age_seconds")),
             second_factor_verified: row.get("second_factor_verified"),
             second_factor_enrolled: row.get("second_factor_enrolled"),
+            conditions: AccountConditions {
+                verification_overdue: row.get("verification_overdue"),
+                accepted_terms: row
+                    .get::<_, Option<String>>("terms_version")
+                    .map(|version| AcceptedTerms {
+                        version,
+                        minimum_age: row.get("minimum_age"),
+                    }),
+            },
         }))
     }
 

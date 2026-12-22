@@ -28,6 +28,8 @@ enum Identity {
     Host,
     /// An automatic rule, not a person.
     Rule,
+    /// The groups of a sign-in provider.
+    Provider,
 }
 
 impl StaffActor {
@@ -54,24 +56,31 @@ impl StaffActor {
         }
     }
 
+    /// Only for the roles that follow a provider's groups.
+    pub(super) fn provider() -> Self {
+        Self {
+            identity: Identity::Provider,
+        }
+    }
+
     pub fn user_id(&self) -> Option<i32> {
         match &self.identity {
             Identity::Session { user_id, .. } => Some(*user_id),
-            Identity::Host | Identity::Rule => None,
+            Identity::Host | Identity::Rule | Identity::Provider => None,
         }
     }
 
     pub fn address(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { address, .. } => address.as_deref(),
-            Identity::Host | Identity::Rule => None,
+            Identity::Host | Identity::Rule | Identity::Provider => None,
         }
     }
 
     pub(crate) fn session_id(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { session_id, .. } => Some(session_id),
-            Identity::Host | Identity::Rule => None,
+            Identity::Host | Identity::Rule | Identity::Provider => None,
         }
     }
 
@@ -80,6 +89,7 @@ impl StaffActor {
             Identity::Session { .. } => "admin",
             Identity::Host => "host",
             Identity::Rule => "rule",
+            Identity::Provider => "provider",
         }
     }
 }

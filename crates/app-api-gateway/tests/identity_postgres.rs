@@ -90,9 +90,28 @@ impl Site {
         method: &str,
         path: &str,
         token: Option<&str>,
-        (peer, forwarded): ([u8; 4], &str),
+        from: ([u8; 4], &str),
         body: Value,
     ) -> Answer {
+        let ((status, headers), body) = platform_testkit::solving_challenges(body, |body| {
+            self.send_once(method, path, token, from, body)
+        })
+        .await;
+        Answer {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    async fn send_once(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        (peer, forwarded): ([u8; 4], &str),
+        body: Value,
+    ) -> ((StatusCode, HeaderMap), Value) {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
@@ -115,11 +134,8 @@ impl Site {
                 assert!(!text.contains(token.to_str().unwrap()), "{path}: {text}");
             }
         }
-        Answer {
-            status,
-            headers,
-            body: serde_json::from_slice(&bytes).unwrap_or_default(),
-        }
+        let body = serde_json::from_slice(&bytes).unwrap_or_default();
+        ((status, headers), body)
     }
 
     async fn post(&self, path: &str, token: Option<&str>, body: Value) -> Answer {
@@ -152,11 +168,7 @@ impl Site {
             .post(
                 "/api/auth/register",
                 None,
-                json!({
-                    "username": name,
-                    "email": format!("{name}@example.test"),
-                    "password": PASSWORD,
-                }),
+                platform_testkit::sign_up_body(name, &format!("{name}@example.test"), PASSWORD),
             )
             .await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
@@ -511,7 +523,7 @@ async fn addresses_are_verified_changed_and_restored_by_link() {
         .post(
             "/api/auth/register",
             None,
-            json!({"username": "Squatter", "email": "alice@example.test", "password": PASSWORD}),
+            platform_testkit::sign_up_body("Squatter", "alice@example.test", PASSWORD),
         )
         .await;
     assert_eq!(squatter.status, StatusCode::CONFLICT);
@@ -875,12 +887,14 @@ async fn role_changes_and_bans_end_sessions_and_erasure_removes_credentials() {
                 .access();
         }
     }
-    assert_eq!(
-        site.login("alice@example.test", PASSWORD, None)
-            .await
-            .status,
-        StatusCode::UNAUTHORIZED
-    );
+    // Only the right password hears of the ban.
+    for (password, status) in [
+        (PASSWORD, StatusCode::FORBIDDEN),
+        ("WrongHorse1", StatusCode::UNAUTHORIZED),
+    ] {
+        let answer = site.login("alice@example.test", password, None).await;
+        assert_eq!(answer.status, status);
+    }
 
     site.sql
         .batch_execute(

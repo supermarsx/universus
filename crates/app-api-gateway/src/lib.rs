@@ -1,9 +1,12 @@
 pub mod accounts;
 pub mod auth_guard;
 pub mod authorization;
+pub mod challenge;
 pub mod helpers;
+pub mod providers;
 pub mod rate_limit;
 pub mod response;
 pub mod routes;
 pub mod shard_route;
 pub mod state;
+pub mod terms;

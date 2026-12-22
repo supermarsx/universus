@@ -29,6 +29,7 @@ mod language;
 mod layout;
 mod nav;
 mod pages;
+mod provider_sign_in;
 mod proxy;
 mod security;
 mod session;
@@ -66,6 +67,8 @@ pub struct AppState {
     pub realtime_gateway_url: String,
     pub http_client: reqwest::Client,
     pub secure_cookies: bool,
+    /// The optional third-party check is on, so the forms may load it.
+    pub captcha: bool,
     /// Machines whose `X-Forwarded-For` names the browser. None by default.
     pub trusted_proxies: TrustedProxies,
     pub session_renewer: Arc<session::SessionRenewer>,
@@ -108,6 +111,8 @@ impl AppState {
                 .build()
                 .expect("HTTP client"),
             secure_cookies,
+            captcha: std::env::var("CAPTCHA_PROVIDER")
+                .is_ok_and(|provider| provider.trim() == "turnstile"),
             trusted_proxies: TrustedProxies::from_env()
                 .map_err(CookieSecurityError::InvalidTrustedProxies)?,
             session_renewer: Arc::default(),
@@ -161,7 +166,7 @@ pub fn build_router() -> Router {
 /// a known JWT secret so they can generate valid tokens.
 pub fn build_router_with_state(state: AppState) -> Router {
     let assets_dir = state.assets_dir.clone();
-    let https = state.secure_cookies;
+    let (https, captcha) = (state.secure_cookies, state.captcha);
     let shared = Arc::new(state);
     let renewing = Arc::clone(&shared);
     let renew_session = middleware::from_fn(move |req, next| {
@@ -188,6 +193,15 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/verify-email", get(pages::public::email_link_page))
         .route("/confirm-email", get(pages::public::email_link_page))
         .route("/undo-email", get(pages::public::email_link_page))
+        .route("/oauth/callback/:provider", get(provider_sign_in::callback))
+        .route("/oauth/register", get(pages::public::register_page))
+        .route(
+            "/oauth/second-factor",
+            get(pages::public::second_factor_page),
+        )
+        .route("/conditions", get(pages::public::conditions_page))
+        .route("/terms", get(pages::public::draft_page))
+        .route("/privacy-policy", get(pages::public::draft_page))
         .route("/language", post(language::choose_language));
     if shared.developer_pages {
         public_routes =
@@ -235,7 +249,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .fallback(get(pages::errors::not_found_page))
         .layer(Extension(shared))
         .layer(middleware::from_fn(move |request, next| {
-            security::add_headers(https, request, next)
+            security::add_headers(https, captcha, request, next)
         }))
 }
 

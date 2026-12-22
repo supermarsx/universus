@@ -12,6 +12,7 @@ fn browser_script_tests_pass() {
             "--test-reporter=spec",
             "realtime.test.mjs",
             "register.test.mjs",
+            "challenge.test.mjs",
         ])
         .current_dir(folder)
         .output()

@@ -1,19 +1,37 @@
 //! Account registration and starting planets.
 
+use platform_auth::AcceptedTerms;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::Transaction;
 
 use super::settings::load_starting_stock;
 use super::settle::{map_planet_row, planet_select_sql};
 use super::types::{map_write_db_error, parse_id, GameplayPlanetRow, GameplayWriteError};
+use crate::auth::{insert_terms_acceptance, mark_address_verified};
 use crate::config::load_balance_settings;
+use crate::oauth::insert_provider_identity;
 use crate::{
-    registration_universe, AccountCreateError, AccountCreateInput, AccountRow, Database, DbResult,
-    GameplayStartingStock, RegistrationUniverseError,
+    normalize_account_email, registration_universe, AccountCreateError, AccountCreateInput,
+    AccountRow, CommunicationEvidenceKey, Database, DbResult, GameplayStartingStock,
+    ProviderPerson, RegistrationUniverseError,
 };
 
 pub const STARTING_DARK_MATTER: i64 = 1_500;
 pub const COORDINATE_ALLOCATION_MAX_ATTEMPTS: usize = 3;
+
+/// What belongs to a new account besides its name, address and password.
+#[derive(Debug, Clone, Default)]
+pub struct RegistrationDetails {
+    pub accepted_terms: Option<AcceptedTerms>,
+    pub provider: Option<ProviderRegistration>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderRegistration {
+    pub provider: String,
+    pub person: ProviderPerson,
+    pub evidence: CommunicationEvidenceKey,
+}
 
 impl Database {
     /// [`Self::register_account_in_universe`] in the first open universe.
@@ -48,6 +66,18 @@ impl Database {
         &self,
         input: AccountCreateInput,
         universe_id: Option<i64>,
+    ) -> Result<AccountRow, AccountCreateError> {
+        self.register_account_with(input, universe_id, &RegistrationDetails::default())
+            .await
+    }
+
+    /// [`Self::register_account_in_universe`] with what the person confirmed and
+    /// the provider they came from, all or nothing.
+    pub async fn register_account_with(
+        &self,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
+        details: &RegistrationDetails,
     ) -> Result<AccountRow, AccountCreateError> {
         let input = input.normalized();
         let mut client = self
@@ -119,6 +149,14 @@ impl Database {
             )
             .await
             .map_err(|error| AccountCreateError::Database(error.to_string()))?;
+        add_details(
+            &transaction,
+            universe_id,
+            account_id,
+            &account.email,
+            details,
+        )
+        .await?;
         transaction
             .commit()
             .await
@@ -218,6 +256,49 @@ impl Database {
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(planet)
     }
+}
+
+async fn add_details(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    account_id: i32,
+    email: &str,
+    details: &RegistrationDetails,
+) -> Result<(), AccountCreateError> {
+    let fault = |error: tokio_postgres::Error| {
+        if error.code() == Some(&SqlState::UNIQUE_VIOLATION) {
+            AccountCreateError::Duplicate
+        } else {
+            AccountCreateError::Database(error.to_string())
+        }
+    };
+    if let Some(terms) = &details.accepted_terms {
+        insert_terms_acceptance(transaction, account_id, terms)
+            .await
+            .map_err(fault)?;
+    }
+    let Some(ProviderRegistration {
+        provider,
+        person,
+        evidence,
+    }) = &details.provider
+    else {
+        return Ok(());
+    };
+    insert_provider_identity(transaction, account_id, provider, person)
+        .await
+        .map_err(fault)?;
+    let checked = person.email_verified
+        && person
+            .email
+            .as_deref()
+            .is_some_and(|checked| normalize_account_email(checked) == email);
+    if checked {
+        mark_address_verified(transaction, universe_id, account_id, email, evidence)
+            .await
+            .map_err(|error| AccountCreateError::Database(format!("{error:?}")))?;
+    }
+    Ok(())
 }
 
 /// Puts the home planet on a free position between 4 and 12 (PLN-001). The

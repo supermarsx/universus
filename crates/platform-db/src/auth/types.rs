@@ -40,6 +40,9 @@ pub struct AuthSessionProof {
     /// cannot outlive it.
     pub password_hash: Option<String>,
     pub second_factor: bool,
+    /// Signed in at a provider although the account has a password. Sensitive
+    /// actions then ask for that password first.
+    pub needs_step_up: bool,
 }
 
 /// What an attempt limit counts. Stored in `auth_login_throttles.scope`.
@@ -52,6 +55,10 @@ pub enum AuthAttemptScope {
     VerificationAccount,
     SecondFactor,
     PasswordConfirmation,
+    /// Failed logins per client address.
+    Ip,
+    /// Sign-ins started at a provider, per client address.
+    OauthIp,
 }
 
 impl AuthAttemptScope {
@@ -64,6 +71,8 @@ impl AuthAttemptScope {
             Self::VerificationAccount => "verification_account",
             Self::SecondFactor => "second_factor",
             Self::PasswordConfirmation => "password_confirmation",
+            Self::Ip => "ip",
+            Self::OauthIp => "oauth_ip",
         }
     }
 }
@@ -178,6 +187,12 @@ pub(crate) fn validate_registration_throttle_policy(
         Ok(())
     } else {
         Err(AuthSessionError::InvalidInput)
+    }
+}
+
+impl From<tokio_postgres::Error> for AuthSessionError {
+    fn from(error: tokio_postgres::Error) -> Self {
+        database_error(error)
     }
 }
 

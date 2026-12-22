@@ -65,6 +65,8 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 .field label { font-weight: 550; font-size: var(--text-s); }
 /* Short fields side by side, for example amounts of cargo. */
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: var(--space-3); align-items: end; }
+.field-check { grid-template-columns: auto 1fr; gap: .3rem .6rem; align-items: start; }
+.field-check > p { grid-column: 2; }
 .field-hint { font-size: .8125rem; color: var(--muted); }
 fieldset { min-width: 0; padding: 0; border: 0; }
 legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s); color: var(--muted); }

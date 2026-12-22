@@ -17,7 +17,10 @@ use tokio_postgres::{GenericClient, Row, Transaction};
 
 pub use game_chat::{ChatChannelKind, ChatLine};
 
-use crate::{file_player_report, Database, DbResult, MessagingError, PlayerReport, ReportedKind};
+use crate::{
+    email_is_verified, file_player_report, Database, DbResult, MessagingError, PlayerReport,
+    ReportedKind,
+};
 
 /// First key of the advisory lock on a channel; the second is its id.
 const CHANNEL_LOCK: i32 = 0x43_48_41_54;
@@ -664,21 +667,6 @@ pub async fn open_reported_chat_line(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// To be replaced by `platform_db::email_is_verified` of `auth/verification.rs`
-/// (ID2), which has the same signature.
-async fn email_is_verified<C>(client: &C, user_id: i32) -> Result<bool, tokio_postgres::Error>
-where
-    C: GenericClient + Sync,
-{
-    client
-        .query_one(
-            "SELECT email_verified FROM users WHERE id = $1",
-            &[&user_id],
-        )
-        .await?
-        .try_get(0)
-}
 
 /// One line per player, channel and pause. The caller holds the lock on the
 /// player. Deleted lines count too, as their rows stay.
