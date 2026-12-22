@@ -1,7 +1,8 @@
 use std::net::SocketAddr;
 
 use anyhow::{bail, Context, Result};
-use app_admin_api::{build_router, state::AppState, SERVICE_NAME};
+use app_admin_api::state::{AppState, Review};
+use app_admin_api::{build_router, SERVICE_NAME};
 use platform_db::Database;
 
 const DEFAULT_PORT: u16 = 3001;
@@ -110,7 +111,11 @@ async fn serve() -> Result<()> {
         .privacy_repository_ready()
         .await
         .context("validating GDPR administration schema")?;
-    let app = build_router(AppState::new(database).with_proxies(proxies));
+    let app = build_router(
+        AppState::new(database)
+            .with_proxies(proxies)
+            .with_review(Review::from_environment()),
+    );
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");

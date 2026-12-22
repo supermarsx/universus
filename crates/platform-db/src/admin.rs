@@ -5,6 +5,7 @@
 //! the player, and writes the audit entry, all in one transaction. A request
 //! that arrives twice acts once.
 
+mod anticheat;
 mod bans;
 mod cases;
 mod figures;
@@ -17,6 +18,7 @@ mod views;
 
 use std::collections::BTreeMap;
 
+use game_antiabuse::{Rule, RuleKey};
 use game_universe::UniverseState;
 use platform_auth::Permission;
 use serde_json::{json, Value};
@@ -206,6 +208,20 @@ pub enum StaffChange {
     EndView {
         view_id: i64,
     },
+    /// An anti-cheat rule as it is to be. Its version is the one it replaces.
+    SetAntiabuseRule {
+        rule: Rule,
+    },
+    /// Back to the defaults of the program.
+    ResetAntiabuseRule {
+        key: RuleKey,
+        expected_version: i32,
+    },
+    /// The reason is what the player reads.
+    DecideAppeal {
+        appeal_id: i64,
+        accept: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,6 +297,9 @@ impl StaffChange {
             Self::UpdateIncident { .. } => "incident.update",
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
+            Self::SetAntiabuseRule { .. } => "antiabuse.rule_set",
+            Self::ResetAntiabuseRule { .. } => "antiabuse.rule_reset",
+            Self::DecideAppeal { .. } => "appeal.decide",
         }
     }
 
@@ -288,7 +307,12 @@ impl StaffChange {
     /// its category decides, see `Database::setting_permission`.
     pub const fn permission(&self) -> Permission {
         match self {
-            Self::Ban { .. } | Self::Unban { .. } => Permission::UserBan,
+            Self::Ban { .. } | Self::Unban { .. } | Self::DecideAppeal { .. } => {
+                Permission::UserBan
+            }
+            Self::SetAntiabuseRule { .. } | Self::ResetAntiabuseRule { .. } => {
+                Permission::SecurityManage
+            }
             Self::Warn { .. } => Permission::UserWarn,
             Self::Mute { .. } | Self::Unmute { .. } => Permission::UserMute,
             Self::DeleteChatLine { .. } => Permission::ContentModerate,
@@ -341,7 +365,10 @@ impl StaffChange {
             | Self::MovePlanet { .. }
             | Self::SendFleetHome { .. }
             | Self::RefundOrder { .. }
-            | Self::StartView { .. } => true,
+            | Self::StartView { .. }
+            | Self::SetAntiabuseRule { .. }
+            | Self::ResetAntiabuseRule { .. }
+            | Self::DecideAppeal { .. } => true,
             Self::ChangeUniverse { change, .. } => {
                 matches!(
                     change,
@@ -525,6 +552,21 @@ impl StaffChange {
                     .await?;
                 owned("view", view_id.to_string(), row)
             }
+            Self::SetAntiabuseRule { rule } => {
+                Ok(StaffTarget::platform("antiabuse_rule", rule.key.as_str()))
+            }
+            Self::ResetAntiabuseRule { key, .. } => {
+                Ok(StaffTarget::platform("antiabuse_rule", key.as_str()))
+            }
+            Self::DecideAppeal { appeal_id, .. } => {
+                let row = client
+                    .query_opt(
+                        "SELECT universe_id, user_id AS owner_id FROM ban_appeals WHERE id = $1",
+                        &[appeal_id],
+                    )
+                    .await?;
+                owned("appeal", appeal_id.to_string(), row)
+            }
         }
     }
 
@@ -619,6 +661,14 @@ impl StaffChange {
             } => settings::update_incident(work, *incident_id, incident).await,
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
+            Self::SetAntiabuseRule { rule } => anticheat::set_rule(work, rule).await,
+            Self::ResetAntiabuseRule {
+                key,
+                expected_version,
+            } => anticheat::reset_rule(work, *key, *expected_version).await,
+            Self::DecideAppeal { appeal_id, accept } => {
+                anticheat::decide_appeal(work, *appeal_id, *accept).await
+            }
         }
     }
 }

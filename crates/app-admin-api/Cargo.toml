@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+adapter-provider-llm = { path = "../adapter-provider-llm" }
 axum = { workspace = true }
 anyhow = "1"
+game-antiabuse = { path = "../game-antiabuse" }
 game-chat = { path = "../game-chat" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
@@ -17,6 +19,7 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+adapter-provider-llm = { path = "../adapter-provider-llm", features = ["fake"] }
 # The old admin flag must open nothing in any service (other_services_postgres.rs).
 app-admin-web = { path = "../app-admin-web" }
 app-api-gateway = { path = "../app-api-gateway" }

@@ -49,6 +49,8 @@ const STATIC_ROUTES: &[&str] = &[
     "/api/themes",
     "/api/themes/:id",
     // These find their shards themselves.
+    "/api/appeals",
+    "/api/appeals/status",
     "/api/communications/unsubscribe",
     "/api/webhooks/email",
     "/api/webhooks/sms",

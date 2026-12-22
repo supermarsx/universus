@@ -17,6 +17,7 @@ use platform_db::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
+use super::appeals::offer as offer_appeal;
 use super::oauth::AlreadyRegistered;
 use crate::accounts::{
     AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
@@ -417,10 +418,19 @@ pub(super) async fn banned(accounts: &AccountRepository, account_id: &str) -> Re
         },
         Err(error) => return session_repository_error(error),
     };
+    let (appeal_token, appeal) = match (accounts.durable(), &ban) {
+        (Ok(database), Some(ban)) => match offer_appeal(database, account_id, ban).await {
+            Ok((token, appeal)) => (Some(token), appeal),
+            Err(failure) => return failure.into_response(),
+        },
+        _ => (None, serde_json::Value::Null),
+    };
     (
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({
             "success": false,
+            "appealToken": appeal_token,
+            "appeal": appeal,
             "code": "account_banned",
             "error": "This account is banned.",
             "reason": ban.as_ref().map(|ban| &ban.reason),
