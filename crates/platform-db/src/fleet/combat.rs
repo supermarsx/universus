@@ -492,11 +492,13 @@ async fn roll_for_moon(
             serde_json::json!({"chancePercent": chance, "created": false}),
         ));
     };
+    // 52 bits, as for planets. Every battle has a seed of its own.
+    let picture_seed = (short_phase_seed(mission, b"moon-picture") >> 12) as i64;
     let moon_id = transaction
         .query_one(
             "INSERT INTO moons
-                (planet_id, user_id, universe_id, name, diameter, total_fields)
-             VALUES ($1, $2, $3, 'Moon', $4, $5)
+                (planet_id, user_id, universe_id, name, diameter, total_fields, visual_seed)
+             VALUES ($1, $2, $3, 'Moon', $4, $5, $6)
              RETURNING id",
             &[
                 &target.planet_id,
@@ -504,6 +506,7 @@ async fn roll_for_moon(
                 &mission.universe_id,
                 &moon.diameter,
                 &moon.fields,
+                &picture_seed,
             ],
         )
         .await

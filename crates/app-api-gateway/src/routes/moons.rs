@@ -23,6 +23,8 @@ use super::gameplay::{
     unit_options, unit_quote, CancelledOrderPayload, CanonicalQuote, CatalogError,
     GatewayGameplayError,
 };
+use super::planet_images::{moon_development, OwnPictures, Pictures, PublicPictures, Subject};
+use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
@@ -36,6 +38,8 @@ type Coordinates = (i32, i32, i32);
 #[serde(rename_all = "camelCase")]
 struct MoonPayload {
     id: i32,
+    #[serde(flatten)]
+    pictures: OwnPictures,
     planet_id: i32,
     name: String,
     galaxy: i32,
@@ -64,6 +68,8 @@ struct MoonPayload {
 #[serde(rename_all = "camelCase")]
 struct PublicMoonPayload {
     id: i32,
+    #[serde(flatten)]
+    pictures: Option<PublicPictures>,
     name: String,
     owner: String,
     galaxy: i32,
@@ -303,13 +309,17 @@ pub fn router() -> Router {
 
 async fn list_moons(
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
         return unavailable();
     };
     match database.moons_for_user(&user.user_id).await {
-        Ok(moons) => success(moons.into_iter().map(moon_payload).collect::<Vec<_>>()),
+        Ok(moons) => {
+            let pictures = Pictures::new(&accounts, &Some(database));
+            success(moon_payloads(&pictures, moons).await)
+        }
         Err(_) => unavailable(),
     }
 }
@@ -317,13 +327,17 @@ async fn list_moons(
 async fn own_moon(
     Path(moon_id): Path<String>,
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
         return unavailable();
     };
     match load_moon(&database, &user.user_id, &moon_id).await {
-        Ok(moon) => success(moon_payload(moon)),
+        Ok(moon) => {
+            let pictures = Pictures::new(&accounts, &Some(database));
+            success(moon_payloads(&pictures, vec![moon]).await.pop())
+        }
         Err(response) => response,
     }
 }
@@ -331,6 +345,7 @@ async fn own_moon(
 async fn moon_of_planet(
     Path(planet_id): Path<String>,
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
@@ -343,7 +358,10 @@ async fn moon_of_planet(
         .moon_of_planet_for_user(&user.user_id, planet_id)
         .await
     {
-        Ok(Some(moon)) => success(moon_payload(moon)),
+        Ok(Some(moon)) => {
+            let pictures = Pictures::new(&accounts, &Some(database));
+            success(moon_payloads(&pictures, vec![moon]).await.pop())
+        }
         Ok(None) => not_found(NO_MOON),
         Err(_) => unavailable(),
     }
@@ -352,6 +370,7 @@ async fn moon_of_planet(
 async fn public_moon(
     Path(moon_id): Path<String>,
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
@@ -363,6 +382,10 @@ async fn public_moon(
     match database.public_moon(&user.user_id, moon_id).await {
         Ok(Some(moon)) => success(PublicMoonPayload {
             id: moon.id,
+            pictures: Pictures::new(&accounts, &Some(database))
+                .public(&[Subject::moon(moon.visual_seed)])
+                .await
+                .pop(),
             name: moon.name,
             owner: moon.owner,
             galaxy: moon.galaxy,
@@ -796,10 +819,29 @@ fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrde
     }
 }
 
-fn moon_payload(moon: MoonRow) -> MoonPayload {
+async fn moon_payloads(pictures: &Pictures, moons: Vec<MoonRow>) -> Vec<MoonPayload> {
+    let places = moons
+        .iter()
+        .map(|moon| {
+            (
+                Subject::moon(moon.visual_seed),
+                moon_development(moon.fields.used),
+            )
+        })
+        .collect::<Vec<_>>();
+    let pictures = pictures.own(&places).await;
+    moons
+        .into_iter()
+        .zip(pictures)
+        .map(|(moon, pictures)| moon_payload(moon, pictures))
+        .collect()
+}
+
+fn moon_payload(moon: MoonRow, pictures: OwnPictures) -> MoonPayload {
     let has_jump_gate = moon.jump_ready_in_seconds.is_some();
     MoonPayload {
         id: moon.id,
+        pictures,
         planet_id: moon.planet_id,
         name: moon.name,
         galaxy: moon.galaxy,

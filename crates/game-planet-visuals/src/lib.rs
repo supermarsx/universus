@@ -18,6 +18,7 @@ mod noise;
 mod options;
 mod outputs;
 mod physics;
+mod pictures;
 mod tiles;
 mod vista;
 
@@ -26,6 +27,7 @@ use noise::*;
 pub use options::*;
 pub use outputs::*;
 pub use physics::*;
+pub use pictures::{known_archetype, moon_archetype, PictureKind, PictureSpec};
 use tiles::*;
 
 pub use globe::{

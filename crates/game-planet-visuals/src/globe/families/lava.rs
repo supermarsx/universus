@@ -86,6 +86,7 @@ pub(super) fn lava(profile: &PlanetVisualProfile) -> GlobeSpec {
         regolith: 0.2,
         land_in_view: None,
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints: Tints::bare(hex(ash), hex(ash) * 1.5, hex(crust), hex(rock), hex(hot)),
     }
@@ -162,7 +163,9 @@ impl SurfaceModel for Lava {
             let flow = base + warp(base, 6.0, 4, s ^ 0x24, lod) * 0.10;
             let seams = 1.0 - fbm(flow, 9.0, 6, 0.60, s ^ 0x22, lod).abs() * 2.1;
             let depth = smoothstep(0.0, -0.28, above);
-            let heat = clamp01(seams.max(0.0) * 0.62 + depth * 0.42 + 0.06);
+            // Cool provinces, so that a wide lake is not one flat glare.
+            let cool = smoothstep(-0.10, 0.45, fbm(flow, 3.4, 4, 0.55, s ^ 0x25, lod));
+            let heat = clamp01((seams.max(0.0) * 0.62 + depth * 0.36 + 0.06) * (1.0 - cool * 0.55));
             let fire = self.hot.lerp(self.white_hot, smoothstep(0.50, 1.0, heat));
             glow += fire * (sea * heat * heat * 1.85);
             ground = ground.lerp(self.crust * 0.6, sea);
@@ -239,6 +242,7 @@ pub(super) fn sulfur(profile: &PlanetVisualProfile) -> GlobeSpec {
         regolith: 0.45,
         land_in_view: None,
         solid: true,
+        veiled: false,
         lit_nights: false,
         tints: Tints::bare(
             hex(yellow),

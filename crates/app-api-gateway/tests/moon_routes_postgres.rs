@@ -125,7 +125,18 @@ async fn a_moon_is_shown_to_its_owner_and_not_found_for_others() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["diameter", "galaxy", "id", "name", "owner", "position", "system"]
+        [
+            "diameter",
+            "galaxy",
+            "globeUrl",
+            "iconUrl",
+            "id",
+            "name",
+            "owner",
+            "picturesPending",
+            "position",
+            "system"
+        ]
     );
 }
 

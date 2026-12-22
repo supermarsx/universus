@@ -29,6 +29,7 @@ mod language;
 mod layout;
 mod nav;
 mod pages;
+mod planet_images;
 mod proxy;
 mod security;
 mod session;
@@ -230,6 +231,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
                 .route_layer(renew_session.clone()),
         )
         .merge(admin_routes.layer(renew_session))
+        .route(planet_images::ROUTE, get(planet_images::planet_image))
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route(static_files::ROUTE, get(static_files::serve))
         .fallback(get(pages::errors::not_found_page))

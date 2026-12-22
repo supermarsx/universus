@@ -188,3 +188,47 @@ fn banners_are_fully_opaque() {
         assert!(view.pixels().all(|pixel| pixel[3] == 255), "{family}");
     }
 }
+
+/// How much brighter each pixel of the orbital view is with the largest
+/// colony than without one.
+fn colony_lights(key: &str, seed: u64) -> Vec<u8> {
+    let mode = RenderExecutionMode::MultiThreaded { threads: 8 };
+    let view = |development| render_orbital_view(&planet(key, seed), SIZE, development, mode);
+    view(MAX_DEVELOPMENT)
+        .pixels()
+        .zip(view(0).pixels())
+        .map(|(built, wild)| built[0].saturating_sub(wild[0]))
+        .collect()
+}
+
+#[test]
+fn equal_seeds_of_two_kinds_of_planet_settle_in_different_places() {
+    let (mut shared, mut either) = (0, 0);
+    for seed in 1..=8 {
+        let (a, b) = (
+            colony_lights("mercury-like", seed),
+            colony_lights("dwarf-asteroid-like", seed),
+        );
+        for (a, b) in a.iter().zip(&b) {
+            shared += usize::from(*a > 14 && *b > 14);
+            either += usize::from(*a > 14 || *b > 14);
+        }
+    }
+    assert!(either > 200, "no lights to compare: {either}");
+    let share = shared as f64 / either as f64;
+    // Large cities meet by chance; with the same places it was 0.98.
+    assert!(share < 0.5, "{share:.2} of the lights coincide");
+}
+
+#[test]
+fn a_closed_cloud_deck_hides_the_lights_below() {
+    let brightest = |key| {
+        (1..=8)
+            .flat_map(|seed| colony_lights(key, seed))
+            .max()
+            .unwrap()
+    };
+    let (open, veiled) = (brightest("mercury-like"), brightest("venus-like"));
+    assert!(veiled > 0, "not even a glow");
+    assert!(veiled < 40 && open > 100, "open {open}, veiled {veiled}");
+}

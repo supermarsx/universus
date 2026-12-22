@@ -47,6 +47,7 @@ const STATIC_ROUTES: &[&str] = &[
     "/ready",
     "/api/themes",
     "/api/themes/:id",
+    "/assets/planets/:image",
 ];
 
 pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Response {

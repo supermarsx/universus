@@ -38,6 +38,8 @@ pub struct MoonRow {
     pub position: i32,
     pub diameter: i32,
     pub fields: MoonFields,
+    /// What the moon looks like.
+    pub visual_seed: i64,
     pub metal: i64,
     pub crystal: i64,
     pub deuterium: i64,
@@ -62,6 +64,7 @@ pub struct PublicMoonRow {
     pub system: i32,
     pub position: i32,
     pub diameter: i32,
+    pub visual_seed: i64,
 }
 
 /// Why a scan or a jump was refused. Nothing has been charged or moved.
@@ -127,6 +130,8 @@ pub(crate) async fn read_moons<C: GenericClient + Sync>(
             &format!(
                 "SELECT moon.id, moon.planet_id, moon.user_id, moon.universe_id, moon.name,
                         planet.galaxy, planet.system, planet.position, moon.diameter,
+                        COALESCE(moon.visual_seed, moon_visual_seed(moon.id, moon.planet_id))
+                            AS visual_seed,
                         moon.metal, moon.crystal, moon.deuterium,
                         FLOOR(EXTRACT(EPOCH FROM
                             clock_timestamp() AT TIME ZONE 'UTC' - moon.last_scan_time))::BIGINT
@@ -190,6 +195,7 @@ fn map_moon(row: &Row, rules: &MoonRules) -> MoonRow {
         position: row.get("position"),
         diameter: row.get("diameter"),
         fields: moon_fields(level("lunar_base"), used, rules),
+        visual_seed: row.get("visual_seed"),
         metal: row.get("metal"),
         crystal: row.get("crystal"),
         deuterium: row.get("deuterium"),
@@ -259,7 +265,9 @@ impl Database {
         client
             .query_opt(
                 "SELECT moon.id, moon.name, owner.username AS owner, planet.galaxy,
-                        planet.system, planet.position, moon.diameter
+                        planet.system, planet.position, moon.diameter,
+                        COALESCE(moon.visual_seed, moon_visual_seed(moon.id, moon.planet_id))
+                            AS visual_seed
                  FROM moons AS moon
                  JOIN users AS viewer
                    ON viewer.id = $1 AND viewer.universe_id = moon.universe_id
@@ -278,6 +286,7 @@ impl Database {
                     system: row.get("system"),
                     position: row.get("position"),
                     diameter: row.get("diameter"),
+                    visual_seed: row.get("visual_seed"),
                 })
             })
             .map_err(|error| error.to_string())

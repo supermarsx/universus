@@ -521,6 +521,7 @@ fn giant(profile: &PlanetVisualProfile, icy: bool) -> GlobeSpec {
         regolith: 0.0,
         land_in_view: None,
         solid: false,
+        veiled: false,
         lit_nights: false,
         tints: Tints::bare(
             hex(look.zones[0]),

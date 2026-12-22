@@ -15,6 +15,8 @@ use super::gameplay::{
     building_quote, camel_case, catalog_error, map_order_error, map_write_error, parse_building,
     planet_buildings, CancelledOrderPayload, CanonicalQuote, GatewayGameplayError,
 };
+use super::planet_images::{planet_development, OwnPictures, Pictures, Subject};
+use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
@@ -36,9 +38,8 @@ struct PlanetPayload {
     metal: i64,
     crystal: i64,
     deuterium: i64,
-    icon_url: String,
-    banner_url: String,
-    visual_seed: i64,
+    #[serde(flatten)]
+    pictures: OwnPictures,
     visual_version: String,
     /// Family and kind of the picture, as `game-planet-visuals` names them.
     planet_type: String,
@@ -268,13 +269,17 @@ pub fn router() -> Router {
 
 async fn list_planets_handler(
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
     };
     match database.gameplay_planets_for_user(&user.user_id).await {
-        Ok(planets) => success(planets.into_iter().map(planet_payload).collect::<Vec<_>>()),
+        Ok(planets) => {
+            let pictures = Pictures::new(&accounts, &Some(database));
+            success(planet_payloads(&pictures, planets).await)
+        }
         Err(_) => repository_unavailable(),
     }
 }
@@ -282,6 +287,7 @@ async fn list_planets_handler(
 async fn get_planet_handler(
     Path(planet_id): Path<String>,
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
     let Some(database) = database else {
@@ -291,7 +297,10 @@ async fn get_planet_handler(
         .gameplay_planet_for_user(&user.user_id, &planet_id)
         .await
     {
-        Ok(Some(planet)) => success(planet_payload(planet)),
+        Ok(Some(planet)) => {
+            let pictures = Pictures::new(&accounts, &Some(database));
+            success(planet_payloads(&pictures, vec![planet]).await.pop())
+        }
         Ok(None) => not_found("Planet not found"),
         Err(_) => repository_unavailable(),
     }
@@ -599,8 +608,28 @@ fn api_ship_keys(ships: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
         .collect()
 }
 
-fn planet_payload(planet: GameplayPlanetRow) -> PlanetPayload {
-    let visual_seed = planet.visual_seed;
+async fn planet_payloads(
+    pictures: &Pictures,
+    planets: Vec<GameplayPlanetRow>,
+) -> Vec<PlanetPayload> {
+    let places = planets
+        .iter()
+        .map(|planet| {
+            (
+                Subject::planet(&planet.visual_archetype, planet.visual_seed),
+                planet_development(planet.used_fields()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let pictures = pictures.own(&places).await;
+    planets
+        .into_iter()
+        .zip(pictures)
+        .map(|(planet, pictures)| planet_payload(planet, pictures))
+        .collect()
+}
+
+fn planet_payload(planet: GameplayPlanetRow, pictures: OwnPictures) -> PlanetPayload {
     let (fields_used, fields_max) = (planet.used_fields(), planet.total_fields());
     PlanetPayload {
         id: planet.id,
@@ -611,9 +640,7 @@ fn planet_payload(planet: GameplayPlanetRow) -> PlanetPayload {
         metal: planet.metal,
         crystal: planet.crystal,
         deuterium: planet.deuterium,
-        icon_url: format!("/assets/planet-cache/{visual_seed}/planet-icon.png"),
-        banner_url: format!("/assets/planet-cache/{visual_seed}/overview-banner.png"),
-        visual_seed,
+        pictures,
         visual_version: planet_visual_version(),
         planet_type: planet.planet_type,
         visual_archetype: planet.visual_archetype,
