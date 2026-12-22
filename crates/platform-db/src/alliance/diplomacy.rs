@@ -4,6 +4,8 @@
 //! alliance number first. A war is a row of `alliance_wars`. A war counts
 //! battles until `ends_at`, whether or not anything has closed it by then.
 
+use std::time::SystemTime;
+
 use game_alliance::{check_text, AllianceRight, DECLARATION_MAX_CHARS, WAR_DAYS};
 use game_economy::Unit;
 use tokio_postgres::Transaction;
@@ -289,7 +291,7 @@ impl Database {
         let mut client = self.pool.get().await?;
         let due = client
             .query(
-                "SELECT id FROM alliance_wars
+                "SELECT id, now() AS found_at FROM alliance_wars
                  WHERE status <> 'ended' AND ends_at <= now() ORDER BY ends_at LIMIT 500",
                 &[],
             )
@@ -297,13 +299,18 @@ impl Database {
         let mut ended = 0;
         for row in &due {
             let transaction = client.transaction().await?;
+            // Over is over, also if the clock has stepped back since.
             let war = transaction
                 .query_opt(
                     "SELECT id, attacker_alliance_id, defender_alliance_id,
                             attacker_destroyed, defender_destroyed
                      FROM alliance_wars
-                     WHERE id = $1 AND status <> 'ended' AND ends_at <= now() FOR UPDATE",
-                    &[&row.get::<_, i32>("id")],
+                     WHERE id = $1 AND status <> 'ended'
+                       AND ends_at <= GREATEST(now(), $2::TIMESTAMPTZ) FOR UPDATE",
+                    &[
+                        &row.get::<_, i32>("id"),
+                        &row.get::<_, SystemTime>("found_at"),
+                    ],
                 )
                 .await?;
             if let Some(war) = war {

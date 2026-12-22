@@ -4,6 +4,8 @@
 //! `account_suspensions` holds why and until when. While a ban lasts, the
 //! planets are at rest as in vacation: protected, and without production.
 
+use std::time::SystemTime;
+
 use serde_json::{json, Value};
 use tokio_postgres::Transaction;
 
@@ -54,10 +56,12 @@ struct Running {
 }
 
 /// Every end of a ban must be in here, or access would not return.
-const RUNNING: &str = "SELECT id, reason, paused_play,
+/// `$2` is the moment at which the ban was already seen to be over, if any. The
+/// clock of the server can step back a little after that.
+const RUNNING: &str = "SELECT id, reason, paused_play, now() AS seen_at,
         EXTRACT(EPOCH FROM suspended_at)::BIGINT AS started_at,
         EXTRACT(EPOCH FROM expires_at)::BIGINT AS ends_at,
-        COALESCE(expires_at <= now(), FALSE) AS is_over
+        COALESCE(expires_at <= GREATEST(now(), $2::TIMESTAMPTZ), FALSE) AS is_over
      FROM account_suspensions
      WHERE user_id = $1 AND is_active AND lifted_at IS NULL
      ORDER BY expires_at DESC NULLS FIRST, id DESC";
@@ -135,9 +139,10 @@ async fn end_bans(
 async fn end_if_over(
     transaction: &Transaction<'_>,
     user_id: i32,
+    seen_over_at: Option<SystemTime>,
 ) -> Result<Vec<Running>, StaffError> {
     let bans: Vec<Running> = transaction
-        .query(RUNNING, &[&user_id])
+        .query(RUNNING, &[&user_id, &seen_over_at])
         .await?
         .iter()
         .map(running)
@@ -157,7 +162,7 @@ async fn store_ban(
 ) -> Result<(Value, BanNotice), StaffError> {
     let user_id = ban.user_id;
     lock_player(transaction, user_id).await?;
-    let old = end_if_over(transaction, user_id).await?;
+    let old = end_if_over(transaction, user_id, None).await?;
     let (was_banned, resting) = lock_player(transaction, user_id).await?;
     let before = describe(old.first(), was_banned);
     if ban.rule.is_some() && was_banned {
@@ -274,7 +279,7 @@ pub(super) async fn ban(
 
 pub(super) async fn unban(work: &Work<'_>, user_id: i32) -> Result<Done, StaffError> {
     lock_player(work.transaction, user_id).await?;
-    let bans = end_if_over(work.transaction, user_id).await?;
+    let bans = end_if_over(work.transaction, user_id, None).await?;
     let (is_banned, _) = lock_player(work.transaction, user_id).await?;
     if !is_banned && bans.is_empty() {
         return Err(StaffError::Conflict("not_banned"));
@@ -311,7 +316,7 @@ pub(super) async fn lift_wrong_ban(
     ban_id: i32,
 ) -> Result<bool, StaffError> {
     lock_player(work.transaction, user_id).await?;
-    let bans = end_if_over(work.transaction, user_id).await?;
+    let bans = end_if_over(work.transaction, user_id, None).await?;
     if bans.len() == 1 && bans[0].id == ban_id {
         end_bans(
             work.transaction,
@@ -405,7 +410,9 @@ impl Database {
             return Ok(None);
         };
         let client = self.pool.get().await?;
-        let rows = client.query(RUNNING, &[&user_id]).await?;
+        let rows = client
+            .query(RUNNING, &[&user_id, &None::<SystemTime>])
+            .await?;
         Ok(rows
             .first()
             .map(running)
@@ -421,23 +428,36 @@ impl Database {
     /// Gives access back if the ban's time is over (ACT-003). Every way to sign
     /// in calls it, so nobody waits for the scheduler. True if a ban ended.
     pub async fn end_expired_ban(&self, user_id: i32) -> Result<bool, StaffError> {
+        self.end_ban_seen_over(user_id, None).await
+    }
+
+    async fn end_ban_seen_over(
+        &self,
+        user_id: i32,
+        seen_over_at: Option<SystemTime>,
+    ) -> Result<bool, StaffError> {
         let mut client = self.pool.get().await?;
         // Nearly always there is nothing to do, and nobody has to wait.
         let over = |rows: &[tokio_postgres::Row]| {
             rows.first().is_some_and(|longest| longest.get("is_over"))
         };
-        if !over(&client.query(RUNNING, &[&user_id]).await?) {
+        let bans = client.query(RUNNING, &[&user_id, &seen_over_at]).await?;
+        if !over(&bans) {
             return Ok(false);
         }
+        let seen_over_at = seen_over_at.or_else(|| Some(bans[0].get("seen_at")));
         let transaction = client.transaction().await?;
         match lock_player(&transaction, user_id).await {
             Err(StaffError::NotFound) => return Ok(false),
             other => other?,
         };
-        if !over(&transaction.query(RUNNING, &[&user_id]).await?) {
+        let bans = transaction
+            .query(RUNNING, &[&user_id, &seen_over_at])
+            .await?;
+        if !over(&bans) {
             return Ok(false);
         }
-        end_if_over(&transaction, user_id).await?;
+        end_if_over(&transaction, user_id, seen_over_at).await?;
         transaction.commit().await?;
         Ok(true)
     }
@@ -449,7 +469,7 @@ impl Database {
             .get()
             .await?
             .query(
-                "SELECT DISTINCT user_id FROM account_suspensions
+                "SELECT DISTINCT user_id, now() AS seen_at FROM account_suspensions
                  WHERE is_active AND lifted_at IS NULL AND expires_at <= now()
                  ORDER BY user_id LIMIT $1",
                 &[&limit],
@@ -458,7 +478,10 @@ impl Database {
         let mut ended = 0;
         for row in due {
             let user_id = row.get("user_id");
-            match self.end_expired_ban(user_id).await {
+            match self
+                .end_ban_seen_over(user_id, Some(row.get("seen_at")))
+                .await
+            {
                 Ok(over) => ended += u64::from(over),
                 // The next run, or the player's login, tries again.
                 Err(error) => tracing::error!(user_id, %error, "a ban could not be ended"),

@@ -45,6 +45,7 @@ async fn lateness(
     seconds: i32,
     (rate, fleet_interval): (i32, i32),
     scan: Option<&str>,
+    crowded: bool,
 ) -> f64 {
     // `rate` a second, from three seconds after the start.
     let first: i32 = world
@@ -53,6 +54,16 @@ async fn lateness(
         .await
         .unwrap()
         .get(0);
+    // In a crowd ten players send to each other, so arrivals want the same
+    // players and planets, in every order.
+    let (sender, receiver) = if crowded {
+        ("1 + i % 10", "1 + (i % 10 + 1 + i % 7) % 10")
+    } else {
+        (
+            "1 + (i * 13) % (SELECT COUNT(*) FROM crowd)",
+            "1 + crowd.n % (SELECT COUNT(*) FROM crowd)",
+        )
+    };
     run(
         world,
         "fleets under way",
@@ -60,8 +71,8 @@ async fn lateness(
             "ALTER TABLE fleets DISABLE TRIGGER USER;
              INSERT INTO fleets
              SELECT copy.* FROM generate_series(1, {seconds} * {rate}) AS i
-             JOIN crowd ON crowd.n = 1 + (i * 13) % (SELECT COUNT(*) FROM crowd)
-             JOIN crowd AS friend ON friend.n = 1 + crowd.n % (SELECT COUNT(*) FROM crowd)
+             JOIN crowd ON crowd.n = {sender}
+             JOIN crowd AS friend ON friend.n = {receiver}
              JOIN planets AS home ON home.user_id = crowd.id
              JOIN planets AS there ON there.user_id = friend.id
              CROSS JOIN under_way AS template
@@ -108,24 +119,52 @@ async fn lateness(
             "during the {stage} of a"
         ))
     );
-    let program = Program(
-        Command::new(env!("CARGO_BIN_EXE_app-scheduler-worker"))
-            .env("DATABASE_URL", world.db.connection_url())
-            .env("FLEET_SCHEDULER_INTERVAL_SECS", fleet_interval.to_string())
-            .env("MOON_DESTROY_INTERVAL_SECS", fleet_interval.to_string())
-            .env(
-                "ANTICHEAT_INTERVAL_SECS",
-                if scan.is_some() { "1" } else { "86400" },
-            )
-            .env("RUST_LOG", "warn")
-            .env_remove("SCHEDULER_RUN_ONCE")
-            .env_remove("REALTIME_GATEWAY_URL")
-            // What goes wrong is written there, as WARN and ERROR only.
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap(),
-    );
+    let start = || {
+        Program(
+            Command::new(env!("CARGO_BIN_EXE_app-scheduler-worker"))
+                .env("DATABASE_URL", world.db.connection_url())
+                .env("FLEET_SCHEDULER_INTERVAL_SECS", fleet_interval.to_string())
+                .env("MOON_DESTROY_INTERVAL_SECS", fleet_interval.to_string())
+                .env(
+                    "ANTICHEAT_INTERVAL_SECS",
+                    if scan.is_some() { "1" } else { "86400" },
+                )
+                .env("RUST_LOG", "warn")
+                .env_remove("SCHEDULER_RUN_ONCE")
+                .env_remove("REALTIME_GATEWAY_URL")
+                // What goes wrong is written there, as WARN and ERROR only.
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let programs: Vec<_> = (0..if crowded { 2 } else { 1 }).map(|_| start()).collect();
+    // Players look at their planets meanwhile, which settles these.
+    let crowd = world
+        .client
+        .query(
+            "SELECT planets.user_id, planets.id FROM crowd
+             JOIN planets ON planets.user_id = crowd.id WHERE crowd.n <= 10",
+            &[],
+        )
+        .await
+        .unwrap();
+    let settling = crowded.then(|| {
+        let database = world.db.database();
+        tokio::spawn(async move {
+            loop {
+                for row in &crowd {
+                    let (user, planet) = (row.get::<_, i32>(0), row.get::<_, i32>(1));
+                    database
+                        .gameplay_planet_for_user(&user.to_string(), &planet.to_string())
+                        .await
+                        .unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    });
     let limit = Instant::now() + Duration::from_secs(seconds as u64 + 60);
     let left =
         format!("SELECT COUNT(*) FROM fleets WHERE id >= {first} AND arrival_resolved_at IS NULL");
@@ -133,7 +172,10 @@ async fn lateness(
         assert!(Instant::now() < limit, "{name}: fleets do not arrive");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    drop(program);
+    drop(programs);
+    if let Some(settling) = settling {
+        settling.abort();
+    }
     // A failed attempt costs a fleet half a minute or more.
     let failures = world
         .client
@@ -372,13 +414,19 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
     // The players above start about one flight a second for each 10,000, which
     // makes two arrivals and returns.
     for load in [(2, 1), (5, 1), (2, 10)] {
-        let alone = lateness(&world, seconds, load, None).await;
+        let alone = lateness(&world, seconds, load, None, false).await;
         for stage in ["transports", "automation"] {
-            let during = lateness(&world, seconds, load, Some(stage)).await;
+            let during = lateness(&world, seconds, load, Some(stage), false).await;
             assert!(
                 during < alone.max(f64::from(load.1)) + 2.0,
                 "{during} s late during a scan, {alone} s without"
             );
         }
+    }
+    for round in 1..=setting("ANTIABUSE_SCALE_ROUNDS", 1) {
+        let stage = ["transports", "automation"][round as usize % 2];
+        println!("round {round}");
+        let late = lateness(&world, seconds, (15, 1), Some(stage), true).await;
+        assert!(late < 25.0, "a fleet was put aside for {late} s");
     }
 }

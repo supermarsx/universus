@@ -391,8 +391,33 @@ async fn stuck_fleets(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
 ) -> Response {
+    let delayed = match state.database.delayed_fleets(None).await {
+        Ok(delayed) => delayed,
+        Err(cause) => return database_error(cause),
+    };
+    let delayed = delayed
+        .iter()
+        .filter(|fleet| {
+            staff
+                .access
+                .allows_in(Permission::FleetManage, fleet.universe_id)
+        })
+        .map(|fleet| {
+            json!({
+                "fleetId": fleet.fleet_id,
+                "universeId": fleet.universe_id,
+                "userId": fleet.user_id,
+                "missionType": fleet.mission_type,
+                "status": fleet.status,
+                "failedAttempts": fleet.failed_attempts,
+                "dueAtUnix": fleet.due_at_unix,
+                "nextAttemptAtUnix": fleet.next_attempt_at_unix,
+                "failure": fleet.reason,
+            })
+        })
+        .collect::<Vec<_>>();
     match state.database.stuck_fleets(None).await {
-        Ok(fleets) => ok(json!({"fleets": fleets
+        Ok(fleets) => ok(json!({"delayed": delayed, "fleets": fleets
             .iter()
             .filter(|fleet| {
                 staff.access.allows_in(Permission::FleetManage, fleet.universe_id)

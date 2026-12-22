@@ -20,6 +20,8 @@
 //! Every transaction locks the site before the queue row. That is what makes
 //! completion and cancellation exclude each other.
 
+use std::time::SystemTime;
+
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, Transaction};
 
@@ -50,6 +52,9 @@ const START_RETRY_SECONDS: i64 = 5 * 60;
 const LOCK_WAIT: &str = "SET LOCAL lock_timeout = '2s'";
 /// Queue times have no time zone, like `now()` stored into them.
 const CLOCK: &str = "clock_timestamp()::TIMESTAMP";
+/// The same, but never before the moment `$2` at which the order was found due.
+/// The clock of the server can step back a little in between.
+const CLOCK_SINCE_FOUND: &str = "GREATEST(clock_timestamp(), $2::TIMESTAMPTZ)::TIMESTAMP";
 
 const BUILDING_SOURCE: &str = "construction_queue q
      LEFT JOIN moons m
@@ -520,7 +525,7 @@ async fn process_queue(
         let due = client
             .query(
                 &format!(
-                    "SELECT {ORDER_KEY} FROM {source}
+                    "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
                      WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
                        AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
                        AND q.id <> ALL($2)
@@ -540,7 +545,7 @@ async fn process_queue(
         for row in due {
             let key = OrderKey::from_row(kind, &row);
             handled.push(key.id);
-            let settled = match settle_order(client, key).await {
+            let settled = match settle_order(client, key, row.get("found_at")).await {
                 Ok(settled) => settled,
                 Err(GameplayWriteError::Retryable(reason)) => {
                     // Someone else held the site. The next pass tries again.
@@ -585,8 +590,12 @@ async fn process_queue(
     Ok(())
 }
 
-/// Apply one due order in a transaction of its own.
-async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, GameplayWriteError> {
+/// Apply one order that was due at `found_at` in a transaction of its own.
+async fn settle_order(
+    client: &mut Client,
+    key: OrderKey,
+    found_at: SystemTime,
+) -> Result<Settled, GameplayWriteError> {
     let transaction = begin(client).await?;
     // This also closes the production interval at the old levels.
     let planet = lock_site(&transaction, key.user_id, key.site, None).await?;
@@ -594,7 +603,7 @@ async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, Gam
         // It started after the row was found.
         return Ok(Settled::Nothing);
     }
-    let Some(mut order) = lock_order(&transaction, key).await? else {
+    let Some(mut order) = lock_order_since(&transaction, key, Some(found_at)).await? else {
         return Ok(Settled::Nothing);
     };
     if order.status != "queued" || order.due <= order.delivered {
@@ -928,6 +937,15 @@ async fn lock_order(
     transaction: &Transaction<'_>,
     key: OrderKey,
 ) -> Result<Option<Order>, GameplayWriteError> {
+    lock_order_since(transaction, key, None).await
+}
+
+/// The same for an order that was already seen due at `found_at`.
+async fn lock_order_since(
+    transaction: &Transaction<'_>,
+    key: OrderKey,
+    found_at: Option<SystemTime>,
+) -> Result<Option<Order>, GameplayWriteError> {
     let [item, level, quantity, delivered] = key.kind.columns();
     let row = transaction
         .query_opt(
@@ -935,17 +953,17 @@ async fn lock_order(
                 "SELECT {item} AS item, {level} AS level, {quantity} AS quantity,
                         {delivered} AS delivered, q.status,
                         q.metal_cost, q.crystal_cost, q.deuterium_cost,
-                        q.end_time <= {CLOCK} AS finished,
-                        CASE WHEN q.end_time <= {CLOCK} THEN {quantity}
+                        q.end_time <= {CLOCK_SINCE_FOUND} AS finished,
+                        CASE WHEN q.end_time <= {CLOCK_SINCE_FOUND} THEN {quantity}
                              ELSE LEAST({quantity}, GREATEST({delivered}, FLOOR(
-                                 {quantity} * EXTRACT(EPOCH FROM {CLOCK} - q.start_time)
+                                 {quantity} * EXTRACT(EPOCH FROM {CLOCK_SINCE_FOUND} - q.start_time)
                                  / NULLIF(EXTRACT(EPOCH FROM q.end_time - q.start_time), 0)
                              )::BIGINT))
                         END AS due
                  FROM {} q WHERE q.id = $1 FOR UPDATE OF q",
                 key.kind.table()
             ),
-            &[&key.id],
+            &[&key.id, &found_at],
         )
         .await
         .map_err(map_write_db_error)?;

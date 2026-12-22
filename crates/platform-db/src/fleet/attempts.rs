@@ -6,6 +6,8 @@
 //! rolled back, so nothing was spent or handed over. A fleet on its way home
 //! has nowhere else to go; it is never dropped and is tried again every hour.
 
+use std::time::Duration;
+
 use game_fleet::FleetMissionType;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
@@ -62,6 +64,62 @@ impl Database {
             )
             .await
             .map(|updated| updated == 1)
+            .map_err(db_error_text)
+    }
+
+    /// How long until the phase of a claimed fleet is due. `None` if the claim is
+    /// no longer the current one.
+    pub(crate) async fn claimed_fleet_due_in(
+        &self,
+        worker_id: &str,
+        claim: &FleetMissionClaim,
+    ) -> DbResult<Option<Duration>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .query_opt(
+                "SELECT GREATEST(0, EXTRACT(EPOCH FROM phase_due_at - clock_timestamp()))::FLOAT8
+                        AS seconds
+                 FROM fleets
+                 WHERE id = $1 AND status = $2 AND phase_generation = $3
+                   AND claim_attempt = $4 AND resolution_owner = $5",
+                &[
+                    &claim.fleet_id,
+                    &claim.phase,
+                    &claim.generation,
+                    &claim.claim_attempt,
+                    &worker_id,
+                ],
+            )
+            .await
+            .map(|row| row.map(|row| Duration::from_secs_f64(row.get("seconds"))))
+            .map_err(db_error_text)
+    }
+
+    /// End a claim without a failure: whoever comes next may take the fleet as
+    /// soon as it is due.
+    pub(crate) async fn give_back_fleet(
+        &self,
+        worker_id: &str,
+        claim: &FleetMissionClaim,
+    ) -> DbResult<()> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .execute(
+                "UPDATE fleets
+                 SET resolution_owner = NULL, resolution_expires_at = NULL,
+                     resolution_started_at = NULL
+                 WHERE id = $1 AND status = $2 AND phase_generation = $3
+                   AND claim_attempt = $4 AND resolution_owner = $5",
+                &[
+                    &claim.fleet_id,
+                    &claim.phase,
+                    &claim.generation,
+                    &claim.claim_attempt,
+                    &worker_id,
+                ],
+            )
+            .await
+            .map(|_| ())
             .map_err(db_error_text)
     }
 

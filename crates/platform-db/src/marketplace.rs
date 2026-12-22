@@ -666,7 +666,8 @@ impl Database {
             let transaction = client.transaction().await?;
             let due = transaction
                 .query_opt(
-                    "SELECT id, universe_id, market_trader_is_gone(seller_id) AS gone
+                    "SELECT id, universe_id, market_trader_is_gone(seller_id) AS gone,
+                            universe_is_landing(universe_id) AS landing
                      FROM market_listings
                      WHERE id > $1 AND status = 'open'
                        AND (expires_at <= clock_timestamp() OR market_trader_is_gone(seller_id)
@@ -683,9 +684,12 @@ impl Database {
             last_id = due.get("id");
             let ended = async {
                 let listing = lock_listing(&transaction, last_id, due.get("universe_id")).await?;
-                let (status, reason) = if listing.expired {
+                let (gone, landing) = (due.get::<_, bool>("gone"), due.get::<_, bool>("landing"));
+                // Without another reason it was found because its time is over.
+                // The clock may have stepped back since.
+                let (status, reason) = if listing.expired || !(gone || landing) {
                     ("expired", "time")
-                } else if due.get("gone") {
+                } else if gone {
                     ("cancelled", "seller_unavailable")
                 } else {
                     ("cancelled", "universe_merge")
