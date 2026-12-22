@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::{text, Behaviour, Received, Reply, Server, SignedWebhook};
 
 const API_KEY: &str = "fake_adyen_key";
+const REPORT_KEY: &str = "fake_adyen_report_key";
 const ACCOUNT: &str = "FakeMerchantECOM";
 
 /// Adyen payment links and refunds as documented for Checkout API v72.
@@ -17,12 +18,29 @@ pub struct Adyen {
     base_url: String,
     links: BTreeMap<String, Value>,
     refunds: u32,
+    reports: BTreeMap<String, String>,
 }
 
 impl Behaviour for Adyen {
     const IDEMPOTENCY_HEADER: &'static str = "idempotency-key";
 
+    fn raw(&mut self, request: &Received) -> Option<Vec<u8>> {
+        match request.segments().as_slice() {
+            ["v72", "reports", "download", "MerchantAccount", ACCOUNT, name]
+                if request.header("x-api-key") == REPORT_KEY =>
+            {
+                self.reports
+                    .get(*name)
+                    .map(|report| report.clone().into_bytes())
+            }
+            _ => None,
+        }
+    }
+
     fn handle(&mut self, request: &Received) -> Reply {
+        if request.header("x-api-key") == REPORT_KEY {
+            return (404, error("905"));
+        }
         if request.header("x-api-key") != API_KEY {
             return (401, error("000"));
         }
@@ -86,6 +104,7 @@ impl Server<Adyen> {
             base_url: base_url.to_owned(),
             links: BTreeMap::new(),
             refunds: 0,
+            reports: BTreeMap::new(),
         })
         .await
     }
@@ -94,6 +113,7 @@ impl Server<Adyen> {
     pub fn settings(&self) -> Vec<(String, String)> {
         [
             ("ADYEN_API_KEY", API_KEY.to_owned()),
+            ("ADYEN_REPORT_API_KEY", REPORT_KEY.to_owned()),
             ("ADYEN_MERCHANT_ACCOUNT", ACCOUNT.to_owned()),
             (
                 "ADYEN_HMAC_KEYS",
@@ -112,6 +132,32 @@ impl Server<Adyen> {
         if let Some(link) = self.lock().behaviour.links.get_mut(link) {
             link["status"] = status.into();
         }
+    }
+
+    /// Puts a payment accounting report up for download. A line is record type,
+    /// payment, modification, order, modification's reference and amount.
+    pub fn publish_report(&self, name: &str, lines: &[(&str, &str, &str, &str, &str, &str)]) {
+        let report = Self::report(lines);
+        self.lock()
+            .behaviour
+            .reports
+            .insert(name.to_owned(), report);
+    }
+
+    pub fn report(lines: &[(&str, &str, &str, &str, &str, &str)]) -> String {
+        let mut report = String::from(
+            "Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,\
+             Booking Date,TimeZone,Main Currency,Main Amount,Record Type,\
+             Modification Merchant Reference,Modification Psp Reference\n",
+        );
+        for (kind, payment, modification, order, reference, amount) in lines {
+            let (amount, currency) = amount.split_once(' ').expect("an amount like 9.99 EUR");
+            report.push_str(&format!(
+                "Fake,{ACCOUNT},{payment},{order},visa,2026-12-21 10:00:00,CET,{currency},\
+                 {amount},{kind},{reference},{modification}\n"
+            ));
+        }
+        report
     }
 
     /// One notification item. `reference` is the payment's own for payments

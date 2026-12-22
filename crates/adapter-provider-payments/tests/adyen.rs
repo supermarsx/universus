@@ -291,3 +291,86 @@ async fn currencies_with_three_and_no_decimals() {
         assert_eq!(body["amount"]["value"], sent);
     }
 }
+
+/// Refunds and disputes come only by webhook. The report finds a lost one, and
+/// changes nothing where the webhook did arrive.
+#[tokio::test]
+async fn a_report_finds_lost_notices() {
+    let (fake, gateway) = shop().await;
+    let mut record = paid(&*gateway).await;
+    let mut refund = FakeAdyen::item(
+        "REFUND",
+        true,
+        "REFUND0000000009",
+        PAYMENT,
+        "u1-order.r1",
+        (300, "EUR"),
+        now(),
+    );
+    refund["originalReference"] = PAYMENT.into();
+    deliver(
+        &*gateway,
+        &mut record,
+        &FakeAdyen::webhook(vec![refund], KEY),
+    )
+    .await;
+    assert_eq!(record.retained(), money(699, "EUR"));
+
+    let name = "payments_accounting_report_2026_12_21.csv";
+    fake.publish_report(
+        name,
+        &[
+            ("Received", PAYMENT, "", "u1-order", "", "9.99 EUR"),
+            ("Authorised", PAYMENT, "", "u1-order", "", "9.99 EUR"),
+            (
+                "Refunded",
+                PAYMENT,
+                "REFUND0000000009",
+                "u1-order",
+                "u1-order.r1",
+                "-3.00 EUR",
+            ),
+            (
+                "Refunded",
+                PAYMENT,
+                "REFUND0000000010",
+                "u1-order",
+                "u1-order.r2",
+                "2.00 EUR",
+            ),
+            (
+                "Chargeback",
+                PAYMENT,
+                "DISPUTE000000001",
+                "u1-order",
+                "",
+                "1.00 EUR",
+            ),
+        ],
+    );
+    let ready = FakeAdyen::item("REPORT_AVAILABLE", true, name, "", "", (0, "EUR"), now());
+    let notices = gateway
+        .verify_webhook(
+            FakeAdyen::webhook(vec![ready], KEY).request(),
+            std::time::SystemTime::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(notices[0].report(), Some(name));
+    let updates = gateway.report(name).await.unwrap();
+    assert_eq!(updates.len(), 4);
+    for _ in 0..2 {
+        for update in &updates {
+            record.apply(update).unwrap();
+        }
+    }
+    assert_eq!(record.retained(), money(399, "EUR"));
+    assert_eq!(record.status(), PaymentStatus::Disputed);
+
+    let missing = gateway.report("payments_accounting_report_x.csv").await;
+    assert_eq!(
+        missing.unwrap_err(),
+        PaymentError::NotFound(Provider::Adyen)
+    );
+    assert!(gateway.report("../secret").await.is_err());
+}

@@ -52,6 +52,7 @@ const STATIC_ROUTES: &[&str] = &[
     "/api/communications/unsubscribe",
     "/api/webhooks/email",
     "/api/webhooks/sms",
+    "/api/webhooks/payments/:provider",
     "/assets/planets/:image",
 ];
 

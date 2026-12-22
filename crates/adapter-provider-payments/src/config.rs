@@ -186,6 +186,7 @@ impl Settings<'_> {
                         .map(Secret::new)
                         .collect(),
                     webhook_login,
+                    report_api_key: self.get("ADYEN_REPORT_API_KEY")?.map(Secret::new),
                     test_endpoint: self.test_endpoint("ADYEN_TEST_BASE_URL")?,
                 });
                 Arc::new(gateway.map_err(Off::Invalid)?)
@@ -333,6 +334,7 @@ mod tests {
                 ("PAYPAL_CLIENT_SECRET", "hidden"),
                 ("PAYPAL_WEBHOOK_IDS", "WEBHOOK1"),
                 ("ADYEN_API_KEY", "hidden"),
+                ("ADYEN_REPORT_API_KEY", "hidden"),
                 ("ADYEN_MERCHANT_ACCOUNT", "Shop"),
                 ("ADYEN_HMAC_KEYS", &"ab".repeat(32)),
                 ("ADYEN_WEBHOOK_USERNAME", "hidden"),

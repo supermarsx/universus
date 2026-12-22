@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::adyen_report::{is_report_name, updates};
 use crate::gateway::{
     check_record, checkout_of, idempotency_key, now_millis, refund_update, seconds, update, Subject,
 };
@@ -49,6 +50,8 @@ pub struct AdyenGateway {
     hmac_keys: Vec<HmacKey>,
     /// `user:password` of the webhook, if basic authentication is switched on.
     webhook_login: Option<Secret>,
+    /// The report server and the key of the report user.
+    reports: Option<(Http, HeaderValue)>,
     mode: Mode,
 }
 
@@ -59,6 +62,7 @@ pub(crate) struct AdyenConfig<'a> {
     pub merchant_account: String,
     pub hmac_keys: Vec<Secret>,
     pub webhook_login: Option<Secret>,
+    pub report_api_key: Option<Secret>,
     pub test_endpoint: Option<Endpoint>,
 }
 
@@ -72,6 +76,20 @@ impl std::fmt::Debug for HmacKey {
 
 impl AdyenGateway {
     pub(crate) fn new(config: AdyenConfig<'_>) -> Result<Self, &'static str> {
+        let report_endpoint = match (&config.test_endpoint, config.mode) {
+            (Some(endpoint), _) => endpoint.clone(),
+            (None, Mode::Test) => Endpoint::official("https://ca-test.adyen.com")?,
+            (None, Mode::Live) => Endpoint::official("https://ca-live.adyen.com")?,
+        };
+        let reports = config
+            .report_api_key
+            .map(|key| {
+                Ok::<_, &'static str>((
+                    Http::for_reports(P, report_endpoint)?,
+                    secret_header("", &key)?,
+                ))
+            })
+            .transpose()?;
         let endpoint = match (config.test_endpoint, config.mode) {
             (Some(_), Mode::Live) => return Err("live keys never go to a test address"),
             (Some(endpoint), Mode::Test) => endpoint,
@@ -106,6 +124,7 @@ impl AdyenGateway {
             merchant_account: config.merchant_account,
             hmac_keys,
             webhook_login: config.webhook_login,
+            reports,
             mode: config.mode,
         })
     }
@@ -282,6 +301,20 @@ impl<'a> Item<'a> {
             Money::from_wire_integer(P, self.value, self.currency)
                 .map_err(|_| WebhookError::Malformed("the amount"))
         };
+        // Adyen puts the file name where payments have their id. The address
+        // in the notice is not signed, so it is not used.
+        if self.event_code == "REPORT_AVAILABLE" {
+            return Ok(
+                (success && is_report_name(self.psp_reference)).then(|| Notice {
+                    provider: P,
+                    mode,
+                    event_key: Some(format!("REPORT_AVAILABLE:{}:true", self.psp_reference)),
+                    lookup: Lookup::default(),
+                    subject: Subject::Report(self.psp_reference.to_owned()),
+                    flags: Facts::default(),
+                }),
+            );
+        }
         let (order, refund_reference) = self.references();
         let mut facts = Facts::default();
         let payment = if self.original_reference.is_empty() {
@@ -583,6 +616,29 @@ impl PaymentGateway for AdyenGateway {
             RefundState::Pending,
         ))
     }
+
+    async fn report(&self, name: &str) -> Result<Vec<Update>, PaymentError> {
+        let Some((http, key)) = &self.reports else {
+            return Err(PaymentError::NotAllowedNow(
+                "ADYEN_REPORT_API_KEY is missing",
+            ));
+        };
+        if !is_report_name(name) {
+            return Err(PaymentError::InvalidRequest(
+                "not a payment accounting report",
+            ));
+        }
+        let mut call = Call::get(format!(
+            "/reports/download/MerchantAccount/{}/{name}",
+            id(&self.merchant_account)?
+        ));
+        call.headers.insert("x-api-key", key.clone());
+        self.read_report(&http.send_raw(&call).await?)
+    }
+
+    fn read_report(&self, file: &[u8]) -> Result<Vec<Update>, PaymentError> {
+        updates(file, &self.merchant_account, self.mode)
+    }
 }
 
 /// Signs one notification item in place, for tests.
@@ -632,6 +688,7 @@ mod tests {
             merchant_account: "TestMerchant".into(),
             hmac_keys: keys.iter().map(|key| Secret::new(*key)).collect(),
             webhook_login: None,
+            report_api_key: None,
             test_endpoint: None,
         })
         .unwrap()
@@ -699,6 +756,7 @@ mod tests {
                 merchant_account: "M".into(),
                 hmac_keys: vec![],
                 webhook_login: None,
+                report_api_key: None,
                 test_endpoint: None,
             })
         };

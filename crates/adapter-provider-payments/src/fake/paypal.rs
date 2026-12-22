@@ -1,17 +1,52 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::DateTime;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
+use rsa::pkcs8::EncodePrivateKey;
 use serde_json::{json, Value};
 
 use super::{text, Behaviour, Received, Reply, Server, SignedWebhook};
 
 const TOKEN: &str = "fake_access_token";
-const CERTIFICATE: &[u8] = include_bytes!("fixtures/paypal-test-cert.pem");
-const KEY: &[u8] = include_bytes!("fixtures/paypal-test-key.der");
-const OTHER_KEY: &[u8] = include_bytes!("fixtures/other-test-key.der");
+
+struct Signing {
+    certificate: Vec<u8>,
+    key: Vec<u8>,
+    /// A key that belongs to no certificate, for forged events.
+    other_key: Vec<u8>,
+}
+
+/// Made once per test process, so no key is ever stored in the repository.
+fn signing() -> &'static Signing {
+    static SIGNING: OnceLock<Signing> = OnceLock::new();
+    SIGNING.get_or_init(|| {
+        let key = rsa_key();
+        let pair = rcgen::KeyPair::from_pkcs8_der_and_sign_algo(
+            &key.as_slice().into(),
+            &rcgen::PKCS_RSA_SHA256,
+        )
+        .expect("a new RSA key signs certificates");
+        let certificate = rcgen::CertificateParams::new(vec!["fake.paypal.test".to_owned()])
+            .and_then(|parameters| parameters.self_signed(&pair))
+            .expect("a certificate for the fake");
+        Signing {
+            certificate: certificate.pem().into_bytes(),
+            key,
+            other_key: rsa_key(),
+        }
+    })
+}
+
+fn rsa_key() -> Vec<u8> {
+    rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
+        .and_then(|key| key.to_pkcs8_der().map_err(Into::into))
+        .expect("a new RSA key")
+        .as_bytes()
+        .to_vec()
+}
 
 /// PayPal Orders v2, Payments v2, Disputes v1 and the certificate store.
 pub type FakePayPal = Server<PayPal>;
@@ -32,7 +67,8 @@ impl Behaviour for PayPal {
     const IDEMPOTENCY_HEADER: &'static str = "paypal-request-id";
 
     fn raw(&mut self, request: &Received) -> Option<Vec<u8>> {
-        (request.path == "/v1/notifications/certs/CERT-fake-1").then(|| CERTIFICATE.to_vec())
+        (request.path == "/v1/notifications/certs/CERT-fake-1")
+            .then(|| signing().certificate.clone())
     }
 
     fn handle(&mut self, request: &Received) -> Reply {
@@ -252,7 +288,7 @@ impl Server<PayPal> {
 
     /// An event with this resource, signed for `webhook_id`.
     pub fn event(&self, kind: &str, resource: Value, webhook_id: &str, time: i64) -> SignedWebhook {
-        self.signed(kind, resource, webhook_id, time, KEY)
+        self.signed(kind, resource, webhook_id, time, &signing().key)
     }
 
     /// The same, signed by a key that does not belong to the certificate.
@@ -263,7 +299,7 @@ impl Server<PayPal> {
         webhook_id: &str,
         time: i64,
     ) -> SignedWebhook {
-        self.signed(kind, resource, webhook_id, time, OTHER_KEY)
+        self.signed(kind, resource, webhook_id, time, &signing().other_key)
     }
 
     fn signed(
