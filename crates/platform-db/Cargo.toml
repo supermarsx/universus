@@ -8,6 +8,7 @@ deadpool-postgres = "0.14"
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 serde_json = "1"
 game-economy = { path = "../game-economy" }
+game-acs = { path = "../game-acs" }
 game-alliance = { path = "../game-alliance" }
 game-chat = { path = "../game-chat" }
 game-combat = { path = "../game-combat" }

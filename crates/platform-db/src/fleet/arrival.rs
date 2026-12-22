@@ -7,6 +7,10 @@ use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
+use super::acs::{
+    cancel_empty_groups, complete_group, find_party, holding_fleets, lock_missions,
+    restricted_players,
+};
 use super::attempts::GaveUp;
 use super::colonize::resolve_colonization;
 use super::combat::resolve_combat_arrival;
@@ -24,10 +28,12 @@ use super::types::{
     ArrivalDisposition, ClaimedMission, FleetMissionClaim, FleetProcessResult, FleetWriteError,
     LocationState, SHIP_TYPES,
 };
-use crate::{lower_score_for_units, Database, DbResult};
+use crate::{alliance_attack_rule, lower_score_for_units, AttackRule, Database, DbResult};
 
 const MAX_FLEET_PROCESS_BATCH: usize = 1_000;
 const MAX_FLEET_LEASE_SECONDS: i64 = 15 * 60;
+/// Tries to lock everyone in a battle while more fleets come to it.
+const MAX_PARTY_LOOKS: usize = 5;
 
 impl Database {
     pub async fn claim_due_fleet_missions(
@@ -101,6 +107,7 @@ impl Database {
     ) -> DbResult<FleetProcessResult> {
         let mut result = FleetProcessResult::default();
         self.count_lost_fleet_attempts(limit, &mut result).await?;
+        self.close_empty_groups().await?;
         let claims = self
             .claim_due_fleet_missions(worker_id, limit, lease_seconds)
             .await?;
@@ -134,6 +141,13 @@ impl Database {
             }
         }
         Ok(result)
+    }
+
+    async fn close_empty_groups(&self) -> DbResult<()> {
+        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let transaction = client.transaction().await.map_err(db_error_text)?;
+        cancel_empty_groups(&transaction).await?;
+        transaction.commit().await.map_err(db_error_text)
     }
 
     /// One full attempt at a claimed phase. The start is committed first, so an
@@ -222,132 +236,244 @@ impl Database {
         claim: &FleetMissionClaim,
     ) -> DbResult<Option<&'static str>> {
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let transaction = client.transaction().await.map_err(db_error_text)?;
-        let Some(row) = transaction
-            .query_opt(
-                "SELECT id, universe_id, user_id, mission_type, status,
-                        origin_kind, origin_planet_id, origin_moon_id,
-                        target_kind, target_planet_id, target_moon_id, target_owner_id,
-                        origin_galaxy, origin_system, origin_position,
-                        target_galaxy, target_system, target_position, acs_group_id,
-                        duration_seconds, hold_seconds,
-                        applied_cargo_multiplier_milli,
-                        cargo_metal, cargo_crystal, cargo_deuterium,
-                        EXTRACT(EPOCH FROM returns_at)::BIGINT AS returns_at_unix,
-                        phase_generation, claim_attempt, resolution_seed
-                 FROM fleets
-                 WHERE id = $1 AND universe_id = $2 AND user_id = $3
-                   AND status = $4 AND phase_generation = $5
-                   AND claim_attempt = $6 AND resolution_owner = $7
-                   AND resolution_expires_at > clock_timestamp()
-                   AND phase_due_at <= clock_timestamp()
-                 FOR UPDATE",
-                &[
-                    &claim.fleet_id,
-                    &claim.universe_id,
-                    &claim.user_id,
-                    &claim.phase,
-                    &claim.generation,
-                    &claim.claim_attempt,
-                    &worker_id,
-                ],
-            )
-            .await
-            .map_err(db_error_text)?
+        for _ in 0..MAX_PARTY_LOOKS {
+            let transaction = client.transaction().await.map_err(db_error_text)?;
+            if let Some(phase) = process_phase(&transaction, worker_id, claim).await? {
+                transaction.commit().await.map_err(db_error_text)?;
+                return Ok(phase);
+            }
+            transaction.rollback().await.map_err(db_error_text)?;
+        }
+        Err("the fleets of this battle kept changing".to_string())
+    }
+}
+
+/// Whether the claim is still the current one. The caller holds the fleet.
+async fn claim_is_current(
+    transaction: &Transaction<'_>,
+    worker_id: &str,
+    claim: &FleetMissionClaim,
+) -> DbResult<bool> {
+    transaction
+        .query_opt(
+            "SELECT id FROM fleets
+             WHERE id = $1 AND universe_id = $2 AND user_id = $3
+               AND status = $4 AND phase_generation = $5
+               AND claim_attempt = $6 AND resolution_owner = $7
+               AND resolution_expires_at > clock_timestamp()
+               AND phase_due_at <= clock_timestamp()",
+            &[
+                &claim.fleet_id,
+                &claim.universe_id,
+                &claim.user_id,
+                &claim.phase,
+                &claim.generation,
+                &claim.claim_attempt,
+                &worker_id,
+            ],
+        )
+        .await
+        .map(|row| row.is_some())
+        .map_err(db_error_text)
+}
+
+/// Resolve a claimed phase, for a battle together with all that take part. The
+/// outer `None` means that another fleet has come into it meanwhile: roll back
+/// and look again. The inner one means that the claim is no longer good.
+async fn process_phase(
+    transaction: &Transaction<'_>,
+    worker_id: &str,
+    claim: &FleetMissionClaim,
+) -> DbResult<Option<Option<&'static str>>> {
+    let party = find_party(transaction, claim).await?;
+    let mut missions = lock_missions(transaction, &party.fleet_ids).await?;
+    if !claim_is_current(transaction, worker_id, claim).await? {
+        return Ok(Some(None));
+    }
+    let Some(at) = missions
+        .iter()
+        .position(|mission| mission.id == claim.fleet_id)
+    else {
+        return Ok(Some(None));
+    };
+    if claim.phase == "outbound" && missions[at].acs_group_id != party.group_id {
+        // Its owner has just opened a joint attack with it.
+        return Ok(None);
+    }
+
+    let target_owner = target_owner_now(transaction, &missions[at]).await?;
+    let mut players = missions
+        .iter()
+        .map(|mission| mission.user_id)
+        .collect::<Vec<_>>();
+    players.extend(target_owner);
+    lock_delivery(transaction, &missions[at], &mut players).await?;
+    lock_players(transaction, &players)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    if claim.phase == "outbound" && is_battle(missions[at].mission_type) {
+        // Whoever was recalled before its row was locked is not there any more.
+        let (attackers, others) = missions
+            .into_iter()
+            .partition::<Vec<_>, _>(|mission| mission.status == "outbound");
+        let holders = others
+            .into_iter()
+            .filter(|mission| mission.status == "holding")
+            .collect();
+        let Some(ends) = resolve_attack(
+            transaction,
+            attackers,
+            holders,
+            party.group_id,
+            target_owner,
+        )
+        .await?
         else {
-            transaction.commit().await.map_err(db_error_text)?;
             return Ok(None);
         };
-        let seed = row.get::<_, Vec<u8>>("resolution_seed");
-        let resolution_seed: [u8; 32] = seed
-            .try_into()
-            .map_err(|_| "fleet resolution seed is not exactly 32 bytes".to_string())?;
-        let ship_rows = transaction
-            .query(
-                "SELECT ship_type, current_count FROM fleet_mission_ships
-                 WHERE fleet_id = $1 ORDER BY ship_type FOR UPDATE",
-                &[&claim.fleet_id],
-            )
-            .await
-            .map_err(db_error_text)?;
-        let mut mission = ClaimedMission {
-            id: row.get("id"),
-            universe_id: row.get("universe_id"),
-            user_id: row.get("user_id"),
-            mission_type: row
-                .get::<_, String>("mission_type")
-                .parse()
-                .map_err(|error: String| error)?,
-            status: row.get("status"),
-            origin_kind: row.get("origin_kind"),
-            origin_planet_id: row.get("origin_planet_id"),
-            origin_moon_id: row.get("origin_moon_id"),
-            origin_galaxy: row.get("origin_galaxy"),
-            origin_system: row.get("origin_system"),
-            origin_position: row.get("origin_position"),
-            target_kind: row
-                .get::<_, String>("target_kind")
-                .parse()
-                .map_err(|error: String| error)?,
-            target_planet_id: row.get("target_planet_id"),
-            target_moon_id: row.get("target_moon_id"),
-            target_owner_id: row.get("target_owner_id"),
-            target_galaxy: row.get("target_galaxy"),
-            target_system: row.get("target_system"),
-            target_position: row.get("target_position"),
-            acs_group_id: row.get("acs_group_id"),
-            duration_seconds: row.get("duration_seconds"),
-            hold_seconds: row.get("hold_seconds"),
-            cargo_multiplier_milli: row.get("applied_cargo_multiplier_milli"),
-            cargo_metal: row.get("cargo_metal"),
-            cargo_crystal: row.get("cargo_crystal"),
-            cargo_deuterium: row.get("cargo_deuterium"),
-            returns_at_unix: row.get("returns_at_unix"),
-            generation: row.get("phase_generation"),
-            claim_attempt: row.get("claim_attempt"),
-            resolution_seed,
-            ships: ship_rows
-                .iter()
-                .map(|ship| (ship.get("ship_type"), ship.get("current_count")))
-                .collect(),
-        };
-
-        let target_owner = target_owner_now(&transaction, &mission).await?;
-        let mut players = vec![mission.user_id];
-        players.extend(target_owner);
-        lock_delivery(&transaction, &mission, &mut players).await?;
-        lock_players(&transaction, &players)
-            .await
-            .map_err(|error| error.to_string())?;
-
-        let processed_phase = match mission.status.as_str() {
-            "outbound" => {
-                let disposition =
-                    resolve_fleet_arrival(&transaction, &mut mission, target_owner).await?;
-                persist_disposition(&transaction, &mission, worker_id, disposition).await?;
-                "arrival"
-            }
-            "holding" => {
-                let disposition = if mission.mission_type == FleetMissionType::Expedition {
-                    resolve_expedition(&transaction, &mission).await?
-                } else {
-                    ArrivalDisposition::Returning(serde_json::json!({
-                        "mission": mission.mission_type.as_str(),
-                        "holdSeconds": mission.hold_seconds
-                    }))
-                };
-                persist_disposition(&transaction, &mission, worker_id, disposition).await?;
-                "arrival"
-            }
-            "returning" => {
-                restore_returning_fleet(&transaction, &mission, worker_id).await?;
-                "return"
-            }
-            _ => return Err("claimed fleet has a terminal or unknown phase".to_string()),
-        };
-        transaction.commit().await.map_err(db_error_text)?;
-        Ok(Some(processed_phase))
+        for (mission, disposition) in ends {
+            let lease = (mission.id == claim.fleet_id).then_some(worker_id);
+            persist_disposition(transaction, &mission, lease, disposition).await?;
+        }
+        return Ok(Some(Some("arrival")));
     }
+
+    let mut mission = missions.swap_remove(at);
+    let processed_phase = match mission.status.as_str() {
+        "outbound" => {
+            let disposition =
+                resolve_fleet_arrival(transaction, &mut mission, target_owner).await?;
+            persist_disposition(transaction, &mission, Some(worker_id), disposition).await?;
+            "arrival"
+        }
+        "holding" => {
+            let disposition = if mission.mission_type == FleetMissionType::Expedition {
+                resolve_expedition(transaction, &mission).await?
+            } else {
+                ArrivalDisposition::Returning(serde_json::json!({
+                    "mission": mission.mission_type.as_str(),
+                    "holdSeconds": mission.hold_seconds
+                }))
+            };
+            persist_disposition(transaction, &mission, Some(worker_id), disposition).await?;
+            "arrival"
+        }
+        "returning" => {
+            restore_returning_fleet(transaction, &mission, worker_id).await?;
+            "return"
+        }
+        _ => return Err("claimed fleet has a terminal or unknown phase".to_string()),
+    };
+    Ok(Some(Some(processed_phase)))
+}
+
+const fn is_battle(mission_type: FleetMissionType) -> bool {
+    matches!(
+        mission_type,
+        FleetMissionType::Attack
+            | FleetMissionType::AcsAttack
+            | FleetMissionType::AcsJoin
+            | FleetMissionType::Destroy
+    )
+}
+
+/// The arrival of an attack: one fleet, or all fleets of a joint attack that are
+/// still on their way, the leader first. Every fleet whose phase ends comes back
+/// with its end. `None` if ships came to hold at the target meanwhile.
+async fn resolve_attack(
+    transaction: &Transaction<'_>,
+    mut attackers: Vec<ClaimedMission>,
+    holders: Vec<ClaimedMission>,
+    group_id: Option<i32>,
+    target_owner: Option<i32>,
+) -> DbResult<Option<Vec<(ClaimedMission, ArrivalDisposition)>>> {
+    if let Some(group_id) = group_id {
+        complete_group(transaction, group_id).await?;
+    }
+    let mut ends = Vec::with_capacity(attackers.len() + holders.len());
+    let mut moon_gone = false;
+    for mission in &mut attackers {
+        moon_gone = redirect_from_destroyed_moon(transaction, mission).await?;
+    }
+    let Some(lead) = attackers.first() else {
+        return Err("an attack without a fleet".to_string());
+    };
+    let destroys = lead.mission_type == FleetMissionType::Destroy;
+    if destroys && moon_gone {
+        let end = report_missing_moon(transaction, lead).await?;
+        return Ok(Some(vec![(attackers.swap_remove(0), end)]));
+    }
+    let lead_id = lead.id;
+    let target = match locate_target(transaction, lead, target_owner).await? {
+        Ok(target) => target,
+        Err(reason) => {
+            for mission in attackers {
+                let end = turn_back(transaction, &mission, target_owner, reason).await?;
+                ends.push((mission, end));
+            }
+            return Ok(Some(ends));
+        }
+    };
+    // The target and its owner are locked, so nobody else can begin to hold now.
+    let locked = holders.iter().map(|holder| holder.id).collect();
+    if !holding_fleets(transaction, lead_id)
+        .await?
+        .is_subset(&locked)
+    {
+        return Ok(None);
+    }
+
+    let players = attackers
+        .iter()
+        .chain(&holders)
+        .map(|mission| mission.user_id)
+        .collect::<Vec<_>>();
+    let restricted = restricted_players(transaction, &players).await?;
+    // ACS-009: whoever may not fight flies home, and the others go on. A fleet
+    // that attacks alone is not asked again on arrival.
+    let mut fighting = Vec::with_capacity(attackers.len());
+    for mission in attackers {
+        let refusal = if group_id.is_none() {
+            None
+        } else if restricted.contains(&mission.user_id) {
+            Some(TurnBack::Restricted)
+        } else if alliance_attack_rule(transaction, mission.user_id, target.owner_id)
+            .await
+            .map_err(|error| error.to_string())?
+            != AttackRule::Allowed
+        {
+            Some(TurnBack::Allied)
+        } else {
+            None
+        };
+        match refusal {
+            Some(reason) => {
+                let end = turn_back(transaction, &mission, target_owner, reason).await?;
+                ends.push((mission, end));
+            }
+            None => fighting.push(mission),
+        }
+    }
+    if fighting.is_empty() {
+        return Ok(Some(ends));
+    }
+    let mut defending = Vec::with_capacity(holders.len());
+    for mission in holders {
+        if restricted.contains(&mission.user_id) {
+            let end = turn_back(transaction, &mission, target_owner, TurnBack::Restricted).await?;
+            ends.push((mission, end));
+        } else if fighting
+            .iter()
+            .all(|attacker| attacker.user_id != mission.user_id)
+        {
+            defending.push(mission);
+        }
+        // Ships do not fight those of their own owner, who left the alliance
+        // since they came. They stay out of it.
+    }
+    ends.extend(resolve_combat_arrival(transaction, fighting, defending, &target, destroys).await?);
+    Ok(Some(ends))
 }
 
 /// Owner of the target planet, read before anything but the fleet is locked.
@@ -375,6 +501,10 @@ enum TurnBack {
     ChangedHands,
     /// Its owner is in vacation (VAC-004).
     Protected,
+    /// The owner of the fleet may not take part (ACS-009).
+    Restricted,
+    /// The owner of the fleet is now allied with the target (ACS-009).
+    Allied,
 }
 
 impl TurnBack {
@@ -383,6 +513,8 @@ impl TurnBack {
             Self::Gone => "target_gone",
             Self::ChangedHands => "target_changed_hands",
             Self::Protected => "target_protected",
+            Self::Restricted => "account_restricted",
+            Self::Allied => "target_allied",
         }
     }
 }
@@ -456,6 +588,8 @@ async fn turn_back(
         TurnBack::Gone => "The target no longer exists. Your fleet is returning.",
         TurnBack::ChangedHands => "The target has a new owner. Your fleet is returning.",
         TurnBack::Protected => "The target is protected. Your fleet is returning.",
+        TurnBack::Restricted => "Your account cannot take part now. Your fleet is returning.",
+        TurnBack::Allied => "The target is now an ally. Your fleet is returning.",
     };
     notify_fleet_owner(
         transaction,
@@ -561,10 +695,7 @@ async fn resolve_fleet_arrival(
         _ => {}
     }
 
-    let moon_gone = redirect_from_destroyed_moon(transaction, mission).await?;
-    if moon_gone && mission.mission_type == FleetMissionType::Destroy {
-        return report_missing_moon(transaction, mission).await;
-    }
+    redirect_from_destroyed_moon(transaction, mission).await?;
     let target = match locate_target(transaction, mission, target_owner).await? {
         Ok(target) => target,
         Err(reason) => return turn_back(transaction, mission, target_owner, reason).await,
@@ -635,17 +766,17 @@ async fn resolve_fleet_arrival(
             })))
         }
         FleetMissionType::Espionage => resolve_espionage(transaction, mission, &target).await,
-        FleetMissionType::Attack | FleetMissionType::AcsAttack | FleetMissionType::AcsJoin => {
-            resolve_combat_arrival(transaction, mission, &target, false).await
-        }
-        FleetMissionType::Destroy => {
-            resolve_combat_arrival(transaction, mission, &target, true).await
-        }
         FleetMissionType::AcsDefend => Ok(ArrivalDisposition::Holding(serde_json::json!({
             "mission": "acs_defend",
             "holdSeconds": mission.hold_seconds,
             "orbitEndsAt": mission.returns_at_unix - mission.duration_seconds
         }))),
+        FleetMissionType::Attack
+        | FleetMissionType::AcsAttack
+        | FleetMissionType::AcsJoin
+        | FleetMissionType::Destroy => {
+            Err("attacks are resolved with all who take part".to_string())
+        }
         FleetMissionType::Colonize | FleetMissionType::Harvest | FleetMissionType::Expedition => {
             Err("mission has no planet or moon as its target".to_string())
         }
@@ -656,11 +787,13 @@ async fn resolve_fleet_arrival(
 }
 
 /// End an arrival or a stay: the one transition of the phase, which fails if
-/// the lease or the generation is no longer ours.
+/// the lease or the generation is no longer ours. A stay that is cut short
+/// ends now, and the flight home begins. A fleet that is only drawn into
+/// the battle of another has no lease; its row has been locked since it was read.
 async fn persist_disposition(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
-    worker_id: &str,
+    lease: Option<&str>,
     disposition: ArrivalDisposition,
 ) -> DbResult<()> {
     let held = mission.status == "holding";
@@ -701,7 +834,10 @@ async fn persist_disposition(
                  phase_generation = fleet.phase_generation + 1,
                  resolution_owner = NULL, resolution_expires_at = NULL
              FROM (SELECT id, clock_timestamp() AS now,
-                          CASE WHEN returns_at > arrives_at THEN returns_at
+                          CASE WHEN status = 'holding' AND phase_due_at > clock_timestamp()
+                               THEN clock_timestamp()
+                                    + make_interval(secs => duration_seconds::DOUBLE PRECISION)
+                               WHEN returns_at > arrives_at THEN returns_at
                                ELSE clock_timestamp()
                                     + make_interval(secs => duration_seconds::DOUBLE PRECISION)
                           END AS home_at
@@ -709,14 +845,15 @@ async fn persist_disposition(
              WHERE fleet.id = moment.id AND fleet.universe_id = $2
                AND fleet.status = $8
                AND fleet.phase_generation = $3 AND fleet.claim_attempt = $4
-               AND fleet.resolution_owner = $5
-               AND fleet.resolution_expires_at > clock_timestamp()",
+               AND ($5::TEXT IS NULL
+                    OR (fleet.resolution_owner = $5
+                        AND fleet.resolution_expires_at > clock_timestamp()))",
             &[
                 &mission.id,
                 &mission.universe_id,
                 &mission.generation,
                 &mission.claim_attempt,
-                &worker_id,
+                &lease,
                 &status,
                 &Json(&result),
                 &mission.status,

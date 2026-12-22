@@ -9,8 +9,8 @@ use axum::{Extension, Json, Router};
 use game_combat::{try_simulate_combat, CombatInput};
 use game_fleet::{calculate_movement, FleetMovementInput, FleetMovementResult};
 use platform_db::{
-    Database, FleetLaunchInput, FleetMissionEventRow, FleetMissionRow, FleetPreview,
-    FleetSourceKind, FleetWriteError,
+    Database, FleetLaunchInput, FleetMissionEventRow, FleetMissionRow, FleetPlace, FleetPreview,
+    FleetSourceKind, FleetWriteError, IncomingAttack,
 };
 use serde::Deserialize;
 
@@ -24,39 +24,39 @@ use crate::response::{bad_request, conflict, not_found, service_unavailable, suc
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FleetSendRequest {
+pub(super) struct FleetSendRequest {
     /// Needed to send. A preview changes nothing and may leave it out.
     #[serde(default)]
-    command_id: String,
-    mission: String,
+    pub(super) command_id: String,
+    pub(super) mission: String,
     #[serde(default = "default_source_kind")]
-    source_kind: String,
-    origin_planet_id: String,
+    pub(super) source_kind: String,
+    pub(super) origin_planet_id: String,
     #[serde(default)]
-    origin_moon_id: Option<String>,
-    target_kind: String,
-    target_galaxy: i32,
-    target_system: i32,
-    target_position: i32,
-    ships: Vec<FleetSendShip>,
+    pub(super) origin_moon_id: Option<String>,
+    pub(super) target_kind: String,
+    pub(super) target_galaxy: i32,
+    pub(super) target_system: i32,
+    pub(super) target_position: i32,
+    pub(super) ships: Vec<FleetSendShip>,
     #[serde(default)]
-    cargo: FleetCargoRequest,
+    pub(super) cargo: FleetCargoRequest,
     #[serde(default = "default_speed_percent")]
-    speed_percent: i32,
+    pub(super) speed_percent: i32,
     #[serde(default)]
-    hold_seconds: i64,
+    pub(super) hold_seconds: i64,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FleetSendShip {
+pub(super) struct FleetSendShip {
     ship_type: String,
     count: i64,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FleetCargoRequest {
+pub(super) struct FleetCargoRequest {
     #[serde(default)]
     metal: i64,
     #[serde(default)]
@@ -65,17 +65,18 @@ struct FleetCargoRequest {
     deuterium: i64,
 }
 
-fn default_source_kind() -> String {
+pub(super) fn default_source_kind() -> String {
     "planet".to_string()
 }
 
-fn default_speed_percent() -> i32 {
+pub(super) fn default_speed_percent() -> i32 {
     100
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/combat/simulate", ActorPolicy::Player),
     rule!("GET", "/api/fleet", ActorPolicy::Player),
+    rule!("GET", "/api/fleet/incoming", ActorPolicy::Player),
     rule!("GET", "/api/fleet/:fleet_id", ActorPolicy::Player),
     rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
     rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
@@ -117,6 +118,7 @@ pub fn router() -> Router {
         .route("/api/fleet/movement", post(fleet_movement_handler))
         .route("/api/fleet/move", post(fleet_move_handler))
         .route("/api/fleet", get(list_fleets_handler))
+        .route("/api/fleet/incoming", get(incoming_handler))
         .route("/api/fleet/:fleet_id", get(get_fleet_handler))
         .route("/api/fleet/:fleet_id/events", get(get_fleet_events_handler))
         .route("/api/fleet/:fleet_id/recall", post(recall_fleet_handler))
@@ -191,6 +193,51 @@ async fn list_fleets_handler(
         }
         Err(_) => repository_unavailable(),
     }
+}
+
+/// Hostile fleets on their way (FLT-021), without ships, cargo, mission or sender.
+async fn incoming_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return bad_request("Fleet actions require a universe-scoped session");
+    };
+    match database
+        .incoming_attacks_for_user(&user.user_id, universe_id)
+        .await
+    {
+        Ok(attacks) => success(serde_json::json!({
+            "now": unix_now(),
+            "attacks": attacks.iter().map(incoming_payload).collect::<Vec<_>>()
+        })),
+        Err(_) => repository_unavailable(),
+    }
+}
+
+fn incoming_payload(attack: &IncomingAttack) -> serde_json::Value {
+    let place = |place: &FleetPlace| {
+        serde_json::json!({
+            "kind": place.kind,
+            "galaxy": place.galaxy,
+            "system": place.system,
+            "position": place.position
+        })
+    };
+    let fleets = attack
+        .fleets
+        .iter()
+        .map(|(id, origin)| serde_json::json!({"fleetId": id.to_string(), "origin": place(origin)}))
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "arrivesAt": attack.arrives_at_unix,
+        "target": place(&attack.target),
+        "ownTarget": attack.own_target,
+        "fleets": fleets
+    })
 }
 
 async fn get_fleet_handler(
@@ -300,7 +347,7 @@ async fn preview_fleet_handler(
     }
 }
 
-fn launch_input(
+pub(super) fn launch_input(
     user_id: String,
     universe_id: i64,
     input: FleetSendRequest,
@@ -343,11 +390,12 @@ fn launch_input(
     })
 }
 
-fn preview_payload(preview: &FleetPreview) -> serde_json::Value {
+pub(super) fn preview_payload(preview: &FleetPreview) -> serde_json::Value {
     serde_json::json!({
         "now": preview.now_unix,
         "arrivesAt": preview.arrives_at_unix,
         "returnsAt": preview.returns_at_unix,
+        "latestDepartureAt": preview.latest_departure_unix,
         "distance": preview.distance,
         "fleetSpeed": preview.fleet_speed,
         "durationSeconds": preview.duration_seconds,
@@ -358,7 +406,7 @@ fn preview_payload(preview: &FleetPreview) -> serde_json::Value {
     })
 }
 
-fn fleet_payload(fleet: FleetMissionRow, now: i64, detailed: bool) -> serde_json::Value {
+pub(super) fn fleet_payload(fleet: FleetMissionRow, now: i64, detailed: bool) -> serde_json::Value {
     let total_ships = fleet.ships.values().copied().sum::<i64>();
     let ships = fleet
         .ships
@@ -376,6 +424,7 @@ fn fleet_payload(fleet: FleetMissionRow, now: i64, detailed: bool) -> serde_json
         "destination": format!("[{}:{}:{}]", fleet.target_galaxy, fleet.target_system, fleet.target_position),
         "originKind": fleet.origin_kind,
         "targetKind": fleet.target_kind,
+        "groupId": fleet.acs_group_id,
         "departedAt": fleet.departed_at_unix,
         "arrivesAt": fleet.arrives_at_unix,
         "returnsAt": fleet.returns_at_unix,
@@ -436,7 +485,7 @@ fn canonical_ship_type(value: &str) -> Option<&'static str> {
     }
 }
 
-fn fleet_error_response(error: FleetWriteError) -> Response {
+pub(super) fn fleet_error_response(error: FleetWriteError) -> Response {
     match error {
         FleetWriteError::NotFound => not_found("Fleet source or target not found"),
         FleetWriteError::IdempotencyConflict => conflict(&error.to_string()),
@@ -453,6 +502,11 @@ fn fleet_error_response(error: FleetWriteError) -> Response {
             })),
         )
             .into_response(),
+        FleetWriteError::EmailUnverified => crate::auth_guard::refusal(
+            StatusCode::FORBIDDEN,
+            "email_unverified",
+            &error.to_string(),
+        ),
         FleetWriteError::Restricted
         | FleetWriteError::VacationMode
         | FleetWriteError::Invalid(_)
@@ -463,11 +517,11 @@ fn fleet_error_response(error: FleetWriteError) -> Response {
     }
 }
 
-fn repository_unavailable() -> Response {
+pub(super) fn repository_unavailable() -> Response {
     service_unavailable("Fleet repository is unavailable")
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| {

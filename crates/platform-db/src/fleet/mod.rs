@@ -5,15 +5,17 @@
 //! protected by persisted leases, generation checks, exact-once markers, and
 //! an append-only event timeline.
 
-mod acs;
+pub(crate) mod acs;
 pub(crate) mod arrival;
 pub(crate) mod attempts;
 mod colonize;
 mod combat;
 pub(crate) mod config;
+mod depot;
 mod espionage;
 mod expedition;
 mod harvest;
+mod incoming;
 pub(crate) mod launch;
 mod missions;
 mod moon_hooks;
@@ -37,11 +39,15 @@ pub use combat::*;
 #[allow(unused_imports)]
 pub use config::*;
 #[allow(unused_imports)]
+pub use depot::*;
+#[allow(unused_imports)]
 pub use espionage::*;
 #[allow(unused_imports)]
 pub use expedition::*;
 #[allow(unused_imports)]
 pub use harvest::*;
+#[allow(unused_imports)]
+pub use incoming::*;
 #[allow(unused_imports)]
 pub use launch::*;
 #[allow(unused_imports)]

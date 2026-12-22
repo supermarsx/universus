@@ -204,7 +204,8 @@ const MESSAGE_COLUMNS: &str = "message.id, message.message_type, message.subject
     COALESCE(battle.planet_system, strike.target_system, spy.target_system) AS system,
     COALESCE(battle.planet_position, strike.target_position, spy.target_position) AS position,
     CASE WHEN COALESCE(battle.id, strike.id) IS NULL THEN NULL
-         WHEN COALESCE(battle.attacker_id, strike.attacker_id) = $1 THEN 'attacker'
+         WHEN battle.id IS NOT NULL THEN combat_report_side(battle.id, $1)
+         WHEN strike.attacker_id = $1 THEN 'attacker'
          ELSE 'defender' END AS role,
     battle.winner, strike.outcome";
 
@@ -212,7 +213,7 @@ const MESSAGE_SOURCE: &str = "FROM messages AS message
     LEFT JOIN users AS other ON other.id = CASE WHEN message.to_user_id = $1
         THEN message.from_user_id ELSE message.to_user_id END
     LEFT JOIN combat_reports AS battle ON battle.id = message.combat_report_id
-        AND (battle.attacker_id = $1 OR battle.defender_id = $1)
+        AND battle.id IN (SELECT combat_reports_readable_by($1))
     LEFT JOIN missile_attacks AS strike ON strike.id = message.missile_attack_id
         AND $1 IN (SELECT missile_report_readers(strike))
     LEFT JOIN espionage_reports AS spy ON spy.id = message.espionage_report_id

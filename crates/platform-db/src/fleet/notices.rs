@@ -53,6 +53,7 @@ pub(crate) enum NoticeSubject {
     Fleet(i32),
     CombatReport(i32),
     EspionageReport(i32),
+    JointAttack(i32),
 }
 
 pub(crate) struct Notice<'a> {
@@ -78,6 +79,7 @@ pub(crate) async fn notify_player(
         NoticeSubject::Fleet(id) => ("fleet", id),
         NoticeSubject::CombatReport(id) => ("combat_report", id),
         NoticeSubject::EspionageReport(id) => ("espionage_report", id),
+        NoticeSubject::JointAttack(id) => ("acs_group", id),
     };
     notify(
         transaction,

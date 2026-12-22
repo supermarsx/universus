@@ -6,7 +6,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
 use platform_db::{
-    CombatReportRow, CombatReportSide, CombatReportSummaryRow, Database, EspionageReportRow,
+    CombatReportParticipant, CombatReportRow, CombatReportSide, CombatReportSummaryRow, Database,
+    EspionageReportRow,
 };
 use serde::Deserialize;
 
@@ -163,10 +164,35 @@ fn combat_payload(report: &CombatReportRow) -> serde_json::Value {
     let mut payload = combat_summary(&report.summary);
     payload["attacker"] = side_payload(&report.attacker);
     payload["defender"] = side_payload(&report.defender);
+    payload["participants"] = report
+        .participants
+        .iter()
+        .map(participant_payload)
+        .collect();
     payload["rounds"] = report.rounds.clone();
     payload["defensesRebuilt"] = serde_json::json!(report.defense_rebuilt);
     payload["moonCreation"] = serde_json::json!(report.moon_creation);
     payload["moonDestruction"] = serde_json::json!(report.moon_destruction);
+    payload
+}
+
+/// What the report shows of everyone (CMB-017). In a joint attack the reader's own
+/// row has the share of the loot.
+fn participant_payload(part: &CombatReportParticipant) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "side": part.side,
+        "slot": part.slot,
+        "playerId": part.user_id,
+        "username": part.username,
+        "technology": part.technology,
+        "forces": part.forces,
+        "losses": part.losses,
+        "rebuilt": part.rebuilt
+    });
+    if let Some([metal, crystal, deuterium]) = part.own_loot {
+        payload["ownLoot"] =
+            serde_json::json!({"metal": metal, "crystal": crystal, "deuterium": deuterium});
+    }
     payload
 }
 

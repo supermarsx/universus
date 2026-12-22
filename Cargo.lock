@@ -2100,10 +2100,6 @@ dependencies = [
 [[package]]
 name = "game-acs"
 version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "game-alliance"
@@ -3847,6 +3843,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "deadpool-postgres",
+ "game-acs",
  "game-alliance",
  "game-chat",
  "game-combat",
