@@ -39,7 +39,8 @@ async fn full_planet(db: &TestDatabase, player: &Actor) -> i32 {
     db.client()
         .await
         .query_one(
-            "UPDATE planets SET metal = 1000000, crystal = 1000000, deuterium = 1000000
+            "UPDATE planets SET metal = 1000000, crystal = 1000000, deuterium = 1000000,
+                 large_cargo = 10
              WHERE user_id = $1 RETURNING id",
             &[&player.id],
         )
@@ -149,9 +150,20 @@ async fn treasury_over_http() {
     let member = sign_in(&db, "Member", "player").await;
     found(&db, &app, &founder, "AAA", &[&member]).await;
     let planet = full_planet(&db, &member).await;
-    let input = json!({ "commandId": "one", "planetId": planet, "metal": 700 });
+    let ships = json!({ "large_cargo": 1 });
+    let no_ships = json!({ "commandId": "one", "planetId": planet, "metal": 700 });
+    let input = json!({ "commandId": "one", "planetId": planet, "metal": 700, "ships": ships });
     let deposit = "/api/alliance/treasury/deposit";
     let withdraw = "/api/alliance/treasury/withdraw";
+    for wrong in [
+        no_ships,
+        json!({ "commandId": "x", "planetId": planet, "metal": 1, "ships": { "cruiser": 1 } }),
+    ] {
+        assert_eq!(
+            status(&app, "POST", deposit, &member, Some(wrong)).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
     let first = ok(&app, "POST", deposit, &member, Some(input.clone())).await;
     let again = ok(&app, "POST", deposit, &member, Some(input.clone())).await;
     assert_eq!(first, again);
@@ -160,16 +172,38 @@ async fn treasury_over_http() {
         StatusCode::FORBIDDEN
     );
     let view = ok(&app, "GET", "/api/alliance/treasury", &founder, None).await;
+    assert_eq!((&view["metal"], &view["entries"]), (&json!(0), &json!([])));
+    assert_eq!(view["place"]["position"], 16);
+    assert_eq!(view["deliveries"][0]["username"], "Member");
+    assert_eq!(view["deliveries"][0]["status"], "under_way");
+    assert!(view["deliveries"][0].get("fleetId").is_none());
+    db.client()
+        .await
+        .execute("UPDATE fleets SET phase_due_at = departed_at", &[])
+        .await
+        .unwrap();
+    // Launch times are whole seconds, rounded, so up to half a second ahead.
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let tick = db
+        .database()
+        .process_due_fleet_missions("test", 10, 30)
+        .await
+        .unwrap();
+    assert_eq!((tick.arrivals, tick.errors), (1, Vec::new()));
+    let view = ok(&app, "GET", "/api/alliance/treasury", &founder, None).await;
     assert_eq!(view["metal"], 700);
+    assert_eq!(view["deliveries"], json!([]));
     assert_eq!(view["entries"][0]["username"], "Member");
     assert_eq!(view["entries"][0]["after"]["metal"], 700);
     let planet = full_planet(&db, &founder).await;
-    let too_much = json!({ "commandId": "two", "planetId": planet, "metal": 701 });
+    let too_much = json!({ "commandId": "two", "planetId": planet, "metal": 701,
+        "ships": ships });
     assert_eq!(
         status(&app, "POST", withdraw, &founder, Some(too_much)).await,
         StatusCode::CONFLICT
     );
-    let negative = json!({ "commandId": "three", "planetId": planet, "metal": -1 });
+    let negative = json!({ "commandId": "three", "planetId": planet, "metal": -1,
+        "ships": ships });
     assert_eq!(
         status(&app, "POST", withdraw, &founder, Some(negative)).await,
         StatusCode::BAD_REQUEST

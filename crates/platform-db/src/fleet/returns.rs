@@ -5,6 +5,7 @@ use tokio_postgres::Transaction;
 
 use super::arrival::{add_resources, add_ships};
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
+use super::trade::settle_recalled_delivery;
 use super::types::{
     db_error_text, map_fleet_db_error, mission_origin_json, parse_i32, ClaimedMission,
     FleetMissionRow, FleetWriteError,
@@ -54,6 +55,7 @@ impl Database {
         let return_at = now
             .checked_add(duration)
             .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
+        settle_recalled_delivery(&transaction, fleet_id).await?;
         let generation = row.get::<_, i32>("phase_generation") + 1;
         transaction
             .execute(

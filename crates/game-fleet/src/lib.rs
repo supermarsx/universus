@@ -281,6 +281,10 @@ pub enum FleetMissionType {
     AcsAttack,
     AcsDefend,
     AcsJoin,
+    /// Goods of a marketplace trade. Launched by the server only.
+    Trade,
+    /// To or from an alliance treasury. Launched by the server only.
+    Treasury,
 }
 
 impl FleetMissionType {
@@ -297,7 +301,15 @@ impl FleetMissionType {
             Self::AcsAttack => "acs_attack",
             Self::AcsDefend => "acs_defend",
             Self::AcsJoin => "acs_join",
+            Self::Trade => "trade",
+            Self::Treasury => "treasury",
         }
+    }
+
+    /// Whether a player may order this mission directly. The others are part of
+    /// an agreement that the server keeps.
+    pub const fn is_player_order(self) -> bool {
+        !matches!(self, Self::Trade | Self::Treasury)
     }
 
     pub const fn target_kind_allowed(self, kind: FleetTargetKind) -> bool {
@@ -312,6 +324,8 @@ impl FleetMissionType {
             Self::Harvest => matches!(kind, FleetTargetKind::Debris),
             Self::Expedition => matches!(kind, FleetTargetKind::ExpeditionSlot),
             Self::Destroy => matches!(kind, FleetTargetKind::Moon),
+            Self::Trade => matches!(kind, FleetTargetKind::Planet),
+            Self::Treasury => matches!(kind, FleetTargetKind::ExpeditionSlot),
         }
     }
 }
@@ -330,6 +344,8 @@ impl fmt::Display for FleetMissionType {
             FleetMissionType::AcsAttack => "AcsAttack",
             FleetMissionType::AcsDefend => "AcsDefend",
             FleetMissionType::AcsJoin => "AcsJoin",
+            FleetMissionType::Trade => "Trade",
+            FleetMissionType::Treasury => "Treasury",
         };
         write!(f, "{}", s)
     }
@@ -351,6 +367,8 @@ impl FromStr for FleetMissionType {
             "acsattack" | "acs_attack" => Ok(FleetMissionType::AcsAttack),
             "acsdefend" | "acs_defend" => Ok(FleetMissionType::AcsDefend),
             "acsjoin" | "acs_join" => Ok(FleetMissionType::AcsJoin),
+            "trade" => Ok(FleetMissionType::Trade),
+            "treasury" => Ok(FleetMissionType::Treasury),
             _ => Err(format!("unknown mission type: {}", s)),
         }
     }
@@ -1539,9 +1557,11 @@ pub fn process_arrival(mission: &FleetMission) -> MissionOutcome {
                 debris_crystal: loot_factor / 6,
             }
         }
-        FleetMissionType::Transport => MissionOutcome::TransportDelivered {
-            resources: mission.resources_carried.clone(),
-        },
+        FleetMissionType::Transport | FleetMissionType::Trade | FleetMissionType::Treasury => {
+            MissionOutcome::TransportDelivered {
+                resources: mission.resources_carried.clone(),
+            }
+        }
         FleetMissionType::Deploy | FleetMissionType::AcsDefend => MissionOutcome::DeployComplete,
         FleetMissionType::Espionage => {
             // Report level based on number of probes

@@ -30,13 +30,13 @@ const ESPIONAGE_BURST_SECONDS: i64 = 60;
 const ESPIONAGE_TARGET_SECONDS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone)]
-struct AccountState {
-    user_id: i32,
-    universe_id: i64,
-    score: i64,
-    computer_technology: i32,
-    astrophysics: i32,
-    drives: DriveLevels,
+pub(crate) struct AccountState {
+    pub(crate) user_id: i32,
+    pub(crate) universe_id: i64,
+    pub(crate) score: i64,
+    pub(crate) computer_technology: i32,
+    pub(crate) astrophysics: i32,
+    pub(crate) drives: DriveLevels,
 }
 
 /// A launch that has passed every check. Nothing has been taken yet.
@@ -182,152 +182,34 @@ impl Database {
                 .checked_add(plan.travel_time_seconds)
                 .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?
         };
-        let mut resolution_seed = [0_u8; 32];
-        OsRng.fill_bytes(&mut resolution_seed);
-        let ships_json = serde_json::to_value(&normalized.ships)
-            .map_err(|error| FleetWriteError::Invalid(error.to_string()))?;
-        let target_planet_id = target.as_ref().map(|location| location.planet_id);
-        let target_moon_id = target.as_ref().and_then(|location| location.moon_id);
-        let target_owner_id = target.as_ref().map(|location| location.owner_id);
-
-        let inserted = transaction
-            .query_one(
-                "INSERT INTO fleets
-                    (user_id, universe_id, command_id, request_fingerprint, resolution_seed,
-                     mission_type, origin_kind, origin_planet_id, origin_moon_id,
-                     origin_galaxy, origin_system, origin_position,
-                     target_kind, target_planet_id, target_moon_id,
-                     target_galaxy, target_system, target_position, acs_group_id,
-                     departure_time, arrival_time, return_time,
-                     departed_at, unadjusted_arrives_at, arrives_at, returns_at, phase_due_at,
-                     distance, fleet_speed, duration_seconds, hold_seconds,
-                     movement_fuel_consumed, holding_fuel_consumed, fuel_consumed, cargo_capacity,
-                     ships, cargo_metal, cargo_crystal, cargo_deuterium,
-                     launched_cargo_metal, launched_cargo_crystal, launched_cargo_deuterium,
-                     applied_universe_speed, applied_speed_percent,
-                     applied_fuel_multiplier_milli, applied_cargo_multiplier_milli,
-                     applied_max_galaxies, applied_max_systems, applied_max_positions,
-                     acs_schedule_generation, target_owner_id, status, result)
-                 VALUES
-                    ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                     $13, $14, $15, $16, $17, $18, $19,
-                     to_timestamp(($20::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
-                     to_timestamp(($22::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
-                     to_timestamp(($23::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
-                     to_timestamp(($20::BIGINT)::DOUBLE PRECISION),
-                     to_timestamp(($21::BIGINT)::DOUBLE PRECISION),
-                     to_timestamp(($22::BIGINT)::DOUBLE PRECISION),
-                     to_timestamp(($23::BIGINT)::DOUBLE PRECISION),
-                     to_timestamp(($22::BIGINT)::DOUBLE PRECISION),
-                     $24, $25, $26, $27, $28, $29, $30, $31,
-                     $32, $33, $34, $35, $33, $34, $35,
-                     $36, $37, $38, $39, $40, $41, $42, $43, $44,
-                     'outbound', '{}'::jsonb)
-                 RETURNING id",
-                &[
-                    &account.user_id,
-                    &account.universe_id,
-                    &normalized.command_id,
-                    &&fingerprint[..],
-                    &&resolution_seed[..],
-                    &mission_type.as_str(),
-                    &source.kind.as_str(),
-                    &source.planet_id,
-                    &source.moon_id,
-                    &source.coordinates.galaxy,
-                    &source.coordinates.system,
-                    &source.coordinates.position,
-                    &target_kind.as_str(),
-                    &target_planet_id,
-                    &target_moon_id,
-                    &normalized.target_galaxy,
-                    &normalized.target_system,
-                    &normalized.target_position,
-                    &normalized.acs_group_id,
-                    &departure,
-                    &unadjusted_arrival,
-                    &arrival,
-                    &return_at,
-                    &plan.distance,
-                    &plan.fleet_speed,
-                    &plan.travel_time_seconds,
-                    &plan.applied_hold_seconds,
-                    &plan.movement_fuel_required,
-                    &plan.holding_fuel_required,
-                    &plan.fuel_required,
-                    &plan.cargo_capacity,
-                    &Json(&ships_json),
-                    &cargo.metal,
-                    &cargo.crystal,
-                    &cargo.deuterium,
-                    &plan.applied_universe_speed,
-                    &plan.applied_speed_percent,
-                    &plan.applied_fuel_multiplier_milli,
-                    &plan.applied_cargo_multiplier_milli,
-                    &plan.applied_max_galaxies,
-                    &plan.applied_max_systems,
-                    &plan.applied_max_positions,
-                    &acs_schedule_generation,
-                    &target_owner_id,
-                ],
-            )
-            .await
-            .map_err(map_fleet_insert_error)?;
-        let fleet_id = inserted.get::<_, i32>("id");
-        for (ship_type, count) in &normalized.ships {
-            transaction
-                .execute(
-                    "INSERT INTO fleet_mission_ships
-                        (fleet_id, ship_type, initial_count, current_count)
-                     VALUES ($1, $2, $3, $3)",
-                    &[&fleet_id, ship_type, count],
-                )
-                .await
-                .map_err(map_fleet_db_error)?;
-        }
-        append_fleet_event(
+        let fleet_id = store_fleet(
             &transaction,
-            account.universe_id,
-            fleet_id,
-            "launch:dispatched",
-            "dispatched",
-            0,
-            Some(account.user_id),
-            serde_json::json!({
-                "missionType": mission_type.as_str(),
-                "targetKind": target_kind.as_str(),
-                "target": {
-                    "galaxy": normalized.target_galaxy,
-                    "system": normalized.target_system,
-                    "position": normalized.target_position
-                },
-                "distance": plan.distance,
-                "durationSeconds": plan.travel_time_seconds,
-                "holdSeconds": plan.applied_hold_seconds,
-                "movementFuelConsumed": plan.movement_fuel_required,
-                "holdingFuelConsumed": plan.holding_fuel_required,
-                "fuelConsumed": plan.fuel_required,
-                "cargoCapacity": plan.cargo_capacity
-            }),
+            &NewFleet {
+                user_id: account.user_id,
+                universe_id: account.universe_id,
+                command_id: &normalized.command_id,
+                fingerprint: &fingerprint,
+                mission_type,
+                source: &source,
+                target_kind,
+                target: target.as_ref(),
+                target_coordinates: Coordinates::new(
+                    normalized.target_galaxy,
+                    normalized.target_system,
+                    normalized.target_position,
+                ),
+                acs_group_id: normalized.acs_group_id,
+                acs_schedule_generation,
+                ships: &normalized.ships,
+                cargo: &cargo,
+                plan: &plan,
+                departure,
+                unadjusted_arrival,
+                arrival,
+                return_at,
+            },
         )
         .await?;
-        transaction
-            .execute(
-                "INSERT INTO player_activity_log
-                    (user_id, activity_type, activity_data, planet_id)
-                 VALUES ($1, 'fleet_dispatch', $2, $3)",
-                &[
-                    &account.user_id,
-                    &Json(&serde_json::json!({
-                        "fleetId": fleet_id,
-                        "missionType": mission_type.as_str(),
-                        "commandId": normalized.command_id
-                    })),
-                    &source.planet_id,
-                ],
-            )
-            .await
-            .map_err(map_fleet_db_error)?;
         // FLT-021: the target learns of an attack at launch, without the ship
         // counts. A spy is only reported when it arrives (ESP-005).
         if is_hostile_mission(mission_type) && mission_type != FleetMissionType::Espionage {
@@ -395,7 +277,185 @@ impl Database {
     }
 }
 
-async fn launch_time(transaction: &Transaction<'_>) -> Result<i64, FleetWriteError> {
+/// A fleet that has passed every check and whose ships, cargo and fuel have been
+/// taken from their stocks.
+pub(crate) struct NewFleet<'a> {
+    pub(crate) user_id: i32,
+    pub(crate) universe_id: i64,
+    pub(crate) command_id: &'a str,
+    pub(crate) fingerprint: &'a [u8; 32],
+    pub(crate) mission_type: FleetMissionType,
+    pub(crate) source: &'a LocationState,
+    pub(crate) target_kind: FleetTargetKind,
+    pub(crate) target: Option<&'a LocationState>,
+    pub(crate) target_coordinates: Coordinates,
+    pub(crate) acs_group_id: Option<i32>,
+    pub(crate) acs_schedule_generation: i32,
+    pub(crate) ships: &'a BTreeMap<String, i64>,
+    pub(crate) cargo: &'a Resources,
+    pub(crate) plan: &'a AuthoritativeMissionPlan,
+    /// Unix times.
+    pub(crate) departure: i64,
+    pub(crate) unadjusted_arrival: i64,
+    pub(crate) arrival: i64,
+    pub(crate) return_at: i64,
+}
+
+/// Write the fleet, its ships, its first event and the activity entry.
+pub(crate) async fn store_fleet(
+    transaction: &Transaction<'_>,
+    fleet: &NewFleet<'_>,
+) -> Result<i32, FleetWriteError> {
+    let mut resolution_seed = [0_u8; 32];
+    OsRng.fill_bytes(&mut resolution_seed);
+    let ships_json = serde_json::to_value(fleet.ships)
+        .map_err(|error| FleetWriteError::Invalid(error.to_string()))?;
+    let target_planet_id = fleet.target.map(|location| location.planet_id);
+    let target_moon_id = fleet.target.and_then(|location| location.moon_id);
+    let target_owner_id = fleet.target.map(|location| location.owner_id);
+
+    let inserted = transaction
+        .query_one(
+            "INSERT INTO fleets
+                (user_id, universe_id, command_id, request_fingerprint, resolution_seed,
+                 mission_type, origin_kind, origin_planet_id, origin_moon_id,
+                 origin_galaxy, origin_system, origin_position,
+                 target_kind, target_planet_id, target_moon_id,
+                 target_galaxy, target_system, target_position, acs_group_id,
+                 departure_time, arrival_time, return_time,
+                 departed_at, unadjusted_arrives_at, arrives_at, returns_at, phase_due_at,
+                 distance, fleet_speed, duration_seconds, hold_seconds,
+                 movement_fuel_consumed, holding_fuel_consumed, fuel_consumed, cargo_capacity,
+                 ships, cargo_metal, cargo_crystal, cargo_deuterium,
+                 launched_cargo_metal, launched_cargo_crystal, launched_cargo_deuterium,
+                 applied_universe_speed, applied_speed_percent,
+                 applied_fuel_multiplier_milli, applied_cargo_multiplier_milli,
+                 applied_max_galaxies, applied_max_systems, applied_max_positions,
+                 acs_schedule_generation, target_owner_id, status, result)
+             VALUES
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                 $13, $14, $15, $16, $17, $18, $19,
+                 to_timestamp(($20::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
+                 to_timestamp(($22::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
+                 to_timestamp(($23::BIGINT)::DOUBLE PRECISION) AT TIME ZONE 'UTC',
+                 to_timestamp(($20::BIGINT)::DOUBLE PRECISION),
+                 to_timestamp(($21::BIGINT)::DOUBLE PRECISION),
+                 to_timestamp(($22::BIGINT)::DOUBLE PRECISION),
+                 to_timestamp(($23::BIGINT)::DOUBLE PRECISION),
+                 to_timestamp(($22::BIGINT)::DOUBLE PRECISION),
+                 $24, $25, $26, $27, $28, $29, $30, $31,
+                 $32, $33, $34, $35, $33, $34, $35,
+                 $36, $37, $38, $39, $40, $41, $42, $43, $44,
+                 'outbound', '{}'::jsonb)
+             RETURNING id",
+            &[
+                &fleet.user_id,
+                &fleet.universe_id,
+                &fleet.command_id,
+                &&fleet.fingerprint[..],
+                &&resolution_seed[..],
+                &fleet.mission_type.as_str(),
+                &fleet.source.kind.as_str(),
+                &fleet.source.planet_id,
+                &fleet.source.moon_id,
+                &fleet.source.coordinates.galaxy,
+                &fleet.source.coordinates.system,
+                &fleet.source.coordinates.position,
+                &fleet.target_kind.as_str(),
+                &target_planet_id,
+                &target_moon_id,
+                &fleet.target_coordinates.galaxy,
+                &fleet.target_coordinates.system,
+                &fleet.target_coordinates.position,
+                &fleet.acs_group_id,
+                &fleet.departure,
+                &fleet.unadjusted_arrival,
+                &fleet.arrival,
+                &fleet.return_at,
+                &fleet.plan.distance,
+                &fleet.plan.fleet_speed,
+                &fleet.plan.travel_time_seconds,
+                &fleet.plan.applied_hold_seconds,
+                &fleet.plan.movement_fuel_required,
+                &fleet.plan.holding_fuel_required,
+                &fleet.plan.fuel_required,
+                &fleet.plan.cargo_capacity,
+                &Json(&ships_json),
+                &fleet.cargo.metal,
+                &fleet.cargo.crystal,
+                &fleet.cargo.deuterium,
+                &fleet.plan.applied_universe_speed,
+                &fleet.plan.applied_speed_percent,
+                &fleet.plan.applied_fuel_multiplier_milli,
+                &fleet.plan.applied_cargo_multiplier_milli,
+                &fleet.plan.applied_max_galaxies,
+                &fleet.plan.applied_max_systems,
+                &fleet.plan.applied_max_positions,
+                &fleet.acs_schedule_generation,
+                &target_owner_id,
+            ],
+        )
+        .await
+        .map_err(map_fleet_insert_error)?;
+    let fleet_id = inserted.get::<_, i32>("id");
+    for (ship_type, count) in fleet.ships {
+        transaction
+            .execute(
+                "INSERT INTO fleet_mission_ships
+                    (fleet_id, ship_type, initial_count, current_count)
+                 VALUES ($1, $2, $3, $3)",
+                &[&fleet_id, ship_type, count],
+            )
+            .await
+            .map_err(map_fleet_db_error)?;
+    }
+    append_fleet_event(
+        transaction,
+        fleet.universe_id,
+        fleet_id,
+        "launch:dispatched",
+        "dispatched",
+        0,
+        Some(fleet.user_id),
+        serde_json::json!({
+            "missionType": fleet.mission_type.as_str(),
+            "targetKind": fleet.target_kind.as_str(),
+            "target": {
+                "galaxy": fleet.target_coordinates.galaxy,
+                "system": fleet.target_coordinates.system,
+                "position": fleet.target_coordinates.position
+            },
+            "distance": fleet.plan.distance,
+            "durationSeconds": fleet.plan.travel_time_seconds,
+            "holdSeconds": fleet.plan.applied_hold_seconds,
+            "movementFuelConsumed": fleet.plan.movement_fuel_required,
+            "holdingFuelConsumed": fleet.plan.holding_fuel_required,
+            "fuelConsumed": fleet.plan.fuel_required,
+            "cargoCapacity": fleet.plan.cargo_capacity
+        }),
+    )
+    .await?;
+    transaction
+        .execute(
+            "INSERT INTO player_activity_log
+                (user_id, activity_type, activity_data, planet_id)
+             VALUES ($1, 'fleet_dispatch', $2, $3)",
+            &[
+                &fleet.user_id,
+                &Json(&serde_json::json!({
+                    "fleetId": fleet_id,
+                    "missionType": fleet.mission_type.as_str(),
+                    "commandId": fleet.command_id
+                })),
+                &fleet.source.planet_id,
+            ],
+        )
+        .await
+        .map_err(map_fleet_db_error)?;
+    Ok(fleet_id)
+}
+
+pub(crate) async fn launch_time(transaction: &Transaction<'_>) -> Result<i64, FleetWriteError> {
     transaction
         .query_one(
             "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now",
@@ -415,10 +475,7 @@ async fn prepare_launch(
 ) -> Result<PreparedLaunch, FleetWriteError> {
     let config = load_fleet_server_config(transaction, account.universe_id).await?;
     let source = lock_source_location(transaction, input, account).await?;
-    let mission_type = input
-        .mission_type
-        .parse::<FleetMissionType>()
-        .map_err(FleetWriteError::Invalid)?;
+    let mission_type = parse_player_mission(&input.mission_type)?;
     if matches!(
         mission_type,
         FleetMissionType::AcsAttack | FleetMissionType::AcsDefend | FleetMissionType::AcsJoin
@@ -502,6 +559,21 @@ async fn prepare_launch(
         cargo,
         plan,
     })
+}
+
+/// Trade and treasury fleets carry what others have agreed to, so only the
+/// server launches them, whatever route an order comes by (FLT-001).
+fn parse_player_mission(name: &str) -> Result<FleetMissionType, FleetWriteError> {
+    let mission_type = name
+        .parse::<FleetMissionType>()
+        .map_err(FleetWriteError::Invalid)?;
+    if !mission_type.is_player_order() {
+        return Err(FleetWriteError::Invalid(format!(
+            "{} fleets cannot be launched directly",
+            mission_type.as_str()
+        )));
+    }
+    Ok(mission_type)
 }
 
 fn normalize_launch_input(
@@ -646,7 +718,7 @@ async fn lock_launch_players(
     Ok((account, target_owner))
 }
 
-async fn lock_launch_account(
+pub(crate) async fn lock_launch_account(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
 ) -> Result<AccountState, FleetWriteError> {
@@ -734,7 +806,7 @@ async fn find_idempotent_mission(
     Ok(Some(row.get("id")))
 }
 
-async fn lock_source_location(
+pub(crate) async fn lock_source_location(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
     account: &AccountState,
@@ -1181,7 +1253,7 @@ fn is_score_protected(
             && defender > multiplier * i128::from(attacker_score.max(0)))
 }
 
-async fn ensure_fleet_slots(
+pub(crate) async fn ensure_fleet_slots(
     transaction: &Transaction<'_>,
     account: &AccountState,
     source: &LocationState,
@@ -1315,7 +1387,7 @@ async fn espionage_wait(
         .map_err(map_fleet_db_error)
 }
 
-fn ensure_source_inventory(
+pub(crate) fn ensure_source_inventory(
     source: &LocationState,
     requested: &BTreeMap<String, i64>,
 ) -> Result<(), FleetWriteError> {
@@ -1328,7 +1400,7 @@ fn ensure_source_inventory(
     }
 }
 
-fn ensure_source_resources(
+pub(crate) fn ensure_source_resources(
     source: &LocationState,
     cargo: &Resources,
     fuel: i64,
@@ -1347,7 +1419,7 @@ fn ensure_source_resources(
     }
 }
 
-async fn deduct_launch_inventory(
+pub(crate) async fn deduct_launch_inventory(
     transaction: &Transaction<'_>,
     source: &LocationState,
     ships: &BTreeMap<String, i64>,

@@ -268,7 +268,6 @@ dependencies = [
  "game-economy",
  "game-fleet",
  "game-galaxy",
- "game-marketplace",
  "game-notifications",
  "game-planet-visuals",
  "game-universe",
@@ -2073,10 +2072,6 @@ dependencies = [
 [[package]]
 name = "game-marketplace"
 version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "game-messaging"
@@ -3687,6 +3682,7 @@ dependencies = [
  "game-espionage",
  "game-fleet",
  "game-galaxy",
+ "game-marketplace",
  "game-moon",
  "game-universe",
  "hmac",
