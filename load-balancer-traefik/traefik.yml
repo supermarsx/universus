@@ -29,7 +29,12 @@ entryPoints:
 log:
   level: INFO
 
-accessLog: {}
+# Without paths: the address of the admin site is a secret and may be one.
+accessLog:
+  fields:
+    names:
+      RequestPath: drop
+      RequestLine: drop
 
 certificatesResolvers:
   letsencrypt:

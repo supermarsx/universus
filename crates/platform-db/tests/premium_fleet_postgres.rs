@@ -128,7 +128,7 @@ async fn every_item_can_be_bought() {
         )
         .await
         .unwrap();
-    assert_eq!(items.len(), 16);
+    assert_eq!(items.len(), 17);
     for item in &items {
         let code = item.get::<_, String>("code");
         assert!(item.get::<_, bool>("active"), "{code}");
@@ -163,6 +163,6 @@ async fn every_item_can_be_bought() {
     }
     assert_eq!(
         world.number("SELECT COUNT(*) FROM premium_purchases").await,
-        16
+        17
     );
 }

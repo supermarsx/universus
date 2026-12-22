@@ -179,11 +179,12 @@ async fn pages_and_calls_follow_the_role() {
 
         // The admin API of every area is behind the address, for staff only.
         let nobody = Browser::new(site, &stack.slug());
+        let mut wrong = Vec::new();
         for path in [
             "bots",
             "bots/overview",
             "promotions",
-            "shop/purchases",
+            "shop/purchases?userId=1",
             "ads",
             "ads/counts",
             "ads/consent",
@@ -202,9 +203,12 @@ async fn pages_and_calls_follow_the_role() {
                 let (stack, path) = (&stack, path.clone());
                 async move { browser.call(stack, Method::GET, &path, Value::Null).await.0 }
             };
-            assert_eq!(ask(&admin.browser).await, StatusCode::OK, "{path}");
-            assert_eq!(ask(&nobody).await, StatusCode::UNAUTHORIZED, "{path}");
+            let found = (ask(&admin.browser).await, ask(&nobody).await);
+            if found != (StatusCode::OK, StatusCode::UNAUTHORIZED) {
+                wrong.push((path, found));
+            }
         }
+        assert!(wrong.is_empty(), "{wrong:?}");
 
         // Own sessions: both kinds are listed, and ending one works at once.
         let (_, sessions) = admin

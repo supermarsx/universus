@@ -31,6 +31,6 @@ Part of the [specification](spec.md). The table is the target: which crate serve
 | `/api/realtime` and WebSocket | `app-realtime-gateway` | RTM-001 to RTM-010 |
 | `/api/shards` | `app-admin-api` for staff; nothing public | SHD-015 to SHD-018 |
 | `/api/admin` | `app-admin-api` | ADM-001 to ADM-018, RBA-001 to RBA-012, ACT-001 to ACT-019 |
-| `/api/admin/bots` | `app-bot-api` | BOT-001 to BOT-010 |
+| `/api/admin/bots` | `app-admin-api`; `app-bot-api` on its own port only, for status and playing now | BOT-001 to BOT-010 |
 | Player pages, planet images | `app-web-frontend` | UIX-001 to UIX-016, IMG-010 to IMG-013 |
 | Admin pages | `app-admin-web` | ADM-001 to ADM-018 |
