@@ -465,7 +465,9 @@ scene('anti-cheat', async () => {
   await gm.act('release-ban');
   await gm.write('reason', 'Three confirmed findings');
   await gm.send();
-  check('somebody with the right carries it out', await gm.closed() && await banned() === 't' && !await gm.has('[data-act="release-ban"]'), await gm.text());
+  // The scheduler gives the ban, and does not run here.
+  check('somebody with the right carries it out', await gm.closed() && await gm.says('The player is being banned.') && !await gm.has('[data-act="release-ban"]'), await gm.text());
+  check('and the audit log says who', await sql(`SELECT count(*) FROM staff_audit_log WHERE action = 'case.release_ban' AND actor_user_id = ${PEOPLE.Gustav.id}`).catch(String) === '1');
   return undefined;
 });
 
@@ -699,9 +701,9 @@ scene('approvals', async () => {
     INSERT INTO role_permissions (role_id, permission_id) SELECT roles.id, permissions.id FROM roles, permissions
       WHERE roles.name = 'mcp_user' AND permissions.name = 'mcp:use' ON CONFLICT DO NOTHING`);
   await ask({ ask: 'role', who: 'Gamma', text: 'mcp_user' });
-  const request = async (player, command, reason) => {
+  const request = async (player, command, reason, who = 'Gamma') => {
     const args = JSON.stringify({ userId: id[player], endsAtUnix: null, reason, commandId: command }).replaceAll("'", "''");
-    return Number(await sql(`WITH person AS (SELECT * FROM users WHERE username = 'Gamma'), token AS (
+    return Number(await sql(`WITH person AS (SELECT * FROM users WHERE username = '${who}'), token AS (
         INSERT INTO mcp_tokens (universe_id, user_id, server, name, secret_digest, scopes, auth_epoch_at_issue, factor_confirmed_at, expires_at)
         SELECT person.universe_id, person.id, 'staff', 'Test', sha256('${command}'::bytea), ARRAY['players:write'], person.auth_epoch,
           (SELECT confirmed_at FROM auth_second_factors WHERE user_id = person.id), now() + INTERVAL '1 day' FROM person RETURNING id)
@@ -733,6 +735,23 @@ scene('approvals', async () => {
   await page.write('reason', 'Not enough for a ban');
   await page.send();
   check('refused', await page.says('Not enough for a ban') && await banned('Hugo') === 'f', await page.text());
+  // Boss is the only one who may approve, and does not approve what Boss asked for.
+  const own = await request('Hugo', 'approve-0003', 'Spam again', 'Boss');
+  await page.open('/approvals');
+  check('one approver alone is told why', await page.says('You are the only person who may approve'), await page.text());
+  await page.open(`/approvals?request=${own}`);
+  check('also at the request, which has no buttons', await page.has('[data-alone]') && !await page.has('[data-act="approve"], [data-act="refuse"]'), await page.text());
+  await page.look('own approval alone');
+  const direct = await page.call('POST', `mcp/approvals/${own}/approve`, {});
+  check('a direct request is refused', direct.status === 409 && await banned('Hugo') === 'f', direct);
+  PEOPLE.Berta = await ask({ ask: 'staff', who: 'Berta', text: 'superadmin' });
+  await page.open(`/approvals?request=${own}`);
+  check('with a second person it says that they decide', await page.says('so somebody else decides') && !await page.has('[data-alone], [data-act="approve"]'), await page.text());
+  const other = await as('Berta');
+  await other.open(`/approvals?request=${own}`);
+  await other.act('approve');
+  await other.send();
+  check('and they can', await other.until("!document.querySelector('[data-act=\"approve\"]')") && await banned('Hugo') === 't', await other.text());
   return undefined;
 });
 

@@ -529,6 +529,7 @@
   "approvals.preview": "What would change",
   "approvals.hits": "This hits",
   "approvals.own": "You asked for this yourself, so somebody else decides.",
+  "approvals.alone": "You are the only person who may approve, and nobody approves their own request. What your assistant asks for expires unless you give a second person the right mcp:approve.",
   "approvals.would_fail": "This would be refused now:",
   "approvals.approve": "Approve",
   "approvals.approve_title": "Approve change",

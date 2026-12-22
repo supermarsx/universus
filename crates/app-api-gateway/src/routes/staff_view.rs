@@ -10,7 +10,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, MatchedPath};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{AuthConfig, Claims};
 use platform_db::STAFF_VIEW_PREFIX;
@@ -25,13 +25,16 @@ use crate::response::{bad_request, internal_error, service_unavailable, success,
 /// Set on every answer to a view, so that the page can never forget the banner.
 pub const VIEW_HEADER: &str = "x-universus-staff-view";
 pub const OPEN_PATH: &str = "/api/auth/staff-view/open";
+pub const END_PATH: &str = "/api/auth/staff-view/end";
 /// A service without a database asks here whether a change by staff may begin.
 pub const STAFF_ADMISSION_PATH: &str = "/api/staff-changes";
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/auth/staff-view", ActorPolicy::Player),
-    rule!("DELETE", "/api/auth/staff-view", ActorPolicy::Player),
     rule!("POST", "/api/auth/staff-view/open", ActorPolicy::Public),
+    // Public, because a view as a session changes nothing: the signed token of
+    // the view in the body is the proof, as the code is for opening.
+    rule!("POST", "/api/auth/staff-view/end", ActorPolicy::Public),
     rule!("POST", "/api/staff-changes", ActorPolicy::SuperAdmin),
 ];
 
@@ -100,8 +103,8 @@ const READABLE: &[&str] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/auth/staff-view", get(state_handler))
-        .route("/api/auth/staff-view", delete(end_handler))
         .route("/api/auth/staff-view/open", post(open_handler))
+        .route("/api/auth/staff-view/end", post(end_handler))
         .route("/api/staff-changes", post(admission_handler))
 }
 
@@ -116,11 +119,6 @@ pub fn is_view(claims: &Claims) -> bool {
 pub fn view_refusal(method: &Method, path: Option<&MatchedPath>) -> Option<Response> {
     let reads = matches!(*method, Method::GET | Method::HEAD);
     if reads && path.is_some_and(|path| READABLE.contains(&path.as_str())) {
-        return None;
-    }
-    // The one thing that a view may change is that it ends.
-    if *method == Method::DELETE && path.is_some_and(|path| path.as_str() == "/api/auth/staff-view")
-    {
         return None;
     }
     // Services without a database ask here whether a session is alive. For them
@@ -242,24 +240,45 @@ async fn state_handler(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndBody {
+    token: String,
+}
+
 /// The button in the banner. The player is told, as when the admin site ends it.
 async fn end_handler(
     Extension(accounts): Extension<AccountRepository>,
-    Extension(claims): Extension<Claims>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
+    payload: Result<Json<EndBody>, JsonRejection>,
 ) -> Response {
-    if !is_view(&claims) {
-        return success(json!({"active": false}));
-    }
-    let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
-    let ended = match accounts.durable() {
-        Ok(database) => database
-            .end_staff_view(claims.sid.as_deref().unwrap_or_default(), address)
-            .await
-            .map_err(|cause| cause.to_string()),
-        Err(cause) => Err(format!("{cause:?}")),
+    let Ok(Json(body)) = payload else {
+        return bad_request("token is required");
     };
-    match ended {
+    let claims = platform_auth::validate_token(&AuthConfig::from_env(), &body.token);
+    let (view_id, universe_id) = match claims {
+        Ok(claims) if is_view(&claims) => (claims.sid, claims.universe_id),
+        // The token lasts as long as the view, so nothing is left to end.
+        _ => return unauthorized("Unauthorized"),
+    };
+    let (Some(view_id), Some(universe_id)) = (view_id, universe_id) else {
+        return unauthorized("Unauthorized");
+    };
+    let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
+    let ended = async {
+        let accounts = accounts
+            .for_universe(universe_id)
+            .await
+            .map_err(|cause| format!("{cause:?}"))?
+            .ok_or("the universe of the view has no shard")?;
+        accounts
+            .durable()
+            .map_err(|cause| format!("{cause:?}"))?
+            .end_staff_view(&view_id, address)
+            .await
+            .map_err(|cause| cause.to_string())
+    };
+    match ended.await {
         Ok(_) => success(json!({"active": false})),
         Err(cause) => {
             tracing::error!(%cause, "ending a staff view failed");

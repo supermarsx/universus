@@ -1631,10 +1631,6 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     let before = state().await;
     let (mut read, mut hidden, mut changes) = (0, 0, 0);
     for rule in ROUTE_AUTHORIZATION {
-        // The one change that a view may make: it ends. Has its own test.
-        if (rule.method, rule.path) == ("DELETE", "/api/auth/staff-view") {
-            continue;
-        }
         let id = if rule.path.contains("user_id") {
             ada.id
         } else {
@@ -1716,7 +1712,7 @@ async fn act_011_a_view_can_be_ended_from_the_game() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
     let ada = site.player("Ada").await;
-    let end = "DELETE /api/auth/staff-view";
+    let end = "POST /api/auth/staff-view/end";
     let started = site
         .change(
             &format!("POST /api/admin/users/{}/view", ada.id),
@@ -1742,20 +1738,28 @@ async fn act_011_a_view_can_be_ended_from_the_game() {
             .get::<_, i64>(0)
     };
 
-    // The session of a player ends no view.
-    let (status, _, _) = Site::request(&site.game, end, &ada.token, None).await;
-    assert_eq!((status, open_views().await), (StatusCode::OK, 1));
-    let (status, _, _) = Site::request(&site.game, end, "none", None).await;
-    assert_eq!((status, open_views().await), (StatusCode::UNAUTHORIZED, 1));
-
-    let (status, _, _) = Site::request(&site.game, end, token, None).await;
-    assert_eq!((status, open_views().await), (StatusCode::OK, 0));
-    assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
-    for route in ["GET /api/planets", end] {
-        let (status, _, _) = Site::request(&site.game, route, token, None).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}");
+    // As a session the view changes nothing, not even itself.
+    let body = Some(json!({ "token": token }));
+    let (status, _, _) = Site::request(&site.game, end, token, body.clone()).await;
+    assert_eq!((status, open_views().await), (StatusCode::FORBIDDEN, 1));
+    // Neither the session of a player nor a made-up token ends one.
+    let (content, _) = token.rsplit_once('.').unwrap();
+    let (_, signature) = ada.token.rsplit_once('.').unwrap();
+    let forged = format!("{content}.{signature}");
+    for wrong in [ada.token.as_str(), forged.as_str(), "none"] {
+        let body = Some(json!({ "token": wrong }));
+        let (status, _, _) = Site::request(&site.game, end, "none", body).await;
+        assert_eq!((status, open_views().await), (StatusCode::UNAUTHORIZED, 1));
     }
-    assert_eq!(site.notices(ada.id).await, ["account_viewed"], "told once");
+
+    // Twice is once: the player is told a single time.
+    for _ in 0..2 {
+        let (status, _, _) = Site::request(&site.game, end, "none", body.clone()).await;
+        assert_eq!((status, open_views().await), (StatusCode::OK, 0));
+        assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
+    }
+    let (status, _, _) = Site::request(&site.game, "GET /api/planets", token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 /// A view ends with its time, with the admin session and with the permission.

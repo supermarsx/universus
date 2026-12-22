@@ -250,6 +250,14 @@ impl Cast {
                 self.stack.db.grant_staff_role(id, &text("text")).await;
                 Ok(Value::Null)
             }
+            // Somebody who joins the staff later, signed in.
+            "staff" => {
+                let (name, role) = (text("who"), text("text"));
+                let person = self.stack.staff_member(&self.site, &name, &role).await;
+                let known = json!({"id": person.id, "cookies": person.browser.cookies});
+                self.staff.insert(name, person);
+                Ok(known)
+            }
             "sign-in" => {
                 let (status, answer, _) = self.sign_in(&text("who")).await;
                 Ok(json!({"status": status.as_u16(), "answer": answer}))

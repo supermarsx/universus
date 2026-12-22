@@ -551,7 +551,7 @@
     await show();
   }
 
-  const AUTH_FORMS = { login: wireLogin, register: wireRegister, forgot: wireForgot, reset: wireReset, email: wireEmailLink, 'provider-code': wireProviderCode, conditions: wireConditions, 'staff-view': openStaffView };
+  const AUTH_FORMS = { login: wireLogin, register: wireRegister, forgot: wireForgot, reset: wireReset, email: wireEmailLink, 'provider-code': wireProviderCode, conditions: wireConditions };
 
   function wireAuthentication() {
     $$('[data-auth-form]').forEach((form) => {

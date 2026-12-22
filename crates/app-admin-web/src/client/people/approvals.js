@@ -5,9 +5,14 @@
   /** Codes of a refused change have a text or are shown as words. */
   const codeText = (code) => texts[`shell.error.${code}`] ? t(`shell.error.${code}`) : pretty(code);
 
+  /** Nobody approves their own request, so one person alone cannot approve what they ask for. */
+  const aloneNote = async () => (await whatWaits()).otherApprovers === 0 ? `<p class="callout warn" data-alone>${say('approvals.alone')}</p>` : '';
+
   async function showApprovals(root) {
     const bar = filterBar(['status'], [{ name: 'status', label: t('people.state'), value: 'waiting', options: [...APPROVAL_STATES.map((state) => [state, named('approvals.state', state)]), ['all', t('people.search.all')]] }]);
-    root.innerHTML = `<p class="field-hint">${say('approvals.text')}</p>${bar.html}<section class="panel"><div data-list></div></section>`;
+    let alone;
+    try { alone = await aloneNote(); } catch (error) { return failure(root, error, () => showApprovals(root)); }
+    root.innerHTML = `<p class="field-hint">${say('approvals.text')}</p>${alone}${bar.html}<section class="panel"><div data-list></div></section>`;
     const form = $('form', root);
     const show = () => {
       const { status } = bar.read(form);
@@ -28,14 +33,18 @@
     };
     bar.wire(form, show);
     root.setAttribute('aria-busy', 'false');
-    await show();
+    return show();
   }
 
   async function showApproval(root, id) {
     async function load() {
       loading(root, t('approvals.loading'));
       let row;
-      try { row = await staffApi(`/api/admin/mcp/approvals/${id}`); }
+      let alone = '';
+      try {
+        row = await staffApi(`/api/admin/mcp/approvals/${id}`);
+        if (row.own && row.status === 'waiting') alone = await aloneNote();
+      }
       catch (error) { return failure(root, error, load); }
       const waits = row.status === 'waiting';
       const { preview } = row;
@@ -43,7 +52,7 @@
       root.innerHTML = `${back('/approvals', t('approvals.back'))}
         <section class="panel"><div class="panel-heading"><h2>${escapeHtml(pretty(row.tool))} ${escapeHtml(String(row.id))} ${approvalChip(row)}</h2>${waits ? `<div class="button-row">${row.mayApprove && !row.previewError ? button('approve', t('approvals.approve'), { tone: 'danger' }) : ''}${row.mayApprove ? button('refuse', t('approvals.refuse')) : ''}</div>` : ''}</div>
           ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ''}
-          ${waits && row.own ? `<p class="callout">${say('approvals.own')}</p>` : ''}
+          ${waits && row.own ? alone || `<p class="callout">${say('approvals.own')}</p>` : ''}
           ${row.previewError ? `<p class="callout warn">${say('approvals.would_fail')} ${escapeHtml(codeText(row.previewError))}</p>` : ''}
           ${facts([[t('approvals.asked_by'), player(row.requestedBy, row.requestedByName)], [t('approvals.client'), row.client ? written(row.client) : nothing], [t('approvals.permission'), `<code>${escapeHtml(row.permission)}</code>`], [t('people.universe'), row.universeId ? escapeHtml(String(row.universeId)) : nothing], [t('people.when'), time(row.requestedAtUnix)], [t('approvals.expires'), time(row.expiresAtUnix)], row.decidedAtUnix && [t('approvals.decided_by'), `${player(row.decidedBy, row.decidedByName)} ${time(row.decidedAtUnix)}`], row.outcome && [t('approvals.outcome'), escapeHtml(codeText(row.outcome))]])}
           ${row.reason ? `<h3>${say('approvals.reason')}</h3>${quote(row.reason)}` : ''}${row.decisionReason ? `<h3>${say('safety.decision')}</h3>${quote(row.decisionReason)}` : ''}

@@ -302,9 +302,10 @@ async fn end(
     };
     let mut request = state
         .http_client
-        .delete(format!("{}/api/auth/staff-view", state.api_gateway_url))
+        .post(format!("{}/api/auth/staff-view/end", state.api_gateway_url))
         .timeout(REQUEST_TIMEOUT)
-        .bearer_auth(token);
+        // Not as a session: that one changes nothing.
+        .json(&json!({ "token": token }));
     if let Some(client) = client_address(&state, peer.as_ref(), &headers).await {
         request = request.header(FORWARDED_FOR_HEADER, client.to_string());
     }

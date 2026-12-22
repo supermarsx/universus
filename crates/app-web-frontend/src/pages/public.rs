@@ -40,6 +40,9 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/oauth/register", "Register With Provider"),
     public("/oauth/second-factor", "Second Factor"),
     public("/conditions", "Conditions"),
+    // Public on purpose: staff have no session on the player site before the
+    // code after `#` is traded for one. Its handler is in `staff_view.rs`.
+    public("/staff-view", "Staff View"),
     public("/terms", "Terms"),
     public("/privacy-policy", "Privacy Policy"),
 ];

@@ -19,6 +19,8 @@
     feedback(form, requestError(response.status, answer?.code, answer?.error).message, true);
   }
 
+  AUTH_FORMS['staff-view'] = openStaffView;
+
   $$('[data-view-ends]').forEach((node) => {
     const ends = Number(node.dataset.viewEnds) * 1000;
     node.textContent = t('shell.staff_view.until', { time: new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(ends) });
