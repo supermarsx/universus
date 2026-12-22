@@ -10,7 +10,7 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 9] = [
+const PUBLIC: [(&str, &str); 12] = [
     ("/", "Space strategy in your browser"),
     ("/index.html", "Space strategy in your browser"),
     ("/login", "Log in"),
@@ -20,9 +20,12 @@ const PUBLIC: [(&str, &str); 9] = [
     ("/verify-email", "Confirm your email address"),
     ("/confirm-email", "Confirm your new address"),
     ("/undo-email", "Undo the address change"),
+    ("/appeal", "Appeal against a ban"),
+    ("/terms", "Terms of use"),
+    ("/privacy-policy", "Privacy policy"),
 ];
 
-const SIGNED_IN: [(&str, &str); 41] = [
+const SIGNED_IN: [(&str, &str); 44] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -63,7 +66,10 @@ const SIGNED_IN: [(&str, &str); 41] = [
     ("/account/email", "Email address"),
     ("/account/password", "Password"),
     ("/account/privacy", "Privacy and data"),
-    ("/account/transfer", "Move account"),
+    ("/account/notifications", "What to be told"),
+    ("/account/appearance", "Appearance"),
+    ("/account/phone", "Phone number"),
+    ("/account/assistants", "Assistants and apps"),
 ];
 
 const ADMIN: [&str; 12] = [

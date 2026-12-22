@@ -1,1 +1,212 @@
-//! Themes. No code yet.
+//! How the site looks for one player: theme, helps for reading and own CSS.
+//!
+//! A theme is either one that everybody has, kept here, or a cosmetic that the
+//! player owns and wears (COS-001). What is worn wins, so that the shop and this
+//! page never disagree.
+
+use tokio_postgres::Row;
+
+use crate::cosmetics::lock_player;
+use crate::{Database, PremiumShopError};
+
+/// Themes that everybody has. The first is what an account starts with.
+pub const FREE_THEMES: [&str; 4] = ["command", "polar", "ember", "verdant"];
+
+pub const MAX_CUSTOM_CSS_BYTES: usize = 32 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerLook {
+    /// One of [`FREE_THEMES`], or the code of a cosmetic.
+    pub theme: String,
+    /// Which palette of the site that is.
+    pub style: String,
+    pub reduce_motion: bool,
+    pub high_contrast: bool,
+    /// As the player typed it. It must pass the filter before anybody uses it.
+    pub custom_css: String,
+    pub custom_css_enabled: bool,
+}
+
+/// A theme that the player owns as a cosmetic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedTheme {
+    pub code: String,
+    pub name: String,
+    pub description: String,
+    pub style: String,
+}
+
+/// `None` leaves a value as it is.
+#[derive(Debug, Clone, Default)]
+pub struct LookChange {
+    pub theme: Option<String>,
+    pub reduce_motion: Option<bool>,
+    pub high_contrast: Option<bool>,
+}
+
+fn read(row: Option<Row>) -> PlayerLook {
+    let Some(row) = row else {
+        return PlayerLook {
+            theme: FREE_THEMES[0].to_string(),
+            style: FREE_THEMES[0].to_string(),
+            reduce_motion: false,
+            high_contrast: false,
+            custom_css: String::new(),
+            custom_css_enabled: false,
+        };
+    };
+    let free: Option<String> = row.get("theme_key");
+    let free = free
+        .filter(|key| FREE_THEMES.contains(&key.as_str()))
+        .unwrap_or_else(|| FREE_THEMES[0].to_string());
+    PlayerLook {
+        theme: row
+            .get::<_, Option<String>>("worn")
+            .unwrap_or_else(|| free.clone()),
+        style: row.get::<_, Option<String>>("style").unwrap_or(free),
+        reduce_motion: row.get("reduce_motion"),
+        high_contrast: row.get("high_contrast"),
+        custom_css: row.get("custom_css"),
+        custom_css_enabled: row.get("custom_css_enabled"),
+    }
+}
+
+impl Database {
+    pub async fn player_look(&self, user_id: i32) -> Result<PlayerLook, PremiumShopError> {
+        let row = self
+            .cosmetic_client()
+            .await?
+            .query_opt(
+                "SELECT look.theme_key, cosmetics.code AS worn, cosmetics.style,
+                        COALESCE(look.reduce_motion, FALSE) AS reduce_motion,
+                        COALESCE(look.high_contrast, FALSE) AS high_contrast,
+                        COALESCE(look.custom_css, '') AS custom_css,
+                        COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
+                 FROM users
+                 LEFT JOIN theme_preferences AS look ON look.user_id = users.id
+                 LEFT JOIN player_cosmetics AS owned
+                        ON owned.user_id = users.id AND owned.kind = 'theme' AND owned.worn
+                 LEFT JOIN cosmetics ON cosmetics.code = owned.cosmetic_code
+                 WHERE users.id = $1",
+                &[&user_id],
+            )
+            .await?;
+        Ok(read(row))
+    }
+
+    pub async fn owned_themes(&self, user_id: i32) -> Result<Vec<OwnedTheme>, PremiumShopError> {
+        Ok(self
+            .cosmetic_client()
+            .await?
+            .query(
+                "SELECT cosmetics.code, cosmetics.name, cosmetics.description, cosmetics.style
+                 FROM player_cosmetics AS owned
+                 JOIN cosmetics ON cosmetics.code = owned.cosmetic_code
+                 WHERE owned.user_id = $1 AND owned.kind = 'theme'
+                 ORDER BY cosmetics.position, cosmetics.code",
+                &[&user_id],
+            )
+            .await?
+            .iter()
+            .map(|row| OwnedTheme {
+                code: row.get("code"),
+                name: row.get("name"),
+                description: row.get("description"),
+                style: row.get("style"),
+            })
+            .collect())
+    }
+
+    /// Refuses a theme that is neither free nor owned.
+    pub async fn change_look(
+        &self,
+        user_id: i32,
+        change: &LookChange,
+    ) -> Result<PlayerLook, PremiumShopError> {
+        let mut client = self.cosmetic_client().await?;
+        let transaction = client.transaction().await?;
+        lock_player(&transaction, user_id).await?;
+        let free = change
+            .theme
+            .as_deref()
+            .filter(|theme| FREE_THEMES.contains(theme));
+        if let Some(theme) = change.theme.as_deref() {
+            if free.is_none() {
+                transaction
+                    .query_opt(
+                        "SELECT 1 FROM player_cosmetics
+                         WHERE user_id = $1 AND cosmetic_code = $2 AND kind = 'theme'",
+                        &[&user_id, &theme],
+                    )
+                    .await?
+                    .ok_or(PremiumShopError::NotFound("theme"))?;
+            }
+            // First off, then on: only one may be worn at any moment.
+            transaction
+                .execute(
+                    "UPDATE player_cosmetics SET worn = FALSE
+                     WHERE user_id = $1 AND kind = 'theme' AND worn AND cosmetic_code <> $2",
+                    &[&user_id, &theme],
+                )
+                .await?;
+            transaction
+                .execute(
+                    "UPDATE player_cosmetics SET worn = TRUE
+                     WHERE user_id = $1 AND kind = 'theme' AND cosmetic_code = $2 AND NOT worn",
+                    &[&user_id, &theme],
+                )
+                .await?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO theme_preferences (user_id, theme_key, reduce_motion, high_contrast)
+                 VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::BOOLEAN, FALSE),
+                         COALESCE($4::BOOLEAN, FALSE))
+                 ON CONFLICT (user_id) DO UPDATE SET
+                    theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
+                    reduce_motion = COALESCE($3::BOOLEAN, theme_preferences.reduce_motion),
+                    high_contrast = COALESCE($4::BOOLEAN, theme_preferences.high_contrast)",
+                &[
+                    &user_id,
+                    &free,
+                    &change.reduce_motion,
+                    &change.high_contrast,
+                ],
+            )
+            .await?;
+        transaction.commit().await?;
+        drop(client);
+        self.player_look(user_id).await
+    }
+
+    /// Keeps the text as it is. An empty one is switched off.
+    pub async fn save_custom_css(
+        &self,
+        user_id: i32,
+        css: &str,
+        enabled: bool,
+    ) -> Result<PlayerLook, PremiumShopError> {
+        if css.len() > MAX_CUSTOM_CSS_BYTES || css.contains('\0') {
+            return Err(PremiumShopError::Invalid("css"));
+        }
+        let enabled = enabled && !css.trim().is_empty();
+        let mut client = self.cosmetic_client().await?;
+        let transaction = client.transaction().await?;
+        lock_player(&transaction, user_id).await?;
+        transaction
+            .execute(
+                "INSERT INTO theme_preferences
+                    (user_id, custom_css, custom_css_enabled, custom_css_updated_at)
+                 VALUES ($1, NULLIF($2::TEXT, ''), $3, LOCALTIMESTAMP)
+                 ON CONFLICT (user_id) DO UPDATE SET
+                    custom_css = EXCLUDED.custom_css,
+                    custom_css_enabled = EXCLUDED.custom_css_enabled,
+                    custom_css_updated_at = EXCLUDED.custom_css_updated_at",
+                &[&user_id, &css, &enabled],
+            )
+            .await?;
+        transaction.commit().await?;
+        drop(client);
+        self.player_look(user_id).await
+    }
+}

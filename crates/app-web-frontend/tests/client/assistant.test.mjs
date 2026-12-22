@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const source = readFileSync(new URL('../../src/client/account/assistant.js', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js`, import.meta.url), 'utf8');
+// The question who it is belongs to all pages of the account.
+const [identity] = /  async function withIdentity[^]*?\n  }\n/.exec(read('sign_in'));
+const source = `${identity}${read('assistant')}`;
 
 const ASKED = {
   client: { name: '<b>App</b>', publishedBy: null }, returnsTo: 'app.example', local: false,

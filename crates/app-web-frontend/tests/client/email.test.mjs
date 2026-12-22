@@ -5,18 +5,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const source = readFileSync(new URL('../../src/client/account/email.js', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js`, import.meta.url), 'utf8');
+const source = `${read('fields')}${read('contact')}`;
 
 async function open(conditions) {
   const calls = [];
-  const form = { addEventListener: (_, listener) => { form.submit = listener; } };
+  const form = { addEventListener: (type, listener) => { form[type] = listener; } };
   const root = { innerHTML: '' };
   const helpers = {
-    $: () => (root.innerHTML.includes('<form') ? form : null),
+    $: (selector) => (selector === '[data-resend]' && root.innerHTML.includes('data-resend') ? form : null),
     t: (key, values) => `${key}${values ? ` ${JSON.stringify(values)}` : ''}`,
     escapeHtml: String,
     formatDateTime: (value) => new Date(value).toISOString(),
-    api: async (path, { method } = {}) => { calls.push(`${method ?? 'GET'} ${path}`); return conditions; },
+    api: async (path, { method } = {}) => { calls.push(`${method ?? 'GET'} ${path}`); return { ...conditions, email: 'a@example.test', hasPassword: false }; },
+    loading() {}, validateForm: () => true, fieldError() {},
     submitForm: (_, progress, task) => task(),
     feedback: (_, text) => { form.said = text; },
     finish: () => {},
@@ -32,12 +34,12 @@ test('an unconfirmed address shows the date and sends a new link', async () => {
   const { root, form, calls } = await open({ verificationDueAtUnix: 1_800_000_000 });
   assert.match(root.innerHTML, /account\.email\.due .*2027-01-15T08:00:00/);
   await form.submit({ preventDefault() {} });
-  assert.deepEqual(calls, ['GET /api/auth/conditions', 'POST /api/auth/email/verification']);
+  assert.deepEqual(calls, ['GET /api/account/profile', 'GET /api/auth/conditions', 'GET /api/auth/oauth/links', 'POST /api/auth/email/verification']);
   assert.equal(form.said, 'public.email.resent');
 });
 
 test('a confirmed address needs nothing', async () => {
   const { root } = await open({ verificationDueAtUnix: null });
   assert.match(root.innerHTML, /account\.email\.confirmed/);
-  assert.doesNotMatch(root.innerHTML, /<form/);
+  assert.doesNotMatch(root.innerHTML, /data-resend/);
 });

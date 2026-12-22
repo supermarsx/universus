@@ -3,6 +3,7 @@ pub mod auth_guard;
 pub mod authorization;
 pub mod challenge;
 pub mod client_documents;
+mod custom_css;
 pub mod helpers;
 pub mod providers;
 pub mod rate_limit;

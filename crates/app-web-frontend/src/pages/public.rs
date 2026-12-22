@@ -40,6 +40,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/oauth/register", "Register With Provider"),
     public("/oauth/second-factor", "Second Factor"),
     public("/conditions", "Conditions"),
+    public("/appeal", "Appeal"),
     public("/terms", "Terms"),
     public("/privacy-policy", "Privacy Policy"),
 ];
@@ -313,6 +314,34 @@ pub(crate) async fn conditions_page(
     Html(render_public_page(&state, locale, "/conditions", &body))
 }
 
+/// Where a banned player appeals. The API gives the right to do so only after
+/// a sign-in, as a token that lives in the page and nowhere else, so this
+/// address alone leads to the sign-in page.
+pub(crate) async fn appeal_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    Html(appeal_html(&state, locale, None))
+}
+
+/// `ban` is the answer of the API to a sign-in at a provider. The script takes
+/// it out of the page before anything else.
+pub(crate) fn appeal_html(
+    state: &AppState,
+    locale: &'static Locale,
+    ban: Option<&serde_json::Value>,
+) -> String {
+    let body = match ban {
+        Some(ban) => format!(
+            r#"<div data-view="appeal" data-ban="{}"></div>"#,
+            // A `{{` in a reason would be a marker for a text.
+            escape(&ban.to_string()).replace('{', "&#123;")
+        ),
+        None => r#"<p class="lead">{{public.appeal.sign_in}}</p><a class="button wide" href="/login">{{shell.login}}</a>"#.to_string(),
+    };
+    render_public_page(state, locale, "/appeal", &body)
+}
+
 /// Stands where the operator's own terms and privacy policy belong.
 pub(crate) async fn draft_page(
     Extension(state): Extension<Arc<AppState>>,
@@ -324,8 +353,15 @@ pub(crate) async fn draft_page(
     } else {
         "/privacy-policy"
     };
-    let body = r#"<p class="callout" role="note"><strong>{{public.draft.title}}</strong><br>{{public.draft.text}}</p><p class="auth-switch"><a href="/register">{{public.home.register}}</a></p>"#;
-    Html(render_public_page(&state, locale, path, body))
+    let topics = if path == "/terms" {
+        "public.draft.terms_topics"
+    } else {
+        "public.draft.privacy_topics"
+    };
+    let body = format!(
+        r#"<div class="callout" role="note"><p><strong>{{{{public.draft.title}}}}</strong></p><p>{{{{public.draft.text}}}}</p></div><p>{{{{{topics}}}}}</p><p class="auth-switch"><a href="/register">{{{{public.home.register}}}}</a></p>"#
+    );
+    Html(render_public_page(&state, locale, path, &body))
 }
 
 fn new_password_fields() -> String {

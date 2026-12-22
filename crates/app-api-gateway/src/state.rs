@@ -1,23 +1,18 @@
 //! In-process state behind the gateway routes, one file per store.
 
 mod analytics;
-mod players;
 mod shards;
-mod themes;
 
 use std::sync::{Arc, Mutex};
 
 use analytics::AnalyticsState;
-use players::GameState;
 use shards::ShardState;
 
 pub use analytics::*;
 pub use shards::*;
-pub use themes::*;
 
 #[derive(Clone)]
 pub struct AppState {
-    inner: Arc<Mutex<GameState>>,
     shard_inner: Arc<Mutex<ShardState>>,
     analytics_inner: Arc<Mutex<AnalyticsState>>,
 }
@@ -31,7 +26,6 @@ impl Default for AppState {
 impl AppState {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(GameState::default())),
             shard_inner: Arc::new(Mutex::new(ShardState::default())),
             analytics_inner: Arc::new(Mutex::new(AnalyticsState::default())),
         }
