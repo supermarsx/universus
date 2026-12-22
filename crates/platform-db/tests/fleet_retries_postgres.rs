@@ -173,3 +173,70 @@ async fn a_fleet_that_is_held_back_is_listed_with_its_cause() {
     assert_eq!(delayed[0].reason, "resolution_failed");
     assert!(delayed[0].next_attempt_at_unix.is_some());
 }
+
+/// Every attempt ends in a deadlock. That counts as no failure, so the fleet is
+/// never given up, but staff see it, also while they wait for a merge.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_that_always_meets_a_deadlock_is_seen_after_a_minute() {
+    let world = World::create().await;
+    let fleet = due_transport(&world).await;
+    world
+        .client
+        .batch_execute(
+            "CREATE FUNCTION deadlock() RETURNS TRIGGER LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '40P01'; END $$;
+             CREATE TRIGGER deadlock BEFORE INSERT ON notifications
+                FOR EACH ROW EXECUTE FUNCTION deadlock();",
+        )
+        .await
+        .unwrap();
+    let overdue = |since: &'static str| {
+        let client = &world.client;
+        async move {
+            client
+                .batch_execute(&format!(
+                    "SET session_replication_role = 'replica';
+                     UPDATE fleets SET departed_at = departed_at - INTERVAL '1 hour',
+                         phase_due_at = clock_timestamp() - INTERVAL '{since}';
+                     SET session_replication_role = 'origin'"
+                ))
+                .await
+                .unwrap();
+        }
+    };
+    let stuck = || async {
+        let id = world.universe_id;
+        let landing = world.database.universe_landing(id, id).await.unwrap();
+        (landing.fleets, landing.stuck_fleets)
+    };
+    overdue("30 seconds").await;
+    for _ in 0..6 {
+        let result = world.tick().await;
+        assert_eq!((result.arrivals, result.failed), (0, 0), "{result:?}");
+    }
+    assert_eq!(world.database.delayed_fleets(None).await.unwrap(), []);
+    assert_eq!(stuck().await, (1, 0));
+
+    overdue("61 seconds").await;
+    world.tick().await;
+    let delayed = world.database.delayed_fleets(None).await.unwrap();
+    assert_eq!(delayed.len(), 1);
+    assert_eq!(
+        (
+            delayed[0].fleet_id,
+            delayed[0].failed_attempts,
+            delayed[0].reason.as_str()
+        ),
+        (fleet, 0, "overdue")
+    );
+    assert_eq!(stuck().await, (1, 1));
+
+    world
+        .client
+        .batch_execute("DROP TRIGGER deadlock ON notifications")
+        .await
+        .unwrap();
+    assert_eq!(world.tick().await.arrivals, 1);
+    assert_eq!(world.database.delayed_fleets(None).await.unwrap(), []);
+    assert_eq!(stuck().await, (1, 0));
+}

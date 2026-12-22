@@ -255,7 +255,8 @@ pub struct StuckFleetRow {
     pub treasury_reserve: [i64; 3],
 }
 
-/// A fleet that failed, is tried again soon, and is not stuck yet.
+/// A fleet that failed and is tried again, or that is overdue for any other
+/// reason, and is not given up yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DelayedFleetRow {
     pub fleet_id: i32,
@@ -266,12 +267,16 @@ pub struct DelayedFleetRow {
     pub failed_attempts: i32,
     pub due_at_unix: i64,
     pub next_attempt_at_unix: Option<i64>,
-    /// The kind of cause. The whole text is in the log of the scheduler.
+    /// The kind of cause: of the last failure, `universe_held` while the universe
+    /// is closed, or `overdue` if no attempt was counted as failed. The whole
+    /// text is in the log of the scheduler.
     pub reason: String,
 }
 
 impl Database {
-    /// For staff: fleets that a fault holds back, the longest overdue first.
+    /// For staff: fleets that a fault holds back, and all that are overdue by more
+    /// than a minute, the longest overdue first. An attempt that ends in a
+    /// deadlock counts as no failure, so failures alone do not tell.
     /// `None` for all universes.
     pub async fn delayed_fleets(&self, universe_id: Option<i64>) -> DbResult<Vec<DelayedFleetRow>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
@@ -281,7 +286,10 @@ impl Database {
                         fleet.status, fleet.failed_attempts,
                         EXTRACT(EPOCH FROM fleet.phase_due_at)::BIGINT AS due_at,
                         EXTRACT(EPOCH FROM fleet.retry_at)::BIGINT AS next_attempt_at,
-                        COALESCE(failure.reason, 'unknown') AS reason
+                        CASE WHEN fleet.failed_attempts > 0
+                                  THEN COALESCE(failure.reason, 'unknown')
+                             WHEN universe_is_held(fleet.universe_id) THEN 'universe_held'
+                             ELSE 'overdue' END AS reason
                  FROM fleets AS fleet
                  LEFT JOIN LATERAL (
                     SELECT payload->>'reasonCode' AS reason FROM fleet_mission_events
@@ -289,7 +297,9 @@ impl Database {
                     ORDER BY sequence DESC LIMIT 1
                  ) AS failure ON TRUE
                  WHERE fleet.status IN ('outbound', 'holding', 'returning')
-                   AND fleet.failed_attempts > 0 AND fleet.failed_attempts < $1
+                   AND fleet.failed_attempts < $1
+                   AND (fleet.failed_attempts > 0
+                        OR fleet.phase_due_at < clock_timestamp() - INTERVAL '1 minute')
                    AND ($2::BIGINT IS NULL OR fleet.universe_id = $2)
                  ORDER BY fleet.phase_due_at, fleet.id",
                 &[&MAX_FLEET_ATTEMPTS, &universe_id],

@@ -64,8 +64,8 @@ pub struct UniverseLandingInput {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UniverseLanding {
     pub fleets: i64,
-    /// Of these, the ones that failed as often as a fleet may. See the list of
-    /// stuck fleets.
+    /// Of these, the ones that failed as often as a fleet may, or that are overdue
+    /// by more than a minute for whatever reason. See the list of stuck fleets.
     pub stuck_fleets: i64,
     pub missiles: i64,
     pub joint_attacks: i64,
@@ -510,7 +510,8 @@ pub(super) async fn under_way<C: GenericClient + Sync>(
                     EXTRACT(EPOCH FROM GREATEST(flying.last_home, rockets.last_hit))::BIGINT
                         AS last_home
              FROM (SELECT COUNT(*) AS fleets,
-                          COUNT(*) FILTER (WHERE failed_attempts >= 5) AS stuck,
+                          COUNT(*) FILTER (WHERE failed_attempts >= 5
+                              OR phase_due_at < clock_timestamp() - INTERVAL '1 minute') AS stuck,
                           MAX(GREATEST(phase_due_at,
                               CASE WHEN status = 'returning' THEN phase_due_at
                                    ELSE returns_at END)) AS last_home
