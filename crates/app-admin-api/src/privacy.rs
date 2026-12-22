@@ -9,11 +9,11 @@ use axum::{
 };
 use platform_auth::Permission;
 use platform_db::{
-    PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyAdminRequestDetail,
-    PrivacyAdminRequestFilter, PrivacyError, PrivacyExecutionEventRow, PrivacyRequestEventRow,
-    PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType, PrivacyRestrictionReleaseActor,
-    PrivacyRestrictionState, PrivacyRetentionAudit, PrivacyRetentionSettings,
-    LAST_SUPERADMIN_PRIVACY_CONFLICT,
+    Category, LegalHoldSource, PrivacyAdminDecision, PrivacyAdminDecisionInput,
+    PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyError, PrivacyExecutionEventRow,
+    PrivacyRequestEventRow, PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType,
+    PrivacyRestrictionReleaseActor, PrivacyRestrictionState, PrivacyRetentionAudit,
+    PrivacyRetentionSettings, StaffActor, StaffError, LAST_SUPERADMIN_PRIVACY_CONFLICT,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,46 @@ pub const POLICIES: &[RoutePolicy] = &[
     ),
     RoutePolicy::new(
         "GET",
+        "/api/admin/privacy/retention/categories",
+        AdminPolicy::requires(Permission::PrivacyRead),
+    ),
+    RoutePolicy::new(
+        "PUT",
+        "/api/admin/privacy/retention/categories/:category",
+        AdminPolicy::destructive(Permission::PrivacyRetention),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/retention/approval",
+        AdminPolicy::destructive(Permission::PrivacyRetention),
+    ),
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/holds",
+        AdminPolicy::private_read(Permission::PrivacyRead),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/holds",
+        AdminPolicy::destructive(Permission::PrivacyManage),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/holds/:id/release",
+        AdminPolicy::destructive(Permission::PrivacyManage),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/holds/:id/review",
+        AdminPolicy::destructive(Permission::PrivacyManage),
+    ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/privacy/bot-removals/approval",
+        AdminPolicy::destructive(Permission::PrivacyManage),
+    ),
+    RoutePolicy::new(
+        "GET",
         "/api/admin/privacy/restrictions/:user_id",
         AdminPolicy::private_read(Permission::PrivacyRead),
     ),
@@ -65,6 +105,8 @@ pub const POLICIES: &[RoutePolicy] = &[
 
 #[derive(Clone)]
 struct PrivacyAdminPrincipal {
+    /// For changes that go through the audited staff action.
+    actor: StaffActor,
     user_id: i32,
     universe_id: i64,
 }
@@ -88,6 +130,25 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/admin/privacy/retention/settings",
             put(update_retention_settings),
+        )
+        .route(
+            "/api/admin/privacy/retention/categories",
+            get(retention_categories),
+        )
+        .route(
+            "/api/admin/privacy/retention/categories/:category",
+            put(change_retention_category),
+        )
+        .route(
+            "/api/admin/privacy/retention/approval",
+            post(approve_retention),
+        )
+        .route("/api/admin/privacy/holds", get(holds).post(place_hold))
+        .route("/api/admin/privacy/holds/:id/release", post(release_hold))
+        .route("/api/admin/privacy/holds/:id/review", post(review_hold))
+        .route(
+            "/api/admin/privacy/bot-removals/approval",
+            post(approve_bot_removals),
         )
         .route(
             "/api/admin/privacy/restrictions/:user_id",
@@ -155,6 +216,7 @@ async fn require_live_tenant_admin(
     }
     request.extensions_mut().insert(PrivacyAdminPrincipal {
         user_id: staff.access.user_id,
+        actor: staff.actor,
         universe_id,
     });
     next.run(request).await
@@ -330,6 +392,185 @@ async fn update_retention_settings(
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CategoriesQuery {
+    /// Also counts what the next deletion takes, which can last some seconds.
+    #[serde(default)]
+    count: bool,
+}
+
+async fn retention_categories(
+    State(state): State<AppState>,
+    Query(query): Query<CategoriesQuery>,
+) -> Response {
+    match state.database.retention_overview(query.count).await {
+        Ok(overview) => success(&overview),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CategoryBody {
+    months: i32,
+    reason: String,
+}
+
+async fn change_retention_category(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Path(category): Path<String>,
+    Json(body): Json<CategoryBody>,
+) -> Response {
+    let Some(category) = Category::from_code(&category) else {
+        return staff_refusal(StaffError::NotFound);
+    };
+    match state
+        .database
+        .set_retention_months(&admin.actor, category, body.months, &body.reason)
+        .await
+    {
+        Ok(()) => success(&serde_json::json!({"category": category.code(), "months": body.months})),
+        Err(refused) => staff_refusal(refused),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReasonBody {
+    reason: String,
+}
+
+async fn approve_retention(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Json(body): Json<ReasonBody>,
+) -> Response {
+    match state
+        .database
+        .approve_retention(&admin.actor, &body.reason)
+        .await
+    {
+        Ok(counted) => success(&serde_json::json!({ "counted": counted })),
+        Err(refused) => staff_refusal(refused),
+    }
+}
+
+async fn holds(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+) -> Response {
+    match state.database.legal_holds(admin.universe_id).await {
+        Ok(holds) => success(&serde_json::json!({ "holds": holds })),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HoldBody {
+    user_id: i32,
+    reason: String,
+    /// `YYYY-MM-DD`; without it in 90 days.
+    review_on: Option<String>,
+}
+
+async fn place_hold(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Json(body): Json<HoldBody>,
+) -> Response {
+    match state
+        .database
+        .place_legal_hold(
+            &admin.actor,
+            admin.universe_id,
+            body.user_id,
+            &body.reason,
+            body.review_on.as_deref(),
+        )
+        .await
+    {
+        Ok(id) => success(&serde_json::json!({ "id": id })),
+        Err(refused) => staff_refusal(refused),
+    }
+}
+
+async fn release_hold(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Path(id): Path<i64>,
+    Json(body): Json<ReasonBody>,
+) -> Response {
+    match state
+        .database
+        .release_legal_hold(&admin.actor, admin.universe_id, id, &body.reason)
+        .await
+    {
+        Ok(()) => success(&serde_json::json!({ "id": id })),
+        Err(refused) => staff_refusal(refused),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReviewBody {
+    /// `account` or `request`, as in the list.
+    source: String,
+    reason: String,
+    review_on: String,
+}
+
+async fn review_hold(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Path(id): Path<i64>,
+    Json(body): Json<ReviewBody>,
+) -> Response {
+    let source = match body.source.as_str() {
+        "account" => LegalHoldSource::Account,
+        "request" => LegalHoldSource::Request,
+        _ => return staff_refusal(StaffError::Invalid("source")),
+    };
+    match state
+        .database
+        .review_legal_hold(
+            &admin.actor,
+            admin.universe_id,
+            source,
+            id,
+            &body.reason,
+            &body.review_on,
+        )
+        .await
+    {
+        Ok(()) => success(&serde_json::json!({"id": id, "reviewOn": body.review_on})),
+        Err(refused) => staff_refusal(refused),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BotRemovalBody {
+    reason_code: String,
+}
+
+async fn approve_bot_removals(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+    Json(body): Json<BotRemovalBody>,
+) -> Response {
+    match state
+        .database
+        .approve_bot_removals(admin.universe_id, admin.user_id, &body.reason_code)
+        .await
+    {
+        Ok(approved) => success(&serde_json::json!({ "approved": approved })),
+        Err(error_value) => repository_error(error_value),
+    }
+}
+
 async fn restriction_state(
     State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
@@ -491,6 +732,16 @@ fn parse_admin_decision(value: &str) -> Option<PrivacyAdminDecision> {
         "release_legal_hold" => Some(PrivacyAdminDecision::ReleaseLegalHold),
         _ => None,
     }
+}
+
+fn staff_refusal(refused: StaffError) -> Response {
+    if let StaffError::Database(cause) = &refused {
+        tracing::error!(%cause, "a privacy change failed");
+    }
+    error(
+        StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        refused.code(),
+    )
 }
 
 fn repository_error(error_value: PrivacyError) -> Response {

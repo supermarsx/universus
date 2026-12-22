@@ -690,3 +690,129 @@ async fn a_claimed_erasure_waits_for_the_release_of_an_account_hold() {
             .unwrap()
     ));
 }
+
+/// PRV-006: an export that is too large for one file comes in several, and
+/// together they have everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_export_comes_in_files_that_are_complete_together() {
+    const LIMIT: usize = 64 * 1024;
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let subject = seed_actors(&client).await.export_subject;
+    client
+        .execute(
+            "INSERT INTO notifications (user_id, notification_type_id, title, message)
+             SELECT $1, (SELECT min(id) FROM notification_types), 'Notice',
+                    'Text ' || number || repeat(' words', 30)
+             FROM generate_series(1, 1000) AS number",
+            &[&subject],
+        )
+        .await
+        .unwrap();
+    let export = database
+        .create_privacy_request(request(1, subject, PrivacyRequestType::Export, "in-files"))
+        .await
+        .unwrap();
+    let report = worker(database.clone(), "export-files", Some(1), 4, 30, LIMIT)
+        .run_cycle()
+        .await
+        .unwrap();
+    assert_eq!(report.completed, 1);
+
+    let grant = database
+        .issue_export_delivery(1, subject, export.id, 600)
+        .await
+        .unwrap();
+    let files = grant.parts.len() as i32;
+    assert!(files > 3, "{files}");
+    assert_eq!(grant.parts, (1..=files).collect::<Vec<_>>());
+    let reader = ExportEncryptor::new(
+        "v1:postgres-test".to_string(),
+        Zeroizing::new(TEST_KEY),
+        LIMIT,
+    )
+    .unwrap();
+    let mut notices = Vec::new();
+    for part in 1..=files {
+        let file = database
+            .prepare_export_part(1, subject, export.id, part, &grant.token)
+            .await
+            .unwrap();
+        let plain = reader.decrypt_export(&file).unwrap();
+        assert!(plain.len() <= LIMIT);
+        let file: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(file["file"], part);
+        assert_eq!(file["files"], files);
+        if part == 1 {
+            assert_eq!(file["profile"]["email"], "worker-export@example.test");
+        }
+        for notice in file["notifications"].as_array().into_iter().flatten() {
+            notices.push(notice["message"].as_str().unwrap().to_string());
+        }
+        database
+            .finalize_export_part(1, subject, export.id, part, &grant.token)
+            .await
+            .unwrap();
+        assert!(matches!(
+            database
+                .finalize_export_part(1, subject, export.id, part, &grant.token)
+                .await,
+            Err(PrivacyError::DeliveryDenied)
+        ));
+    }
+    notices.sort();
+    notices.dedup();
+    assert_eq!(notices.len(), 1000);
+    assert!(matches!(
+        database
+            .prepare_export_part(1, subject, export.id, files + 1, &grant.token)
+            .await,
+        Err(PrivacyError::DeliveryDenied)
+    ));
+}
+
+/// RET-006: the worker deletes old records on its own once staff allow it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_worker_deletes_old_records_after_the_approval() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let subject = seed_actors(&client).await.export_subject;
+    client
+        .execute(
+            "INSERT INTO notifications (user_id, notification_type_id, title, message, created_at)
+             SELECT $1, (SELECT min(id) FROM notification_types), 'Old', 'Old',
+                    now() - INTERVAL '7 months'
+             FROM generate_series(1, 500)",
+            &[&subject],
+        )
+        .await
+        .unwrap();
+    let left = || async {
+        client
+            .query_one("SELECT count(*) FROM notifications", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let first = worker(database.clone(), "cleaner", None, 4, 30, 1024 * 1024);
+    first.run_cycle().await.unwrap();
+    assert_eq!(left().await, 500, "nobody has allowed it yet");
+    client
+        .execute(
+            "INSERT INTO retention_approvals (reason, counted) VALUES ('test', '{}')",
+            &[],
+        )
+        .await
+        .unwrap();
+    // A new one, because the first now waits a minute before it looks again.
+    let second = worker(database.clone(), "cleaner-two", None, 4, 30, 1024 * 1024);
+    for _ in 0..20 {
+        second.run_cycle().await.unwrap();
+        if left().await == 0 {
+            return;
+        }
+    }
+    panic!("{} old records are still there", left().await);
+}

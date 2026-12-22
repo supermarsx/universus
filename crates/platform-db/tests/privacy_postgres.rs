@@ -3,7 +3,7 @@ use platform_db::{
     Database, EncryptedPrivacyPayload, PreparedExportArtifact, PrivacyAdminDecision,
     PrivacyAdminDecisionInput, PrivacyAuthGuard, PrivacyCorrectionPatch, PrivacyError,
     PrivacyRequestCreateInput, PrivacyRequestStatus, PrivacyRequestType,
-    PrivacyRestrictionReleaseActor, PRIVACY_EXPORT_DATA_INVENTORY,
+    PrivacyRestrictionReleaseActor, DATA_INVENTORY,
 };
 use platform_testkit::TestDatabase;
 use tokio::time::{sleep, Duration};
@@ -1519,8 +1519,11 @@ async fn privacy_lifecycle_repository_round_trip() {
         .unwrap();
     let snapshot_text = serde_json::to_string(&snapshot).unwrap();
     assert_eq!(
-        snapshot["inventory"].as_array().unwrap().len(),
-        PRIVACY_EXPORT_DATA_INVENTORY.len()
+        snapshot["summary"].as_array().unwrap().len(),
+        DATA_INVENTORY
+            .iter()
+            .filter(|table| table.export_sql().is_some())
+            .count()
     );
     assert_eq!(snapshot["planets"][0]["metal"], 1234);
     assert_eq!(snapshot["research"][0]["energy_technology"], 3);
@@ -2369,7 +2372,7 @@ async fn a_hold_and_an_erasure_racing_for_one_account_never_both_succeed() {
             assert!(matches!(erased, Err(PrivacyError::LegalHold)));
         } else {
             assert!(!erased.unwrap().already_completed);
-            assert!(matches!(held, Err(PrivacyError::Conflict(_))));
+            assert!(matches!(held, Err(PrivacyError::Conflict(_))), "{held:?}");
         }
         assert_eq!(subject_erased(&client, actors.subject).await, !hold_first);
     }
@@ -2381,7 +2384,7 @@ async fn wait_for_account_lock(client: &Client, waiting: i64) {
             .query_one(
                 "SELECT COUNT(*) FROM pg_stat_activity
                  WHERE datname = current_database() AND wait_event_type = 'Lock'
-                   AND query LIKE '%FROM users%'",
+                   AND (query LIKE '%FROM users%' OR query LIKE '%FROM gdpr_requests%')",
                 &[],
             )
             .await
@@ -2392,7 +2395,7 @@ async fn wait_for_account_lock(client: &Client, waiting: i64) {
         }
         sleep(Duration::from_millis(10)).await;
     }
-    panic!("{waiting} sessions did not reach the account lock");
+    panic!("{waiting} sessions did not reach the locks of the account");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2621,9 +2624,24 @@ async fn an_existing_database_keeps_its_evidence_and_can_hold_again() {
                 (SELECT COUNT(*) FROM privacy_request_events)
          FROM gdpr_requests";
     let before = client.query_one(evidence, &[]).await.unwrap();
-    db.migrate().await;
+    db.migrate_through(118).await;
     let after = client.query_one(evidence, &[]).await.unwrap();
     assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    // Step 270: evidence from the time of six years also goes after six months,
+    // and nothing else of it changes.
+    db.migrate().await;
+    let six_months: bool = client
+        .query_one(
+            "SELECT retention_until <= now() + interval '6 months'
+                    AND retention_until > now() + interval '5 months' FROM gdpr_requests",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(six_months);
+    let after = client.query_one(evidence, &[]).await.unwrap();
+    let kept_until: String = after.get(0);
     assert_eq!(before.get::<_, i64>(1), after.get::<_, i64>(1));
     assert_eq!(before.get::<_, i64>(2), after.get::<_, i64>(2));
 
@@ -2643,7 +2661,7 @@ async fn an_existing_database_keeps_its_evidence_and_can_hold_again() {
         );
     }
     let after = client.query_one(evidence, &[]).await.unwrap();
-    assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    assert_eq!(kept_until, after.get::<_, String>(0));
 }
 
 /// Two workers at the claim point. The first query pauses after it has read the
@@ -2968,8 +2986,8 @@ async fn an_export_holds_no_server_only_fields_and_no_opponent_data() {
     assert_eq!(spied[0]["probes_sent"], 7);
 }
 
-/// Espionage reports go with either account. A battle stays for the opponent,
-/// under the erased account's pseudonym, until the opponent is erased as well.
+/// The other side keeps what it has: a battle until everyone who fought is
+/// erased, a spy report as long as the spy has an account.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_erasure_covers_battle_and_espionage_reports() {
     let db = TestDatabase::create().await;
@@ -2992,7 +3010,7 @@ async fn an_erasure_covers_battle_and_espionage_reports() {
     seed_espionage(&client, opponent, actors.admin_one, 1).await;
 
     for (user_id, key, battles_left, spying_left) in [
-        (actors.subject, "report-erasure-one", 1_i64, 1_i64),
+        (actors.subject, "report-erasure-one", 1_i64, 2_i64),
         (opponent, "report-erasure-two", 0, 0),
     ] {
         let parties = HoldActors {

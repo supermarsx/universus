@@ -415,6 +415,7 @@ impl Database {
                                  legal_hold_released_at = NULL,
                                  legal_hold_released_by_admin_id = NULL,
                                  legal_hold_cycle = legal_hold_cycle + 1,
+                                 legal_hold_review_on = CURRENT_DATE + $5::INTEGER,
                                  status_before_legal_hold = status,
                                  status = 'blocked_legal_hold'
                              WHERE id = $1 AND universe_id = $2",
@@ -423,6 +424,7 @@ impl Database {
                             &input.universe_id,
                             &input.admin_user_id,
                             &input.reason_code.trim(),
+                            &super::holds::LEGAL_HOLD_REVIEW_DAYS,
                         ],
                     )
                     .await
@@ -504,17 +506,19 @@ impl Database {
                             .await
                             .map_err(database_error)?;
                     }
-                    let approvals = transaction
+                    let enough = transaction
                         .query_one(
-                            "SELECT COUNT(DISTINCT admin_user_id)::INTEGER AS approvals
-                                 FROM privacy_admin_decisions
-                                 WHERE request_id = $1 AND decision = 'approve'",
+                            "SELECT (SELECT COUNT(DISTINCT admin_user_id)
+                                     FROM privacy_admin_decisions
+                                     WHERE request_id = $1 AND decision = 'approve')
+                                    >= privacy_approvals_needed(request_source, user_id) AS enough
+                             FROM gdpr_requests WHERE id = $1",
                             &[&input.request_id],
                         )
                         .await
                         .map_err(database_error)?
-                        .get::<_, i32>("approvals");
-                    if approvals >= 2 {
+                        .get::<_, bool>("enough");
+                    if enough {
                         transaction
                             .execute(
                                 "UPDATE gdpr_requests SET status = 'approved'

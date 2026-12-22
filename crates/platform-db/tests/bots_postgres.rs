@@ -7,8 +7,7 @@ use std::time::Duration;
 use platform_db::{
     quotes, AuthSessionCreateInput, BotChange, BotPlan, BotScope, BotTurn,
     CommunicationEvidenceKey, Database, FleetLaunchInput, FleetSourceKind, FleetWriteError,
-    MessageSendInput, MissileLaunchInput, NewBots, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    RuleBan, StaffChange, StaffError, UniverseActor,
+    MessageSendInput, MissileLaunchInput, NewBots, RuleBan, StaffChange, StaffError, UniverseActor,
 };
 use platform_testkit::TestDatabase;
 use serde_json::json;
@@ -687,32 +686,14 @@ async fn staff_make_change_and_remove_bots() {
         .await,
         0
     );
-    // From here it is an ordinary deletion of an account, which two admins approve.
-    let second = yard.person("Second").await.id;
-    yard.db.grant_staff_role(second, "superadmin").await;
-    let requests = yard
-        .client
-        .query(
-            "SELECT id FROM gdpr_requests WHERE request_type = 'erasure'",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(requests.len(), 12);
-    for request in &requests {
-        for admin_user_id in [yard.staff_id, second] {
-            yard.database
-                .record_privacy_admin_decision(PrivacyAdminDecisionInput {
-                    universe_id: 1,
-                    request_id: request.get(0),
-                    admin_user_id,
-                    decision: PrivacyAdminDecision::Approve,
-                    reason_code: "bot_removed".to_string(),
-                })
-                .await
-                .unwrap();
-        }
-    }
+    // From here it is the deletion of an account. No person is behind a bot, so
+    // one admin approves all of them at once, and none twice.
+    let approve = || {
+        yard.database
+            .approve_bot_removals(1, yard.staff_id, "bot_removed")
+    };
+    assert_eq!(approve().await.unwrap(), 12);
+    assert_eq!(approve().await.unwrap(), 0);
     let jobs = yard
         .database
         .claim_privacy_jobs("remover", None, 100, 60)
