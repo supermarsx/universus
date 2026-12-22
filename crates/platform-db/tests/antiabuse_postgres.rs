@@ -641,8 +641,18 @@ async fn a_permanent_ban_needs_a_decision_by_staff() {
     );
 
     set_rule(&world, "repeated_bans", "active", "permanent_ban", None).await;
-    for (ended_by, for_good) in [("staff", false), ("time", true)] {
+    // What staff were asked to look at again does not count either.
+    let asked = "UPDATE account_suspensions SET review_asked_at = now()";
+    for (ended_by, then, for_good) in [
+        ("staff", "", false),
+        ("time", asked, false),
+        ("time", "", true),
+    ] {
         run(&world, &earlier(ended_by)).await;
+        run(&world, then).await;
+        world
+            .stock(world.attacker.planet_id, "metal = 1000000")
+            .await;
         push_three_times(&world).await;
         assert_eq!(pass(&world).await.bans, 1, "{ended_by}");
         let ban = world
@@ -1268,7 +1278,7 @@ async fn orders_that_start_by_themselves_are_not_automation() {
              SELECT {}, 'light_fighter', 1, now() - i * INTERVAL '20 minutes',
                     now() - (i - 1) * INTERVAL '20 minutes', 0, 0, 0, 'completed',
                     now() - INTERVAL '3 days' + i * INTERVAL '7 seconds'
-             FROM generate_series(1, 200) AS i",
+             FROM generate_series(1, 330) AS i",
             world.attacker.planet_id
         ),
     )
@@ -1439,7 +1449,7 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
              SELECT {}, {}, 'energy_technology', 1, at, at + INTERVAL '1 second', 0, 0, 0,
                     'completed'
              FROM (SELECT (now() AT TIME ZONE 'UTC') - {step} AS at
-                   FROM generate_series(1, 80) AS i) AS moment",
+                   FROM generate_series(1, 300) AS i) AS moment",
             player.user_id, player.planet_id
         )
     };
@@ -1455,7 +1465,10 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
     .await;
     run(
         &world,
-        &orders(&world.outsider, "i * i * INTERVAL '40 seconds'"),
+        &orders(
+            &world.outsider,
+            "(i * 15 + i * i % 11 + i / 50 * 480) * INTERVAL '1 minute'",
+        ),
     )
     .await;
     run(
@@ -1481,6 +1494,208 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
     )
     .await;
     assert_eq!(pass(&world).await, AntiabusePass::default());
+}
+
+/// Orders at moments that `at` says for each `i`, in seconds before now.
+async fn orders_at(world: &World, player: &Player, count: i32, at: &str) {
+    run(
+        world,
+        &format!(
+            "INSERT INTO research_queue (user_id, planet_id, research_type, level, start_time,
+                    end_time, metal_cost, crystal_cost, deuterium_cost, status)
+             SELECT {}, {}, 'energy_technology', 1, at, at + INTERVAL '1 second', 0, 0, 0,
+                    'completed'
+             FROM (SELECT date_trunc('second', now() AT TIME ZONE 'UTC')
+                          - ({at}) * INTERVAL '1 second' AS at
+                   FROM generate_series(1, {count}) AS i) AS moment",
+            player.user_id, player.planet_id
+        ),
+    )
+    .await;
+}
+
+/// All that was ordered and found happened four and a half days earlier.
+async fn days_pass(world: &World) {
+    time_passes(world, 108).await;
+    run(
+        world,
+        "UPDATE research_queue SET start_time = start_time - INTERVAL '108 hours',
+                end_time = end_time - INTERVAL '108 hours';
+         UPDATE antiabuse_findings SET found_at = found_at - INTERVAL '108 hours';
+         UPDATE mcp_calls SET occurred_at = occurred_at - INTERVAL '108 hours'",
+    )
+    .await;
+}
+
+/// ANT-005: nobody is banned for relaunching when the countdown ends, not even
+/// day and night, nor for what an agent did that the policy for MCP allows. A
+/// program that never sleeps and never misses a second is, and staff read why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_reaction_is_no_program_and_a_program_is_banned_with_the_reason() {
+    let world = default_world().await;
+    let (person, bot, with_agent) = (&world.attacker, &world.defender, &world.outsider);
+    let mut bans = 0;
+    for _ in 0..3 {
+        days_pass(&world).await;
+        // Ten minutes, and a different number of seconds until the button is pressed.
+        orders_at(&world, person, 640, "i * 604 + i * i % 8").await;
+        for player in [bot, with_agent] {
+            orders_at(&world, player, 640, "i * 605 + i % 2").await;
+        }
+        run(
+            &world,
+            &format!(
+                "INSERT INTO mcp_calls (occurred_at, server, universe_id, user_id, tool, arguments,
+                        decision, reason, result, duration_ms)
+                 SELECT start_time AT TIME ZONE 'UTC' - INTERVAL '300 milliseconds', 'player',
+                        universe_id, user_id, 'start_research', '{{}}', 'allow', 'rule', 'done', 400
+                 FROM research_queue JOIN users ON users.id = user_id
+                 WHERE user_id = {} AND start_time > (now() AT TIME ZONE 'UTC') - INTERVAL '108 hours'",
+                with_agent.user_id
+            ),
+        )
+        .await;
+        bans += pass(&world).await.bans;
+    }
+    assert_eq!(bans, 1);
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(concat_ws(' ', user_id, level, is_strong, times), ',' ORDER BY user_id, level)
+             FROM (SELECT user_id, evidence->>'level' AS level, is_strong, COUNT(*) AS times
+                   FROM antiabuse_findings GROUP BY 1, 2, 3) AS found"
+        )
+        .await,
+        format!(
+            "{0} case f 3,{1} beyond_a_person t 3,{1} case f 3",
+            person.id, bot.id
+        ),
+        "a program is first a case, after two days"
+    );
+    let banned = text(
+        &world,
+        "SELECT string_agg(user_id::TEXT, ',') FROM account_suspensions",
+    );
+    assert_eq!(banned.await, bot.id);
+    let words = text(
+        &world,
+        "SELECT evidence->'findings'->2->'evidence'->>'explanation' FROM account_suspensions",
+    )
+    .await;
+    assert!(
+        words.contains("day or night") && words.contains("A person could not have done this"),
+        "{words}"
+    );
+}
+
+/// Bans by the old measure: a program of before that still runs cannot add one,
+/// and those there are go to staff, once, and do not count until staff say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn bans_for_quick_reactions_go_before_staff() {
+    let world = default_world().await;
+    let step = include_str!("../../../database/sql/steps/274_automatic_bans_to_review.sql");
+    let (player, lifted) = (&world.attacker, &world.defender);
+    let old_findings = |player: &Player| {
+        format!(
+            "WITH item AS (
+                INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                SELECT universe_id, 'anticheat', nextval('antiabuse_case_numbers'), id
+                FROM users WHERE id = {0} RETURNING id, universe_id)
+             INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity,
+                    action, is_trial, evidence, covers_until, case_id, is_strong)
+             SELECT universe_id, {0}, 'automation', 0, 3, 'flag', FALSE,
+                    '{{\"regular\": true, \"noRest\": false}}', now() - i * INTERVAL '1 day', id, TRUE
+             FROM item, generate_series(1, 3) AS i",
+            player.user_id
+        )
+    };
+    for player in [player, lifted] {
+        run(&world, &old_findings(player)).await;
+    }
+    assert_eq!(pass(&world).await.bans, 0, "no ban by the old measure");
+
+    // What the old program did.
+    for player in [player, lifted] {
+        let evidence: Value = world
+            .client
+            .query_one(
+                "SELECT jsonb_build_object('caseId', MAX(case_id), 'findings', jsonb_agg(
+                    jsonb_build_object('id', id, 'ruleKey', rule_key, 'isStrong', TRUE,
+                                       'verdict', verdict)))
+                 FROM antiabuse_findings WHERE user_id = $1",
+                &[&player.user_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        world
+            .database
+            .ban_for_rule(&platform_db::RuleBan {
+                user_id: player.user_id,
+                rule_key: "repeated_violations",
+                rule_version: 0,
+                reason: "Automatic check",
+                evidence,
+                ends_at_unix: Some(4_000_000_000 / 2),
+            })
+            .await
+            .unwrap();
+    }
+    run(
+        &world,
+        &format!(
+            "UPDATE moderation_cases SET status = 'closed', closed_at = now(), decided_at = now(),
+                    decision = 'banned', decision_reason = 'The rule says so';
+             UPDATE account_suspensions SET is_active = FALSE, lifted_at = now(),
+                    ended_by = 'staff' WHERE user_id = {}",
+            lifted.user_id
+        ),
+    )
+    .await;
+    for _ in 0..2 {
+        run(&world, step).await;
+    }
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(concat_ws(' ', accused_id, ban.is_active, ban.review_asked_at IS NULL,
+                    (SELECT COUNT(*) FROM antiabuse_findings AS finding
+                     WHERE case_id = item.id AND NOT is_strong),
+                    (SELECT COUNT(*) FROM moderation_case_notes WHERE case_id = item.id)), ',')
+             FROM moderation_cases AS item JOIN account_suspensions AS ban ON ban.case_id = item.id
+             WHERE item.status = 'open'"
+        )
+        .await,
+        format!("{} t f 3 1", player.user_id)
+    );
+    let notified = "SELECT COUNT(*) FROM admin_notifications
+                    WHERE notification_type = 'automatic_ban_to_review'";
+    assert_eq!(world.number(notified).await, 1);
+    let page = platform_db::ReviewPage {
+        status: Some("open".into()),
+        limit: 50,
+        ..Default::default()
+    };
+    let everywhere = platform_db::StaffScope::Everywhere;
+    let cases = world.database.antiabuse_cases(&everywhere, &page).await;
+    let cases = cases.unwrap();
+    assert_eq!(cases.len(), 1);
+    assert_eq!(
+        (
+            &cases[0]["reviewsBan"],
+            &cases[0]["isBanned"],
+            &cases[0]["banWaiting"]
+        ),
+        (&json!(true), &json!(true), &json!(false))
+    );
+
+    // Staff say that it was right.
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    let decision = StaffChange::DecideCase {
+        case_id: cases[0]["id"].as_i64().unwrap(),
+        decision: platform_db::CaseDecision::Banned,
+    };
+    change(&world, &boss, decision).await.unwrap();
 }
 
 /// ANT-011 for others: nothing a player gets differs because of a finding about

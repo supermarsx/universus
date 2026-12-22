@@ -32,6 +32,11 @@ impl Dice {
     pub fn around(&mut self, middle: f64, spread: f64) -> f64 {
         middle + spread * ((0..12).map(|_| self.next()).sum::<f64>() - 6.0)
     }
+    /// Never below zero, and now and then much longer, like a reaction.
+    pub fn skewed(&mut self, mean: f64, spread: f64) -> f64 {
+        let variance = (1.0 + (spread / mean).powi(2)).ln();
+        (mean.ln() - variance / 2.0 + variance.sqrt() * self.around(0.0, 1.0)).exp()
+    }
 }
 
 pub struct Player<H> {
@@ -43,6 +48,8 @@ pub struct Player<H> {
     /// (second, partner, given, received)
     pub trades: Vec<(i64, usize, i64, i64)>,
     pub actions: Vec<i64>,
+    /// When an agent acted for the player, as the policy for MCP allows.
+    pub agent_calls: Vec<(i64, i64)>,
 }
 
 impl<H> Player<H> {
@@ -55,6 +62,7 @@ impl<H> Player<H> {
             sent: Vec::new(),
             trades: Vec::new(),
             actions: Vec::new(),
+            agent_calls: Vec::new(),
         }
     }
 }
@@ -98,10 +106,25 @@ fn pass_on(history: &mut History, at: i64, from: usize, to: usize, given: i64, r
 }
 
 /// What the rules find, by the code that also looks at the database.
-pub fn findings<H>(world: &World<H>) -> Vec<Vec<Found>> {
-    let mut all: Vec<Vec<Found>> = (0..world.players.len())
-        .map(|index| rhythm(world, index))
-        .collect();
+pub fn findings<H: Sync>(world: &World<H>) -> Vec<Vec<Found>> {
+    // Every player is alone here, so several can be looked at at once.
+    let indices: Vec<usize> = (0..world.players.len()).collect();
+    let mut all: Vec<Vec<Found>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = indices
+            .chunks(indices.len().div_ceil(8).max(1))
+            .map(|part| {
+                scope.spawn(|| {
+                    part.iter()
+                        .map(|index| rhythm(world, *index))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
     let (mut sent, mut traded, mut taken) = (History::new(), History::new(), History::new());
     for (index, player) in world.players.iter().enumerate() {
         for (at, to, value) in &player.sent {
@@ -223,19 +246,24 @@ fn rhythm<H>(world: &World<H>, index: usize) -> Vec<Found> {
     times.sort_unstable();
     // The query unites actions of the same second.
     times.dedup();
-    let (mut covered, mut now) = (0, LOOK);
+    let times = without_agents(&times, &world.players[index].agent_calls);
+    let (mut dealt, mut now) = (Dealt::default(), LOOK);
     while now <= (world.days + 1) * DAY {
-        let since = covered.max(now - i64::from(rule.window_hours) * 3_600);
+        let since = now - i64::from(rule.window_hours) * 3_600;
         let start = times.partition_point(|at| *at <= since);
         let end = times.partition_point(|at| *at <= now);
-        if let Some(finding) = automation(&rule, &times[start..end.max(start)]) {
-            covered = now;
+        if let Some(finding) = automation(&rule, &times[start..end], dealt) {
+            match finding.evidence["level"].as_str() {
+                Some("note") => dealt.note = now,
+                Some("case") => dealt.case = now,
+                _ => dealt.beyond_a_person = now,
+            }
             found.push(Found {
                 at: now,
                 rule: rule.key,
                 other: None,
                 severity: finding.severity,
-                may_be_strong: true,
+                may_be_strong: may_ban_unseen(rule.key, &finding.evidence),
                 finding,
             });
         }
@@ -266,8 +294,15 @@ pub fn cases(found: &mut [Found]) -> Vec<i64> {
                 (other.rule, other.other) == (found[index].rule, found[index].other)
                     && other.at > at - window
             };
-            let earlier = waiting.iter().chain(&in_case).filter(same).count() as i64;
-            if let Some(raised) = found[index].finding.clone().raised(&repeated, earlier) {
+            let earlier: Vec<i64> = waiting
+                .iter()
+                .chain(&in_case)
+                .filter(same)
+                .map(|other| found[*other].finding.percent_given().unwrap_or_default())
+                .collect();
+            let (notes, given) = (earlier.len() as i64, earlier.iter().sum());
+            let finding = found[index].finding.clone();
+            if let Some(raised) = finding.raised(&repeated, notes, given) {
                 found[index].severity = raised.severity;
                 found[index].may_be_strong = false;
             }
@@ -333,7 +368,7 @@ impl Row {
 
 /// Prints the table and returns the rows of each habit, and of all honest and
 /// all cheating players.
-pub fn table<H: Copy + Ord + std::fmt::Debug>(
+pub fn table<H: Copy + Sync + Ord + std::fmt::Debug>(
     world: &World<H>,
     cheats: impl Fn(H) -> bool,
 ) -> (BTreeMap<H, Row>, Row, Row) {

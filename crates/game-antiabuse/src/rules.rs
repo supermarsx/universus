@@ -102,8 +102,9 @@ const AUTOMATION: &[ParamSpec] = &[
     param("min_actions", 60, 10, 10_000),
     // Shorter pauses are somebody clicking through a list.
     param("min_interval_seconds", 120, 10, 86_400),
-    param("tolerance_seconds", 2, 0, 600),
-    param("regular_percent", 50, 10, 100),
+    param("tolerance_seconds", 1, 0, 600),
+    // Below this it is an attentive player with a countdown, and not even a note.
+    param("regular_percent", 80, 10, 100),
     param("rest_minutes", 240, 30, 1_440),
     param("rest_days", 4, 1, 30),
 ];
@@ -221,7 +222,8 @@ impl Rule {
             severity,
             window_hours,
             ban_hours,
-            // ANT-005: a machine shows in the times. Gifts, loans and bad trades have
+            // ANT-005: a rhythm that is beyond a person is left to no person to judge, and
+            // `may_ban_unseen` says which is. Gifts, loans and bad trades have
             // innocent reasons that only a person can see.
             strong_evidence: matches!(key, RuleKey::Automation),
             params: key

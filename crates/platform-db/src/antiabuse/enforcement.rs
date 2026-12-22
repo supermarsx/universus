@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use deadpool_postgres::Transaction;
-use game_antiabuse::{counts_towards_ban, violations_that_ban, Mode, Rule, RuleAction, RuleKey};
+use game_antiabuse::{
+    counts_towards_ban, may_ban_unseen, violations_that_ban, Mode, Rule, RuleAction, RuleKey,
+};
 use serde_json::{json, Value};
 use tokio_postgres::GenericClient;
 
@@ -55,10 +57,14 @@ enum Counting {
 
 /// Whether the finding counts towards a ban. Evidence is strong only if the rule
 /// said so when it found it and still does: a stricter setting does not reach
-/// back.
+/// back. What a person could have done never is, also if an older program that
+/// still runs beside this one has said so.
 fn counts(rules: &RuleSet, row: &tokio_postgres::Row, counting: Counting) -> bool {
-    let is_strong = RuleKey::parse(row.get("rule_key"))
-        .is_some_and(|key| rules.get(key).strong_evidence && row.get("is_strong"));
+    let is_strong = RuleKey::parse(row.get("rule_key")).is_some_and(|key| {
+        rules.get(key).strong_evidence
+            && row.get("is_strong")
+            && may_ban_unseen(key, &row.get("evidence"))
+    });
     let verdict = match counting {
         Counting::Confirmed(Some(id)) if row.get::<_, i64>("id") == id => Some(true),
         _ => verdict_of(row),
@@ -84,6 +90,7 @@ fn crossing<'a>(
             let rule = rules.get(RuleKey::parse(row.get("rule_key"))?);
             let bans = rule.mode == Mode::Active
                 && rule.action.bans()
+                && may_ban_unseen(rule.key, &row.get("evidence"))
                 && rule.action.as_str() == row.get::<_, &str>("action");
             bans.then_some((rule, row))
         })
@@ -257,15 +264,20 @@ impl Database {
         let again = rules.get(RuleKey::RepeatedBans);
         let mut earlier_bans = 0;
         if rule.action == RuleAction::TemporaryBan && again.mode != Mode::Off {
-            // Bans that staff lifted, after an appeal or without one, were wrong.
+            // Bans that staff lifted, after an appeal or without one, were wrong. One
+            // that staff have to look at again counts when they have said it was right.
             earlier_bans = self
                 .pool
                 .get()
                 .await?
                 .query_one(
-                    "SELECT COUNT(*) AS bans FROM account_suspensions
+                    "SELECT COUNT(*) AS bans FROM account_suspensions AS ban
                      WHERE user_id = $1 AND rule_key IS NOT NULL
                        AND ended_by IS DISTINCT FROM 'staff'
+                       AND (review_asked_at IS NULL
+                            OR EXISTS (SELECT 1 FROM moderation_cases AS review
+                                       WHERE review.id = ban.case_id
+                                         AND review.decision = 'banned'))
                        AND suspended_at > now() - make_interval(hours => $2)",
                     &[&user_id, &again.window_hours],
                 )

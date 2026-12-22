@@ -292,8 +292,9 @@ fn population() -> World<Habit> {
 #[test]
 fn what_the_defaults_do_to_play_they_were_not_tuned_on() {
     let (_, honest, _) = table(&population(), Habit::cheats);
+    assert_eq!(honest.banned, 0, "an honest player is banned by a machine");
     assert!(
-        honest.banned * 1_000 <= honest.players,
-        "more than one honest player in a thousand is banned by a machine"
+        honest.with_case * 200 < honest.players,
+        "too many cases for staff"
     );
 }
