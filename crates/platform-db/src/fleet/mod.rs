@@ -7,7 +7,7 @@
 
 mod acs;
 pub(crate) mod arrival;
-mod attempts;
+pub(crate) mod attempts;
 mod colonize;
 mod combat;
 pub(crate) mod config;
@@ -18,7 +18,7 @@ pub(crate) mod launch;
 mod missions;
 mod moon_hooks;
 pub(crate) mod notices;
-mod returns;
+pub(crate) mod returns;
 pub(crate) mod trade;
 pub(crate) mod types;
 

@@ -14,6 +14,7 @@ use platform_auth::{
 
 use crate::accounts::{AccountRepository, SESSION_LOOKUP_TIMEOUT};
 use crate::response::{unauthorized, Rejection};
+use crate::routes::staff_view::{is_view, view_refusal};
 
 /// What a restricted account can still reach: its privacy requests, and its
 /// session, password, address and second factor.
@@ -52,6 +53,12 @@ where
             }
             session_rejection_response(&rejection)
         })?;
+        if is_view(&claims) {
+            let path = parts.extensions.get::<MatchedPath>();
+            if let Some(refused) = view_refusal(&parts.method, path) {
+                return Err(refused);
+            }
+        }
         if let Some(session) = session {
             parts.extensions.insert(session);
         }
@@ -226,6 +233,22 @@ impl SessionLookup for ShardSessions<'_> {
         let Some(accounts) = shard_accounts(self.accounts, claims).await? else {
             return Ok(None);
         };
+        // A staff view is in no session table. `from_request_parts` limits what
+        // its token can do.
+        if is_view(claims) {
+            let view = accounts
+                .durable()
+                .map_err(|error| format!("{error:?}"))?
+                .live_staff_view(
+                    &claims.sub,
+                    claims.universe_id,
+                    claims.sid.as_deref().unwrap_or_default(),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            let _ = self.found.set(accounts);
+            return Ok(view.map(|(_, session)| session));
+        }
         let session = match accounts.shard() {
             Some(shard) if accounts.several_shards().is_some() => {
                 let answer = tokio::time::timeout(

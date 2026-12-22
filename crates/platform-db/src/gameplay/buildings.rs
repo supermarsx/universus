@@ -254,7 +254,7 @@ impl Database {
 }
 
 /// Why one more level of `building` does not fit on the locked site, if so.
-async fn no_room_for(
+pub(crate) async fn no_room_for(
     transaction: &Transaction<'_>,
     site: Site,
     open_levels: &BTreeMap<String, i32>,

@@ -81,7 +81,11 @@ async fn sign_in(db: &TestDatabase, name: &str, role: Option<&str>) -> Account {
 }
 
 /// One admin route of each service.
-struct Services(Vec<(&'static str, reqwest::Method, String)>);
+struct Services {
+    admin: Vec<(&'static str, reqwest::Method, String)>,
+    gateway: String,
+    realtime: SocketAddr,
+}
 
 impl Services {
     async fn start(db: &TestDatabase) -> Self {
@@ -109,7 +113,7 @@ impl Services {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         use reqwest::Method;
-        Self(vec![
+        let admin = vec![
             (
                 "gateway",
                 Method::GET,
@@ -118,11 +122,16 @@ impl Services {
             ("bot API", Method::GET, format!("{bots}/api/admin/bots")),
             (
                 "realtime",
-                Method::POST,
-                format!("http://{realtime}/chat/messages/1/pin"),
+                Method::GET,
+                format!("http://{realtime}/api/realtime/events/recent"),
             ),
             ("admin web", Method::GET, format!("{pages}{page}")),
-        ])
+        ];
+        Self {
+            admin,
+            gateway,
+            realtime,
+        }
     }
 
     /// Whether each service lets the account past its role check.
@@ -132,7 +141,7 @@ impl Services {
             .build()
             .unwrap();
         let mut answers = Vec::new();
-        for (service, method, url) in &self.0 {
+        for (service, method, url) in &self.admin {
             let status = client
                 .request(method.clone(), url)
                 .bearer_auth(&account.token)
@@ -150,8 +159,34 @@ impl Services {
         answers
     }
 
+    /// What a service answers to a player: the gateway, the live connection, and
+    /// its list of channels.
+    async fn answers(&self, token: &str) -> [u16; 3] {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let (gateway, realtime) = (&self.gateway, self.realtime);
+        let requests = [
+            client.get(format!("{gateway}/api/planets")),
+            client
+                .get(format!("http://{realtime}/ws"))
+                .header("connection", "Upgrade")
+                .header("upgrade", "websocket")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+            client.get(format!("http://{realtime}/api/realtime/channels")),
+        ];
+        let mut answers = [0; 3];
+        for (answer, request) in answers.iter_mut().zip(requests) {
+            let sent = request.bearer_auth(token).send().await.unwrap();
+            *answer = sent.status().as_u16();
+        }
+        answers
+    }
+
     fn all(&self, admitted: bool) -> Vec<(&'static str, bool)> {
-        self.0
+        self.admin
             .iter()
             .map(|(service, _, _)| (*service, admitted))
             .collect()
@@ -172,6 +207,82 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
     assert_eq!(services.admit(&flagged).await, services.all(false));
     // These services know admins only, so lower staff are players there.
     assert_eq!(services.admit(&moderator).await, services.all(false));
+
+    // A view of a player's account opens the game at the gateway, and nothing
+    // anywhere else (ACT-011).
+    assert_eq!(services.answers(&flagged.token).await, [200, 101, 200]);
+    let api = serve(app_admin_api::build_router(
+        app_admin_api::state::AppState::new(db.database()),
+    ));
+    let client = reqwest::Client::new();
+    let started = client
+        .post(format!("{api}/api/admin/users/{}/view", flagged.id))
+        .bearer_auth(&owner.token)
+        .header("content-type", "application/json")
+        .body(r#"{"commandId": "view-for-services", "reason": "A complaint"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(started.status().as_u16(), 200);
+    let started: serde_json::Value =
+        serde_json::from_slice(&started.bytes().await.unwrap()).unwrap();
+    let opened = client
+        .post(format!("{}/api/auth/staff-view/open", services.gateway))
+        .header("content-type", "application/json")
+        .body(serde_json::json!({"code": started["data"]["code"], "universeId": 1}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(opened.status().as_u16(), 200);
+    let opened: serde_json::Value = serde_json::from_slice(&opened.bytes().await.unwrap()).unwrap();
+    let view = Account {
+        id: flagged.id,
+        token: opened["data"]["accessToken"].as_str().unwrap().to_string(),
+    };
+    assert_eq!(services.answers(&view.token).await, [200, 401, 401]);
+    assert_eq!(services.admit(&view).await, services.all(false));
+
+    // A change at the bot API is recorded before it begins, and needs a proof of
+    // the last minutes (ADM-009, ADM-014).
+    let sql = db.client().await;
+    let bots = &services.admin.iter().find(|(name, ..)| *name == "bot API");
+    let bots = &bots.unwrap().2;
+    for (age, result, action) in [
+        ("0 minutes", "done", "route.change"),
+        ("6 minutes", "refused", "route.refused"),
+    ] {
+        sql.batch_execute(&format!(
+            "UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '{age}'"
+        ))
+        .await
+        .unwrap();
+        let answer = client
+            .post(bots)
+            .bearer_auth(&owner.token)
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        let status = answer.status().as_u16();
+        let body = answer.text().await.unwrap();
+        assert_eq!(status == 403, result == "refused", "{status} {body}");
+        assert_eq!(body.contains("step_up_required"), result == "refused");
+        let entry = sql
+            .query_one(
+                "SELECT result, actor_user_id, action FROM staff_audit_log
+                 ORDER BY id DESC LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(entry.get::<_, &str>(0), result);
+        assert_eq!(entry.get::<_, Option<i32>>(1), Some(owner.id));
+        assert_eq!(entry.get::<_, &str>(2), action);
+    }
+    sql.batch_execute("UPDATE auth_sessions SET authenticated_at = now()")
+        .await
+        .unwrap();
 
     // A password alone gives no power, also not to a superadmin (ADM-007).
     db.client()

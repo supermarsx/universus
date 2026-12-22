@@ -238,6 +238,8 @@ dependencies = [
  "app-bot-api",
  "app-realtime-gateway",
  "axum",
+ "game-chat",
+ "game-universe",
  "hyper 0.14.32",
  "platform-auth",
  "platform-db",

@@ -26,6 +26,8 @@ enum Identity {
         address: Option<String>,
     },
     Host,
+    /// An automatic rule, not a person.
+    Rule,
 }
 
 impl StaffActor {
@@ -46,24 +48,30 @@ impl StaffActor {
         }
     }
 
+    pub(crate) fn rule() -> Self {
+        Self {
+            identity: Identity::Rule,
+        }
+    }
+
     pub fn user_id(&self) -> Option<i32> {
         match &self.identity {
             Identity::Session { user_id, .. } => Some(*user_id),
-            Identity::Host => None,
+            Identity::Host | Identity::Rule => None,
         }
     }
 
     pub fn address(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { address, .. } => address.as_deref(),
-            Identity::Host => None,
+            Identity::Host | Identity::Rule => None,
         }
     }
 
-    pub(super) fn session_id(&self) -> Option<&str> {
+    pub(crate) fn session_id(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { session_id, .. } => Some(session_id),
-            Identity::Host => None,
+            Identity::Host | Identity::Rule => None,
         }
     }
 
@@ -71,9 +79,13 @@ impl StaffActor {
         match &self.identity {
             Identity::Session { .. } => "admin",
             Identity::Host => "host",
+            Identity::Rule => "rule",
         }
     }
 }
+
+/// Kind of the targets of role changes.
+pub(super) const STAFF_KIND: &str = "staff";
 
 /// What an action is done to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +95,8 @@ pub struct StaffTarget {
     /// The permission must cover this universe. `None` needs a permission that
     /// is not limited to a universe.
     pub(super) universe_id: Option<i64>,
-    /// Set when the target is a player account: nobody acts on their own.
+    /// Set when the target is a player account: nobody acts on their own, or on
+    /// that of staff who are not below them.
     pub(super) player_id: Option<i32>,
 }
 
@@ -226,7 +239,7 @@ impl<'a> StaffAction<'a> {
         };
         match action.check().await {
             Ok(()) => Ok(action),
-            Err(error @ StaffError::Database(_)) => Err(error),
+            Err(error @ (StaffError::Busy(_) | StaffError::Database(_))) => Err(error),
             Err(refusal) => Err(action.refuse(refusal).await),
         }
     }
@@ -268,6 +281,23 @@ impl<'a> StaffAction<'a> {
             }
             if self.spec.target.player_id == Some(user_id) {
                 return Err(StaffError::OwnAccount);
+            }
+            // Roles have their own rule: nobody gives or takes what they do not hold.
+            if let (Some(player_id), true) = (
+                self.spec.target.player_id,
+                self.spec.target.kind != STAFF_KIND,
+            ) {
+                let above: bool = self
+                    .transaction
+                    .query_one(
+                        "SELECT staff_outranks($1, $2, $3) AS above",
+                        &[&user_id, &player_id, &self.spec.target.universe_id],
+                    )
+                    .await?
+                    .get("above");
+                if !above {
+                    return Err(StaffError::Outranked);
+                }
             }
         }
         match &self.spec.reason {

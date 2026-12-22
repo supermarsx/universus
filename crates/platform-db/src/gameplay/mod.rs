@@ -9,21 +9,21 @@
 //! Taking a queue row before its site can deadlock with a completion.
 
 mod abandon;
-mod buildings;
+pub(crate) mod buildings;
 mod defenses;
 mod effects;
 mod moon;
-mod queue;
+pub(crate) mod queue;
 mod readiness;
 mod registration;
 mod research;
 mod score;
-mod settings;
-mod settle;
+pub(crate) mod settings;
+pub(crate) mod settle;
 mod shipyard;
-mod site;
+pub(crate) mod site;
 mod types;
-mod vacation;
+pub(crate) mod vacation;
 
 pub use abandon::*;
 pub use buildings::*;

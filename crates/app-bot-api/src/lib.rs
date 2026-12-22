@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header::AUTHORIZATION, Request, StatusCode};
+use axum::http::{header::AUTHORIZATION, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -17,18 +17,21 @@ pub const DEFAULT_PORT: u16 = 3002;
 pub struct AppState {
     inner: Arc<Mutex<BotStore>>,
     sessions: platform_auth::GatewaySessionLookup,
+    client: reqwest::Client,
+    gateway: String,
 }
 
 impl AppState {
     fn new() -> Self {
+        let client = reqwest::Client::new();
+        let gateway = std::env::var("API_GATEWAY_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string());
         Self {
             inner: Arc::new(Mutex::new(BotStore::default())),
             // This service has no database; the API gateway knows the sessions.
-            sessions: platform_auth::GatewaySessionLookup::new(
-                reqwest::Client::new(),
-                &std::env::var("API_GATEWAY_URL")
-                    .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string()),
-            ),
+            sessions: platform_auth::GatewaySessionLookup::new(client.clone(), &gateway),
+            client,
+            gateway: gateway.trim_end_matches('/').to_string(),
         }
     }
 }
@@ -329,7 +332,7 @@ async fn require_admin_auth(
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_session(
+    let (user, has_session) = match platform_auth::authenticate_session(
         &config,
         &state.sessions,
         authorization,
@@ -337,11 +340,24 @@ async fn require_admin_auth(
     )
     .await
     {
-        Ok(accepted) => accepted.user(),
+        Ok(accepted) => (accepted.user(), accepted.session.is_some()),
         Err(rejection) => return session_failure(rejection),
     };
     if platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_err() {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
+    }
+    // A service, or a token of the local development setup, is no person.
+    if has_session {
+        let admitted = admit_staff_change(
+            &state,
+            authorization,
+            request.method(),
+            request.uri().path(),
+        )
+        .await;
+        if let Err(refusal) = admitted {
+            return refusal;
+        }
     }
 
     request.extensions_mut().insert(user);
@@ -363,7 +379,7 @@ async fn require_process_auth(
     };
 
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_session(
+    let (user, has_session) = match platform_auth::authenticate_session(
         &config,
         &state.sessions,
         authorization,
@@ -371,7 +387,7 @@ async fn require_process_auth(
     )
     .await
     {
-        Ok(accepted) => accepted.user(),
+        Ok(accepted) => (accepted.user(), accepted.session.is_some()),
         Err(rejection) => return session_failure(rejection),
     };
     let human_admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
@@ -379,9 +395,63 @@ async fn require_process_auth(
     if !human_admin && !scoped_service {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
     }
+    // A service, or a token of the local development setup, is no person.
+    if has_session {
+        let admitted = admit_staff_change(
+            &state,
+            authorization,
+            request.method(),
+            request.uri().path(),
+        )
+        .await;
+        if let Err(refusal) = admitted {
+            return refusal;
+        }
+    }
 
     request.extensions_mut().insert(user);
     next.run(request).await
+}
+
+/// A change by staff needs a sign-in proof of the last minutes and is put on
+/// record before it begins (ADM-009, ADM-014). The gateway does both.
+async fn admit_staff_change(
+    state: &AppState,
+    token: &str,
+    method: &Method,
+    path: &str,
+) -> Result<(), Response> {
+    if matches!(*method, Method::GET | Method::HEAD) {
+        return Ok(());
+    }
+    let unavailable = |cause: String| {
+        tracing::error!(%cause, "a staff change could not be recorded");
+        auth_failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Staff changes are unavailable",
+        )
+    };
+    let answer = state
+        .client
+        .post(format!("{}/api/staff-changes", state.gateway))
+        .bearer_auth(token)
+        .json(&serde_json::json!({"route": format!("bots: {method} {path}")}))
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|error| unavailable(error.without_url().to_string()))?;
+    match answer.status().as_u16() {
+        200 => Ok(()),
+        // With the code that tells the page to ask for the password again.
+        401 | 403 => {
+            let body = answer
+                .json::<serde_json::Value>()
+                .await
+                .unwrap_or_else(|_| serde_json::json!({"success": false, "error": "Forbidden"}));
+            Err((StatusCode::FORBIDDEN, Json(body)).into_response())
+        }
+        status => Err(unavailable(format!("the gateway answered {status}"))),
+    }
 }
 
 fn session_failure(rejection: platform_auth::SessionRejection) -> Response {

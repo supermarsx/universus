@@ -532,7 +532,7 @@ fn change_database_error(error: impl fmt::Display) -> SettingChangeError {
     SettingChangeError::Database(error.to_string())
 }
 
-enum SettingChange<'a> {
+pub(crate) enum SettingChange<'a> {
     Set(&'a str),
     Reset,
 }
@@ -717,69 +717,82 @@ impl Database {
         changed_by: i32,
         reason: Option<&str>,
     ) -> Result<Vec<SettingRow>, SettingChangeError> {
-        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
-        if reason.is_some_and(|reason| reason.chars().count() > MAX_REASON_LENGTH) {
-            return Err(SettingChangeError::Invalid(format!(
-                "the reason must have at most {MAX_REASON_LENGTH} characters"
-            )));
-        }
         let mut client = self.pool.get().await.map_err(change_database_error)?;
         let transaction = client.transaction().await.map_err(change_database_error)?;
-        // One writer at a time: rules that span two settings are checked below,
-        // and change ids then follow the order in which changes take effect.
-        transaction
-            .query_one(
-                "SELECT pg_advisory_xact_lock(hashtextextended('universus:settings', 0))",
-                &[],
-            )
-            .await
-            .map_err(change_database_error)?;
-        let consistent_before = load_balance_settings(&*transaction).await.is_ok();
-        let rows = transaction
-            .query(
-                "SELECT setting.parameter_id, setting.parameter_key, setting.data_type,
-                        setting.current_value, setting.default_value,
-                        setting.min_value::TEXT AS min_value, setting.max_value::TEXT AS max_value,
-                        COALESCE((setting.validation_rules->>'integer')::BOOLEAN, FALSE)
-                            AS is_integer,
-                        COALESCE(setting.is_editable, TRUE) AS is_editable, setting.is_secret
-                 FROM config_parameters AS setting
-                 JOIN config_categories AS category USING (category_id)
-                 WHERE ($1::TEXT IS NULL OR category.category_name = $1)
-                   AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
-                 ORDER BY setting.parameter_id
-                 FOR UPDATE OF setting",
-                &[&category, &key],
-            )
-            .await
-            .map_err(change_database_error)?;
-        if rows.is_empty() {
-            return Err(SettingChangeError::NotFound);
-        }
-        for row in &rows {
-            if !row.get::<_, bool>("is_editable") {
-                if key.is_some() {
-                    return Err(SettingChangeError::NotEditable);
-                }
-                continue;
-            }
-            change_one(&transaction, row, &change, changed_by, reason).await?;
-        }
-        if consistent_before {
-            match load_balance_settings(&*transaction).await {
-                Ok(_) => {}
-                Err(SettingsError::Invalid(message)) => {
-                    return Err(SettingChangeError::Invalid(message));
-                }
-                Err(SettingsError::Database(message)) => {
-                    return Err(SettingChangeError::Database(message));
-                }
-            }
-        }
-        let settings = read_settings(&*transaction, category, key).await?;
+        let settings =
+            apply_setting_change(&transaction, category, key, change, changed_by, reason).await?;
         transaction.commit().await.map_err(change_database_error)?;
         Ok(settings)
     }
+}
+
+/// Changes settings as part of the caller's transaction, and records it.
+pub(crate) async fn apply_setting_change(
+    transaction: &Transaction<'_>,
+    category: Option<&str>,
+    key: Option<&str>,
+    change: SettingChange<'_>,
+    changed_by: i32,
+    reason: Option<&str>,
+) -> Result<Vec<SettingRow>, SettingChangeError> {
+    let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
+    if reason.is_some_and(|reason| reason.chars().count() > MAX_REASON_LENGTH) {
+        return Err(SettingChangeError::Invalid(format!(
+            "the reason must have at most {MAX_REASON_LENGTH} characters"
+        )));
+    }
+    // One writer at a time: rules that span two settings are checked below,
+    // and change ids then follow the order in which changes take effect.
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended('universus:settings', 0))",
+            &[],
+        )
+        .await
+        .map_err(change_database_error)?;
+    let consistent_before = load_balance_settings(transaction).await.is_ok();
+    let rows = transaction
+        .query(
+            "SELECT setting.parameter_id, setting.parameter_key, setting.data_type,
+                    setting.current_value, setting.default_value,
+                    setting.min_value::TEXT AS min_value, setting.max_value::TEXT AS max_value,
+                    COALESCE((setting.validation_rules->>'integer')::BOOLEAN, FALSE)
+                        AS is_integer,
+                    COALESCE(setting.is_editable, TRUE) AS is_editable, setting.is_secret
+             FROM config_parameters AS setting
+             JOIN config_categories AS category USING (category_id)
+             WHERE ($1::TEXT IS NULL OR category.category_name = $1)
+               AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
+             ORDER BY setting.parameter_id
+             FOR UPDATE OF setting",
+            &[&category, &key],
+        )
+        .await
+        .map_err(change_database_error)?;
+    if rows.is_empty() {
+        return Err(SettingChangeError::NotFound);
+    }
+    for row in &rows {
+        if !row.get::<_, bool>("is_editable") {
+            if key.is_some() {
+                return Err(SettingChangeError::NotEditable);
+            }
+            continue;
+        }
+        change_one(transaction, row, &change, changed_by, reason).await?;
+    }
+    if consistent_before {
+        match load_balance_settings(transaction).await {
+            Ok(_) => {}
+            Err(SettingsError::Invalid(message)) => {
+                return Err(SettingChangeError::Invalid(message));
+            }
+            Err(SettingsError::Database(message)) => {
+                return Err(SettingChangeError::Database(message));
+            }
+        }
+    }
+    read_settings(transaction, category, key).await
 }
 
 async fn change_one(
@@ -830,7 +843,7 @@ async fn change_one(
     Ok(())
 }
 
-async fn read_settings<C>(
+pub(crate) async fn read_settings<C>(
     client: &C,
     category: Option<&str>,
     key: Option<&str>,

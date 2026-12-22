@@ -27,70 +27,7 @@ impl Database {
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
-        let row = transaction
-            .query_opt(
-                "SELECT id, status,
-                        EXTRACT(EPOCH FROM departed_at)::BIGINT AS departed_at_unix,
-                        EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix,
-                        EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix,
-                        phase_generation
-                 FROM fleets
-                 WHERE universe_id = $1 AND user_id = $2 AND id = $3
-                 FOR UPDATE",
-                &[&universe_id, &user_id, &fleet_id],
-            )
-            .await
-            .map_err(map_fleet_db_error)?
-            .ok_or(FleetWriteError::NotFound)?;
-        if row.get::<_, String>("status") != "outbound" {
-            return Err(FleetWriteError::Invalid(
-                "only an outbound fleet can be recalled".to_string(),
-            ));
-        }
-        let departed_at = row.get::<_, i64>("departed_at_unix");
-        let arrives_at = row.get::<_, i64>("arrives_at_unix");
-        let now = row.get::<_, i64>("now_unix");
-        let duration = recall_return_duration_seconds(departed_at, arrives_at, now)
-            .map_err(|error| FleetWriteError::Invalid(error.0))?;
-        let return_at = now
-            .checked_add(duration)
-            .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
-        settle_recalled_delivery(&transaction, fleet_id).await?;
-        let generation = row.get::<_, i32>("phase_generation") + 1;
-        transaction
-            .execute(
-                "UPDATE fleets
-                 SET status = 'returning',
-                     recalled_at = to_timestamp(($4::BIGINT)::DOUBLE PRECISION),
-                     returns_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
-                     phase_due_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
-                     return_time = to_timestamp(($5::BIGINT)::DOUBLE PRECISION)
-                                   AT TIME ZONE 'UTC',
-                     phase_generation = $6,
-                     resolution_owner = NULL, resolution_expires_at = NULL
-                 WHERE universe_id = $1 AND user_id = $2 AND id = $3 AND status = 'outbound'",
-                &[
-                    &universe_id,
-                    &user_id,
-                    &fleet_id,
-                    &now,
-                    &return_at,
-                    &generation,
-                ],
-            )
-            .await
-            .map_err(map_fleet_db_error)?;
-        append_fleet_event(
-            &transaction,
-            universe_id,
-            fleet_id,
-            &format!("recall:{generation}"),
-            "recalled",
-            generation,
-            Some(user_id),
-            serde_json::json!({"recalledAt": now, "returnsAt": return_at}),
-        )
-        .await?;
+        turn_fleet_round(&transaction, universe_id, user_id, fleet_id, Some(user_id)).await?;
         transaction.commit().await.map_err(map_fleet_db_error)?;
         // As in a launch: never hold one connection while waiting for another.
         drop(client);
@@ -99,6 +36,81 @@ impl Database {
             .map_err(FleetWriteError::Database)?
             .ok_or(FleetWriteError::NotFound)
     }
+}
+
+/// Turns an outbound fleet round. `recalled_by` is shown to the player, so staff
+/// are left out.
+pub(crate) async fn turn_fleet_round(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    user_id: i32,
+    fleet_id: i32,
+    recalled_by: Option<i32>,
+) -> Result<(), FleetWriteError> {
+    let row = transaction
+        .query_opt(
+            "SELECT id, status,
+                    EXTRACT(EPOCH FROM departed_at)::BIGINT AS departed_at_unix,
+                    EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix,
+                    EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix,
+                    phase_generation
+             FROM fleets
+             WHERE universe_id = $1 AND user_id = $2 AND id = $3
+             FOR UPDATE",
+            &[&universe_id, &user_id, &fleet_id],
+        )
+        .await
+        .map_err(map_fleet_db_error)?
+        .ok_or(FleetWriteError::NotFound)?;
+    if row.get::<_, String>("status") != "outbound" {
+        return Err(FleetWriteError::Invalid(
+            "only an outbound fleet can be recalled".to_string(),
+        ));
+    }
+    let departed_at = row.get::<_, i64>("departed_at_unix");
+    let arrives_at = row.get::<_, i64>("arrives_at_unix");
+    let now = row.get::<_, i64>("now_unix");
+    let duration = recall_return_duration_seconds(departed_at, arrives_at, now)
+        .map_err(|error| FleetWriteError::Invalid(error.0))?;
+    let return_at = now
+        .checked_add(duration)
+        .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
+    settle_recalled_delivery(transaction, fleet_id).await?;
+    let generation = row.get::<_, i32>("phase_generation") + 1;
+    transaction
+        .execute(
+            "UPDATE fleets
+             SET status = 'returning',
+                 recalled_at = to_timestamp(($4::BIGINT)::DOUBLE PRECISION),
+                 returns_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
+                 phase_due_at = to_timestamp(($5::BIGINT)::DOUBLE PRECISION),
+                 return_time = to_timestamp(($5::BIGINT)::DOUBLE PRECISION)
+                               AT TIME ZONE 'UTC',
+                 phase_generation = $6,
+                 resolution_owner = NULL, resolution_expires_at = NULL
+             WHERE universe_id = $1 AND user_id = $2 AND id = $3 AND status = 'outbound'",
+            &[
+                &universe_id,
+                &user_id,
+                &fleet_id,
+                &now,
+                &return_at,
+                &generation,
+            ],
+        )
+        .await
+        .map_err(map_fleet_db_error)?;
+    append_fleet_event(
+        transaction,
+        universe_id,
+        fleet_id,
+        &format!("recall:{generation}"),
+        "recalled",
+        generation,
+        recalled_by,
+        serde_json::json!({"recalledAt": now, "returnsAt": return_at}),
+    )
+    .await
 }
 
 /// Where a returning fleet lands: its origin; the planet below if the origin

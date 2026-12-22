@@ -490,7 +490,7 @@ fn role_change(name: &'static str, id: impl ToString, reason: &str) -> StaffActi
 
 fn staff_target(universe_id: Option<i64>, user_id: i32) -> StaffTarget {
     StaffTarget {
-        kind: "staff",
+        kind: super::action::STAFF_KIND,
         id: user_id.to_string(),
         universe_id,
         player_id: None,

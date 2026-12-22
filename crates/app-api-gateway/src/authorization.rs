@@ -1,13 +1,19 @@
+use std::net::SocketAddr;
+
 use axum::body::Body;
-use axum::extract::MatchedPath;
+use axum::extract::{ConnectInfo, MatchedPath};
 use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
+use platform_auth::SessionLookup;
+use platform_db::{StaffActor, StaffError};
 use serde::Serialize;
 
-use crate::auth_guard::BearerToken;
-use crate::response::Rejection;
+use crate::accounts::AccountRepository;
+use crate::auth_guard::{refusal, BearerToken};
+use crate::response::{service_unavailable, Rejection};
+use crate::routes::staff_view::{is_view, view_refusal, STAFF_ADMISSION_PATH, VIEW_HEADER};
 use crate::routes::POLICY_GROUPS;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -162,6 +168,11 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     };
 
     if rule.policy == ActorPolicy::Public {
+        // Nobody has to sign in here, but a staff view changes nothing here either.
+        if method != "GET" && carries_view(&request) {
+            return view_refusal(request.method(), None)
+                .unwrap_or_else(|| authorization_response(StatusCode::FORBIDDEN, "Forbidden"));
+        }
         return next.run(request).await;
     }
 
@@ -201,8 +212,80 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     if !allowed {
         return authorization_response(StatusCode::FORBIDDEN, "Forbidden");
     }
+    let is_view = is_view(claims);
+    let staff_route = matches!(
+        rule.policy,
+        ActorPolicy::Admin | ActorPolicy::SuperAdmin | ActorPolicy::AdminOrService { .. }
+    );
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let route = format!("{} {}", request.method(), request.uri().path());
+    if staff_route && !reads && matched_path != STAFF_ADMISSION_PATH && claims.is_access_token() {
+        let extensions = request.extensions();
+        let Some(accounts) = extensions.get::<AccountRepository>() else {
+            return service_unavailable("Staff changes are unavailable");
+        };
+        let address = extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|peer| peer.0.ip().to_string());
+        if let Err(refused) = admit_staff_change(accounts, claims, address, &route).await {
+            return refused.into_response();
+        }
+    }
 
-    next.run(request).await
+    let mut response = next.run(request).await;
+    if is_view {
+        response
+            .headers_mut()
+            .insert(VIEW_HEADER, HeaderValue::from_static("read-only"));
+    }
+    response
+}
+
+fn carries_view(request: &Request<Body>) -> bool {
+    request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::extract_bearer_token)
+        .and_then(|token| {
+            platform_auth::validate_token(&platform_auth::AuthConfig::from_env(), token).ok()
+        })
+        .is_some_and(|claims| is_view(&claims))
+}
+
+/// A change by staff needs a sign-in proof of the last minutes and is put on
+/// record before it begins (ADM-009, ADM-014), here as in the admin API.
+pub(crate) async fn admit_staff_change(
+    accounts: &AccountRepository,
+    claims: &platform_auth::Claims,
+    address: Option<String>,
+    route: &str,
+) -> Result<(), Rejection> {
+    let unavailable = || service_unavailable("Staff changes are unavailable");
+    let database = match accounts.durable() {
+        Ok(database) => database,
+        // Accounts in memory exist in tests only, without staff.
+        Err(_) if accounts.accepts_sessionless_tokens() => return Ok(()),
+        Err(_) => return Err(unavailable().into()),
+    };
+    let (Ok(user_id), Some(session_id)) = (claims.sub.parse::<i32>(), claims.sid.as_deref()) else {
+        return Err(authorization_response(StatusCode::FORBIDDEN, "Forbidden").into());
+    };
+    let actor = StaffActor::session(user_id, session_id, address);
+    database
+        .admit_staff_request(&actor, route)
+        .await
+        .map_err(|refused| {
+            if refused.status() == 503 {
+                tracing::error!(cause = %refused, route, "a staff change was not admitted");
+                return unavailable().into();
+            }
+            let message = match refused {
+                StaffError::StepUpRequired => "Confirm your password and second factor first",
+                _ => "This is not allowed now",
+            };
+            refusal(StatusCode::FORBIDDEN, refused.code(), message).into()
+        })
 }
 
 /// The guard explains a restricted account (403) and an outage (503). Anything

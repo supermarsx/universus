@@ -81,6 +81,10 @@ impl Database {
     ) -> Result<AuthSessionIssue, AuthSessionError> {
         validate_create_input(&input)?;
         let account_id = parse_account_id(&input.account_id)?;
+        // However the person signed in: a ban whose time is over is no ban.
+        self.end_expired_ban(account_id)
+            .await
+            .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let mut client = self
             .pool
             .get()

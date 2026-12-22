@@ -5,7 +5,7 @@ use tokio_postgres::GenericClient;
 
 use super::action::StaffActor;
 use super::{StaffError, StaffScope};
-use crate::Database;
+use crate::{Database, StaffSessionState};
 
 pub(super) struct AuditEntry<'a> {
     pub actor: &'a StaffActor,
@@ -54,6 +54,61 @@ pub(super) async fn insert_entry(
         )
         .await?;
     Ok(())
+}
+
+/// That private data of one player is about to be shown, and which parts.
+pub(crate) async fn write_player_opened(
+    client: &impl GenericClient,
+    actor: &StaffActor,
+    roles: &[String],
+    universe_id: i64,
+    user_id: i32,
+    parts: Value,
+) -> Result<(), StaffError> {
+    insert_entry(
+        client,
+        AuditEntry {
+            actor,
+            roles,
+            action: "player.open",
+            target_type: "player",
+            target_id: &user_id.to_string(),
+            universe_id: Some(universe_id),
+            reason: None,
+            before: None,
+            after: Some(parts),
+            refusal: None,
+        },
+    )
+    .await
+}
+
+/// What an automatic rule did to a player, in the transaction that does it.
+pub(crate) async fn write_rule_entry(
+    client: &impl GenericClient,
+    action: &str,
+    universe_id: Option<i64>,
+    user_id: i32,
+    reason: &str,
+    before: Value,
+    after: Value,
+) -> Result<(), StaffError> {
+    insert_entry(
+        client,
+        AuditEntry {
+            actor: &StaffActor::rule(),
+            roles: &[],
+            action,
+            target_type: "player",
+            target_id: &user_id.to_string(),
+            universe_id,
+            reason: Some(reason),
+            before: Some(before),
+            after: Some(after),
+            refusal: None,
+        },
+    )
+    .await
 }
 
 /// Blanks every field whose name suggests a secret, at any depth.
@@ -118,6 +173,9 @@ pub struct StaffAuditRow {
     pub occurred_at_unix: i64,
     pub source: String,
     pub actor_user_id: Option<i32>,
+    /// Account numbers repeat across shards. This, or the universe of the target,
+    /// says which shard the entry is from.
+    pub actor_universe_id: Option<i64>,
     pub actor_name: Option<String>,
     pub actor_roles: Vec<String>,
     pub action: String,
@@ -154,6 +212,43 @@ impl Database {
     ) -> Result<(), StaffError> {
         self.record_route(actor, roles, "route.private_read", route, None)
             .await
+    }
+
+    /// For the admin routes of the API gateway and the bot API: a change there
+    /// needs an open admin session, an allowed address and a sign-in proof of the
+    /// last minutes, like one in the admin API, and is put on record before it
+    /// begins. The service has already checked the role.
+    pub async fn admit_staff_request(
+        &self,
+        actor: &StaffActor,
+        route: &str,
+    ) -> Result<(), StaffError> {
+        let access = self
+            .staff_access(actor)
+            .await?
+            .ok_or(StaffError::SessionRequired)?;
+        let refused = if !access.is_staff() {
+            Some(StaffError::PermissionDenied)
+        } else if !access.address_allowed {
+            Some(StaffError::AddressNotAllowed)
+        } else if access.session != StaffSessionState::Open {
+            Some(StaffError::SessionRequired)
+        } else if !access.recently_proved {
+            Some(StaffError::StepUpRequired)
+        } else {
+            None
+        };
+        match refused {
+            None => {
+                self.record_route(actor, &access.roles, "route.change", route, None)
+                    .await
+            }
+            Some(refusal) => {
+                self.record_staff_refusal(actor, &access.roles, route, refusal.code())
+                    .await?;
+                Err(refusal)
+            }
+        }
     }
 
     async fn record_route(
@@ -201,6 +296,7 @@ impl Database {
             .query(
                 "SELECT log.id, EXTRACT(EPOCH FROM log.occurred_at)::BIGINT AS occurred_at_unix,
                         log.source, log.actor_user_id, users.username::TEXT AS actor_name,
+                        users.universe_id AS actor_universe_id,
                         log.actor_roles, log.action, log.target_type, log.target_id,
                         log.universe_id, log.reason, log.before_state, log.after_state,
                         log.result, log.refusal, log.client_address
@@ -237,6 +333,7 @@ impl Database {
                 occurred_at_unix: row.get("occurred_at_unix"),
                 source: row.get("source"),
                 actor_user_id: row.get("actor_user_id"),
+                actor_universe_id: row.get("actor_universe_id"),
                 actor_name: row.get("actor_name"),
                 actor_roles: row.get("actor_roles"),
                 action: row.get("action"),

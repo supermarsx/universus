@@ -10,6 +10,7 @@ pub mod anticheat;
 pub mod audit;
 pub mod auth;
 pub mod bots;
+pub mod commands;
 pub mod config;
 pub mod dashboard;
 pub mod mcp_approvals;
@@ -48,6 +49,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         bots::POLICIES,
         config::POLICIES,
         dashboard::POLICIES,
+        dashboard::UNBUILT_POLICIES,
         mcp_approvals::POLICIES,
         mcp_policy::POLICIES,
         moderation::POLICIES,

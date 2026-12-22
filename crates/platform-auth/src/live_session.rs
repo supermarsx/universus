@@ -19,7 +19,7 @@ pub const ACCESS_TOKEN_HEADER: &str = "x-universus-access-token";
 pub const REFRESH_TOKEN_HEADER: &str = "x-universus-refresh-token";
 
 /// What the session store knows about a live session right now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveSession {
     /// Current role, which replaces the one written in the token.
