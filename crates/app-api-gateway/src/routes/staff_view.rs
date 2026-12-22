@@ -10,7 +10,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, MatchedPath};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{AuthConfig, Claims};
 use platform_db::STAFF_VIEW_PREFIX;
@@ -30,6 +30,7 @@ pub const STAFF_ADMISSION_PATH: &str = "/api/staff-changes";
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/auth/staff-view", ActorPolicy::Player),
+    rule!("DELETE", "/api/auth/staff-view", ActorPolicy::Player),
     rule!("POST", "/api/auth/staff-view/open", ActorPolicy::Public),
     rule!("POST", "/api/staff-changes", ActorPolicy::SuperAdmin),
 ];
@@ -99,6 +100,7 @@ const READABLE: &[&str] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/auth/staff-view", get(state_handler))
+        .route("/api/auth/staff-view", delete(end_handler))
         .route("/api/auth/staff-view/open", post(open_handler))
         .route("/api/staff-changes", post(admission_handler))
 }
@@ -114,6 +116,11 @@ pub fn is_view(claims: &Claims) -> bool {
 pub fn view_refusal(method: &Method, path: Option<&MatchedPath>) -> Option<Response> {
     let reads = matches!(*method, Method::GET | Method::HEAD);
     if reads && path.is_some_and(|path| READABLE.contains(&path.as_str())) {
+        return None;
+    }
+    // The one thing that a view may change is that it ends.
+    if *method == Method::DELETE && path.is_some_and(|path| path.as_str() == "/api/auth/staff-view")
+    {
         return None;
     }
     // Services without a database ask here whether a session is alive. For them
@@ -231,6 +238,32 @@ async fn state_handler(
         Err(cause) => {
             tracing::error!(%cause, "reading a staff view failed");
             service_unavailable("The view cannot be read now")
+        }
+    }
+}
+
+/// The button in the banner. The player is told, as when the admin site ends it.
+async fn end_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    Extension(claims): Extension<Claims>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+) -> Response {
+    if !is_view(&claims) {
+        return success(json!({"active": false}));
+    }
+    let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
+    let ended = match accounts.durable() {
+        Ok(database) => database
+            .end_staff_view(claims.sid.as_deref().unwrap_or_default(), address)
+            .await
+            .map_err(|cause| cause.to_string()),
+        Err(cause) => Err(format!("{cause:?}")),
+    };
+    match ended {
+        Ok(_) => success(json!({"active": false})),
+        Err(cause) => {
+            tracing::error!(%cause, "ending a staff view failed");
+            service_unavailable("The view cannot be ended now")
         }
     }
 }

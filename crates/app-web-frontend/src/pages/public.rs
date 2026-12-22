@@ -473,7 +473,7 @@ pub(crate) async fn home_page(
     Html(public_document(&state, locale, "/", "landing-page", &body))
 }
 
-fn render_public_page(
+pub(crate) fn render_public_page(
     state: &AppState,
     locale: &'static Locale,
     path: &str,

@@ -1,0 +1,193 @@
+  // --- Reports and the case queue -------------------------------------------------
+
+  const caseLink = (row) => pageLink(row.subjectKind === 'anticheat' ? `/anticheat?case=${Number(row.id)}` : `/reports?case=${Number(row.id)}`, `${say('people.case', { id: String(row.id) })}`);
+  const caseState = (row) => statusChip(row.decision ? named('safety.decision', row.decision) : named('safety.status', row.status), row.status === 'open' ? 'warn' : '');
+
+  /** Choices above a list. They stay in the address, for links and the way back. */
+  function filterBar(names, fields) {
+    const asked = query();
+    return {
+      html: `<form class="toolbar search" method="post" novalidate>${fields.map((field) => control({ ...field, value: asked.get(field.name) ?? field.value ?? '' })).join('')}<button type="submit">${say('people.search')}</button></form>`,
+      read: (form) => Object.fromEntries(names.map((name) => [name, form.elements[name].type === 'checkbox' ? (form.elements[name].checked ? '1' : '') : form.elements[name].value.trim()])),
+      wire(form, show) {
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          if (!validateForm(form)) return;
+          window.history.replaceState(null, '', `${window.location.pathname}${search(this.read(form))}`);
+          show();
+        });
+      }
+    };
+  }
+
+  async function showQueue(root) {
+    try { await knowMyself(); } catch (error) { return failure(root, error, () => showQueue(root)); }
+    const bar = filterBar(['status', 'mine', 'accused'], [
+      { name: 'status', label: t('safety.filter.status'), value: 'open', options: [['open', t('safety.status.open')], ['closed', t('safety.status.closed')], ['all', t('people.search.all')]] },
+      { name: 'accused', label: t('safety.filter.accused'), attributes: 'inputmode="numeric" pattern="[0-9]*"' },
+      { name: 'mine', label: t('safety.filter.mine'), type: 'checkbox' }
+    ]);
+    root.innerHTML = `${bar.html}<section class="panel"><div data-list></div></section>`;
+    const form = $('form', root);
+    const show = () => {
+      const { status, mine, accused } = bar.read(form);
+      return pagedList($('[data-list]', root), {
+        label: t('safety.queue'),
+        load: async ({ from, limit }) => (await staffApi(`/api/admin/cases${search({ status: status === 'all' ? '' : status, accusedId: accused, assignedTo: mine ? ownId : '', beforeId: from, limit })}`)).cases,
+        draw: (rows) => dataTable({
+          caption: t('safety.queue'), rows, empty: t('safety.queue.none'), columns: [
+            { label: t('safety.case'), html: caseLink },
+            { label: t('safety.about'), value: (row) => named('safety.kind', row.subjectKind) },
+            { label: t('safety.accused'), html: (row) => player(row.accusedId, row.accusedName) },
+            { label: t('safety.reports'), value: (row) => formatNumber(row.reports), number: true },
+            { label: t('safety.last_report'), html: (row) => time(row.lastReportedAtUnix) },
+            { label: t('safety.assigned'), html: (row) => row.assignedTo ? staff(row.assignedTo) : say('safety.nobody') },
+            { label: t('people.state'), html: caseState }
+          ]
+        })
+      });
+    };
+    bar.wire(form, show);
+    root.setAttribute('aria-busy', 'false');
+    await show();
+  }
+
+  const DECISIONS = ['no_action', 'warned', 'muted', 'banned', 'removed'];
+
+  /** Assigning, notes and the decision: the same for reports and anti-cheat. */
+  function caseTools(row) {
+    if (row.status !== 'open' || !can('reports:write')) return '';
+    return [
+      row.assignedTo === ownId ? button('release', t('safety.release')) : button('take', t('safety.take')),
+      button('note', t('safety.note')),
+      button('decide', t('safety.decide'), { tone: '' })
+    ].join('');
+  }
+
+  const notesOf = (notes) => notes.length
+    ? `<ul class="entries">${notes.map((item) => `<li>${quote(item.note)}<p class="field-hint">${staff(item.authorId)} &middot; ${time(item.writtenAtUnix)}</p></li>`).join('')}</ul>`
+    : `<p class="muted">${say('safety.notes.none')}</p>`;
+
+  const decisionOf = (row) => row.decision ? `<p>${caseState(row)} ${staff(row.decidedBy)} &middot; ${time(row.decidedAtUnix)}</p>${row.decisionReason ? quote(row.decisionReason) : ''}` : '';
+
+  function caseActions(row, load) {
+    const about = `${say('people.case', { id: String(row.id) })} &middot; ${player(row.accusedId, row.accusedName)}`;
+    const assign = async (staffId, text) => {
+      await staffApi(`/api/admin/cases/${row.id}/assign`, { method: 'POST', body: jsonBody({ commandId: crypto.randomUUID(), staffId }) });
+      done(text);
+      await load();
+    };
+    const accused = { id: row.accusedId, username: row.accusedName, cases: [{ caseId: row.id, subjectKind: row.subjectKind, status: row.status }] };
+    const after = async (changed, text) => { if (changed) { done(text); await load(); } };
+    return {
+      take: () => assign(ownId, t('safety.taken')),
+      release: () => assign(null, t('safety.released')),
+      note: async () => after(await change(`/api/admin/cases/${row.id}/notes`, {
+        title: t('safety.note'), target: about, reason: false, confirm: t('safety.note.save'), tone: '',
+        fields: [{ name: 'note', label: t('safety.note.text'), rows: 4, required: true, hint: t('safety.note.hint'), attributes: 'maxlength="2000"' }],
+        body: ({ values }) => ({ note: values.note.value })
+      }), t('safety.note.saved')),
+      decide: async () => after(await change(`/api/admin/cases/${row.id}/decision`, {
+        title: t('safety.decide.title'), target: about, tone: '', confirm: t('safety.decide.confirm'),
+        effect: (form) => t(['warned', 'muted', 'banned', 'removed'].includes(form.elements.decision.value) ? 'safety.decide.first' : 'safety.decide.effect'),
+        fields: [{ name: 'decision', label: t('safety.decision'), required: true, options: [['', t('safety.decide.choose')], ...DECISIONS.map((name) => [name, named('safety.decision', name)])] }],
+        body: ({ values }) => ({ decision: values.decision.value })
+      }), t('safety.decided')),
+      warn: async () => after(await warnPlayer(accused, row.id), t('people.warn.done')),
+      mute: async () => after(await mutePlayer(accused), t('people.mute.done')),
+      ban: async () => after(await banPlayer(accused, row.id), t('people.ban.done'))
+    };
+  }
+
+  /** Buttons for what a decision may follow from. */
+  const sanctions = (row) => !row.accusedId || row.accusedId === ownId || row.status !== 'open' ? '' : [
+    can('user:warn') ? button('warn', t('people.warn')) : '',
+    can('user:mute') ? button('mute', t('people.mute')) : '',
+    can('user:ban') ? button('ban', t('people.ban'), { tone: 'danger' }) : ''
+  ].join('');
+
+  const chatLines = (lines, tools = true) => `<ol class="talk">${lines.map((line) => `<li${line.deleted ? ' class="is-deleted"' : ''}><p class="field-hint">${player(line.authorId, line.author)} &middot; ${sent(line.sentAt)} ${line.deleted ? statusChip(t('safety.chat.deleted')) : ''}</p>${quote(line.text)}${tools && !line.deleted ? button('delete-line', t('safety.chat.delete'), { id: line.id, about: String(line.id) }) : ''}</li>`).join('')}</ol>`;
+  /** The chat and message parts of the API give times as text. */
+  const sent = (value) => {
+    const at = typeof value === 'number' ? value * 1000 : Date.parse(value);
+    return Number.isFinite(at) ? time(at / 1000) : escapeHtml(value ?? '');
+  };
+
+  async function deleteLine(id) {
+    if (!await change(`/api/admin/chat/lines/${Number(id)}/delete`, { title: t('safety.chat.delete_title'), target: say('safety.chat.line', { id: String(id) }), effect: t('safety.chat.delete_effect'), confirm: t('safety.chat.delete') })) return false;
+    done(t('safety.chat.delete_done'));
+    return true;
+  }
+
+  async function showCase(root, id) {
+    async function load() {
+      loading(root, t('safety.case.loading'));
+      let row;
+      try { [row] = await Promise.all([staffApi(`/api/admin/cases/${id}`), knowMyself()]); }
+      catch (error) { return failure(root, error, load); }
+      if (row.subjectKind === 'anticheat') return window.location.replace(`${apiPrefix}/anticheat?case=${id}`);
+      const isMessage = ['private_message', 'alliance_circular'].includes(row.subjectKind);
+      const isChat = row.subjectKind === 'chat_line';
+      root.innerHTML = `${back('/reports', t('safety.back'))}
+        <section class="panel"><div class="panel-heading"><h2>${say('people.case', { id: String(row.id) })} ${caseState(row)}</h2><div class="button-row">${caseTools(row)}</div></div>
+          ${facts([[t('safety.about'), escapeHtml(named('safety.kind', row.subjectKind))], [t('safety.accused'), player(row.accusedId, row.accusedName)], [t('people.universe'), escapeHtml(String(row.universeId))], [t('safety.opened'), time(row.openedAtUnix)], [t('safety.assigned'), row.assignedTo ? staff(row.assignedTo) : say('safety.nobody')]])}
+          ${decisionOf(row)}${sanctions(row) ? `<div class="button-row sanctions">${sanctions(row)}</div><p class="field-hint">${say('safety.sanction.hint')}</p>` : ''}
+        </section>
+        <div class="columns">${section(t('safety.reports'), `<ul class="entries">${row.reportList.map((item) => `<li><p><strong>${escapeHtml(named('safety.reason', item.reason))}</strong> <span class="field-hint">${player(item.reporterId)} &middot; ${time(item.reportedAtUnix)}</span></p>${item.text ? `<p class="field-hint">${say('safety.reported_text')}</p>${quote(item.text)}` : ''}${item.note ? `<p class="field-hint">${say('safety.reporter_note')}</p>${quote(item.note)}` : ''}</li>`).join('')}</ul>`)}
+        ${section(t('safety.notes'), notesOf(row.notes))}</div>
+        ${isMessage || isChat ? section(t(isMessage ? 'safety.messages' : 'safety.chat'), can('content:moderate') ? `<div data-talk><p>${say(isMessage ? 'safety.messages.private' : 'safety.chat.context')}</p>${button('open-talk', t(isMessage ? 'safety.messages.open' : 'safety.chat.open'))}</div>` : `<p>${say('safety.messages.no_right')}</p>`) : ''}`;
+      const showLines = (lines) => { $('[data-talk]', root).innerHTML = lines.length ? chatLines(lines) : emptyState(t('safety.chat.none')); };
+      let opened = [];
+      wireActions(root, {
+        ...caseActions(row, load),
+        'open-talk': async () => {
+          const answer = await act({
+            title: t(isMessage ? 'safety.messages.open' : 'safety.chat.open'), target: `${say('people.case', { id: String(row.id) })} &middot; ${player(row.accusedId, row.accusedName)}`, effect: t('safety.messages.recorded'), confirm: t('safety.open'), tone: '',
+            send: ({ reason }) => staffApi(`/api/admin/cases/${id}/${isMessage ? 'messages' : 'chat'}`, { method: 'POST', body: jsonBody({ reason }) })
+          });
+          if (!answer) return;
+          if (isChat) { opened = answer.lines; return showLines(opened); }
+          $('[data-talk]', root).innerHTML = answer.messages.length ? `<ol class="talk">${answer.messages.map((line) => `<li${line.isContext ? '' : ' class="is-reported"'}><p class="field-hint">${player(line.fromUserId, line.fromUsername)} &middot; ${sent(line.sentAt)} ${line.isContext ? '' : statusChip(t('safety.reported'), 'warn')}</p>${line.subject ? `<p><strong dir="auto">${escapeHtml(line.subject)}</strong></p>` : ''}${quote(line.body)}</li>`).join('')}</ol>` : emptyState(t('safety.messages.none'));
+        },
+        'delete-line': async (pressed) => {
+          if (!await deleteLine(pressed.dataset.id)) return;
+          opened = opened.map((line) => String(line.id) === pressed.dataset.id ? { ...line, deleted: true } : line);
+          showLines(opened);
+        }
+      });
+      finish(root);
+    }
+    await load();
+  }
+
+  registerView('reports', (root) => chosenId('case') ? showCase(root, chosenId('case')) : showQueue(root));
+
+  // --- Chat log -------------------------------------------------------------------
+
+  registerView('chat-log', async (root) => {
+    const bar = filterBar(['universe', 'channel', 'author'], [
+      { name: 'universe', label: t('people.universe'), value: '1', required: true, attributes: 'inputmode="numeric" pattern="[0-9]+"' },
+      { name: 'channel', label: t('safety.chat.channel'), options: [['', t('safety.chat.all')], ...['global', 'trade', 'help'].map((name) => [name, named('safety.channel', name)])] },
+      { name: 'author', label: t('safety.chat.author'), attributes: 'inputmode="numeric" pattern="[0-9]*"' },
+      // Not kept in the address: it may quote somebody.
+      { name: 'text', label: t('safety.chat.text'), attributes: 'maxlength="200" autocomplete="off"' }
+    ]);
+    root.innerHTML = `<p class="field-hint">${say('safety.chat.recorded')}</p>${bar.html}<section class="panel"><div data-list></div></section>`;
+    const form = $('form', root);
+    const list = $('[data-list]', root);
+    const show = () => {
+      const { universe, channel, author } = bar.read(form);
+      return pagedList(list, {
+        label: t('safety.chat.log'),
+        load: async ({ from, limit }) => (await staffApi(`/api/admin/chat${search({ universeId: universe, channel, authorId: author, text: form.elements.text.value.trim(), beforeId: from, limit })}`)).lines,
+        draw: (rows) => rows.length ? chatLines(rows) : emptyState(t('safety.chat.none'))
+      });
+    };
+    wireActions(list, { 'delete-line': async (pressed) => { if (await deleteLine(pressed.dataset.id)) await show(); } });
+    bar.wire(form, show);
+    root.setAttribute('aria-busy', 'false');
+    // Reading the log is put on record, so it opens only when somebody asks.
+    if (window.location.search) await show();
+    else list.innerHTML = emptyState(t('safety.chat.ask'));
+  });
+

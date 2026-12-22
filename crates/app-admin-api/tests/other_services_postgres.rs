@@ -91,6 +91,7 @@ async fn serve_admin_site(db: &TestDatabase, gateway: &str) -> String {
     let (listener, address) = listen();
     let site = AdminSite::new(AdminSiteConfig {
         site_url: SiteUrl::parse("ADMIN_SITE_URL", &format!("http://{address}")).unwrap(),
+        game_url: None,
         admin_api_url: admin_api,
         gateway_url: gateway.to_string(),
         auth: platform_auth::AuthConfig::from_env(),

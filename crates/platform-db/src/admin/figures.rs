@@ -3,7 +3,9 @@
 use serde_json::Value;
 
 use super::cases::universes_of;
-use crate::{Database, StaffError, StaffScope};
+use platform_auth::Permission;
+
+use crate::{Database, StaffAccess, StaffError, StaffScope};
 
 /// Somebody is online whose session was used in the last five minutes.
 pub const ONLINE_SECONDS: i64 = 300;
@@ -30,6 +32,31 @@ pub struct DashboardFigures {
     pub mail_waiting: i64,
     pub mail_dead: i64,
     pub incidents_open: i64,
+}
+
+/// What waits for a staff member. `None`: their roles do not show it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StaffWaiting {
+    pub cases: Option<i64>,
+    pub anticheat_cases: Option<i64>,
+    pub appeals: Option<i64>,
+    /// Privacy requests that need a decision, of their own universe.
+    pub privacy_requests: Option<i64>,
+    pub fleets_stuck: Option<i64>,
+    pub refunds_owed: Option<i64>,
+    /// Orders of colonies that are tried again after a fault.
+    pub orders_delayed: Option<i64>,
+    pub dead_messages: Option<i64>,
+    /// Their own look at the game of a player that is still open.
+    pub view: Option<RunningStaffView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningStaffView {
+    pub id: i64,
+    pub player_id: i32,
+    pub player_name: String,
+    pub ends_at_unix: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +190,109 @@ impl Database {
             mail_waiting: row.get("mail_waiting"),
             mail_dead: row.get("mail_dead"),
             incidents_open: row.get("incidents_open"),
+        })
+    }
+
+    /// Counts only, and only what the roles show, so nothing private is read.
+    pub async fn staff_waiting(&self, access: &StaffAccess) -> Result<StaffWaiting, StaffError> {
+        let scope = |permission| {
+            let scope = access.scope(permission);
+            (scope.is_some(), scope.as_ref().and_then(universes_of))
+        };
+        let reports = scope(Permission::ReportsRead);
+        let privacy = access.allows_in(Permission::PrivacyRead, access.universe_id);
+        let fleets = scope(Permission::FleetManage);
+        let refunds = scope(Permission::GameResources);
+        let mail = access.scope(Permission::MonitoringRead).is_some();
+        let client = self.pool.get().await?;
+        let row = client
+            .query_one(
+                "WITH orders AS (
+                    SELECT planet_id, moon_id, refund_state, status, attempts, next_attempt_at
+                    FROM construction_queue
+                    UNION ALL
+                    SELECT planet_id, moon_id, refund_state, status, attempts, next_attempt_at
+                    FROM shipyard_queue
+                    UNION ALL
+                    SELECT planet_id, NULL, refund_state, status, attempts, next_attempt_at
+                    FROM research_queue
+                 )
+                 SELECT
+                    CASE WHEN $1 THEN (SELECT COUNT(*) FROM moderation_cases
+                        WHERE status = 'open' AND subject_kind <> 'anticheat'
+                          AND ($2::BIGINT[] IS NULL OR universe_id = ANY($2))) END AS cases,
+                    CASE WHEN $1 THEN (SELECT COUNT(*) FROM moderation_cases
+                        WHERE status = 'open' AND subject_kind = 'anticheat'
+                          AND ($2::BIGINT[] IS NULL OR universe_id = ANY($2))) END AS anticheat,
+                    CASE WHEN $1 THEN (SELECT COUNT(*) FROM ban_appeals
+                        WHERE status = 'open'
+                          AND ($2::BIGINT[] IS NULL OR universe_id = ANY($2))) END AS appeals,
+                    CASE WHEN $3 THEN (SELECT COUNT(*) FROM gdpr_requests
+                        WHERE universe_id = $4 AND NOT legal_hold_active
+                          AND (status = 'in_review' OR (request_type = 'erasure'
+                               AND status = 'cooling_off' AND cooling_off_until <= now()))
+                        ) END AS privacy,
+                    CASE WHEN $5 THEN (SELECT COUNT(*) FROM fleets
+                        WHERE status IN ('outbound', 'holding', 'returning')
+                          AND failed_attempts >= $6
+                          AND ($7::BIGINT[] IS NULL OR universe_id = ANY($7))) END AS fleets,
+                    CASE WHEN $8 THEN (SELECT COUNT(*) FROM orders
+                        LEFT JOIN planets ON planets.id = orders.planet_id
+                        LEFT JOIN moons ON moons.id = orders.moon_id
+                        WHERE orders.refund_state = 'owed' AND ($9::BIGINT[] IS NULL
+                          OR COALESCE(moons.universe_id, planets.universe_id) = ANY($9))
+                        ) END AS refunds,
+                    CASE WHEN $8 THEN (SELECT COUNT(*) FROM orders
+                        LEFT JOIN planets ON planets.id = orders.planet_id
+                        LEFT JOIN moons ON moons.id = orders.moon_id
+                        WHERE orders.status IN ('queued', 'waiting')
+                          AND (orders.attempts > 0 OR orders.next_attempt_at IS NOT NULL)
+                          AND ($9::BIGINT[] IS NULL
+                            OR COALESCE(moons.universe_id, planets.universe_id) = ANY($9))
+                        ) END AS delayed,
+                    CASE WHEN $10 THEN (SELECT COUNT(*) FROM communication_outbox
+                        WHERE state = 'dead') END AS dead",
+                &[
+                    &reports.0,
+                    &reports.1,
+                    &privacy,
+                    &access.universe_id,
+                    &fleets.0,
+                    &crate::fleet::attempts::MAX_FLEET_ATTEMPTS,
+                    &fleets.1,
+                    &refunds.0,
+                    &refunds.1,
+                    &mail,
+                ],
+            )
+            .await?;
+        let view = client
+            .query_opt(
+                "SELECT staff_view.id, staff_view.user_id, users.username,
+                        EXTRACT(EPOCH FROM staff_view.ends_at)::BIGINT AS ends_at
+                 FROM staff_views AS staff_view
+                 JOIN users ON users.id = staff_view.user_id
+                 WHERE staff_view.staff_id = $1 AND staff_view.ended_at IS NULL
+                   AND staff_view.ends_at > now()
+                 ORDER BY staff_view.id DESC LIMIT 1",
+                &[&access.user_id],
+            )
+            .await?;
+        Ok(StaffWaiting {
+            cases: row.get("cases"),
+            anticheat_cases: row.get("anticheat"),
+            appeals: row.get("appeals"),
+            privacy_requests: row.get("privacy"),
+            fleets_stuck: row.get("fleets"),
+            refunds_owed: row.get("refunds"),
+            orders_delayed: row.get("delayed"),
+            dead_messages: row.get("dead"),
+            view: view.map(|row| RunningStaffView {
+                id: row.get("id"),
+                player_id: row.get("user_id"),
+                player_name: row.get("username"),
+                ends_at_unix: row.get("ends_at"),
+            }),
         })
     }
 

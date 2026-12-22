@@ -63,6 +63,25 @@
     email.focus();
   }
 
+  /**
+   * The QR picture of the key, drawn from the squares the server computed. The
+   * key is in it, so it never goes to another service. The key as text stays.
+   */
+  function drawQr(slot, qr) {
+    const { size, path } = qr || {};
+    slot.hidden = true;
+    if (!(Number.isInteger(size) && size > 0 && size < 400) || !/^[Mhvz0-9 -]+$/.test(path || '')) return;
+    const make = (name, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+      Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+      return node;
+    };
+    const picture = make('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': t('admin.enrol.qr'), 'shape-rendering': 'crispEdges' });
+    picture.append(make('path', { d: path }));
+    slot.replaceChildren(picture);
+    slot.hidden = false;
+  }
+
   function wireEnrolment(form) {
     const codeForm = $('[data-step-form="enrol-code"]');
     const recovery = $('[data-recovery]');
@@ -80,6 +99,7 @@
           throw new Error('');
         }
         $('[data-secret]', codeForm).textContent = factor.secret.replace(/(.{4})(?=.)/g, '$1 ');
+        drawQr($('[data-qr]', codeForm), factor.qr);
         // Only what an authenticator app understands, whatever the answer says.
         if (factor.uri.startsWith('otpauth://')) $('[data-secret-link]', codeForm).href = factor.uri;
         form.hidden = true;

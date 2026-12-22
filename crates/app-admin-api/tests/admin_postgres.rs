@@ -1631,6 +1631,10 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     let before = state().await;
     let (mut read, mut hidden, mut changes) = (0, 0, 0);
     for rule in ROUTE_AUTHORIZATION {
+        // The one change that a view may make: it ends. Has its own test.
+        if (rule.method, rule.path) == ("DELETE", "/api/auth/staff-view") {
+            continue;
+        }
         let id = if rule.path.contains("user_id") {
             ada.id
         } else {
@@ -1704,6 +1708,54 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
     let (status, _, _) = Site::request(&site.game, "GET /api/planets", &token, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// The button in the banner of the game.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_011_a_view_can_be_ended_from_the_game() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let end = "DELETE /api/auth/staff-view";
+    let started = site
+        .change(
+            &format!("POST /api/admin/users/{}/view", ada.id),
+            &boss,
+            json!({}),
+        )
+        .await;
+    let (_, _, body) = Site::request(
+        &site.game,
+        "POST /api/auth/staff-view/open",
+        "none",
+        Some(json!({"code": started["code"], "universeId": 1})),
+    )
+    .await;
+    let opened: Value = serde_json::from_slice(&body).unwrap();
+    let token = opened["data"]["accessToken"].as_str().unwrap();
+    let still_open = "SELECT COUNT(*) FROM staff_views WHERE ended_at IS NULL";
+    let open_views = || async {
+        site.sql
+            .query_one(still_open, &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+
+    // The session of a player ends no view.
+    let (status, _, _) = Site::request(&site.game, end, &ada.token, None).await;
+    assert_eq!((status, open_views().await), (StatusCode::OK, 1));
+    let (status, _, _) = Site::request(&site.game, end, "none", None).await;
+    assert_eq!((status, open_views().await), (StatusCode::UNAUTHORIZED, 1));
+
+    let (status, _, _) = Site::request(&site.game, end, token, None).await;
+    assert_eq!((status, open_views().await), (StatusCode::OK, 0));
+    assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
+    for route in ["GET /api/planets", end] {
+        let (status, _, _) = Site::request(&site.game, route, token, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}");
+    }
+    assert_eq!(site.notices(ada.id).await, ["account_viewed"], "told once");
 }
 
 /// A view ends with its time, with the admin session and with the permission.

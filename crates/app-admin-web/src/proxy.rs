@@ -7,7 +7,7 @@ use axum::body::{Body, Bytes};
 use axum::http::header::{
     ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE, USER_AGENT,
 };
-use axum::http::{HeaderValue, Method, Request, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
 use platform_auth::{validate_token, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER, STAFF_SITE_HEADER};
@@ -136,7 +136,13 @@ pub(crate) async fn forward(
     };
     let mut response = (status, bytes).into_response();
     response.headers_mut().remove(CONTENT_TYPE);
-    for name in [CONTENT_TYPE, CONTENT_DISPOSITION, RETRY_AFTER] {
+    for name in [
+        CONTENT_TYPE,
+        CONTENT_DISPOSITION,
+        RETRY_AFTER,
+        // Where the next part of a long export starts.
+        HeaderName::from_static("x-next-before-id"),
+    ] {
         if let Some(value) = headers
             .get(name.as_str())
             .and_then(|value| HeaderValue::from_bytes(value.as_bytes()).ok())

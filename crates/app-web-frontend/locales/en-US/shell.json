@@ -106,5 +106,16 @@
   "shell.error.password_not_set": "This account has no password yet. Set one with \"Forgot your password?\" first.",
   "shell.error.terms_acceptance_required": "Accept the current terms to continue playing.",
   "shell.error.verification_required": "Confirm your email address to continue playing.",
-  "shell.error.email_unverified": "Confirm your email address first. Until then you cannot trade, buy or write to other players."
+  "shell.error.email_unverified": "Confirm your email address first. Until then you cannot trade, buy or write to other players.",
+  "page.staff-view": "The game as a player sees it",
+  "shell.staff_view.label": "Staff view",
+  "shell.staff_view.title": "You see the game of",
+  "shell.staff_view.text": "Nothing can be changed, and messages, payments and security stay hidden.",
+  "shell.staff_view.until": "Ends at {time}.",
+  "shell.staff_view.end": "End view",
+  "shell.staff_view.ended": "The view has ended. The player is told that staff looked at the account, and why. Open another one on the admin site.",
+  "shell.staff_view.opening": "Opening the game",
+  "shell.staff_view.no_code": "This page works only from the link on the admin site.",
+  "shell.error.view_code_invalid": "This link was used already or is older than a minute. Start the view again on the admin site.",
+  "shell.error.read_only_view": "Staff cannot see or change this while they look at the game as a player."
 }

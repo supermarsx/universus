@@ -1,0 +1,773 @@
+// The browser part of `pages.rs`, which starts it with SETUP. Settings:
+//   CHROME     the browser program
+//   AXE        axe.min.js; without it accessibility is not checked, and that fails
+//   SHOTS      a directory for screenshots; none are made without it
+//   ONLY       runs only the scenes whose name contains this
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const { mode: MODE, base: BASE, game: GAME, password: PASSWORD, people: PEOPLE } = JSON.parse(process.env.SETUP);
+const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const { AXE, SHOTS, ONLY } = process.env;
+const SLUG = new URL(BASE).pathname.slice(1);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let chrome;
+let failures = 0;
+let checks = 0;
+function check(name, ok, detail = '') {
+  checks += 1;
+  if (!ok) failures += 1;
+  console.log(ok ? 'ok  ' : 'FAIL', `${MODE}: ${name}`, ok ? '' : (typeof detail === 'string' ? detail : JSON.stringify(detail))?.slice(0, 1500).replaceAll('\n', ' / '));
+  return ok;
+}
+
+// --- Questions to pages.rs, one after the other ---
+const answers = [];
+readline.createInterface({ input: process.stdin })
+  .on('line', (line) => answers.shift()(JSON.parse(line)))
+  // The test is gone, so nobody needs the browser any more.
+  .on('close', async () => { await chrome?.close(); process.exit(1); });
+async function ask(question) {
+  const got = await new Promise((resolve) => { answers.push(resolve); console.log(`ASK ${JSON.stringify(question)}`); });
+  if (got.error) throw Error(`${JSON.stringify(question)}: ${got.error}`);
+  return got.value;
+}
+const sql = (text) => ask({ ask: 'sql', text });
+const code = (who) => ask({ ask: 'code', who });
+const signUp = (who) => ask({ ask: 'player', who });
+const signIn = (who) => ask({ ask: 'sign-in', who });
+const play = (who, text, body = null) => ask({ ask: 'play', who, text, body });
+
+/** One browser with a profile of its own. Each person has separate cookies in it. */
+async function launch() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-pages-'));
+  const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  let lines;
+  for (let i = 0; i < 200 && !lines; i += 1) {
+    await sleep(100);
+    try { lines = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n'); } catch { /* not yet */ }
+  }
+  const host = `ws://127.0.0.1:${lines[0]}`;
+  const root = await connect(`${host}${lines[1]}`, true);
+  const pages = [];
+  return {
+    pages,
+    /** A tab of somebody who is signed in, or of a stranger. */
+    async as(who) {
+      const { browserContextId } = await root.cdp('Target.createBrowserContext');
+      const { targetId } = await root.cdp('Target.createTarget', { url: 'about:blank', browserContextId });
+      const page = await connect(`${host}/devtools/page/${targetId}`);
+      page.who = who;
+      page.contextId = browserContextId;
+      pages.push(page);
+      for (const [name, value] of Object.entries(PEOPLE[who]?.cookies || {})) {
+        await page.cdp('Network.setCookie', { name, value, url: BASE, path: `/${SLUG}`, httpOnly: true, sameSite: 'Strict' });
+      }
+      return page;
+    },
+    /** The newest other tab of the same person, once there is one. */
+    async opened(page) {
+      for (let i = 0; i < 100; i += 1, await sleep(100)) {
+        const { targetInfos } = await root.cdp('Target.getTargets');
+        const found = targetInfos.find((target) => target.type === 'page' && target.browserContextId === page.contextId && !target.attached);
+        if (found) {
+          const tab = await connect(`${host}/devtools/page/${found.targetId}`);
+          pages.push(tab);
+          return tab;
+        }
+      }
+      throw Error('no new tab');
+    },
+    root,
+    async close() {
+      chrome.kill();
+      await sleep(700);
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
+    }
+  };
+}
+
+async function connect(address, isRoot = false) {
+  const socket = new WebSocket(address);
+  await new Promise((resolve) => { socket.onopen = resolve; });
+  const waiting = new Map();
+  let last = 0;
+  const page = { errors: [], requests: [], statuses: [] };
+  socket.onmessage = ({ data }) => {
+    const { id, method, params, result, error } = JSON.parse(data);
+    if (id) return waiting.get(id)(result || { error });
+    if (method === 'Runtime.exceptionThrown') page.errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
+    if (method === 'Runtime.consoleAPICalled' && params.type === 'error') page.errors.push(params.args.map((arg) => arg.value || arg.description).join(' '));
+    // Chrome logs every answer from 400 on. Those are checked one by one.
+    if (method === 'Log.entryAdded' && params.entry.level === 'error' && params.entry.source !== 'network') page.errors.push(`${params.entry.source}: ${params.entry.text}`);
+    if (method === 'Network.requestWillBeSent') page.requests.push(params.request);
+    if (method === 'Network.responseReceived') page.statuses.push([params.response.status, new URL(params.response.url).pathname]);
+    return undefined;
+  };
+  const cdp = page.cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    last += 1;
+    const late = setTimeout(() => reject(Error(`no answer from Chrome to ${method}`)), 60000);
+    waiting.set(last, (answer) => { clearTimeout(late); resolve(answer); });
+    socket.send(JSON.stringify({ id: last, method, params }));
+  });
+  if (isRoot) return page;
+  for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${domain}.enable`);
+  const js = page.js = async (expression) => {
+    const answer = await cdp('Runtime.evaluate', { expression: `(async()=>(${expression}))()`, awaitPromise: true, returnByValue: true });
+    if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception?.description);
+    return answer.result?.value;
+  };
+  page.until = async (expression, ms = 15000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) {
+      try { if (await js(expression) === true) return true; } catch { /* between two pages */ }
+    }
+    return false;
+  };
+  page.ready = () => page.until("document.readyState==='complete'&&[...document.querySelectorAll('[aria-busy]')].every(n=>n.getAttribute('aria-busy')==='false')");
+  page.go = async (url) => { await cdp('Page.navigate', { url }); await sleep(120); await page.ready(); await sleep(120); };
+  page.heading = (text) => page.until(`document.querySelector('h1')?.textContent===${JSON.stringify(text)}`);
+  page.text = () => js('document.body.innerText');
+  page.type = (text) => cdp('Input.insertText', { text });
+  page.key = async (key, modifiers = 0) => {
+    const extra = { Enter: { windowsVirtualKeyCode: 13, text: '\r' }, Tab: { windowsVirtualKeyCode: 9 }, Escape: { windowsVirtualKeyCode: 27 }, ' ': { windowsVirtualKeyCode: 32, text: ' ' } }[key] || {};
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key === ' ' ? 'Space' : key, modifiers, ...extra });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key === ' ' ? 'Space' : key, modifiers, ...extra, text: undefined });
+  };
+  /** Tab until the focus is on a match, so only what the keyboard reaches counts. */
+  page.tabTo = async (selector, limit = 60) => {
+    for (let i = 0; i < limit; i += 1) {
+      if (await js(`document.activeElement?.matches(${JSON.stringify(selector)})`)) return true;
+      await page.key('Tab');
+    }
+    return false;
+  };
+  page.click = async (selector) => {
+    if (!await page.until(`!!document.querySelector(${JSON.stringify(selector)})`)) throw Error(`nothing to click: ${selector} in ${await js('document.body.innerText')}`);
+    const at = await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
+  };
+  page.fill = async (values) => {
+    for (const [selector, value] of Object.entries(values)) {
+      await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});n.focus();n.select?.();return 1})()`);
+      await page.type(value);
+    }
+  };
+  page.size = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+  page.axe = async () => {
+    if (!AXE) return ['axe is missing'];
+    // The policy of the site allows no scripts but its own; the debugger may.
+    await cdp('Runtime.evaluate', { expression: fs.readFileSync(AXE, 'utf8') });
+    return js("axe.run(document,{resultTypes:['violations']}).then(r=>r.violations.map(v=>v.id+': '+v.nodes.slice(0,3).map(n=>n.target.join(' ')+' '+(n.any[0]?.message||n.failureSummary)).join(' | ')))");
+  };
+  /** Looks at the page as desktop, tablet and phone. */
+  page.look = async (name) => {
+    // Chrome does not draw a tab that is behind another one.
+    await cdp('Page.bringToFront');
+    for (const [device, width, height] of [['desktop', 1440, 900], ['tablet', 820, 1180], ['phone', 390, 844]]) {
+      await page.size(width, height, width < 500);
+      await sleep(200);
+      const violations = await page.axe();
+      check(`${name}, ${device}: axe finds nothing`, violations.length === 0, violations);
+      const wide = await js('[...document.querySelectorAll("body *")].filter(n=>n.getBoundingClientRect().right>innerWidth+1&&!n.closest(".table-scroll,.sr-only")&&getComputedStyle(n).position!=="fixed").slice(0,3).map(n=>n.tagName+"."+n.className)');
+      const overflow = await js('document.documentElement.scrollWidth-innerWidth');
+      check(`${name}, ${device}: fits the width`, overflow <= 0, [overflow, wide]);
+      if (SHOTS) {
+        const tall = await js('Math.min(5000,document.documentElement.scrollHeight)');
+        const dialog = await js('!!document.querySelector("dialog[open]")');
+        if (!dialog) await page.size(width, Math.max(tall, height), width < 500);
+        await sleep(150);
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(path.join(SHOTS, `${`${MODE.split(' ')[0]}-${name}`.replaceAll(' ', '-')}-${device}.png`), Buffer.from(data, 'base64'));
+      }
+    }
+    await page.size(1440, 900);
+  };
+  page.close = () => cdp('Page.close');
+  await page.size(1440, 900);
+  return page;
+}
+
+
+/** Things that every scene does with a page of the admin site. */
+function hands(page) {
+  const quoted = JSON.stringify;
+  const p = {
+    open: (address) => page.go(`${BASE}${address}`),
+    says: (text, ms) => page.until(`document.body.innerText.includes(${quoted(text)})`, ms),
+    has: (selector) => page.js(`!!document.querySelector(${quoted(selector)})`),
+    act: (name, id) => page.click(`[data-act="${name}"]${id === undefined ? '' : `[data-id="${id}"]`}`),
+    choose: (name, value) => page.js(`(()=>{const n=document.querySelector('dialog[open] [name="${name}"]');n.value=${quoted(String(value))};n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===${quoted(String(value))}})()`),
+    write: (name, value) => page.fill({ [`dialog[open] [name="${name}"]`]: value }),
+    dialog: () => page.js("document.querySelector('dialog[open]')?.innerText||''"),
+    /** Sends the dialog. A proof that has become too old is given again. */
+    async send() {
+      await page.click('dialog[open] form [type="submit"]');
+      const over = "!document.querySelector('dialog[open]')||!!document.querySelector('#step-up-title')||!!document.querySelector('dialog[open] .form-feedback.is-error')";
+      await page.until(over);
+      if (await p.has('#step-up-title')) {
+        await page.fill({ '#step-up-password': PASSWORD, '#step-up-code': await code(page.who) });
+        await page.key('Enter');
+        await page.until("!document.querySelector('#step-up-title')");
+        await page.until(over);
+      }
+      // The page reads what changed: no button of before is clicked.
+      await sleep(120);
+      await page.ready();
+    },
+    closed: () => page.until("!document.querySelector('dialog[open]')"),
+    escape: async () => { await page.key('Escape'); await page.until("!document.querySelector('dialog[open]')"); },
+    /** A request that a page of the site could send, with the cookies of this person. */
+    call: (method, address, body) => page.js(`fetch(${quoted(`/${SLUG}/api/admin/${address}`)},{method:${quoted(method)},headers:{'content-type':'application/json'},body:${body ? quoted(JSON.stringify(body)) : 'undefined'}}).then(async r=>({status:r.status,answer:await r.json().catch(()=>null)}))`)
+  };
+  return Object.assign(page, p);
+}
+const command = (reason = 'browser test') => ({ commandId: crypto.randomUUID(), reason });
+const number = (text) => Number(text);
+
+chrome = await launch();
+const as = async (who) => hands(await chrome.as(who));
+const scenes = [];
+const scene = (name, run) => scenes.push([name, run]);
+const id = {};
+
+scene('players', async () => {
+  const gm = await as('Gamma');
+  await gm.open('/players');
+  check('the list has players', await gm.says('Ada'));
+  await gm.look('players');
+  await gm.fill({ '[name="search"]': 'Ada' });
+  await gm.key('Enter');
+  check('a search narrows the list', await gm.until("document.querySelectorAll('tbody tr').length===1"), await gm.text());
+  check('what was searched is not in the address', await gm.js("location.search===''"));
+  await gm.click('tbody a');
+  check('a player opens', await gm.until("!!document.querySelector('.player-head')"));
+  await gm.ready();
+  check('a game master sees no personal data', !(await gm.text()).includes('ada@example.test'));
+  check('and no button without the right', !await gm.has('[data-act="mute"]') && !await gm.has('[data-act="view"]') && !await gm.has('[data-act="dark-matter"]'));
+  await gm.look('player');
+  for (const tab of ['work', 'research', 'history', 'personal']) {
+    await gm.click(`#tab-${tab}`);
+    check(`the part ${tab} opens`, await gm.js(`!document.querySelector('#part-${tab}').hidden`));
+  }
+  await gm.click('#tab-history');
+  await gm.look('player history');
+  await gm.click('#tab-colonies');
+
+  // Resources, with a proof that is too old
+  const planet = await sql(`SELECT id FROM planets WHERE user_id = ${id.Ada} LIMIT 1`);
+  await sql(`UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '10 minutes' WHERE user_id = ${PEOPLE.Gamma.id}`);
+  const metal = async () => number(await sql(`SELECT floor(metal) FROM planets WHERE id = ${planet}`));
+  const before = await metal();
+  await gm.act('resources', planet);
+  check('the dialog says whom it hits', (await gm.dialog()).includes('Ada'));
+  await gm.write('metal', '100000');
+  await gm.click('dialog[open] [type="submit"]');
+  check('a reason is needed', await gm.until("!document.querySelector('#act-reason-error').hidden"));
+  await gm.look('resources dialog');
+  await gm.write('reason', 'Lost in an outage');
+  await gm.click('dialog[open] [type="submit"]');
+  check('an old proof is asked for again', await gm.until("!!document.querySelector('#step-up-title')"), await gm.dialog() || await gm.text());
+  await gm.fill({ '#step-up-password': PASSWORD, '#step-up-code': await code('Gamma') });
+  await gm.key('Enter');
+  check('the change is made', await gm.says('Changed.'), await gm.text());
+  check('once', (await metal()) - before >= 100000 && (await metal()) - before < 150000, [before, await metal()]);
+  await gm.ready();
+  await gm.act('resources', planet);
+  await gm.write('metal', '-999999999');
+  await gm.write('reason', 'too much');
+  await gm.send();
+  check('taking more than there is is refused in the dialog', (await gm.dialog()).includes('There is not that much to take away.'), await gm.dialog());
+  await gm.escape();
+  await gm.act('units', planet);
+  await gm.choose('unit', 'light_fighter');
+  await gm.write('count', '7');
+  await gm.write('reason', 'Compensation');
+  await gm.send();
+  check('ships are given', await sql(`SELECT light_fighter FROM planets WHERE id = ${planet}`) === '7', await gm.text());
+  await gm.act('building', planet);
+  await gm.choose('building', 'metal_mine');
+  await gm.write('level', '5');
+  await gm.write('reason', 'Compensation');
+  await gm.send();
+  check('a level is set', await sql(`SELECT metal_mine FROM planets WHERE id = ${planet}`) === '5', await gm.text());
+  await gm.act('move', planet);
+  const place = [1, 77, 8];
+  for (const [index, name] of ['galaxy', 'system', 'position'].entries()) await gm.write(name, String(place[index]));
+  check('the dialog says from where to where', (await gm.dialog()).includes('[1:77:8]'), await gm.dialog());
+  await gm.write('reason', 'Asked for it');
+  await gm.send();
+  check('the planet moves', await sql(`SELECT galaxy || ':' || system || ':' || position FROM planets WHERE id = ${planet}`) === '1:77:8', await gm.dialog());
+
+  // A ban, pressed twice
+  await gm.ready();
+  await gm.act('ban');
+  await gm.choose('lasts', 7 * 86400);
+  check('the dialog says until when', /until \w+ \d+, 20\d\d/.test(await gm.dialog()), await gm.dialog());
+  await gm.write('reason', '<img src=x onerror=document.title="owned"> insults');
+  await gm.look('ban dialog');
+  await gm.js("(()=>{const b=document.querySelector('dialog[open] [type=submit]');b.click();b.click();return 1})()");
+  check('the player is banned', await gm.says('Player banned.'), await gm.text());
+  check('one ban', await sql(`SELECT count(*) FROM account_suspensions WHERE user_id = ${id.Ada}`) === '1');
+  check('one entry in the audit log', await sql(`SELECT count(*) FROM staff_audit_log WHERE target_id = '${id.Ada}' AND action = 'player.ban' AND result = 'done'`) === '1', await sql(`SELECT string_agg(action || ' ' || result || ' ' || coalesce(target_id, ''), ', ') FROM staff_audit_log WHERE actor_user_id = ${PEOPLE.Gamma.id}`));
+  await gm.ready();
+  await gm.click('#tab-history');
+  check('what was written is text', await gm.until("document.querySelector('#part-history').innerText.includes('<img src=x')") && await gm.js("document.title!=='owned'&&!document.querySelector('.written img')"));
+  check('the player cannot sign in', (await signIn('Ada')).status !== 200);
+  await gm.act('unban');
+  await gm.write('reason', 'It was somebody else');
+  await gm.send();
+  check('the ban is lifted', await gm.says('Ban lifted.') && (await signIn('Ada')).status === 200);
+
+  // Several at once
+  const mod = await as('Molly');
+  await mod.open('/players');
+  for (const name of ['Dora', 'Emil']) await mod.click(`[data-pick="${id[name]}"]`);
+  check('the bar counts', await mod.says('2 players selected'));
+  check('and offers what the role allows', !await mod.has('[data-act="block"]'));
+  await mod.act('warn');
+  await mod.write('reason', 'A reminder of the rules');
+  await mod.click('dialog[open] [type="submit"]');
+  check('the server counts before', await mod.says('Nothing has changed yet.'), await mod.text());
+  await mod.look('several');
+  await mod.click('[data-confirm]');
+  check('two are warned', await mod.says('2 players warned.'), await mod.text());
+  // Their own account
+  await gm.open(`/players?id=${PEOPLE.Gamma.id}`);
+  check('nobody acts on the own account', await gm.says('This is your own account.') && !await gm.has('[data-act="ban"]'));
+});
+
+scene('personal data', async () => {
+  const support = await as('Selma');
+  await support.open(`/players?id=${id.Bob}`);
+  await support.click('#tab-personal');
+  check('support sees the address', await support.says('bob@example.test'));
+  check('which is recorded', number(await sql(`SELECT count(*) FROM staff_audit_log WHERE actor_user_id = ${PEOPLE.Selma.id} AND target_id = '${id.Bob}'`)) > 0);
+  await support.look('personal data');
+  check('but may not ban', !await support.has('[data-act="ban"]') && (await support.call('POST', `users/${id.Bob}/block`, { ...command(), endsAtUnix: null })).status === 403);
+});
+
+scene('reports', async () => {
+  const text = '<script>document.title="owned"</script> <b>you fool</b>';
+  const channel = await sql("SELECT id FROM chat_channels WHERE universe_id = 1 AND channel_type = 'global' LIMIT 1");
+  const line = await play('Bob', `POST /api/chat/channels/${channel}/lines`, { commandId: 'browser-line-1', text });
+  check('Bob writes in chat', line.status < 300, line);
+  const lineId = await sql(`SELECT max(id) FROM chat_messages WHERE user_id = ${id.Bob}`);
+  const report = await play('Cleo', `POST /api/chat/lines/${lineId}/report`, { reason: 'insult', note: 'He <i>insults</i> me' });
+  check('Cleo reports it', report.status < 300, report);
+  const caseId = await sql('SELECT max(id) FROM moderation_cases');
+
+  const mod = await as('Molly');
+  await mod.open('/reports');
+  check('the queue shows the case', await mod.says(`Case ${caseId}`));
+  await mod.look('reports');
+  await mod.click('tbody a');
+  await mod.until(`location.search==='?case=${caseId}'`);
+  await mod.ready();
+  check('the reported text is text', (await mod.text()).includes('<b>you fool</b>') && await mod.js("document.title!=='owned'&&!document.querySelector('.written b')"), await mod.text());
+  check('a moderator has no ban button', !await mod.has('[data-act="ban"]') && await mod.has('[data-act="warn"]'));
+  const refused = await mod.call('POST', `users/${id.Bob}/block`, { ...command(), endsAtUnix: null });
+  check('and is refused by a direct request', refused.status === 403 && refused.answer.code === 'permission_denied', refused);
+  check('nor may they decide', !await mod.has('[data-act="decide"]') && (await mod.call('POST', `cases/${caseId}/decision`, { ...command(), decision: 'no_action' })).status === 403);
+  await mod.act('open-talk');
+  await mod.write('reason', 'Reading the report');
+  await mod.send();
+  check('the chat opens with a reason', await mod.until("!!document.querySelector('.talk')"), await mod.text());
+  await mod.act('warn');
+  await mod.look('warn dialog');
+  await mod.write('reason', 'Stay friendly');
+  await mod.send();
+  check('the warning names the case', await sql(`SELECT count(*) FROM user_blocks WHERE user_id = ${id.Bob} AND block_type = 'warning' AND case_id = ${caseId}`).catch(String) === '1', await mod.text());
+  await mod.act('mute');
+  await mod.choose('lasts', 86400);
+  await mod.write('reason', 'One day of silence');
+  await mod.send();
+  await mod.act('open-talk');
+  await mod.write('reason', 'Deleting the line');
+  await mod.send();
+  await mod.act('delete-line', lineId);
+  await mod.write('reason', 'Insult');
+  await mod.send();
+  check('the line is deleted', await mod.says('Line deleted.'), await mod.text());
+
+  const boss = await as('Sven');
+  await boss.open(`/reports?case=${caseId}`);
+  await boss.act('take');
+  check('a super moderator takes the case', await boss.says('The case is yours.'));
+  await boss.ready();
+  await boss.act('note');
+  await boss.write('note', 'Second time <this> week');
+  await boss.send();
+  check('a note is kept', await boss.says('Second time <this> week'));
+  await boss.act('decide');
+  await boss.choose('decision', 'banned');
+  await boss.write('reason', 'wrong choice');
+  await boss.send();
+  check('a decision without its sanction is refused', (await boss.dialog()).includes('Carry out the sanction'), await boss.dialog());
+  await boss.choose('decision', 'warned');
+  await boss.send();
+  check('the case is closed', await boss.says('Case closed.') && await sql(`SELECT status FROM moderation_cases WHERE id = ${caseId}`) === 'closed', await boss.text());
+  await boss.ready();
+  check('and offers nothing more', !await boss.has('[data-act="decide"]') && !await boss.has('[data-act="warn"]'));
+  await boss.look('case');
+  await boss.open('/chat-log');
+  check('the log opens only when asked', await boss.says('Choose what to read'));
+  await boss.click('[type="submit"]');
+  check('it shows deleted lines too', await boss.until("!!document.querySelector('.is-deleted')"), await boss.text());
+  await boss.look('chat log');
+});
+
+scene('anti-cheat', async () => {
+  await sql(`WITH opened AS (
+      INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Dora}) RETURNING id)
+    INSERT INTO antiabuse_findings (universe_id, user_id, other_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until, case_id)
+    SELECT 1, ${id.Dora}, ${id.Emil}, 'pushing', 0, 3, 'flag', FALSE, jsonb_build_object('sentValue', 5000 * i, 'receivedValue', 0), now() - i * INTERVAL '1 hour', id FROM opened, generate_series(1, 3) AS i`);
+  await sql(`INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until) VALUES (1, ${id.Emil}, 'automation', 0, 2, 'flag', TRUE, '{"hours": 23}', now())`);
+  const caseId = await sql("SELECT max(id) FROM moderation_cases WHERE subject_kind = 'anticheat'");
+  const page = await as('Sven');
+  await page.open('/anticheat');
+  check('the case is listed', await page.says(`Case ${caseId}`));
+  await page.look('anti-cheat');
+  for (const list of ['trials', 'rules', 'notes']) {
+    await page.open(`/anticheat?list=${list}`);
+    if (list === 'notes' && (await page.call('GET', 'anticheat/notes')).status === 404) { console.log('skip', `${MODE}: weak signs are not in this API`); continue; }
+    check(`the list ${list} opens`, await page.until("!!document.querySelector('[data-list] table, [data-list] .empty-state')&&!document.querySelector('.error-state')"), await page.text());
+    await page.look(`anti-cheat ${list}`);
+  }
+  await page.open(`/anticheat?case=${caseId}`);
+  check('the evidence is shown', await page.says('15,000'), await page.text());
+  await page.look('anti-cheat case');
+  const knows = (await page.call('GET', `anticheat/cases/${caseId}`)).answer.data;
+  const warns = knows.findings.some((finding) => 'confirmingBans' in finding);
+  for (let turn = 1; turn <= 3; turn += 1) {
+    const finding = await sql(`SELECT min(id) FROM antiabuse_findings WHERE case_id = ${caseId} AND verdict IS NULL`);
+    await page.act('confirm', finding);
+    const text = await page.dialog();
+    if (warns) check(`before finding ${turn} the dialog says what follows`, text.includes('You do not have the right to ban') === (turn === 3), text);
+    if (turn === 3) await page.look('confirm finding');
+    await page.write('reason', `Checked number ${turn}`);
+    await page.send();
+    check(`finding ${turn} is confirmed`, await page.closed() && await sql(`SELECT verdict FROM antiabuse_findings WHERE id = ${finding}`) === 'confirmed', await page.dialog());
+    await page.ready();
+  }
+  const banned = () => sql(`SELECT is_banned FROM users WHERE id = ${id.Dora}`);
+  check('the third confirmation without the right to ban bans nobody', await banned() === 'f');
+  if (!warns) return console.log('skip', `${MODE}: this API does not yet tell that a ban waits`);
+  check('the case says that a ban waits', await page.says('It waits for a person with the right to ban.') && !await page.has('[data-act="release-ban"]'), await page.text());
+  check('a direct request is refused', (await page.call('POST', `anticheat/cases/${caseId}/ban`, command())).status === 403);
+  const gm = await as('Gustav');
+  await gm.open(`/anticheat?case=${caseId}`);
+  await gm.look('ban waiting');
+  await gm.act('release-ban');
+  await gm.write('reason', 'Three confirmed findings');
+  await gm.send();
+  check('somebody with the right carries it out', await gm.closed() && await banned() === 't' && !await gm.has('[data-act="release-ban"]'), await gm.text());
+  return undefined;
+});
+
+scene('appeals', async () => {
+  const gamma = await as('Gamma');
+  await gamma.open(`/players?id=${id.Finn}`);
+  await gamma.act('ban');
+  await gamma.choose('lasts', 'for_good');
+  await gamma.write('reason', 'Two accounts');
+  await gamma.send();
+  check('Finn is banned for good', await gamma.says('Player banned.'), await gamma.dialog());
+  const refused = await signIn('Finn');
+  const { appealToken } = refused.answer;
+  const filed = await play('', 'POST /api/appeals', { token: appealToken, text: 'My <b>sister</b> plays too.' });
+  check('Finn appeals', filed.status === 201, filed);
+  await gamma.open('/appeals');
+  check('who banned does not decide', await gamma.says('You issued this ban') && !await gamma.has('[data-act="accept"]'), await gamma.text());
+  const appealId = await sql('SELECT max(id) FROM ban_appeals');
+  const own = await gamma.call('POST', `anticheat/appeals/${appealId}/decision`, { ...command(), accept: true });
+  check('and is refused by a direct request', own.status === 409 || own.status === 403, own);
+  const other = await as('Gustav');
+  await other.open('/appeals');
+  check('the text of the appeal is text', await other.says('My <b>sister</b> plays too.'));
+  await other.look('appeals');
+  await other.act('accept', appealId);
+  await other.write('reason', 'You showed that these are two people');
+  await other.send();
+  check('the appeal is accepted', await other.says('Appeal accepted.'), await other.dialog());
+  check('Finn plays again', (await signIn('Finn')).status === 200);
+});
+
+scene('erasure', async () => {
+  const asked = await play('Gina', 'POST /api/privacy/requests', { requestType: 'erasure', idempotencyKey: 'browser-erasure-1', confirmation: 'ERASE MY ACCOUNT', password: PASSWORD });
+  check('Gina asks to be erased', asked.status < 300, asked);
+  const request = await sql(`SELECT max(id) FROM gdpr_requests WHERE user_id = ${id.Gina}`);
+  const state = () => sql(`SELECT status FROM gdpr_requests WHERE id = ${request}`);
+  const one = await as('Petra');
+  await one.open('/privacy');
+  check('the queue shows it', await one.says(`Erasure ${request}`), await one.text());
+  await one.look('privacy');
+  await one.open(`/privacy?request=${request}`);
+  check('it cannot be approved while Gina may change her mind', await one.says('The player can still change their mind') && !await one.has('[data-act="approve"]'), await one.text());
+  await sql(`UPDATE gdpr_requests SET cooling_off_until = now() - INTERVAL '1 minute' WHERE id = ${request}`);
+  await one.open(`/privacy?request=${request}`);
+  await one.act('approve');
+  check('the first approval says that another is needed', (await one.dialog()).includes('first of two approvals'), await one.dialog());
+  await one.look('approve erasure');
+  await one.choose('code', 'identity_verified');
+  await one.send();
+  check('the first approval is kept', await one.says('Another administrator has to approve it too.'), await one.dialog() || await one.text());
+  check('and erases nothing', await state() === 'in_review', await state());
+  check('there is no second button for the same person', !await one.has('[data-act="approve"]'));
+  const version = number(await sql(`SELECT version FROM gdpr_requests WHERE id = ${request}`));
+  const again = await one.call('POST', `privacy/requests/${request}/decisions`, { decision: 'approve', reasonCode: 'identity_verified', expectedVersion: version });
+  check('one alone cannot approve twice', again.status === 409 && await state() === 'in_review', again);
+  const two = await as('Paul');
+  await two.open(`/privacy?request=${request}`);
+  await two.act('apply_legal_hold');
+  await two.choose('code', 'legal_claim');
+  await two.send();
+  check('a legal hold stops it', await two.says('A legal hold stops this request.') && !await two.has('[data-act="approve"]'), await two.dialog() || await two.text());
+  await two.act('release_legal_hold');
+  await two.choose('code', 'legal_hold_ended');
+  await two.send();
+  await two.ready();
+  await two.open(`/privacy?request=${request}`);
+  await two.act('approve');
+  await two.look('second approval');
+  await two.choose('code', 'request_valid');
+  await two.send();
+  check('two approve an erasure', ['approved', 'queued', 'processing', 'completed'].includes(await state()), [await state(), await two.text()]);
+  await two.open(`/privacy?request=${request}`);
+  await two.look('privacy request');
+});
+
+scene('repairs', async () => {
+  const home = await sql(`SELECT id FROM planets WHERE user_id = ${id.Hugo} LIMIT 1`);
+  await sql(`INSERT INTO research (user_id) VALUES (${id.Hugo}) ON CONFLICT DO NOTHING; UPDATE research SET computer_technology = 10 WHERE user_id = ${id.Hugo}; UPDATE planets SET small_cargo = 50, deuterium = 1000000, metal = 5000 WHERE id = ${home}`);
+  const [galaxy, system, position] = (await sql(`SELECT galaxy || ':' || system || ':' || position FROM planets WHERE user_id = ${id.Cleo} LIMIT 1`)).split(':').map(Number);
+  for (const name of ['stuck', 'recalled']) {
+    const sent = await play('Hugo', 'POST /api/fleet/send', { commandId: `browser-${name}`, originPlanetId: home, mission: 'transport', targetKind: 'planet', targetGalaxy: galaxy, targetSystem: system, targetPosition: position, ships: [{ shipType: 'smallCargo', count: 3 }] });
+    check(`a fleet starts (${name})`, sent.status < 300, sent);
+  }
+  const [stuck, flying] = (await sql(`SELECT id FROM fleets WHERE user_id = ${id.Hugo} ORDER BY id`)).split('\n');
+  await sql(`UPDATE fleets SET failed_attempts = 5, retry_at = now() + INTERVAL '1 hour' WHERE id = ${stuck}`);
+  await sql(`INSERT INTO construction_queue (planet_id, location_type, building_type, level, start_time, end_time, metal_cost, crystal_cost, deuterium_cost, status, paid, refund_state, failure_reason, completed_at)
+    VALUES (${home}, 'planet', 'metal_mine', 9, now(), now(), 3000, 200, 0, 'failed', TRUE, 'owed', 'relation "x" <b>broken</b>', now())`);
+  await sql(`INSERT INTO construction_queue (planet_id, location_type, building_type, level, start_time, end_time, metal_cost, crystal_cost, deuterium_cost, status, paid, attempts, next_attempt_at, failure_reason)
+    VALUES (${home}, 'planet', 'solar_plant', 1, now(), now(), 75, 30, 0, 'queued', TRUE, 2, now() + INTERVAL '20 minutes', 'disk <i>full</i>')`);
+  const gm = await as('Gamma');
+  await gm.open('');
+  check('the overview tells what waits', await gm.says('fleet is stuck') && await gm.says('failed order to refund') && await gm.says('delayed order'), await gm.text());
+  await gm.look('overview');
+  await gm.click(`.attention a[href="/${SLUG}/repairs"]`);
+  check('and leads there', await gm.heading('Repairs'));
+  await gm.ready();
+  check('the cause is text', await gm.says('<b>broken</b>'), await gm.text());
+  const listed = (await gm.call('GET', 'orders/failed')).answer.data;
+  if ('delayed' in listed) check('delayed orders are listed with their cause', await gm.says('disk <i>full</i>') && await gm.says('Solar plant'), await gm.text());
+  else console.log('skip', `${MODE}: this API does not list delayed orders yet`);
+  await gm.look('repairs');
+  await gm.act('retry', stuck);
+  await gm.write('reason', 'The fault is repaired');
+  await gm.send();
+  check('a fleet is tried again', await gm.says('The game tries this fleet again.'), await gm.dialog());
+  await sql(`UPDATE fleets SET failed_attempts = 5, retry_at = now() + INTERVAL '1 hour' WHERE id = ${stuck}`);
+  await gm.open('/repairs');
+  await gm.act('send-home', stuck);
+  await gm.write('reason', 'It cannot arrive');
+  await gm.send();
+  check('a fleet is sent home', await gm.says('Fleet sent home.'), await gm.dialog());
+  await gm.ready();
+  await gm.act('refund');
+  await gm.write('reason', 'Our fault');
+  await gm.send();
+  check('an order is refunded', await gm.says('Order refunded.'), await gm.dialog());
+  await gm.open(`/players?id=${id.Hugo}`);
+  await gm.click('#tab-work');
+  await gm.act('recall', flying);
+  await gm.write('reason', 'Asked for it');
+  await gm.send();
+  check('a fleet is recalled', await gm.says('Fleet recalled.') && await sql(`SELECT status FROM fleets WHERE id = ${flying}`) === 'returning', await gm.dialog());
+});
+
+scene('audit log', async () => {
+  const page = await as('Audrey');
+  await page.open('/audit?result=refused');
+  check('refusals can be searched', await page.until("document.querySelectorAll('tbody tr').length>0&&[...document.querySelectorAll('tbody tr')].every(n=>n.innerText.includes('Refused'))"), await page.text());
+  await page.open('/audit?action=player.&result=done');
+  check('and what was done', await page.says('player.'), await page.text());
+  check('what somebody wrote is text', !await page.has('tbody img'));
+  await page.click('tbody summary');
+  await page.look('audit log');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-export-'));
+  await chrome.root.cdp('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId: page.contextId, downloadPath: folder });
+  await page.act('export');
+  let csv = '';
+  for (let i = 0; i < 100 && !csv; i += 1, await sleep(100)) {
+    try { csv = fs.readFileSync(path.join(folder, 'audit.csv'), 'utf8'); } catch { /* not yet */ }
+  }
+  const rows = csv.trim().split('\r\n');
+  check('the export has the same search', rows.length > 1 && rows[0].startsWith('id,occurredAtUnix') && rows.slice(1).every((row) => row.includes('"done"')), csv);
+  fs.rmSync(folder, { recursive: true, force: true });
+  check('an auditor sees players nowhere', (await page.call('GET', 'users')).status === 403 && !await page.has(`a[href^="/${SLUG}/players"]`));
+});
+
+scene('undelivered messages', async () => {
+  const page = await as('Boss');
+  await page.open('/deliveries');
+  const listed = await page.call('GET', 'deliveries/dead');
+  if (listed.status !== 200) {
+    check('the page says that it cannot be shown', await page.has('.error-state, .empty-state'), await page.text());
+    await page.open('/deliveries');
+    return console.log('skip', `${MODE}: the API has no list of undelivered messages (${listed.status})`);
+  }
+  check('the list opens', await page.until("!!document.querySelector('[data-list] table, [data-list] .empty-state')&&!document.querySelector('.error-state')"), await page.text());
+  const dead = await sql(`INSERT INTO communication_outbox (universe_id, user_id, channel, category, template_key, payload_identity,
+      idempotency_key, destination_masked, state, attempts, terminal_at, last_reason_code)
+    VALUES (1, ${id.Dora}, 'email', 'gameplay_digest', 'notice', 'game_event:' || gen_random_uuid(), 'k' || gen_random_uuid(),
+      'd***@example.test', 'dead', 5, now(), 'provider_rejected') RETURNING id`);
+  await page.open('/deliveries');
+  check('the failed message is listed', await page.has(`[data-act="requeue"][data-id="${dead}"]`), await page.text());
+  await page.look('undelivered messages');
+  await page.act('requeue', dead);
+  await page.write('reason', 'The provider works again');
+  await page.send();
+  check('it is queued again once', await sql(`SELECT state FROM communication_outbox WHERE id = ${dead}`) === 'pending' && !await page.has(`[data-act="requeue"][data-id="${dead}"]`), await page.text());
+  return undefined;
+});
+
+scene('view of a game', async () => {
+  const page = await as('Boss');
+  await page.open(`/players?id=${id.Cleo}`);
+  await page.act('view');
+  await page.look('view dialog');
+  await page.write('reason', 'She reports a fault');
+  await page.send();
+  check('a view is ready', await page.says('View is ready'), await page.dialog());
+  check('the link leads to the game and does not name the site', await page.js(`(()=>{const a=document.querySelector('[data-open]');return a.href.startsWith(${JSON.stringify(`${GAME}/staff-view#code=`)})&&!a.href.includes(${JSON.stringify(SLUG)})&&a.rel.includes('noreferrer')})()`));
+  await page.look('view ready');
+  await page.click('[data-open]');
+  const game = await chrome.opened(page);
+  check('the game opens with a banner', await game.until("location.pathname==='/overview'&&!!document.querySelector('[data-view-ends]')"), await game.text());
+  await game.ready();
+  check('it is the game of Cleo', (await game.text()).includes('Cleo'), await game.text());
+  check('the address of the admin site is nowhere in it', !(await game.js(`document.documentElement.outerHTML+document.referrer`)).includes(SLUG) && game.requests.every((request) => !JSON.stringify(request).includes(SLUG)));
+  await game.look('game with banner');
+  const changed = await game.js("fetch('/game-api/api/messages',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(async r=>[r.status,(await r.json()).code])");
+  check('nothing can be changed', changed[0] === 403 && changed[1] === 'read_only_view', changed);
+  await page.cdp('Page.bringToFront');
+  await page.open(`/players?id=${id.Bob}`);
+  check('the admin site knows the running view', await page.until("!document.querySelector('[data-running-view]').hidden"));
+  const second = await page.call('POST', `users/${id.Bob}/view`, command());
+  check('a second view is refused', second.status === 409, second);
+  await page.act('end-view');
+  check('it ends there', await page.says('View ended.') && await page.until("document.querySelector('[data-running-view]').hidden"), await page.text());
+  await game.go(`${GAME}/fleet`);
+  check('and the game says so', await game.until("location.pathname==='/staff-view'"), await game.text());
+  check('the pages of the game had no errors', game.errors.filter((error) => !error.includes('401')).length === 0, game.errors);
+  await game.look('view ended');
+  // Again, and ended from the banner this time
+  await page.cdp('Page.bringToFront');
+  await page.act('view');
+  await page.write('reason', 'She reports a fault');
+  await page.send();
+  await page.click('[data-open]');
+  const next = await chrome.opened(page);
+  await next.until("location.pathname==='/overview'&&!!document.querySelector('form[action=\"/staff-view/end\"]')");
+  await next.ready();
+  await next.click('form[action="/staff-view/end"] button');
+  check('the banner ends it too', await next.until("location.pathname==='/staff-view'") && await sql(`SELECT count(*) FROM staff_views WHERE staff_id = ${PEOPLE.Boss.id} AND ended_at IS NULL`) === '0', await next.text());
+});
+
+scene('no rights', async () => {
+  const page = await as('Adele');
+  await page.open('');
+  check('the overview is honest', await page.says('Your roles do not include the figures'), await page.text());
+  await page.look('overview without rights');
+  for (const address of ['/players', '/reports', '/anticheat', '/appeals', '/chat-log', '/privacy', '/audit', '/repairs', '/deliveries']) {
+    await page.open(address);
+    check(`${address} is refused`, page.statuses.some(([status, where]) => status === 403 && where === `/${SLUG}${address}`) && !await page.has('[data-view]') && !await page.has(`.rail a[href="/${SLUG}${address}"]`));
+  }
+});
+
+scene('approvals', async () => {
+  const page = await as('Boss');
+  if (!await page.open('/approvals').then(() => page.has('[data-view="approvals"]'))) return console.log('skip', `${MODE}: approvals are not in this tree`);
+  // What the assistant server stores when Gamma's assistant asks (approvals_postgres.rs of the MCP gateway tests that part).
+  await sql(`INSERT INTO mcp_policy_versions (document, reason) VALUES ('{"format":1,"servers":{"player":true,"staff":true},"rules":[{"id":"all","effect":"allow"}]}', 'test');
+    INSERT INTO roles (name, description, protected) VALUES ('mcp_user', 'test', FALSE) ON CONFLICT (name) DO NOTHING;
+    INSERT INTO role_permissions (role_id, permission_id) SELECT roles.id, permissions.id FROM roles, permissions
+      WHERE roles.name = 'mcp_user' AND permissions.name = 'mcp:use' ON CONFLICT DO NOTHING`);
+  await ask({ ask: 'role', who: 'Gamma', text: 'mcp_user' });
+  const request = async (player, command, reason) => {
+    const args = JSON.stringify({ userId: id[player], endsAtUnix: null, reason, commandId: command }).replaceAll("'", "''");
+    return Number(await sql(`WITH person AS (SELECT * FROM users WHERE username = 'Gamma'), token AS (
+        INSERT INTO mcp_tokens (universe_id, user_id, server, name, secret_digest, scopes, auth_epoch_at_issue, factor_confirmed_at, expires_at)
+        SELECT person.universe_id, person.id, 'staff', 'Test', sha256('${command}'::bytea), ARRAY['players:write'], person.auth_epoch,
+          (SELECT confirmed_at FROM auth_second_factors WHERE user_id = person.id), now() + INTERVAL '1 day' FROM person RETURNING id)
+      INSERT INTO mcp_approvals (universe_id, user_id, token_id, client, tool, permission, command_id, arguments)
+      SELECT person.universe_id, person.id, token.id, 'Test <b>client</b>', 'ban_player', 'user:ban', '${command}', '${args}' FROM person, token RETURNING id`));
+  };
+  const banned = (player) => sql(`SELECT is_banned FROM users WHERE id = ${id[player]}`);
+  const first = await request('Gina', 'approve-0001', 'Cheating <img src=x onerror=alert(1)>');
+  const second = await request('Hugo', 'approve-0002', 'Spam');
+  await page.open('/');
+  check('the overview counts them', await page.says('changes to approve'), await page.text());
+  await page.open('/approvals');
+  check('both wait', await page.until("document.querySelectorAll('[data-list] tbody tr').length===2"), await page.text());
+  await page.look('approvals');
+  await page.open(`/approvals?request=${first}`);
+  check('it says whom it hits', await page.says('Gina') && await page.says('Gamma'), await page.text());
+  check('written text stays text', !await page.has('.sheet-of-parts img, .sheet-of-parts td b, .sheet-of-parts dd b'));
+  await page.look('approval');
+  check('looking bans nobody', await banned('Gina') === 'f');
+  // The proof is too old: asked for again.
+  await sql(`UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '1 hour' WHERE user_id = (SELECT id FROM users WHERE username = 'Boss')`);
+  await page.act('approve');
+  await page.look('approve ban');
+  await page.send();
+  check('approved and done once', await page.until("!document.querySelector('[data-act=\"approve\"]')") && await banned('Gina') === 't', await page.text());
+  check('the audit log has it', Number(await sql(`SELECT count(*) FROM staff_audit_log WHERE action = 'player.ban' AND target_id = '${id.Gina}'`)) === 1, await sql(`SELECT action || ' ' || target_id FROM staff_audit_log ORDER BY id DESC LIMIT 5`));
+  await page.open(`/approvals?request=${second}`);
+  await page.act('refuse');
+  await page.write('reason', 'Not enough for a ban');
+  await page.send();
+  check('refused', await page.says('Not enough for a ban') && await banned('Hugo') === 'f', await page.text());
+  return undefined;
+});
+
+scene('key as a picture', async () => {
+  // The gateway may not send the squares yet: then the test does, for the drawing alone.
+  await signUp('Quinn');
+  await ask({ ask: 'role', who: 'Quinn', text: 'support' });
+  const page = await as('Quinn');
+  await page.go(BASE);
+  await page.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!String(a[0]).endsWith('/enrolment'))return r;const b=await r.json();window.sentQr=!!b.data.qr;b.data.qr||={size:29,path:'M4 4h7v1h-7zM4 5h1v5h-1z'};return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
+  await page.fill({ '#email': 'quinn@example.test', '#password': PASSWORD });
+  await page.key('Enter');
+  check('staff must turn on a second factor', await page.heading('Turn on two-step sign-in'), await page.text());
+  await page.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!String(a[0]).endsWith('/enrolment'))return r;const b=await r.json();window.sentQr=!!b.data.qr;b.data.qr||={size:29,path:'M4 4h7v1h-7zM4 5h1v5h-1z'};return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
+  await page.fill({ '#password': PASSWORD });
+  await page.key('Enter');
+  check('the key is a picture and a text', await page.until("!!document.querySelector('.qr svg path')&&document.querySelector('[data-secret]').textContent.length>16"), await page.text());
+  if (!await page.js('window.sentQr')) console.log('skip', `${MODE}: the gateway sends no squares yet; only the drawing was checked`);
+  await page.look('enrolment with picture');
+  check('no request leaves for another service', page.requests.every((request) => request.url.startsWith(new URL(BASE).origin) || request.url === 'about:blank'), page.requests.map((request) => request.url));
+});
+
+try {
+  for (const name of ['Ada', 'Bob', 'Cleo', 'Dora', 'Emil', 'Finn', 'Gina', 'Hugo']) id[name] = await signUp(name);
+  for (const [name, run] of scenes) {
+    if (ONLY && !ONLY.split(',').some((part) => name.includes(part))) continue;
+    console.log(`--- ${MODE}: ${name}`);
+    try { await run(); } catch (error) { check(`${name} runs to its end`, false, error.stack); }
+    for (const page of chrome.pages.splice(0)) {
+      check(`${name}: no errors in the console`, page.errors.length === 0, page.errors);
+      page.close();
+    }
+  }
+} finally {
+  await chrome.close();
+}
+console.log(`${MODE}: ${checks} checks, ${failures} failed`);
+process.exit(failures ? 1 : 0);

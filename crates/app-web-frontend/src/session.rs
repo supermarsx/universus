@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use crate::i18n::negotiate;
 use crate::pages::errors::unavailable_page;
 use crate::pages::public::sign_in_redirect;
-use crate::AppState;
+use crate::{staff_view, AppState};
 
 /// An access token is renewed when it has less than this left.
 const RENEW_BEFORE_SECONDS: i64 = 30;
@@ -362,7 +362,7 @@ fn renewable_tokens(state: &AppState, headers: &HeaderMap) -> Option<(Option<Str
     }
 }
 
-fn replace_access_cookie(headers: &mut HeaderMap, access: Option<&str>) {
+pub(crate) fn replace_access_cookie(headers: &mut HeaderMap, access: Option<&str>) {
     let cookies = headers
         .get(COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -391,6 +391,9 @@ pub(crate) async fn require_authenticated(
     mut request: Request<Body>,
     next: Next<Body>,
 ) -> Response {
+    if request.extensions().get::<staff_view::Look>().is_some() {
+        return staff_view::require_live(&state, request, next).await;
+    }
     let had_session = request.extensions().get::<SessionEnded>().is_some()
         || bearer_value(request.headers()).is_some();
     match authenticate(&state, request.headers(), SessionRequirement::ANY_LIVE).await {

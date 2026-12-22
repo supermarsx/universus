@@ -1,4 +1,12 @@
 {
+  "overview.view": "You are viewing the game of a player until {time}:",
+  "overview.waiting.anticheat": { "one": "anti-cheat case to check", "other": "anti-cheat cases to check" },
+  "overview.waiting.cases": { "one": "report to check", "other": "reports to check" },
+  "overview.waiting.appeals": { "one": "appeal to decide", "other": "appeals to decide" },
+  "overview.waiting.privacy": { "one": "privacy request to decide", "other": "privacy requests to decide" },
+  "overview.waiting.approvals": { "one": "change to approve", "other": "changes to approve" },
+  "overview.waiting.delayed": { "one": "delayed order", "other": "delayed orders" },
+  "overview.waiting.refunds": { "one": "failed order to refund", "other": "failed orders to refund" },
   "overview.title": "Overview",
   "overview.loading": "Loading figures",
   "overview.no_figures": "Your roles do not include the figures of the game. Your pages are in the menu.",
@@ -12,8 +20,7 @@
   "overview.problem.fleets_stuck": { "one": "fleet is stuck", "other": "fleets are stuck" },
   "overview.problem.fleets_overdue": { "one": "fleet should have arrived", "other": "fleets should have arrived" },
   "overview.problem.mail_dead": { "one": "message could not be delivered", "other": "messages could not be delivered" },
-  "overview.problem.refunds": { "one": "refund is owed", "other": "refunds are owed" },
-  "overview.problem.orders_overdue": { "one": "payment is late", "other": "payments are late" },
+  "overview.problem.orders_overdue": { "one": "build order is late", "other": "build orders are late" },
   "overview.problem.cases": { "one": "open case", "other": "open cases" },
   "overview.players": "Players",
   "overview.players.all": "Accounts",
@@ -27,5 +34,5 @@
   "overview.work": "In progress",
   "overview.work.tasks": "Background tasks waiting",
   "overview.work.mail": "Messages waiting",
-  "overview.work.orders": "Open orders"
+  "overview.work.orders": "Build orders"
 }
