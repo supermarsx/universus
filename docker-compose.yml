@@ -1,6 +1,13 @@
 x-runtime-environment: &runtime-environment
   UNIVERSUS_ENV: production
 
+# Every service of ours. The image runs it as user 10001. It writes no files: all
+# data is in the database, and logs go to the output.
+x-hardened-service: &hardened-service
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 x-auth-verifier-environment: &auth-verifier-environment
   <<: *runtime-environment
   AUTH_ALLOW_LEGACY_HS256: "false"
@@ -28,6 +35,9 @@ x-payments-environment: &payments-environment
   ADYEN_WEBHOOK_PASSWORD: ${ADYEN_WEBHOOK_PASSWORD:-}
   ADYEN_LIVE_URL_PREFIX: ${ADYEN_LIVE_URL_PREFIX:-}
   MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+# The services sign in as universus_service, which owns no table. Only
+# database-migrate uses POSTGRES_USER, and creates that role.
+x-service-database-url: &service-database-url "postgres://universus_service:${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}@database:5432/${POSTGRES_DB:-universus_rpg}"
 
 x-database-dependencies: &database-dependencies
   database:
@@ -61,7 +71,14 @@ services:
     build:
       context: ./database
     container_name: universus_database_migrate
-    entrypoint: ["/opt/universus/database/scripts/migrate-db.sh"]
+    <<: *hardened-service
+    # The user of that image that owns nothing outside its data directory.
+    user: postgres
+    tmpfs: ["/tmp"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - /opt/universus/database/scripts/migrate-db.sh; /opt/universus/database/scripts/service-role.sh
     depends_on:
       database:
         condition: service_healthy
@@ -71,6 +88,7 @@ services:
       PGDATABASE: ${POSTGRES_DB:-universus_rpg}
       PGUSER: ${POSTGRES_USER:-postgres}
       PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      DATABASE_SERVICE_PASSWORD: ${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}
       MIGRATION_WAIT_SECONDS: ${MIGRATION_WAIT_SECONDS:-60}
       MIGRATION_LOCK_TIMEOUT_SECONDS: ${MIGRATION_LOCK_TIMEOUT_SECONDS:-120}
     restart: "no"
@@ -113,6 +131,7 @@ services:
 
 
   rust-api-gateway:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -131,17 +150,20 @@ services:
       <<: [*auth-verifier-environment, *payments-environment]
       AUTH_EXPECTED_AUDIENCE: app-api-gateway
       AUTH_TOKEN_ISSUER: "true"
-      AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker,app-admin-web
+      AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-bot-api,app-realtime-gateway,app-privacy-worker
+      # Sessions of the admin site. A player's token is worth nothing there, and
+      # a token of the admin site nothing in the game.
+      AUTH_STAFF_TOKEN_AUDIENCES: app-api-gateway,app-admin-api,app-admin-web,app-bot-api
       AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?AUTH_JWT_SIGNING_KEY_ID must select the active signing key}
       AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?AUTH_JWT_PRIVATE_KEY_BASE64 must be provisioned only to rust-api-gateway}
       AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
       AUTH_ACTION_TOKEN_KEY: ${AUTH_ACTION_TOKEN_KEY:?AUTH_ACTION_TOKEN_KEY must contain at least 32 random bytes}
       AUTH_SECOND_FACTOR_KEYS: ${AUTH_SECOND_FACTOR_KEYS:?AUTH_SECOND_FACTOR_KEYS must be id:base64-key with 32 random bytes}
       COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 must decode to at least 32 secret bytes}
-      # Only the site may name the browser it speaks for. By host name, because
+      # Only the two sites may name the browser they speak for. By host name, because
       # requests to the published port arrive from the network's own gateway
       # address, which an address range would trust as well.
-      TRUSTED_PROXIES: rust-web-frontend
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web
       # Where players open the site. Return addresses of sign-in providers are
       # built from it, never from a request.
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
@@ -183,13 +205,13 @@ services:
       OAUTH_GITHUB_LABEL: ${OAUTH_GITHUB_LABEL:-}
       PLATFORM_EVENTS_SERVICE_TOKEN: ${API_GATEWAY_REALTIME_PUBLISH_TOKEN:?API_GATEWAY_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       # Counts of the request limits, shared by all instances and the MCP servers.
       REDIS_URL: redis://redis:6379
       # Address of the player MCP server, shown where players make tokens. Set, it
       # also lets apps ask players for access; the gateway then reads the document
       # that an app publishes about itself, over https from public addresses.
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      DATABASE_URL: *service-database-url
       # One database needs none of these. See "Several databases" in .env.example.
       SHARD_ID: ${SHARD_ID:-}
       # Codes for phone numbers, and the reports of the mail and SMS providers.
@@ -220,6 +242,7 @@ services:
     restart: unless-stopped
 
   rust-web-frontend:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -239,6 +262,10 @@ services:
       # never to the one for staff.
       MCP_GATEWAY_URL: http://rust-mcp-gateway:3020
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # The admin site at its secret address on this port as well.
+      ADMIN_SITE_SHARED_PORT: ${ADMIN_SITE_SHARED_PORT:-false}
+      ADMIN_API_URL: http://rust-admin-api:3001
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       # Lets the forms load the third-party check, if there is one.
       CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
@@ -253,7 +280,43 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  rust-admin-web:
+    <<: *hardened-service
+    build:
+      context: .
+      dockerfile: crates/Dockerfile.service
+      args:
+        BIN_NAME: app-admin-web
+    container_name: universus_rust_admin_web
+    depends_on:
+      rust-api-gateway:
+        condition: service_healthy
+      rust-admin-api:
+        condition: service_healthy
+    environment:
+      <<: *auth-verifier-environment
+      AUTH_EXPECTED_AUDIENCE: app-admin-web
+      RUST_LOG: info
+      PORT: 3006
+      # Where staff open the site: https, except on this machine. Requests for
+      # any other host are answered like unknown pages.
+      ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
+      ADMIN_API_URL: http://rust-admin-api:3001
+      API_GATEWAY_URL: http://rust-api-gateway:3000
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+    ports:
+      - "${ADMIN_WEB_BIND:-127.0.0.1}:${ADMIN_WEB_PORT:-4305}:3006"
+    # Ready once it knows the secret address, which it learns from the admin API.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3006", "/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
   rust-admin-api:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -267,10 +330,13 @@ services:
     environment:
       <<: [*auth-verifier-environment, *payments-environment]
       AUTH_EXPECTED_AUDIENCE: app-admin-api
-      TRUSTED_PROXIES: ${ADMIN_TRUSTED_PROXIES:-}
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,${ADMIN_TRUSTED_PROXIES:-}
+      # For `service staff address`, the only place that shows the address.
+      ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
+      ADMIN_SITE_SHARED_PORT: ${ADMIN_SITE_SHARED_PORT:-false}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       RUST_LOG: info
       PORT: 3001
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
       REDIS_URL: redis://redis:6379
       MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
       # Opinions of a language model on anti-cheat cases, off by default.
@@ -282,8 +348,9 @@ services:
       ANTICHEAT_LLM_TIMEOUT_SECS: ${ANTICHEAT_LLM_TIMEOUT_SECS:-60}
       ANTICHEAT_LLM_DAILY_LIMIT: ${ANTICHEAT_LLM_DAILY_LIMIT:-50}
       ANTICHEAT_LLM_MAX_TOKENS: ${ANTICHEAT_LLM_MAX_TOKENS:-8000}
+      DATABASE_URL: *service-database-url
     ports:
-      - "${ADMIN_PORT:-4302}:3001"
+      - "127.0.0.1:${ADMIN_PORT:-4302}:3001"
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck", "http", "3001", "/ready"]
       interval: 10s
@@ -296,6 +363,7 @@ services:
   # port of its own. Only on this host: put a proxy with TLS in front, and keep
   # the staff port inside your network. See "MCP servers" in .env.example.
   rust-mcp-gateway:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -311,7 +379,7 @@ services:
       RUST_LOG: info
       MCP_PORT: 3020
       MCP_STAFF_PORT: 3021
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REDIS_URL: redis://redis:6379
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
@@ -344,6 +412,7 @@ services:
     restart: unless-stopped
 
   rust-bot-api:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -373,6 +442,7 @@ services:
     restart: unless-stopped
 
   rust-bot-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -401,6 +471,7 @@ services:
     restart: unless-stopped
 
   rust-sms-api:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -414,7 +485,7 @@ services:
       AUTH_EXPECTED_AUDIENCE: app-sms-api
       RUST_LOG: info
       PORT: 3003
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 must decode to at least 32 secret bytes}
       COMMUNICATION_SERVICE_TOKEN_FILE: /run/secrets/sms_worker_communication_token
       # Never AUTH_ACTION_TOKEN_KEY: this service must not be able to make a
@@ -449,6 +520,7 @@ services:
     restart: unless-stopped
 
   rust-email-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -461,7 +533,7 @@ services:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-email-worker
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:?COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 must decode to at least 32 secret bytes}
       COMMUNICATION_SERVICE_TOKEN_FILE: /run/secrets/email_worker_communication_token
       # The links in messages: their key, and the address of the site.
@@ -498,6 +570,7 @@ services:
     restart: unless-stopped
 
   rust-analytics-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -515,7 +588,7 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN:?ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
     # A consumer without its broker connection is doing nothing.
     healthcheck:
@@ -527,6 +600,7 @@ services:
     restart: unless-stopped
 
   rust-realtime-gateway:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -542,7 +616,7 @@ services:
       AUTH_EXPECTED_AUDIENCE: app-realtime-gateway
       RUST_LOG: info
       PORT: 4004
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REDIS_URL: redis://redis:6379
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?REALTIME_ALLOWED_ORIGINS must list trusted browser origins}
       REALTIME_WS_QUEUE_CAPACITY: ${REALTIME_WS_QUEUE_CAPACITY:-64}
@@ -560,6 +634,7 @@ services:
     restart: unless-stopped
 
   rust-notifications-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -574,7 +649,7 @@ services:
       <<: *runtime-environment
       PLATFORM_EVENTS_SERVICE_TOKEN: ${NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN:?NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       NOTIFICATION_CLEANUP_INTERVAL_SECS: 900
       NOTIFICATION_ARCHIVE_RETENTION_DAYS: 30
@@ -588,6 +663,7 @@ services:
     restart: unless-stopped
 
   rust-chat-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -602,7 +678,7 @@ services:
       <<: *runtime-environment
       PLATFORM_EVENTS_SERVICE_TOKEN: ${CHAT_WORKER_REALTIME_PUBLISH_TOKEN:?CHAT_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       CHAT_CLEANUP_INTERVAL_SECS: 300
     # Reachability only; see rust-bot-worker.
@@ -615,6 +691,7 @@ services:
     restart: unless-stopped
 
   rust-scheduler-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -629,7 +706,7 @@ services:
       <<: [*runtime-environment, *payments-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN:?SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       GAME_LOOP_INTERVAL_SECS: 5
       FLEET_SCHEDULER_INTERVAL_SECS: 10
@@ -653,6 +730,7 @@ services:
     restart: unless-stopped
 
   rust-privacy-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -668,7 +746,7 @@ services:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-privacy-worker
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       PLATFORM_EVENTS_SERVICE_TOKEN: ${PRIVACY_WORKER_REALTIME_PUBLISH_TOKEN:?PRIVACY_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       PRIVACY_WORKER_ID: ${PRIVACY_WORKER_ID:?PRIVACY_WORKER_ID must be unique per worker replica}
@@ -699,6 +777,7 @@ services:
     restart: unless-stopped
 
   rust-planet-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -710,7 +789,7 @@ services:
       <<: *database-dependencies
     environment:
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       # The same value as the gateway's, if the directory has a database of its own.
       DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
       PLANET_WORKER_THREADS: ${PLANET_WORKER_THREADS:-}
@@ -728,6 +807,7 @@ services:
     restart: unless-stopped
 
   rust-sharding-worker:
+    <<: *hardened-service
     build:
       context: .
       dockerfile: crates/Dockerfile.service
@@ -742,7 +822,7 @@ services:
       <<: *runtime-environment
       PLATFORM_EVENTS_SERVICE_TOKEN: ${SHARDING_WORKER_REALTIME_PUBLISH_TOKEN:?SHARDING_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
-      DATABASE_URL: "${DATABASE_URL_INTERNAL:?DATABASE_URL_INTERNAL must use the database service host}"
+      DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       SERVER_ID: rust-shard-1
       SERVER_TYPE: game

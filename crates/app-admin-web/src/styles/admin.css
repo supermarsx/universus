@@ -1,0 +1,37 @@
+/* What only the admin site has. Everything else is the design system of the
+   player site; use its classes first. */
+.brand small { font-size: var(--text-s); font-stretch: 100%; font-weight: 500; color: var(--muted); }
+.admin .deck > .brand { width: auto; }
+.admin .deck > .brand span { position: static; width: auto; height: auto; clip-path: none; }
+.menu-name small { display: block; font-weight: 450; }
+.auth-page.admin main p + p { margin-block-start: .6rem; }
+.auth-page.admin .auth-form p + p { margin-block-start: 0; }
+.auth-page.admin .lead { margin-block-end: 1.1rem; }
+.auth-form .lead { margin-block-end: 0; }
+
+.secret-key { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.secret-key code { font-size: var(--text-m); padding: .4rem .6rem; }
+.recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .4rem; margin-block: .75rem; }
+.recovery-codes code { display: block; padding: .35rem .6rem; }
+
+.attention { display: grid; gap: .5rem; margin-block-end: .75rem; }
+.attention li { display: grid; grid-template-columns: 3.5rem 1fr; align-items: center; gap: .75rem; }
+.attention .status-chip { justify-self: end; }
+.all-clear { display: flex; align-items: center; gap: .5rem; color: var(--good); margin-block-end: .75rem; }
+.overview-figures { margin-block-start: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.figures { display: grid; }
+.figures > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-block: .4rem; }
+.figures > div + div { border-top: 1px solid var(--line); }
+.figures dt { color: var(--muted); }
+.figures dd { font-size: var(--text-l); font-weight: 620; }
+[data-view="security"] > * + * { margin-block-start: var(--gap); }
+.admin main .panel :is(p, .recovery-codes) + :is(button, .callout) { margin-block-start: .75rem; }
+.admin td .status-chip { margin-inline-start: .35rem; }
+
+@media (max-width: 47.9rem) {
+  .admin .deck { flex-wrap: nowrap; }
+  .admin .deck > .brand { display: inline-flex; min-height: 3.25rem; padding-inline: .9rem 0; }
+  .brand small { font-size: var(--text-xs, .75rem); }
+  /* There may be fewer tabs than on the player site. */
+  .admin .tab-bar ul { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+}

@@ -751,6 +751,7 @@ mod tests {
             second_factor_verified: true,
             second_factor_enrolled: true,
             conditions: Default::default(),
+            staff_site: false,
         };
         router()
             .layer(Extension(Some(database.clone())))

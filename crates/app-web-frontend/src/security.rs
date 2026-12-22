@@ -143,7 +143,6 @@ mod tests {
             .iter()
             .map(|entry| entry.path.to_string())
             .collect();
-        paths.extend(app_admin_web::nav_links("/admin").map(|(path, _)| path));
         paths.extend(["/nowhere", crate::pages::gallery::PATH].map(str::to_string));
         for path in paths {
             let response = app

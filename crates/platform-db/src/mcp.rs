@@ -500,6 +500,7 @@ impl Database {
                             minimum_age: row.get("minimum_age"),
                         }),
                 },
+                staff_site: false,
             },
         }))
     }

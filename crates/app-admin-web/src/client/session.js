@@ -1,0 +1,140 @@
+  // --- What is different on the admin site ----------------------------------
+  // These replace functions of `core.js`, which knows the player site.
+
+  const UNIVERSE_SHUT = {};
+  function openConditions() { /* Terms and verification concern players. */ }
+  /** The server decides what to show next: sign-in, a missing step or a refusal. */
+  function sessionEnded() { leaveSession(window.location.pathname); }
+
+  /** Permissions of the person, to leave out what the API would refuse anyway. */
+  const permissions = new Set(meta('permissions').split(' ').filter(Boolean));
+  const can = (permission) => permissions.has('*') || permissions.has(permission);
+
+  /** The API refuses because a step before the admin session is missing. */
+  const STEP_CODES = new Set(['admin_session_required', 'admin_session_expired', 'second_factor_required',
+    'second_factor_enrolment_required', 'activation_code_required', 'address_not_allowed']);
+
+  /**
+   * Whether the secret address still is the one of this page. If not, the page
+   * is emptied: what it shows belongs to a site that is no longer here.
+   */
+  async function checkAddress() {
+    let response;
+    try { response = await fetch(`${apiPrefix}/alive`, { credentials: 'same-origin' }); }
+    catch (_) { return true; }
+    if (response.status !== 404) return true;
+    signedOut = true;
+    signedOutHandlers.forEach((handler) => handler());
+    window.clearInterval(addressTimer);
+    $$('dialog[open]').forEach((dialog) => dialog.close());
+    document.title = t('admin.gone.title');
+    document.body.className = 'public auth-page admin';
+    document.body.innerHTML = `<main id="main" class="public-page" tabindex="-1"><h1>${escapeHtml(t('admin.gone.title'))}</h1><p>${escapeHtml(t('admin.gone.text'))}</p></main>`;
+    $('#main').focus();
+    return false;
+  }
+  // This asks nothing about the session, which would never become idle.
+  const addressTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') checkAddress();
+  }, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !signedOut) checkAddress();
+  });
+  // A page from the browser's memory may be older than the session.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
+
+  /**
+   * Calls the API with the rights of a staff member. If the action needs a
+   * fresh confirmation, asks for it and tries once more. Do not call it on a
+   * timer: every call counts as use of the admin session.
+   */
+  async function staffApi(path, options = {}) {
+    try { return await api(path, options); }
+    catch (error) {
+      if (error.code === 'step_up_required') {
+        if (!await stepUp()) throw new Error(t('admin.step_up.cancelled'));
+        return api(path, options);
+      }
+      if (STEP_CODES.has(error.code)) sessionEnded();
+      else if (error.status === 404 && error.code === 'request_failed') await checkAddress();
+      throw error;
+    }
+  }
+
+  const typedCode = (value) => value.replaceAll(' ', '');
+
+  /** Asks for password and code in a dialog. Resolves to true once they are accepted. */
+  function stepUp() {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.setAttribute('aria-labelledby', 'step-up-title');
+      dialog.innerHTML = `<h2 id="step-up-title">${escapeHtml(t('admin.step_up.title'))}</h2><p>${escapeHtml(t('admin.step_up.text'))}</p>
+        <form class="stacked-form" method="post" novalidate>
+          <div class="field"><label for="step-up-password">${escapeHtml(t('admin.field.password'))}</label><input id="step-up-password" name="password" type="password" autocomplete="current-password" required aria-describedby="step-up-password-error"><p class="field-error" id="step-up-password-error" hidden></p></div>
+          <div class="field"><label for="step-up-code">${escapeHtml(t('admin.field.code'))}</label><input id="step-up-code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="step-up-code-hint step-up-code-error"><p class="field-hint" id="step-up-code-hint">${escapeHtml(t('admin.field.code_hint'))}</p><p class="field-error" id="step-up-code-error" hidden></p></div>
+          <p class="form-feedback" role="status"></p>
+          <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('admin.step_up.submit'))}</button></div>
+        </form>`;
+      document.body.append(dialog);
+      let confirmed = false;
+      const form = $('form', dialog);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!validateForm(form)) return;
+        submitForm(form, t('admin.checking'), async () => {
+          await confirmIdentity(form);
+          confirmed = true;
+          dialog.close();
+        });
+      });
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, { once: true });
+      openDialog(dialog);
+      form.elements.password.focus();
+    });
+  }
+
+  /** Sends password and code, and shows a wrong one at its field. */
+  async function confirmIdentity(form) {
+    const { password, code } = form.elements;
+    try { await api('/api/auth/step-up', { method: 'POST', body: jsonBody({ password: password.value, code: typedCode(code.value) }) }); }
+    catch (error) {
+      const field = { password_incorrect: password, second_factor_invalid: code, second_factor_required: code }[error.code];
+      if (field) {
+        fieldError(field, error.message);
+        field.select();
+        field.focus();
+        // The place of the message is the field.
+        throw new Error('');
+      }
+      if (error.status === 401) sessionEnded();
+      throw error;
+    }
+  }
+
+  /** Runs a request for a form: locks the button, shows progress and errors. */
+  function submitForm(form, progress, task) {
+    return withButtonLock($('button[type="submit"]', form), async () => {
+      feedback(form, progress);
+      try {
+        await task();
+        feedback(form, '');
+      } catch (error) {
+        feedback(form, error.message, true);
+        if (error.status === 404 && error.code === 'request_failed') await checkAddress();
+      }
+    });
+  }
+
+  async function signOut() {
+    // The cookie goes even when the gateway is down.
+    await captureApi('/api/auth/logout', { method: 'POST', body: jsonBody({}) });
+    leaveSession(apiPrefix);
+  }
+
+  /** Ends the admin session only. Password and code open it again. */
+  async function lock() {
+    const closed = await captureApi('/api/admin/session', { method: 'DELETE' });
+    if (closed.ok) sessionEnded();
+    else notify({ tone: 'danger', text: closed.error });
+  }
+

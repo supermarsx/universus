@@ -43,6 +43,8 @@ pub struct AuthSessionProof {
     /// Signed in at a provider although the account has a password. Sensitive
     /// actions then ask for that password first.
     pub needs_step_up: bool,
+    /// Signed in at the admin site.
+    pub staff_site: bool,
 }
 
 /// What an attempt limit counts. Stored in `auth_login_throttles.scope`.
@@ -87,6 +89,8 @@ pub struct AuthRefreshRotateInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthSessionView {
+    /// Opened at the admin site.
+    pub staff_site: bool,
     pub session_id: String,
     pub device_label: Option<String>,
     pub created_at_unix: i64,

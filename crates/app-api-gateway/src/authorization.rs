@@ -6,7 +6,7 @@ use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
-use platform_auth::SessionLookup;
+use platform_auth::{LiveSession, SessionLookup};
 use platform_db::{StaffActor, StaffError};
 use serde::Serialize;
 
@@ -217,6 +217,19 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         rule.policy,
         ActorPolicy::Admin | ActorPolicy::SuperAdmin | ActorPolicy::AdminOrService { .. }
     );
+    // A session of the admin site does not play, so whoever gets hold of its
+    // cookie cannot do anything as the player.
+    let from_staff_site = request
+        .extensions()
+        .get::<LiveSession>()
+        .is_some_and(|session| session.staff_site);
+    if from_staff_site && !staff_route && !matched_path.starts_with("/api/auth/") {
+        return refusal(
+            StatusCode::FORBIDDEN,
+            "staff_session",
+            "This session belongs to the admin site.",
+        );
+    }
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let route = format!("{} {}", request.method(), request.uri().path());
     if staff_route && !reads && matched_path != STAFF_ADMISSION_PATH && claims.is_access_token() {

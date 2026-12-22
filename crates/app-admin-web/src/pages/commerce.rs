@@ -1,5 +1,5 @@
-//! Payments, promotions and advertising. No pages yet.
+//! Payments, shop and advertising.
 
-use super::AdminRoute;
+use super::AdminPage;
 
-pub(crate) const ROUTES: &[AdminRoute] = &[];
+pub(crate) const PAGES: &[AdminPage] = &[];

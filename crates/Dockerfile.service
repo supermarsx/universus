@@ -87,7 +87,7 @@ token sms-worker app-sms-api communications.dispatch,communications.global \
     echo "POSTGRES_USER=postgres"
     echo "POSTGRES_PASSWORD=$database_password"
     echo "DATABASE_URL=postgres://postgres:$database_password@localhost:5432/universus_rpg"
-    echo "DATABASE_URL_INTERNAL=postgres://postgres:$database_password@database:5432/universus_rpg"
+    echo "DATABASE_SERVICE_PASSWORD=$(hex 24)"
     echo "RABBITMQ_USER=universus"
     echo "RABBITMQ_PASSWORD=$(hex 24)"
     echo "GRAFANA_ADMIN_PASSWORD=$(hex 24)"
@@ -119,6 +119,9 @@ token sms-worker app-sms-api communications.dispatch,communications.global \
     echo "PRIVACY_EXPORT_KEYRING_JSON={\"v1:local\":\"$(b64 32)\"}"
     echo "PRIVACY_REQUEST_IP_PEPPER=$(b64 48)"
 } > "$work/.env"
+# Compose mounts each token file as it is, and the workers are not root. Others on
+# this machine cannot reach the files, because only the owner may enter secrets/.
+chmod 0444 "$work"/secrets/*.jwt
 # On Linux, hand the files to whoever owns the directory, not to root.
 chown -R "$(stat -c '%u:%g' /out)" "$work" 2>/dev/null || true
 mv "$work/secrets" "$work/.env" /out/
@@ -177,5 +180,9 @@ RUN sed -i 's/\r$//' /usr/local/bin/healthcheck \
     && ln -s "/usr/local/bin/${BIN_NAME}" /usr/local/bin/service
 
 ENV RUST_LOG=info
+
+# A number, so that every host and orchestrator sees that it is not root. The
+# user has no home, no shell and no file of its own.
+USER 10001:10001
 
 ENTRYPOINT ["/usr/local/bin/service"]

@@ -1,12 +1,73 @@
 //! The admin script, assembled from one file per area.
 //!
-//! Each area lists its own files in its `mod.rs`. There are no scripts yet, and
-//! only the own-port shell includes this one.
-
-use std::sync::LazyLock;
+//! All parts share one function scope, which the first one opens and
+//! `start.js` closes. The first two parts are those of the player site, so
+//! both sites have the same forms, tables, dialogs and messages. Where the
+//! admin site behaves differently, `session.js` declares the function again;
+//! the later declaration counts.
+//!
+//! To add a script, list it in `SCRIPT` of its area's `mod.rs`. It adds its
+//! views with `registerView('name', async (root) => {...})` and calls the API
+//! with `staffApi(path, options)`.
 
 mod configuration;
 mod people;
 
-pub(crate) static CLIENT_JS: LazyLock<String> =
-    LazyLock::new(|| [people::SCRIPT, configuration::SCRIPT].concat());
+const AUTH: &str = include_str!("../../../app-web-frontend/src/client/auth.js");
+
+pub(crate) fn script() -> String {
+    [
+        include_str!("../../../app-web-frontend/src/client/core.js"),
+        include_str!("../../../app-web-frontend/src/client/components.js"),
+        challenge_solver(),
+        include_str!("session.js"),
+        include_str!("steps.js"),
+        include_str!("overview.js"),
+        include_str!("security.js"),
+        people::SCRIPT,
+        configuration::SCRIPT,
+        include_str!("start.js"),
+    ]
+    .concat()
+}
+
+/// The part of `auth.js` that solves the challenge the API asks for after
+/// failed sign-ins.
+fn challenge_solver() -> &'static str {
+    let start = AUTH
+        .find("  const SHA_CONSTANTS")
+        .expect("the start of the challenge in auth.js");
+    let end = AUTH
+        .find("  const CAPTCHA_SCRIPT")
+        .expect("the end of the challenge in auth.js");
+    &AUTH[start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    /// Node.js reads the assembled script: the parts are no scripts alone.
+    #[test]
+    fn the_assembled_script_is_valid_and_keeps_nothing() {
+        let script = script();
+        for word in ["localStorage", "sessionStorage", "eval(", "/game-api/"] {
+            assert!(!script.contains(word), "{word}");
+        }
+        assert!(challenge_solver().contains("async function solveChallenge"));
+        let mut node = Command::new("node")
+            .args(["--check", "-"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("this test needs Node.js");
+        let mut input = node.stdin.take().unwrap();
+        input.write_all(script.as_bytes()).unwrap();
+        drop(input);
+        let result = node.wait_with_output().unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{error}");
+    }
+}

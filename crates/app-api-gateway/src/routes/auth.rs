@@ -7,7 +7,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
-use platform_auth::{LiveSession, ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER};
+use platform_auth::{LiveSession, ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER, STAFF_SITE_HEADER};
 use platform_db::{
     normalize_account_email, password_is_usable, AccountCreateInput, AccountRow, AuthActionPurpose,
     AuthAttemptScope, AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy,
@@ -154,6 +154,8 @@ struct SessionPayload {
     expires_at_unix: i64,
     revoked_at_unix: Option<i64>,
     current: bool,
+    /// Opened at the admin site.
+    staff_site: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -387,12 +389,21 @@ async fn login_handler(
     if account.is_banned {
         return banned(&on_shard, &account.id).await;
     }
+    let staff_site_seconds = if headers.contains_key(STAFF_SITE_HEADER) {
+        match staff_site_seconds(&on_shard, &account.id).await {
+            Ok(seconds) => Some(seconds),
+            Err(rejection) => return rejection.into_response(),
+        }
+    } else {
+        None
+    };
 
     create_session_payload(
         &on_shard,
         &account,
         &security,
         SessionOrigin {
+            staff_site_seconds,
             device_label,
             account_digest,
             ip_digest,
@@ -402,6 +413,36 @@ async fn login_handler(
         },
     )
     .await
+}
+
+/// How long a session of the admin site lasts. Refuses everybody without a
+/// staff role, but only after they proved that the account is theirs.
+async fn staff_site_seconds(
+    accounts: &AccountRepository,
+    account_id: &str,
+) -> Result<i64, Rejection> {
+    let unavailable = |error: platform_db::StaffError| {
+        tracing::error!(%error, "a staff sign-in could not be checked");
+        service_unavailable("Account service is unavailable")
+    };
+    let database = accounts.durable().map_err(session_repository_error)?;
+    if !database
+        .account_is_staff(account_id)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(refusal(
+            StatusCode::FORBIDDEN,
+            "not_staff",
+            "This account has no staff role.",
+        )
+        .into());
+    }
+    let settings = database
+        .staff_security_settings()
+        .await
+        .map_err(unavailable)?;
+    Ok(i64::from(settings.absolute_minutes) * 60)
 }
 
 /// ACT-002: why, and until when. Only for somebody who has just proved that the
@@ -637,6 +678,7 @@ async fn session_handler(
             second_factor_verified: false,
             second_factor_enrolled: false,
             conditions: Default::default(),
+            staff_site: false,
         },
         |Extension(session)| session,
     ))
@@ -973,6 +1015,7 @@ async fn list_sessions_handler(
                     last_used_at_unix: session.last_used_at_unix,
                     expires_at_unix: session.expires_at_unix,
                     revoked_at_unix: session.revoked_at_unix,
+                    staff_site: session.staff_site,
                 })
                 .collect::<Vec<_>>(),
         ),
@@ -1018,6 +1061,8 @@ pub(super) struct SessionOrigin {
     pub(super) needs_step_up: bool,
     verification_queued: Option<bool>,
     pub(super) next: Option<String>,
+    /// Set for a sign-in at the admin site.
+    staff_site_seconds: Option<i64>,
 }
 
 impl SessionOrigin {
@@ -1046,6 +1091,20 @@ pub(super) async fn create_session_payload(
     security: &SessionSecurityConfig,
     origin: SessionOrigin,
 ) -> Response {
+    let config = platform_auth::AuthConfig::from_env();
+    let staff_config = match origin.staff_site_seconds {
+        None => None,
+        Some(seconds) => match config.for_staff_site(seconds) {
+            Some(config) => Some(config),
+            None => {
+                tracing::error!(
+                    "{} is not set, so nobody can sign in at the admin site",
+                    platform_auth::STAFF_TOKEN_AUDIENCES_ENV
+                );
+                return service_unavailable("Account service is unavailable");
+            }
+        },
+    };
     let session_id = platform_auth::generate_secure_id();
     let family_id = platform_auth::generate_secure_id();
     let refresh_token = platform_auth::generate_opaque_refresh_token();
@@ -1056,7 +1115,9 @@ pub(super) async fn create_session_payload(
                 session_id,
                 family_id,
                 refresh_token_digest: platform_auth::refresh_token_digest(&refresh_token).to_vec(),
-                refresh_expiry_seconds: security.refresh_expiry_seconds,
+                refresh_expiry_seconds: origin
+                    .staff_site_seconds
+                    .unwrap_or(security.refresh_expiry_seconds),
                 max_active_sessions: security.max_sessions_per_user,
                 device_label: origin.device_label,
                 ip_digest: origin.ip_digest,
@@ -1067,13 +1128,25 @@ pub(super) async fn create_session_payload(
                 password_hash: Some(account.password_hash.clone()),
                 second_factor: origin.second_factor,
                 needs_step_up: origin.needs_step_up,
+                staff_site: staff_config.is_some(),
             },
         )
         .await;
     match issue {
-        Ok(issue) => signed_in_payload(
+        Ok(issue) if staff_config.is_some() => signed_in_payload(
+            staff_config.unwrap_or(config),
             issue,
-            refresh_token,
+            // The admin site has nothing to renew: its token lasts as long as
+            // the session, which is asked for at every request.
+            None,
+            security,
+            None,
+            None,
+        ),
+        Ok(issue) => signed_in_payload(
+            config,
+            issue,
+            Some(refresh_token),
             security,
             origin.verification_queued,
             origin.next,
@@ -1089,17 +1162,24 @@ pub(super) fn issue_auth_payload(
     security: &SessionSecurityConfig,
     verification_queued: Option<bool>,
 ) -> Response {
-    signed_in_payload(issue, refresh_token, security, verification_queued, None)
+    signed_in_payload(
+        platform_auth::AuthConfig::from_env(),
+        issue,
+        Some(refresh_token),
+        security,
+        verification_queued,
+        None,
+    )
 }
 
 fn signed_in_payload(
+    config: platform_auth::AuthConfig,
     issue: platform_db::AuthSessionIssue,
-    refresh_token: String,
+    refresh_token: Option<String>,
     security: &SessionSecurityConfig,
     verification_queued: Option<bool>,
     next: Option<String>,
 ) -> Response {
-    let config = platform_auth::AuthConfig::from_env();
     let refresh_expires_in_seconds = issue
         .expires_at_unix
         .saturating_sub(current_unix_timestamp())
@@ -1126,10 +1206,14 @@ fn signed_in_payload(
         verification_queued,
         next,
     });
-    for (name, value) in [
-        (ACCESS_TOKEN_HEADER, token),
+    let tokens = [
+        (ACCESS_TOKEN_HEADER, Some(token)),
         (REFRESH_TOKEN_HEADER, refresh_token),
-    ] {
+    ];
+    for (name, value) in tokens
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+    {
         let Ok(mut value) = HeaderValue::from_str(&value) else {
             return internal_error("Unable to issue authentication token");
         };

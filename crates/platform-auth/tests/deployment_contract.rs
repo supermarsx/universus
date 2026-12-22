@@ -94,6 +94,7 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
         ("rust-api-gateway", "app-api-gateway"),
         ("rust-web-frontend", "app-web-frontend"),
         ("rust-admin-api", "app-admin-api"),
+        ("rust-admin-web", "app-admin-web"),
         ("rust-bot-api", "app-bot-api"),
         ("rust-realtime-gateway", "app-realtime-gateway"),
         ("rust-email-worker", "app-email-worker"),
@@ -115,7 +116,8 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
     let gateway = service_block(&compose, "rust-api-gateway");
     for required in [
         "AUTH_TOKEN_ISSUER: \"true\"",
-        "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-admin-api,app-bot-api,app-realtime-gateway,app-privacy-worker,app-admin-web",
+        "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-bot-api,app-realtime-gateway,app-privacy-worker\n",
+        "AUTH_STAFF_TOKEN_AUDIENCES: app-api-gateway,app-admin-api,app-admin-web,app-bot-api\n",
         "AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?",
         "AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?",
     ] {
@@ -125,6 +127,7 @@ fn compose_separates_the_only_signer_from_audience_bound_verifiers() {
     for verifier in [
         "rust-web-frontend",
         "rust-admin-api",
+        "rust-admin-web",
         "rust-bot-api",
         "rust-realtime-gateway",
         "rust-email-worker",
@@ -227,7 +230,7 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
             block.contains("<<: *database-dependencies")
                 && inherits(block, "auth-verifier-environment")
                 && block.contains(&format!("AUTH_EXPECTED_AUDIENCE: {audience}"))
-                && block.contains("DATABASE_URL: \"${DATABASE_URL_INTERNAL:?"),
+                && block.contains("DATABASE_URL: *service-database-url\n"),
             "{service} must be migration-gated, PostgreSQL-backed, and audience-bound"
         );
         for obsolete in [
@@ -404,7 +407,7 @@ fn identity_secrets_are_required_and_only_the_site_may_name_clients() {
             "{secret} must have no default"
         );
     }
-    assert!(gateway.contains("TRUSTED_PROXIES: rust-web-frontend\n"));
+    assert!(gateway.contains("TRUSTED_PROXIES: rust-web-frontend,rust-admin-web\n"));
     let frontend = service_block(&compose, "rust-web-frontend");
     assert!(frontend.contains("TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}\n"));
 
@@ -425,4 +428,91 @@ fn identity_secrets_are_required_and_only_the_site_may_name_clients() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn services_sign_in_as_a_role_that_owns_nothing() {
+    let compose = read_repo_file("docker-compose.yml");
+    assert!(compose.contains(
+        "&service-database-url \"postgres://universus_service:${DATABASE_SERVICE_PASSWORD:?"
+    ));
+    for line in compose.lines() {
+        if let Some(url) = line.trim().strip_prefix("DATABASE_URL: ") {
+            assert_eq!(url, "*service-database-url");
+        }
+    }
+    // The password of the owner stays with the database and the migrations.
+    for (at, _) in compose.match_indices("POSTGRES_PASSWORD") {
+        let service = compose[..at]
+            .lines()
+            .rev()
+            .find(|line| line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':'));
+        assert!(matches!(
+            service,
+            Some("  database:" | "  database-migrate:")
+        ));
+    }
+    let (_, services) = compose.split_once("\nservices:").unwrap();
+    let migrate = service_block(services, "database-migrate");
+    assert!(migrate.contains("migrate-db.sh; /opt/universus/database/scripts/service-role.sh\n"));
+    assert!(
+        migrate.contains("- -ec\n"),
+        "a failed migration must stop it"
+    );
+}
+
+#[test]
+fn the_admin_site_is_published_for_this_machine_and_its_address_is_no_setting() {
+    let compose = read_repo_file("docker-compose.yml");
+    let site = service_block(&compose, "rust-admin-web");
+    for required in [
+        "ADMIN_WEB_BIND:-127.0.0.1}:${ADMIN_WEB_PORT:-4305}:3006",
+        "\"http\", \"3006\", \"/ready\"",
+        "ADMIN_API_URL: http://rust-admin-api:3001\n",
+    ] {
+        assert!(site.contains(required), "{required}");
+    }
+    let api = service_block(&compose, "rust-admin-api");
+    assert!(api.contains("\"127.0.0.1:${ADMIN_PORT:-4302}:3001\""));
+    assert!(!compose.to_lowercase().contains("slug"));
+}
+
+#[test]
+fn services_run_without_root_and_without_privileges() {
+    let compose = read_repo_file("docker-compose.yml");
+    let hardened = compose
+        .split("x-hardened-service: &hardened-service\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    for required in [
+        "read_only: true",
+        "cap_drop: [ALL]",
+        "security_opt: [\"no-new-privileges:true\"]",
+    ] {
+        assert!(hardened.contains(required), "{required}");
+    }
+    let (_, services) = compose.split_once("\nservices:").unwrap();
+    let mut count = 0;
+    for name in services.lines().filter_map(|line| {
+        line.strip_prefix("  ")
+            .filter(|line| !line.starts_with(' '))?
+            .strip_suffix(':')
+    }) {
+        let block = service_block(services, name);
+        if block.contains("crates/Dockerfile.service") {
+            count += 1;
+            assert!(block.contains("    <<: *hardened-service\n"), "{name}");
+            for undoing in ["user:", "privileged:", "cap_add:"] {
+                assert!(!block.contains(&format!("\n    {undoing}")), "{name}");
+            }
+        }
+    }
+    assert!(count >= 16, "{count}");
+    let image = read_repo_file("crates/Dockerfile.service");
+    let runtime = image.split(" AS runtime\n").nth(1).unwrap();
+    let user = runtime.find("\nUSER 10001:10001\n").expect("a user");
+    assert!(user < runtime.find("\nENTRYPOINT").unwrap());
 }

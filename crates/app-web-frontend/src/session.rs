@@ -703,31 +703,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pages_and_shared_admin_follow_the_live_session() {
+    async fn pages_follow_the_live_session() {
         let none = serde_json::Value::Null;
         let cookie = format!("universus_token={}", session_token(900));
-        for (session, page, admin) in [
-            (live("admin"), 200, 200),
-            // The stored role counts, not the one in the token.
-            (live("player"), 200, 404),
-            ((StatusCode::UNAUTHORIZED, none.clone()), 303, 404),
-            // An outage is not a sign-out, on the shared admin pages either.
-            ((StatusCode::SERVICE_UNAVAILABLE, none), 503, 503),
+        for (session, page) in [
+            (live("admin"), 200),
+            (live("player"), 200),
+            ((StatusCode::UNAUTHORIZED, none.clone()), 303),
+            // An outage is not a sign-out.
+            ((StatusCode::SERVICE_UNAVAILABLE, none), 503),
         ] {
             let gateway = gateway(session, StatusCode::OK).await;
-            for (path, expected) in [("/overview", page), ("/admin", admin)] {
-                let status = open(&gateway.state, path, &cookie).await.status();
-                assert_eq!(status.as_u16(), expected, "{path}");
-            }
+            let status = open(&gateway.state, "/overview", &cookie).await.status();
+            assert_eq!(status.as_u16(), page);
             gateway.server.abort();
         }
         let mut offline = test_state();
         offline.api_gateway_url = "http://127.0.0.1:1".to_string();
         assert_eq!(open(&offline, "/overview", &cookie).await.status(), 503);
-        assert_eq!(open(&offline, "/admin", &cookie).await.status(), 503);
-        // Nor does an outage tell that there are admin pages.
+        // Every unknown address answers alike.
         let mut answers = Vec::new();
-        for path in ["/no-such-page", "/admin", "/admin/dashboard"] {
+        for path in [
+            "/no-such-page",
+            "/admin",
+            "/abcdefghijklmnopqrstuvwxyz234567",
+        ] {
             for cookies in [cookie.as_str(), "", "universus_refresh=old"] {
                 let response = open(&offline, path, cookies).await;
                 let (parts, body) = response.into_parts();
