@@ -31,10 +31,13 @@
           fields: [
             { name: 'userId', label: t('configuration.player_number'), type: 'whole', min: 1, max: 2147483647, hint: t('configuration.staff.user_hint') },
             { name: 'roleId', label: t('configuration.staff.role'), type: 'choice', options: roles.map((role) => [role.id, roleName(role.name)]) },
-            { name: 'universeId', label: t('configuration.staff.only_universe'), type: 'whole', min: 1, optional: true, none: t('configuration.staff.everywhere'), hint: t('configuration.staff.only_hint') },
-            { name: 'expiresAtUnix', label: t('configuration.staff.until'), type: 'time', optional: true, none: t('configuration.staff.no_end') }
+            // The widest answers, everywhere and for ever, are given and not assumed.
+            { name: 'where', label: t('configuration.staff.where'), type: 'choice', options: [['one', t('configuration.staff.one_universe')], ['everywhere', t('configuration.staff.everywhere')]] },
+            { name: 'universeId', label: t('configuration.staff.universe_number'), type: 'whole', min: 1, onlyIf: ['where', 'one'] },
+            { name: 'length', label: t('configuration.staff.length'), type: 'choice', options: [['limited', t('configuration.staff.limited')], ['no_end', t('configuration.staff.no_end')]] },
+            { name: 'expiresAtUnix', label: t('configuration.staff.until'), type: 'time', onlyIf: ['length', 'limited'] }
           ],
-          request: ({ userId, ...body }) => ({ path: `/api/admin/staff/${userId}/roles`, body }),
+          request: ({ userId, roleId, universeId, expiresAtUnix }) => ({ path: `/api/admin/staff/${userId}/roles`, body: { roleId, universeId, expiresAtUnix } }),
           wrong: (error) => ({ superadmin_cannot_be_limited: 'universeId', expires_at: 'expiresAtUnix', universe_id: 'universeId', role_already_held: 'roleId', permission_not_held: 'roleId', not_found: 'userId', account_disabled: 'userId', account_is_a_bot: 'userId', own_account: 'userId' }[error.code])
         }),
         revoke: (id) => {
@@ -169,7 +172,7 @@
         }),
         run: async () => {
           const values = await askFields({
-            title: t('configuration.retention.run'), text: t('configuration.retention.run_text'), confirm: t('configuration.retention.run'), values: { outboxRetentionDays: 30 },
+            title: t('configuration.retention.run'), text: t('configuration.retention.run_text'), confirm: t('configuration.retention.run'), values: {},
             fields: [{ name: 'outboxRetentionDays', label: t('configuration.retention.outbox'), type: 'whole', min: 1, max: 3650, hint: t('configuration.retention.outbox_hint') }]
           });
           if (!values) return;

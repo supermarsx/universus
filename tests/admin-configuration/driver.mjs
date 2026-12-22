@@ -28,7 +28,7 @@ export function check(name, ok, detail = '') {
 }
 
 async function control(name, body) {
-  const response = await fetch(`${CONTROL_URL}/${name}`, { method: 'POST', headers: { 'content-type': name === 'staff' ? 'application/json' : 'text/plain' }, body });
+  const response = await fetch(`${CONTROL_URL}/${name}`, { method: 'POST', headers: { 'content-type': ['staff', 'provider'].includes(name) ?'application/json' : 'text/plain' }, body });
   const answer = await response.json();
   if (!response.ok) throw Error(`${name}: ${answer}`);
   return answer;
@@ -41,7 +41,13 @@ export const staffCommand = (...words) => control('staff', JSON.stringify(words)
 export const pay = (session) => control('pay', session);
 /** The bank carries out a refund: `<payment> <refund>`. */
 export const refunded = (names) => control('refunded', names);
-export const emailOf = (name) => `${name.toLowerCase()}@example.test`;
+/** Adyen puts up a report: `<name> <order> <amount> <currency>`. */
+export const report = (words) => control('report', words);
+/** Agrees at the sign-in provider as a member of these groups. */
+export const agree = (address, groups) => control('provider', JSON.stringify([address, groups]));
+/** What the SMS provider was asked to send. */
+export const texts = () => control('texts', '');
+export const emailOf =(name) => `${name.toLowerCase()}@example.test`;
 export const slug = async () => (await staffCommand('address')).match(/\b[a-z2-7]{32}\b/)[0];
 
 /** The code of an authenticator app. The last one may be used again. */

@@ -116,7 +116,8 @@
 
   function ruleFields(policy) {
     const tools = policy.tools.map(({ name }) => name);
-    const measures = [...new Set(policy.tools.flatMap((tool) => tool.measures || []))];
+    // Among the arguments of a call they are called `total.ships`, in a budget `ships`.
+    const measures = [...new Set(policy.tools.flatMap((tool) => tool.measures || []))].map((name) => name.replace('total.', ''));
     const per = { name: 'per', label: t('configuration.mcp.per'), type: 'choice', options: ['person', 'token', 'everyone'].map((name) => [name, t(`configuration.mcp.per.${name}`)]) };
     const known = (name, hint, extra = {}) => ({ name, label: t(`configuration.mcp.${name}`), type: 'lines', optional: true, hint, none: t('configuration.all'), ...extra });
     return [
@@ -147,7 +148,7 @@
         { name: 'seconds', label: t('configuration.mcp.seconds'), type: 'whole', min: 1, max: 86400 }, per
       ] },
       // Only a server that counts amounts lists what it counts.
-      ...(measures.length ? [{ name: 'budgets', label: t('configuration.mcp.budgets'), type: 'table', hint: t('configuration.mcp.budgets_hint'), add: t('configuration.mcp.add_budget'), blank: { measure: measures[0], amount: 1000, seconds: 86400, per: 'person' }, showRow: (one) => t('configuration.mcp.budget', { amount: one.amount, measure: wordFor('configuration.mcp.measure', one.measure), time: formatDuration(one.seconds), per: t(`configuration.mcp.per.${one.per || 'person'}`) }), columns: [
+      ...(measures.length ? [{ name: 'budgets', label: t('configuration.mcp.budgets'), type: 'table', hint: t('configuration.mcp.budgets_hint'), add: t('configuration.mcp.add_budget'), blank: { seconds: 86400, per: 'person' }, showRow: (one) => t('configuration.mcp.budget', { amount: one.amount, measure: wordFor('configuration.mcp.measure', one.measure), time: formatDuration(one.seconds), per: t(`configuration.mcp.per.${one.per || 'person'}`) }), columns: [
         { name: 'measure', label: t('configuration.mcp.measure'), type: 'choice', options: measures.map((name) => [name, wordFor('configuration.mcp.measure', name)]) },
         { name: 'amount', label: t('configuration.mcp.amount'), type: 'whole', min: 1, max: 1000000000000000 },
         { name: 'seconds', label: t('configuration.mcp.seconds'), type: 'whole', min: 1, max: 86400 }, per
@@ -206,6 +207,46 @@
   const policyProblems = (problems = []) => `<ul class="missing-list">${problems.map((problem) => `<li>${statusChip(problem.rule || t('configuration.mcp.policy'), 'danger')}<span>${escapeHtml(`${wordFor('configuration.mcp', problem.field)}: ${wordFor('configuration.mcp.problem', problem.code)}`)}</span></li>`).join('')}</ul>`;
   const EFFECT_TONES = { allow: 'good', deny: 'danger', needsApproval: 'warn' };
 
+  /** What a tool does: `read`, `write`, or `approval` if somebody must agree each time. */
+  const toolAccess = (tool) => tool.needsApproval ? 'approval' : tool.writes ? 'write' : 'read';
+  const TOOL_TONES = { read: '', write: 'warn', approval: 'info' };
+  /** Kept while the page is open, so that a change of the policy does not lose it. */
+  const toolFilter = { open: false, text: '', server: '', access: '' };
+
+  function toolList(tools) {
+    const select = (name, label, options) => `<label for="tools-${name}">${escapeHtml(label)}<select id="tools-${name}" data-tools="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${value}"${toolFilter[name] === value ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
+    const kinds = [...new Set(tools.map(toolAccess))];
+    return `<details class="tool-list" data-tool-list${toolFilter.open ? ' open' : ''}><summary>${escapeHtml(t('configuration.mcp.tools_count', { count: tools.length }))}</summary>
+      <div class="toolbar"><label for="tools-text">${escapeHtml(t('configuration.search'))}<input id="tools-text" type="search" data-tools="text" maxlength="100" autocomplete="off" value="${escapeHtml(toolFilter.text)}"></label>
+      ${select('server', t('configuration.mcp.servers'), ['player', 'staff'].map((server) => [server, t(`configuration.mcp.server.${server}`)]))}
+      ${kinds.length > 1 ? select('access', t('configuration.mcp.access'), ['read', 'write', 'approval'].filter((kind) => kinds.includes(kind)).map((kind) => [kind, t(`configuration.mcp.access.${kind}`)])) : ''}</div>
+      <p role="status" data-tools-found></p><div data-tools-table></div></details>`;
+  }
+
+  function wireToolList(target, tools) {
+    const box = $('[data-tool-list]', target);
+    const draw = () => {
+      const words = toolFilter.text.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = tools.filter((tool) => (!toolFilter.server || tool.server === toolFilter.server) && (!toolFilter.access || toolAccess(tool) === toolFilter.access)
+        && words.every((word) => `${tool.name} ${tool.description} ${tool.scope} ${tool.permission || ''}`.toLowerCase().includes(word)));
+      $('[data-tools-found]', box).textContent = t('configuration.mcp.tools_found', { count: found.length });
+      $('[data-tools-table]', box).innerHTML = dataTable({ caption: t('configuration.mcp.tools_caption'), rows: found, empty: t('configuration.mcp.tools_none'), columns: [
+        { label: t('configuration.mcp.tool'), html: (tool) => `<code>${escapeHtml(tool.name)}</code><span class="row-note">${escapeHtml(tool.description)}</span>` },
+        { label: t('configuration.mcp.servers'), value: (tool) => t(`configuration.mcp.server.${tool.server}`) },
+        { label: t('configuration.mcp.access'), html: (tool) => `${statusChip(t(`configuration.mcp.access.${toolAccess(tool)}`), TOOL_TONES[toolAccess(tool)])}<span class="row-note"><code>${escapeHtml(tool.scope)}</code></span>` },
+        { label: t('configuration.mcp.right'), html: (tool) => tool.permission ? `<code>${escapeHtml(tool.permission)}</code>` : '–' }
+      ] });
+    };
+    box.addEventListener('toggle', () => { toolFilter.open = box.open; });
+    box.addEventListener('input', (event) => {
+      const { tools: name } = event.target.dataset;
+      if (!name) return;
+      toolFilter[name] = event.target.value.trim();
+      draw();
+    });
+    draw();
+  }
+
   function showPolicy(target) {
     return loadPanel(target, readPolicy, (policy, seen, reload) => {
       const version = policy.current?.version ?? 0;
@@ -231,19 +272,18 @@
               actButton('delete', rule.id, t('configuration.delete'), rule.id, 'danger')
             ) }
           ] })}`, { text: t('configuration.mcp.rules_text', { version }), action: newButton(true, 'add', t('configuration.mcp.new_rule')) })}
-          ${section(t('configuration.mcp.all_tools'), dataTable({ caption: t('configuration.mcp.tools_caption'), rows: policy.tools, empty: '', columns: [
-            { label: t('configuration.mcp.tool'), html: (tool) => `<code>${escapeHtml(tool.name)}</code><span class="row-note">${escapeHtml(tool.description)}</span>` },
-            { label: t('configuration.mcp.servers'), value: (tool) => t(`configuration.mcp.server.${tool.server}`) },
-            { label: t('configuration.mcp.scope'), html: (tool) => `<code>${escapeHtml(tool.scope)}</code>` },
-            { label: t('configuration.mcp.right'), html: (tool) => tool.permission ? `<code>${escapeHtml(tool.permission)}</code>` : '–' }
-          ] }))}`;
+          ${section(t('configuration.mcp.all_tools'), toolList(policy.tools))}`;
+        wireToolList(target, policy.tools);
         finish(target);
       };
       const focusRules = () => { draw(); const heading = $$('h2', target)[1]; heading.tabIndex = -1; heading.focus(); };
       const editRule = async (rule) => {
         const values = await askFields({
-          title: rule ? t('configuration.mcp.rule_named', { name: rule.id }) : t('configuration.mcp.new_rule'), text: t('configuration.mcp.draft_text'), confirm: t('configuration.mcp.keep'), fields: ruleFields(policy), values: ruleValues(rule || { id: '', effect: 'allow', enabled: true }),
-          check: (read) => draft.document.rules.some((one) => one !== rule && one.id === read.id) ? t('configuration.code_taken') : Boolean(read.from) !== Boolean(read.until) ? t('configuration.mcp.time_both') : read.rates.length && read.effect !== 'allow' ? t('configuration.mcp.problem.only_for_allow') : ''
+          title: rule ? t('configuration.mcp.rule_named', { name: rule.id }) : t('configuration.mcp.new_rule'), text: t('configuration.mcp.draft_text'), confirm: t('configuration.mcp.keep'), fields: ruleFields(policy), values: ruleValues(rule || { id: '', enabled: true }),
+          check: (read) => draft.document.rules.some((one) => one !== rule && one.id === read.id) ? t('configuration.code_taken')
+            : Boolean(read.from) !== Boolean(read.until) ? t('configuration.mcp.time_both')
+              : (read.rates.length || read.budgets?.length) && read.effect !== 'allow' ? t('configuration.mcp.problem.only_for_allow')
+                : read.effect === 'allow' && !read.tools.length ? t('configuration.mcp.allow_names_tools') : ''
         });
         if (!values) return;
         const { rules } = draft.document;
@@ -419,7 +459,7 @@
           { label: t('configuration.who'), value: (call) => call.username || (call.userId ? `#${call.userId}` : '–') },
           { label: t('configuration.mcp.tool'), html: (call) => `<code>${escapeHtml(call.tool || '–')}</code><span class="row-note">${escapeHtml(call.client || '')}</span>` },
           { label: t('configuration.mcp.decision'), html: (call) => `${statusChip(wordFor('configuration.mcp.decision', call.decision), { allow: 'good', deny: 'danger' }[call.decision] || 'warn')}<span class="row-note">${escapeHtml([wordFor('configuration.mcp.reason', call.reason || ''), call.rule].filter(Boolean).join(', '))}</span>` },
-          { label: t('configuration.mcp.result'), value: (call) => call.result ? pretty(call.result) : '–' },
+          { label: t('configuration.mcp.result'), html: (call) => `${escapeHtml(call.result === 'waiting' ? t('configuration.mcp.result.waiting') : call.result ? pretty(call.result) : '–')}${call.approvalId ? `<span class="row-note">${escapeHtml(t('configuration.mcp.request_number', { id: call.approvalId }))}</span>` : ''}` },
           { label: t('configuration.mcp.version'), number: true, value: (call) => call.policyVersion ? String(call.policyVersion) : '–' }
         ] })}${from || calls.length === 50 ? `<div class="dialog-actions">${from ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${calls.length === 50 ? `<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`;
         const go = (row) => { from = row; filter.beforeId = row?.id ?? null; return load(); };
@@ -480,7 +520,7 @@
   }
   const tokenFields = (found) => [
     { name: 'name', label: t('configuration.name'), max: 60, hint: t('configuration.mcp.token_name') },
-    { name: 'scopes', label: t('configuration.mcp.scopes'), type: 'several', options: found.scopes.map(({ scope, description }) => [scope, `${scope}: ${description}`]), check: (scopes) => scopes.length ? '' : t('configuration.mcp.scope_missing') },
+    { name: 'scopes', label: t('configuration.mcp.scopes'), type: 'several', hint: found.scopes.some(({ writes }) => writes) ? t('configuration.mcp.scopes_write_hint') : '', options: found.scopes.map(({ scope, description, writes }) => [scope, `${scope}: ${description}${writes ? ` (${t('configuration.mcp.access.write')})` : ''}`]), check: (scopes) => scopes.length ? '' : t('configuration.mcp.scope_missing') },
     { name: 'days', label: t('configuration.mcp.days_valid'), type: 'whole', min: 1, max: found.maxDays ?? undefined }
   ];
 

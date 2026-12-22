@@ -77,7 +77,9 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .missing-list { display: grid; gap: .5rem; margin-block-start: .75rem; }
 .missing-list li { display: flex; align-items: center; gap: .6rem; }
 .admin .field-grid { align-items: start; }
-.admin [data-view] td > .status-chip:first-child { margin-inline-start: 0; }
+.admin [data-view] td > .status-chip { margin-inline-start: 0; }
+.tool-list .row-note code { white-space: nowrap; }
+.tool-list > :is(.toolbar, p) { margin-block-start: var(--space-3); }
 .admin [data-report] .form-feedback:empty { min-height: 0; }
 @media (max-width: 47.9rem) {
   .admin table.stack td:has(> .row-actions) { grid-column: 1 / -1; }

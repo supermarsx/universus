@@ -76,8 +76,9 @@
       },
       show: (field, value) => field.currency ? formatMoney(value, field.currency) : fromUnits(value, field.digits, field.trim)
     },
+    /** Never starts with an answer that nobody gave. */
     choice: {
-      input: (field, value, attributes) => `<select ${attributes}>${field.optional ? `<option value="">${escapeHtml(field.none || t('configuration.none'))}</option>` : ''}${field.options.map(([key, label]) => `<option value="${escapeHtml(key)}"${String(key) === String(value ?? '') ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>`,
+      input: (field, value, attributes) => `<select ${attributes}>${field.optional ? `<option value="">${escapeHtml(field.none || t('configuration.none'))}</option>` : field.options.some(([key]) => String(key) === String(value ?? '')) ? '' : `<option value="" selected disabled>${escapeHtml(t('configuration.choose'))}</option>`}${field.options.map(([key, label]) => `<option value="${escapeHtml(key)}"${String(key) === String(value ?? '') ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>`,
       read: (field, input) => {
         const found = field.options.find(([key]) => String(key) === input.value);
         return found ? found[0] : null;
@@ -161,8 +162,13 @@
     }).join('')}${field.fixed ? '' : `<button type="button" class="secondary compact-button" data-remove-row>${icon('close')}<span class="sr-only">${escapeHtml(t('configuration.field.remove_row'))}</span></button>`}</div>`;
   }
   let addedRows = 0;
-  /** The buttons of `table` fields inside a dialog. */
+  /** The buttons of `table` fields inside a dialog, and fields that only some answers need. */
   function wireRows(node, fields) {
+    node.addEventListener('change', (event) => {
+      for (const { name, onlyIf } of fields) {
+        if (onlyIf?.[0] === event.target.name) $(`[name="${name}"]`, node).closest('.field').hidden = event.target.value !== onlyIf[1];
+      }
+    });
     node.addEventListener('click', (event) => {
       const remove = event.target.closest('[data-remove-row]');
       const add = event.target.closest('[data-add-row]');
@@ -200,8 +206,11 @@
     if (type.group) {
       return `<fieldset id="${id}" class="field-group" tabindex="-1" ${described}><legend>${escapeHtml(field.label)}</legend>${hint}${type.input(field, value, '', id)}${error}</fieldset>`;
     }
-    return `<div class="field"><label for="${id}">${escapeHtml(field.label)}${field.optional ? ` ${escapeHtml(t('configuration.optional'))}` : ''}</label>${type.input(field, value, attributes, id)}${hint}${error}</div>`;
+    return `<div class="field"${field.onlyIf ? ' hidden' : ''}><label for="${id}">${escapeHtml(field.label)}${field.optional ? ` ${escapeHtml(t('configuration.optional'))}` : ''}</label>${type.input(field, value, attributes, id)}${hint}${error}</div>`;
   }
+
+  /** `onlyIf: [name, answer]` asks a field only after that answer to a choice above it. */
+  const isAsked = ({ onlyIf: [name, answer] }, values) => values[name] === answer;
 
   /** What the fields hold now, or `null` after showing what is wrong. */
   function readFields(fields, prefix) {
@@ -209,6 +218,7 @@
     let first = null;
     for (const field of fields) {
       const input = document.getElementById(`${prefix}-${field.name}`);
+      if (field.onlyIf && !isAsked(field, values)) { fieldError(input, ''); values[field.name] = null; continue; }
       const type = FIELD_TYPES[field.type || 'text'];
       const value = type.read(field, input);
       const problem = (type.group ? '' : fieldProblem(input)) || type.problem?.(field, input, value) || field.check?.(value) || '';
@@ -249,7 +259,7 @@
       dialog.setAttribute('aria-labelledby', 'editor-title');
       dialog.innerHTML = `<h2 id="editor-title" tabindex="-1">${escapeHtml(title)}</h2>${text ? `<p class="lead">${escapeHtml(text)}</p>` : ''}
         ${fields.length ? `<form class="stacked-form" method="post" novalidate data-edit>${fields.map((field) => fieldHtml(field, values[field.name], 'edit')).join('')}<p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('configuration.review'))}</button></div></form>` : ''}
-        <form class="stacked-form" method="post" novalidate data-review hidden><div data-comparison></div>${reasonCodes ? fieldHtml({ name: 'reason', label: t('admin.field.reason'), type: 'choice', options: reasonCodes }, reasonCodes[0][0], 'edit') : reasonField('edit-reason')}<p class="form-feedback" role="status"></p><div class="dialog-actions">${fields.length ? `<button type="button" class="secondary" data-back>${escapeHtml(t('configuration.back'))}</button>` : `<button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>`}<button type="submit"${danger ? ' class="danger"' : ''}>${escapeHtml(confirm)}</button></div></form>
+        <form class="stacked-form" method="post" novalidate data-review hidden><div data-comparison></div>${reasonCodes ? fieldHtml({ name: 'reason', label: t('admin.field.reason'), type: 'choice', options: reasonCodes }, null, 'edit') : reasonField('edit-reason')}<p class="form-feedback" role="status"></p><div class="dialog-actions">${fields.length ? `<button type="button" class="secondary" data-back>${escapeHtml(t('configuration.back'))}</button>` : `<button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>`}<button type="submit"${danger ? ' class="danger"' : ''}>${escapeHtml(confirm)}</button></div></form>
         <div data-conflict hidden></div>`;
       document.body.append(dialog);
       const edit = $('[data-edit]', dialog);
@@ -265,7 +275,7 @@
       let revision = seen;
 
       const compare = () => {
-        const changes = [...(rows || []), ...fields.filter((field) => isNew || !same(values[field.name], chosen[field.name]))
+        const changes = [...(rows || []), ...fields.filter((field) => isNew ? !field.onlyIf || isAsked(field, chosen) : !same(values[field.name], chosen[field.name]))
           .map((field) => isNew ? [field.label, showValue(field, chosen[field.name])] : [field.label, showValue(field, values[field.name]), showValue(field, chosen[field.name])])];
         if (!changes.length) return false;
         const headings = isNew && !rows
@@ -364,11 +374,12 @@
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.setAttribute('aria-labelledby', 'choose-title');
-      dialog.innerHTML = `<h2 id="choose-title">${escapeHtml(title)}</h2><form class="stacked-form" method="post" novalidate>${fieldHtml({ name: 'key', label, type: 'choice', options }, options[0]?.[0], 'choose')}<div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('configuration.next'))}</button></div></form>`;
+      dialog.innerHTML = `<h2 id="choose-title">${escapeHtml(title)}</h2><form class="stacked-form" method="post" novalidate>${fieldHtml({ name: 'key', label, type: 'choice', options }, null, 'choose')}<div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('configuration.next'))}</button></div></form>`;
       document.body.append(dialog);
       let chosen = null;
       $('form', dialog).addEventListener('submit', (event) => {
         event.preventDefault();
+        if (!validateForm(event.target)) return;
         chosen = $('#choose-key', dialog).value;
         dialog.close();
       });

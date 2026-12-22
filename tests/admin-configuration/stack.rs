@@ -5,18 +5,20 @@
 //!   cargo run --locked -p app-admin-web --example admin-configuration
 //!
 //! Needs Docker, Node.js 22 and Chrome; `browser.mjs` tells more. It starts the
-//! services from the target directory, a local stand-in for Stripe and a
-//! control address for the script, runs the script and removes everything.
+//! services from the target directory, local stand-ins for Stripe, Adyen, a
+//! sign-in provider and an SMS provider, and a control address for the script,
+//! runs the script and removes everything.
 //! With `STACK_ONLY=<file>` it writes the addresses there and runs until the
 //! file is removed, so the script can be started by hand.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use adapter_provider_payments::fake::{FakeStripe, SignedWebhook};
+use adapter_provider_oidc::fake::{FakeProvider, CLIENT_ID, CLIENT_SECRET};
+use adapter_provider_payments::fake::{FakeAdyen, FakeStripe, SignedWebhook};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -39,6 +41,10 @@ impl Drop for Service {
 struct Control {
     database: tokio_postgres::Client,
     stripe: FakeStripe,
+    adyen: FakeAdyen,
+    provider: FakeProvider,
+    /// What the SMS provider was asked to send.
+    texts: Mutex<Vec<String>>,
     gateway: String,
     programs: PathBuf,
     environment: Vec<(String, String)>,
@@ -64,6 +70,10 @@ async fn main() {
     let programs = this.parent().unwrap().parent().unwrap().to_path_buf();
     let database = TestDatabase::create().await;
     let stripe = FakeStripe::run().await;
+    let adyen = FakeAdyen::run().await;
+    let provider = FakeProvider::start().await;
+    let control_socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let control_url = format!("http://{}", control_socket.local_addr().unwrap());
 
     let keys = program(&programs, "auth-keygen")
         .arg("test")
@@ -91,10 +101,29 @@ async fn main() {
         ("COOKIE_SECURE", "false".to_string()),
         ("TRUSTED_PROXIES", "127.0.0.1".to_string()),
         ("RUST_LOG", "info".to_string()),
+        ("OAUTH_AUTHENTIK_CLIENT_ID", CLIENT_ID.to_string()),
+        ("OAUTH_AUTHENTIK_CLIENT_SECRET", CLIENT_SECRET.to_string()),
+        ("OAUTH_AUTHENTIK_ISSUER", provider.base.clone()),
+        (
+            "OAUTH_AUTHENTIK_ALLOW_PRIVATE_ADDRESSES",
+            "true".to_string(),
+        ),
+        ("SMS_PROVIDER_URL", format!("{control_url}/sms")),
+        (
+            "SMS_PROVIDER_BEARER_TOKEN",
+            "account-token-of-the-test".to_string(),
+        ),
+        ("SMS_ACCOUNT_SID", "ACtest0001".to_string()),
+        ("SMS_FROM", "+12065550100".to_string()),
+        (
+            "SMS_WEBHOOK_SECRET",
+            "account-token-of-the-test".to_string(),
+        ),
     ] {
         environment.push((name.to_string(), value));
     }
     environment.extend(stripe.settings());
+    environment.extend(adyen.settings());
     // Extra settings of a run, for example those of sign-in providers.
     if let Ok(extra) = std::env::var("STACK_ENV") {
         let extra = extra.split(';').filter_map(|one| one.split_once('='));
@@ -107,6 +136,18 @@ async fn main() {
         place.to_str().unwrap().to_string()
     }));
     std::fs::create_dir_all(&logs).unwrap();
+    let token = program(&programs, "issue-service-token")
+        .args(["sms-worker", "app-sms-api"])
+        .args(["communications.dispatch,communications.global", "7200"])
+        .envs(environment.iter().cloned())
+        .env("AUTH_EXPECTED_AUDIENCE", "app-sms-api")
+        .env("AUTH_TOKEN_ISSUER", "true")
+        .env("UNIVERSUS_ENV", "production")
+        .output()
+        .unwrap();
+    assert!(token.status.success(), "{token:?}");
+    let token_file = logs.join("sms-worker.jwt");
+    std::fs::write(&token_file, token.stdout).unwrap();
     let start = |name: &'static str, port: u16, settings: &[(&str, &str)]| {
         let log = std::fs::File::create(logs.join(format!("{name}.log"))).unwrap();
         let mut command = program(&programs, name);
@@ -153,7 +194,26 @@ async fn main() {
             mcp,
             &[("MCP_PORT", &mcp_port), ("MCP_STAFF_PORT", &staff_port)],
         ),
-        start("app-scheduler-worker", free_port(), &[]),
+        start(
+            "app-scheduler-worker",
+            free_port(),
+            &[("ANTICHEAT_INTERVAL_SECS", "5")],
+        ),
+        start(
+            "app-sms-api",
+            free_port(),
+            &[
+                (
+                    "COMMUNICATION_SERVICE_TOKEN_FILE",
+                    token_file.to_str().unwrap(),
+                ),
+                // What the gateway falls back to in tests.
+                (
+                    "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+                    "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
+                ),
+            ],
+        ),
     ];
 
     let http = reqwest::Client::new();
@@ -178,19 +238,27 @@ async fn main() {
     let control = Arc::new(Control {
         database: database.client().await,
         stripe,
+        adyen,
+        provider,
+        texts: Mutex::default(),
         gateway: local(gateway),
         programs,
         environment,
     });
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let control_url = local(listener.local_addr().unwrap().port());
     let app = Router::new()
         .route("/sql", post(sql))
         .route("/staff", post(staff))
         .route("/pay", post(pay))
         .route("/refunded", post(refunded))
+        .route("/report", post(report))
+        .route("/provider", post(provider_sign_in))
+        .route(
+            "/sms/2010-04-01/Accounts/ACtest0001/Messages.json",
+            post(sms),
+        )
+        .route("/texts", post(texts))
         .with_state(control);
-    let served = axum::Server::from_tcp(listener).unwrap();
+    let served = axum::Server::from_tcp(control_socket).unwrap();
     tokio::spawn(served.serve(app.into_make_service()));
 
     let addresses = [
@@ -291,6 +359,39 @@ async fn refunded(State(control): State<Arc<Control>>, names: String) -> Answer 
     let stripe = &control.stripe;
     let notice = stripe.payment_event("refund.updated", payment, WEBHOOK_SECRET, now());
     tell(&control, notice).await
+}
+
+/// Adyen puts up its report `<name>`, which says that `<order>` was paid with
+/// `<amount> <currency>`. Its notice of that never arrives.
+async fn report(State(control): State<Arc<Control>>, words: String) -> Answer {
+    let [name, order, amount] = words.splitn(3, ' ').collect::<Vec<_>>()[..] else {
+        return failed("name, order and amount");
+    };
+    let line = ("Authorised", "PAYMENT000000001", "", order, "", amount);
+    control.adyen.publish_report(name, &[line]);
+    (StatusCode::OK, Json(json!(null)))
+}
+
+/// A person of these groups agrees at the sign-in provider.
+async fn provider_sign_in(
+    State(control): State<Arc<Control>>,
+    Json((address, groups)): Json<(String, Vec<String>)>,
+) -> Answer {
+    control.provider.answers().groups = groups;
+    let back = control.provider.sign_in(&address);
+    let body = json!({"code": back.code, "state": back.state, "iss": back.sender});
+    (StatusCode::OK, Json(body))
+}
+
+async fn sms(State(control): State<Arc<Control>>, form: String) -> Answer {
+    let mut texts = control.texts.lock().unwrap();
+    texts.push(form);
+    let id = format!("SM{:06}", texts.len());
+    (StatusCode::CREATED, Json(json!({ "sid": id })))
+}
+
+async fn texts(State(control): State<Arc<Control>>) -> Answer {
+    (StatusCode::OK, Json(json!(*control.texts.lock().unwrap())))
 }
 
 async fn tell(control: &Control, notice: SignedWebhook) -> Answer {

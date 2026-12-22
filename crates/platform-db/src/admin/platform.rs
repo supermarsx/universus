@@ -114,6 +114,26 @@ fn spec(
 }
 
 impl Database {
+    /// Names beside account numbers in a list. Erased accounts have none.
+    pub async fn player_names(&self, ids: &[i32]) -> Result<BTreeMap<i32, String>, StaffError> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query(
+                "SELECT id, username FROM users
+                 WHERE id = ANY($1) AND privacy_erased_at IS NULL",
+                &[&ids],
+            )
+            .await?
+            .iter()
+            .map(|row| (row.get("id"), row.get("username")))
+            .collect())
+    }
+
     pub async fn notice_kinds(&self) -> Result<Vec<NoticeKind>, StaffError> {
         Ok(self
             .pool

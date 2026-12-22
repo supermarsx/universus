@@ -7,6 +7,8 @@
   /** The few values of a JSON object as text. */
   const detailText = (detail) => detail && typeof detail === 'object' ? Object.entries(detail).map(([name, value]) => `${pretty(name)}: ${typeof value === 'object' ? JSON.stringify(value) : value}`).join(', ') : detail || '';
   const orderState = (order) => statusChip(wordFor('configuration.payments.status', order.status), ORDER_TONES[order.status] || '');
+  /** The number, and the name where the right allows it. */
+  const buyer = ({ username, userId }) => username ? `<span class="row-title">${escapeHtml(username)}</span><span class="row-note">#${escapeHtml(userId)}</span>` : escapeHtml(`#${userId}`);
   const GATEWAYS = { stripe: 'Stripe', paypal: 'PayPal', adyen: 'Adyen', mollie: 'Mollie' };
   const gatewayName = (name) => GATEWAYS[name] || pretty(name);
   const when = (unix) => unix ? formatDateTime(unix * 1000) : '–';
@@ -45,9 +47,8 @@
           empty: t('configuration.payments.no_orders'),
           columns: [
             { label: t('configuration.payments.reference'), html: (order) => `<code>${escapeHtml(order.reference)}</code>${order.isTest ? ` ${statusChip(t('configuration.payments.test'), 'info')}` : ''}` },
-            { label: t('configuration.payments.player'), value: (order) => `#${order.userId}` },
-            { label: t('configuration.payments.amount'), number: true, value: (order) => formatMoney(order.amountMinor, order.currency) },
-            { label: t('configuration.payments.content'), number: true, value: (order) => darkMatter(order.darkMatter) },
+            { label: t('configuration.payments.player'), html: buyer },
+            { label: t('configuration.payments.amount'), number: true, html: (order) => `${escapeHtml(formatMoney(order.amountMinor, order.currency))}<span class="row-note">${escapeHtml(darkMatter(order.darkMatter))}</span>` },
             { label: t('configuration.payments.state'), html: (order) => `${orderState(order)}${order.attention?.length ? ` ${statusChip(t('configuration.payments.attention'), 'danger')}` : ''}${order.review === 'waiting' ? ` ${statusChip(t('configuration.payments.review_open'), 'warn')}` : ''}` },
             { label: t('configuration.payments.gateway'), value: (order) => gatewayName(order.provider) },
             { label: t('configuration.when'), value: (order) => when(order.createdAt) },
@@ -81,11 +82,11 @@
       const reload = () => Promise.all([again(), reloadList()]);
       const money = (minor) => formatMoney(minor, order.currency);
       target.innerHTML = section(t('configuration.payments.order', { reference: order.reference }), `
-        <p>${orderState(order)}${order.isTest ? ` ${statusChip(t('configuration.payments.test'), 'info')}` : ''}${order.attention?.length ? ` ${statusChip(t('configuration.payments.attention'), 'danger')} ${escapeHtml(attentionWords(order.attention))}` : ''}</p>
+        <p>${orderState(order)}${order.review === 'waiting' ? ` ${statusChip(t('configuration.payments.review_open'), 'warn')}` : ''}${order.isTest ? ` ${statusChip(t('configuration.payments.test'), 'info')}` : ''}${order.attention?.length ? ` ${statusChip(t('configuration.payments.attention'), 'danger')} ${escapeHtml(attentionWords(order.attention))}` : ''}</p>
         ${facts([
           [t('configuration.payments.amount'), escapeHtml(money(order.amountMinor))],
           [t('configuration.payments.content'), escapeHtml(darkMatter(order.darkMatter))],
-          [t('configuration.payments.player'), escapeHtml(`#${order.userId}`)],
+          [t('configuration.payments.player'), buyer(order)],
           [t('configuration.payments.pack'), escapeHtml(order.pack)],
           [t('configuration.payments.gateway'), escapeHtml(gatewayName(order.provider))],
           [t('configuration.payments.payment_id'), escapeHtml(order.paymentId || '–')],
@@ -138,7 +139,6 @@
         refund: () => changeSomething({
           ...base, title: t('configuration.payments.refund'), text: t('configuration.payments.refund_text'), confirm: t('configuration.payments.refund'), danger: true, isNew: true,
           fields: [{ name: 'amountMinor', label: t('configuration.payments.refund_amount', { currency: order.currency }), type: 'units', digits: currencyDigits(order.currency), currency: order.currency, min: 1, max: order.refundable, hint: t('configuration.payments.refund_hint', { amount: money(order.refundable) }) }],
-          values: { amountMinor: order.refundable },
           request: ({ amountMinor }) => ({ path: `/api/admin/payments/orders/${order.id}/refund`, body: { amountMinor } })
         }, t('configuration.payments.refund_sent'))
       });
@@ -170,12 +170,12 @@
         { label: t('configuration.payments.state'), html: (run) => run.finished ? statusChip(t('configuration.payments.finished'), 'good') : statusChip(t('configuration.payments.running'), 'warn') }
       ] }))}
       ${section(t('configuration.payments.reports'), `<form class="stacked-form" method="post" data-report novalidate>
-        <div class="field-grid"><div class="field"><label for="report-provider">${escapeHtml(t('configuration.payments.gateway'))}</label><select id="report-provider" name="provider">${['stripe', 'paypal', 'mollie', 'adyen'].map((name) => `<option value="${name}">${escapeHtml(gatewayName(name))}</option>`).join('')}</select></div>
+        <div class="field-grid"><div class="field"><label for="report-provider">${escapeHtml(t('configuration.payments.gateway'))}</label><select id="report-provider" name="provider" required aria-describedby="report-provider-error"><option value="" selected disabled>${escapeHtml(t('configuration.choose'))}</option>${['stripe', 'paypal', 'mollie', 'adyen'].map((name) => `<option value="${name}">${escapeHtml(gatewayName(name))}</option>`).join('')}</select><p class="field-error" id="report-provider-error" hidden></p></div>
         <div class="field"><label for="report-name">${escapeHtml(t('configuration.payments.report_name'))}</label><input id="report-name" name="name" required maxlength="200" autocomplete="off" aria-describedby="report-name-hint report-name-error"><p class="field-hint" id="report-name-hint">${escapeHtml(t('configuration.payments.report_hint'))}</p><p class="field-error" id="report-name-error" hidden></p></div></div>
         <div><button type="submit">${escapeHtml(t('configuration.payments.fetch_report'))}</button></div><p class="form-feedback" role="status"></p></form>${dataTable({ caption: t('configuration.payments.reports_caption'), rows: found.reports, empty: t('configuration.payments.no_reports'), columns: [
           { label: t('configuration.when'), value: (report) => when(report.importedAt) },
           { label: t('configuration.payments.gateway'), value: (report) => gatewayName(report.provider) },
-          { label: t('configuration.payments.report_name'), value: (report) => report.name },
+          { label: t('configuration.payments.report_name'), html: (report) => `<span class="long-text">${escapeHtml(report.name)}</span>` },
           { label: t('configuration.payments.lines'), number: true, value: (report) => formatNumber(report.lines) },
           { label: t('configuration.payments.changed'), number: true, value: (report) => formatNumber(report.changed) },
           { label: t('configuration.payments.unknown'), number: true, value: (report) => formatNumber(report.unknown) }
@@ -389,7 +389,7 @@
       ];
       const save = (known) => ({ code, ...values }) => ({ path: `/api/admin/promotions/cosmetics/${encodeURIComponent(known || code)}`, method: 'PUT', body: { ...values, description: values.description || '' } });
       wireActions(target, {
-        create: () => changeSomething({ title: t('configuration.shop.new_cosmetic'), seen, command: true, reload, isNew: true, fields: fields(true), values: { active: true }, request: save('') }),
+        create: () => changeSomething({ title: t('configuration.shop.new_cosmetic'), seen, command: true, reload, isNew: true, fields: fields(true), values: { active: false }, request: save('') }),
         edit: (code) => {
           const cosmetic = cosmetics.find((one) => one.code === code);
           return changeSomething({
@@ -462,7 +462,7 @@
           ]);
           if (!variant) return;
           const now = Math.floor(Date.now() / 60000) * 60;
-          return changeSomething({ title: t('configuration.shop.new_code'), seen, command: true, reload, isNew: true, fields: fields(variant, true), values: { startsAt: now, endsAt: now + 7 * 86400, maxUsesPerPlayer: 1, active: true, items: [] }, request: save(variant, '') });
+          return changeSomething({ title: t('configuration.shop.new_code'), seen, command: true, reload, isNew: true, fields: fields(variant, true), values: { startsAt: now, endsAt: now + 7 * 86400, maxUsesPerPlayer: 1, active: false, items: [] }, request: save(variant, '') });
         },
         edit: (known) => {
           const code = codes.find((one) => one.code === known);
@@ -522,7 +522,7 @@
           const [type, code, currency] = thing.split(':');
           const now = Math.floor(Date.now() / 60000) * 60;
           return changeSomething({
-            title: `${t('configuration.shop.new_sale')}: ${code}`, text: t('configuration.shop.regular', { price: things.find(([key]) => key === thing)[1] }), seen, command: true, reload, isNew: true, fields: fields(currency), values: { startsAt: now, endsAt: now + 7 * 86400, active: true },
+            title: `${t('configuration.shop.new_sale')}: ${code}`, text: t('configuration.shop.regular', { price: things.find(([key]) => key === thing)[1] }), seen, command: true, reload, isNew: true, fields: fields(currency), values: { startsAt: now, endsAt: now + 7 * 86400, active: false },
             request: (values) => ({ path: '/api/admin/promotions/sales', body: { type, code, currency: currency || null, ...values } })
           });
         },
@@ -587,7 +587,7 @@
           { label: t('configuration.code'), value: (one) => one.promoCode || '–' },
           { label: t('configuration.payments.state'), html: (one) => one.refundedAt ? statusChip(t('configuration.shop.refunded'), 'warn') : '–' },
           { label: t('configuration.actions'), html: (one) => one.refundable && !one.refundedAt && can('payments:refund') ? actButton('refund', one.id, t('configuration.shop.take_back'), one.item, 'danger') : '–' }
-        ] })}${purchases.length ? `<div class="dialog-actions">${before ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button></div>` : ''}`;
+        ] })}${before || purchases.length === 100 ? `<div class="dialog-actions">${before ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${purchases.length === 100 ? `<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`;
         wireActions(found, {
           first: () => { before = null; return load(); },
           older: () => { before = purchases.at(-1).id; return load(); },
@@ -677,7 +677,7 @@
       const wrong = (error) => ({ link_host_not_allowed: 'linkUrl', frame_host_not_allowed: 'frameUrl' }[error.code] || error.code);
       const create = (isHouse) => () => changeSomething({
         title: t(isHouse ? 'configuration.ads.new_house' : 'configuration.ads.new_frame'), seen, command: true, reload, isNew: true, fields: fields(isHouse), request: save(isHouse, null), wrong,
-        values: { language, placements: [], pages: [], languages: [], startsAtUnix: Math.floor(Date.now() / 60000) * 60, weight: 1, enabled: true }
+        values: { language, placements: [], pages: [], languages: [], startsAtUnix: Math.floor(Date.now() / 60000) * 60, weight: 1, enabled: false }
       });
       const settingFields = [
         { name: 'enabled', label: t('configuration.ads.enabled'), type: 'check' },

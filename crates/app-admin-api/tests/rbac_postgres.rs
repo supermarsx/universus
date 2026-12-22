@@ -699,19 +699,215 @@ async fn a_limited_role_cannot_be_passed_on_without_its_limits() {
         .await,
         "403 permission_denied"
     );
-    // The end arrives by itself.
+}
+
+/// A site whose database asks `clock.hands` for the time. The real clock steps
+/// back now and then, by 2 ms and more, so an end set to its `now()` can lie in
+/// the future again when the next request looks.
+async fn site_with_a_clock() -> Site {
+    let db = TestDatabase::create().await;
+    db.client()
+        .await
+        .batch_execute(&format!(
+            "CREATE SCHEMA clock;
+             CREATE TABLE clock.hands (
+                 stands_at TIMESTAMPTZ, leap INTERVAL NOT NULL DEFAULT '0');
+             INSERT INTO clock.hands DEFAULT VALUES;
+             -- Constant in a transaction, as the real one. With a leap, about
+             -- half of all transactions see a clock that was set back.
+             CREATE FUNCTION clock.now() RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
+                 SELECT COALESCE(stands_at, pg_catalog.now())
+                        - leap * (EXTRACT(MICROSECONDS FROM pg_catalog.now())::BIGINT % 2)
+                 FROM clock.hands $$;
+             GRANT USAGE ON SCHEMA clock TO PUBLIC;
+             GRANT SELECT ON clock.hands TO PUBLIC;
+             ALTER DATABASE \"{}\" SET search_path = clock, pg_catalog, public",
+            db.name()
+        ))
+        .await
+        .unwrap();
+    Site::on(db).await
+}
+
+/// Stops the clock and lets every limited role end `ends_in` later.
+async fn end_roles(site: &Site, ends_in: &str) {
     site.sql
-        .batch_execute(
-            "ALTER TABLE staff_role_grants DISABLE TRIGGER staff_role_grants_check;
-             UPDATE staff_role_grants SET expires_at = now() WHERE expires_at IS NOT NULL;
-             ALTER TABLE staff_role_grants ENABLE TRIGGER staff_role_grants_check",
+        .batch_execute(&format!(
+            "UPDATE clock.hands SET stands_at = pg_catalog.now();
+             ALTER TABLE staff_role_grants DISABLE TRIGGER staff_role_grants_check;
+             UPDATE staff_role_grants
+             SET expires_at = (SELECT stands_at FROM clock.hands) + INTERVAL '{ends_in}'
+             WHERE expires_at IS NOT NULL;
+             ALTER TABLE staff_role_grants ENABLE TRIGGER staff_role_grants_check"
+        ))
+        .await
+        .unwrap();
+}
+
+async fn limited_boss(site: &Site) -> Account {
+    site.staff("Owner", "superadmin").await;
+    let id = site.account("Boss").await;
+    site.sql
+        .execute(
+            "INSERT INTO staff_role_grants (user_id, role_id, universe_id, expires_at, reason)
+             SELECT $1, id, 1, now() + interval '1 day', 'test'
+             FROM roles WHERE name = 'super_game_master'",
+            &[&id],
         )
         .await
         .unwrap();
-    assert_eq!(
-        site.answer("GET /api/admin/users", &boss, None).await,
-        "403 permission_denied"
-    );
+    let boss = site.sign_in(id).await;
+    site.db.open_staff_session(&boss.session).await;
+    boss
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_ends_at_its_moment_and_not_a_microsecond_later() {
+    let site = site_with_a_clock().await;
+    let boss = limited_boss(&site).await;
+    for (ends_in, expected) in [
+        ("1 microsecond", "200 ok"),
+        ("0", "403 permission_denied"),
+        ("-1 microsecond", "403 permission_denied"),
+    ] {
+        end_roles(&site, ends_in).await;
+        assert_eq!(
+            site.answer("GET /api/admin/users", &boss, None).await,
+            expected,
+            "{ends_in}"
+        );
+    }
+}
+
+/// Whatever the clock does, one request sees one moment: roles and permissions
+/// are both there or both gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_decides_once_whether_a_role_has_ended() {
+    let site = site_with_a_clock().await;
+    let boss = limited_boss(&site).await;
+    let actor = StaffActor::session(boss.id, &boss.session, None);
+    for leap in ["1 ms", "10 ms", "100 ms", "1 s"] {
+        end_roles(&site, "0").await;
+        site.sql
+            .batch_execute(&format!(
+                "UPDATE clock.hands SET leap = INTERVAL '{leap}',
+                        stands_at = stands_at + INTERVAL '{leap}' / 2"
+            ))
+            .await
+            .unwrap();
+        let mut seen = [0, 0];
+        for _ in 0..500 {
+            let access = site.database.staff_access(&actor).await.unwrap().unwrap();
+            assert_eq!(
+                access.roles.is_empty(),
+                !access.is_staff(),
+                "{leap}: {access:?}"
+            );
+            seen[usize::from(access.is_staff())] += 1;
+        }
+        assert!(seen.iter().all(|times| *times > 50), "{leap}: {seen:?}");
+    }
+}
+
+/// The check at the door is not enough: the change itself looks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_that_ends_during_a_request_changes_nothing() {
+    let site = site_with_a_clock().await;
+    let boss = limited_boss(&site).await;
+    let target = site.account("Target").await;
+    let game_master = site.role_id("game_master").await;
+    end_roles(&site, "1 hour").await;
+    let until = site
+        .count("SELECT EXTRACT(EPOCH FROM stands_at)::BIGINT + 1800 FROM clock.hands")
+        .await;
+    let body = json!({"roleId": game_master, "universeId": 1, "expiresAtUnix": until,
+                      "reason": "test"})
+    .to_string();
+    for (passes, expected) in [("2 hours", StatusCode::FORBIDDEN), ("0", StatusCode::OK)] {
+        site.sql
+            .batch_execute("UPDATE clock.hands SET stands_at = pg_catalog.now()")
+            .await
+            .unwrap();
+        let (mut sender, stream) = Body::channel();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/admin/staff/{target}/roles"))
+            .header("authorization", format!("Bearer {}", boss.token))
+            .header("content-type", "application/json")
+            .body(stream)
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 4000))));
+        let answer = tokio::spawn(site.app.clone().oneshot(request));
+        // The body is asked for only after the door has opened.
+        std::future::poll_fn(|context| sender.poll_ready(context))
+            .await
+            .unwrap();
+        site.sql
+            .batch_execute(&format!(
+                "UPDATE clock.hands SET stands_at = stands_at + INTERVAL '{passes}'"
+            ))
+            .await
+            .unwrap();
+        sender.send_data(body.clone().into()).await.unwrap();
+        drop(sender);
+        assert_eq!(
+            answer.await.unwrap().unwrap().status(),
+            expected,
+            "{passes}"
+        );
+        let given = format!("SELECT COUNT(*) FROM staff_role_grants WHERE user_id = {target}");
+        assert_eq!(
+            site.count(&given).await,
+            i64::from(expected == StatusCode::OK)
+        );
+    }
+}
+
+/// 2,000 ends at the real clock, ten at a time. An answer may only be "yes" if
+/// the clock itself was before the end again: the numbers are printed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, takes minutes"]
+async fn measure_ends_at_the_real_clock() {
+    let site = Site::open().await;
+    let boss = limited_boss(&site).await;
+    let mut yes = 0;
+    let mut quickest = f64::MAX;
+    for round in 0..2_000 {
+        site.sql
+            .batch_execute(
+                "ALTER TABLE staff_role_grants DISABLE TRIGGER staff_role_grants_check;
+                 UPDATE staff_role_grants SET expires_at = now() WHERE expires_at IS NOT NULL;
+                 ALTER TABLE staff_role_grants ENABLE TRIGGER staff_role_grants_check",
+            )
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let answer = site.answer("GET /api/admin/users", &boss, None).await;
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let past: f64 = site
+            .sql
+            .query_one(
+                "SELECT EXTRACT(EPOCH FROM clock_timestamp() - MAX(expires_at))::FLOAT8 * 1000
+                 FROM staff_role_grants",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        quickest = quickest.min(elapsed);
+        if answer != "403 permission_denied" {
+            yes += 1;
+        }
+        if answer != "403 permission_denied" || past < elapsed {
+            println!(
+                "round {round}: {answer}; by a steady clock at least {elapsed:.3} ms after the \
+                 end, by the database clock {past:.3} ms"
+            );
+        }
+    }
+    println!("{yes} of 2000 answered yes; quickest answer {quickest:.3} ms");
 }
 
 #[tokio::test(flavor = "multi_thread")]

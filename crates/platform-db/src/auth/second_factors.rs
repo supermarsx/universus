@@ -102,7 +102,7 @@ impl Database {
         let factor = transaction
             .query_opt(
                 "SELECT secret_key_id, secret_nonce, secret_ciphertext, last_used_step,
-                        EXTRACT(EPOCH FROM now())::BIGINT AS now_unix
+                        FLOOR(EXTRACT(EPOCH FROM now()))::BIGINT AS now_unix
                  FROM auth_second_factors
                  WHERE user_id = $1 AND confirmed_at IS NULL
                    AND created_at > now() - ($2::BIGINT * interval '1 second')
@@ -237,7 +237,7 @@ async fn accept_code(
     let factor = transaction
         .query_opt(
             "SELECT secret_key_id, secret_nonce, secret_ciphertext, last_used_step,
-                    EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix
+                    FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::BIGINT AS now_unix
              FROM auth_second_factors
              WHERE user_id = $1 AND confirmed_at IS NOT NULL
              FOR UPDATE",

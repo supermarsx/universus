@@ -234,7 +234,7 @@
             { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
             { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
           ],
-          values: { speed: 1, registrationOpen: true },
+          values: { speed: 1, registrationOpen: false },
           request: ({ seed, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed } })
         }),
         'state-online': toState('online'),

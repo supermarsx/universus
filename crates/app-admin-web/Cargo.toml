@@ -15,6 +15,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+adapter-provider-oidc = { path = "../adapter-provider-oidc", features = ["fake"] }
 adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
 platform-testkit = { path = "../platform-testkit" }
 tokio-postgres = "0.7"
