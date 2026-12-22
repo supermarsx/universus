@@ -20,6 +20,9 @@ const OTHER_COUNTERS: &[&str] = &[
     "used_fields",
     "nearby_debris_count",
     "daily_scan_count",
+    "metal_uncounted",
+    "crystal_uncounted",
+    "deuterium_uncounted",
 ];
 
 fn migrations() -> String {
