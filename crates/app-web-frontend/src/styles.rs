@@ -4,7 +4,7 @@
 /// Page background, also used by the browser's own bars.
 pub(crate) const BACKGROUND: &str = "#08080f";
 
-const PARTS: [&str; 7] = [
+const PARTS: [&str; 8] = [
     include_str!("styles/tokens.css"),
     include_str!("styles/base.css"),
     include_str!("styles/shell.css"),
@@ -12,12 +12,13 @@ const PARTS: [&str; 7] = [
     include_str!("styles/ads.css"),
     include_str!("styles/legacy.css"),
     include_str!("styles/gameplay.css"),
+    include_str!("styles/account.css"),
 ];
 
 /// The complete style sheet. `url(static:name)` becomes the address of an
 /// embedded file.
 pub(crate) fn style_sheet(address: impl Fn(&str) -> String) -> String {
-    let css = PARTS.concat();
+    let css = [PARTS.concat(), crate::look::swatches()].concat();
     let mut pieces = css.split("static:");
     let mut result = pieces.next().unwrap_or_default().to_string();
     for piece in pieces {

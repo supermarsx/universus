@@ -1,8 +1,14 @@
 //! Script parts of the account pages.
 
 pub(super) const VIEWS: &str = concat!(
-    include_str!("privacy.js"),
-    include_str!("profile.js"),
+    include_str!("fields.js"),
     include_str!("sign_in.js"),
+    include_str!("two_step.js"),
+    include_str!("contact.js"),
+    include_str!("profile.js"),
+    include_str!("look.js"),
+    include_str!("tokens.js"),
+    include_str!("privacy.js"),
+    include_str!("appeal.js"),
     include_str!("assistant.js"),
 );

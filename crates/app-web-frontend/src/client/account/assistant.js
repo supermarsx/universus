@@ -42,24 +42,12 @@
     const agree = (chosen) => api('/api/mcp/oauth/approve', {
       method: 'POST', body: jsonBody({ request, clientName: client.name, scopes: chosen })
     });
-    /** Agrees, after confirming who it is if the API wants that. */
-    async function agreeWithProof(chosen) {
-      try { return await agree(chosen); }
-      catch (error) { if (error.code !== 'step_up_required') throw error; }
-      const { linked, hasPassword } = await api('/api/auth/oauth/links');
-      if (hasPassword) return await confirmPassword() ? agree(chosen) : null;
-      const usable = linked.find((provider) => provider.available);
-      if (!usable) throw new Error(t('shell.error.password_not_set'));
-      const go = await confirmAction({ title: t('account.sign_in.confirm_title'), text: t('account.sign_in.confirm_at', { name: usable.label }), confirm: t('public.provider.continue', { name: usable.label }) });
-      if (go) await openProvider('/api/auth/oauth/confirm', usable.id, window.location.pathname);
-      return null;
-    }
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const chosen = $$('input[name="scope"]', form).filter((input) => input.checked).map((input) => input.value);
       if (!chosen.length) return feedback(form, t('assistant.choose'), true);
       submitForm(form, t('assistant.sending'), async () => {
-        const answer = await agreeWithProof(chosen);
+        const answer = await withIdentity(() => agree(chosen), window.location.pathname);
         if (answer) leave(answer.redirectUrl);
         else feedback(form, '');
       });

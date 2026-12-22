@@ -100,7 +100,8 @@ async fn privacy_route_serves_real_self_service_contract() {
     assert!(body.contains("RESTRICT MY ACCOUNT"));
     assert!(body.contains("ERASE MY ACCOUNT"));
     assert!(body.contains("CANCEL REQUEST"));
-    assert!(body.contains("Required for account operation"));
+    assert!(body.contains("/api/privacy/restriction/release"));
+    assert!(body.contains("/api/privacy/consents/all"));
     assert!(body.contains("aria-live=\"polite\""));
     assert!(!body.contains("<section class=\"panel contract-gap\""));
     assert!(!body.contains("href=\"#\">Download"));

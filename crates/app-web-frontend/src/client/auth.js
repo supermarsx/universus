@@ -328,6 +328,7 @@
           await postForm(form, '/api/auth/login', body);
         } catch (error) {
           if (error.code === 'second_factor_required') return show('authenticator');
+          if (error.code === 'account_banned' && error.answer.appealToken) return showAppeal(form, error.answer);
           if (error.code === 'second_factor_invalid') return codeRefused(form, method === 'backup' ? backup : code, error);
           if (error.status === 401) {
             // The password may also have been changed since the first step.

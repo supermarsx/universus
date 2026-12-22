@@ -28,6 +28,7 @@ mod client;
 mod i18n;
 mod language;
 mod layout;
+mod look;
 mod mcp_relay;
 mod nav;
 mod pages;
@@ -216,6 +217,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/conditions", get(pages::public::conditions_page))
         .route("/terms", get(pages::public::draft_page))
         .route("/privacy-policy", get(pages::public::draft_page))
+        .route("/appeal", get(pages::public::appeal_page))
+        .route(look::ROUTE, get(look::style_sheet))
         .route("/language", post(language::choose_language));
     if shared.developer_pages {
         public_routes =

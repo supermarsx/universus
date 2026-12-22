@@ -9,12 +9,13 @@ use std::sync::Arc;
 use axum::extract::{ConnectInfo, Extension, Path, Query};
 use axum::http::header::{CACHE_CONTROL, COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use platform_auth::{SIGN_IN_BROWSER_HEADER, SIGN_IN_COOKIE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::pages::public::local_path;
+use crate::i18n::Language;
+use crate::pages::public::{appeal_html, local_path};
 use crate::proxy::REQUEST_TIMEOUT;
 use crate::session::{
     add_cookies, bearer_value, client_address, cookie, session_cookies_for_response,
@@ -69,21 +70,33 @@ pub(crate) struct ProviderAnswer {
 }
 
 /// Where the provider sends the browser. Always leads on at once, so that the
-/// code does not stay in the address bar.
+/// code does not stay in the address bar. A banned player gets the page to
+/// appeal at once: its token must not be in an address, and the script of that
+/// page clears the address bar.
 pub(crate) async fn callback(
     Path(provider): Path<String>,
     Query(answer): Query<ProviderAnswer>,
     Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
     peer: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
 ) -> Response {
     let (target, cookies) = finish(&state, &provider, &answer, peer.as_ref(), &headers).await;
-    let mut response = Redirect::to(&target).into_response();
+    let mut response = match target {
+        Target::Page(address) => Redirect::to(&address).into_response(),
+        Target::Appeal(ban) => Html(appeal_html(&state, locale, Some(&ban))).into_response(),
+    };
     add_cookies(&mut response, cookies);
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+enum Target {
+    Page(String),
+    /// The answer about a ban, with the token to appeal.
+    Appeal(Value),
 }
 
 async fn finish(
@@ -92,7 +105,7 @@ async fn finish(
     answer: &ProviderAnswer,
     peer: Option<&ConnectInfo<SocketAddr>>,
     headers: &HeaderMap,
-) -> (String, Vec<String>) {
+) -> (Target, Vec<String>) {
     const PATH: &str = "api/auth/oauth/callback";
     // Somebody who is signed in came from account security.
     let refused = |code: &str| {
@@ -105,7 +118,7 @@ async fn finish(
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
         let code = if known { code } else { "unknown" };
-        format!("{page}?problem={code}")
+        Target::Page(format!("{page}?problem={code}"))
     };
     let mut request = state
         .http_client
@@ -143,6 +156,9 @@ async fn finish(
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     if !succeeded {
         let code = body["code"].as_str().unwrap_or("unknown");
+        if code == "account_banned" && body["appealToken"].is_string() {
+            return (Target::Appeal(body), cookies);
+        }
         let code = if limited { "too_many" } else { code };
         return (refused(code), cookies);
     }
@@ -152,13 +168,15 @@ async fn finish(
         .filter(|next| *next != "/")
         .unwrap_or("/overview");
     let target = match body["data"]["step"].as_str() {
-        Some("register") => "/oauth/register".to_string(),
-        Some("second_factor") => "/oauth/second-factor".to_string(),
-        Some("linked") => "/account/security?linked=1".to_string(),
-        Some(_) => next.to_string(),
+        Some("register") => Target::Page("/oauth/register".to_string()),
+        Some("second_factor") => Target::Page("/oauth/second-factor".to_string()),
+        Some("linked") => Target::Page("/account/security?linked=1".to_string()),
+        Some(_) => Target::Page(next.to_string()),
         None if !signed_in => refused("unknown"),
-        None if is_restricted(state, &upstream_headers).await => "/account/privacy".to_string(),
-        None => next.to_string(),
+        None if is_restricted(state, &upstream_headers).await => {
+            Target::Page("/account/privacy".to_string())
+        }
+        None => Target::Page(next.to_string()),
     };
     (target, cookies)
 }
@@ -309,6 +327,44 @@ mod tests {
             assert!(last.starts_with(&format!("{SIGN_IN_COOKIE}=;")), "{last}");
             assert!(last.contains("Max-Age=0"));
         }
+    }
+
+    /// The token to appeal goes into the page, which nobody may keep, and never
+    /// into an address (ANT-020).
+    #[tokio::test]
+    async fn a_banned_player_gets_the_page_to_appeal() {
+        let ban = json!({"code": "account_banned", "reason": "\"><script>{{shell.login}}",
+            "endsAtUnix": null, "appealToken": "1.2.3.seal", "appeal": null});
+        let (state, server) = gateway(403, ban.clone(), false).await;
+        let response = crate::build_router_with_state(state)
+            .oneshot(
+                Request::get("/oauth/callback/authentik?code=c&state=s")
+                    .header("Cookie", format!("{SIGN_IN_COOKIE}={SECRET}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        assert!(response.headers().get(LOCATION).is_none());
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        let data = html.split("data-ban=\"").nth(1).unwrap();
+        let data = data.split('"').next().unwrap();
+        assert!(!data.contains('<'));
+        let data = data
+            .replace("&#123;", "{")
+            .replace("&quot;", "\"")
+            .replace("&gt;", ">")
+            .replace("&lt;", "<");
+        assert_eq!(serde_json::from_str::<Value>(&data).unwrap(), ban);
+
+        // Without a token there is nothing to appeal with.
+        let ban = json!({"code": "account_banned", "appealToken": null});
+        let (location, _) = come_back(403, ban, false).await;
+        assert_eq!(location, "/login?problem=account_banned");
     }
 
     #[test]

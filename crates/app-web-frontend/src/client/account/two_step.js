@@ -1,0 +1,86 @@
+  // --- Two-step login (IDN-012) ---------------------------------------------
+
+  function recoveryCodesHtml(codes) {
+    return `<section class="panel"><h2 tabindex="-1">${escapeHtml(t('account.two_step.codes_title'))}</h2>
+      <p>${escapeHtml(t('account.two_step.codes_text'))}</p>
+      <ul class="code-list" aria-label="${escapeHtml(t('account.two_step.codes_title'))}">${codes.map((code) => `<li><code>${escapeHtml(code)}</code></li>`).join('')}</ul>
+      <div class="button-row"><button type="button" class="secondary" data-copy>${escapeHtml(t('account.copy'))}</button><button type="button" class="secondary" data-save>${escapeHtml(t('account.two_step.save_file'))}</button><button type="button" data-done>${escapeHtml(t('account.two_step.codes_done'))}</button></div></section>`;
+  }
+
+  /** The codes are shown once and are in this page only. */
+  function showRecoveryCodes(root, codes) {
+    root.innerHTML = recoveryCodesHtml(codes);
+    $('h2', root).focus();
+    const text = `${codes.join('\n')}\n`;
+    $('[data-copy]', root).addEventListener('click', () => copyText(text));
+    $('[data-save]', root).addEventListener('click', () => saveFile(new Blob([text], { type: 'text/plain' }), 'universus-backup-codes.txt'));
+    $('[data-done]', root).addEventListener('click', () => reopenView(root, loadTwoStep));
+  }
+
+  function showEnrolment(root, { secret, uri, qr }) {
+    const spaced = secret.replace(/(.{4})(?=.)/g, '$1 ');
+    root.innerHTML = `<section class="panel"><h2 tabindex="-1">${escapeHtml(t('account.two_step.scan_title'))}</h2>
+      <p>${escapeHtml(t('account.two_step.scan_text'))}</p>
+      <div class="qr-row"><svg class="qr" viewBox="0 0 ${numeric(qr.size)} ${numeric(qr.size)}" role="img" aria-label="${escapeHtml(t('account.two_step.qr'))}"><path d="${escapeHtml(qr.path)}"/></svg>
+      <div><p>${escapeHtml(t('account.two_step.manual'))}</p><p><code class="secret">${escapeHtml(spaced)}</code></p><p class="button-row"><button type="button" class="secondary compact-button" data-copy>${escapeHtml(t('account.copy'))}</button><a href="${escapeHtml(uri.startsWith('otpauth://') ? uri : '#')}">${escapeHtml(t('account.two_step.open_app'))}</a></p></div></div>
+      <form class="stacked-form narrow-form" novalidate>${accountField({ id: 'new-code', label: t('public.login.code'), hint: t('public.login.code_hint'), attributes: 'type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" required autocomplete="one-time-code" spellcheck="false"' })}
+        <div class="button-row"><button type="submit">${escapeHtml(t('account.two_step.turn_on'))}</button><button type="button" class="secondary" data-cancel>${escapeHtml(t('shell.cancel'))}</button></div>${FORM_FEEDBACK}</form></section>`;
+    $('h2', root).focus();
+    $('[data-copy]', root).addEventListener('click', () => copyText(secret));
+    $('[data-cancel]', root).addEventListener('click', () => reopenView(root, loadTwoStep));
+    onSubmit($('form', root), t('public.email.progress'), async (form) => {
+      const input = form.elements.code;
+      try {
+        const { recoveryCodes } = await api('/api/auth/second-factor/confirmation', { method: 'POST', body: jsonBody({ code: input.value.replaceAll(' ', '') }) });
+        notify({ tone: 'good', id: 'account', text: t('account.two_step.on_done') });
+        showRecoveryCodes(root, recoveryCodes);
+      } catch (error) {
+        if (error.code !== 'second_factor_invalid') throw error;
+        codeRefused(form, input, error);
+      }
+    });
+  }
+
+  async function loadTwoStep(root) {
+    loading(root, t('account.two_step.loading'));
+    let state;
+    let hasPassword;
+    try { [state, { hasPassword }] = await Promise.all([api('/api/auth/second-factor'), api('/api/auth/oauth/links')]); }
+    catch (error) { return failure(root, error, () => loadTwoStep(root)); }
+    const text = (key, values) => escapeHtml(t(key, values));
+    if (!state.enrolled) {
+      root.innerHTML = `<section class="panel"><h2>${text('account.two_step.off')} ${statusChip(t('account.off'), 'warn')}</h2><p>${text('account.two_step.what')}</p>
+        ${hasPassword ? `<form class="stacked-form narrow-form" novalidate>${currentPasswordField()}<button type="submit">${text('account.two_step.start')}</button>${FORM_FEEDBACK}</form>`
+        : `<p class="callout" role="note">${text('account.two_step.needs_password')} <a href="/account/password">${text('account.password.set')}</a></p>`}</section>`;
+      finish(root);
+      const form = $('form', root);
+      if (form) onSubmit(form, t('public.email.progress'), async () => showEnrolment(root, await api('/api/auth/second-factor/enrolment', { method: 'POST', body: jsonBody({ password: form.elements.current.value }) })));
+      return;
+    }
+    root.innerHTML = `<section class="panel"><h2>${text('account.two_step.on')} ${statusChip(t('account.on'), 'good')}</h2>
+        <p>${text('account.two_step.codes_left', { count: state.recoveryCodesLeft })}</p>
+        <p>${text('account.two_step.renew_text')}</p><div class="button-row"><button type="button" class="secondary" data-renew>${text('account.two_step.renew')}</button></div>${FORM_FEEDBACK}</section>
+      <section class="panel"><h2>${text('account.two_step.remove_title')}</h2><p>${text('account.two_step.remove_text')}</p>
+        <form class="stacked-form narrow-form" novalidate>${currentPasswordField()}${accountField({ id: 'remove-code', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' })}<button type="submit" class="danger">${text('account.two_step.remove')}</button>${FORM_FEEDBACK}</form></section>`;
+    finish(root);
+    takeProviderResult();
+    const renew = $('[data-renew]', root);
+    renew.addEventListener('click', () => withButtonLock(renew, async () => {
+      feedback(root, '');
+      try {
+        const fresh = await withIdentity(() => api('/api/auth/second-factor/recovery-codes', { method: 'POST' }), '/account/2fa');
+        if (fresh) showRecoveryCodes(root, fresh.recoveryCodes);
+      } catch (error) { feedback(root, error.message, true); }
+    }));
+    onSubmit($('form', root), t('public.email.progress'), async (form) => {
+      const { current, code } = form.elements;
+      try { await api('/api/auth/second-factor/removal', { method: 'POST', body: jsonBody({ password: current.value, code: code.value.trim() }) }); }
+      catch (error) {
+        if (error.code !== 'second_factor_invalid') throw error;
+        return codeRefused(form, code, error);
+      }
+      reopenView(root, loadTwoStep, t('account.two_step.off_done'));
+    });
+  }
+  registerView('two-step', loadTwoStep);
+

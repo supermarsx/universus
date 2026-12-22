@@ -7,6 +7,7 @@ edition = "2021"
 axum = { workspace = true }
 aes-gcm = "0.10"
 base64 = "0.22"
+cssparser = "0.38"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 sha2 = "0.10"
