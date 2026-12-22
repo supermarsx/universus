@@ -58,6 +58,7 @@ impl World {
                 .expect("register player");
             universe_id = account.universe_id;
             let user_id = account.id.parse::<i32>().unwrap();
+            platform_testkit::verify_address(&client, user_id).await;
             // Neighbours, so that flights are short and always cost the same.
             client
                 .execute(

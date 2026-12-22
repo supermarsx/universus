@@ -48,11 +48,11 @@ async fn auth_register_login_me_and_protected_route_journey() {
                 .method("POST")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    json!({
-                        "username": "NewCommander",
-                        "email": "  New.Commander@Example.COM ",
-                        "password": password
-                    })
+                    platform_testkit::sign_up_body(
+                        "NewCommander",
+                        "  New.Commander@Example.COM ",
+                        password,
+                    )
                     .to_string(),
                 ))
                 .unwrap(),
@@ -159,12 +159,8 @@ async fn auth_registration_enforces_case_insensitive_uniqueness() {
             .method("POST")
             .header("content-type", "application/json")
             .body(Body::from(
-                json!({
-                    "username": username,
-                    "email": email,
-                    "password": "Str0ng-Commander-Password"
-                })
-                .to_string(),
+                platform_testkit::sign_up_body(username, email, "Str0ng-Commander-Password")
+                    .to_string(),
             ))
             .unwrap()
     };
@@ -195,11 +191,11 @@ async fn auth_wrong_and_unknown_credentials_share_the_same_401() {
         .method("POST")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({
-                "username": "Commander",
-                "email": "commander@example.com",
-                "password": "Str0ng-Commander-Password"
-            })
+            platform_testkit::sign_up_body(
+                "Commander",
+                "commander@example.com",
+                "Str0ng-Commander-Password",
+            )
             .to_string(),
         ))
         .unwrap();
@@ -236,9 +232,9 @@ async fn auth_wrong_and_unknown_credentials_share_the_same_401() {
 async fn auth_registration_rejects_malformed_and_weak_input() {
     let app = build_router(TEST_SERVICE_NAME);
     for payload in [
-        json!({"username":"x", "email":"valid@example.com", "password":"Str0ngPassword"}),
-        json!({"username":"ValidUser", "email":"not-an-email", "password":"Str0ngPassword"}),
-        json!({"username":"ValidUser", "email":"valid@example.com", "password":"alllowercase"}),
+        platform_testkit::sign_up_body("x", "valid@example.com", "Str0ngPassword"),
+        platform_testkit::sign_up_body("ValidUser", "not-an-email", "Str0ngPassword"),
+        platform_testkit::sign_up_body("ValidUser", "valid@example.com", "alllowercase"),
     ] {
         let response = app
             .clone()

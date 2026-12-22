@@ -58,7 +58,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
 pub(crate) fn body_for(title: &str) -> Option<String> {
     let body = match title {
         "Account Settings" => r#"<div id="account-form" data-view="account"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>Loading account profile…</div></div>"#.to_string(),
-        "Security Dashboard" => contract_gap("Session security", "Session listing and revocation endpoints are not yet present in the game gateway.", "/account/settings", "Review account profile"),
+        "Security Dashboard" => r#"<div data-view="security"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{account.sign_in.loading}}</div></div>"#.to_string(),
         "2FA Setup" => contract_gap("Two-factor authentication", "A 2FA enrollment and recovery-code contract is required before this control can safely be activated.", "/account/security", "Return to security"),
         "Email Verification" => contract_gap("Email verification", "The current account API exposes profile data but does not expose verification delivery or confirmation endpoints.", "/account/settings", "Return to account"),
         "Password Recovery" => contract_gap("Password change", "The gateway does not yet publish an authenticated password-change contract.", "/account/security", "Return to security"),

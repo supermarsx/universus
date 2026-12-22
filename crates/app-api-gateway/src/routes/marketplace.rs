@@ -194,6 +194,9 @@ fn refuse(error: MarketError) -> Rejection {
         |status: StatusCode| (status, Json(json!({ "success": false, "error": &message })));
     match error {
         MarketError::NotFound(_) => not_found(&message),
+        MarketError::EmailUnverified => {
+            crate::auth_guard::refusal(StatusCode::FORBIDDEN, "email_unverified", &message)
+        }
         MarketError::Forbidden(_) => refusal(StatusCode::FORBIDDEN).into_response(),
         MarketError::Invalid(_) => bad_request(&message),
         MarketError::Conflict(_)

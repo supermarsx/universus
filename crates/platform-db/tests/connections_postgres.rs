@@ -766,6 +766,7 @@ async fn second_universe(world: &World) -> (i64, Player) {
         .unwrap();
     assert_eq!(account.universe_id, Some(id));
     let user_id = account.id.parse::<i32>().unwrap();
+    platform_testkit::verify_address(&world.client, user_id).await;
     let coordinates = world.attacker.coordinates;
     let planet_id = world
         .client

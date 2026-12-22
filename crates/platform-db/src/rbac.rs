@@ -8,11 +8,14 @@ mod access;
 mod action;
 mod audit_log;
 mod host;
+mod provider_roles;
 mod roles;
 
 pub use access::*;
 pub use action::*;
 pub use audit_log::*;
+pub(crate) use provider_roles::remove_provider_roles;
+pub use provider_roles::{ProviderRoles, PROVIDER_ROLE_HOURS};
 pub use roles::*;
 
 use crate::PrivacyError;

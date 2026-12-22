@@ -1,0 +1,52 @@
+# A disposable authentik for run.sh. Nothing here is for real use: the accounts
+# in blueprint.yaml are invented, the data is in memory and the port is open on
+# this machine only.
+name: universus-id2
+
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+  environment: &settings
+    AUTHENTIK_SECRET_KEY: ${ID2_AUTHENTIK_KEY:?run.sh sets it}
+    AUTHENTIK_POSTGRESQL__HOST: database
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${ID2_DATABASE_PASSWORD:?run.sh sets it}
+    AUTHENTIK_WEB__BASE_URL: http://127.0.0.1:${ID2_AUTHENTIK_PORT:?run.sh sets it}
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    ID2_CLIENT_SECRET: ${ID2_CLIENT_SECRET:?run.sh sets it}
+    ID2_CERTIFICATE: ${ID2_CERTIFICATE:?run.sh sets it}
+    ID2_CERTIFICATE_KEY: ${ID2_CERTIFICATE_KEY:?run.sh sets it}
+    ID2_PASSWORD: ${ID2_PASSWORD:?run.sh sets it}
+    ID2_RETURN_ADDRESS: ${ID2_RETURN_ADDRESS:?run.sh sets it}
+  volumes:
+    - ./blueprint.yaml:/blueprints/universus/blueprint.yaml:ro
+  networks: [login]
+  depends_on:
+    database:
+      condition: service_healthy
+
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${ID2_DATABASE_PASSWORD}
+    tmpfs: [/var/lib/postgresql/data]
+    networks: [login]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authentik"]
+      interval: 2s
+      retries: 30
+  server:
+    <<: *authentik
+    command: server
+    ports: ["127.0.0.1:${ID2_AUTHENTIK_PORT}:9000"]
+  worker:
+    <<: *authentik
+    command: worker
+
+networks:
+  login: {}

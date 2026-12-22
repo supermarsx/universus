@@ -669,6 +669,7 @@ mod tests {
             proof_age_seconds: Some(proof_age),
             second_factor_verified: true,
             second_factor_enrolled: true,
+            conditions: Default::default(),
         };
         router()
             .layer(Extension(Some(database.clone())))

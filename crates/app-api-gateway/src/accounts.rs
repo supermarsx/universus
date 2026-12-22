@@ -18,12 +18,12 @@ use platform_auth::{
     Claims, LiveSession, SecretKeyring, SessionLookup,
 };
 use platform_db::{
-    AccountCreateError, AccountCreateInput, AccountRow, AuthActionPurpose, AuthAttemptScope,
-    AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy, AuthSessionCreateInput,
-    AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView, AuthThrottlePolicy,
-    AuthThrottleStatus, CommunicationEvidenceKey, Database, DirectoryError,
-    RegistrationUniverseError, ReservationError, Shard, ShardConnection, ShardRouter,
-    REGISTRATION_TIMEOUT,
+    AccountCreateError, AccountCreateInput, AccountRow, AuthActionPurpose, AuthAttemptCount,
+    AuthAttemptScope, AuthPrincipal, AuthRefreshRotateInput, AuthRegistrationThrottlePolicy,
+    AuthSessionCreateInput, AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView,
+    AuthThrottlePolicy, AuthThrottleStatus, CommunicationEvidenceKey, Database, DirectoryError,
+    RegistrationDetails, RegistrationUniverseError, ReservationError, Shard, ShardConnection,
+    ShardRouter, REGISTRATION_TIMEOUT,
 };
 
 /// How long a shard may take to look up a session.
@@ -366,7 +366,7 @@ impl SessionSecurityConfig {
         self.digest_labelled("recovery-code", &format!("{account_id}:{normalized_code}"))
     }
 
-    fn digest_labelled(&self, label: &str, value: &str) -> Vec<u8> {
+    pub(crate) fn digest_labelled(&self, label: &str, value: &str) -> Vec<u8> {
         platform_auth::keyed_metadata_digest(
             &self.digest_key,
             format!("{label}:{value}").as_bytes(),
@@ -616,6 +616,64 @@ impl AccountRepository {
         }
     }
 
+    /// The database that all shards share. Sign-ins under way at a provider and
+    /// used challenges are there.
+    pub fn directory(&self) -> Result<&Database, AuthSessionError> {
+        match &self.backend {
+            AccountBackend::Postgres(sharded) => Ok(sharded.router.directory()),
+            _ => self.durable(),
+        }
+    }
+
+    /// The account an identity of a provider signs in to, with its repository.
+    pub async fn for_provider_identity(
+        &self,
+        issuer: &str,
+        subject: &str,
+    ) -> Result<Option<(Self, String)>, AuthSessionError> {
+        let person = (issuer.to_string(), subject.to_string());
+        let on_shard = self
+            .for_secret(move |database| {
+                let (issuer, subject) = person.clone();
+                async move {
+                    database
+                        .provider_identity_account(&issuer, &subject)
+                        .await
+                        .map(|account| account.is_some())
+                }
+            })
+            .await?;
+        let account = on_shard
+            .durable()?
+            .provider_identity_account(issuer, subject)
+            .await
+            .map_err(AuthSessionError::Database)?;
+        Ok(account.map(|account| (on_shard, account)))
+    }
+
+    pub async fn use_challenge(
+        &self,
+        digest: &[u8],
+        keep_seconds: i64,
+    ) -> Result<bool, AuthSessionError> {
+        self.directory()?.use_challenge(digest, keep_seconds).await
+    }
+
+    /// How far attempts have come. The in-memory repository does not say.
+    pub async fn auth_attempt_count(
+        &self,
+        scope: AuthAttemptScope,
+        digest: &[u8],
+        window_seconds: i64,
+    ) -> Result<AuthAttemptCount, AuthSessionError> {
+        if !self.is_durable() {
+            return Ok(AuthAttemptCount::default());
+        }
+        self.attempts_database(scope)?
+            .auth_attempt_count(scope, digest, window_seconds)
+            .await
+    }
+
     /// Limits per client address or email address hold for all shards together.
     /// Limits per account number must not: every shard has its own number 5.
     fn attempts_database(&self, scope: AuthAttemptScope) -> Result<&Database, AuthSessionError> {
@@ -625,7 +683,9 @@ impl AccountRepository {
                 AuthAttemptScope::Account
                 | AuthAttemptScope::RegistrationIp
                 | AuthAttemptScope::RecoveryIp
-                | AuthAttemptScope::RecoveryAccount,
+                | AuthAttemptScope::RecoveryAccount
+                | AuthAttemptScope::Ip
+                | AuthAttemptScope::OauthIp,
             ) => Ok(sharded.router.directory()),
             _ => self.durable(),
         }
@@ -662,9 +722,21 @@ impl AccountRepository {
         input: AccountCreateInput,
         universe_id: Option<i64>,
     ) -> Result<(Self, AccountRow), RegistrationError> {
+        self.register_with(input, universe_id, RegistrationDetails::default())
+            .await
+    }
+
+    /// [`Self::register`] with what the person confirmed and the provider they
+    /// came from.
+    pub async fn register_with(
+        &self,
+        input: AccountCreateInput,
+        universe_id: Option<i64>,
+        details: RegistrationDetails,
+    ) -> Result<(Self, AccountRow), RegistrationError> {
         let Some(router) = self.several_shards() else {
             return self
-                .create_here(input, universe_id)
+                .create_here(input, universe_id, &details)
                 .await
                 .map(|account| (self.clone(), account));
         };
@@ -692,7 +764,7 @@ impl AccountRepository {
                 })?;
             let created = tokio::time::timeout(
                 REGISTRATION_TIMEOUT,
-                accounts.create_here(input, Some(universe_id)),
+                accounts.create_here(input, Some(universe_id), &details),
             )
             .await
             .unwrap_or_else(|_| Err(RepositoryError::Storage("shard too slow".to_string()).into()));
@@ -721,6 +793,7 @@ impl AccountRepository {
         &self,
         input: AccountCreateInput,
         universe_id: Option<i64>,
+        details: &RegistrationDetails,
     ) -> Result<AccountRow, RegistrationError> {
         match &self.backend {
             AccountBackend::Postgres(_) => {
@@ -733,7 +806,7 @@ impl AccountRepository {
                     return Err(RepositoryError::Duplicate.into());
                 }
                 database
-                    .register_account_in_universe(input, universe_id)
+                    .register_account_with(input, universe_id, details)
                     .await
                     .map_err(|error| match error {
                         AccountCreateError::Duplicate => RepositoryError::Duplicate.into(),
@@ -749,6 +822,9 @@ impl AccountRepository {
                         }
                     })
             }
+            AccountBackend::Memory(_) if details.provider.is_some() => Err(
+                RepositoryError::Unavailable("this function needs PostgreSQL".to_string()).into(),
+            ),
             AccountBackend::Memory(memory) => {
                 let input = input.normalized();
                 let normalized_username = input.username.to_ascii_lowercase();
@@ -947,6 +1023,7 @@ impl AccountRepository {
                     proof_age_seconds: Some(now.saturating_sub(session.authenticated_at_unix)),
                     second_factor_verified: false,
                     second_factor_enrolled: false,
+                    conditions: Default::default(),
                 }))
             }
             AccountBackend::Unavailable(message) => {
@@ -1688,6 +1765,8 @@ pub async fn validate_runtime_configuration() -> Result<(), String> {
     SessionSecurityConfig::from_environment()?;
     IdentityKeys::from_environment()?;
     platform_auth::TrustedProxies::from_env()?;
+    crate::providers::SignInProviders::from_environment()?;
+    crate::terms::TermsSettings::from_environment()?.warn_operator();
     let shards = ShardSettings::from_environment()?;
     match Database::try_from_env()? {
         Some(database) => {

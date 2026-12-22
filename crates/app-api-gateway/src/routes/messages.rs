@@ -83,6 +83,9 @@ pub(super) fn refuse(error: MessagingError) -> Rejection {
         MessagingError::BlockedByYou
         | MessagingError::Conflict(_)
         | MessagingError::IdempotencyConflict => conflict(&message),
+        MessagingError::EmailUnverified => {
+            crate::auth_guard::refusal(StatusCode::FORBIDDEN, "email_unverified", &message)
+        }
         MessagingError::Restricted => (
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": message })),

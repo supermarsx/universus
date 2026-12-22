@@ -4,6 +4,7 @@
 #[path = "support/signed_in.rs"]
 mod signed_in;
 
+use app_api_gateway::authorization::{ActorPolicy, ROUTE_AUTHORIZATION};
 use axum::http::StatusCode;
 use platform_testkit::TestDatabase;
 use serde_json::{json, Value};
@@ -20,8 +21,7 @@ fn visitor() -> Actor {
 }
 
 fn registration(name: &str, universe_id: Option<i64>) -> Value {
-    let mut body = json!({"username": name, "email": format!("{name}@example.com"),
-                          "password": PASSWORD});
+    let mut body = platform_testkit::sign_up_body(name, &format!("{name}@example.com"), PASSWORD);
     if let Some(universe_id) = universe_id {
         body["universeId"] = universe_id.into();
     }
@@ -59,12 +59,25 @@ async fn maintenance_blocks_play_and_not_staff_or_account_routes() {
         "/api/universe",
         "/api/auth/me",
         "/api/auth/sessions",
+        "/api/auth/conditions",
+        "/api/auth/oauth/links",
         "/api/users/me",
         "/api/privacy/requests",
         "/api/privacy/consents",
     ] {
         let (status, body) = call(&app, "GET", uri, &ada, None).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    }
+
+    for (uri, body) in [
+        (
+            "/api/auth/terms",
+            json!({"acceptTerms": true, "confirmAge": true}),
+        ),
+        ("/api/auth/email/verification", json!({})),
+    ] {
+        let (status, answer) = call(&app, "POST", uri, &ada, Some(body)).await;
+        assert!(status.is_success(), "{uri}: {answer}");
     }
 
     // Nobody signs up, but those who have an account sign in and out.
@@ -117,8 +130,9 @@ async fn a_player_chooses_the_universe_and_a_closed_one_refuses() {
     let register = |name: &'static str, wanted| {
         let app = app.clone();
         async move {
-            let body = Some(registration(name, wanted));
-            call(&app, "POST", "/api/auth/register", &visitor(), body).await
+            let (app, visitor) = (&app, &visitor());
+            let send = move |body| call(app, "POST", "/api/auth/register", visitor, Some(body));
+            platform_testkit::solving_challenges(registration(name, wanted), send).await
         }
     };
     let (status, answer) = register("Refused", Some(1)).await;
@@ -194,5 +208,78 @@ async fn every_state_that_stops_play_has_its_code() {
         let (status, answer) = call(&app, "GET", "/api/planets", &ada, None).await;
         assert_eq!(status, expected, "{state}: {answer}");
         assert_eq!(answer["code"], code, "{state}");
+    }
+}
+
+/// Every route of play there is, so that a new one cannot be forgotten. A player
+/// is refused before the route looks at anything.
+#[tokio::test]
+async fn no_route_of_play_is_open_while_the_universe_is_not() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let sql = db.client().await;
+    let routes: Vec<_> = ROUTE_AUTHORIZATION
+        .iter()
+        .filter(|rule| {
+            rule.policy == ActorPolicy::Player
+                || matches!(rule.policy, ActorPolicy::SelfOrAdminPath { .. })
+        })
+        // Signing in and out, privacy requests, the list that shows the state
+        // and the account itself.
+        .filter(|rule| {
+            !["/api/auth/", "/api/privacy/", "/api/universe"]
+                .iter()
+                .any(|open| rule.path.starts_with(open))
+                && rule.path != "/api/users/me"
+        })
+        .collect();
+    for part in [
+        "/api/moons",
+        "/api/marketplace/",
+        "/api/messages",
+        "/api/missiles",
+        "/api/player-blocks",
+        "/api/player-reports",
+        "/api/alliance/treasury/",
+        "/api/planets/:planet_id/abandon",
+    ] {
+        assert!(
+            routes.iter().any(|rule| rule.path.starts_with(part)),
+            "{part}"
+        );
+    }
+    for (state, expected, code) in [
+        ("closed", StatusCode::FORBIDDEN, "universe_closed"),
+        (
+            "maintenance",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "universe_maintenance",
+        ),
+    ] {
+        sql.execute(
+            "UPDATE universes SET state = $1::TEXT,
+                    maintenance_started_at = CASE WHEN $1::TEXT = 'maintenance' THEN now() END
+             WHERE id = 1",
+            &[&state],
+        )
+        .await
+        .unwrap();
+        for rule in &routes {
+            let uri = rule
+                .path
+                .split('/')
+                .map(|segment| match segment {
+                    ":user_id" => ada.id.to_string(),
+                    segment if segment.starts_with(':') => "1".to_string(),
+                    segment => segment.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            let body = (rule.method != "GET").then(|| json!({}));
+            let (status, answer) = call(&app, rule.method, &uri, &ada, body).await;
+            assert_eq!(status, expected, "{} {uri}: {answer}", rule.method);
+            assert_eq!(answer["code"], code, "{} {uri}", rule.method);
+        }
     }
 }

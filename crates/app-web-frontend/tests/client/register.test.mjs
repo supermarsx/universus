@@ -24,12 +24,13 @@ async function signUp(refusal, universes) {
   const field = { hidden: true };
   let submit;
   const form = {
-    elements: { username: { value: 'Raider' }, email: { value: 'r@example.test' }, password: { value: 'Str0ng-Password' }, password_confirm: { value: 'Str0ng-Password' }, universe: select },
+    dataset: {},
+    elements: { accept_terms: { checked: true }, confirm_age: { checked: true }, username: { value: 'Raider' }, email: { value: 'r@example.test' }, password: { value: 'Str0ng-Password' }, password_confirm: { value: 'Str0ng-Password' }, universe: select },
     addEventListener: (_, listener) => { submit = listener; }
   };
   const seen = { lists: 0, sent: null, feedback: null, result: null };
   const helpers = {
-    $: (selector) => (selector === '[data-universe]' ? field : {}),
+    $: (selector) => (selector === '[data-universe]' ? field : { dataset: {} }),
     $$: () => [],
     t: (key) => key,
     escapeHtml: String,
@@ -41,9 +42,10 @@ async function signUp(refusal, universes) {
     feedback: (_, text) => { seen.feedback = text; },
     withButtonLock: (_, task) => { seen.done = task(); return seen.done; },
     captureApi: async () => { seen.lists += 1; return { ok: true, value: universes }; },
-    api: async (_, { body }) => { seen.sent = body; throw Object.assign(new Error('from the API'), { status: 409, code: refusal }); },
+    api: async (path, { body } = {}) => {
+      if (path === '/api/auth/options') return { providers: [], terms: { version: 'v3', minimumAge: 16, termsUrl: '/terms', privacyUrl: '/privacy-policy' } }; seen.sent = body; throw Object.assign(new Error('from the API'), { status: 409, code: refusal }); },
     document: { createElement: () => ({ setAttribute() {}, focus() {} }) },
-    window: {},
+    window: globalThis,
     // Node.js has BroadcastChannel, and an open one keeps it running.
     globalThis: {}
   };
@@ -61,6 +63,9 @@ test('a taken name leaves the choice of universe alone', async () => {
   assert.equal(seen.feedback, 'public.register.taken');
   assert.deepEqual(seen.offered, ['1', '2']);
   assert.equal(seen.sent.universeId, 1);
+  // Two boxes, and what the page showed beside them.
+  const { acceptTerms, confirmAge, termsVersion, minimumAge } = seen.sent;
+  assert.deepEqual([acceptTerms, confirmAge, termsVersion, minimumAge], [true, true, 'v3', 16]);
 });
 
 test('a universe that takes nobody is named as the reason and not offered again', async () => {

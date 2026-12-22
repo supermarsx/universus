@@ -26,9 +26,11 @@ mod docker;
 pub mod migrations;
 pub mod report;
 mod server;
+mod sign_up;
 
 pub use database::{grant_staff_role, TestDatabase};
 pub use server::{TestServer, CONTAINER_ENV};
+pub use sign_up::{sign_up_body, solve_challenge, solving_challenges, verify_address};
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 

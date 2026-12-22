@@ -16,6 +16,7 @@ use axum::http::{
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
+use crate::provider_sign_in;
 use crate::session::{
     add_cookies, bearer_value, client_address, expired_session_cookies,
     session_cookies_for_response,
@@ -24,7 +25,7 @@ use crate::AppState;
 
 /// How long an API request may take. The browser waits a little longer, so
 /// that it gets this answer rather than its own.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Exports can be large.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -110,6 +111,10 @@ pub(crate) async fn gateway_proxy_handler(
     if let Some(value) = bearer.as_deref() {
         request = request.bearer_auth(value);
     }
+    // The secret of a sign-in at a provider goes between cookie and header.
+    if let Some(secret) = provider_sign_in::secret_for(&path, &headers) {
+        request = request.header(platform_auth::SIGN_IN_BROWSER_HEADER, secret);
+    }
     if !body.is_empty() {
         request = request.body(body);
     }
@@ -157,6 +162,10 @@ pub(crate) async fn gateway_proxy_handler(
         }
     }
     add_cookies(&mut response, session_cookies);
+    add_cookies(
+        &mut response,
+        provider_sign_in::cookie_from(&upstream_headers, state.secure_cookies),
+    );
     response
 }
 

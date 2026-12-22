@@ -49,6 +49,7 @@ pub async fn sign_in_with_hash(
         .await
         .unwrap();
     let id: i32 = account.id.parse().unwrap();
+    platform_testkit::verify_address(&db.client().await, id).await;
     if role != "player" {
         db.grant_staff_role(id, role).await;
     }

@@ -18,6 +18,29 @@ pub const REFRESH_COOKIE: &str = "universus_refresh";
 pub const ACCESS_TOKEN_HEADER: &str = "x-universus-access-token";
 pub const REFRESH_TOKEN_HEADER: &str = "x-universus-refresh-token";
 
+/// Browser cookie that ties a sign-in at another site to this browser, and the
+/// header in which the site's proxy hands it on, in both directions.
+pub const SIGN_IN_COOKIE: &str = "universus_oauth";
+pub const SIGN_IN_BROWSER_HEADER: &str = "x-universus-oauth-browser";
+
+/// Which terms and which minimum age a person confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedTerms {
+    pub version: String,
+    pub minimum_age: i32,
+}
+
+/// What may be missing before an account can go on playing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountConditions {
+    /// The address was not verified in time.
+    pub verification_overdue: bool,
+    /// The newest acceptance, if there is one.
+    pub accepted_terms: Option<AcceptedTerms>,
+}
+
 /// What the session store knows about a live session right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +56,8 @@ pub struct LiveSession {
     pub second_factor_verified: bool,
     /// The account has a confirmed second factor.
     pub second_factor_enrolled: bool,
+    #[serde(default)]
+    pub conditions: AccountConditions,
 }
 
 impl LiveSession {
@@ -316,6 +341,7 @@ mod tests {
             proof_age_seconds: Some(30),
             second_factor_verified: false,
             second_factor_enrolled: false,
+            conditions: AccountConditions::default(),
         }
     }
 
@@ -416,6 +442,7 @@ mod tests {
             (
                 LiveSession {
                     second_factor_enrolled: true,
+                    conditions: AccountConditions::default(),
                     ..live()
                 },
                 recent,

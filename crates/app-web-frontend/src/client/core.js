@@ -75,6 +75,15 @@
     window.location.assign(address);
   }
 
+  /** Refusals of play until the player has done something about the account. */
+  const CONDITION_CODES = ['terms_acceptance_required', 'verification_required'];
+
+  /** Account pages stay: privacy and logging out never depend on conditions. */
+  function openConditions() {
+    if (!document.body.classList.contains('app') || window.location.pathname.startsWith('/account/')) return;
+    leaveSession(`/conditions?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`);
+  }
+
   function sessionEnded() {
     const here = `${window.location.pathname}${window.location.search}`;
     leaveSession(`/login?ended=1&next=${encodeURIComponent(here)}`);
@@ -124,7 +133,10 @@
         const code = response.status === 504 && changes ? 'timeout_change' : payload?.code;
         // Other pages than those of the account make no sense until it opens.
         if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
-        throw requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')));
+        if (CONDITION_CODES.includes(code)) openConditions();
+        const error = requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')));
+        error.challenge = payload?.challenge;
+        throw error;
       }
       return payload && Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
     } catch (error) {

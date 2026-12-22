@@ -612,10 +612,27 @@ async fn email_taken(
         .get("taken"))
 }
 
+/// For an account whose provider has checked its address.
+pub(crate) async fn mark_address_verified(
+    transaction: &tokio_postgres::Transaction<'_>,
+    universe_id: i64,
+    user_id: i32,
+    email: &str,
+    key: &CommunicationEvidenceKey,
+) -> Result<(), AuthSessionError> {
+    let owner = TokenOwner {
+        user_id,
+        universe_id,
+        current_email: email.to_string(),
+        target_email: email.to_string(),
+    };
+    mark_email_verified(transaction, &owner, email, key).await
+}
+
 /// Marks the address as verified and records the evidence that
 /// `resolve_verified_communication_contact` requires before it delivers.
 async fn mark_email_verified(
-    transaction: &Transaction<'_>,
+    transaction: &tokio_postgres::Transaction<'_>,
     owner: &TokenOwner,
     email: &str,
     key: &CommunicationEvidenceKey,

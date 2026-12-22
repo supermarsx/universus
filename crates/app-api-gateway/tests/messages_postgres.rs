@@ -226,3 +226,19 @@ async fn refusals_have_the_right_status() {
         assert_eq!(error, "Messages are unavailable");
     }
 }
+
+#[tokio::test]
+async fn an_unverified_player_is_told_why_nothing_is_sent() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    sign_in(&db, "Ben", "player").await;
+    db.client()
+        .await
+        .execute("UPDATE users SET email_verified = FALSE", &[])
+        .await
+        .unwrap();
+    let (status, answer) = call(&app, "POST", SEND, &anna, letter("k1", "ben")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["code"], "email_unverified");
+}

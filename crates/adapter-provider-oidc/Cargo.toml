@@ -1,0 +1,32 @@
+[package]
+name = "adapter-provider-oidc"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# A provider on this machine, for tests of this crate and its callers. Never
+# enable it in a service that is deployed.
+fake = ["dep:axum"]
+
+[dependencies]
+axum = { workspace = true, optional = true }
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+ring = "0.17"
+serde = { workspace = true, features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { workspace = true, features = ["net"] }
+url = "2"
+zeroize = "1.8"
+
+[dev-dependencies]
+# The crate's own fake, so that plain `cargo test` runs every test.
+adapter-provider-oidc = { path = ".", features = ["fake"] }
+axum = { workspace = true }
+base64 = "0.22"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
