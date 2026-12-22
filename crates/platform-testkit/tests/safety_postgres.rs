@@ -167,3 +167,34 @@ async fn a_second_server_is_separate_and_ends_with_its_owner() {
     assert!(listed.status.success());
     assert!(listed.stdout.is_empty(), "container was left behind");
 }
+
+/// ADM-016: every test runs the services as production does, so that a service
+/// that needs more than its rights fails here.
+#[tokio::test]
+async fn services_sign_in_without_owning_the_tables() {
+    let db = TestDatabase::create().await;
+    let (service, connection) =
+        tokio_postgres::connect(&db.connection_url(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    let row = service
+        .query_one(
+            "SELECT current_user::TEXT, pg_has_role('universus_app', 'MEMBER'),
+                    (SELECT COUNT(*) FROM pg_tables
+                     WHERE schemaname = 'public' AND tableowner = current_user)",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "universus_service");
+    assert!(row.get::<_, bool>(1));
+    assert_eq!(row.get::<_, i64>(2), 0);
+    for refused in [
+        "UPDATE staff_audit_log SET reason = 'nothing'",
+        "ALTER TABLE staff_audit_log DISABLE TRIGGER ALL",
+        "SET session_replication_role = replica",
+    ] {
+        assert!(service.batch_execute(refused).await.is_err(), "{refused}");
+    }
+}

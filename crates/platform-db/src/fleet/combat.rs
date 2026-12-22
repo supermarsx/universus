@@ -16,7 +16,7 @@ use tokio_postgres::Transaction;
 
 use super::arrival::{set_fleet_cargo, take_points};
 use super::moon_hooks::raze_moon;
-use super::notices::{notify_player, Notice, NoticeSubject};
+use super::notices::{try_notify_player, Notice, NoticeSubject};
 use super::types::{
     cargo_that_fits, db_error_text, derive_phase_seed, hold_of, location_table_and_id,
     mission_target_json, short_phase_seed, ArrivalDisposition, ClaimedMission, LocationState,
@@ -219,7 +219,7 @@ pub(crate) async fn resolve_combat_arrival(
     }
 
     for (user_id, role) in [(mission.user_id, "attacker"), (target.owner_id, "defender")] {
-        notify_player(
+        try_notify_player(
             transaction,
             Notice {
                 user_id,
@@ -239,8 +239,7 @@ pub(crate) async fn resolve_combat_arrival(
                 }),
             },
         )
-        .await
-        .map_err(|error| error.to_string())?;
+        .await?;
     }
     if let Some(group_id) = mission.acs_group_id {
         transaction

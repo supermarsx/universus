@@ -10,6 +10,9 @@ use crate::{run_isolated, TestServer};
 pub struct TestDatabase {
     server: Arc<TestServer>,
     name: String,
+    /// Made from the migrated template, so that the role of the services has
+    /// its rights. Upgrade tests start without them.
+    migrated: bool,
 }
 
 impl TestDatabase {
@@ -23,8 +26,12 @@ impl TestDatabase {
         TestServer::shared().await.create_empty_database().await
     }
 
-    pub(crate) fn new(server: Arc<TestServer>, name: String) -> Self {
-        Self { server, name }
+    pub(crate) fn new(server: Arc<TestServer>, name: String, migrated: bool) -> Self {
+        Self {
+            server,
+            name,
+            migrated,
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -35,7 +42,8 @@ impl TestDatabase {
         &self.server
     }
 
-    /// A raw connection. It is driven by the calling runtime.
+    /// A raw connection as the owner of the tables, for preparing and looking.
+    /// It is driven by the calling runtime.
     pub async fn client(&self) -> Client {
         self.server
             .connect(&self.name)
@@ -49,9 +57,14 @@ impl TestDatabase {
         Database::from_database_url(&self.connection_url()).expect("disposable database pool")
     }
 
-    /// For handing to a service process or configuration under test.
+    /// For handing to a service process or configuration under test. It signs in
+    /// as services do in production, not as the owner of the tables.
     pub fn connection_url(&self) -> String {
-        self.server.url(&self.name)
+        if self.migrated {
+            self.server.service_url(&self.name)
+        } else {
+            self.server.url(&self.name)
+        }
     }
 
     /// Apply every step that is not applied yet, with `migrate-db.sh`.

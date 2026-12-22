@@ -14,6 +14,7 @@ pub const CONTAINER_ENV: &str = "UNIVERSUS_TESTKIT_CONTAINER";
 
 const TEMPLATE: &str = "universus_template";
 const NAME_PREFIX: &str = "universus_test_";
+const SERVICE_ROLE: &str = "universus_service";
 
 /// A PostgreSQL server that exists only for tests.
 pub struct TestServer {
@@ -123,6 +124,15 @@ impl TestServer {
         )
     }
 
+    /// As a service in production: a login role that is a member of
+    /// `universus_app` and owns nothing.
+    pub(crate) fn service_url(&self, database: &str) -> String {
+        format!(
+            "postgres://{SERVICE_ROLE}:{}@{}/{database}",
+            self.password, self.address
+        )
+    }
+
     /// Open a verified connection. Every connection this crate makes for its
     /// own work comes through here, so the checks cannot be bypassed.
     pub(crate) async fn connect(&self, database: &str) -> Result<Client> {
@@ -162,8 +172,16 @@ impl TestServer {
         })?;
         self.migrate_blocking(TEMPLATE, None)?;
         run_isolated(async {
-            // Copying needs a template nobody is connected to.
             let admin = self.connect("postgres").await?;
+            execute(
+                &admin,
+                &format!(
+                    "CREATE ROLE {SERVICE_ROLE} LOGIN PASSWORD '{}' IN ROLE universus_app",
+                    self.password
+                ),
+            )
+            .await?;
+            // Copying needs a template nobody is connected to.
             execute(
                 &admin,
                 &format!("ALTER DATABASE {TEMPLATE} ALLOW_CONNECTIONS false"),
@@ -273,7 +291,7 @@ impl TestServer {
         if let Err(error) = created {
             panic!("create disposable database: {error}");
         }
-        TestDatabase::new(self.clone(), name)
+        TestDatabase::new(self.clone(), name, template == TEMPLATE)
     }
 
     /// Remove a database. Refused unless this process created it on this server

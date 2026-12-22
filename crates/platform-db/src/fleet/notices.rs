@@ -3,7 +3,9 @@
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
-use super::types::{map_fleet_db_error, mission_target_json, ClaimedMission, FleetWriteError};
+use super::types::{
+    db_error_text, map_fleet_db_error, mission_target_json, ClaimedMission, FleetWriteError,
+};
 use crate::{notify, DbResult, NotificationInput, NotifyError};
 
 #[allow(clippy::too_many_arguments)]
@@ -92,6 +94,30 @@ pub(crate) async fn notify_player(
         NotifyError::Database(error) => map_fleet_db_error(error),
         other => FleetWriteError::Database(other.to_string()),
     })
+}
+
+/// Like [`notify_player`], for what must stand even if nobody can be told of it.
+/// A failure is logged and undone alone.
+pub(crate) async fn try_notify_player(
+    transaction: &Transaction<'_>,
+    notice: Notice<'_>,
+) -> DbResult<()> {
+    let kind = notice.kind;
+    transaction
+        .batch_execute("SAVEPOINT tell_player")
+        .await
+        .map_err(db_error_text)?;
+    if let Err(error) = notify_player(transaction, notice).await {
+        tracing::error!(kind, %error, "a player was not told");
+        transaction
+            .batch_execute("ROLLBACK TO SAVEPOINT tell_player")
+            .await
+            .map_err(db_error_text)?;
+    }
+    transaction
+        .batch_execute("RELEASE SAVEPOINT tell_player")
+        .await
+        .map_err(db_error_text)
 }
 
 /// Tell the owner how a mission went. `facts` is added to the event and target.

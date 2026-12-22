@@ -1922,3 +1922,95 @@ async fn mutes_and_the_chat_log_act_on_the_real_chat() {
     assert!(shown.lines.is_empty(), "{shown:?}");
     site.change(&decide, &moderator, removed()).await;
 }
+
+/// The frames of one open window: events by type, and the close code.
+struct Window(
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+);
+
+impl Window {
+    async fn open(address: std::net::SocketAddr, token: &str) -> Self {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+            let bearer = format!("Bearer {token}").parse().unwrap();
+            request.headers_mut().insert("authorization", bearer);
+            match tokio_tungstenite::connect_async(request).await {
+                Ok((stream, _)) => return Self(stream),
+                // The gateway takes a moment to find its place in the journal.
+                Err(error) if std::time::Instant::now() > until => panic!("{error}"),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+            }
+        }
+    }
+
+    /// What arrives within some seconds, until `wanted` has come.
+    async fn wait_for(&mut self, wanted: &str) -> Vec<String> {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let mut heard = Vec::new();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !heard.iter().any(|event| event == wanted) {
+                match self.0.next().await {
+                    Some(Ok(Message::Text(text))) => {
+                        let frame: Value = serde_json::from_str(&text).unwrap();
+                        if let Some(event) = frame["event"].as_str() {
+                            let event: Value = serde_json::from_str(event).unwrap();
+                            heard.push(event["eventType"].as_str().unwrap().to_string());
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        let code = frame.map_or(0, |frame| u16::from(frame.code));
+                        heard.push(format!("closed {code}"));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => break,
+                }
+            }
+        })
+        .await;
+        heard
+    }
+}
+
+/// CHT-010, ACT-002, RTM-006: what staff decide reaches the open window.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mute_and_a_ban_reach_an_open_window_within_seconds() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let (ada, bob) = (site.player("Ada").await, site.player("Bob").await);
+    let realtime = app_realtime_gateway::build_gateway(site.db.database(), None)
+        .await
+        .unwrap();
+    let server =
+        axum::Server::bind(&([127, 0, 0, 1], 0).into()).serve(realtime.into_make_service());
+    let address = server.local_addr();
+    tokio::spawn(server);
+    let mut hers = Window::open(address, &ada.token).await;
+    let mut his = Window::open(address, &bob.token).await;
+
+    let user = |action: &str| format!("POST /api/admin/users/{}/{action}", ada.id);
+    let ends = json!({"endsAtUnix": now() + 600});
+    site.change(&user("mute"), &boss, ends.clone()).await;
+    let heard = hers.wait_for("chat.mute_changed").await;
+    assert!(
+        heard.contains(&"chat.mute_changed".to_string()),
+        "{heard:?}"
+    );
+    site.change(&user("unmute"), &boss, json!({})).await;
+    let heard = hers.wait_for("chat.mute_changed").await;
+    assert!(
+        heard.contains(&"chat.mute_changed".to_string()),
+        "{heard:?}"
+    );
+
+    site.change(&user("block"), &boss, ends).await;
+    let heard = hers.wait_for("closed 1008").await;
+    assert_eq!(
+        heard.last().map(String::as_str),
+        Some("closed 1008"),
+        "{heard:?}"
+    );
+    assert!(his.wait_for("anything").await.is_empty());
+}

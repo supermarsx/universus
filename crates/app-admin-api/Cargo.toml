@@ -22,6 +22,8 @@ app-admin-web = { path = "../app-admin-web" }
 app-api-gateway = { path = "../app-api-gateway" }
 app-bot-api = { path = "../app-bot-api" }
 app-realtime-gateway = { path = "../app-realtime-gateway" }
+futures-util = "0.3"
+tokio-tungstenite = "0.20"
 hyper = "0.14"
 tokio-postgres = "0.7"
 reqwest = { version = "0.11", default-features = false }
