@@ -1331,8 +1331,6 @@ async fn database_ready(database: &Database) -> Result<(), String> {
     database.gameplay_repository_ready().await
 }
 
-/// The directory and at least one shard work. A single stopped shard must not
-/// take the gateway away from the players of the others.
 /// Tells the admin site which sign-in providers there are. Signing in works
 /// without it, so an outage is only logged.
 async fn report_providers(router: &ShardRouter) {
@@ -1359,6 +1357,8 @@ async fn report_providers(router: &ShardRouter) {
     }
 }
 
+/// The directory and at least one shard work. A single stopped shard must not
+/// take the gateway away from the players of the others.
 async fn shards_ready(router: &ShardRouter) -> Result<(), String> {
     let in_time = |work| async move {
         tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, work)

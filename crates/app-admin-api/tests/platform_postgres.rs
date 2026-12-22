@@ -227,6 +227,23 @@ async fn a_change_never_overwrites_a_later_one_unseen() {
         site.call(patch, &ada, set(&format!("z{round}"), KEY, "4"))
             .await;
     }
+
+    // Needs no right, but an open admin session and a role.
+    let route = "GET /api/admin/revision";
+    site.run("DELETE FROM staff_sessions").await;
+    let (status, answer) = site.call(route, &ada, Value::Null).await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (403, &json!("admin_session_required"))
+    );
+    site.run(
+        "DELETE FROM staff_role_grants WHERE user_id =
+            (SELECT id FROM users WHERE username = 'Bob')",
+    )
+    .await;
+    let (status, answer) = site.call(route, &bob, Value::Null).await;
+    assert!(matches!(status, 401 | 403), "{status} {answer}");
+    assert!(answer["data"].is_null());
 }
 
 #[tokio::test]

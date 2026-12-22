@@ -213,9 +213,10 @@ await part('merge', async () => {
   await dialogOpen();
   await page.press('Announce merge', 'dialog');
   await sleep(300); await prove();
-  check('merge: announced', await page.has('Announced') && await page.has('Under way', 100) | await page.has('Still under way'), await page.text());
+  check('merge: announced', await page.has('Announced') && await page.has('Still under way'), await page.text());
   await page.look('merge-announced');
-  // Cancel, and both go on; then announce again and let the time pass.
+  // Cancel, and both go on; then announce again. Nothing is in the
+  // air, so the scheduler begins at its next look.
   await act('cancel');
   await dialogOpen();
   await page.press('Cancel merge', 'dialog');
@@ -232,7 +233,6 @@ await part('merge', async () => {
   await page.press('Announce merge', 'dialog');
   await sleep(300); await prove();
   await page.has('Announced');
-  await sql(`UPDATE universe_merges SET landing_until = now() - INTERVAL '1 minute' WHERE phase = 'announced'; UPDATE universes SET landing_until = now() - INTERVAL '1 minute' WHERE landing_until IS NOT NULL`);
   await soon('merge: the scheduler carries it out by itself', () => one('SELECT phase FROM universe_merges ORDER BY requested_at DESC LIMIT 1'), (phase) => phase === 'done', 90000, 1000);
   check('merge: the player has moved', await universeOf() === '1', await universeOf());
   await show('universes', 'merge');
@@ -512,6 +512,7 @@ await part('assistants', async () => {
   await page.press('Create token', OPEN);
   await sleep(300); await prove();
   check('assistants: the token is shown once', await page.until("!!document.querySelector('code.secret')", 8000), await page.text());
+  check('assistants: no progress word stays behind', !(await page.js("document.querySelector('#notices')?.innerText || ''")).includes('Creating'));
   const own = await page.js("document.querySelector('code.secret').textContent");
   const list = await call('POST', `${MCP_STAFF}/mcp`, { token: own, headers: { accept: 'application/json, text/event-stream' }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
   check('assistants: it opens the staff server', list.text.includes('"tools"'), list.text.slice(0, 400));

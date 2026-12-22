@@ -251,11 +251,14 @@ export async function enter(page, base, name, activation) {
   await page.until("!document.querySelector('[data-recovery]').hidden");
   await page.click('[data-continue]');
   await page.heading('Approve your second factor');
+  // The script puts the focus here once it listens to the form.
+  await page.until("document.activeElement?.id==='activation'");
   await page.fill({ '#activation': activation });
   await page.key('Enter');
   await page.until("['Overview','Open the admin site'].includes(document.querySelector('h1').textContent)");
   if (await page.js("document.querySelector('h1').textContent!=='Overview'")) {
     if (!await page.until("!!document.querySelector('#password')", 5000)) throw Error(await page.text());
+    await page.ready();
     await page.fill({ '#password': PASSWORD, '#code': await totp(secret) });
     await page.key('Enter');
   }

@@ -449,6 +449,8 @@
    */
   async function loadPanel(target, read, show) {
     const again = () => loadPanel(target, read, show);
+    // `loading` keeps what forms say as a notice. "Saving" is over by then.
+    $$('form:has([data-pending="true"]) .form-feedback', target).forEach((node) => { node.textContent = ''; });
     loading(target, t('configuration.loading'));
     let data;
     let seen;
