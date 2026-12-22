@@ -55,6 +55,7 @@ async fn main() -> Result<(), String> {
     platform_observability::init(SERVICE_NAME);
 
     let run_once = bool_env("SCHEDULER_RUN_ONCE");
+    jobs::accounts::warning_days()?;
     let job_specs = active_jobs()
         .map(|job| {
             bounded_env(job.interval_env, job.default_interval_seconds, 1).map(|cadence_secs| {
@@ -729,6 +730,7 @@ mod tests {
                 "scheduler.anticheat",
                 "scheduler.staff",
                 "scheduler.ads",
+                "scheduler.accounts",
             ]
         );
         let intervals = JOBS

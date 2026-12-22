@@ -1,4 +1,4 @@
-//! Merges of universes that staff have started.
+//! Merges of universes that staff have announced or started.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -66,6 +66,11 @@ fn run(context: JobContext<'_>) -> JobFuture<'_> {
 }
 
 async fn advance(database: &Database) {
+    // While a merge is only announced this looks once per tick. When nothing is
+    // under way any more, it starts the merge, and the steps follow at once.
+    if let Err(error) = database.advance_universe_landing().await {
+        tracing::warn!(service = SERVICE_NAME, %error, "a look at an announced merge failed");
+    }
     loop {
         match database.advance_universe_merge().await {
             Ok(None) => return,

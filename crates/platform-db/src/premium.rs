@@ -28,8 +28,8 @@ use crate::promotions::{
     quote, record_use, running_sales, undo_purchase, Priced, SaleTarget, UsedFor,
 };
 use crate::{
-    email_is_verified, notify, player_has_blocked, BlockArea, Database, DbResult,
-    NotificationInput, NotifyError, RunningSale,
+    email_is_verified, notify, player_has_blocked, universe_flight_settings, BlockArea, Database,
+    DbResult, MergeAnnouncement, NotificationInput, NotifyError, RunningSale, UniverseFlightError,
 };
 
 /// How long a gift waits for its receiver.
@@ -222,6 +222,8 @@ pub enum PremiumShopError {
     },
     /// Refused because of the state of something. Nothing was paid.
     Conflict(&'static str),
+    /// A merge of the universe is announced: nothing is delivered to planets.
+    UniverseMerging(Box<MergeAnnouncement>),
     Database(String),
 }
 
@@ -235,6 +237,9 @@ impl fmt::Display for PremiumShopError {
                 write!(f, "{price} Dark Matter needed, {balance} available")
             }
             Self::Conflict(why) => f.write_str(why),
+            Self::UniverseMerging(_) => {
+                f.write_str("This universe will be merged soon. Nothing is delivered to planets")
+            }
             Self::Database(error) => write!(f, "database error: {error}"),
         }
     }
@@ -549,9 +554,12 @@ impl Database {
         }
         let mut client = self.premium_client().await?;
         let transaction = client.transaction().await?;
-        // Planets are locked before players everywhere.
+        // Planets are locked before players everywhere, and the universe before
+        // both, as for a launch. Then no merge begins in the middle of this.
+        let mut refused = None;
         let planet = match input.planet_id {
             Some(planet_id) => {
+                refused = closed_to_deliveries(&transaction, user_id).await?;
                 lock_planet(&transaction, user_id, planet_id, None).await?;
                 Some(planet_id)
             }
@@ -587,6 +595,10 @@ impl Database {
             } else {
                 Err(PremiumShopError::Conflict("command_id_reused"))
             };
+        }
+        // Not before the answer to a purchase that was already made.
+        if let Some(refused) = refused {
+            return Err(refused);
         }
         if !email_is_verified(&*transaction, user_id).await? {
             return Err(PremiumShopError::EmailUnverified);
@@ -789,6 +801,30 @@ impl Database {
 }
 
 /// Resource packs, one of each in 24 hours (PRM-008).
+async fn closed_to_deliveries(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<Option<PremiumShopError>, PremiumShopError> {
+    let universe_id: Option<i64> = transaction
+        .query_opt("SELECT universe_id FROM users WHERE id = $1", &[&user_id])
+        .await?
+        .and_then(|row| row.get("universe_id"));
+    let Some(universe_id) = universe_id else {
+        return Err(PremiumShopError::NotFound("planet"));
+    };
+    match universe_flight_settings(transaction, universe_id).await {
+        Ok(_) => Ok(None),
+        Err(UniverseFlightError::Merging(merge)) => {
+            Ok(Some(PremiumShopError::UniverseMerging(merge)))
+        }
+        Err(UniverseFlightError::NotOnline(_)) => {
+            Ok(Some(PremiumShopError::Conflict("universe_not_online")))
+        }
+        Err(UniverseFlightError::NotFound) => Err(PremiumShopError::NotFound("planet")),
+        Err(UniverseFlightError::Database(error)) => Err(PremiumShopError::Database(error)),
+    }
+}
+
 async fn deliver_pack(
     transaction: &Transaction<'_>,
     user_id: i32,

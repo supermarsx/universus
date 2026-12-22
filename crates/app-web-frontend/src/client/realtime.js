@@ -114,8 +114,11 @@
       retryTimer = window.setTimeout(connect, wait);
       setState('reconnecting');
       // The browser hides why a connection was refused. If the session is
-      // over, this request finds out and leads to the sign-in page.
-      if (code === 1008 || failures % 3 === 0) captureApi('/api/auth/session');
+      // over, this request finds out and leads to the sign-in page. A server
+      // that ended it may also want the address verified, which only a game
+      // route says.
+      if (code === 1008) captureApi('/api/users/me');
+      else if (failures % 3 === 0) captureApi('/api/auth/session');
     }
 
     function retryNow() {

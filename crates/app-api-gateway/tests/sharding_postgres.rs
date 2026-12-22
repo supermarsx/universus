@@ -1258,7 +1258,9 @@ async fn login_says_nothing_about_accounts_and_counts_failures_for_all_shards() 
         }
         answers.push(statuses);
     }
-    assert!(answers.iter().all(|statuses| *statuses == answers[0]));
+    for statuses in &answers {
+        assert_eq!(*statuses, answers[0], "all answers: {answers:#?}");
+    }
     assert_eq!(answers[0][4].0, StatusCode::UNAUTHORIZED);
     assert_eq!(answers[0][5].0, StatusCode::TOO_MANY_REQUESTS);
     // Counted in the directory only, so no shard has a count of its own.

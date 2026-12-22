@@ -331,7 +331,7 @@ impl Game {
                           "wanted": { "resource": "crystal", "amount": 20000 },
                           "ships": { "large_cargo": 500 } }))
         );
-        if let Some(id) = listing["data"]["id"].as_i64() {
+        if let Some(id) = listing["data"]["listing"]["id"].as_i64() {
             ask!(
                 "trade",
                 &two,
@@ -446,6 +446,11 @@ const MEANT: &[(&str, &str, &str)] = &[
         "fleet.max_active_per_planet = 1",
         "",
         "no fleet slots are available",
+    ),
+    (
+        "fleet.max_active_per_planet = 1",
+        "trade",
+        "No fleet slot is free",
     ),
     (
         "missiles.range_per_drive_level = 0",

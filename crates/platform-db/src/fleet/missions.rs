@@ -1,5 +1,7 @@
 //! Schema readiness and mission reads.
 
+use std::collections::{BTreeMap, HashMap};
+
 use super::types::{parse_optional_i32, FleetMissionEventRow, FleetMissionRow};
 use crate::{Database, DbResult};
 
@@ -29,6 +31,8 @@ impl Database {
         }
     }
 
+    /// Fleets under way, the latest launch first (FLT-023). Finished ones are in
+    /// [`Database::past_fleet_missions_for_user`].
     pub async fn fleet_missions_for_user(
         &self,
         user_id: &str,
@@ -42,18 +46,45 @@ impl Database {
             .query(
                 &format!(
                     "{} WHERE universe_id = $1 AND user_id = $2
-                     ORDER BY departed_at DESC, id DESC",
+                       AND status IN ('outbound', 'holding', 'returning')
+                     ORDER BY departed_at DESC, fleets.id DESC",
                     fleet_select_sql()
                 ),
                 &[&universe_id, &user_id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        let mut missions = Vec::with_capacity(rows.len());
-        for row in &rows {
-            missions.push(map_fleet_row(&client, row).await?);
-        }
-        Ok(missions)
+        map_fleet_rows(&client, &rows, Crew::Aboard).await
+    }
+
+    /// Finished flights, the latest launch first, with the ships that were sent.
+    /// `before` is the id of the last one already seen. (`id` alone would name the
+    /// text in the select list.)
+    pub async fn past_fleet_missions_for_user(
+        &self,
+        user_id: &str,
+        universe_id: i64,
+        before: Option<i32>,
+        limit: i64,
+    ) -> DbResult<Vec<FleetMissionRow>> {
+        let Some(user_id) = parse_optional_i32(user_id) else {
+            return Ok(Vec::new());
+        };
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(
+                &format!(
+                    "{} WHERE universe_id = $1 AND user_id = $2
+                       AND status IN ('completed', 'destroyed')
+                       AND ($3::INTEGER IS NULL OR id < $3)
+                     ORDER BY fleets.id DESC LIMIT $4",
+                    fleet_select_sql()
+                ),
+                &[&universe_id, &user_id, &before, &limit],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        map_fleet_rows(&client, &rows, Crew::Launched).await
     }
 
     pub async fn fleet_mission_for_user(
@@ -79,7 +110,7 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         match row {
-            Some(row) => map_fleet_row(&client, &row).await.map(Some),
+            Some(row) => Ok(map_fleet_rows(&client, &[row], Crew::Aboard).await?.pop()),
             None => Ok(None),
         }
     }
@@ -158,23 +189,55 @@ fn fleet_select_sql() -> &'static str {
      FROM fleets"
 }
 
-async fn map_fleet_row(
+/// Which ships of a fleet to count.
+enum Crew {
+    /// Those it has now: none after its landing.
+    Aboard,
+    Launched,
+}
+
+/// The ships of all these fleets are read at once.
+async fn map_fleet_rows(
     client: &deadpool_postgres::Client,
-    row: &tokio_postgres::Row,
-) -> DbResult<FleetMissionRow> {
-    let fleet_id = row
-        .get::<_, String>("id")
-        .parse::<i32>()
-        .map_err(|_| "invalid fleet id".to_string())?;
-    let ship_rows = client
+    rows: &[tokio_postgres::Row],
+    crew: Crew,
+) -> DbResult<Vec<FleetMissionRow>> {
+    let ids = rows
+        .iter()
+        .map(|row| {
+            row.get::<_, String>("id")
+                .parse::<i32>()
+                .map_err(|_| "invalid fleet id".to_string())
+        })
+        .collect::<DbResult<Vec<_>>>()?;
+    let count = match crew {
+        Crew::Aboard => "current_count",
+        Crew::Launched => "initial_count",
+    };
+    let mut ships = HashMap::<i32, BTreeMap<String, i64>>::new();
+    for ship in client
         .query(
-            "SELECT ship_type, current_count
-             FROM fleet_mission_ships WHERE fleet_id = $1 ORDER BY ship_type",
-            &[&fleet_id],
+            "SELECT fleet_id, ship_type, current_count, initial_count
+             FROM fleet_mission_ships WHERE fleet_id = ANY($1)",
+            &[&ids],
         )
         .await
-        .map_err(|error| error.to_string())?;
-    Ok(FleetMissionRow {
+        .map_err(|error| error.to_string())?
+    {
+        ships
+            .entry(ship.get("fleet_id"))
+            .or_default()
+            .insert(ship.get("ship_type"), ship.get(count));
+    }
+    Ok(rows
+        .iter()
+        .zip(ids)
+        .map(|(row, id)| map_fleet_row(row, ships.remove(&id).unwrap_or_default()))
+        .collect())
+}
+
+fn map_fleet_row(row: &tokio_postgres::Row, ships: BTreeMap<String, i64>) -> FleetMissionRow {
+    FleetMissionRow {
         id: row.get("id"),
         universe_id: row.get("universe_id"),
         user_id: row.get("user_id"),
@@ -219,9 +282,6 @@ async fn map_fleet_row(
         return_resolved_at_unix: row.get("return_resolved_at_unix"),
         terminal_at_unix: row.get("terminal_at_unix"),
         result: row.get("result"),
-        ships: ship_rows
-            .iter()
-            .map(|ship| (ship.get("ship_type"), ship.get("current_count")))
-            .collect(),
-    })
+        ships,
+    }
 }

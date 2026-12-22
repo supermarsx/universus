@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use adapter_provider_llm::Reviewer;
 use platform_auth::TrustedProxies;
-use platform_db::Database;
+use platform_db::{CommunicationEvidenceKey, Database};
 use platform_policy::RateLimiter;
 
 /// Who gives an opinion on anti-cheat cases when staff ask for one.
@@ -47,6 +47,9 @@ pub struct AppState {
     /// The counts of the MCP servers, so that a policy test knows them.
     pub limiter: RateLimiter,
     pub review: Review,
+    /// The key of the delivery services, for the entry of a message that is
+    /// queued again. Without it that is refused.
+    pub evidence_key: Option<CommunicationEvidenceKey>,
 }
 
 impl AppState {
@@ -56,6 +59,7 @@ impl AppState {
             proxies: TrustedProxies::default(),
             limiter: RateLimiter::local(),
             review: Review::Off,
+            evidence_key: None,
         }
     }
 
@@ -69,5 +73,12 @@ impl AppState {
 
     pub fn with_review(self, review: Review) -> Self {
         Self { review, ..self }
+    }
+
+    pub fn with_evidence_key(self, evidence_key: Option<CommunicationEvidenceKey>) -> Self {
+        Self {
+            evidence_key,
+            ..self
+        }
     }
 }

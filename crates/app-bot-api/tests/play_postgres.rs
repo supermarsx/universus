@@ -158,6 +158,35 @@ async fn bots_left_alone_for_days_develop_their_planets() {
     }
 }
 
+/// UNI-010: while a merge is announced bots start nothing that flies or trades,
+/// and that is no fault and no refusal. They build on.
+#[tokio::test(flavor = "multi_thread")]
+async fn bots_stay_on_the_ground_while_a_merge_is_announced() {
+    let yard = Yard::create().await;
+    yard.bots(6, None, 8).await;
+    grown(&yard, "TRUE").await;
+    yard.client
+        .batch_execute(
+            "UPDATE universes SET landing_until = now() + INTERVAL '30 days',
+                 landing_notice = '{\"en-US\": \"Soon\"}'",
+        )
+        .await
+        .unwrap();
+    let total = live(&yard, 24, 60).await;
+    report(&yard).await;
+    assert!(total.acted > 0);
+    assert_eq!(total.refused, 0);
+    let started = "SELECT (SELECT COUNT(*) FROM fleets) + (SELECT COUNT(*) FROM market_listings)";
+    assert_eq!(yard.number(started).await, 0);
+    // The same bots fly as soon as they may.
+    yard.client
+        .batch_execute("UPDATE universes SET landing_until = NULL, landing_notice = NULL")
+        .await
+        .unwrap();
+    live(&yard, 24, 60).await;
+    assert!(yard.number(started).await > 0);
+}
+
 /// BOT-002: what they do differs, once they can do more than build.
 #[tokio::test(flavor = "multi_thread")]
 async fn personalities_play_differently() {

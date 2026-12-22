@@ -341,6 +341,32 @@ async fn a_resource_pack_once_a_day() {
     );
 }
 
+/// UNI-010: nothing is delivered to a planet while a merge is announced. What
+/// was bought before is still answered, and what stays with the player is sold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_resource_pack_while_a_merge_is_announced() {
+    let shop = Shopper::open(10_000).await;
+    let bought = shop.buy("command-1", "pack-starter").await.unwrap();
+    shop.hours_pass(25).await;
+    shop.client
+        .batch_execute(
+            "UPDATE universes SET landing_until = now() + INTERVAL '2 hours',
+                 landing_notice = '{\"en-US\": \"Soon\"}'",
+        )
+        .await
+        .unwrap();
+    let before = shop.metal().await;
+    let refused = shop.buy("command-2", "pack-starter").await;
+    let Err(PremiumShopError::UniverseMerging(merge)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(merge.until_unix > 0);
+    assert!((shop.metal().await - before).abs() <= 5.0);
+    assert_eq!(balance(&shop.client, shop.user_id).await, 9_000);
+    assert_eq!(shop.buy("command-1", "pack-starter").await, Ok(bought));
+    shop.buy("command-3", "booster-research").await.unwrap();
+}
+
 /// PRM-010: two more waiting building orders, while the officer is there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_commander_makes_the_building_queue_longer() {

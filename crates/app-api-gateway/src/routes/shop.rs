@@ -57,7 +57,11 @@ pub(super) fn email_unverified() -> Rejection {
 }
 
 pub(super) fn failed(error: PremiumShopError) -> Rejection {
+    let message = error.to_string();
     match error {
+        PremiumShopError::UniverseMerging(merge) => {
+            super::universe::merging_refusal(&merge, &message)
+        }
         PremiumShopError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PremiumShopError::NotFound(what) => not_found(&format!("Unknown {what}")),
         PremiumShopError::EmailUnverified => return email_unverified(),
@@ -80,6 +84,7 @@ pub(super) fn failed(error: PremiumShopError) -> Rejection {
                 "no_effect" => "Something stronger is already active for that time",
                 "too_long" => "It is already active for the longest time possible",
                 "not_as_a_gift" => "This cannot be a gift",
+                "universe_not_online" => "This universe is not open now",
                 "too_many_gifts" => "Too many gifts are waiting for an answer",
                 "already_owned" => "You own this already",
                 "matrix_level_too_low" => "Your Matrix level is too low for this",

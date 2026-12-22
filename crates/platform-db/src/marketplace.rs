@@ -28,11 +28,12 @@ use crate::fleet::launch::{
 };
 use crate::fleet::notices::notify_fleet_owner;
 use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDelivery};
+use crate::fleet::types::UNIVERSE_MERGING;
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
 use crate::gameplay::lock_planet;
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult,
-    GameplayWriteError, NotificationInput,
+    GameplayWriteError, MergeAnnouncement, NotificationInput,
 };
 
 const COMMAND_ID_MAX_BYTES: usize = 64;
@@ -46,6 +47,8 @@ pub enum MarketError {
     Forbidden(&'static str),
     /// Only accounts with a verified address trade (IDN-005).
     EmailUnverified,
+    /// A merge of the universe is announced: no new trades.
+    UniverseMerging(Box<MergeAnnouncement>),
     Invalid(String),
     /// The present state does not allow it.
     Conflict(&'static str),
@@ -68,6 +71,7 @@ impl fmt::Display for MarketError {
             Self::NotFound(what) => write!(formatter, "{what} not found"),
             Self::Forbidden(message) | Self::Conflict(message) => formatter.write_str(message),
             Self::Invalid(message) => formatter.write_str(message),
+            Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
             Self::EmailUnverified => {
                 formatter.write_str("Verify your email address before you trade")
             }
@@ -124,6 +128,7 @@ impl From<FleetWriteError> for MarketError {
             FleetWriteError::VacationMode => {
                 Self::Conflict("Trade is not possible during your vacation")
             }
+            FleetWriteError::UniverseMerging(merge) => Self::UniverseMerging(merge),
             FleetWriteError::Invalid(message) => Self::Invalid(message),
             FleetWriteError::FleetSlotsExhausted => Self::FleetSlotsExhausted,
             FleetWriteError::InsufficientShips => Self::InsufficientShips,
@@ -640,7 +645,8 @@ impl Database {
     }
 
     /// End listings that are over: expired, or of a seller who is banned or
-    /// erased. Listings of a universe in maintenance wait. Any number of workers
+    /// erased, or in a universe that will be merged. Listings of a universe in
+    /// maintenance wait. Any number of workers
     /// may do this at once.
     pub async fn end_due_market_listings(&self) -> MarketResult<MarketSweep> {
         let mut client = self.pool.get().await?;
@@ -650,9 +656,11 @@ impl Database {
             let transaction = client.transaction().await?;
             let due = transaction
                 .query_opt(
-                    "SELECT id, universe_id FROM market_listings
+                    "SELECT id, universe_id, market_trader_is_gone(seller_id) AS gone
+                     FROM market_listings
                      WHERE id > $1 AND status = 'open'
-                       AND (expires_at <= clock_timestamp() OR market_trader_is_gone(seller_id))
+                       AND (expires_at <= clock_timestamp() OR market_trader_is_gone(seller_id)
+                            OR universe_is_landing(universe_id))
                        AND NOT universe_is_held(universe_id)
                      ORDER BY id LIMIT 1
                      FOR UPDATE SKIP LOCKED",
@@ -667,8 +675,10 @@ impl Database {
                 let listing = lock_listing(&transaction, last_id, due.get("universe_id")).await?;
                 let (status, reason) = if listing.expired {
                     ("expired", "time")
-                } else {
+                } else if due.get("gone") {
                     ("cancelled", "seller_unavailable")
+                } else {
+                    ("cancelled", "universe_merge")
                 };
                 end_listing(&transaction, &listing, status, reason).await?;
                 Ok::<_, MarketError>(status)

@@ -19,7 +19,8 @@ impl FleetServerConfig {
     }
 }
 
-/// A missing or malformed setting is a fault of the server, not of the order.
+/// For everything that begins a flight or prolongs one: refuses while nothing may
+/// start. A missing or malformed setting is a fault of the server, not of the order.
 pub(crate) async fn load_fleet_server_config(
     transaction: &Transaction<'_>,
     universe_id: i64,
@@ -31,6 +32,7 @@ pub(crate) async fn load_fleet_server_config(
             UniverseFlightError::NotOnline(_) => {
                 FleetWriteError::Invalid("the universe is not online".to_string())
             }
+            UniverseFlightError::Merging(merge) => FleetWriteError::UniverseMerging(merge),
             UniverseFlightError::Database(error) => FleetWriteError::Database(error),
         })?;
     let mut rules = load_balance_settings(transaction)
