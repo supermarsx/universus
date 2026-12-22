@@ -7,8 +7,10 @@ edition = "2021"
 adapter-provider-payments = { path = "../adapter-provider-payments" }
 axum = { workspace = true }
 anyhow = "1"
+base64 = "0.22"
 game-chat = { path = "../game-chat" }
 game-universe = { path = "../game-universe" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
 serde = { workspace = true }

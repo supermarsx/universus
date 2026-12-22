@@ -5,6 +5,7 @@
 //! the player, and writes the audit entry, all in one transaction. A request
 //! that arrives twice acts once.
 
+mod ads;
 mod bans;
 mod cases;
 mod figures;
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
+pub use ads::*;
 pub use bans::*;
 pub use cases::*;
 pub use figures::*;
@@ -210,6 +212,8 @@ pub enum StaffChange {
     },
     /// The shop and payments with money.
     Payment(PaymentChange),
+    /// Advertising.
+    Ads(AdChange),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,6 +290,7 @@ impl StaffChange {
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
             Self::Payment(change) => change.name(),
+            Self::Ads(change) => change.name(),
         }
     }
 
@@ -319,6 +324,7 @@ impl StaffChange {
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
             Self::Payment(change) => change.permission(),
+            Self::Ads(change) => change.permission(),
         }
     }
 
@@ -358,6 +364,7 @@ impl StaffChange {
                 )
             }
             Self::Payment(change) => change.is_destructive(),
+            Self::Ads(change) => change.is_destructive(),
             _ => false,
         }
     }
@@ -533,6 +540,7 @@ impl StaffChange {
                 owned("view", view_id.to_string(), row)
             }
             Self::Payment(change) => change.target(&**client).await,
+            Self::Ads(change) => Ok(change.target()),
         }
     }
 
@@ -628,6 +636,7 @@ impl StaffChange {
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
             Self::Payment(change) => change.apply(work).await,
+            Self::Ads(change) => change.apply(work).await,
         }
     }
 }
@@ -715,7 +724,13 @@ impl Database {
         match done {
             Ok(Ok(done)) => {
                 // Known only now for something that was just created.
-                for created in ["incidentId", "createdUniverseId"] {
+                for created in [
+                    "incidentId",
+                    "createdUniverseId",
+                    "adNetworkId",
+                    "adImageId",
+                    "adCampaignId",
+                ] {
                     if let Some(id) = done.answer.get(created) {
                         action.set_target_id(id);
                     }

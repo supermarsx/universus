@@ -5,6 +5,7 @@
 //! change. A job without work is known but never started, so that nothing is
 //! recorded as done that was not.
 
+pub mod ads;
 pub mod alliances;
 pub mod anticheat;
 pub mod fleet;
@@ -61,7 +62,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 12] = [
+pub const JOBS: [Job; 13] = [
     queues::JOB,
     fleet::JOB,
     fleet::MOON_DESTROY_JOB,
@@ -74,6 +75,7 @@ pub const JOBS: [Job; 12] = [
     payments::JOB,
     anticheat::JOB,
     staff::JOB,
+    ads::JOB,
 ];
 
 /// The jobs that have work.

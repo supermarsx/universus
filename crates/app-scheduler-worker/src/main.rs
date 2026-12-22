@@ -727,6 +727,7 @@ mod tests {
                 "scheduler.payments",
                 "scheduler.anticheat",
                 "scheduler.staff",
+                "scheduler.ads",
             ]
         );
         let intervals = JOBS

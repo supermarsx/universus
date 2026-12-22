@@ -33,7 +33,7 @@ pub(crate) const COOKIE_NAME: &str = "universus_lang";
 /// Only where developer pages are on.
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
-const AREAS: usize = 7;
+const AREAS: usize = 8;
 
 struct Source {
     tag: &'static str,
@@ -44,7 +44,7 @@ struct Source {
 
 macro_rules! source {
     ($tag:literal, $name:literal) => {
-        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account")
+        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "ads")
     };
     (@areas $tag:literal, $name:literal, $($area:literal),+) => {
         Source {

@@ -9,6 +9,8 @@ use axum::http::{HeaderValue, Request};
 use axum::middleware::Next;
 use axum::response::Response;
 
+use crate::pages::ads::FrameHosts;
+
 /// Only files of this site, and nothing inline: no `<script>` or `<style>`
 /// with contents, no `style` attributes and no `on...` attributes.
 /// `connect-src 'self'` includes the WebSocket of the same address.
@@ -62,6 +64,15 @@ pub(crate) async fn add_headers(
             CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(CAPTCHA_POLICY),
         );
+    }
+    // A page that shows an ad of a third party, with the player's consent.
+    let framed = response
+        .extensions()
+        .get::<FrameHosts>()
+        .and_then(|frames| frames.policy(CONTENT_POLICY));
+    let headers = response.headers_mut();
+    if let Some(policy) = framed {
+        headers.insert(CONTENT_SECURITY_POLICY, policy);
     }
     if https {
         headers.insert(

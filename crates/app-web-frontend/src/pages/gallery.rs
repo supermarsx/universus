@@ -40,6 +40,7 @@ pub(crate) async fn component_gallery(
             username: "Commander",
             admin_links: None,
             body: &body(),
+            sidebar: "",
             script: "gallery.js",
         }
         .render(),

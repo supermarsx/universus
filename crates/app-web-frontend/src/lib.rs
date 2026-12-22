@@ -218,8 +218,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         if entry.access == AccessLevel::Authenticated {
             authenticated_routes = authenticated_routes.route(
                 entry.path,
-                get(move |state, language, uri, claims| {
-                    nav::template_page(title, section, state, language, uri, claims)
+                get(move |state, language, uri, claims, headers| {
+                    nav::template_page(title, section, state, language, uri, claims, headers)
                 }),
             );
         }
@@ -324,6 +324,7 @@ impl SharedSite for PlayerSite {
             username: &page.claims.username,
             admin_links: Some(app_admin_web::nav_links(&self.0.admin_base_path).collect()),
             body: &page.body,
+            sidebar: "",
             script: "site.js",
         }
         .render()
