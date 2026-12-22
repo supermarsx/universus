@@ -165,7 +165,7 @@ mod tests {
             assert!(!form(kind).contains("name=\"password\""), "{kind}");
         }
         assert!(CLIENT_JS.contains(
-            "...(requestType === 'erasure' ? { password: form.elements.password.value } : {})"
+            "...(form.elements.password ? { password: form.elements.password.value } : {})"
         ));
     }
 

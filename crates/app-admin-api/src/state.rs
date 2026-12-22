@@ -1,5 +1,5 @@
 use platform_auth::TrustedProxies;
-use platform_db::Database;
+use platform_db::{CommunicationEvidenceKey, Database};
 use platform_policy::RateLimiter;
 
 /// Shared by every admin module. The service does not start without a
@@ -12,6 +12,9 @@ pub struct AppState {
     pub proxies: TrustedProxies,
     /// The counts of the MCP servers, so that a policy test knows them.
     pub limiter: RateLimiter,
+    /// The key of the delivery services, for the entry of a message that is
+    /// queued again. Without it that is refused.
+    pub evidence_key: Option<CommunicationEvidenceKey>,
 }
 
 impl AppState {
@@ -20,6 +23,7 @@ impl AppState {
             database,
             proxies: TrustedProxies::default(),
             limiter: RateLimiter::local(),
+            evidence_key: None,
         }
     }
 
@@ -29,5 +33,12 @@ impl AppState {
 
     pub fn with_limiter(self, limiter: RateLimiter) -> Self {
         Self { limiter, ..self }
+    }
+
+    pub fn with_evidence_key(self, evidence_key: Option<CommunicationEvidenceKey>) -> Self {
+        Self {
+            evidence_key,
+            ..self
+        }
     }
 }

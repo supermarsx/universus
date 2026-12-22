@@ -1607,7 +1607,11 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
                 }
                 // The admin session is used, and requests are counted.
                 "auth_sessions" | "staff_sessions" => " - 'last_used_at'",
-                "auth_throttle" | "auth_rate_limits" | "staff_audit_log" => continue,
+                // Staff functions refuse the view, and that is on record.
+                "auth_throttle"
+                | "auth_rate_limits"
+                | "staff_audit_log"
+                | "staff_refusal_counts" => continue,
                 _ => "",
             };
             let digest: Option<String> = site

@@ -9,7 +9,36 @@ use super::phone::withdraw_consent;
 use super::{
     database_error, CommunicationChannel, CommunicationError, CommunicationEvidenceKey, SmsSettings,
 };
-use crate::{Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffTarget};
+use crate::{
+    Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffScope, StaffTarget,
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct DeadCommunicationFilter {
+    pub channel: Option<CommunicationChannel>,
+    /// Continue after this message.
+    pub before_id: Option<i64>,
+    pub limit: i64,
+}
+
+/// A message that failed for good, without its text and without any form of the
+/// address (DLV-009).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeadCommunication {
+    pub id: i64,
+    pub universe_id: i64,
+    pub user_id: Option<i32>,
+    pub channel: String,
+    pub category: String,
+    pub template: String,
+    pub attempts: i32,
+    pub failure: Option<String>,
+    pub created_at_unix: i64,
+    pub failed_at_unix: Option<i64>,
+    pub requeued_before: bool,
+    /// Too old to be worth sending.
+    pub expired: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryReport {
@@ -157,6 +186,60 @@ impl Database {
         Ok(())
     }
 
+    /// Newest first, and only of the universes in `scope`.
+    pub async fn dead_communications(
+        &self,
+        scope: &StaffScope,
+        filter: &DeadCommunicationFilter,
+    ) -> Result<Vec<DeadCommunication>, StaffError> {
+        if !(1..=100).contains(&filter.limit) {
+            return Err(StaffError::Invalid("limit"));
+        }
+        let universes = match scope {
+            StaffScope::Everywhere => None,
+            StaffScope::Universes(ids) => Some(ids.clone()),
+        };
+        let client = self.staff_connection().await?;
+        let rows = client
+            .query(
+                "SELECT id, universe_id, user_id, channel, category, template_key, attempts,
+                        last_reason_code, requeued_at IS NOT NULL AS requeued,
+                        EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
+                        EXTRACT(EPOCH FROM terminal_at)::BIGINT AS failed_at_unix,
+                        COALESCE(expires_at, created_at + interval '72 hours') <= now() AS expired
+                 FROM communication_outbox
+                 WHERE state = 'dead'
+                   AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
+                   AND ($2::TEXT IS NULL OR channel = $2)
+                   AND ($3::BIGINT IS NULL OR id < $3)
+                 ORDER BY id DESC LIMIT $4",
+                &[
+                    &universes,
+                    &filter.channel.map(CommunicationChannel::as_str),
+                    &filter.before_id,
+                    &filter.limit,
+                ],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| DeadCommunication {
+                id: row.get("id"),
+                universe_id: row.get("universe_id"),
+                user_id: row.get("user_id"),
+                channel: row.get("channel"),
+                category: row.get("category"),
+                template: row.get("template_key"),
+                attempts: row.get("attempts"),
+                failure: row.get("last_reason_code"),
+                created_at_unix: row.get("created_at_unix"),
+                failed_at_unix: row.get("failed_at_unix"),
+                requeued_before: row.get("requeued"),
+                expired: row.get("expired"),
+            })
+            .collect())
+    }
+
     /// Queues a dead message again, once (DLV-009).
     pub async fn requeue_dead_communication(
         &self,
@@ -173,7 +256,7 @@ impl Database {
             StaffActionSpec {
                 name: "communication.requeue",
                 permission: Permission::MonitoringWrite,
-                destructive: false,
+                destructive: true,
                 target: StaffTarget::in_universe(universe_id, "message", outbox_id, None),
                 reason: Some(reason.to_string()),
             },

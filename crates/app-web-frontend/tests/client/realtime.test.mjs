@@ -64,6 +64,15 @@ test('waits longer after each failure, up to a minute', (t) => {
   assert.deepEqual(b.calls, Array(3).fill('/api/auth/session'));
 });
 
+test('finds out why the server ended the connection', (t) => {
+  const b = browser(t);
+  b.realtime.start();
+  b.last().frame({ type: 'ready' });
+  b.last().onclose({ code: 1008 });
+  // A game route: it also refuses an account that has to verify its address.
+  assert.deepEqual(b.calls, ['/api/users/me']);
+});
+
 test('asks everyone to load again after a gap, but not at the first connection', (t) => {
   const b = browser(t);
   b.realtime.start();

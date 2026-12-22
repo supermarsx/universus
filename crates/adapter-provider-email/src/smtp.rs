@@ -5,7 +5,7 @@ use std::time::Duration;
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -36,6 +36,9 @@ impl SmtpEmailProvider {
     /// `smtps://host:465` starts encrypted, `smtp://host:587` must switch to
     /// encryption before anything is said, and `smtp+insecure://` stays
     /// unencrypted, which is for local development only.
+    ///
+    /// With `private_ca` (PEM) only servers with a certificate of that authority
+    /// are trusted, and no public one. Certificates are checked in every case.
     pub fn new(
         provider_key: String,
         endpoint: &Url,
@@ -43,6 +46,7 @@ impl SmtpEmailProvider {
         credentials: Option<(String, String)>,
         timeout: Duration,
         environment: ProviderEnvironment,
+        private_ca: Option<&[u8]>,
     ) -> Result<Self, EmailProviderError> {
         let host = endpoint
             .host_str()
@@ -55,7 +59,22 @@ impl SmtpEmailProvider {
             ));
         }
         let tls = || {
-            TlsParameters::new(host.to_string()).map_err(|_| {
+            let parameters = TlsParameters::builder(host.to_string());
+            if let Some(pem) = private_ca {
+                let invalid = EmailProviderError::Configuration(
+                    "EMAIL_SMTP_CA_FILE holds no usable certificates",
+                );
+                let Ok(authority) = Certificate::from_pem(pem) else {
+                    return Err(invalid);
+                };
+                // Also the only step that reads the certificates.
+                return parameters
+                    .certificate_store(CertificateStore::None)
+                    .add_root_certificate(authority)
+                    .build()
+                    .map_err(|_| invalid);
+            }
+            parameters.build().map_err(|_| {
                 EmailProviderError::Configuration("EMAIL_PROVIDER_URL has an invalid host")
             })
         };
@@ -63,7 +82,8 @@ impl SmtpEmailProvider {
             "smtps" => (Tls::Wrapper(tls()?), 465),
             "smtp" => (Tls::Required(tls()?), 587),
             "smtp+insecure"
-                if environment.is_local()
+                if private_ca.is_none()
+                    && environment.is_local()
                     && (credentials.is_none() || is_loopback(endpoint.host())) =>
             {
                 (Tls::None, 25)

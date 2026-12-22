@@ -148,6 +148,8 @@ struct LogoutPayload {
 struct SessionPayload {
     session_id: String,
     device_label: Option<String>,
+    /// Only the network, such as "203.0.113.0/24".
+    address: Option<String>,
     created_at_unix: i64,
     last_used_at_unix: i64,
     expires_at_unix: i64,
@@ -392,7 +394,8 @@ async fn login_handler(
         &account,
         &security,
         SessionOrigin {
-            device_label,
+            device_label: device_label.or_else(|| device_of(&headers)),
+            client_network: network_of(client.as_deref()),
             account_digest,
             ip_digest,
             user_agent_digest,
@@ -586,7 +589,7 @@ pub(super) async fn register(
     // Queues nothing if the provider has verified the address.
     let verification_queued = queue_first_verification(&accounts, &account.id).await;
     let mut origin = SessionOrigin::new(&security, client.as_deref(), headers, &account);
-    origin.device_label = device_label;
+    origin.device_label = device_label.or(origin.device_label);
     origin.verification_queued = verification_queued;
     let response = create_session_payload(&accounts, &account, &security, origin).await;
     Ok((account, response))
@@ -924,12 +927,15 @@ async fn refresh_handler(
         Err(error) => return session_repository_error(error),
     };
     let replacement_token = platform_auth::generate_opaque_refresh_token();
+    let client = client_block(connect_info.as_ref());
     let issue = accounts
         .rotate_auth_refresh_token(AuthRefreshRotateInput {
             consumed_token_digest,
             replacement_token_digest: platform_auth::refresh_token_digest(&replacement_token)
                 .to_vec(),
-            ip_digest: security.digest_ip(client_block(connect_info.as_ref()).as_deref()),
+            ip_digest: security.digest_ip(client.as_deref()),
+            client_network: network_of(client.as_deref()),
+            device_label: device_of(&headers),
             user_agent_digest: security.digest_user_agent(
                 headers
                     .get(header::USER_AGENT)
@@ -959,6 +965,7 @@ async fn list_sessions_handler(
                     current: claims.sid.as_deref() == Some(session.session_id.as_str()),
                     session_id: session.session_id,
                     device_label: session.device_label,
+                    address: session.client_network,
                     created_at_unix: session.created_at_unix,
                     last_used_at_unix: session.last_used_at_unix,
                     expires_at_unix: session.expires_at_unix,
@@ -1002,6 +1009,7 @@ async fn revoke_all_sessions_handler(
 pub(super) struct SessionOrigin {
     pub(super) device_label: Option<String>,
     account_digest: Vec<u8>,
+    client_network: Option<String>,
     ip_digest: Option<Vec<u8>>,
     user_agent_digest: Option<Vec<u8>>,
     pub(super) second_factor: bool,
@@ -1019,6 +1027,8 @@ impl SessionOrigin {
     ) -> Self {
         Self {
             account_digest: security.digest_account(&normalize_account_email(&account.email)),
+            device_label: device_of(headers),
+            client_network: network_of(client),
             ip_digest: security.digest_ip(client),
             user_agent_digest: security.digest_user_agent(
                 headers
@@ -1057,6 +1067,7 @@ pub(super) async fn create_session_payload(
                 password_hash: Some(account.password_hash.clone()),
                 second_factor: origin.second_factor,
                 needs_step_up: origin.needs_step_up,
+                client_network: origin.client_network,
             },
         )
         .await;
@@ -1137,6 +1148,20 @@ fn current_unix_timestamp() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+/// For the player's own list of sessions (IDN-015).
+fn device_of(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(platform_auth::describe_device)
+}
+
+/// The same, from what [`client_block`] says.
+fn network_of(client: Option<&str>) -> Option<String> {
+    let address = client?.split('/').next()?.parse().ok()?;
+    Some(platform_auth::coarse_address(address))
 }
 
 fn normalize_device_label(label: Option<String>) -> Result<Option<String>, &'static str> {

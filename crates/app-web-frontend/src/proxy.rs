@@ -9,7 +9,7 @@ use axum::extract::{ConnectInfo, Extension, OriginalUri, Path};
 use axum::http::{
     header::{
         ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE,
-        COOKIE, HOST, ORIGIN, PRAGMA, RETRY_AFTER, UPGRADE,
+        COOKIE, HOST, ORIGIN, PRAGMA, RETRY_AFTER, UPGRADE, USER_AGENT,
     },
     HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode,
 };
@@ -111,6 +111,12 @@ pub(crate) async fn gateway_proxy_handler(
     // Replaces whatever the browser sent, so the gateway can rely on it.
     if let Some(client) = client_address(&state, peer.as_ref(), &headers).await {
         request = request.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
+    }
+    // For the player's own list of sessions; nothing else needs to know it.
+    if path.starts_with("api/auth/") {
+        if let Some(value) = headers.get(USER_AGENT) {
+            request = request.header(reqwest::header::USER_AGENT, value.as_bytes());
+        }
     }
     if let Some(value) = headers.get(ACCEPT).and_then(|value| value.to_str().ok()) {
         request = request.header(reqwest::header::ACCEPT, value);
@@ -565,6 +571,42 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn only_sign_in_routes_learn_the_browser() {
+        async fn echo(headers: HeaderMap) -> String {
+            let agent = headers.get(USER_AGENT).map(|value| value.to_str().unwrap());
+            agent.unwrap_or("none").to_string()
+        }
+        let upstream = Router::new()
+            .route("/api/auth/options", get(echo))
+            .route("/api/planets", get(echo));
+        let server =
+            axum::Server::bind(&([127, 0, 0, 1], 0).into()).serve(upstream.into_make_service());
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{}", server.local_addr());
+        let server = tokio::spawn(async move {
+            let _ = server.await;
+        });
+        let app = build_router_with_state(state);
+        for (path, seen) in [("auth/options", "Firefox/140.0"), ("planets", "none")] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/game-api/api/{path}"))
+                        .header(USER_AGENT, "Firefox/140.0")
+                        .header(COOKIE, format!("universus_token={}", user_token()))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            assert_eq!(body, seen, "{path}");
+        }
+        server.abort();
     }
 
     #[tokio::test]

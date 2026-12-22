@@ -154,8 +154,9 @@ async fn require_publish_auth(
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
+    let route = route_of(&request);
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_session(
+    let accepted = match platform_auth::authenticate_session(
         &config,
         &state,
         authorization,
@@ -163,12 +164,17 @@ async fn require_publish_auth(
     )
     .await
     {
-        Ok(accepted) => accepted.user(),
-        Err(rejection) => return session_failure(rejection),
+        Ok(accepted) => accepted,
+        Err(rejection) => {
+            note_refusal(&state, route, authorization, &rejection).await;
+            return session_failure(rejection);
+        }
     };
+    let user = accepted.user();
     let human_admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
     let scoped_service = platform_auth::require_service_scope(&user, "realtime.publish").is_ok();
     if !human_admin && !scoped_service {
+        note_refused(&state, route, &accepted.claims, "permission_denied").await;
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
     }
 
@@ -191,8 +197,10 @@ async fn require_auth_role(
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
+    let route = route_of(&request);
     let config = platform_auth::AuthConfig::from_env();
-    let user = match platform_auth::authenticate_session(
+    let staff = minimum != platform_auth::UserRole::Player;
+    let accepted = match platform_auth::authenticate_session(
         &config,
         &state,
         authorization,
@@ -200,15 +208,85 @@ async fn require_auth_role(
     )
     .await
     {
-        Ok(accepted) => accepted.user(),
-        Err(rejection) => return session_failure(rejection),
+        Ok(accepted) => accepted,
+        Err(rejection) => {
+            if staff {
+                note_refusal(&state, route, authorization, &rejection).await;
+            }
+            return session_failure(rejection);
+        }
     };
+    if let Some(refusal) = overdue(accepted.session.as_ref()) {
+        if staff {
+            note_refused(&state, route, &accepted.claims, VERIFICATION_REQUIRED).await;
+        }
+        return refusal;
+    }
+    let user = accepted.user();
     if platform_auth::require_role(&user, minimum).is_err() {
+        if staff {
+            note_refused(&state, route, &accepted.claims, "permission_denied").await;
+        }
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
     }
 
     request.extensions_mut().insert(user);
     next.run(request).await
+}
+
+const VERIFICATION_REQUIRED: &str = "verification_required";
+
+/// Seven days without a verified address, and nothing of the game is left until
+/// it is verified (IDN-005). The API gateway says the same.
+pub(crate) fn overdue(session: Option<&platform_auth::LiveSession>) -> Option<Response> {
+    session?.conditions.verification_overdue.then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "success": false,
+                "code": VERIFICATION_REQUIRED,
+                "error": "Verify your email address to go on playing.",
+            })),
+        )
+            .into_response()
+    })
+}
+
+/// How the record names a request. These paths have no placeholders.
+fn route_of(request: &Request<axum::body::Body>) -> String {
+    format!("realtime: {} {}", request.method(), request.uri().path())
+}
+
+/// A live session that may not come here. Without one there is no account to name.
+async fn note_refusal(
+    state: &AppState,
+    route: String,
+    token: &str,
+    rejection: &platform_auth::SessionRejection,
+) {
+    let config = platform_auth::AuthConfig::from_env();
+    if rejection.status() != 403 {
+        return;
+    }
+    if let Ok(claims) = platform_auth::validate_token(&config, token) {
+        note_refused(state, route, &claims, rejection.code()).await;
+    }
+}
+
+/// Puts a refused staff request on record (ADM-014).
+async fn note_refused(
+    state: &AppState,
+    route: String,
+    claims: &platform_auth::Claims,
+    refusal: &str,
+) {
+    let Some(database) = state.database.as_ref() else {
+        return;
+    };
+    // The peer is the site or a proxy, which says nothing about the caller.
+    database
+        .note_refused_caller(claims, None, &route, &route, refusal)
+        .await;
 }
 
 pub(crate) fn session_failure(rejection: platform_auth::SessionRejection) -> Response {
