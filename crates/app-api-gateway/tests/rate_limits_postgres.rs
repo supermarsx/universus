@@ -315,6 +315,43 @@ async fn requests_and_sign_ins_are_limited_and_health_is_not() {
 }
 
 #[tokio::test]
+async fn sec_009_looking_at_prices_uses_up_no_changes() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    let planet: i32 = client
+        .query_one("SELECT id FROM planets WHERE user_id = $1", &[&anna.id])
+        .await
+        .unwrap()
+        .get(0);
+    set(&client, "limits.changes_per_minute", "10").await;
+    let cost = json!({"targetLevel": 1});
+    let ships = json!({"ships": [{"shipType": "smallCargo", "count": 1}]});
+    for number in 0..15 {
+        for (path, body) in [
+            ("/api/research/energyTechnology/cost".to_string(), &cost),
+            (format!("/api/shipyard/{planet}/build-preview"), &ships),
+        ] {
+            let (status, body) = call(&app, "POST", &path, &anna, Some(body.clone())).await;
+            assert_ne!(
+                status,
+                StatusCode::TOO_MANY_REQUESTS,
+                "{number} {path} {body}"
+            );
+        }
+    }
+    // All ten changes are still there, and no more.
+    let rename = format!("/api/planets/{planet}/rename");
+    for number in 0..11 {
+        let name = json!({"name": format!("World {number}")});
+        let (status, body) = call(&app, "POST", &rename, &anna, Some(name)).await;
+        let refused = status == StatusCode::TOO_MANY_REQUESTS;
+        assert_eq!(refused, number == 10, "{number} {status} {body}");
+    }
+}
+
+#[tokio::test]
 async fn a_body_has_at_most_one_mebibyte() {
     let db = TestDatabase::create().await;
     let app = router(&db);

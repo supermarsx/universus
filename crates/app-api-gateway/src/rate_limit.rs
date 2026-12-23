@@ -101,6 +101,34 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     (&Method::POST, "/api/combat/simulate", "simulator", 10, 60),
 ];
 
+/// Requests that change nothing although they are no GET, because the question
+/// is in their body, and those that the pages send by themselves. Looking at a
+/// page must never use up the changes of a player. They count as requests.
+const NO_CHANGES: &[(&Method, &str)] = &[
+    // Prices, previews and searches.
+    (&Method::POST, "/api/acs/:group_id/preview"),
+    (&Method::POST, "/api/combat/simulate"),
+    (&Method::POST, "/api/debris/search"),
+    (&Method::POST, "/api/fleet/preview"),
+    (&Method::POST, "/api/marketplace/listings/quote"),
+    (&Method::POST, "/api/marketplace/listings/:id/quote"),
+    (&Method::POST, "/api/mcp/oauth/check"),
+    (&Method::POST, "/api/missiles/preview"),
+    (&Method::POST, "/api/planets/:planet_id/build-quote"),
+    (&Method::POST, "/api/privacy/requests/:request_id/download"),
+    (&Method::POST, "/api/research/:tech_id/cost"),
+    (&Method::POST, "/api/shards/routing/calculate"),
+    (&Method::POST, "/api/shipyard/:planet_id/build-preview"),
+    (&Method::POST, "/api/shop-enhanced/promotions/validate"),
+    // Sent by a page that is only looked at.
+    (&Method::POST, "/api/ads/slots"),
+    (&Method::POST, "/api/analytics/events"),
+    (&Method::POST, "/api/auth/refresh"),
+    (&Method::POST, "/api/messages/read"),
+    (&Method::POST, "/api/payments/orders/:id/check"),
+    (&Method::POST, "/api/shop-enhanced/matrix/visit"),
+];
+
 /// Payment gateways send their notices in bursts from few addresses. They have
 /// a count of their own, and always at least this many a minute.
 const NOTICES: &str = "/api/webhooks/payments/:provider";
@@ -270,7 +298,7 @@ fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
     let changes = !matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
-    );
+    ) && !NO_CHANGES.contains(&(request.method(), path));
     if let Some(claims) = request.extensions().get::<Claims>() {
         if claims.is_service_token() {
             return Vec::new();
@@ -302,7 +330,7 @@ fn counted(request: &Request<Body>, path: &str) -> Vec<Counted> {
         seconds: 60,
     }];
     // Every open page refreshes its session by itself.
-    if changes && path.starts_with("/api/auth/") && path != "/api/auth/refresh" {
+    if changes && path.starts_with("/api/auth/") {
         counted.push(Counted {
             key: format!("sign-in:{who}"),
             setting: SIGN_IN,
@@ -516,6 +544,22 @@ mod tests {
         };
         for (method, path, ..) in ROUTES {
             assert!(exists(method.as_str(), path), "{method} {path}");
+        }
+        for (method, path) in NO_CHANGES {
+            assert!(exists(method.as_str(), path), "{method} {path}");
+        }
+        // A new price or preview is easily forgotten in that list.
+        let asks = ["cost", "quote", "preview", "search", "simulate", "validate"];
+        for rule in crate::routes::POLICY_GROUPS
+            .iter()
+            .flat_map(|group| group.iter())
+            .filter(|rule| rule.method == "POST")
+        {
+            let last = rule.path.rsplit('/').next().unwrap_or_default();
+            if last.split('-').any(|word| asks.contains(&word)) {
+                let listed = NO_CHANGES.contains(&(&Method::POST, rule.path));
+                assert!(listed, "{} counts as a change", rule.path);
+            }
         }
         for path in [
             "/api/fleet/send",
