@@ -433,6 +433,11 @@ pub fn numeric_subject(subject: &str) -> i64 {
         .unwrap_or_else(|| platform_auth::stable_numeric_subject_id(subject) as i64)
 }
 
+/// The number of the signed account, 0 if it has none.
+pub(crate) fn own_numeric_id(subject: &str) -> i64 {
+    numeric_subject(subject)
+}
+
 pub fn subject_matches_numeric(subject: &str, requested: i64) -> bool {
     requested > 0 && numeric_subject(subject) == requested
 }

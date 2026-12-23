@@ -1593,7 +1593,7 @@ async fn a_quick_reaction_is_no_program_and_a_program_is_banned_with_the_reason(
             &world,
             "SELECT string_agg(concat_ws(' ', user_id, level, is_strong, times), ',' ORDER BY user_id, level)
              FROM (SELECT user_id, evidence->>'level' AS level, is_strong, COUNT(*) AS times
-                   FROM antiabuse_findings GROUP BY 1, 2, 3) AS found"
+                   FROM antiabuse_findings WHERE rule_key = 'automation' GROUP BY 1, 2, 3) AS found"
         )
         .await,
         format!(
@@ -1602,6 +1602,9 @@ async fn a_quick_reaction_is_no_program_and_a_program_is_banned_with_the_reason(
         ),
         "a program is first a case, after two days"
     );
+    let hidden = "SELECT string_agg(DISTINCT severity::TEXT, ',') FROM antiabuse_findings
+                  WHERE rule_key <> 'automation'";
+    assert_eq!(text(&world, hidden).await, "1", "the other rule only notes");
     let banned = text(
         &world,
         "SELECT string_agg(user_id::TEXT, ',') FROM account_suspensions",
@@ -1624,7 +1627,15 @@ async fn a_quick_reaction_is_no_program_and_a_program_is_banned_with_the_reason(
 #[tokio::test(flavor = "multi_thread")]
 async fn what_players_give_each_other_never_bans_without_a_person() {
     use game_antiabuse::{Rule, RuleAction, RuleKey};
-    const KEYS: [&str; 3] = ["pushing", "one_sided_trade", "alliance_treasury"];
+    const KEYS: [&str; 7] = [
+        "pushing",
+        "one_sided_trade",
+        "alliance_treasury",
+        "arranged_battles",
+        "joint_attacks",
+        "detours",
+        "hidden_automation",
+    ];
     let world = default_world().await;
     let step = include_str!("../../../database/sql/steps/274_automatic_bans_to_review.sql");
     let boss = staff(&world, &world.outsider, "superadmin").await;

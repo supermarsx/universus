@@ -5,6 +5,7 @@ use platform_errors::AppError;
 use serde::Serialize;
 
 use crate::refusals;
+use crate::request_counts::Malformed;
 
 #[derive(Serialize)]
 pub struct SuccessResponse<T> {
@@ -107,5 +108,10 @@ pub fn refused(status: StatusCode, message: &str) -> Response {
             body["code"] = refusals::INTERNAL.into();
         }
     }
-    (status, Json(body)).into_response()
+    let is_malformed = body["code"] == "invalid_request";
+    let mut response = (status, Json(body)).into_response();
+    if is_malformed {
+        response.extensions_mut().insert(Malformed);
+    }
+    response
 }

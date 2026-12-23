@@ -20,6 +20,8 @@ const ERASED: &[&str] = &[
     "antiabuse_access",
     "antiabuse_findings",
     "antiabuse_opinions",
+    "antiabuse_passages",
+    "antiabuse_request_days",
     "household_declarations",
     "matrix_claims",
     "matrix_progress",
@@ -232,6 +234,9 @@ fn assistants_and_cases(universe: i64, own: i32, other: i32) -> String {
          SELECT id, 'opinion-{own}', 'x', 'x', '{{}}' FROM moderation_cases WHERE accused_id = {own};
          INSERT INTO antiabuse_access (user_id, universe_id, day, network_digest, device_digest)
          VALUES ({own}, {universe}, current_date, {network}, '');
+         INSERT INTO antiabuse_passages (from_id, to_id, way, at, value)
+         VALUES ({own}, {other}, 'trade', now(), 5);
+         INSERT INTO antiabuse_request_days (user_id, day, orders) VALUES ({own}, current_date, 5);
          INSERT INTO household_declarations (user_id, universe_id, declared_name)
          SELECT {own}, {universe}, lower(username) FROM users WHERE id = {other};
          INSERT INTO account_suspensions (user_id, reason, suspended_by, is_active)
@@ -484,6 +489,7 @@ async fn an_erasure_reaches_the_rows_of_every_table() {
         "mcp_tokens",
         "mcp_calls",
         "antiabuse_access",
+        "antiabuse_request_days",
         "player_statistics",
         "player_events",
         "player_cosmetics",

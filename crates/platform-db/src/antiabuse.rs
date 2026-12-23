@@ -14,8 +14,10 @@
 //! Nothing here is ever told to a player except through the ban itself.
 
 mod appeals;
+mod detours;
 mod enforcement;
 mod opinions;
+mod requests;
 mod review;
 mod rules;
 mod scan;
@@ -24,6 +26,7 @@ mod slices;
 pub use appeals::*;
 pub(crate) use enforcement::{ban_outlook, BanOutlook};
 pub use opinions::*;
+pub use requests::*;
 pub use review::*;
 pub(crate) use rules::{current_rules, store_rule};
 
@@ -75,6 +78,9 @@ impl Database {
                 AND NOT EXISTS (SELECT 1 FROM moderation_cases
                                 WHERE id = case_id AND status = 'open')",
             "DELETE FROM antiabuse_opinions WHERE requested_at < now() - INTERVAL '180 days'",
+            "DELETE FROM antiabuse_passages WHERE at < now() - INTERVAL '180 days'",
+            "DELETE FROM antiabuse_request_days
+             WHERE day < (now() AT TIME ZONE 'UTC')::DATE - 180",
         ] {
             deleted += client.execute(sql, &[]).await?;
         }

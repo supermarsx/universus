@@ -7,7 +7,7 @@ use deadpool_postgres::Transaction;
 use game_antiabuse::{
     alliance_treasury, automation, may_ban_unseen, occasions, one_sided_trade, passages, pushing,
     shared_access, without_agents, Dealt, Exchange, Finding, LedgerLine, Mode, Movement, Rule,
-    RuleAction, RuleKey, SharedAccess, Sums, Trades, Transfers,
+    RuleAction, RuleKey, SharedAccess, Sums, Trades, Transfers, Way,
 };
 use game_marketplace::Resource;
 use serde_json::json;
@@ -49,8 +49,8 @@ const DEALT: &str = "(SELECT
     WHERE earlier.rule_key = $1 AND earlier.user_id = player.id)";
 
 /// Largest sum that is passed on. Beyond it nothing changes any more.
-const MAX: i64 = i64::MAX / 1_000;
-const HOUR: i64 = 3_600 * 1_000_000;
+pub(super) const MAX: i64 = i64::MAX / 1_000;
+pub(super) const HOUR: i64 = 3_600 * 1_000_000;
 
 /// The time that a pass looks at, in microseconds since 1970.
 #[derive(Debug, Clone, Copy)]
@@ -106,16 +106,25 @@ pub(super) struct Look<'a> {
     pub(super) span: Span,
 }
 
-struct About {
-    universe_id: i64,
-    user_id: i32,
-    other_id: Option<i32>,
+pub(super) struct About {
+    pub(super) universe_id: i64,
+    pub(super) user_id: i32,
+    pub(super) other_id: Option<i32>,
     /// What happened until then is part of the finding.
-    covers_until: i64,
+    pub(super) covers_until: i64,
+}
+
+/// One that a rule may accuse, perhaps together with another.
+pub(super) struct Accused {
+    pub(super) user_id: i32,
+    pub(super) other_id: Option<i32>,
+    pub(super) universe_id: i64,
+    /// Until when an earlier finding or a ban has settled it, in microseconds.
+    pub(super) covered: Option<i64>,
 }
 
 /// What passed between two accounts, by who gave and who took.
-type History = BTreeMap<(i32, i32), Vec<Exchange>>;
+pub(super) type History = BTreeMap<(i32, i32), Vec<Exchange>>;
 
 fn pass_on(history: &mut History, at: i64, from: i32, to: i32, given: i64, received: i64) {
     for (pair, given, received) in [((from, to), given, received), ((to, from), received, given)] {
@@ -128,13 +137,13 @@ fn pass_on(history: &mut History, at: i64, from: i32, to: i32, given: i64, recei
 }
 
 /// Reference prices of the market for metal, crystal and deuterium.
-fn prices() -> [i64; 3] {
+pub(super) fn prices() -> [i64; 3] {
     [Resource::Metal, Resource::Crystal, Resource::Deuterium].map(Resource::unit_value)
 }
 
 impl Look<'_> {
     /// The rule, unless staff switched it off.
-    fn rule(&self, key: RuleKey) -> Option<&Rule> {
+    pub(super) fn rule(&self, key: RuleKey) -> Option<&Rule> {
         let rule = self.rules.get(key);
         (rule.mode != Mode::Off).then_some(rule)
     }
@@ -142,7 +151,7 @@ impl Look<'_> {
     /// Writes a finding down. A severe one, or the last of several notes, goes
     /// into the open case about the player or opens one, with the notes that led
     /// to it. A rule on trial opens none (ANT-019).
-    async fn record(
+    pub(super) async fn record(
         &self,
         rule: &Rule,
         about: &About,
@@ -269,8 +278,66 @@ impl Look<'_> {
         Ok(())
     }
 
+    /// Of these accounts, each with the other one that it is about, those that the
+    /// rule may accuse.
+    pub(super) async fn accused(
+        &self,
+        rule: &Rule,
+        about: &[(i32, Option<i32>)],
+    ) -> Result<Vec<Accused>, StaffError> {
+        let (accounts, others): (Vec<i32>, Vec<Option<i32>>) = about.iter().copied().unzip();
+        let rows = self
+            .transaction
+            .query(
+                &format!(
+                    "SELECT player.id AS user_id, about.other_id, player.universe_id,
+                            {COVERED} AS covered
+                     FROM UNNEST($2::INTEGER[], $3::INTEGER[]) AS about (user_id, other_id)
+                     JOIN users AS player ON player.id = about.user_id
+                     WHERE {ACCUSABLE}
+                     ORDER BY player.id, about.other_id"
+                ),
+                &[&rule.key.as_str(), &accounts, &others],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| Accused {
+                user_id: row.get("user_id"),
+                other_id: row.get("other_id"),
+                universe_id: row.get("universe_id"),
+                covered: row.get("covered"),
+            })
+            .collect())
+    }
+
+    /// Of these accounts, those that the rule may accuse of how they are played:
+    /// account, universe, the last note, and until when it is dealt with.
+    pub(super) async fn players_to_watch(
+        &self,
+        rule: &Rule,
+        accounts: &[i32],
+    ) -> Result<Vec<(i32, i64, i64, i64)>, StaffError> {
+        let rows = self
+            .transaction
+            .query(
+                &format!(
+                    "SELECT player.id, player.universe_id, dealt.note,
+                            GREATEST(dealt.case_until, dealt.beyond_a_person) AS dealt_until
+                     FROM users AS player CROSS JOIN LATERAL {DEALT} AS dealt
+                     WHERE player.id = ANY($2) AND {ACCUSABLE} ORDER BY player.id"
+                ),
+                &[&rule.key.as_str(), &accounts],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)))
+            .collect())
+    }
+
     /// The accounts that come next, whatever they did.
-    async fn next_accounts(&self, batch: &mut Batch) -> Result<Vec<i32>, StaffError> {
+    pub(super) async fn next_accounts(&self, batch: &mut Batch) -> Result<Vec<i32>, StaffError> {
         let rows = self
             .transaction
             .query(
@@ -289,6 +356,9 @@ impl Look<'_> {
         history: &History,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
+        if rule.mode == Mode::Off {
+            return Ok(());
+        }
         // Whoever took from a treasury is asked about it: a deposit alone is what
         // everybody does. Otherwise it is the one who gave, but a bot cannot be
         // asked, so for its trades it is the person who gained by them.
@@ -460,9 +530,10 @@ impl Look<'_> {
         batch: &mut Batch,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let Some(rule) = self.rule(RuleKey::Pushing) else {
+        if self.rule(RuleKey::Pushing).is_none() && self.no_rule_on_detours() {
             return Ok(());
-        };
+        }
+        let rule = self.rules.get(RuleKey::Pushing);
         let rows = self
             .transaction
             .query(
@@ -518,6 +589,7 @@ impl Look<'_> {
             let (from, to) = (row.get("user_id"), row.get("other_id"));
             pass_on(&mut history, row.get("at"), from, to, row.get("worth"), 0);
         }
+        self.keep_passages(Way::Transport, &history).await?;
         self.judge_pairs(rule, &history, pass).await
     }
 
@@ -527,9 +599,10 @@ impl Look<'_> {
         batch: &mut Batch,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let Some(rule) = self.rule(RuleKey::OneSidedTrade) else {
+        if self.rule(RuleKey::OneSidedTrade).is_none() && self.no_rule_on_detours() {
             return Ok(());
-        };
+        }
+        let rule = self.rules.get(RuleKey::OneSidedTrade);
         let rows = self
             .transaction
             .query(
@@ -587,6 +660,7 @@ impl Look<'_> {
             let (given, received) = (row.get("given"), row.get("received"));
             pass_on(&mut history, row.get("at"), seller, buyer, given, received);
         }
+        self.keep_passages(Way::Trade, &history).await?;
         self.judge_pairs(rule, &history, pass).await
     }
 
@@ -596,9 +670,10 @@ impl Look<'_> {
         batch: &mut Batch,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let Some(rule) = self.rule(RuleKey::AllianceTreasury) else {
+        if self.rule(RuleKey::AllianceTreasury).is_none() && self.no_rule_on_detours() {
             return Ok(());
-        };
+        }
+        let rule = self.rules.get(RuleKey::AllianceTreasury);
         let rows = self
             .transaction
             .query(
@@ -666,6 +741,7 @@ impl Look<'_> {
         for exchanges in history.values_mut() {
             exchanges.sort_by_key(|exchange| exchange.at);
         }
+        self.keep_passages(Way::Treasury, &history).await?;
         self.judge_pairs(rule, &history, pass).await
     }
 
@@ -864,35 +940,42 @@ impl Look<'_> {
                                          AND ordered_at > new_since AND ordered_at <= until))
                      )
                      SELECT watched.id AS user_id, watched.universe_id, watched.note,
-                            watched.case_until, watched.beyond_a_person, actions.times
+                            watched.case_until, watched.beyond_a_person, actions.times,
+                            actions.launches
                      FROM watched CROSS JOIN bounds
                      CROSS JOIN LATERAL (
-                        SELECT array_agg(action.at ORDER BY action.at) AS times
+                        SELECT COALESCE(array_agg(DISTINCT action.at ORDER BY action.at)
+                                   FILTER (WHERE NOT action.is_launch), '{{}}') AS times,
+                               COALESCE(array_agg(DISTINCT action.at ORDER BY action.at)
+                                   FILTER (WHERE action.is_launch), '{{}}') AS launches
                         FROM (
-                            SELECT EXTRACT(EPOCH FROM departed_at)::BIGINT AS at
+                            SELECT EXTRACT(EPOCH FROM departed_at)::BIGINT AS at,
+                                   TRUE AS is_launch
                             FROM fleets
                             WHERE user_id = watched.id AND mission_type <> 'trade'
                               AND departed_at > since AND departed_at <= until
+                              AND NOT sent_by_assistant(user_id, command_id)
                             UNION
-                            SELECT EXTRACT(EPOCH FROM start_time)::BIGINT FROM research_queue
+                            SELECT EXTRACT(EPOCH FROM start_time)::BIGINT, FALSE
+                            FROM research_queue
                             WHERE user_id = watched.id
                               AND start_time > since AT TIME ZONE 'UTC'
                               AND start_time <= until AT TIME ZONE 'UTC'
                             UNION
-                            SELECT EXTRACT(EPOCH FROM queue.ordered_at)::BIGINT
+                            SELECT EXTRACT(EPOCH FROM queue.ordered_at)::BIGINT, FALSE
                             FROM planets JOIN shipyard_queue AS queue
                               ON queue.planet_id = planets.id
                             WHERE planets.user_id = watched.id AND queue.moon_id IS NULL
                               AND ordered_at > since AND ordered_at <= until
                             UNION
-                            SELECT EXTRACT(EPOCH FROM queue.ordered_at)::BIGINT
+                            SELECT EXTRACT(EPOCH FROM queue.ordered_at)::BIGINT, FALSE
                             FROM moons JOIN shipyard_queue AS queue ON queue.moon_id = moons.id
                             WHERE moons.user_id = watched.id
                               AND ordered_at > since AND ordered_at <= until
                         ) AS action
                         WHERE action.at > watched.beyond_a_person
                      ) AS actions
-                     WHERE cardinality(actions.times) >= $6 ORDER BY watched.id"
+                     WHERE cardinality(actions.times) + cardinality(actions.launches) >= $6 ORDER BY watched.id"
                 ),
                 &[
                     &rule.key.as_str(),
@@ -905,7 +988,8 @@ impl Look<'_> {
             )
             .await?;
         for row in rows {
-            let times: Vec<i64> = row.get("times");
+            let (others, launches): (Vec<i64>, Vec<i64>) = (row.get("times"), row.get("launches"));
+            let times = in_order(&others, &launches);
             let dealt = Dealt {
                 note: row.get("note"),
                 case: row.get("case_until"),
@@ -915,7 +999,8 @@ impl Look<'_> {
                 continue;
             }
             // Few players are left here, so only now it is worth asking.
-            let own = without_agents(&times, &self.agent_calls(row.get("user_id"), &times).await?);
+            let calls = self.agent_calls(row.get("user_id"), &others).await?;
+            let own = in_order(&without_agents(&others, &calls), &launches);
             if let Some(finding) = automation(rule, &own, dealt) {
                 let about = About {
                     universe_id: row.get("universe_id"),
@@ -931,7 +1016,7 @@ impl Look<'_> {
 
     /// First and last second of the calls that agents of the player made and the
     /// policy for MCP allowed (MCP-022). Reading orders nothing.
-    async fn agent_calls(
+    pub(super) async fn agent_calls(
         &self,
         user_id: i32,
         times: &[i64],
@@ -961,7 +1046,14 @@ impl Look<'_> {
     }
 }
 
-fn daily_value(hourly: [i64; 3]) -> i64 {
+pub(super) fn in_order(some: &[i64], others: &[i64]) -> Vec<i64> {
+    let mut all = [some, others].concat();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+pub(super) fn daily_value(hourly: [i64; 3]) -> i64 {
     hourly
         .iter()
         .zip(prices())

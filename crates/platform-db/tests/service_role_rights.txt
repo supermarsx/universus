@@ -59,6 +59,8 @@ analytics_pseudonyms SIUD
 antiabuse_access SIUD
 antiabuse_findings SIUD
 antiabuse_opinions SIUD
+antiabuse_passages SIUD
+antiabuse_request_days SIUD
 antiabuse_rule_versions SIUD
 antiabuse_scan_state SIUD
 auth_action_tokens SIUD

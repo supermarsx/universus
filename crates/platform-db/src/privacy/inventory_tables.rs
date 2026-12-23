@@ -1354,6 +1354,23 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("accessDays", MINE, &["network_digest", "device_digest"])
         .erase(&[Erase::Delete(MINE)])
         .months(Category::Moderation, "day"),
+    table("antiabuse_passages", "What one account passed to another, by value, for the rules against pushing.")
+        .people(&["from_id", "to_id"])
+        // Who the other one was stays with the other one.
+        .query(
+            "passedOn",
+            "SELECT jsonb_build_object('at', at, 'value', value, 'given_by_me', from_id = $1)
+             FROM antiabuse_passages WHERE from_id = $1 OR to_id = $1 ORDER BY at",
+        )
+        .erase(&[Erase::Delete("from_id = $1 OR to_id = $1")])
+        .months(Category::Moderation, "at")
+        .codes(&["way", "battle_id"]),
+    table("antiabuse_request_days", "How many orders an account gave on a day, and in which manner.")
+        .people(&["user_id"])
+        // What exactly tells a program from a person is not told to programs.
+        .rows("orderDays", MINE, &["ordered", "opened", "prompt", "malformed"])
+        .erase(&[Erase::Delete(MINE)])
+        .months(Category::Moderation, "day"),
     table("household_declarations", "Names of others in the same household.")
         .people(&["user_id"])
         .personal(&["declared_name"])
