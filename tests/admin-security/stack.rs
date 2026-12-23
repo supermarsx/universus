@@ -54,13 +54,9 @@ fn free_port() -> u16 {
     (0..12_000)
         .map(|_| u64::from(NEXT.fetch_add(1, Ordering::Relaxed)))
         .map(|step| 20_000 + ((first + step) % 12_000) as u16)
-        // Windows gives out 0.0.0.0 although another program has 127.0.0.1, and
-        // that one would get our requests.
-        .find(|port| {
-            ["127.0.0.1", "0.0.0.0"]
-                .iter()
-                .all(|address| TcpListener::bind((*address, *port)).is_ok())
-        })
+        // Where the services listen. Nobody may listen on all addresses here:
+        // Windows would ask an administrator about it.
+        .find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
         .expect("a free port")
 }
 

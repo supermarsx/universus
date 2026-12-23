@@ -1,5 +1,3 @@
-use std::net::SocketAddr;
-
 use axum::extract::State;
 use axum::http::{header::AUTHORIZATION, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -364,7 +362,8 @@ pub async fn serve() {
         .expect("invalid realtime transport configuration");
     monitor(&state).start().expect("invalid METRICS_PORT");
     let app = platform_observability::http::observe(app_with_state(state));
-    let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
+    let addr = platform_observability::listen_address(listen_port(DEFAULT_PORT))
+        .expect("invalid LISTEN_ADDRESS");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let server = axum::Server::bind(&addr)

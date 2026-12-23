@@ -101,7 +101,7 @@ pub async fn serve() {
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(DEFAULT_PORT);
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = platform_observability::listen_address(port).expect("invalid LISTEN_ADDRESS");
     let config = AdminSiteConfig::for_own_port().expect("invalid configuration of the admin site");
     config
         .auth

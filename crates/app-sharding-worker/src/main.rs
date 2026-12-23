@@ -16,7 +16,6 @@
 //! - `METRICS_PORT`: opens `/metrics` for Prometheus, never to be published
 //! - `REALTIME_GATEWAY_URL`: where moves and migrations are announced
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -74,7 +73,7 @@ async fn run() -> Result<(), String> {
             async move { keeper.figures().await }
         })
         .start()?;
-    let address = SocketAddr::from(([0, 0, 0, 0], port));
+    let address = platform_observability::listen_address(port)?;
     let server = axum::Server::try_bind(&address)
         .map_err(|error| format!("port {port}: {error}"))?
         .serve(status_router(Arc::clone(&keeper)).into_make_service());

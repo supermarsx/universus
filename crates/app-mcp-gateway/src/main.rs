@@ -99,7 +99,7 @@ async fn observe(mut request: Request, next: Next) -> Response {
 }
 
 async fn serve(server: Server, game: Arc<Game>, port: u16, names: Names) {
-    let address = SocketAddr::from(([0, 0, 0, 0], port));
+    let address = platform_observability::listen_address(port).expect("invalid LISTEN_ADDRESS");
     let listener = TcpListener::bind(address)
         .await
         .expect("the port is not free");

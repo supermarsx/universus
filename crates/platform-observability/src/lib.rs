@@ -6,6 +6,7 @@
 //! through [`work::run`] and [`work::beat`].
 
 pub mod http;
+mod listen;
 mod logs;
 pub mod metrics;
 mod monitor;
@@ -14,6 +15,7 @@ pub mod rest;
 mod stop;
 pub mod work;
 
+pub use listen::{listen_address, listen_address_from};
 pub use logs::init;
 pub use metrics::Figure;
 pub use monitor::{Monitor, Readiness};

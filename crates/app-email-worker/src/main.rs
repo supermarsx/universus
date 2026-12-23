@@ -1,7 +1,6 @@
 //! The email service. Without `EMAIL_PROVIDER_URL` it runs, sends nothing and
 //! reports that email is off.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -110,7 +109,7 @@ async fn run() -> Result<(), String> {
             async move { Health::check(SERVICE_NAME, &shards, &dispatchers, staleness).await }
         }),
     );
-    let server = axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))
+    let server = axum::Server::try_bind(&platform_observability::listen_address(port)?)
         .map_err(|error| format!("port {port}: {error}"))?
         .serve(health.into_make_service())
         .with_graceful_shutdown(async move {
