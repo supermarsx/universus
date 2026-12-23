@@ -16,7 +16,7 @@ compose() {
         INTERNAL_TLS_DIR="$place/tls" COMPOSE_FILE= docker compose -p "$project" --env-file "$place/env" \
         -f docker-compose.yml -f docker-compose.tls.yml -f "$place/ports.yml" "$@"
 }
-ends() { compose down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$work"; }
+ends() { compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap ends EXIT
 trap 'exit 1' HUP INT TERM
 
