@@ -470,7 +470,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(resp.headers().get_all(SET_COOKIE).iter().count(), 2);
+        // Two tokens and the end of the session.
+        assert_eq!(resp.headers().get_all(SET_COOKIE).iter().count(), 3);
+        for cookie in resp.headers().get_all(SET_COOKIE) {
+            assert!(cookie.to_str().unwrap().contains("Max-Age=0"));
+        }
         let cookie = resp
             .headers()
             .get(SET_COOKIE)
@@ -852,7 +856,20 @@ mod tests {
         let headers = response.headers().clone();
         assert!(headers.get(platform_auth::ACCESS_TOKEN_HEADER).is_none());
         assert!(headers.get(platform_auth::REFRESH_TOKEN_HEADER).is_none());
-        assert_eq!(headers.get_all(SET_COOKIE).iter().count(), 2);
+        // Scripts may read the end of the session, but no token.
+        let cookies: Vec<_> = headers
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|cookie| cookie.to_str().unwrap())
+            .collect();
+        assert_eq!(cookies.len(), 3);
+        for cookie in cookies {
+            assert_ne!(
+                cookie.contains("HttpOnly"),
+                cookie.starts_with("universus_session_ends="),
+                "{cookie}"
+            );
+        }
         let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
         let body = String::from_utf8_lossy(&body);
         assert!(!body.contains("signed.jwt.token") && !body.contains("opaque-refresh"));

@@ -24,10 +24,12 @@
 use std::collections::BTreeMap;
 
 use game_economy::Unit;
+use serde_json::Value;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
 use super::buildings::spent_on_buildings;
+use super::commands::{keep_answer, take_key, OrderCommand};
 use super::score::{change_score, lower_score_for_units};
 use super::settle::{lock_planet, map_planet_row, planet_select_sql};
 use super::site::Site;
@@ -95,15 +97,24 @@ pub enum AbandonError {
     Restricted,
     Vacation,
     Blocked(Vec<AbandonBlocker>),
+    /// The key of the request is not valid, or belongs to another order.
+    BadKey(String),
     /// Someone else changed the same rows; nothing was stored.
     Retryable(String),
     Database(String),
 }
 
+/// The key of a request and how its answer is made, if it has one.
+type RememberColony<'a> = Option<(
+    &'a OrderCommand,
+    &'a (dyn Fn(AbandonPreview) -> Value + Send + Sync),
+)>;
+
 impl From<GameplayWriteError> for AbandonError {
     fn from(error: GameplayWriteError) -> Self {
         match error {
             GameplayWriteError::NotFound => Self::NotFound,
+            GameplayWriteError::Conflict(message) => Self::BadKey(message),
             GameplayWriteError::Retryable(message) => Self::Retryable(message),
             GameplayWriteError::Database(message) => Self::Database(message),
             other => Self::Database(format!("{other:?}")),
@@ -137,7 +148,7 @@ impl Database {
         user_id: &str,
         planet_id: &str,
     ) -> Result<AbandonPreview, AbandonError> {
-        self.abandon(user_id, planet_id, false).await
+        self.abandon(user_id, planet_id, None).await
     }
 
     /// Give up a colony. The caller has confirmed the password.
@@ -146,14 +157,35 @@ impl Database {
         user_id: &str,
         planet_id: &str,
     ) -> Result<AbandonPreview, AbandonError> {
-        self.abandon(user_id, planet_id, true).await
+        self.abandon(user_id, planet_id, Some(None)).await
     }
 
+    /// As [`Self::abandon_colony`], once for each key. A second request gets the
+    /// answer of the first.
+    pub async fn abandon_colony_once(
+        &self,
+        user_id: &str,
+        planet_id: &str,
+        command: Option<&OrderCommand>,
+        answer: &(dyn Fn(AbandonPreview) -> Value + Send + Sync),
+    ) -> Result<Value, AbandonError> {
+        if let Some(earlier) = self.order_answer(command).await? {
+            return Ok(earlier);
+        }
+        let remember = command.map(|command| (command, answer));
+        match self.abandon(user_id, planet_id, Some(remember)).await {
+            Ok(colony) => Ok(answer(colony)),
+            // The other request with this key was faster.
+            Err(error) => self.order_answer(command).await?.ok_or(error),
+        }
+    }
+
+    /// `commit` is `None` for a preview, and otherwise what to remember.
     async fn abandon(
         &self,
         user_id: &str,
         planet_id: &str,
-        commit: bool,
+        commit: Option<RememberColony<'_>>,
     ) -> Result<AbandonPreview, AbandonError> {
         let (user_id, planet_id) = (parse_id(user_id)?, parse_id(planet_id)?);
         let mut attempt = 1;
@@ -169,7 +201,7 @@ impl Database {
         &self,
         user_id: i32,
         planet_id: i32,
-        commit: bool,
+        commit: Option<RememberColony<'_>>,
     ) -> Result<AbandonPreview, AbandonError> {
         let mut client = self
             .pool
@@ -177,6 +209,8 @@ impl Database {
             .await
             .map_err(|error| AbandonError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
+        let remember = commit.flatten();
+        take_key(&transaction, remember.map(|(command, _)| command)).await?;
         let universe_id = transaction
             .query_opt(
                 "SELECT universe_id FROM planets WHERE id = $1 AND user_id = $2",
@@ -210,7 +244,7 @@ impl Database {
         lock_launch_account(&transaction, &site).await?;
 
         let (preview, moon_ids) = survey(&transaction, user_id, universe_id, planet_id).await?;
-        if !commit {
+        if commit.is_none() {
             transaction.rollback().await?;
             return Ok(preview);
         }
@@ -218,6 +252,9 @@ impl Database {
             return Err(AbandonError::Blocked(preview.blockers));
         }
         delete_planet(&transaction, user_id, universe_id, &preview, moon_ids).await?;
+        if let Some((command, answer)) = remember {
+            keep_answer(&transaction, command, answer(preview.clone())).await?;
+        }
         transaction.commit().await?;
         Ok(preview)
     }

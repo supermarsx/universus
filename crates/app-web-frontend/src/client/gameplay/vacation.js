@@ -7,7 +7,7 @@
     try {
       const [state, fleets] = await Promise.all([api('/api/account/vacation'), api('/api/fleet')]);
       const flying = fleets.filter(isFlying).length;
-      const over = state.active && numeric(state.earliestEndAt) * 1000 <= Date.now();
+      const over = state.active && numeric(state.earliestEndAt) * 1000 <= serverNow();
       const effects = [
         ['check', t('gameplay.vacation.effect_attack')], ['clock', t('gameplay.vacation.effect_production')],
         ['fleet', t('gameplay.vacation.effect_fleets')], ['lock', t('gameplay.vacation.effect_length')]

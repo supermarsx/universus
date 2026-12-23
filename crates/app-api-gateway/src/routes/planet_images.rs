@@ -257,10 +257,14 @@ pub(super) struct OwnPictures {
     surface_url: String,
     surface_large_url: String,
     surface_night_url: String,
+    /// The globe with 64, 256 and 1,024 pixels. Drawn when somebody asks for them.
+    globe_64_url: String,
+    globe_256_url: String,
+    globe_1024_url: String,
     pictures_pending: Vec<&'static str>,
 }
 
-const OWN_FIELDS: [&str; 8] = [
+const OWN_FIELDS: [&str; 11] = [
     "iconUrl",
     "globeUrl",
     "globeNightUrl",
@@ -269,6 +273,9 @@ const OWN_FIELDS: [&str; 8] = [
     "surfaceUrl",
     "surfaceLargeUrl",
     "surfaceNightUrl",
+    "globe64Url",
+    "globe256Url",
+    "globe1024Url",
 ];
 const PUBLIC_FIELDS: [&str; 2] = ["iconUrl", "globeUrl"];
 
@@ -320,6 +327,9 @@ impl Pictures {
                     place.view(PictureKind::Surface1280, day, *development),
                     place.view(PictureKind::Surface1920, day, *development),
                     place.view(PictureKind::Surface1280, GlobePhase::Night, *development),
+                    place.view(PictureKind::Globe64, day, 0),
+                    place.view(PictureKind::Globe256, day, 0),
+                    place.view(PictureKind::Globe1024, day, 0),
                 ]
             })
             .collect::<Vec<_>>();
@@ -332,7 +342,7 @@ impl Pictures {
                 wanted.extend([0, 3].into_iter().filter(|at| !drawn[*at]).map(|at| {
                     key_of(GLOBE_RENDERER_VERSION as u16, &specs[at])
                 }));
-                let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, surface_url, surface_large_url, surface_night_url] =
+                let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, surface_url, surface_large_url, surface_night_url, globe_64_url, globe_256_url, globe_1024_url] =
                     specs.each_ref().map(address);
                 OwnPictures {
                     icon_url,
@@ -343,6 +353,9 @@ impl Pictures {
                     surface_url,
                     surface_large_url,
                     surface_night_url,
+                    globe_64_url,
+                    globe_256_url,
+                    globe_1024_url,
                     pictures_pending: pending(&OWN_FIELDS, drawn),
                 }
             })
@@ -636,8 +649,8 @@ fn base_picture(spec: &PictureSpec) -> &'static [u8] {
         .find(|base| base.family == family.key())
         .unwrap_or(&BASE[0]);
     match spec.kind {
-        PictureKind::Globe128 => base.small,
-        PictureKind::Globe512 => base.globe,
+        PictureKind::Globe64 | PictureKind::Globe128 => base.small,
+        PictureKind::Globe256 | PictureKind::Globe512 | PictureKind::Globe1024 => base.globe,
         PictureKind::Orbit1280 | PictureKind::Orbit1920 => base.orbit,
         PictureKind::Surface1280 | PictureKind::Surface1920 => base.surface,
     }

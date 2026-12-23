@@ -89,6 +89,7 @@
   "mail.notice.trade_complete.text": "Ein Handel ist abgeschlossen.",
   "mail.notice.achievement_unlocked.subject": "Erfolg freigeschaltet",
   "mail.notice.achievement_unlocked.text": "Du hast einen Erfolg freigeschaltet.",
+  "mail.notice.achievement_unlocked.detail": "Du hast den Erfolg „{name}“ freigeschaltet.",
   "mail.notice.system_announcement.subject": "Ankündigung",
   "mail.notice.system_announcement.text": "Es gibt eine neue Ankündigung zum Spiel.",
   "mail.notice.universe_merged.subject": "Universen wurden zusammengelegt",

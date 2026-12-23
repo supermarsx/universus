@@ -24,6 +24,8 @@
   $$('[data-view-ends]').forEach((node) => {
     const ends = Number(node.dataset.viewEnds) * 1000;
     node.textContent = t('shell.staff_view.until', { time: new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(ends) });
-    window.setTimeout(sessionEnded, Math.max(0, ends - Date.now()));
+    window.setTimeout(sessionEnded, Math.max(0, ends - serverNow()));
+    // Nobody can prolong a look; it is opened again on the admin site.
+    watchSession(() => ends);
   });
 

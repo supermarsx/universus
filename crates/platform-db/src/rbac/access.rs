@@ -48,6 +48,17 @@ pub struct StaffAccess {
     /// Both the password and the second factor were given recently enough.
     pub recently_proved: bool,
     pub address_allowed: bool,
+    /// Only of an open session, so not for a staff token.
+    pub times: Option<StaffSessionTimes>,
+}
+
+/// When an open admin session ends, for the warning before it (A11-012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaffSessionTimes {
+    /// It ends this long after the last use.
+    pub idle_seconds: i64,
+    /// It ends then at the latest, however much it is used.
+    pub ends_in_seconds: i64,
 }
 
 impl StaffAccess {
@@ -159,6 +170,10 @@ impl Database {
                             AND session.authenticated_at IS NOT NULL
                             AND session.second_factor_at IS NOT NULL,
                             FALSE) AS proved,
+                        settings.idle_minutes * 60::BIGINT AS idle_seconds,
+                        EXTRACT(EPOCH FROM LEAST(
+                            staff.opened_at + make_interval(mins => settings.absolute_minutes),
+                            session.expires_at) - now())::BIGINT AS ends_in_seconds,
                         cardinality(settings.allowed_networks) = 0
                             OR COALESCE($3::TEXT::INET <<= ANY (settings.allowed_networks::INET[]),
                                         FALSE) AS address_allowed
@@ -214,6 +229,10 @@ impl Database {
             },
             recently_proved: row.get("proved"),
             address_allowed: row.get("address_allowed"),
+            times: open.then(|| StaffSessionTimes {
+                idle_seconds: row.get("idle_seconds"),
+                ends_in_seconds: row.get("ends_in_seconds"),
+            }),
         }))
     }
 
@@ -241,6 +260,7 @@ impl Database {
             session: StaffSessionState::Open,
             recently_proved: false,
             address_allowed: token.address_allowed,
+            times: None,
         }))
     }
 
@@ -267,6 +287,7 @@ impl Database {
             session: StaffSessionState::Open,
             recently_proved: false,
             address_allowed: true,
+            times: None,
         }))
     }
 

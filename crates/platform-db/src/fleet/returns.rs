@@ -3,8 +3,11 @@
 use game_fleet::recall_return_duration_seconds;
 use tokio_postgres::Transaction;
 
+use super::acs::in_group;
 use super::arrival::{add_resources, add_ships};
-use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
+use super::notices::{
+    append_fleet_event, notify_player, tell_attack_is_over, Notice, NoticeSubject,
+};
 use super::trade::settle_recalled_delivery;
 use super::types::{
     db_error_text, map_fleet_db_error, mission_origin_json, parse_i32, ClaimedMission,
@@ -119,7 +122,16 @@ pub(crate) async fn turn_fleet_round(
         recalled_by,
         serde_json::json!({"recalledAt": now, "returnsAt": return_at}),
     )
-    .await
+    .await?;
+    if !in_group(transaction, fleet_id)
+        .await
+        .map_err(FleetWriteError::Database)?
+    {
+        tell_attack_is_over(transaction, fleet_id)
+            .await
+            .map_err(FleetWriteError::Database)?;
+    }
+    Ok(())
 }
 
 /// Where a returning fleet lands: its origin; the planet below if the origin

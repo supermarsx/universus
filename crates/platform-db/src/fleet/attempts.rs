@@ -12,7 +12,10 @@ use game_fleet::FleetMissionType;
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
-use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
+use super::acs::in_group;
+use super::notices::{
+    append_fleet_event, notify_player, tell_attack_is_over, Notice, NoticeSubject,
+};
 use super::types::{db_error_text, FleetMissionClaim, FleetProcessResult};
 use crate::{Database, DbResult};
 
@@ -361,6 +364,9 @@ pub(crate) async fn turn_back(
     )
     .await
     .map_err(|error| error.to_string())?;
+    if !in_group(transaction, fleet_id).await? {
+        tell_attack_is_over(transaction, fleet_id).await?;
+    }
     notify_player(
         transaction,
         Notice {

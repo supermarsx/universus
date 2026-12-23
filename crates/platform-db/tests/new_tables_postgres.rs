@@ -42,6 +42,8 @@ const ERASED: &[&str] = &[
     "antiabuse_opinions",
     "antiabuse_passages",
     "antiabuse_request_days",
+    "combat_report_shares",
+    "gameplay_commands",
     "household_declarations",
     "matrix_claims",
     "matrix_progress",
@@ -195,7 +197,9 @@ fn purchases(universe: i64, own: i32, other: i32) -> String {
 
 fn offers_and_ads(universe: i64, own: i32) -> String {
     format!(
-        "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, worn)
+        "INSERT INTO gameplay_commands (user_id, command_id, universe_id, fingerprint, answer)
+         VALUES ({own}, 'build-{own}', {universe}, sha256('x'), '{{}}');
+         INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, worn)
          VALUES ({own}, 'comet-avatar', 'avatar', 'purchase', TRUE);
          INSERT INTO matrix_progress (user_id, source, points) VALUES ({own}, 'visit', 10);
          INSERT INTO matrix_claims (user_id, level) VALUES ({own}, 1);
@@ -278,6 +282,9 @@ fn battles_and_progress(universe: i64, own: i32, other: i32) -> String {
          FROM combat_reports,
               (VALUES ('attacker', {own}), ('defender', {other})) AS part (side, person)
          WHERE attacker_id = {own};
+         INSERT INTO combat_report_shares (report_id, shared_by, alliance_id, universe_id)
+         SELECT report.id, {own}, alliances.id, {universe} FROM combat_reports AS report, alliances
+         WHERE report.attacker_id = {own} AND alliances.founder_id IN ({own}, {other});
          ALTER TABLE fleets DISABLE TRIGGER USER;
          INSERT INTO fleets (user_id, universe_id, mission_type, origin_planet_id, target_galaxy,
                 target_system, target_position, arrival_time, ships, status, resolution_seed,

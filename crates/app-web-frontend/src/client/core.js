@@ -11,6 +11,26 @@
   })[character]);
   const numeric = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
 
+  /**
+   * The time of the server in milliseconds. The clock of the device may be
+   * wrong, so whatever the server times is compared with this one only. The page
+   * brings the first time and each answer another; between them the timer of the
+   * browser goes on. That timer may stop while the device sleeps.
+   */
+  const clock = (() => {
+    let ahead = Number(meta('server-time')) - performance.now();
+    return {
+      now: () => performance.now() + ahead,
+      /** `date` is the header of an answer to a request sent at `asked`. It has no parts of a second. */
+      heard(date, asked) {
+        const told = Date.parse(date ?? '');
+        if (!Number.isFinite(told)) return;
+        ahead = Math.min(Math.max(ahead, told - performance.now()), told + 1000 - asked);
+      }
+    };
+  })();
+  const serverNow = clock.now;
+
   // Texts come from text-<language>.js, which is loaded before this script.
   const texts = globalThis.universusText || {};
   const pluralRules = new Intl.PluralRules(language);
@@ -184,9 +204,11 @@
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeout);
     try {
+      const asked = performance.now();
       const response = await fetch(`${apiPrefix}${path}`, {
         ...request, headers, credentials: 'same-origin', signal: controller.signal
       });
+      clock.heard(response.headers.get('date'), asked);
       const type = response.headers.get('content-type') || '';
       const payload = type.includes('application/json') ? await response.json() : null;
       if (!changes && press) await press.over;

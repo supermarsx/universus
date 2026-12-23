@@ -3,8 +3,11 @@
 use tokio_postgres::types::Json;
 use tokio_postgres::Transaction;
 
+use game_fleet::Coordinates;
+
 use super::types::{
-    db_error_text, map_fleet_db_error, mission_target_json, ClaimedMission, FleetWriteError,
+    db_error_text, map_fleet_db_error, mission_target_json, position_json, ClaimedMission,
+    FleetWriteError,
 };
 use crate::{notify, DbResult, NotificationInput, NotifyError};
 
@@ -120,6 +123,55 @@ pub(crate) async fn try_notify_player(
         .batch_execute("RELEASE SAVEPOINT tell_player")
         .await
         .map_err(db_error_text)
+}
+
+/// FLT-021: tell the target of an announced attack that it is over without a
+/// battle. The reason is not told: it can be a ban or a pact of the attacker.
+/// Call it once per attack, with any of its fleets: for a joint attack when its
+/// last fleet has turned round. Does nothing for a fleet that announced nothing.
+pub(crate) async fn tell_attack_is_over(
+    transaction: &Transaction<'_>,
+    fleet_id: i32,
+) -> DbResult<()> {
+    let Some(row) = transaction
+        .query_opt(
+            "SELECT target_owner_id, origin_kind, origin_galaxy, origin_system, origin_position,
+                    target_kind, target_galaxy, target_system, target_position
+             FROM fleets
+             WHERE id = $1 AND mission_type IN ('attack', 'acs_attack', 'acs_join', 'destroy')
+               AND target_owner_id <> user_id",
+            &[&fleet_id],
+        )
+        .await
+        .map_err(db_error_text)?
+    else {
+        return Ok(());
+    };
+    let place = |side: &str| {
+        let number = |part: &str| row.get::<_, i32>(format!("{side}_{part}").as_str());
+        position_json(
+            row.get(format!("{side}_kind").as_str()),
+            &Coordinates::new(number("galaxy"), number("system"), number("position")),
+        )
+    };
+    try_notify_player(
+        transaction,
+        Notice {
+            // Whoever was warned, even if the planet has another owner now.
+            user_id: row.get("target_owner_id"),
+            kind: "fleet_arrived",
+            title: "Attack turned back",
+            message: "A hostile fleet that was on its way to you has turned back.",
+            priority: 3,
+            subject: NoticeSubject::Fleet(fleet_id),
+            metadata: serde_json::json!({
+                "event": "attack_turned_back",
+                "origin": place("origin"),
+                "target": place("target")
+            }),
+        },
+    )
+    .await
 }
 
 /// Tell the owner how a mission went. `facts` is added to the event and target.

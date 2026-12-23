@@ -3,12 +3,16 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use game_economy::{Building, Requirement, Technology, Unit};
-use platform_db::{rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext};
+use platform_db::{
+    rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayQueueRow,
+    OrderPlace,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    camel_case, catalog_error, current_level, map_order_error, map_write_error, parse_research,
-    planet_buildings, research_quote, CancelledOrderPayload, GatewayGameplayError,
+    camel_case, catalog_error, current_level, map_order_error, map_write_error, new_order,
+    parse_research, planet_buildings, research_quote, stored, CancelledOrderPayload,
+    GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -54,6 +58,9 @@ struct ResearchCost {
 struct ResearchStartRequest {
     #[serde(alias = "technology_type", alias = "techId")]
     technology_type: String,
+    /// The same order sent again with the same key is carried out once.
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,6 +241,18 @@ async fn research_start_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
+    let order = ["research", technology.key()];
+    let command = match new_order(
+        &database,
+        &user.user_id,
+        input.command_id.as_deref(),
+        &order,
+    )
+    .await
+    {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     // Research is account-global, so both quote and enqueue deliberately use
     // the same server-owned highest-lab planet. A client-supplied planet id is
     // ignored for backwards compatibility and can never select a faster lab
@@ -246,15 +265,26 @@ async fn research_start_handler(
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
-    match database.gameplay_enqueue_research(&quote.input).await {
-        Ok(item) => success(ResearchStartResponse {
+    let answer = |item: GameplayQueueRow| {
+        stored(ResearchStartResponse {
             queue_id: item.id,
             planet_id: item.planet_id,
             technology_type: quote.api_id.to_string(),
             level_target: item.target_level.unwrap_or_default(),
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,
-        }),
+        })
+    };
+    match database
+        .order_once(
+            OrderPlace::Research,
+            &quote.input,
+            command.as_ref(),
+            &answer,
+        )
+        .await
+    {
+        Ok(order) => success(order),
         Err(error) => gameplay_error(
             map_order_error(error, &context.planet, &quote.input),
             "Planet not found",

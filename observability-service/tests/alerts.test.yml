@@ -178,6 +178,23 @@ tests:
         exp_samples:
           - {labels: '{job="rust-bot-api"}', value: 1}
 
+  - name: a privacy request that nobody answered in time
+    interval: 1m
+    input_series:
+      - {series: 'universus_privacy_requests_overdue{shard="shard-1", instance="a"}', values: '0x10 2x10 0x10'}
+      - {series: 'universus_privacy_requests_overdue{shard="shard-2", instance="a"}', values: '0x30'}
+    promql_expr_test:
+      - expr: ALERTS{alertname="PrivacyRequestsOverdue", alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="PrivacyRequestsOverdue", alertstate="firing"}
+        eval_time: 18m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="PrivacyRequestsOverdue", alertstate="firing", shard="shard-1", severity="warning"}', value: 1}
+      - expr: ALERTS{alertname="PrivacyRequestsOverdue"}
+        eval_time: 25m
+        exp_samples: []
+
   - name: a universe that moves, one that got stuck, and a failed migration
     interval: 15s
     input_series:

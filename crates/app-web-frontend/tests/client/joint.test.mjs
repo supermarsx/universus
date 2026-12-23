@@ -21,7 +21,7 @@ function page(answers) {
     icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, escapeHtml: (value) => String(value).replaceAll('<', '&lt;'),
     pretty: String, formatNumber: String, formatDuration: (value) => `${Math.round(value)}s`,
     playerName: (name) => String(name).replaceAll('<', '&lt;'), markBots: (value) => String(value).replaceAll('<', '&lt;'),
-    language: 'en-US', shortMoment: (value) => `at ${value}`, listFormat: new Intl.ListFormat('en-US')
+    language: 'en-US', serverNow: () => 1000 * 1000, shortMoment: (value) => `at ${value}`, listFormat: new Intl.ListFormat('en-US')
   };
   const place = (at) => `[${at.galaxy}:${at.system}:${at.position}]`;
   const named = (key, value) => (texts[key] ? t(key) : value);

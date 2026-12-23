@@ -14,8 +14,10 @@
     if (!form) return;
     onSubmit(form, t('public.reset.progress'), async () => {
       const { current, password } = form.elements;
-      try { await api('/api/auth/password/change', { method: 'POST', body: jsonBody({ currentPassword: current.value, newPassword: password.value }) }); }
-      catch (error) {
+      try {
+        const done = await withIdentity(async () => { await api('/api/auth/password/change', { method: 'POST', body: jsonBody({ currentPassword: current.value, newPassword: password.value }) }); return true; }, '/account/password');
+        if (!done) return feedback(form, '');
+      } catch (error) {
         if (error.code !== 'password_incorrect') throw error;
         return codeRefused(form, current, error);
       }
@@ -50,8 +52,10 @@
     const change = $('[data-change]', root);
     if (change) onSubmit(change, t('public.forgot.progress'), async () => {
       const { email, current } = change.elements;
-      try { await api('/api/auth/email/change', { method: 'POST', body: jsonBody({ email: email.value.trim(), password: current.value }) }); }
-      catch (error) {
+      try {
+        const done = await withIdentity(async () => { await api('/api/auth/email/change', { method: 'POST', body: jsonBody({ email: email.value.trim(), password: current.value }) }); return true; }, '/account/email');
+        if (!done) return feedback(change, '');
+      } catch (error) {
         if (error.code !== 'password_incorrect') throw error;
         return codeRefused(change, current, error);
       }

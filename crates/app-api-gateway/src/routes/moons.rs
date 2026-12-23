@@ -14,14 +14,15 @@ use axum::{Extension, Json, Router};
 use game_economy::{Building, Requirement, UnitClass};
 use platform_db::{
     buildable_on_moon, moon_buildings, rules_display_name, Database, GameplayCompletionKind,
-    MoonActionError, MoonBuildingRefusal, MoonOrderContext, MoonRow, PHALANX_TIME_ERROR_SECONDS,
+    MoonActionError, MoonBuildingRefusal, MoonOrderContext, MoonRow, OrderPlace,
+    PHALANX_TIME_ERROR_SECONDS,
 };
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    building_quote, camel_case, catalog_error, map_order_error, map_write_error, parse_unit,
-    unit_options, unit_quote, CancelledOrderPayload, CanonicalQuote, CatalogError,
-    GatewayGameplayError,
+    building_quote, camel_case, catalog_error, map_order_error, map_write_error, new_order,
+    parse_unit, stored, unit_options, unit_quote, CancelledOrderPayload, CanonicalQuote,
+    CatalogError, GatewayGameplayError,
 };
 use super::planet_images::{moon_development, OwnPictures, Pictures, PublicPictures, Subject};
 use crate::accounts::AccountRepository;
@@ -83,6 +84,9 @@ struct PublicMoonPayload {
 struct BuildRequest {
     #[serde(alias = "building_type")]
     building_type: String,
+    /// The same order sent again with the same key is carried out once.
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +96,8 @@ struct UnitRequest {
     ship_type: String,
     #[serde(alias = "count")]
     quantity: i64,
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -588,6 +594,17 @@ async fn build(
     let Some(database) = database else {
         return unavailable();
     };
+    let command = match new_order(
+        &database,
+        &user.user_id,
+        input.command_id.as_deref(),
+        &["moon building", &moon_id, building.key()],
+    )
+    .await
+    {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     let context = match load_context(Some(&database), &user.user_id, &moon_id).await {
         Ok(context) => context,
         Err(response) => return response,
@@ -596,8 +613,17 @@ async fn build(
         Ok(quote) => quote,
         Err(refusal) => return refusal.response(),
     };
-    match database.moon_enqueue_building(&moon_id, &quote.input).await {
-        Ok(order) => success(order_payload(context.moon.id, order)),
+    let answer = |order| stored(order_payload(context.moon.id, order));
+    match database
+        .order_once(
+            OrderPlace::MoonBuilding(&moon_id),
+            &quote.input,
+            command.as_ref(),
+            &answer,
+        )
+        .await
+    {
+        Ok(order) => success(order),
         Err(error) => gameplay_error(
             map_order_error(error, &context.orders.planet, &quote.input),
             NO_MOON,
@@ -688,6 +714,18 @@ async fn order_units(
     let Some(database) = database else {
         return unavailable();
     };
+    let quantity = input.quantity.to_string();
+    let command = match new_order(
+        &database,
+        &user.user_id,
+        input.command_id.as_deref(),
+        &["moon units", &moon_id, unit.key(), &quantity],
+    )
+    .await
+    {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     let context = match load_context(Some(&database), &user.user_id, &moon_id).await {
         Ok(context) => context,
         Err(response) => return response,
@@ -696,8 +734,17 @@ async fn order_units(
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
-    match database.moon_enqueue_units(&moon_id, &quote.input).await {
-        Ok(order) => success(order_payload(context.moon.id, order)),
+    let answer = |order| stored(order_payload(context.moon.id, order));
+    match database
+        .order_once(
+            OrderPlace::MoonUnits(&moon_id),
+            &quote.input,
+            command.as_ref(),
+            &answer,
+        )
+        .await
+    {
+        Ok(order) => success(order),
         Err(error) => gameplay_error(
             map_order_error(error, &context.orders.planet, &quote.input),
             NO_MOON,

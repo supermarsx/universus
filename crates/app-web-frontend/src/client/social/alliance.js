@@ -12,7 +12,49 @@
   }
 
   const allianceHead = (alliance, actions = '') => `<section class="panel alliance-head">${allianceLogo(alliance)}<div><h2><bdi>[${escapeHtml(alliance.tag)}] ${escapeHtml(alliance.name)}</bdi></h2><p>${escapeHtml(t('social.alliance.members', { count: numeric(alliance.memberCount) }))} · ${escapeHtml(t('social.alliance.score', { points: numeric(alliance.score) }))}${alliance.rank ? ` · ${escapeHtml(t('social.alliance.place', { rank: numeric(alliance.rank) }))}` : ''}</p><p class="field-hint">${escapeHtml(t('social.alliance.founded_by'))} ${playerLink(alliance.founderId, alliance.founderName)} · ${momentOf(alliance.createdAt)}</p></div><div class="button-row">${actions}</div></section>`;
-  const allianceWords = (alliance) => (alliance.description ? `<div class="mail-body" dir="auto">${escapeHtml(alliance.description)}</div>` : emptyState(t('social.alliance.no_description')));
+
+  /** Only addresses of the web, and none that pretends to be another one with a name before the "@". */
+  function webAddress(value) {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+    } catch { return null; }
+  }
+
+  /**
+   * The markup of ALL-013: **bold**, *italic*, lines with "- " for a list and
+   * [text](https://...) for a link. Every piece is escaped by itself, so HTML stays
+   * text. A link says where it goes, because its words are the player's own.
+   */
+  function markupHtml(text) {
+    const inline = (part) => {
+      let html = '';
+      let from = 0;
+      for (const found of part.matchAll(/\[([^[\]]+)\]\(([^()\s]+)\)|\*\*([^*]+)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*/g)) {
+        const [whole, words, address, strong, soft] = found;
+        const url = address && webAddress(address);
+        html += escapeHtml(part.slice(from, found.index));
+        if (url) html += `<a href="${escapeHtml(url.href)}" rel="nofollow ugc noopener noreferrer">${escapeHtml(words)}</a> (${escapeHtml(url.host)})`;
+        else if (strong) html += `<strong>${inline(strong)}</strong>`;
+        else if (soft) html += `<em>${inline(soft)}</em>`;
+        else html += escapeHtml(whole);
+        from = found.index + whole.length;
+      }
+      return html + escapeHtml(part.slice(from));
+    };
+    return String(text).replaceAll('\r\n', '\n').split(/\n{2,}/).filter((block) => block.trim()).map((block) => {
+      const groups = [];
+      for (const line of block.split('\n').filter((one) => one.trim())) {
+        const item = /^\s*[-*]\s+(.+)$/.exec(line);
+        const last = groups.at(-1);
+        if (last && last.list === Boolean(item)) last.lines.push(item ? item[1] : line);
+        else groups.push({ list: Boolean(item), lines: [item ? item[1] : line] });
+      }
+      return groups.map(({ list, lines }) => (list ? `<ul>${lines.map((line) => `<li>${inline(line)}</li>`).join('')}</ul>` : `<p>${lines.map(inline).join('\n')}</p>`)).join('');
+    }).join('');
+  }
+
+  const allianceWords = (alliance) => (alliance.description ? `<div class="mail-body" dir="auto">${markupHtml(alliance.description)}</div>` : emptyState(t('social.alliance.no_description')));
 
   /** The own alliance, or null. */
   async function ownAlliance() {
@@ -128,7 +170,7 @@
     root.innerHTML = `${invitations.length ? `<section class="panel">${panelHead(t('social.alliance.invitations'), invitations.length)}<ul class="plain-list">${invitations.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}${item.message ? `<small dir="auto">${escapeHtml(item.message)}</small>` : ''}<small>${escapeHtml(t('social.alliance.until'))} ${momentOf(item.expiresAt)}</small></span><span class="button-row"><button type="button" class="compact-button" data-accept="${escapeHtml(item.id)}" data-name="${escapeHtml(item.allianceName)}">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-decline="${escapeHtml(item.id)}">${escapeHtml(t('social.decline'))}</button></span></li>`).join('')}</ul></section>` : ''}
       ${applications.length ? `<section class="panel">${panelHead(t('social.alliance.my_applications'), applications.length)}<ul class="plain-list">${applications.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}<small>${momentOf(item.createdAt)}</small></span><button type="button" class="secondary compact-button" data-retract="${escapeHtml(item.id)}">${escapeHtml(t('social.alliance.retract'))}</button></li>`).join('')}</ul></section>` : ''}
       <div class="${own ? '' : 'play-columns'}"><section class="panel">${panelHead(t('social.alliance.find'))}<form method="post" id="alliance-search" class="rename-form" role="search" novalidate>${fieldHtml({ fieldId: 'search-text', name: 'search', label: t('social.alliance.search'), required: false, max: 50 })}<button type="submit" class="secondary">${escapeHtml(t('social.alliance.search_go'))}</button></form><div id="alliance-results"></div></section>
-      ${own ? '' : `<section class="panel"><h2>${escapeHtml(t('social.alliance.found_title'))}</h2><p>${escapeHtml(t('social.alliance.found_text'))}</p><form method="post" id="found-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'found-name', name: 'name', label: t('social.alliance.name'), min: 3, max: 50 })}${fieldHtml({ fieldId: 'found-tag', name: 'tag', label: t('social.alliance.tag'), min: 2, max: 8, hint: t('social.alliance.tag_hint'), more: 'pattern="[A-Za-z0-9]+" autocapitalize="characters" spellcheck="false"' })}${fieldHtml({ fieldId: 'found-text', name: 'description', label: t('social.alliance.description'), kind: 'textarea', rows: 4, max: 5000, required: false })}${choiceHtml({ fieldId: 'found-from', name: 'from', label: t('social.alliance.paid_from'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })}<p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.alliance.found'))}</button></form></section>`}</div>`;
+      ${own ? '' : `<section class="panel"><h2>${escapeHtml(t('social.alliance.found_title'))}</h2><p>${escapeHtml(t('social.alliance.found_text'))}</p><form method="post" id="found-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'found-name', name: 'name', label: t('social.alliance.name'), min: 3, max: 50 })}${fieldHtml({ fieldId: 'found-tag', name: 'tag', label: t('social.alliance.tag'), min: 2, max: 8, hint: t('social.alliance.tag_hint'), more: 'pattern="[A-Za-z0-9]+" autocapitalize="characters" spellcheck="false"' })}${fieldHtml({ fieldId: 'found-text', name: 'description', label: t('social.alliance.description'), kind: 'textarea', rows: 4, max: 5000, required: false, hint: t('social.alliance.markup') })}${choiceHtml({ fieldId: 'found-from', name: 'from', label: t('social.alliance.paid_from'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })}<p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.alliance.found'))}</button></form></section>`}</div>`;
     const results = $('#alliance-results', root);
     const search = $('#alliance-search', root);
     const state = { text: '', page: 1 };

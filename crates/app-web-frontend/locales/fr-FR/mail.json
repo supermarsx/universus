@@ -91,6 +91,7 @@
   "mail.notice.trade_complete.text": "Un échange est terminé.",
   "mail.notice.achievement_unlocked.subject": "Succès débloqué",
   "mail.notice.achievement_unlocked.text": "Vous avez débloqué un succès.",
+  "mail.notice.achievement_unlocked.detail": "Vous avez débloqué le succès «\u00a0{name}\u00a0».",
   "mail.notice.system_announcement.subject": "Annonce",
   "mail.notice.system_announcement.text": "Il y a une nouvelle annonce au sujet du jeu.",
   "mail.notice.universe_merged.subject": "Des univers ont fusionné",

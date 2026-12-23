@@ -327,95 +327,6 @@ impl PreferencesStore {
 }
 
 // ---------------------------------------------------------------------------
-// Delivery Tracking
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryStatus {
-    Pending,
-    Delivered,
-    Failed,
-    Skipped,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeliveryRecord {
-    pub notification_id: i64,
-    pub channel: NotificationChannel,
-    pub status: DeliveryStatus,
-    pub attempted_at: String,
-    pub delivered_at: Option<String>,
-    pub error: Option<String>,
-}
-
-#[derive(Default)]
-pub struct DeliveryStore {
-    records: Vec<DeliveryRecord>,
-}
-
-impl DeliveryStore {
-    pub fn record_attempt(&mut self, notification_id: i64, channel: NotificationChannel) {
-        self.records.push(DeliveryRecord {
-            notification_id,
-            channel,
-            status: DeliveryStatus::Pending,
-            attempted_at: now_timestamp(),
-            delivered_at: None,
-            error: None,
-        });
-    }
-
-    pub fn mark_delivered(&mut self, notification_id: i64, channel: &NotificationChannel) -> bool {
-        for record in self.records.iter_mut().rev() {
-            if record.notification_id == notification_id
-                && record.channel == *channel
-                && record.status == DeliveryStatus::Pending
-            {
-                record.status = DeliveryStatus::Delivered;
-                record.delivered_at = Some(now_timestamp());
-                return true;
-            }
-        }
-        false
-    }
-
-    pub fn mark_failed(
-        &mut self,
-        notification_id: i64,
-        channel: &NotificationChannel,
-        error: String,
-    ) -> bool {
-        for record in self.records.iter_mut().rev() {
-            if record.notification_id == notification_id
-                && record.channel == *channel
-                && record.status == DeliveryStatus::Pending
-            {
-                record.status = DeliveryStatus::Failed;
-                record.error = Some(error);
-                return true;
-            }
-        }
-        false
-    }
-
-    pub fn get_delivery_status(&self, notification_id: i64) -> Vec<&DeliveryRecord> {
-        self.records
-            .iter()
-            .filter(|r| r.notification_id == notification_id)
-            .collect()
-    }
-
-    pub fn pending_deliveries(&self) -> Vec<&DeliveryRecord> {
-        self.records
-            .iter()
-            .filter(|r| r.status == DeliveryStatus::Pending)
-            .collect()
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Notification Templates
 // ---------------------------------------------------------------------------
 
@@ -518,18 +429,6 @@ impl TemplateStore {
             self.templates.insert(tmpl.id.clone(), tmpl);
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn now_timestamp() -> String {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    format!("unix:{ts}")
 }
 
 // ---------------------------------------------------------------------------
@@ -900,64 +799,6 @@ mod tests {
         assert!(store.should_deliver(1, &NotificationCategory::Fleet, &NotificationPriority::Low,));
     }
 
-    // ===== Delivery Store ==================================================
-
-    #[test]
-    fn delivery_record_attempt() {
-        let mut store = DeliveryStore::default();
-        store.record_attempt(1, NotificationChannel::InApp);
-        let pending = store.pending_deliveries();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].notification_id, 1);
-        assert_eq!(pending[0].status, DeliveryStatus::Pending);
-    }
-
-    #[test]
-    fn delivery_mark_delivered() {
-        let mut store = DeliveryStore::default();
-        store.record_attempt(1, NotificationChannel::InApp);
-        assert!(store.mark_delivered(1, &NotificationChannel::InApp));
-        assert!(store.pending_deliveries().is_empty());
-
-        let records = store.get_delivery_status(1);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].status, DeliveryStatus::Delivered);
-        assert!(records[0].delivered_at.is_some());
-    }
-
-    #[test]
-    fn delivery_mark_failed() {
-        let mut store = DeliveryStore::default();
-        store.record_attempt(1, NotificationChannel::Push);
-        assert!(store.mark_failed(1, &NotificationChannel::Push, "timeout".into()));
-
-        let records = store.get_delivery_status(1);
-        assert_eq!(records[0].status, DeliveryStatus::Failed);
-        assert_eq!(records[0].error.as_deref(), Some("timeout"));
-    }
-
-    #[test]
-    fn delivery_mark_nonexistent_returns_false() {
-        let mut store = DeliveryStore::default();
-        assert!(!store.mark_delivered(999, &NotificationChannel::InApp));
-        assert!(!store.mark_failed(999, &NotificationChannel::InApp, "err".into()));
-    }
-
-    #[test]
-    fn delivery_multiple_channels() {
-        let mut store = DeliveryStore::default();
-        store.record_attempt(1, NotificationChannel::InApp);
-        store.record_attempt(1, NotificationChannel::Email);
-        store.mark_delivered(1, &NotificationChannel::InApp);
-
-        let pending = store.pending_deliveries();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].channel, NotificationChannel::Email);
-
-        let all = store.get_delivery_status(1);
-        assert_eq!(all.len(), 2);
-    }
-
     // ===== Template Store ==================================================
 
     #[test]
@@ -1111,29 +952,6 @@ mod tests {
             .find(|c| c.channel == NotificationChannel::Email)
             .unwrap();
         assert!(!email.enabled);
-    }
-
-    #[test]
-    fn delivery_status_serde() {
-        let s = DeliveryStatus::Pending;
-        let json = serde_json::to_string(&s).unwrap();
-        assert_eq!(json, "\"pending\"");
-    }
-
-    #[test]
-    fn delivery_record_serde() {
-        let rec = DeliveryRecord {
-            notification_id: 1,
-            channel: NotificationChannel::Push,
-            status: DeliveryStatus::Delivered,
-            attempted_at: "2026-01-01T00:00:00Z".into(),
-            delivered_at: Some("2026-01-01T00:00:01Z".into()),
-            error: None,
-        };
-        let json = serde_json::to_string(&rec).unwrap();
-        let back: DeliveryRecord = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.notification_id, 1);
-        assert_eq!(back.status, DeliveryStatus::Delivered);
     }
 
     #[test]

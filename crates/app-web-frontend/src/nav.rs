@@ -222,7 +222,19 @@ impl Shell<'_> {
             .replace("@tabs", &self.tab_bar_html())
             .replace("@nav", &menu)
             .replace("@sidebar", self.sidebar)
-            .replace("@footer", &footer(locale, self.path, self.developer));
+            .replace(
+                "@footer",
+                &footer(
+                    locale,
+                    self.path,
+                    self.developer,
+                    &if is_player_page {
+                        look::own_off_button(locale, self.section, self.path)
+                    } else {
+                        String::new()
+                    },
+                ),
+            );
         let body = [&before, self.body, &after].concat();
         Document {
             locale,

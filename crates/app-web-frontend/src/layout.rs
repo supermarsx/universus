@@ -1,5 +1,8 @@
 //! The HTML document around every page, and small pieces shared by pages.
 
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use crate::i18n::{self, Locale};
 use crate::static_files::url;
 
@@ -59,6 +62,7 @@ impl Document<'_> {
   <meta name="color-scheme" content="dark">
   <meta name="api-prefix" content="/game-api">
   <meta name="icons" content="{icons}">
+  <meta name="server-time" content="{now}">
   <title>{title} - Universus</title>
   <link rel="icon" type="image/webp" href="{favicon}">
   <link rel="preload" href="{font}" as="font" type="font/woff2" crossorigin>
@@ -75,6 +79,7 @@ impl Document<'_> {
             theme = crate::styles::BACKGROUND,
             icons = url("icons.svg"),
             meta = self.meta,
+            now = now().as_millis(),
             title = escape(self.title),
             favicon = url("world-0.webp"),
             font = url("archivo.woff2"),
@@ -87,9 +92,77 @@ impl Document<'_> {
     }
 }
 
+fn now() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// Where players report what keeps them from using the site (A11-019). By mail,
+/// so that it needs neither a session nor a form that may be the barrier.
+const BARRIER_ADDRESS: &str = "ACCESSIBILITY_EMAIL";
+
+static BARRIERS: LazyLock<Option<String>> = LazyLock::new(|| {
+    let setting = std::env::var(BARRIER_ADDRESS).unwrap_or_default();
+    let address = barrier_address(&setting);
+    if address.is_none() {
+        tracing::error!(
+            "{BARRIER_ADDRESS} is no email address: no page can offer to report a barrier"
+        );
+    }
+    address
+});
+
+fn barrier_address(setting: &str) -> Option<String> {
+    let address = setting.trim();
+    let (name, host) = address.split_once('@')?;
+    let plain = |part: &str, more: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+    };
+    (plain(name, ".-_+") && plain(host, ".-")).then(|| address.to_string())
+}
+
+/// Reads the setting, so that a missing one is told when the site starts.
+pub(crate) fn check_settings() {
+    LazyLock::force(&BARRIERS);
+}
+
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// A mail with the page in its subject and the questions that matter. Without
+/// an address there is no link: one that leads nowhere would be worse.
+fn barrier_link(locale: &'static Locale, path: &str, address: Option<&str>) -> String {
+    let Some(address) = address else {
+        return String::new();
+    };
+    // Without the query, which may hold a code.
+    let page = path.split('?').next().unwrap_or_default();
+    format!(
+        r#"<a href="mailto:{address}?subject={subject}&amp;body={body}">{label}</a>"#,
+        address = percent_encoded(address).replace("%40", "@"),
+        subject = percent_encoded(&locale.format("shell.barrier.subject", &[("page", page)])),
+        body = percent_encoded(locale.text("shell.barrier.body")),
+        label = escape(locale.text("shell.barrier.report")),
+    )
+}
+
 /// The language switcher and the footer line. The switcher is a plain form, so
-/// it works without scripts.
-pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool) -> String {
+/// it works without scripts. The script keeps the time of the server going.
+/// `more` is HTML that belongs to the kind of page.
+pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
     let choices: String = i18n::offered(developer)
         .iter()
         .map(|choice| {
@@ -110,11 +183,20 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool) -> St
     <input type="hidden" name="next" value="@path">
     <ul>@choices</ul>
   </form>
+  <p>{{shell.server_time}} <time data-server-clock>@clock UTC</time></p>
+  @more@barrier
   <p>Universus &copy; 2026</p>
 </footer>"#;
+    let minutes = now().as_secs() / 60;
     locale
         .render(template)
         .replace("@choices", &choices)
+        .replace("@more", more)
+        .replace(
+            "@clock",
+            &format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60),
+        )
+        .replace("@barrier", &barrier_link(locale, path, BARRIERS.as_deref()))
         .replace("@path", &escape(path))
 }
 
@@ -131,8 +213,46 @@ mod tests {
     }
 
     #[test]
+    fn a_barrier_is_reported_by_mail_with_the_page_in_it() {
+        let address = barrier_address(" help+a11y@universus.example ");
+        assert_eq!(address.as_deref(), Some("help+a11y@universus.example"));
+        for wrong in ["", "help", "@x", "a@", "a@b?bcc=c@d", "a b@c", "\"a\"@b"] {
+            assert_eq!(barrier_address(wrong), None, "{wrong}");
+        }
+        for locale in i18n::all() {
+            let link = barrier_link(locale, "/fleet?code=secret", address.as_deref());
+            assert!(link.starts_with(r#"<a href="mailto:help%2Ba11y@universus.example?subject="#));
+            assert!(link.contains("%2Ffleet") && !link.contains("secret"));
+            let href = link.split('"').nth(1).unwrap();
+            assert!(href.contains("&amp;body=") && !href.contains([' ', '{']));
+            assert_eq!(barrier_link(locale, "/fleet", None), "");
+        }
+        assert_eq!(percent_encoded("a b\r\né&"), "a%20b%0D%0A%C3%A9%26");
+    }
+
+    /// I18-007 and GEN-008.
+    #[test]
+    fn every_page_brings_the_time_of_the_server() {
+        let html = footer(i18n::default_locale(), "/fleet", false, "");
+        let (_, clock) = html.split_once("<time data-server-clock>").unwrap();
+        assert!(clock.as_bytes()[2] == b':' && clock[5..].starts_with(" UTC</time>"));
+        let page = Document {
+            locale: i18n::default_locale(),
+            title: "x",
+            meta: "",
+            attributes: "",
+            body: "",
+            script: "site.js",
+        }
+        .render();
+        let (_, told) = page.split_once(r#"name="server-time" content=""#).unwrap();
+        let told: u128 = told.split('"').next().unwrap().parse().unwrap();
+        assert!(now().as_millis() - told < 60_000);
+    }
+
+    #[test]
     fn the_address_in_the_footer_is_escaped() {
-        let html = footer(i18n::default_locale(), "/x?\"><script>", false);
+        let html = footer(i18n::default_locale(), "/x?\"><script>", false, "");
         assert!(!html.contains("<script>"));
         assert!(html.contains(r#"lang="pt-PT""#));
         assert!(html.contains(r#"value="en-US" lang="en-US" aria-current="true""#));

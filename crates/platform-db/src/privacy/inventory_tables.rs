@@ -597,6 +597,11 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Kept(OTHER_SIDE)])
         .keep_with("combat_reports")
         .codes(&["side", "technology", "forces", "losses", "rebuilt"]),
+    table("combat_report_shares", "Which battle reports a player shows to the alliance.")
+        .people(&["shared_by"])
+        .rows("sharedBattleReports", "shared_by = $1", &["shared_by"])
+        .erase(&[Erase::Delete("shared_by = $1")])
+        .keep_with("combat_reports"),
     table("combat_reports", "Battle reports.")
         .people(&["attacker_id", "defender_id"])
         .held("SELECT user_id FROM combat_report_participants WHERE report_id = row_of.id
@@ -981,6 +986,13 @@ pub const DATA_INVENTORY: &[DataTable] = &[
              AND refund_state IS DISTINCT FROM 'owed'",
         )
         .codes(&["unit_type", "location_type", "status", "failure_reason", "refund_state"]),
+    table("gameplay_commands", "Orders that were sent with a key, and their answers.")
+        .people(&["user_id"])
+        .personal(&["answer"])
+        .rows("ordersWithAKey", MINE, &["fingerprint"])
+        .erase(&[Erase::Delete(MINE)])
+        .months(Category::GameHistory, "created_at")
+        .codes(&["command_id", "fingerprint"]),
     table("phalanx_scans", "Use of the sensor phalanx.")
         .people(&["user_id"])
         .rows("phalanxScans", MINE, &[])

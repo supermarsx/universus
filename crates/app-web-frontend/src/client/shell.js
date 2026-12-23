@@ -105,7 +105,7 @@
     /** Amounts between two answers grow by the known rate, up to the storage. */
     function drawResources() {
       if (!snapshot) return;
-      const hours = (Date.now() - snapshot.at) / 3600000;
+      const hours = (serverNow() - snapshot.at) / 3600000;
       ['metal', 'crystal', 'deuterium'].forEach((name) => {
         const cell = $(`[data-resource="${name}"]`, bar);
         const stock = numeric(snapshot.planet[name]);
@@ -154,7 +154,7 @@
         const planet = colony.current;
         if (planet) {
           const projection = await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`);
-          snapshot = { planet, projection, at: Date.now(), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
+          snapshot = { planet, projection, at: serverNow(), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
           drawResources();
         }
         bar.classList.remove('is-stale');

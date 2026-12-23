@@ -352,6 +352,7 @@
   "social.alliance.tag": "Sigla",
   "social.alliance.tag_hint": "De 2 a 8 letras o cifras. Aparece delante del nombre de vuestros miembros.",
   "social.alliance.description": "Descripción",
+  "social.alliance.markup": "**negrita**, *cursiva*, líneas que empiezan por «- » para una lista y [texto](https://example.com) para un enlace.",
   "social.alliance.paid_from": "Paga la colonia",
   "social.alliance.found": "Fundar alianza",
   "social.pact.title": "Pactos",

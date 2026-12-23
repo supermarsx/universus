@@ -271,13 +271,14 @@
       const allowed = can('privacy:retention');
       const reasonCodes = RETENTION_REASONS.map((code) => [code, t(`configuration.retention.reason.${code}`)]);
       target.innerHTML = section(t('configuration.retention.evidence'), `${facts([
+        [t('configuration.retention.answer'), escapeHtml(t('configuration.months', { count: settings.requestDueMonths }))],
         [t('configuration.retention.kept'), escapeHtml(t('configuration.months', { count: settings.evidenceRetentionMonths }))],
         [t('configuration.retention.changed'), escapeHtml(when(settings.changedAtUnix))]
       ])}${allowed ? `<div class="button-row"><button type="button" class="secondary" data-act="edit">${escapeHtml(t('configuration.change'))}</button><button type="button" class="danger" data-act="run">${escapeHtml(t('configuration.retention.run'))}</button></div>` : ''}`, { text: t('configuration.retention.evidence_text') });
       wireActions(target, {
         edit: () => changeSomething({
-          title: t('configuration.retention.evidence'), text: t('configuration.retention.evidence_text'), seen, reload, reasonCodes, values: { evidenceRetentionMonths: settings.evidenceRetentionMonths },
-          fields: [{ name: 'evidenceRetentionMonths', label: t('configuration.retention.months'), type: 'whole', min: 1, max: 6 }],
+          title: t('configuration.retention.evidence'), text: t('configuration.retention.evidence_text'), seen, reload, reasonCodes, values: { requestDueMonths: settings.requestDueMonths, evidenceRetentionMonths: settings.evidenceRetentionMonths },
+          fields: [{ name: 'requestDueMonths', label: t('configuration.retention.answer_months'), type: 'whole', min: 1, max: 3, hint: t('configuration.retention.answer_hint') },{ name: 'evidenceRetentionMonths', label: t('configuration.retention.months'), type: 'whole', min: 1, max: 6 }],
           request: (body) => ({ path: '/api/admin/privacy/retention/settings', method: 'PUT', body }), current: read
         }),
         run: async () => {

@@ -42,7 +42,18 @@ async fn fingerprint(
         })
         .collect();
     names.sort();
-    (status, names, hide(&answer.text().await.unwrap()))
+    let mut text = answer.text().await.unwrap();
+    // The time of the server, like the header above.
+    for (before, after) in [
+        (r#"name="server-time" content=""#, "\""),
+        ("<time data-server-clock>", "</time>"),
+    ] {
+        if let Some(from) = text.find(before).map(|at| at + before.len()) {
+            let to = from + text[from..].find(after).unwrap();
+            text.replace_range(from..to, "TIME");
+        }
+    }
+    (status, names, hide(&text))
 }
 
 #[tokio::test(flavor = "multi_thread")]

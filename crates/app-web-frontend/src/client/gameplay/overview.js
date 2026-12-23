@@ -77,7 +77,7 @@
       ['/shipyard', 'shipyard', units.filter(isRunning).map((order) => [t('gameplay.count_of', { amount: numeric(order.count), name: unitName(order.shipType) }), order.completesInSeconds])]
     ];
     const titles = { '/buildings': t('page.buildings'), '/research': t('page.research'), '/shipyard': t('page.shipyard') };
-    return `<ul class="work-list">${rows.map(([path, symbol, [first]]) => `<li>${icon(symbol)}<a href="${path}">${escapeHtml(titles[path])}</a>${first ? `<span>${escapeHtml(first[0])}</span><time class="queue-time" data-ends="${Date.now() + numeric(first[1]) * 1000}">${escapeHtml(formatDuration(first[1]))}</time>` : `<span class="idle">${escapeHtml(t('gameplay.idle'))}</span>`}</li>`).join('')}</ul>`;
+    return `<ul class="work-list">${rows.map(([path, symbol, [first]]) => `<li>${icon(symbol)}<a href="${path}">${escapeHtml(titles[path])}</a>${first ? `<span>${escapeHtml(first[0])}</span><time class="queue-time" data-ends="${serverNow() + numeric(first[1]) * 1000}">${escapeHtml(formatDuration(first[1]))}</time>` : `<span class="idle">${escapeHtml(t('gameplay.idle'))}</span>`}</li>`).join('')}</ul>`;
   }
 
   /** Where production comes from. The amounts in stock are in the bar at the top. */
@@ -127,9 +127,12 @@
       event.preventDefault();
       if (!validateForm(form)) return;
       withButtonLock($('[type="submit"]', form), async () => {
+        const path = `/api/planets/${id(planet.id)}/abandon`;
         try {
-          await send(`/api/planets/${id(planet.id)}/abandon`, { password: form.elements.password.value });
+          await send(path, { password: form.elements.password.value, commandId: commands.idFor({ path }) });
+          commands.settled();
         } catch (error) {
+          commands.settled(error);
           form.elements.password.value = '';
           return error.code === 'password_incorrect'
             ? (fieldError(form.elements.password, t('gameplay.abandon.wrong_password')), form.elements.password.focus())

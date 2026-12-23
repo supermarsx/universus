@@ -15,7 +15,7 @@
       const tabs = [['items', t('commerce.tab.items')], ['buy', t('commerce.tab.buy')], ['gifts', t('commerce.tab.gifts'), waiting.length], ['history', t('commerce.tab.history')]];
       const chosen = wantedTab(root, tabs);
       const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
-      root.innerHTML = `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > Date.now() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
+      root.innerHTML = `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
         ${tabStrip(t('page.shop'), tabs, chosen)}
         ${tabPanel('items', chosen, itemGroups(shop))}
         ${tabPanel('buy', chosen, offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`)}
@@ -40,7 +40,7 @@
 
   function itemCard(item, shop) {
     const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
-    const isWaiting = isMoment(next) && unixOf(next) * 1000 > Date.now();
+    const isWaiting = isMoment(next) && unixOf(next) * 1000 > serverNow();
     const symbol = { booster: item.group === 'ad_free' ? 'eye-off' : 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
     const isPack = item.category === 'resource_pack';
     const about = isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;

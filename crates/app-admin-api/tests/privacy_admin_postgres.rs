@@ -178,6 +178,13 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
     .await;
     assert_eq!(list["data"]["requests"].as_array().unwrap().len(), 1);
     assert_eq!(list["data"]["requests"][0]["id"], request.id);
+    // PRV-018: in a month, and not late.
+    let asked = list["data"]["requests"][0]["requestedAtUnix"]
+        .as_i64()
+        .unwrap();
+    let due = list["data"]["requests"][0]["dueAtUnix"].as_i64().unwrap();
+    assert!((28..=31).contains(&((due - asked + 43_200) / 86_400)));
+    assert_eq!(list["data"]["requests"][0]["overdue"], false);
     assert_ne!(list["data"]["requests"][0]["id"], other_request.id);
     assert_eq!(
         call(
@@ -357,6 +364,17 @@ async fn an_admin_releases_a_restriction_and_sets_the_retention_period() {
         call(app.clone(), Method::GET, settings, Some(&admin_token), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(current["data"]["evidenceRetentionMonths"], 6);
+    assert_eq!(current["data"]["requestDueMonths"], 1);
+    let (status, changed) = call(
+        app.clone(),
+        Method::PUT,
+        settings,
+        Some(&admin_token),
+        Some(json!({"evidenceRetentionMonths": 6, "requestDueMonths": 2, "reasonCode": "advice"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["data"]["requestDueMonths"], 2);
     for (months, expected) in [
         (72, StatusCode::BAD_REQUEST),
         (4, StatusCode::OK),

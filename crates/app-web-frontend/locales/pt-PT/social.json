@@ -352,6 +352,7 @@
   "social.alliance.tag": "Sigla",
   "social.alliance.tag_hint": "2 a 8 letras ou algarismos. Aparece antes do nome dos teus membros.",
   "social.alliance.description": "Descrição",
+  "social.alliance.markup": "**negrito**, *itálico*, linhas começadas por «- » para uma lista e [texto](https://example.com) para uma ligação.",
   "social.alliance.paid_from": "Pago por",
   "social.alliance.found": "Fundar aliança",
   "social.pact.title": "Pactos",

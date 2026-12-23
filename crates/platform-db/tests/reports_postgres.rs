@@ -3,7 +3,9 @@
 mod fleet_support;
 
 use fleet_support::World;
+use platform_db::{ReportSharing, ShareOutcome};
 use platform_testkit::TestDatabase;
+use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn both_sides_read_a_battle_and_nobody_else() {
@@ -132,6 +134,164 @@ async fn both_sides_read_a_battle_and_nobody_else() {
         .await
         .unwrap()
         .is_empty());
+}
+
+/// CMB-018: sharing is an act of somebody who fought. The alliance sees the battle
+/// without the research of the others, and only as long as that member is in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_participant_shows_a_battle_to_the_alliance() {
+    let world = World::create().await;
+    let (raider, settler, member) = (&world.attacker, &world.defender, &world.outsider);
+    world.stock(raider.planet_id, "battleship = 30").await;
+    world.stock(settler.planet_id, "rocket_launcher = 5").await;
+    world.research(raider, "weapons_technology = 4").await;
+    world.research(settler, "weapons_technology = 3").await;
+    world
+        .launch(world.mission("raid", "attack", "planet", &[("battleship", 30)]))
+        .await
+        .unwrap();
+    world.make_due().await;
+    world.tick().await;
+    let database = &world.database;
+    let universe = world.universe_id;
+    let report = database
+        .combat_reports_for_user(&raider.id, universe, None, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let read = |player: &str| {
+        let player = player.to_string();
+        async move {
+            database
+                .combat_report_for_user(&player, universe, &report.id.to_string())
+                .await
+                .unwrap()
+        }
+    };
+    let list = |player: &str| {
+        let player = player.to_string();
+        async move {
+            database
+                .shared_combat_reports_for_user(&player, universe, None, 10)
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(
+        database
+            .share_combat_report(raider.user_id, report.id)
+            .await
+            .unwrap(),
+        ShareOutcome::NoAlliance
+    );
+    world
+        .client
+        .batch_execute(&format!(
+            "INSERT INTO alliances (name, tag, founder_id) VALUES ('Raiders', 'RAID', {0});
+             INSERT INTO alliance_members (alliance_id, user_id)
+             SELECT alliances.id, person FROM alliances, unnest(ARRAY[{0}, {1}]) AS person
+             WHERE tag = 'RAID' ON CONFLICT DO NOTHING;",
+            raider.user_id, member.user_id
+        ))
+        .await
+        .unwrap();
+    assert!(read(&member.id).await.is_none(), "nobody shared it yet");
+    assert_eq!(
+        database
+            .share_combat_report(member.user_id, report.id)
+            .await
+            .unwrap(),
+        ShareOutcome::NotFound,
+        "only somebody who fought can share"
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            database
+                .share_combat_report(raider.user_id, report.id)
+                .await
+                .unwrap(),
+            ShareOutcome::Done
+        );
+    }
+
+    let shared = list(&member.id).await;
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].shared_by, "Raider");
+    assert_eq!(
+        shared[0].summary, report,
+        "seen from the side of the raider"
+    );
+    let seen = read(&member.id).await.expect("the alliance reads it");
+    assert_eq!(seen.sharing, ReportSharing::By("Raider".to_string()));
+    let own = read(&raider.id).await.unwrap();
+    assert_eq!(
+        own.sharing,
+        ReportSharing::Own {
+            in_alliance: true,
+            shared: true
+        }
+    );
+    assert_eq!(seen.attacker, own.attacker);
+    assert_eq!(seen.defender.forces, own.defender.forces);
+    assert_eq!(
+        own.defender.technology.as_ref().unwrap()["weapons_technology"],
+        3
+    );
+    assert_eq!(seen.defender.technology, None);
+    for part in &seen.participants {
+        assert_eq!(part.own_loot, None);
+        assert_eq!(part.side == "defender", part.technology == json!({}));
+    }
+    // The strength of the shots would give the levels away.
+    assert!(own.rounds.to_string().contains("firepower"));
+    for hidden in ["firepower", "absorbed"] {
+        assert!(!seen.rounds.to_string().contains(hidden));
+    }
+    // It is not among the reader's own battles, and the other side has no part in it.
+    assert!(database
+        .combat_reports_for_user(&member.id, universe, None, 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(list(&settler.id).await.is_empty());
+    assert_eq!(
+        read(&settler.id).await.unwrap().sharing,
+        ReportSharing::Own {
+            in_alliance: false,
+            shared: false
+        }
+    );
+
+    // Leaving ends it, and coming back to it does not need a second order.
+    let membership = |present: bool| {
+        let statement = if present {
+            "INSERT INTO alliance_members (alliance_id, user_id)
+             SELECT id, $1 FROM alliances WHERE tag = 'RAID'"
+        } else {
+            "DELETE FROM alliance_members WHERE user_id = $1"
+        };
+        let client = &world.client;
+        let id = raider.user_id;
+        async move { client.execute(statement, &[&id]).await.unwrap() }
+    };
+    membership(false).await;
+    assert!(read(&member.id).await.is_none());
+    assert!(list(&member.id).await.is_empty());
+    membership(true).await;
+    assert!(read(&member.id).await.is_some());
+
+    database
+        .stop_sharing_combat_report(member.user_id, report.id)
+        .await
+        .unwrap();
+    assert!(read(&member.id).await.is_some(), "not the member's to end");
+    database
+        .stop_sharing_combat_report(raider.user_id, report.id)
+        .await
+        .unwrap();
+    assert!(read(&member.id).await.is_none());
+    assert!(read(&raider.id).await.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

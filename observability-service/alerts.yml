@@ -197,6 +197,14 @@ groups:
           summary: "The daily deletion could not work off {{ $value }} tables of {{ $labels.shard }}."
           meaning: "Old records stay in these tables. The next run tries them again tomorrow."
           action: "docker compose logs rust-privacy-worker names each table with the reason."
+      - alert: PrivacyRequestsOverdue
+        expr: max by (shard) (universus_privacy_requests_overdue) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} privacy requests of {{ $labels.shard }} have no answer after their due date."
+          meaning: "The law gives a time in which players must get an answer."
+          action: "Open the page Privacy of the admin site. The requests that are late are marked there."
       - alert: PlanetPicturesFail
         # They have failed three times already. The worker forgets an order after an hour
         # in which nobody asked for the picture, so this must be told well before.

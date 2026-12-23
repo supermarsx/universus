@@ -235,22 +235,5 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 
 | Requirement | What the program does |
 | --- | --- |
-| ALL-013 | The description of an alliance is plain text; there is no markup |
-| API-002, API-003 | `/api/fleet/movement`, `/api/fleet/move` and six routes below `/api/fleet/helpers/` calculate what a client sends them, flights by an older formula than the game. No page or client uses them; only their own tests do |
-| ARC-005 | `game-notifications` reads the clock in one function (`crates/game-notifications/src/lib.rs`) that no service uses |
-| ARC-009 | Orders for buildings, research and units, and giving up a colony, take no idempotency key |
-| CMB-018 | A report cannot be shared with the alliance |
-| FLT-021 | If an announced attack turns back because the attacker was banned or has become an ally, or because the moon to be destroyed is gone, the target is not told that it is over |
-| GEN-008, UIX-005, FLT-023 | Countdowns that begin with a time of the server compare it with the clock of the device: incoming attacks, joint attacks, missiles, market, wars, treasury, depot and vacation. Building queues and own fleets are right |
-| GEN-012 | Fleets, missiles, joint attacks and the simulator answer 422 for a fractional or too large number, not 400. Nothing is rounded |
-| IDN-022, PRV-006 | Changing the password or the email, turning on the second factor, and erasure ask for the password only, also of players with a second factor |
-| IMG-003 | Globes are served at 128 and 512 pixels, not at 64, 256 and 1,024 |
-| PRV-018 | The queue of requests shows no due date, and there is no setting for the time limit |
-| UIX-012 | No link turns custom CSS off. The page that does never uses it |
-| ACH-013 | The names and descriptions of achievements exist in English only |
-| I18-007 | Times are in the zone of the player; the time of the server is shown nowhere |
-| A11-008, A11-012 | An incoming attack is not announced to screen readers; no page warns before it signs out |
-| A11-015, A11-016, A11-018, A11-019, OPS-011 | CI does not check accessibility or compare pictures; there is no text for developers and no link to report a barrier. Work on it was under way |
-| SEC-014 | `scripts/check-dependencies.mjs` exists, but CI does not call it |
+| A11-015, A11-016, A11-018, A11-019, OPS-011 | CI does not check accessibility or compare pictures, and there is no text for developers. Work on it was under way |
 | OPS-014, REL-003, REL-004, TST-007 | The load run and the final journey do not exist yet |
-| Rule for crates | `platform-db` depends on `adapter-provider-payments` and `adapter-provider-bot`, which the [rules for crates](spec-rust-crate-partition.md#rules) do not allow |

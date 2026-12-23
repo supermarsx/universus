@@ -298,7 +298,7 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 - **CMB-015** [PLAN] A battle of a million ships ends well inside the 30-second worker lease.
 - **CMB-016** [PLAN] Losses, debris, loot, moon roll, score change, reports and the return flight are saved in one transaction.
 - **CMB-017** [OLD] The report shows sides, technology, forces per round, losses, loot, debris, rebuilt defences and the moon result. It arrives in the inbox of every participant.
-- **CMB-018** [PLAN] Participants can read the report; a third player gets 404. Sharing with an alliance is an act of a participant. (Sharing is `NEW`.)
+- **CMB-018** [PLAN] Participants can read the report; a third player gets 404. Sharing with an alliance is an act of a participant. The members see the battle from that side, but the research of nobody except the one who shared it, and only while he is a member. (Sharing is `NEW`.)
 - **CMB-019** [OLD, PLAN] A battle viewer replays the report by round. It must have a text equivalent.
 - **CMB-020** [PLAN] The simulator accepts several attackers and defenders. Defending ships include those of allies that are holding. It uses the engine, the settings and the premium effects of real battles, and stores nothing; only what the space dock saves is left out. The server chooses the seed. Limits (`NEW`): 10 fleets and 1,000,000 units a side, 10 battles a minute per player, two battles at once per gateway; a third waits up to 5 seconds and is then refused with 503.
 - **CMB-021** [PLAN] An unknown unit in a battle is an error that stops the resolution (FLT-018). It is never treated as a unit without strength.

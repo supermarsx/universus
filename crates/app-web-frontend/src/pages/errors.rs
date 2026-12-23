@@ -60,6 +60,21 @@ pub(crate) fn unavailable_page(locale: &'static Locale, developer: bool) -> Resp
         .into_response()
 }
 
+/// A form without a script could not be carried out at the moment.
+pub(crate) fn busy_page(locale: &'static Locale, developer: bool) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Html(render_error_page(
+            locale,
+            developer,
+            "503",
+            locale.text("shell.view.failed"),
+            &escape(locale.text("shell.error.gateway_unavailable")),
+        )),
+    )
+        .into_response()
+}
+
 /// `title` is text, `message` is HTML. The page refers to no address but `/`.
 pub(crate) fn render_error_page(
     locale: &'static Locale,
@@ -81,7 +96,7 @@ pub(crate) fn render_error_page(
         code = escape(code),
         title = escape(title),
         home = escape(locale.text("errors.home")),
-        footer = footer(locale, "/", developer),
+        footer = footer(locale, "/", developer, ""),
     );
     Document {
         locale,

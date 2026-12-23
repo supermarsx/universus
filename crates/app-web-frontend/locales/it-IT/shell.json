@@ -160,5 +160,13 @@
   "shell.staff_view.opening": "Apertura del gioco",
   "shell.staff_view.no_code": "Questa pagina funziona solo dal link sul sito di amministrazione.",
   "shell.error.view_code_invalid": "Questo link è già stato usato o ha più di un minuto. Avvia di nuovo la vista dal sito di amministrazione.",
-  "shell.error.read_only_view": "Lo staff non può vedere o modificare questa parte mentre guarda il gioco come un giocatore."
+  "shell.error.read_only_view": "Lo staff non può vedere o modificare questa parte mentre guarda il gioco come un giocatore.",
+  "shell.server_time": "Ora del server",
+  "shell.own_css.off": "Disattiva il mio CSS",
+  "shell.barrier.report": "Segnala un problema di accessibilità",
+  "shell.barrier.subject": "Problema di accessibilità: {page}",
+  "shell.barrier.body": "Che cosa volevi fare?\r\n\r\n\r\nChe cosa te lo ha impedito?\r\n\r\n\r\nQuale dispositivo, browser e tecnologia assistiva usi?\r\n",
+  "shell.session.ending.title": "La tua sessione sta per terminare",
+  "shell.session.ending.text": "Ora di fine: {time}. Ciò che hai scritto senza salvare andrà perso.",
+  "shell.session.again": "Accedi di nuovo (nuova scheda)"
 }

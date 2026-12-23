@@ -57,7 +57,7 @@
     const running = remaining !== null;
     const orbit = `<svg class="orbit" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/>${running ? '<circle class="done" cx="20" cy="20" r="16" pathLength="100" stroke-dasharray="0 100"/>' : ''}<circle class="body" cx="20" cy="20" r="4"/></svg>`;
     const time = running
-      ? `<time class="queue-time" data-ends="${Date.now() + numeric(remaining) * 1000}" data-total="${numeric(total)}">${escapeHtml(formatDuration(remaining))}</time>`
+      ? `<time class="queue-time" data-ends="${serverNow() + numeric(remaining) * 1000}" data-total="${numeric(total)}">${escapeHtml(formatDuration(remaining))}</time>`
       : `<span class="queue-time">${escapeHtml(t('shell.queue.waiting'))}</span>`;
     return `<li class="queue-item${running ? '' : ' is-waiting'}">${orbit}<span class="queue-text"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span><span>${time}${action}</span></li>`;
   }
@@ -71,7 +71,7 @@
       const nodes = $$('[data-ends]', root);
       if (!root.isConnected || !nodes.length || signedOut) return window.clearInterval(root._countdown);
       nodes.forEach((node) => {
-        const remaining = Math.max(0, Math.ceil((numeric(node.dataset.ends) - Date.now()) / 1000));
+        const remaining = Math.max(0, Math.ceil((numeric(node.dataset.ends) - serverNow()) / 1000));
         const total = Math.max(numeric(node.dataset.total), remaining, 1);
         node.textContent = remaining ? formatDuration(remaining) : t('shell.queue.finishing');
         $('.orbit .done', node.closest('.queue-item') || node)?.setAttribute('stroke-dasharray', `${(1 - remaining / total) * 100} 100`);
@@ -185,6 +185,45 @@
     region.append(notice);
     while (region.children.length > 4) region.firstElementChild.remove();
     return remove;
+  }
+
+  /** The least time to react before a session ends (WCAG 2.2.1). */
+  const SESSION_WARNING = 120000;
+
+  /**
+   * Warns once before a session ends, and takes the warning back when the end
+   * has moved. `endsAt` gives the end in milliseconds of the server, or 0 if it
+   * is not known; `action` is the way to go on, as for `notify`.
+   */
+  function watchSession(endsAt, action = null) {
+    let shown = null;
+    const check = () => {
+      const end = endsAt();
+      const left = end - serverNow();
+      const isDue = end > 0 && left > 0 && left <= SESSION_WARNING;
+      if (isDue && !shown) {
+        const time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(end);
+        shown = notify({ tone: 'warn', id: 'session', title: t('shell.session.ending.title'), text: t('shell.session.ending.text', { time }), action });
+      } else if (!isDue && shown) {
+        shown();
+        shown = null;
+      }
+    };
+    const timer = window.setInterval(check, 5000);
+    // Timers of a page in the background are slow or stand still.
+    document.addEventListener('visibilitychange', check);
+    signedOutHandlers.add(() => window.clearInterval(timer));
+    check();
+  }
+
+  /** I18-007: the time by which the game goes, in UTC like in mails and reports. */
+  function startServerClock() {
+    const format = new Intl.DateTimeFormat(language, { timeStyle: 'medium', timeZone: 'UTC' });
+    const draw = (node) => { node.textContent = `${format.format(serverNow())} UTC`; };
+    $$('[data-server-clock]').forEach((node) => {
+      draw(node);
+      window.setInterval(draw, 1000, node);
+    });
   }
 
   /** Ties an error to its field, or clears it when `message` is empty. */

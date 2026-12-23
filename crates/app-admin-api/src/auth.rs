@@ -403,6 +403,8 @@ async fn session_state(Extension(staff): Extension<Staff>) -> Response {
         "stepUpNeeded": !staff.access.recently_proved,
         "roles": if open { staff.access.roles.clone() } else { Vec::new() },
         "permissions": if open { staff.access.permission_names() } else { Vec::new() },
+        "idleSeconds": staff.access.times.map(|times| times.idle_seconds),
+        "endsInSeconds": staff.access.times.map(|times| times.ends_in_seconds),
     }))
 }
 

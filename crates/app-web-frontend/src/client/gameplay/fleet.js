@@ -52,6 +52,23 @@
     };
   })();
 
+  /**
+   * Sends an order with its id. `seen` is what the player ordered it for, such
+   * as the button with its level: once the page shows the next level, the same
+   * building is another order.
+   */
+  async function sendOnce(path, body, seen = '') {
+    const commandId = commands.idFor({ path, body, seen });
+    try {
+      const answer = await send(path, { ...body, commandId });
+      commands.settled();
+      return answer;
+    } catch (error) {
+      commands.settled(error);
+      throw error;
+    }
+  }
+
   /** Which way it goes, always in words. */
   const DIRECTIONS = {
     outbound: ['dir-out', '', () => t('gameplay.direction.outward')], returning: ['m-return', 'good', () => t('gameplay.direction.returning')],
@@ -82,7 +99,7 @@
     const { missiles } = attack;
     const count = attack.origins.length;
     const title = missiles ? t('gameplay.direction.missiles') : count > 1 ? t('gameplay.direction.hostile_joint', { count }) : t('gameplay.direction.hostile');
-    return `<li class="movement is-incoming"><span class="order-icon mission-attack">${icon(missiles ? 'missiles' : 'm-attack')}</span><div class="movement-text"><strong>${escapeHtml(title)}</strong> ${directionChip('incoming')}${attack.ownTarget ? '' : `<small>${escapeHtml(t('gameplay.direction.at_ally'))}</small>`}</div><div class="movement-route"><span class="route-ends">${attack.origins.map((origin) => routeEnd(place(origin), origin.kind)).join('')}</span><span class="route-line" aria-hidden="true"></span>${routeEnd(place(attack.target), attack.target.kind)}</div><div class="movement-time"><time class="queue-time" data-ends="${attack.at * 1000}">${escapeHtml(formatDuration(Math.max(0, attack.at - Date.now() / 1000)))}</time><small>${escapeHtml(t('gameplay.fleet.there_at', { time: shortMoment(attack.at) }))}</small></div></li>`;
+    return `<li class="movement is-incoming"><span class="order-icon mission-attack">${icon(missiles ? 'missiles' : 'm-attack')}</span><div class="movement-text"><strong>${escapeHtml(title)}</strong> ${directionChip('incoming')}${attack.ownTarget ? '' : `<small>${escapeHtml(t('gameplay.direction.at_ally'))}</small>`}</div><div class="movement-route"><span class="route-ends">${attack.origins.map((origin) => routeEnd(place(origin), origin.kind)).join('')}</span><span class="route-line" aria-hidden="true"></span>${routeEnd(place(attack.target), attack.target.kind)}</div><div class="movement-time"><time class="queue-time" data-ends="${attack.at * 1000}">${escapeHtml(formatDuration(Math.max(0, attack.at - serverNow() / 1000)))}</time><small>${escapeHtml(t('gameplay.fleet.there_at', { time: shortMoment(attack.at) }))}</small></div></li>`;
   }
   const incomingPanel = (attacks) => (attacks.length ? `<section class="panel incoming"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.direction.title'))}</h2><span class="count-badge">${formatNumber(attacks.length)}</span></div><ul class="movements">${attacks.map(incomingItem).join('')}</ul></section>` : '');
 
@@ -92,7 +109,7 @@
     const total = Math.max(1, numeric(fleet.phaseDueAt) - numeric(from));
     const left = Math.max(0, numeric(fleet.etaSeconds));
     const name = missionName(fleet.mission);
-    return `<li class="movement${back ? ' is-back' : ''}" data-fleet="${escapeHtml(fleet.fleetId)}"><span class="order-icon mission-${escapeHtml(fleet.mission)}">${icon(missionIcon(fleet.mission))}</span><div class="movement-text"><strong>${escapeHtml(name)}</strong> ${directionChip(fleet.status)}<small>${escapeHtml(t('gameplay.fleet.ships', { count: numeric(fleet.totalShips) }))}</small></div><div class="movement-route">${routeEnd(fleet.origin, fleet.originKind)}<progress max="100" value="${Math.min(100, (1 - left / total) * 100)}" aria-hidden="true"></progress>${routeEnd(fleet.destination, fleet.targetKind)}</div><div class="movement-time"><time class="queue-time" data-ends="${Date.now() + left * 1000}">${escapeHtml(formatDuration(left))}</time><small>${escapeHtml(t({ outbound: 'gameplay.fleet.there_at', holding: 'gameplay.fleet.leaves_at', returning: 'gameplay.fleet.home_at' }[fleet.status], { time: shortMoment(fleet.phaseDueAt) }))}</small></div><div class="movement-actions"><button type="button" class="secondary compact-button" data-details="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.details_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.details'))}</button>${fleet.status === 'outbound' && fleet.mission === 'attack' ? `<button type="button" class="secondary compact-button" data-together="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.joint.open_named', { place: fleet.destination }))}">${escapeHtml(t('gameplay.joint.open'))}</button>` : ''}${fleet.status === 'outbound' || (fleet.status === 'holding' && fleet.mission === 'acs_defend') ? `<button type="button" class="secondary compact-button" data-recall="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.recall_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.fleet.recall'))}</button>` : ''}</div></li>`;
+    return `<li class="movement${back ? ' is-back' : ''}" data-fleet="${escapeHtml(fleet.fleetId)}"><span class="order-icon mission-${escapeHtml(fleet.mission)}">${icon(missionIcon(fleet.mission))}</span><div class="movement-text"><strong>${escapeHtml(name)}</strong> ${directionChip(fleet.status)}<small>${escapeHtml(t('gameplay.fleet.ships', { count: numeric(fleet.totalShips) }))}</small></div><div class="movement-route">${routeEnd(fleet.origin, fleet.originKind)}<progress max="100" value="${Math.min(100, (1 - left / total) * 100)}" aria-hidden="true"></progress>${routeEnd(fleet.destination, fleet.targetKind)}</div><div class="movement-time"><time class="queue-time" data-ends="${serverNow() + left * 1000}">${escapeHtml(formatDuration(left))}</time><small>${escapeHtml(t({ outbound: 'gameplay.fleet.there_at', holding: 'gameplay.fleet.leaves_at', returning: 'gameplay.fleet.home_at' }[fleet.status], { time: shortMoment(fleet.phaseDueAt) }))}</small></div><div class="movement-actions"><button type="button" class="secondary compact-button" data-details="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.details_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.details'))}</button>${fleet.status === 'outbound' && fleet.mission === 'attack' ? `<button type="button" class="secondary compact-button" data-together="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.joint.open_named', { place: fleet.destination }))}">${escapeHtml(t('gameplay.joint.open'))}</button>` : ''}${fleet.status === 'outbound' || (fleet.status === 'holding' && fleet.mission === 'acs_defend') ? `<button type="button" class="secondary compact-button" data-recall="${escapeHtml(fleet.fleetId)}" aria-label="${escapeHtml(t('gameplay.fleet.recall_named', { mission: name, place: fleet.destination }))}">${escapeHtml(t('gameplay.fleet.recall'))}</button>` : ''}</div></li>`;
   }
   const movementList = (fleets) => `<ul class="movements">${fleets.map(movementItem).join('')}</ul>`;
 
@@ -283,7 +300,7 @@
     /** The clock runs on: a fleet sent later arrives later. */
     function drawClock() {
       if (!flight || !plan.isConnected) return;
-      const times = flightTimes(flight, Date.now() / 1000 + flight.offset);
+      const times = flightTimes(flight, serverNow() / 1000 + flight.offset);
       const arrival = $('[data-arrival]', plan);
       if (arrival) arrival.textContent = shortMoment(times.arrival);
       const back = $('[data-return]', plan);
@@ -312,7 +329,7 @@
         return;
       }
       const trip = answer.value;
-      flight = { ...trip, offset: numeric(trip.now) - Date.now() / 1000 };
+      flight = { ...trip, offset: numeric(trip.now) - serverNow() / 1000 };
       const row = (symbol, label, value) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`;
       plan.innerHTML = `<p class="arrival"><span>${escapeHtml(t('gameplay.fleet.arrives'))}</span><strong data-arrival></strong><small>${escapeHtml(t('gameplay.fleet.after', { time: formatDuration(flightTimes(trip, trip.now).arrival - trip.now) }))}</small></p><dl class="plan-facts">${trip.returnsAt ? row('m-return', t('gameplay.fleet.back_at'), '<span data-return></span>') : row('m-deploy', t('gameplay.fleet.back_at'), escapeHtml(t('gameplay.fleet.stays')))}${trip.latestDepartureAt ? row('clock', t('gameplay.joint.latest_departure'), escapeHtml(shortMoment(trip.latestDepartureAt))) : ''}${row('deuterium', t('gameplay.fleet.fuel'), formatNumber(trip.fuelRequired))}${row('m-transport', t('gameplay.fleet.free_cargo'), escapeHtml(t('gameplay.of', { amount: numeric(trip.freeCargo), total: numeric(trip.cargoCapacity) })))}${row('galaxy', t('gameplay.fleet.distance'), formatNumber(trip.distance))}${odds?.ok ? row('m-destroy', t('gameplay.fleet.destroy_chance'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.destroyChancePercent) }))) + row('u-deathstar', t('gameplay.fleet.deathstar_risk'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.deathstarLossPercent) }))) : ''}</dl>`;
       plan.dataset.ready = 'true';

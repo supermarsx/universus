@@ -3,6 +3,7 @@
 use game_economy::Technology;
 use tokio_postgres::Transaction;
 
+use super::commands::{keep_answer, take_key, Remember};
 use super::queue::{
     deduct_resources, ensure_affordable, has_open_order, map_queue_insert_error, map_queue_row,
     validate_queue_input, Hopeless, Order,
@@ -59,6 +60,14 @@ impl Database {
         &self,
         input: &GameplayQueueInput,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        self.enqueue_research(input, None).await
+    }
+
+    pub(super) async fn enqueue_research(
+        &self,
+        input: &GameplayQueueInput,
+        remember: Remember<'_>,
+    ) -> Result<GameplayQueueRow, GameplayWriteError> {
         validate_queue_input(input)?;
         let user_id = parse_id(&input.user_id)?;
         let planet_id = parse_id(&input.planet_id)?;
@@ -80,6 +89,7 @@ impl Database {
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        take_key(&transaction, remember.map(|(command, _)| command)).await?;
         let planet = lock_planet(&transaction, user_id, planet_id, None).await?;
         planet.refuse_vacation()?;
         let technology = Technology::parse(&input.item_type)
@@ -170,6 +180,9 @@ impl Database {
             .await
             .map_err(map_queue_insert_error)?;
         let queued = map_queue_row(&row);
+        if let Some((command, answer)) = remember {
+            keep_answer(&transaction, command, answer(queued.clone())).await?;
+        }
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(queued)
     }

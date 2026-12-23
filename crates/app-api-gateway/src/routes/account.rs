@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use platform_auth::LiveSession;
 use platform_db::{
     normalize_account_email, AuthActionPurpose, AuthAttemptScope, AuthPasswordChange,
     AuthRegistrationThrottlePolicy, AuthSessionError, Database, GameplayVacationError,
@@ -19,7 +20,7 @@ use super::auth::{
     issue_auth_payload, kdf_error, session_repository_error, session_security, valid_email,
 };
 use crate::accounts::{AccountRepository, RepositoryError};
-use crate::auth_guard::{refusal, AuthUser, AuthenticatedClaims};
+use crate::auth_guard::{refusal, require_second_factor, AuthUser, AuthenticatedClaims};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
 use crate::providers::SignInProviders;
@@ -277,6 +278,7 @@ async fn reset_password_handler(
 async fn change_password_handler(
     Extension(accounts): Extension<AccountRepository>,
     AuthenticatedClaims(claims): AuthenticatedClaims,
+    session: Option<Extension<LiveSession>>,
     payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(input)) = payload else {
@@ -285,6 +287,7 @@ async fn change_password_handler(
     finish(
         async {
             check_new_password(&input.new_password)?;
+            require_second_factor(session.as_deref())?;
             let security = session_security()?;
             let keys = identity_keys()?;
             let database = accounts.durable().map_err(session_repository_error)?;
@@ -379,6 +382,7 @@ async fn verify_email_handler(
 async fn change_email_handler(
     Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
+    session: Option<Extension<LiveSession>>,
     payload: Result<Json<ChangeEmailRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(input)) = payload else {
@@ -390,6 +394,7 @@ async fn change_email_handler(
             if !valid_email(&email) {
                 return Err(bad_request("A valid email address is required").into());
             }
+            require_second_factor(session.as_deref())?;
             let security = session_security()?;
             let keys = identity_keys()?;
             let database = accounts.durable().map_err(session_repository_error)?;

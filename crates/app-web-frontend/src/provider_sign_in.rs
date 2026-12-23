@@ -322,7 +322,8 @@ mod tests {
         ] {
             let (location, cookies) = come_back(status, body, tokens).await;
             assert_eq!(location, target);
-            assert_eq!(cookies.len(), if tokens { 3 } else { 1 }, "{target}");
+            // Two tokens, the end of the session, and this one goes.
+            assert_eq!(cookies.len(), if tokens { 4 } else { 1 }, "{target}");
             let last = cookies.last().unwrap();
             assert!(last.starts_with(&format!("{SIGN_IN_COOKIE}=;")), "{last}");
             assert!(last.contains("Max-Age=0"));

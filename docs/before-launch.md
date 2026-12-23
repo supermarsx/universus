@@ -13,6 +13,7 @@ What only the owner can supply or decide. The game runs without most of it, with
 | Backup keys, two safe places for the private one, a second disk | `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_DATABASE_PASSWORD`, `BACKUP_LOCATION` | No backups, and upgrades that change the database are refused |
 | A copy of `.env` in the same safe places | outside the server | After a loss, second factors and privacy exports cannot be read |
 | First superadmin, and a second one | [First administrator](DEPLOYMENT.md#first-administrator) | No admin site. Appeals, requests of assistants for staff and some privacy decisions need two people |
+| Address where players report a barrier, and somebody who reads it | `ACCESSIBILITY_EMAIL` | No page offers to report one (A11-019), and the site says so in its log |
 | Where alerts go, and something outside that asks for `/ready` | `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO`; see [Monitoring](../observability-service/README.md) | Alerts are shown only on the server |
 
 ## Decisions

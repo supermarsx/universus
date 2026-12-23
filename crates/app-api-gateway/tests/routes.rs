@@ -175,17 +175,17 @@ async fn readiness_returns_503_when_account_repository_is_unavailable() {
 #[tokio::test]
 async fn personal_gameplay_routes_require_signed_authentication() {
     let app = build_router(TEST_SERVICE_NAME);
-    let movement = r#"{
-        "origin":{"galaxy":1,"system":1,"position":1},
-        "target":{"galaxy":1,"system":2,"position":1},
-        "ships":{"lightFighter":1}
+    let preview = r#"{
+        "mission":"attack","originPlanetId":"1","targetKind":"planet",
+        "targetGalaxy":1,"targetSystem":2,"targetPosition":1,
+        "ships":[{"shipType":"lightFighter","count":1}]
     }"#;
     let cases = [
         ("GET", "/api/messages", None),
         ("GET", "/api/messages/unread-count", None),
         ("GET", "/api/fleet", None),
         ("GET", "/api/fleet/f-1001", None),
-        ("POST", "/api/fleet/helpers/movement", Some(movement)),
+        ("POST", "/api/fleet/preview", Some(preview)),
         ("GET", "/api/planets", None),
         ("GET", "/api/planets/p-001", None),
         ("GET", "/api/planets/p-001/resources", None),

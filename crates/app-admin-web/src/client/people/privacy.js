@@ -11,6 +11,8 @@
     release_restriction: ['player_request', 'dispute_resolved', 'restriction_ground_ended']
   };
   const privacyState = (row) => statusChip(named('privacy.state', row.status), ['failed', 'blocked_legal_hold', 'rejected'].includes(row.status) ? 'danger' : row.status === 'completed' ? 'good' : ['cooling_off', 'in_review', 'pending'].includes(row.status) ? 'warn' : '');
+  /** By when the request must be answered (PRV-018). */
+  const dueDate = (row) => `${time(row.dueAtUnix)}${row.overdue ? ` ${statusChip(t('privacy.overdue'), 'danger')}` : ''}`;
   const reasonList = (kind) => ({ name: 'code', label: t('admin.field.reason'), required: true, hint: t('privacy.reason.hint'), options: [['', t('privacy.reason.choose')], ...PRIVACY_REASONS[kind].map((code) => [code, named('privacy.reason', code)])] });
 
   async function showPrivacyQueue(root) {
@@ -31,6 +33,7 @@
             { label: t('privacy.request'), html: (row) => pageLink(`/privacy?request=${Number(row.id)}`, `${escapeHtml(named('privacy.type', row.requestType))} ${escapeHtml(String(row.id))}`) },
             { label: t('people.name'), html: (row) => player(row.userId) },
             { label: t('privacy.asked'), html: (row) => time(row.requestedAtUnix) },
+            { label: t('privacy.due'), html: dueDate },
             { label: t('privacy.cooling_until'), html: (row) => time(row.coolingOffUntilUnix) },
             { label: t('people.state'), html: (row) => `${privacyState(row)}${row.legalHoldActive ? ` ${statusChip(t('privacy.hold'), 'danger')}` : ''}` }
           ]
@@ -98,7 +101,7 @@
       ].join('') : '';
       root.innerHTML = `${back('/privacy', t('privacy.back'))}
         <section class="panel"><div class="panel-heading"><h2>${escapeHtml(named('privacy.type', request.requestType))} ${escapeHtml(String(request.id))} ${privacyState(request)}${request.legalHoldActive ? ` ${statusChip(t('privacy.hold'), 'danger')}` : ''}</h2><div class="button-row">${tools}</div></div>
-          ${facts([[t('people.name'), player(request.userId)], [t('privacy.asked'), time(request.requestedAtUnix)], request.coolingOffUntilUnix && [t('privacy.cooling_until'), time(request.coolingOffUntilUnix)], request.completedAtUnix && [t('privacy.completed'), time(request.completedAtUnix)], request.retentionUntilUnix && [t('privacy.kept_until'), time(request.retentionUntilUnix)]])}
+          ${facts([[t('people.name'), player(request.userId)], [t('privacy.asked'), time(request.requestedAtUnix)], [t('privacy.due'), dueDate(request)], request.coolingOffUntilUnix && [t('privacy.cooling_until'), time(request.coolingOffUntilUnix)], request.completedAtUnix && [t('privacy.completed'), time(request.completedAtUnix)], request.retentionUntilUnix && [t('privacy.kept_until'), time(request.retentionUntilUnix)]])}
           ${approval.text ? `<p class="callout">${escapeHtml(approval.text)}</p>` : ''}</section>
         <div class="columns">
           ${section(t('privacy.decisions'), codeEntries(decisions.map((item) => `<li><strong>${escapeHtml(named('privacy.decision', item.decision))}</strong> &middot; ${escapeHtml(named('privacy.reason', item.reasonCode))}<p class="field-hint">${staff(item.adminUserId)} &middot; ${time(item.decidedAtUnix)}</p></li>`)))}

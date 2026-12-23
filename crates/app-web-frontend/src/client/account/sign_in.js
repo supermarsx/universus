@@ -68,7 +68,7 @@
 
   /** Devices that are signed in now: this one first, then the last one used. */
   function sessionsHtml(sessions) {
-    const now = Date.now() / 1000;
+    const now = serverNow() / 1000;
     const open = sessions.filter((session) => !session.revokedAtUnix && session.expiresAtUnix > now)
       .sort((one, other) => other.current - one.current || other.lastUsedAtUnix - one.lastUsedAtUnix);
     const date = (unix) => formatDateTime(unix * 1000);

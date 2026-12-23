@@ -522,7 +522,12 @@ scene('erasure', async () => {
   const one = await as('Petra');
   await one.open('/privacy');
   check('the queue shows it', await one.says(`Erasure ${request}`), await one.text());
+  check('with the day by which it needs an answer', await one.says('Answer by') && !await one.says('Overdue', 500), await one.text());
   await one.look('privacy');
+  await sql(`UPDATE gdpr_requests SET due_at = now() - INTERVAL '1 day' WHERE id = ${request}`);
+  await one.open('/privacy');
+  check('and says when that is past', await one.says('Overdue'), await one.text());
+  await one.look('privacy overdue');
   await one.open(`/privacy?request=${request}`);
   check('it cannot be approved while Gina may change her mind', await one.says('The player can still change their mind') && !await one.has('[data-act="approve"]'), await one.text());
   await sql(`UPDATE gdpr_requests SET cooling_off_until = now() - INTERVAL '1 minute' WHERE id = ${request}`);
@@ -696,6 +701,94 @@ scene('view of a game', async () => {
   check('the banner ends it too', await next.until("location.pathname==='/staff-view'") && await sql(`SELECT count(*) FROM staff_views WHERE staff_id = ${PEOPLE.Boss.id} AND ended_at IS NULL`) === '0', await next.text());
 });
 
+/** A tab in the game, signed in through the form of the site. */
+async function gameOf(who) {
+  const page = await chrome.as(who);
+  await page.go(`${GAME}/login`);
+  await page.fill({ '[name="email"]': `${who.toLowerCase()}@example.test`, '[name="password"]': PASSWORD });
+  await page.key('Enter');
+  check(`${who} is in the game`, await page.until("location.pathname==='/overview'"), await page.text());
+  await page.ready();
+  return page;
+}
+
+// Runs once: the player site is the same in both modes.
+scene('game pages', async () => {
+  if (!MODE.startsWith('own')) return;
+  for (const name of ['Ida', 'Jan']) id[name] = await signUp(name);
+  const page = await gameOf('Ida');
+  const clock = () => page.js("document.querySelector('[data-server-clock]').textContent");
+  const before = await clock();
+  await sleep(1500);
+  const after = await clock();
+  check('the time of the server goes on', before !== after && after.endsWith(' UTC'), [before, after]);
+  check('a barrier can be reported', await page.js("[...document.querySelectorAll('a[href^=\"mailto:access@universus.example?\"]')].length===1"));
+
+  await page.go(`${GAME}/buildings`);
+  await page.click('[data-build]');
+  check('a mine is ordered', await page.until("!!document.querySelector('.queue-time')"), await page.text());
+  const order = page.requests.find((request) => request.method === 'POST' && request.url.endsWith('/build'));
+  check('with an id', !!JSON.parse(order?.postData || '{}').commandId, order);
+  await page.ready();
+  await page.look('game buildings');
+
+  const planet = number(await sql(`SELECT id FROM planets WHERE user_id = ${id.Ida}`));
+  await sql(`UPDATE planets SET metal = 1000000, crystal = 1000000, deuterium = 1000000 WHERE id = ${planet}`);
+  const text = '**Welcome** to <b>us</b>\n- [rules](https://example.com/rules)\n- [bad](javascript:alert(1))';
+  const founded = await play('Ida', 'POST /api/alliances', { name: 'Browser Test', tag: 'BRW', description: text, planetId: planet });
+  check('Ida founds an alliance', founded.status < 300, founded);
+  await page.go(`${GAME}/alliance`);
+  const words = await page.js("(()=>{const n=document.querySelector('.mail-body');return {strong:n?.querySelector('strong')?.textContent,links:[...(n?.querySelectorAll('a')||[])].map(a=>[a.href,a.rel]),tags:n?.querySelectorAll('b,script').length,text:n?.innerText}})()");
+  check('its description has markup but no HTML', words.strong === 'Welcome' && words.links.length === 1 && words.links[0][0] === 'https://example.com/rules' && words.links[0][1].includes('noopener') && words.tags === 0 && words.text.includes('<b>us</b>'), words);
+  await page.look('game alliance');
+
+  await sql(`INSERT INTO combat_reports (universe_id, attacker_id, defender_id, planet_galaxy, planet_system, planet_position, rounds, winner, attacker_losses, defender_losses)
+    VALUES (1, ${id.Ida}, ${id.Jan}, 1, 1, 1, '[]', 'attacker', '{}', '{}')`);
+  const report = await sql(`SELECT max(id) FROM combat_reports WHERE attacker_id = ${id.Ida}`);
+  await sql(`INSERT INTO combat_report_participants (report_id, side, slot, user_id, technology, forces, losses, cargo_capacity, cargo_kept)
+    VALUES (${report}, 'attacker', 0, ${id.Ida}, '{}', '{}', '{}', 0, 0), (${report}, 'defender', 0, ${id.Jan}, '{}', '{}', '{}', 0, 0)`);
+  const shares = () => sql(`SELECT count(*) FROM combat_report_shares WHERE report_id = ${report}`);
+  await page.go(`${GAME}/reports?battle=${report}`);
+  await page.click('[data-share]');
+  check('a battle is shared', await page.until("document.body.innerText.includes('Stop sharing')"), await page.text());
+  check('which the database knows', await shares() === '1');
+  await page.ready();
+  await page.look('game battle');
+  await page.go(`${GAME}/reports`);
+  await page.click('#tab-shared');
+  check('it is in the list of the alliance', await page.js(`!!document.querySelector('#panel-shared a[href$="=${report}"]')`), await page.text());
+  await page.look('game reports');
+  await page.go(`${GAME}/reports?battle=${report}`);
+  await page.click('[data-share]');
+  await page.until("document.body.innerText.includes('Share with the alliance')");
+  check('and no longer when it ends', await shares() === '0');
+
+  const offers = () => page.js("getComputedStyle(document.querySelector('.own-css-off')).display!=='none'");
+  check('without own CSS nothing offers to turn it off', !await offers());
+  const saved = await page.js("fetch('/game-api/api/themes/user/custom-css',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({css:'h2 { letter-spacing: 7px; }',enabled:true})}).then(r=>r.json())");
+  check('own CSS is saved', saved.data?.removed.length === 0, saved);
+  await page.go(`${GAME}/overview`);
+  // It reaches the game area only, not the heading of the page.
+  const spacing = () => page.js("getComputedStyle(document.querySelector('.game-skin h2')).letterSpacing");
+  check('own CSS shows', await spacing() === '7px' && await offers(), await spacing());
+  await page.look('game own css');
+  await page.click('form[action="/look/own/off"] button');
+  check('and is turned off from the page', await page.until("getComputedStyle(document.querySelector('.game-skin h2')).letterSpacing!=='7px'") && !await offers(), await spacing());
+  await page.ready();
+
+  // The cookie that tells the page when the session ends.
+  const soon = Math.floor(Date.now() / 1000) + 100;
+  await page.cdp('Network.setCookie', { name: 'universus_session_ends', value: String(soon), url: GAME, path: '/' });
+  await page.go(`${GAME}/overview`);
+  check('the end of the session is announced', await page.until("document.body.innerText.includes('Your session is about to end')", 8000), await page.text());
+  await page.look('game session ends');
+
+  for (const path of ['account/email', 'account/password', 'account/privacy', 'account/appearance', 'fleet', 'research', 'shipyard', 'missiles', 'marketplace', 'alliance/manage']) {
+    await page.go(`${GAME}/${path}`);
+    check(`${path} is complete`, await page.js("!document.querySelector('.error-state')&&!!document.querySelector('h1')"), await page.text());
+  }
+});
+
 scene('no rights', async () => {
   const page = await as('Adele');
   await page.open('');
@@ -802,13 +895,14 @@ scene('languages', async () => {
   await page.js(`(${plantFaults})()`);
   const planted = await faults();
   check('the look at the texts sees planted faults', findsPlanted(planted), planted);
-  // A finding of the kind whose explanation the service writes in English.
+  // A finding of the kind whose explanation the service writes in English. Of
+  // Finn, because Dora still has an open case.
   await sql(`WITH opened AS (
       INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
-      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Dora}) RETURNING id)
+      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Finn}) RETURNING id)
     INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until, case_id)
-      SELECT 1, ${id.Dora}, 'hidden_automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "On 5 days it gave 60 orders without ever loading the page.", "signs": ["ordersWithoutPage", "pausesWithLimits"], "independentSources": 2, "weight": 3, "actions": 412}', now(), id FROM opened`);
-  const hidden = await sql(`SELECT max(id) FROM moderation_cases WHERE accused_id = ${id.Dora} AND subject_kind = 'anticheat'`);
+      SELECT 1, ${id.Finn}, 'hidden_automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "On 5 days it gave 60 orders without ever loading the page.", "signs": ["ordersWithoutPage", "pausesWithLimits"], "independentSources": 2, "weight": 3, "actions": 412}', now(), id FROM opened`);
+  const hidden = await sql(`SELECT max(id) FROM moderation_cases WHERE accused_id = ${id.Finn} AND subject_kind = 'anticheat'`);
   const said = {
     'de-DE': ['Verstecktes automatisiertes Spielen', 'deshalb muss ein Mensch nachsehen', 'Befehle, ohne die Seite dafür zu laden', 'Unabhängige Quellen'],
     'pt-PT': ['Jogo automatizado escondido', 'por isso uma pessoa tem de ver', 'Ordens sem carregar a página respetiva', 'Fontes independentes']

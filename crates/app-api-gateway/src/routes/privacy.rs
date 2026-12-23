@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::accounts::{AccountRepository, SessionSecurityConfig};
-use crate::auth_guard::{require_recent_proof, AuthUser};
+use crate::auth_guard::{require_recent_proof, require_second_factor, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 
@@ -482,6 +482,9 @@ async fn create_request_handler(
     }
     match (request_type, payload.password) {
         (PrivacyRequestType::Erasure, Some(password)) => {
+            if let Err(refused) = require_second_factor(session.as_deref()) {
+                return refused.into_response();
+            }
             if let Err(response) = verify_account_password(&accounts, owner, password).await {
                 return response;
             }

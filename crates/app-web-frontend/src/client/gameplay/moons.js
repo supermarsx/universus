@@ -35,7 +35,7 @@
       $$('[data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
       wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
       wireOrder(root, '[data-build]', async (button) => {
-        const answer = await send(`${at}/build`, { buildingType: button.dataset.build }).catch((error) => {
+        const answer = await sendOnce(`${at}/build`, { buildingType: button.dataset.build }, button.getAttribute('aria-label')).catch((error) => {
           error.message = moonRefusal(error.code, error.answer) || error.message;
           throw error;
         });
@@ -43,7 +43,7 @@
       }, reload);
       wireCancel($('#panel-buildings', root), (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
       wireCancel($('#panel-units', root), (order) => `${at}/unit-queue/${id(order)}/cancel`, reload);
-      wireUnitForms($('#panel-units', root), units, (shipType, quantity) => send(`${at}/units`, { shipType, quantity }), reload);
+      wireUnitForms($('#panel-units', root), units, (shipType, quantity) => sendOnce(`${at}/units`, { shipType, quantity }), reload);
       if (phalanx) wirePhalanx(root, moon, at, reload);
       if (moon.hasJumpGate) wireGate(root, moon, at, reload);
       startCountdowns(root, soon(reloadView));
@@ -63,7 +63,7 @@
 
   const lockedPart = (symbol, title, text) => `<section class="panel empty-page">${icon(symbol)}<h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p></section>`;
   const waitLine = (seconds, ready) => (numeric(seconds) > 0
-    ? `<p class="play-note">${icon('clock')}<span>${escapeHtml(t('gameplay.moons.ready_in'))} <time data-ends="${Date.now() + numeric(seconds) * 1000}">${escapeHtml(formatDuration(seconds))}</time></span></p>`
+    ? `<p class="play-note">${icon('clock')}<span>${escapeHtml(t('gameplay.moons.ready_in'))} <time data-ends="${serverNow() + numeric(seconds) * 1000}">${escapeHtml(formatDuration(seconds))}</time></span></p>`
     : `<p class="play-note is-good">${icon('check')}<span>${escapeHtml(ready)}</span></p>`);
 
   function phalanxPanel(moon, level, scans, target) {

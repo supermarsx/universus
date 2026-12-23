@@ -352,6 +352,7 @@
   "social.alliance.tag": "Sigla",
   "social.alliance.tag_hint": "Da 2 a 8 lettere o cifre. Compare davanti ai nomi dei membri.",
   "social.alliance.description": "Descrizione",
+  "social.alliance.markup": "**grassetto**, *corsivo*, righe che iniziano con «- » per un elenco e [testo](https://example.com) per un link.",
   "social.alliance.paid_from": "Paga la colonia",
   "social.alliance.found": "Fonda alleanza",
   "social.pact.title": "Patti",

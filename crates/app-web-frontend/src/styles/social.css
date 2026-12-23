@@ -87,6 +87,7 @@
 .mail h2 { overflow-wrap: anywhere; }
 .mail-head { color: var(--muted); font-size: var(--text-s); }
 .mail-body { max-width: 70ch; white-space: pre-line; overflow-wrap: anywhere; }
+.mail-body ul { padding-inline-start: 1.4rem; list-style: disc; }
 .notice-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: .65rem var(--space-2); }
 .notice-row + .notice-row { border-block-start: 1px solid var(--line); }
 .notice-row .order-icon { width: 2.5rem; height: 2.5rem; }

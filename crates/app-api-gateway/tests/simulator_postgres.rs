@@ -114,7 +114,7 @@ async fn a_request_cannot_load_the_server() {
         ),
     ] {
         let (status, body) = simulate(wrong.clone()).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}: {body}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}: {body}");
         assert_eq!(body["code"], code, "{wrong}: {body}");
     }
     // Eight of the ten requests that a player has in a minute are used.

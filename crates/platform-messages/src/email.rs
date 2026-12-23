@@ -232,6 +232,14 @@ fn notice_text(
                     .replace("  ", " ");
             }
         }
+        "achievement_unlocked" => {
+            let name = facts["code"]
+                .as_str()
+                .and_then(|code| texts.achievement(code, "name"));
+            if let Some(name) = name {
+                return texts.format("mail.notice.achievement_unlocked.detail", &[("name", name)]);
+            }
+        }
         "private_message" => {
             if let Some(sender) = facts["from"].as_str() {
                 return texts.format(
@@ -540,6 +548,74 @@ mod tests {
                 language(None).has(&format!("mail.{template}.text")),
                 "{template}"
             );
+        }
+    }
+
+    /// ACH-013: in the words of the site, whose list is the only one.
+    #[test]
+    fn a_mail_names_the_achievement_in_the_language_of_the_player() {
+        let earned = |tag: &str, code: &str| {
+            let content = DeliveryContent::Notice {
+                notice_type: "achievement_unlocked".into(),
+                facts: json!({ "code": code }),
+                place_name: None,
+            };
+            write_email(&delivery(tag, "Ann", content), ("shard-1", 9), SITE, &key())
+                .unwrap()
+                .text
+                .to_string()
+        };
+        for (tag, name) in [
+            ("en-US", "\u{201c}New Horizons\u{201d}"),
+            ("pt-PT", "\u{ab}Novos horizontes\u{bb}"),
+            ("es-ES", "\u{ab}Nuevos horizontes\u{bb}"),
+            ("fr-FR", "\u{ab}\u{a0}Nouveaux horizons\u{a0}\u{bb}"),
+            ("de-DE", "\u{201e}Neue Horizonte\u{201c}"),
+            ("it-IT", "\u{ab}Nuovi orizzonti\u{bb}"),
+        ] {
+            let mail = earned(tag, "first_colony");
+            assert!(mail.contains(name), "{tag}: {mail}");
+            // One that the site does not know yet is not named by its code.
+            let unknown = earned(tag, "of_tomorrow");
+            assert!(
+                unknown.contains(language(Some(tag)).text("mail.notice.achievement_unlocked.text"))
+            );
+            assert!(!unknown.contains("of_tomorrow"));
+        }
+    }
+
+    /// The names and descriptions of the site exist in every language, for
+    /// every entry of the catalogue and every badge.
+    #[test]
+    fn every_achievement_and_badge_is_translated() {
+        let seed = include_str!("../../../database/sql/steps/161_achievements.sql");
+        let codes = |from: &str, to: &str| {
+            let (_, part) = seed.split_once(from).unwrap();
+            let (part, _) = part.split_once(to).unwrap();
+            part.lines()
+                .filter_map(|line| line.trim().strip_prefix("('"))
+                .map(|line| line.split('\'').next().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let achievements = codes("CREATE TEMPORARY TABLE catalogue_entry", ") AS entry");
+        let badges = codes(
+            "INSERT INTO badges (code, name, description) VALUES",
+            "ON CONFLICT",
+        );
+        assert_eq!((achievements.len(), badges.len()), (32, 16));
+        for tag in LANGUAGES {
+            let texts = language(Some(tag));
+            for code in &achievements {
+                assert!(texts.achievement(code, "name").is_some(), "{tag}: {code}");
+                let about = texts.achievement(code, "description").unwrap();
+                let english = language(None).achievement(code, "description").unwrap();
+                assert!(tag == "en-US" || about != english, "{tag}: {code}");
+            }
+            for code in &badges {
+                for part in ["name", "description"] {
+                    assert!(texts.badge(code, part).is_some(), "{tag}: {code}");
+                }
+            }
         }
     }
 

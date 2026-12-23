@@ -46,6 +46,15 @@ pub(crate) struct Staff {
     pub(crate) username: String,
     pub(crate) roles: Vec<String>,
     pub(crate) permissions: Vec<String>,
+    pub(crate) times: Times,
+}
+
+/// When the admin session ends: so long after its last use, and at the latest
+/// then. The script warns before that (A11-012).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Times {
+    pub(crate) idle_seconds: i64,
+    pub(crate) ends_in_seconds: i64,
 }
 
 impl Staff {
@@ -97,6 +106,11 @@ struct State {
     next_step: Option<String>,
     roles: Vec<String>,
     permissions: Vec<String>,
+    /// Missing until the session is open.
+    #[serde(default)]
+    idle_seconds: Option<i64>,
+    #[serde(default)]
+    ends_in_seconds: Option<i64>,
 }
 
 pub(crate) async fn visitor(site: &Inner, visit: &Visit) -> Visitor {
@@ -150,6 +164,10 @@ fn read(status: u16, answer: Answer, username: String) -> Visitor {
                 username,
                 roles: state.roles,
                 permissions: state.permissions,
+                times: Times {
+                    idle_seconds: state.idle_seconds.unwrap_or_default(),
+                    ends_in_seconds: state.ends_in_seconds.unwrap_or_default(),
+                },
             })
         }
         Some("second_factor_enrolment_required") => Step::EnrolSecondFactor,
@@ -172,7 +190,8 @@ mod tests {
     fn state(step: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"status": "ok", "data": {
             "open": step.is_null(), "nextStep": step, "stepUpNeeded": false,
-            "roles": ["support"], "permissions": ["user:read"]
+            "roles": ["support"], "permissions": ["user:read"],
+            "idleSeconds": 900, "endsInSeconds": 28_000
         }})
     }
 
@@ -182,6 +201,10 @@ mod tests {
             panic!("not staff");
         };
         assert!(staff.holds(Permission::UserRead) && !staff.holds(Permission::UserBan));
+        assert_eq!(
+            (staff.times.idle_seconds, staff.times.ends_in_seconds),
+            (900, 28_000)
+        );
         for (step, expected) in [
             ("second_factor_enrolment_required", Step::EnrolSecondFactor),
             ("activation_code_required", Step::ApproveSecondFactor),

@@ -44,11 +44,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | GEN-005 | `gw/notifications::a_failing_query_is_a_503` (part) |
 | GEN-006 | `gw/notifications::a_failing_query_is_a_503`, `crates/app-api-gateway/tests/routes/config.rs::settings_answer_503_without_a_working_database` |
 | GEN-007 | `db/premium::two_purchases_at_once_with_funds_for_one`, `db/marketplace::mkt_004_fifty_acceptances_at_once_make_one_trade` |
-| GEN-008 | Open: some countdowns follow the clock of the device |
+| GEN-008 | `crates/app-web-frontend/tests/client/clock.test.mjs` |
 | GEN-009 | By hand: a rule for how work is reported |
 | GEN-010 | `sch/world::a_player_in_another_universe_sees_nothing`, `db/moons::another_players_moon_is_not_found` |
 | GEN-011 | `db/promotions::cosmetics_change_nothing_in_the_game` (part) |
-| GEN-012 | Open: some routes answer 422 where 400 is asked for; nothing is rounded |
+| GEN-012 | `gw/orders::an_amount_that_is_no_whole_number_is_a_bad_request` |
 | SET-001 | `db/config::set_004_every_shipped_default_is_accepted_and_every_group_exists`, `db/setting_bounds::settings_that_do_nothing_are_not_offered` |
 | SET-002 | `db/config::set_002_a_refused_value_leaves_the_old_one_in_force`, `gw/setting_bounds::the_game_goes_on_at_both_bounds_of_every_setting`, `db/setting_bounds::a_map_does_not_shrink_past_a_planet_or_a_debris_field` |
 | SET-003 | `db/config::set_003_004_005_a_change_reaches_other_instances_is_recorded_and_resets` |
@@ -156,9 +156,9 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | FLT-018 | `db/hostile_fleet::failing_fleets_return_everything_and_do_not_delay_healthy_ones`, `dbsrc/fleet/attempts::pauses_double_up_to_an_hour` |
 | FLT-019 | `gw/fleet_routes::a_transport_is_previewed_sent_delivered_and_comes_home`, `db/fleet_rules::a_changed_target_sends_every_fleet_home_with_its_cargo` |
 | FLT-020 | `db/fleet_rules::six_colony_ships_with_room_for_one_give_one_colony`, `db/fleet_rules::two_players_cannot_settle_the_same_position` |
-| FLT-021 | `db/acs::an_attack_is_seen_coming_by_the_target_and_its_guests_only` (part) |
+| FLT-021 | `db/acs::an_attack_is_seen_coming_by_the_target_and_its_guests_only`, `db/acs::the_target_is_told_once_that_an_attack_is_over` |
 | FLT-022 | `db/fleet_rules::a_fleet_without_its_origin_lands_on_the_home_planet`, `db/hostile_fleet::a_destroyed_moon_neither_swallows_nor_strands_fleets` |
-| FLT-023 | `gw/fleet_lists::finished_fleets_are_not_under_way_and_past_flights_come_in_pages` (part) |
+| FLT-023 | `gw/fleet_lists::finished_fleets_are_not_under_way_and_past_flights_come_in_pages`, `crates/app-web-frontend/tests/client/clock.test.mjs` |
 | FLT-024 | `db/fleet_rules::a_preview_matches_the_launch_and_changes_nothing` |
 | FLT-025 | `gw/fleet_routes::a_transport_is_previewed_sent_delivered_and_comes_home` |
 | FLT-026 | `db/galaxy::doubling_the_speed_shortens_the_next_flight_only` |
@@ -202,7 +202,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | CMB-015 | `combat/large_battles::large_battles_stay_far_inside_the_worker_lease` (part: 10 seconds as built for release, 60 as built for tests) |
 | CMB-016 | `db/fleet_rules::a_battle_uses_both_sides_and_the_saved_settings_and_can_be_replayed`, `db/acs::a_scheduler_killed_in_a_joint_battle_leaves_nothing_behind` |
 | CMB-017 | `db/reports::both_sides_read_a_battle_and_nobody_else`, `db/battle_notices::a_battle_tells_each_side_once_in_every_way` |
-| CMB-018 | `db/reports::both_sides_read_a_battle_and_nobody_else` (part: sharing is not built) |
+| CMB-018 | `db/reports::both_sides_read_a_battle_and_nobody_else`, `db/reports::a_participant_shows_a_battle_to_the_alliance` |
 | CMB-019 | By hand: the page for a report was read |
 | CMB-020 | `db/acs::the_simulator_gives_the_result_of_the_real_battle`, `gw/simulator::a_request_cannot_load_the_server` |
 | CMB-021 | `combat/battle_rules::bad_input_is_an_error` |
@@ -294,7 +294,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ALL-010 | `db/alliance::all_010_a_circular_reaches_every_inbox_once` |
 | ALL-011 | `db/alliance::all_011_the_founder_hands_over_before_leaving` |
 | ALL-012 | `db/alliance::all_012_an_alliance_outlives_its_founder` |
-| ALL-013 | `db/alliance::all_013_page_texts_logo_and_directory` (part: markup is not built) |
+| ALL-013 | `db/alliance::all_013_page_texts_logo_and_directory`, `crates/app-web-frontend/tests/client/social.test.mjs` |
 | ALL-014 | `db/alliance::all_014_transports_end_in_the_stock_or_at_home`, `db/alliance::all_014_concurrent_withdrawals_take_out_only_what_is_there`, `db/alliance::all_014_limits_repeats_and_refusals` |
 | MSG-001 | `gw/messages::refusals_have_the_right_status`, `db/messaging::sec_009_ten_messages_a_minute_also_when_sent_at_once` |
 | MSG-002 | `db/messaging::msg_002_a_message_reaches_only_its_recipient_and_is_kept`, `db/messaging::msg_002_a_retried_send_stores_one_message` |
@@ -359,7 +359,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACH-010 | `db/achievements::every_achievement_is_earned_and_paid_exactly_once` |
 | ACH-011 | `adm/achievements::changing_an_entry_takes_nothing_away` |
 | ACH-012 | `db/achievements::playing_earns_achievements` |
-| ACH-013 | Open: the names and descriptions exist in English only |
+| ACH-013 | `crates/platform-messages/src/email.rs::every_achievement_and_badge_is_translated`, `crates/platform-messages/src/email.rs::a_mail_names_the_achievement_in_the_language_of_the_player` |
 | ACH-014 | `db/achievements::a_new_entry_counts_what_was_done_before` |
 | MKT-001 | `db/marketplace::mkt_004_goods_arrive_only_with_the_fleets` |
 | MKT-002 | `crates/game-marketplace/src/lib.rs::mkt_002_two_different_resources_and_real_amounts` |
@@ -452,7 +452,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | --- | --- |
 | IMG-001 | `pics/pictures::every_address_answers_first_with_a_stand_in_and_then_with_the_picture` (part: quality is judged by eye) |
 | IMG-002 | `crates/game-planet-visuals/tests/globe_contract.rs::every_family_has_archetypes_and_seeds_look_different`, `gw/gameplay_routes::stored_planet_types_are_those_of_the_renderer` |
-| IMG-003 | `crates/game-planet-visuals/src/pictures.rs::keys_name_the_size_that_is_drawn` (part: two of the sizes) |
+| IMG-003 | `crates/game-planet-visuals/src/pictures.rs::keys_name_the_size_that_is_drawn`, `crates/game-planet-visuals/src/pictures.rs::img_003_every_size_of_the_specification_is_there` |
 | IMG-004 | By hand: a person has to look at the pictures |
 | IMG-005 | By hand: a person has to look at the pictures |
 | IMG-006 | By hand: a person has to score the pictures |
@@ -469,14 +469,14 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-002 | By hand: loading, empty and error states were read; `site/pages/ads::a_slow_or_broken_gateway_leaves_a_page_without_ads` proves them for ads |
 | UIX-003 | `crates/app-web-frontend/tests/client/view.test.mjs` (part: forms) |
 | UIX-004 | By hand: the galaxy page has a list and a form next to the picture; read only |
-| UIX-005 | Open: some countdowns follow the clock of the device |
+| UIX-005 | `crates/app-web-frontend/tests/client/clock.test.mjs` |
 | UIX-006 | `crates/app-web-frontend/tests/client/realtime.test.mjs` (part) |
 | UIX-007 | `site/session::an_expired_token_is_renewed_once_for_parallel_requests`, `crates/app-web-frontend/tests/client/realtime.test.mjs` |
 | UIX-008 | Open: only one browser was tried |
 | UIX-009 | Open: no test opens the pages at a width of 320 pixels |
 | UIX-010 | `gw/themes::a_theme_is_free_or_owned`, `gw/themes::own_css_is_filtered_and_reaches_only_its_owner` |
 | UIX-011 | `gw/themes::own_css_is_filtered_and_reaches_only_its_owner`, `site/look::css_that_no_filter_has_seen_is_left_out` |
-| UIX-012 | `site/look::only_pages_of_the_game_show_own_css` (part: the link that turns it off is not built) |
+| UIX-012 | `site/look::only_pages_of_the_game_show_own_css`, `site/look::own_css_can_be_turned_off_from_every_page_that_shows_it` |
 | UIX-013 | By hand: the page of the shop was read |
 | UIX-014 | By hand: lists come in pages, and ads load when they are seen; read only |
 | UIX-015 | `db/messaging::msg_002_a_retried_send_stores_one_message`, `crates/app-web-frontend/tests/client/commands.test.mjs` |
@@ -487,7 +487,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | I18-004 | `site/i18n::a_missing_translation_is_shown_in_english` |
 | I18-005 | `site/i18n::the_search_for_hardcoded_text_finds_it`, `site/i18n::translations_match_the_english_texts` |
 | I18-006 | `site/i18n::plurals_have_the_categories_of_their_language` |
-| I18-007 | Open: the time of the server is shown nowhere |
+| I18-007 | `site/layout::every_page_brings_the_time_of_the_server`, `crates/app-web-frontend/tests/client/warnings.test.mjs` (part: the rest by reading) |
 | I18-008 | `site/layout::the_address_in_the_footer_is_escaped` (part: the player site) |
 | I18-009 | `site/language::a_choice_is_saved_and_used_for_the_next_page`, `site/i18n::the_saved_choice_wins_over_the_browser`, `gw/identity::the_language_of_the_page_is_that_of_the_first_mail` |
 | I18-010 | `site/i18n::names_are_those_of_the_glossary` |
@@ -506,18 +506,18 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | A11-005 | `site/look::every_theme_can_be_read` (part: not on pictures) |
 | A11-006 | `pages/pages::public_pages_open_for_everyone` (part) |
 | A11-007 | By hand: the dialogs are those of the browser; read only |
-| A11-008 | Open: an incoming attack is not announced |
+| A11-008 | `crates/app-web-frontend/tests/client/warnings.test.mjs` (part: the announcement of an attack) |
 | A11-009 | Open: not tried at 320 pixels or at 200% |
 | A11-010 | Open: no test looks at it |
 | A11-011 | Open: no test looks at it |
-| A11-012 | Open: no page warns before it signs out |
+| A11-012 | `crates/app-web-frontend/tests/client/warnings.test.mjs`, `adm/rbac::adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proof` |
 | A11-013 | `site/look::only_pages_of_the_game_show_own_css`, `site/look::own_css_is_only_in_the_sheet_for_the_game` |
 | A11-014 | Open: no test looks at it |
 | A11-015 | Open: CI has no such check |
 | A11-016 | Open: CI has no such check |
 | A11-017 | Open: no person has tried it with a screen reader |
 | A11-018 | Open: the text is missing |
-| A11-019 | Open: the link is missing |
+| A11-019 | `pages/barrier::every_page_links_to_the_address_for_barriers` (part: the text for developers is missing) |
 
 ## Accounts and sign-in
 
@@ -544,7 +544,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IDN-019 | `gw/identity::second_factor_codes_work_once` |
 | IDN-020 | `gw/identity::wrong_codes_block_the_second_factor` |
 | IDN-021 | `gw/identity::second_factor_codes_work_once` |
-| IDN-022 | `gw/identity::sensitive_actions_need_a_recent_proof_of_this_session`, `gw/oauth::requests_about_ones_data_need_a_recent_proof` (part: some actions ask for the password only) |
+| IDN-022 | `gw/identity::sensitive_actions_need_a_recent_proof_of_this_session`, `gw/oauth::requests_about_ones_data_need_a_recent_proof`, `gw/identity::whoever_has_a_second_factor_needs_it_for_password_address_and_erasure` |
 | IDN-023 | `crates/adapter-provider-oidc/tests/sign_in.rs::an_honest_provider_says_who_it_is`, `crates/adapter-provider-oidc/tests/sign_in.rs::discord_and_github_are_known_by_number` |
 | IDN-024 | `gw/oauth::wrong_issuer_audience_nonce_or_signature_is_refused` |
 | IDN-025 | `gw/oauth::an_address_never_leads_to_an_account_that_exists` |
@@ -667,7 +667,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PRV-003 | `db/privacy::privacy_lifecycle_repository_round_trip`, `gw/oauth::requests_about_ones_data_need_a_recent_proof` |
 | PRV-004 | `priv/privacy_worker::a_large_export_comes_in_files_that_are_complete_together` |
 | PRV-005 | `priv/privacy_worker::privacy_worker_encrypts_recovers_and_dead_letters_without_cross_tenant_claims` |
-| PRV-006 | `gw/privacy_routes::erasure_needs_the_account_password` (part: the second factor is not asked for) |
+| PRV-006 | `gw/privacy_routes::erasure_needs_the_account_password`, `gw/identity::whoever_has_a_second_factor_needs_it_for_password_address_and_erasure` |
 | PRV-007 | `adm/privacy_admin::privacy_admin_requires_live_tenant_admin_and_preserves_dual_control` |
 | PRV-008 | `db/privacy_coverage::after_an_erasure_nothing_names_the_person`, `gw/privacy_traces::nothing_names_an_erased_person_in_redis_the_broker_or_the_log` |
 | PRV-009 | `db/privacy_flow::the_game_of_the_others_goes_on_after_an_erasure` |
@@ -679,7 +679,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PRV-015 | `db/privacy::second_legal_hold_by_the_same_admin_stops_a_claimed_erasure`, `db/privacy::decisions_that_change_nothing_are_conflicts` |
 | PRV-016 | `gw/privacy_routes::analytics_consent_is_off_by_default_and_can_be_withdrawn`, `db/ads::third_party_ads_need_a_current_consent` |
 | PRV-017 | `crates/app-privacy-worker/tests/deployment_contract.rs::compose_keeps_privacy_processing_fail_closed_and_migration_gated` |
-| PRV-018 | Open: the queue has no due date |
+| PRV-018 | `db/privacy::requests_have_a_due_date_and_say_when_it_is_past` |
 | PRV-019 | `crates/platform-observability/src/redact.rs::secrets_and_addresses_are_hidden_and_the_rest_stays`, `scripts/test/logs-without-secrets.mjs` |
 | PRV-020 | `site/lib::the_privacy_page_knows_the_period_of_the_backups` (part) |
 | RET-001 | `db/retention::records_go_after_six_months_and_held_ones_stay` |
@@ -701,11 +701,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ARC-002 | `live/live_sockets::a_broker_outage_does_not_stop_live_updates`, `gw/analytics::events_reach_the_usage_numbers_with_and_without_the_broker` |
 | ARC-003 | By hand: read in `docker-compose.yml` |
 | ARC-004 | `gw/rate_limits::two_processes_share_thirty_launches_an_hour`, `sch/two_shards::another_program_finishes_the_task_of_a_killed_one` |
-| ARC-005 | By hand: the rules crates have no database or network among their dependencies |
+| ARC-005 | `crates/platform-db/tests/crate_rules.rs::arc_005_rules_use_no_database_no_network_and_no_clock` |
 | ARC-006 | `db/schema_contract::arc_006_every_statement_prepares_against_the_migrated_schema` |
 | ARC-007 | `mcp/access::every_player_tool_answers_as_its_route` (part) |
 | ARC-008 | `crates/app-api-gateway/tests/authorization_matrix.rs::every_route_enforces_the_complete_actor_matrix`, `gw/rate_limits::a_body_has_at_most_one_mebibyte` |
-| ARC-009 | `adm/admin::act_006_holdings_change_once_and_the_player_hears_of_it`, `db/fleet::durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic` (part: not every order has a key) |
+| ARC-009 | `adm/admin::act_006_holdings_change_once_and_the_player_hears_of_it`, `db/fleet::durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic`, `gw/orders::an_order_with_a_key_is_given_once_and_answered_twice`, `gw/orders::a_colony_is_given_up_once_and_the_answer_can_be_asked_for_again` (part) |
 | ARC-010 | By hand: `scripts/check-documents.mjs` finds documents that name removed crates |
 | ARC-011 | By hand: every call of cargo in `.github/workflows/ci.yml` uses the lock file |
 | ARC-012 | By hand: the checks at the start were read in several services |
@@ -768,7 +768,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SEC-011 | `crates/platform-auth/tests/deployment_contract.rs::identity_secrets_are_required_and_only_the_site_may_name_clients` |
 | SEC-012 | By hand: the published ports were read in `docker-compose.yml` |
 | SEC-013 | `crates/platform-auth/tests/deployment_contract.rs::services_run_without_root_and_without_privileges` |
-| SEC-014 | `scripts/test/check-dependencies.test.mjs` (part: CI does not call the check) |
+| SEC-014 | `scripts/test/check-dependencies.test.mjs`; CI calls it and the check |
 | WRK-001 | `sch/two_shards::a_stale_worker_records_nothing` |
 | WRK-002 | `adm/deliveries::staff_see_dead_messages_and_queue_each_again_once` (part) |
 | WRK-003 | `sch/two_shards::fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan` |
@@ -798,7 +798,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | BKP-006 | `db/recovery::what_happened_since_is_neither_repeated_nor_forgotten` |
 | API-001 | `crates/app-api-gateway/tests/authorization_matrix.rs::every_route_enforces_the_complete_actor_matrix` |
 | API-002 | By hand: `spec-rust-route-ownership.md` was compared with the routers |
-| API-003 | By hand: no such route was found |
+| API-003 | `crates/app-api-gateway/tests/routes/fleet.rs::the_routes_that_calculated_with_the_clients_numbers_are_gone` (part: no other such route was found by reading) |
 | TST-001 | By hand: `scripts/test/pg-harness.sh` is the only way to run tests with a database |
 | TST-002 | `crates/platform-testkit/tests/safety_postgres.rs::parallel_tests_cannot_see_each_other` |
 | TST-003 | `scripts/test/check-documents.test.mjs` |

@@ -928,6 +928,142 @@ async fn whoever_may_no_longer_fight_flies_home_and_the_others_go_on() {
     }
 }
 
+/// FLT-021: however an announced attack ends without a battle, its target hears
+/// of it once, and is not told why. A joint attack is over with its last fleet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_target_is_told_once_that_an_attack_is_over() {
+    for case in [
+        "recalled",
+        "failed",
+        "gone",
+        "sold",
+        "moon",
+        "one of two",
+        "both recalled",
+        "both allied",
+        "battle",
+    ] {
+        let mut front = Front::create().await;
+        let colony: i32 = front
+            .world
+            .client
+            .query_one(
+                "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+                 VALUES ($1, $2, 'Colony', 1, 2, 9) RETURNING id",
+                &[&front.world.defender.user_id, &front.world.universe_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if case == "gone" {
+            front.world.defender.coordinates = (1, 2, 9);
+        }
+        let world = &front.world;
+        let database = &world.database;
+        let raider = &world.attacker;
+        let recall = |player: &Player, fleet: &FleetMissionRow| {
+            let (player, fleet) = (player.id.clone(), fleet.id.clone());
+            async move {
+                database
+                    .recall_fleet(&player, world.universe_id, &fleet)
+                    .await
+                    .unwrap()
+            }
+        };
+        let run = |sql: String| async move { world.client.batch_execute(&sql).await.unwrap() };
+        let single = async || {
+            world
+                .launch(front.order(raider, "single", "attack", &[("cruiser", 3)]))
+                .await
+                .unwrap()
+        };
+        let mut kind = "planet";
+        match case {
+            "recalled" => {
+                recall(raider, &single().await).await;
+            }
+            "failed" => {
+                single().await;
+                // Its battle cannot be stored, and this is the last attempt.
+                run(
+                    "CREATE FUNCTION test_sabotage() RETURNS trigger LANGUAGE plpgsql AS $$
+                     BEGIN RAISE EXCEPTION 'sabotaged battle'; END $$;
+                     CREATE TRIGGER test_sabotage BEFORE INSERT ON combat_reports
+                     FOR EACH ROW EXECUTE FUNCTION test_sabotage();
+                     UPDATE fleets SET failed_attempts = 4"
+                        .to_string(),
+                )
+                .await;
+            }
+            "gone" => {
+                single().await;
+                database
+                    .abandon_colony(&world.defender.id, &colony.to_string())
+                    .await
+                    .unwrap();
+            }
+            "sold" => {
+                single().await;
+                run(format!(
+                    "UPDATE planets SET user_id = {} WHERE id = {}",
+                    world.outsider.user_id, world.defender.planet_id
+                ))
+                .await;
+            }
+            "moon" => {
+                kind = "moon";
+                world.moon_for(&world.defender, 5_000).await;
+                world.stock(raider.planet_id, "deathstar = 1").await;
+                world
+                    .launch(world.mission("raze", "destroy", "moon", &[("deathstar", 1)]))
+                    .await
+                    .unwrap();
+                run("UPDATE moons SET destroyed_at = clock_timestamp()".to_string()).await;
+            }
+            "battle" => {
+                single().await;
+            }
+            _ => {
+                let (_, lead, second) = front.joint(&[("cruiser", 3)]).await;
+                if case == "both allied" {
+                    run(format!(
+                        "INSERT INTO diplomatic_relations (alliance_id, target_alliance_id, status)
+                         VALUES ({RAIDERS}, {SETTLERS}, 'alliance')"
+                    ))
+                    .await;
+                } else {
+                    recall(raider, &lead).await;
+                }
+                if case == "both recalled" {
+                    recall(&front.second, &second).await;
+                }
+            }
+        }
+        front.arrive().await;
+        world.tick().await;
+        world.tick().await;
+        let over = world
+            .notices(&world.defender)
+            .await
+            .into_iter()
+            .map(|(_, facts)| facts)
+            .filter(|facts| facts["event"] == "attack_turned_back")
+            .collect::<Vec<_>>();
+        let expected = usize::from(!["battle", "one of two"].contains(&case));
+        assert_eq!(over.len(), expected, "{case}: {over:?}");
+        for facts in over {
+            assert_eq!(facts["target"]["kind"], kind, "{case}");
+            assert_eq!(
+                facts["target"]["position"], world.defender.coordinates.2,
+                "{case}"
+            );
+            // Nothing else: a ban or a pact is not the target's to know.
+            let names = facts.as_object().unwrap().keys().collect::<Vec<_>>();
+            assert_eq!(names, ["event", "origin", "target"], "{case}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_planet_given_up_sends_attackers_and_guests_home_with_everything() {
     let mut front = Front::create().await;

@@ -26,7 +26,7 @@
 
   function warCard(war, may) {
     const over = Boolean(war.endedAt);
-    const waiting = !over && unixOf(war.startsAt) * 1000 > Date.now();
+    const waiting = !over && unixOf(war.startsAt) * 1000 > serverNow();
     const state = over ? statusChip(t(`social.war.result_${war.result || 'draw'}`), { won: 'good', lost: 'danger' }[war.result] || '')
       : waiting ? statusChip(t('social.war.waiting'), 'warn') : statusChip(t('social.war.active'), 'danger');
     const ours = numeric(war.destroyedByUs); const theirs = numeric(war.destroyedByThem);

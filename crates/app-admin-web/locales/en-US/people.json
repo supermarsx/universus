@@ -443,6 +443,8 @@
   "privacy.type": "Kind",
   "privacy.user": "Player number",
   "privacy.asked": "Requested",
+  "privacy.due": "Answer by",
+  "privacy.overdue": "Overdue",
   "privacy.cooling_until": "Waiting time ends",
   "privacy.completed": "Completed",
   "privacy.kept_until": "Record kept until",

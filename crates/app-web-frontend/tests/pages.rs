@@ -283,7 +283,19 @@ async fn unknown_pages_are_404_with_the_site_around_them() {
 #[tokio::test]
 async fn the_old_admin_addresses_are_unknown_pages_for_everybody() {
     let site = site();
-    let unknown = open(&site, "/nowhere", None, "en-US").await;
+    // The time of the answer is all that may differ.
+    let without_time = |mut html: String| {
+        for (before, after) in [
+            (r#"name="server-time" content=""#, "\""),
+            ("<time data-server-clock>", "</time>"),
+        ] {
+            let from = html.find(before).expect("a time") + before.len();
+            let to = from + html[from..].find(after).unwrap();
+            html.replace_range(from..to, "");
+        }
+        html
+    };
+    let unknown = without_time(open(&site, "/nowhere", None, "en-US").await.html);
     for path in ADMIN {
         for role in [None, Some("player"), Some("admin"), Some("superadmin")] {
             let answer = open(&site, path, role, "en-US").await;
@@ -291,8 +303,8 @@ async fn the_old_admin_addresses_are_unknown_pages_for_everybody() {
         }
         let answer = open(&site, path, None, "en-US").await;
         assert_eq!(
-            answer.html.replace(path, "/nowhere"),
-            unknown.html,
+            without_time(answer.html.replace(path, "/nowhere")),
+            unknown,
             "{path}"
         );
     }

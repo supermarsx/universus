@@ -252,12 +252,26 @@
       }
       return choices;
     };
+    /**
+     * A11-008: an attack is announced at once, on whatever page the player is.
+     * It is shown as well, so nobody depends on a sound or a screen reader.
+     */
+    const announceAttack = (notice) => {
+      const address = noticeAddress(notice);
+      notify({
+        tone: 'danger', id: `attack-${id(notice.id)}`, title: noticeTitle(notice), text: noticeText(notice),
+        action: window.location.pathname === address ? null : { label: t('page.overview'), run: () => window.location.assign(address) }
+      });
+    };
     async function tell() {
       const [list, wanted] = await Promise.all([newest(), load()]);
-      if (!list || !wanted) return;
+      if (!list) return;
       const from = last;
       last = Math.max(from ?? 0, ...list.map((notice) => numeric(notice.id)));
-      const fresh = list.filter((notice) => (from === null ? Date.now() / 1000 - unixOf(notice.createdAt) < 30 : numeric(notice.id) > from) && notice.priority >= numeric(wanted.get(notice.type)?.minPriority));
+      const recent = list.filter((notice) => (from === null ? serverNow() / 1000 - unixOf(notice.createdAt) < 30 : numeric(notice.id) > from));
+      recent.filter((notice) => ['incoming_attack', 'incoming_missiles'].includes(notice.metadata?.event)).forEach(announceAttack);
+      if (!wanted) return;
+      const fresh = recent.filter((notice) => notice.priority >= numeric(wanted.get(notice.type)?.minPriority));
       if (fresh.some((notice) => wanted.get(notice.type)?.sound)) { try { playTone(); } catch (_) { /* no audio device */ } }
       const alerts = fresh.filter((notice) => wanted.get(notice.type)?.browser);
       if (!alerts.length || document.visibilityState === 'visible' || globalThis.Notification?.permission !== 'granted') return;

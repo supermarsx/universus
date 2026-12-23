@@ -32,6 +32,7 @@
     $$('[data-language]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, () => chooseLanguage(button.dataset.language))));
     $('[data-reload]')?.addEventListener('click', () => window.location.reload());
     wireSteps();
+    if (document.body.classList.contains('app')) watchSession(sessionTimes.end, { label: t('shell.session.continue'), run: continueSession });
     const root = $('[data-view]');
     const view = root && views.get(root.dataset.view);
     if (!view) return;

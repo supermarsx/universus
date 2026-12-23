@@ -93,7 +93,7 @@ impl From<Fleet> for SimulatedFleet {
 }
 
 fn failed(error: SimulationError) -> Response {
-    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let status = StatusCode::BAD_REQUEST;
     match error {
         SimulationError::Invalid(text) => refusal(status, "invalid", &text),
         SimulationError::TooLarge(text) => refusal(status, "too_large", &text),

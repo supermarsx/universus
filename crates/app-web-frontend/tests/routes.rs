@@ -125,6 +125,7 @@ fn compose_wires_frontend_to_container_gateway() {
         frontend.contains("API_GATEWAY_URL: http://rust-api-gateway:3000"),
         "frontend container must use service DNS instead of loopback"
     );
+    assert!(frontend.contains("ACCESSIBILITY_EMAIL: ${ACCESSIBILITY_EMAIL:-}"));
 }
 
 #[test]

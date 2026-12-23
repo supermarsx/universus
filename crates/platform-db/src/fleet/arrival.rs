@@ -20,7 +20,8 @@ use super::expedition::resolve_expedition;
 use super::harvest::resolve_harvest;
 use super::launch::{is_hostile_mission, lock_players, lock_target_moon, lock_target_planet};
 use super::notices::{
-    append_fleet_event, notify_fleet_owner, notify_player, try_notify_player, Notice, NoticeSubject,
+    append_fleet_event, notify_fleet_owner, notify_player, tell_attack_is_over, try_notify_player,
+    Notice, NoticeSubject,
 };
 use super::returns::restore_returning_fleet;
 use super::trade::{lock_delivery, resolve_delivery};
@@ -447,16 +448,18 @@ async fn resolve_attack(
         return Err("an attack without a fleet".to_string());
     };
     let destroys = lead.mission_type == FleetMissionType::Destroy;
+    let lead_id = lead.id;
     if destroys && moon_gone {
         let end = report_missing_moon(transaction, lead).await?;
+        tell_attack_is_over(transaction, lead_id).await?;
         return Ok(Some(vec![(attackers.swap_remove(0), end)]));
     }
-    let lead_id = lead.id;
     let target = match locate_target(transaction, lead, target_owner).await? {
         Ok(target) => target,
         Err(reason) => {
+            tell_attack_is_over(transaction, lead_id).await?;
             for mission in attackers {
-                let end = turn_back(transaction, &mission, target_owner, reason).await?;
+                let end = turn_back(transaction, &mission, reason).await?;
                 ends.push((mission, end));
             }
             return Ok(Some(ends));
@@ -496,19 +499,20 @@ async fn resolve_attack(
         };
         match refusal {
             Some(reason) => {
-                let end = turn_back(transaction, &mission, target_owner, reason).await?;
+                let end = turn_back(transaction, &mission, reason).await?;
                 ends.push((mission, end));
             }
             None => fighting.push(mission),
         }
     }
     if fighting.is_empty() {
+        tell_attack_is_over(transaction, lead_id).await?;
         return Ok(Some(ends));
     }
     let mut defending = Vec::with_capacity(holders.len());
     for mission in holders {
         if restricted.contains(&mission.user_id) {
-            let end = turn_back(transaction, &mission, target_owner, TurnBack::Restricted).await?;
+            let end = turn_back(transaction, &mission, TurnBack::Restricted).await?;
             ends.push((mission, end));
         } else if fighting
             .iter()
@@ -628,7 +632,6 @@ fn closed_by_vacation(mission: &ClaimedMission, target: &LocationState) -> bool 
 async fn turn_back(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
-    target_owner: Option<i32>,
     reason: TurnBack,
 ) -> DbResult<ArrivalDisposition> {
     let message = match reason {
@@ -647,29 +650,6 @@ async fn turn_back(
         serde_json::json!({"reason": reason.as_str()}),
     )
     .await?;
-    // Whoever was warned of the attack learns that it is over.
-    let warned = is_hostile_mission(mission.mission_type)
-        && mission.mission_type != FleetMissionType::Espionage;
-    if let (true, TurnBack::Protected, Some(owner)) = (warned, reason, target_owner) {
-        notify_player(
-            transaction,
-            Notice {
-                user_id: owner,
-                kind: "fleet_arrived",
-                title: "Attack turned back",
-                message: "A hostile fleet found your position protected and is returning.",
-                priority: 3,
-                subject: NoticeSubject::Fleet(mission.id),
-                metadata: serde_json::json!({
-                    "event": "attack_turned_back",
-                    "origin": mission_origin_json(mission),
-                    "target": mission_target_json(mission)
-                }),
-            },
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    }
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": mission.mission_type.as_str(),
         "outcome": "turned_back",
@@ -745,7 +725,7 @@ async fn resolve_fleet_arrival(
     redirect_from_destroyed_moon(transaction, mission).await?;
     let target = match locate_target(transaction, mission, target_owner).await? {
         Ok(target) => target,
-        Err(reason) => return turn_back(transaction, mission, target_owner, reason).await,
+        Err(reason) => return turn_back(transaction, mission, reason).await,
     };
     match mission.mission_type {
         FleetMissionType::Transport => {

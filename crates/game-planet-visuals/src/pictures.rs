@@ -23,22 +23,32 @@ pub enum PictureKind {
     Orbit1920,
     Surface1280,
     Surface1920,
+    Globe64,
+    Globe256,
+    Globe1024,
 }
 
 impl PictureKind {
-    pub const ALL: [Self; 6] = [
+    /// New ones go to the end: addresses that are already in use hold the place.
+    pub const ALL: [Self; 9] = [
         Self::Globe128,
         Self::Globe512,
         Self::Orbit1280,
         Self::Orbit1920,
         Self::Surface1280,
         Self::Surface1920,
+        Self::Globe64,
+        Self::Globe256,
+        Self::Globe1024,
     ];
 
     pub const fn key(self) -> &'static str {
         match self {
+            Self::Globe64 => "globe-64",
             Self::Globe128 => "globe-128",
+            Self::Globe256 => "globe-256",
             Self::Globe512 => "globe-512",
+            Self::Globe1024 => "globe-1024",
             Self::Orbit1280 => "orbit-1280",
             Self::Orbit1920 => "orbit-1920",
             Self::Surface1280 => "surface-1280",
@@ -52,8 +62,11 @@ impl PictureKind {
 
     pub const fn size(self) -> RenderSize {
         let (width, height) = match self {
+            Self::Globe64 => (64, 64),
             Self::Globe128 => (128, 128),
+            Self::Globe256 => (256, 256),
             Self::Globe512 => (512, 512),
+            Self::Globe1024 => (1024, 1024),
             Self::Orbit1280 | Self::Surface1280 => (1280, 480),
             Self::Orbit1920 | Self::Surface1920 => (1920, 720),
         };
@@ -62,7 +75,10 @@ impl PictureKind {
 
     /// Whether the picture has transparent parts.
     pub const fn is_globe(self) -> bool {
-        matches!(self, Self::Globe128 | Self::Globe512)
+        matches!(
+            self,
+            Self::Globe64 | Self::Globe128 | Self::Globe256 | Self::Globe512 | Self::Globe1024
+        )
     }
 }
 
@@ -109,7 +125,11 @@ impl PictureSpec {
         let (profile, size) = (self.profile(), self.kind.size());
         let development = self.development.min(MAX_DEVELOPMENT);
         match self.kind {
-            PictureKind::Globe128 | PictureKind::Globe512 => render_globe(
+            PictureKind::Globe64
+            | PictureKind::Globe128
+            | PictureKind::Globe256
+            | PictureKind::Globe512
+            | PictureKind::Globe1024 => render_globe(
                 &profile,
                 size.width,
                 RenderOptions::standard(),
@@ -146,6 +166,40 @@ mod tests {
             assert!(kind.key().ends_with(&kind.size().width.to_string()));
         }
         assert_eq!(PictureKind::from_key("globe-4096"), None);
+    }
+
+    #[test]
+    fn img_003_every_size_of_the_specification_is_there() {
+        let sizes = |globe: bool| {
+            let mut sizes = PictureKind::ALL
+                .into_iter()
+                .filter(|kind| kind.is_globe() == globe)
+                .map(|kind| (kind.size().width, kind.size().height))
+                .collect::<Vec<_>>();
+            sizes.sort_unstable();
+            sizes
+        };
+        assert_eq!(
+            sizes(true),
+            [64, 128, 256, 512, 1024].map(|side| (side, side))
+        );
+        // Two banners, from orbit and from the surface.
+        assert_eq!(
+            sizes(false),
+            [(1280, 480), (1280, 480), (1920, 720), (1920, 720)]
+        );
+        // The same planet at every size, and the smallest is really drawn.
+        let picture = PictureSpec {
+            kind: PictureKind::Globe64,
+            archetype: "ocean",
+            seed: 7,
+            phase: GlobePhase::Day,
+            development: 0,
+        }
+        .draw(RenderExecutionMode::Automatic);
+        assert_eq!(picture.dimensions(), (64, 64));
+        assert_eq!(picture.get_pixel(0, 0)[3], 0);
+        assert_eq!(picture.get_pixel(32, 32)[3], 255);
     }
 
     #[test]

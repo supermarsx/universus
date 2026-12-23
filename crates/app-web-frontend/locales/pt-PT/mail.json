@@ -92,6 +92,7 @@
   "mail.notice.trade_complete.text": "Uma troca está concluída.",
   "mail.notice.achievement_unlocked.subject": "Conquista desbloqueada",
   "mail.notice.achievement_unlocked.text": "Desbloqueaste uma conquista.",
+  "mail.notice.achievement_unlocked.detail": "Desbloqueaste a conquista «{name}».",
   "mail.notice.system_announcement.subject": "Anúncio",
   "mail.notice.system_announcement.text": "Há um novo anúncio sobre o jogo.",
   "mail.notice.universe_merged.subject": "Fusão de universos",

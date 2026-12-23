@@ -197,7 +197,7 @@ async fn a_joint_attack_goes_over_http_from_the_invitation_to_the_report() {
         .unwrap();
     assert_eq!(
         scene.app.clone().oneshot(request).await.unwrap().status(),
-        StatusCode::UNPROCESSABLE_ENTITY
+        StatusCode::BAD_REQUEST
     );
 
     let order = scene.fleet_order(WINGMAN, "join");

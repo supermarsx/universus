@@ -6,7 +6,7 @@ Part of the [specification](spec.md). Every crate of the workspace is in the tab
 
 - `app-*` crates are the programs. They may use every other kind of crate, and only other programs depend on them. The MCP servers, for example, use the routes of the API gateway and the admin API, so that a tool does exactly what its route does (MCP-002).
 - `game-*` crates hold pure rules (ARC-005). They may use other `game-*` crates, and no database or network.
-- `platform-*` crates hold shared technical functions. They do not depend on `app-*` or `adapter-*`.
+- `platform-*` crates hold shared technical functions. They do not depend on `app-*` or `adapter-*`, with two exceptions for `platform-db`: `adapter-provider-payments`, because it stores every step of an order beside the call to the gateway and does so in the types of that crate (money, provider, answer), and `adapter-provider-bot`, which only decides and connects to nothing. A test reads both rules from the manifests (`crates/platform-db/tests/crate_rules.rs`).
 - `adapter-*` crates connect to outside providers behind an interface, each with a local fake for tests.
 - One table is the source of each rule. Units, buildings, technologies and costs come from `game-economy`, movement from `game-fleet`, moon rules from `game-moon`. Gateways hold no copies.
 

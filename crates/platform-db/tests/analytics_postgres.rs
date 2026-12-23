@@ -283,9 +283,9 @@ async fn withdrawal_leaves_the_records_of_a_held_account() {
              INSERT INTO gdpr_requests
                 (user_id, universe_id, request_type, idempotency_key, legal_hold_active,
                  legal_hold_at, legal_hold_by_admin_id, legal_hold_reason_code,
-                 retention_until)
+                 retention_until, due_at)
              VALUES ({user_id}, 1, 'erasure', 'hold-test', TRUE, now(), {user_id}, 'dispute',
-                     now() + INTERVAL '1 year');"
+                     now() + INTERVAL '1 year', now() + INTERVAL '1 month');"
         ))
         .await
         .unwrap();

@@ -10,12 +10,18 @@ macro_rules! source {
                 $tag,
                 "/mail.json"
             )),
+            include_str!(concat!(
+                "../../app-web-frontend/locales/",
+                $tag,
+                "/social.json"
+            )),
         )
     };
 }
 
-/// English comes first: it is the fallback.
-const SOURCES: [(&str, &str); 6] = [
+/// The language, its message texts and the texts of the site that have the
+/// achievements. English comes first: it is the fallback.
+const SOURCES: [(&str, &str, &str); 6] = [
     source!("en-US"),
     source!("pt-PT"),
     source!("es-ES"),
@@ -46,13 +52,23 @@ enum Entry {
 pub struct Texts {
     pub tag: &'static str,
     texts: BTreeMap<String, Entry>,
+    /// Achievements and badges, by the keys of the site.
+    awards: BTreeMap<String, Entry>,
 }
 
 static CATALOGUE: LazyLock<Vec<Texts>> = LazyLock::new(|| {
-    let read = |(tag, json): (&'static str, &str)| Texts {
-        tag,
-        texts: serde_json::from_str(json)
-            .unwrap_or_else(|error| panic!("locales/{tag}/mail.json: {error}")),
+    let read = |(tag, json, site): (&'static str, &str, &str)| {
+        let mut awards: BTreeMap<String, Entry> = serde_json::from_str(site)
+            .unwrap_or_else(|error| panic!("locales/{tag}/social.json: {error}"));
+        awards.retain(|key, _| {
+            key.starts_with("social.achievement.") || key.starts_with("social.badge.")
+        });
+        Texts {
+            tag,
+            texts: serde_json::from_str(json)
+                .unwrap_or_else(|error| panic!("locales/{tag}/mail.json: {error}")),
+            awards,
+        }
     };
     let english = read(SOURCES[0]).texts;
     SOURCES
@@ -96,6 +112,24 @@ pub fn language(tag: Option<&str>) -> &'static Texts {
 impl Texts {
     pub fn has(&self, key: &str) -> bool {
         self.texts.contains_key(key)
+    }
+
+    /// The `name` or `description` of an achievement, `None` for one that the
+    /// site does not know.
+    pub fn achievement(&self, code: &str, part: &str) -> Option<&str> {
+        self.award(&format!("social.achievement.{code}.{part}"))
+    }
+
+    /// Like [`Texts::achievement`], for a badge.
+    pub fn badge(&self, code: &str, part: &str) -> Option<&str> {
+        self.award(&format!("social.badge.{code}.{part}"))
+    }
+
+    fn award(&self, key: &str) -> Option<&str> {
+        match self.awards.get(key)? {
+            Entry::Text(text) => Some(text),
+            Entry::Forms(_) => None,
+        }
     }
 
     /// An unknown key is a mistake that the tests catch. A player would see
@@ -227,7 +261,7 @@ mod tests {
     #[test]
     fn translations_have_only_known_keys_and_the_same_placeholders() {
         let english: BTreeMap<String, Entry> = serde_json::from_str(SOURCES[0].1).unwrap();
-        for (tag, json) in SOURCES {
+        for (tag, json, _) in SOURCES {
             let texts: BTreeMap<String, Entry> = serde_json::from_str(json).unwrap();
             for (key, entry) in texts {
                 let original = english
@@ -261,7 +295,7 @@ mod tests {
     #[test]
     fn no_message_text_is_missing_in_any_language() {
         let english: BTreeMap<String, Entry> = serde_json::from_str(SOURCES[0].1).unwrap();
-        for (tag, json) in SOURCES {
+        for (tag, json, _) in SOURCES {
             let texts: BTreeMap<String, Entry> = serde_json::from_str(json).unwrap();
             let missing: Vec<&String> = english
                 .keys()
