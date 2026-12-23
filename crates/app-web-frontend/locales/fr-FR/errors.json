@@ -1,1 +1,10 @@
-{}
+{
+  "errors.not_found.title": "Il n’y a rien ici",
+  "errors.not_found.text": "Aucune page n’existe à l’adresse {path}.",
+  "errors.unavailable.title": "Impossible de vérifier votre connexion pour le moment",
+  "errors.unavailable.text": "Votre session est toujours ouverte. Réessayez dans un instant.",
+  "errors.home": "Aller à la page d’accueil",
+  "errors.not_built": "Pas encore disponible",
+  "errors.no_contents": "Cette page n’a pas encore de contenu.",
+  "errors.to_overview": "Aller à la vue d’ensemble"
+}

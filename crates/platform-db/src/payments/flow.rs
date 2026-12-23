@@ -529,6 +529,7 @@ async fn send_receipt(
         metadata: Some(json!({
             "order": record.order().as_str(),
             "item": item,
+            "darkMatter": dark_matter,
             "amount": amount,
             "currency": currency.code(),
             "paidAt": row.get::<_, i64>("now"),

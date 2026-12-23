@@ -1,1 +1,10 @@
-{}
+{
+  "errors.not_found.title": "Qui non c’è nulla",
+  "errors.not_found.text": "Non esiste nessuna pagina all’indirizzo {path}.",
+  "errors.unavailable.title": "Al momento non possiamo verificare il tuo accesso",
+  "errors.unavailable.text": "Il tuo accesso è ancora attivo. Riprova tra poco.",
+  "errors.home": "Vai alla pagina iniziale",
+  "errors.not_built": "Non ancora disponibile",
+  "errors.no_contents": "Questa pagina non ha ancora contenuti.",
+  "errors.to_overview": "Vai alla panoramica"
+}

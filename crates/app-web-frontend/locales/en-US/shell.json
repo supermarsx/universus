@@ -35,7 +35,7 @@
   "shell.resource.crystal": "Crystal",
   "shell.resource.deuterium": "Deuterium",
   "shell.resource.energy": "Energy",
-  "shell.resource.dark_matter": "Dark matter",
+  "shell.resource.dark_matter": "Dark Matter",
   "shell.resource.rate": "{rate}/h",
   "shell.resource.full": "Storage full",
   "shell.resource.detail": "{name}: {amount} of {cap}, {rate} per hour",

@@ -1,1 +1,27 @@
-{}
+{
+  "ads.label": "Pubblicità",
+  "ads.choices": "Scelte sulla pubblicità",
+  "ads.question": "Possono comparire qui annunci di altre aziende?",
+  "ads.skip": "Salta questa pubblicità",
+  "ads.frame": "Pubblicità di {network}",
+  "ads.new_tab": "Si apre in una nuova scheda.",
+  "ads.why": "Gli annunci sono scelti in base alla pagina in cui ti trovi e alla tua lingua, mai in base a quello che fai o a chi sei. Un contatore che evita di ripetere troppo spesso alcuni annunci viene eliminato alla fine della giornata.",
+  "ads.remove": "Gioca senza pubblicità",
+  "ads.consent.what": "Per mostrare questi annunci, il tuo browser contatta le aziende qui sotto. Queste vengono a conoscere il tuo indirizzo internet e il tipo di browser che usi, e possono memorizzare un cookie. Noi non inviamo loro nulla su di te o sul tuo gioco.",
+  "ads.consent.where": "Puoi cambiare la tua risposta in qualsiasi momento, qui o nella pagina sulla privacy del tuo account. Il gioco resta uguale qualunque cosa tu scelga.",
+  "ads.consent.companies": "Aziende",
+  "ads.consent.no_companies": "Al momento nessuna azienda mostra annunci qui. Se cambia, te lo chiederemo di nuovo.",
+  "ads.consent.company": "{name} ({hosts})",
+  "ads.consent.privacy": "Informativa sulla privacy",
+  "ads.consent.refuse": "Non consentire",
+  "ads.consent.allow": "Consenti, ho almeno {age} anni",
+  "ads.consent.withdraw": "Revoca il consenso",
+  "ads.consent.none": "Non hai ancora risposto, quindi questi annunci non vengono mostrati.",
+  "ads.consent.granted": "Hai consentito questi annunci. Data del consenso: {date}.",
+  "ads.consent.refused": "Non hai consentito questi annunci. Non vengono mostrati.",
+  "ads.consent.off": "Al momento Universus non mostra annunci di altre aziende.",
+  "ads.consent.ad_free": "Giochi senza pubblicità.",
+  "ads.consent.saved_allowed": "Salvato. Gli annunci di altre aziende possono comparire a partire dalla prossima pagina.",
+  "ads.consent.saved_refused": "Salvato. Il tuo browser non contatta più queste aziende.",
+  "ads.consent.changed": "L’elenco delle aziende è cambiato. Leggilo di nuovo."
+}

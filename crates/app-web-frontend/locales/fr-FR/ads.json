@@ -1,1 +1,27 @@
-{}
+{
+  "ads.label": "Publicité",
+  "ads.choices": "Choix publicitaires",
+  "ads.question": "Autorisez-vous l’affichage ici de publicités d’autres entreprises\u00a0?",
+  "ads.skip": "Passer cette publicité",
+  "ads.frame": "Publicité de {network}",
+  "ads.new_tab": "S’ouvre dans un nouvel onglet.",
+  "ads.why": "Les publicités sont choisies en fonction de la page affichée et de votre langue, jamais en fonction de ce que vous faites ni de qui vous êtes. Un compteur, qui évite que certaines publicités se répètent trop souvent, est supprimé à la fin de la journée.",
+  "ads.remove": "Jouer sans publicité",
+  "ads.consent.what": "Pour afficher ces publicités, votre navigateur contacte les entreprises ci-dessous. Elles apprennent votre adresse internet et le type de navigateur que vous utilisez, et elles peuvent déposer un cookie. Nous ne leur transmettons rien sur vous ni sur votre partie.",
+  "ads.consent.where": "Vous pouvez modifier votre réponse à tout moment, ici ou sur la page de confidentialité de votre compte. Le jeu reste le même, quel que soit votre choix.",
+  "ads.consent.companies": "Entreprises",
+  "ads.consent.no_companies": "Aucune entreprise n’affiche de publicité ici pour le moment. Si cela change, nous vous poserons à nouveau la question.",
+  "ads.consent.company": "{name} ({hosts})",
+  "ads.consent.privacy": "Politique de confidentialité",
+  "ads.consent.refuse": "Ne pas autoriser",
+  "ads.consent.allow": "Autoriser, j’ai {age} ans ou plus",
+  "ads.consent.withdraw": "Ne plus autoriser",
+  "ads.consent.none": "Vous n’avez pas encore répondu\u00a0: ces publicités ne sont donc pas affichées.",
+  "ads.consent.granted": "Vous autorisez ces publicités depuis le {date}.",
+  "ads.consent.refused": "Vous n’avez pas autorisé ces publicités. Elles ne sont pas affichées.",
+  "ads.consent.off": "Universus n’affiche aucune publicité d’autres entreprises pour le moment.",
+  "ads.consent.ad_free": "Vous jouez sans publicité.",
+  "ads.consent.saved_allowed": "Enregistré. Des publicités d’autres entreprises peuvent apparaître dès la prochaine page.",
+  "ads.consent.saved_refused": "Enregistré. Votre navigateur ne contacte plus ces entreprises.",
+  "ads.consent.changed": "La liste des entreprises a changé. Veuillez la relire."
+}
