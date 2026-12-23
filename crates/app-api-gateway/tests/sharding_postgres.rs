@@ -127,6 +127,7 @@ impl Shards {
         .unwrap();
         router.start().await.unwrap();
         maintain(&router).await;
+        second.number_like(&first).await;
         Self {
             app: gateway(&router, &first),
             router,
@@ -1564,15 +1565,23 @@ async fn a_single_database_becomes_the_first_of_two_shards() {
     let turn = turn().await;
     std::env::set_var("DATABASE_URL", first.connection_url());
     validate_runtime_configuration().await.unwrap();
-    // A second shard is refused, with the reason, until somebody insists.
-    std::env::set_var("SHARD_DATABASES", "shard-2=postgres://u:secret@127.0.0.1/x");
-    std::env::set_var("DIRECTORY_DATABASE_URL", first.connection_url());
+    // A second shard needs a directory. One that does not answer yet does not
+    // keep the first from serving.
+    std::env::set_var(
+        "SHARD_DATABASES",
+        "shard-2=postgres://u:secret@127.0.0.1:1/x",
+    );
     let refused = validate_runtime_configuration().await.unwrap_err();
+    std::env::set_var("DIRECTORY_DATABASE_URL", first.connection_url());
+    let accepted = validate_runtime_configuration().await;
     for name in ["SHARD_DATABASES", "DIRECTORY_DATABASE_URL", "DATABASE_URL"] {
         std::env::remove_var(name);
     }
-    assert!(refused.contains("SHARDS_EXPERIMENTAL=true"), "{refused}");
-    assert!(refused.contains("fleets on other shards never arrive"));
+    accepted.unwrap();
+    assert!(
+        refused.contains("DIRECTORY_DATABASE_URL is required"),
+        "{refused}"
+    );
     assert!(!refused.contains("secret"), "{refused}");
 
     let single = AccountRepository::from_environment(Some(first.database()));

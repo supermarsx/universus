@@ -127,6 +127,29 @@ pub struct Database {
 pub type DbResult<T> = Result<T, String>;
 
 impl Database {
+    /// Call this after work was stopped in the middle, by a time limit for
+    /// example. What it asked the server goes on there, and its connection is
+    /// back in the pool: whoever gets that one next would wait for the answer to
+    /// a question of somebody else. So the idle connections are closed, and what
+    /// they are still doing is cancelled. Connections in use are left alone.
+    pub async fn end_stopped_work(&self) {
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+        let mut unfinished = Vec::new();
+        self.pool.retain(|client, _| {
+            unfinished.push(client.cancel_token());
+            false
+        });
+        let cancelling = unfinished
+            .iter()
+            .map(|query| tokio::time::timeout(LIMIT, query.cancel_query(NoTls)));
+        for result in futures_util::future::join_all(cancelling).await {
+            // A server that does not answer has other people to report that.
+            if let Ok(Err(error)) = result {
+                tracing::warn!(%error, "a stopped query could not be cancelled");
+            }
+        }
+    }
+
     pub fn from_env() -> Option<Self> {
         Self::try_from_env().ok().flatten()
     }

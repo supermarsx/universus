@@ -22,9 +22,9 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use platform_db::{
-    CommunicationActor, CommunicationEvidenceKey, Database, EncryptedPrivacyPayload, ShardRouter,
+    CommunicationActor, CommunicationEvidenceKey, Database, EncryptedPrivacyPayload,
     ExportDownload, PreparedExportArtifact, PrivacyCorrectionPatch, PrivacyError, PrivacyJob,
-    PrivacyRetentionAudit, COMMUNICATION_SCOPE_GLOBAL, COMMUNICATION_SCOPE_RETENTION,
+    PrivacyRetentionAudit, ShardRouter, COMMUNICATION_SCOPE_GLOBAL, COMMUNICATION_SCOPE_RETENTION,
 };
 use rand::{rngs::OsRng, RngCore};
 use serde::Serialize;
@@ -35,8 +35,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicI64, Ordering},
-        Mutex, PoisonError,
-        Arc,
+        Arc, Mutex, PoisonError,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -945,7 +944,10 @@ impl PrivacyWorker {
             Ok(Ok(())) => JobOutcome::Completed,
             Ok(Err(failure)) if failure.lease_lost => JobOutcome::LeaseLost,
             Ok(Err(failure)) => self.record_failure(&job, failure.code).await,
-            Err(_) => self.record_failure(&job, "job_timeout").await,
+            Err(_) => {
+                self.database.end_stopped_work().await;
+                self.record_failure(&job, "job_timeout").await
+            }
         };
         match outcome {
             JobOutcome::Completed => {

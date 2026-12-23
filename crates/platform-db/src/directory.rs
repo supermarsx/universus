@@ -425,7 +425,78 @@ impl ShardRouter {
         self.prepare(shard).await?;
         self.reload_placements().await?;
         self.sync_shard(shard).await?;
-        self.settle_reservations(shard).await
+        self.settle_reservations(shard).await?;
+        self.forget_erased_names(shard).await
+    }
+
+    /// Where this shard keeps the name of somebody whose account is on another
+    /// one, the name goes once that account is erased. This compares the state
+    /// instead of following the changes, so it does not matter which shard was
+    /// stopped at the time, or that an old name arrives later.
+    async fn forget_erased_names(&self, shard: &Shard) -> DirectoryResult<()> {
+        if self.only_shard().is_some() {
+            return Ok(());
+        }
+        let named: Vec<i32> = within(DIRECTORY_TIMEOUT, async {
+            let client = shard.database.pool.get().await.map_err(fault)?;
+            client
+                .query(
+                    "SELECT id FROM users
+                     WHERE universe_id = 0 AND username <> 'account ' || id",
+                    &[],
+                )
+                .await
+                .map_err(fault)
+        })
+        .await?
+        .iter()
+        .map(|row| row.get("id"))
+        .collect();
+        if named.is_empty() {
+            return Ok(());
+        }
+        for other in self.shards() {
+            // One that does not answer reports that itself; it is asked again in
+            // the next round.
+            if other.shard_id == shard.shard_id || self.ready(other).await.is_err() {
+                continue;
+            }
+            let erased = within(DIRECTORY_TIMEOUT, async {
+                let client = other.database.pool.get().await.map_err(fault)?;
+                client
+                    .query(
+                        "SELECT id FROM users
+                         WHERE id = ANY($1) AND universe_id > 0
+                           AND privacy_erased_at IS NOT NULL",
+                        &[&named],
+                    )
+                    .await
+                    .map_err(fault)
+            })
+            .await;
+            let Ok(erased) = erased else {
+                other.suspect().await;
+                continue;
+            };
+            let erased: Vec<i32> = erased.iter().map(|row| row.get("id")).collect();
+            if erased.is_empty() {
+                continue;
+            }
+            within(DIRECTORY_TIMEOUT, async {
+                let client = shard.database.pool.get().await.map_err(fault)?;
+                // No player can choose a name with a space.
+                client
+                    .execute(
+                        "UPDATE users SET username = 'account ' || id
+                         WHERE universe_id = 0 AND id = ANY($1)",
+                        &[&erased],
+                    )
+                    .await
+                    .map_err(fault)
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     // ----- Where things are ------------------------------------------------
@@ -457,10 +528,7 @@ impl ShardRouter {
             return Err(DirectoryError::Moving);
         }
         let shard = self.shard(&place.shard_id).ok_or_else(|| {
-            DirectoryError::Unavailable(format!(
-                "shard {} is not configured here",
-                place.shard_id
-            ))
+            DirectoryError::Unavailable(format!("shard {} is not configured here", place.shard_id))
         })?;
         self.ready(shard).await?;
         Ok(Some(shard.clone()))
@@ -545,6 +613,24 @@ impl ShardRouter {
             }
         }
         failure.map_or(Ok(None), Err)
+    }
+
+    /// Whether the directory answers and no gateway has set it up yet. Then nobody
+    /// has an account, and a service that needs the directory has nothing to do.
+    /// An error means that nobody knows.
+    pub async fn awaits_first_gateway(&self) -> DirectoryResult<bool> {
+        if self.only_shard().is_some() || self.inner.email_key.is_some() {
+            return Ok(false);
+        }
+        within(DIRECTORY_TIMEOUT, async {
+            let client = self.inner.directory.pool.get().await.map_err(fault)?;
+            let row = client
+                .query_one("SELECT EXISTS (SELECT 1 FROM directory_identity)", &[])
+                .await
+                .map_err(fault)?;
+            Ok(!row.get::<_, bool>(0))
+        })
+        .await
     }
 
     /// Whether the shard may be used now: it answers, and it is the database
@@ -1423,8 +1509,9 @@ impl ShardRouter {
     }
 
     fn keyed(&self, domain: &str, value: &str) -> [u8; 32] {
-        let mut mac = Hmac::<Sha256>::new_from_slice(self.inner.email_key.as_deref().unwrap_or_default())
-            .expect("any key fits");
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(self.inner.email_key.as_deref().unwrap_or_default())
+                .expect("any key fits");
         mac.update(format!("universus-directory:{domain}:{value}").as_bytes());
         mac.finalize().into_bytes().into()
     }

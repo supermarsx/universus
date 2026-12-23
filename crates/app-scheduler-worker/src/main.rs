@@ -11,6 +11,7 @@ use platform_worker_runtime::WorkerRuntime;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, Duration, Instant};
 
 const SERVICE_NAME: &str = "app-scheduler-worker";
@@ -91,8 +92,7 @@ async fn main() -> Result<(), String> {
     let lease_secs = bounded_env("SCHED_TASK_LEASE_SECS", 30_i64, 5)?;
     let retry_delay_secs = bounded_env("SCHED_TASK_RETRY_DELAY_SECS", 15_i64, 1)?;
     let max_attempts = bounded_env("SCHED_TASK_MAX_ATTEMPTS", 3_i32, 1)?;
-    let job_time_limit =
-        Duration::from_secs(bounded_env("SCHED_JOB_TIME_LIMIT_SECS", 120_u64, 1)?);
+    let job_time_limit = Duration::from_secs(bounded_env("SCHED_JOB_TIME_LIMIT_SECS", 120_u64, 1)?);
     let runtime_max_inflight = bounded_env("SCHED_RUNTIME_MAX_INFLIGHT", 32_usize, 1)?;
     let tenant_id = std::env::var("SCHED_TENANT_ID")
         .ok()
@@ -574,7 +574,7 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
                 Err(error) => TaskEnd::Failed(format!("the job ended early: {error}")),
             },
             () = &mut limit => {
-                running.abort();
+                stop(processing, &mut running).await;
                 return TaskEnd::Failed(format!(
                     "the job was stopped after {} seconds",
                     processing.job_time_limit.as_secs()
@@ -594,13 +594,23 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
                             "the claim of a task could not be renewed yet");
                     }
                     _ => {
-                        running.abort();
+                        stop(processing, &mut running).await;
                         return TaskEnd::Lost;
                     }
                 }
             }
         }
     }
+}
+
+/// Ends work that has taken too long, together with what the database is still
+/// doing for it.
+async fn stop<T>(processing: &SchedulerProcessingConfig, running: &mut JoinHandle<T>) {
+    running.abort();
+    // Until then it holds its connection. Work that never waits cannot be
+    // stopped, and is not waited for.
+    let _ = tokio::time::timeout(Duration::from_secs(1), running).await;
+    processing.database.end_stopped_work().await;
 }
 
 async fn process_claimed_task(
@@ -1173,10 +1183,9 @@ mod tests {
             .into_iter()
             .find(|task| task.id == unsupported.id)
             .expect("claimed unsupported task");
-        let error =
-            process_claimed_task(&processing(&database, "scheduler-pg-failure"), &failed)
-                .await
-                .expect_err("processing failure must propagate");
+        let error = process_claimed_task(&processing(&database, "scheduler-pg-failure"), &failed)
+            .await
+            .expect_err("processing failure must propagate");
         assert!(error.contains("unsupported task type"));
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         let retry = database

@@ -41,7 +41,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{Permission, SessionRejection, SessionRequirement, FORWARDED_FOR_HEADER};
 use platform_db::{
-    Database, StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings, StaffSessionState,
+    Database, StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings,
+    StaffSessionState,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};

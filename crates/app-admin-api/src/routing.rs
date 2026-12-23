@@ -416,7 +416,11 @@ mod tests {
             (Method::GET, "/api/admin/session", Reach::Home),
             (Method::DELETE, "/api/admin/mcp/tokens/5", Reach::Home),
             (Method::GET, "/api/admin/privacy/requests", Reach::Home),
-            (Method::PUT, "/api/admin/ads/placements/top", Reach::Platform),
+            (
+                Method::PUT,
+                "/api/admin/ads/placements/top",
+                Reach::Platform,
+            ),
             (Method::GET, "/api/admin/ads/counts", Reach::One),
             (Method::GET, "/api/admin/shards", Reach::Directory),
             (Method::GET, "/api/admin/users", Reach::List),

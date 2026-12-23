@@ -78,6 +78,7 @@ async fn run() -> Result<(), WorkerError> {
     }
     let health_server =
         spawn_privacy_service_server(config.health_addr, Arc::clone(&health), delivery)?;
+    let first_start = tokio::spawn(ready_until_first_gateway(shards.clone(), health.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     tokio::spawn(async move {
         shutdown_signal().await;
@@ -119,7 +120,10 @@ async fn run() -> Result<(), WorkerError> {
             .once_per_shard(|shard| {
                 let work = work.clone();
                 async move {
-                    let worker = work.worker(&shard).await.map_err(|error| error.to_string())?;
+                    let worker = work
+                        .worker(&shard)
+                        .await
+                        .map_err(|error| error.to_string())?;
                     work.cycle(&shard, &worker)
                         .await
                         .map_err(|error| error.to_string())?;
@@ -130,7 +134,12 @@ async fn run() -> Result<(), WorkerError> {
             })
             .await;
         for (shard_id, error) in &failures {
-            tracing::error!(service = SERVICE_NAME, shard_id, error, "privacy work failed");
+            tracing::error!(
+                service = SERVICE_NAME,
+                shard_id,
+                error,
+                "privacy work failed"
+            );
         }
         if failures.is_empty() {
             Ok(())
@@ -147,6 +156,7 @@ async fn run() -> Result<(), WorkerError> {
         Ok(())
     };
 
+    first_start.abort();
     health.mark_shutdown();
     ops.publish("privacy.worker.stopped", &serde_json::json!({}))
         .await;
@@ -154,6 +164,21 @@ async fn run() -> Result<(), WorkerError> {
     result?;
     tracing::info!(service = SERVICE_NAME, "privacy worker shutdown complete");
     Ok(())
+}
+
+/// The gateway starts once this worker is ready, and only a gateway sets up the
+/// directory that the work with several shards needs. So the worker is ready while
+/// the directory is empty. From then on its shards say whether it is.
+async fn ready_until_first_gateway(shards: ShardRouter, health: Arc<HealthState>) {
+    loop {
+        match shards.awaits_first_gateway().await {
+            Ok(true) => health.mark_database_success(),
+            Ok(false) => break,
+            Err(_) => health.mark_not_ready(),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    health.mark_not_ready();
 }
 
 /// The work on each shard, which goes on whatever becomes of the others.
@@ -262,7 +287,11 @@ impl Work {
         let shard_id = shard.shard_id();
         match worker.run_retention().await {
             Ok(()) => {
-                tracing::info!(service = SERVICE_NAME, shard_id, "privacy retention completed");
+                tracing::info!(
+                    service = SERVICE_NAME,
+                    shard_id,
+                    "privacy retention completed"
+                );
                 Ok(())
             }
             Err(error) => {

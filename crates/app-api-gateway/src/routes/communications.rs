@@ -251,10 +251,13 @@ async fn unsubscribe_handler(
         .map_err(failed)?;
     if let (false, Some(router)) = (done, accounts.several_shards()) {
         // The universe of the message may have moved since.
-        let moved_to = router.shards_reached_from(&shard_id).await.map_err(|error| {
-            tracing::warn!(%error, "a link of a moved universe cannot be followed");
-            service_unavailable(UNAVAILABLE)
-        })?;
+        let moved_to = router
+            .shards_reached_from(shard_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "a link of a moved universe cannot be followed");
+                service_unavailable(UNAVAILABLE)
+            })?;
         for shard in moved_to {
             done = shard
                 .database()

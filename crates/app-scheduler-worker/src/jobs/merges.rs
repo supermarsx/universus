@@ -54,9 +54,7 @@ fn run(context: JobContext<'_>) -> JobFuture<'_> {
             .open_universe_merge()
             .await
             .map_err(|error| format!("universe merge cannot be read: {error}"))?;
-        let running = open
-            .as_ref()
-            .and_then(|_| Running::start(context.shard_id));
+        let running = open.as_ref().and_then(|_| Running::start(context.shard_id));
         if let Some(running) = running {
             let database = context.database.clone();
             let work = async move {

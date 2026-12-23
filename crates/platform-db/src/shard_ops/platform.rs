@@ -11,6 +11,11 @@ use super::copy::SAME_TEXT;
 use super::moves::{references, Reference};
 use super::{MoveError, UniverseMover};
 
+/// Staff can only add rows here, and a trigger sees to it. The copy, as the
+/// owner, turns that off within its transaction.
+const NEVER_CHANGED: &str = "mcp_policy_versions";
+const GUARD: &str = "SELECT shard_policy_versions_guarded($1)";
+
 struct CommonTable {
     name: String,
     /// Stored columns, quoted.
@@ -53,34 +58,38 @@ impl CommonTable {
             .collect())
     }
 
-    async fn write(&self, target: &Transaction<'_>, row: &Value) -> Result<(), MoveError> {
-        let changes: Vec<String> = self
+    /// `row` is JSON. As text: numbers such as 5.00 must arrive as they are.
+    async fn write(&self, target: &Transaction<'_>, row: &str) -> Result<(), MoveError> {
+        let mut changing: Vec<&String> = self
             .columns
             .iter()
             .filter(|column| !self.key.contains(column))
-            .map(|column| format!("{column} = EXCLUDED.{column}"))
             .collect();
+        // A table that is all key: the row stays as it is.
+        if changing.is_empty() {
+            changing = self.key.iter().collect();
+        }
+        let changes = changing
+            .iter()
+            .map(|column| format!("{column} = EXCLUDED.{column}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let columns = self.columns.join(", ");
         target
             .execute(
                 &format!(
                     "INSERT INTO public.{name} ({columns}) {}
-                     SELECT {columns} FROM jsonb_populate_record(NULL::public.{name}, $1)
-                     ON CONFLICT ({}) DO {}",
+                     SELECT {columns} FROM jsonb_populate_record(NULL::public.{name}, $1::TEXT::JSONB)
+                     ON CONFLICT ({}) DO UPDATE SET {changes}",
                     if self.numbered {
                         "OVERRIDING SYSTEM VALUE"
                     } else {
                         ""
                     },
                     self.key(),
-                    if changes.is_empty() {
-                        "NOTHING".to_string()
-                    } else {
-                        format!("UPDATE SET {}", changes.join(", "))
-                    },
                     name = self.name,
                 ),
-                &[row],
+                &[&row],
             )
             .await?;
         Ok(())
@@ -129,7 +138,9 @@ async fn common_tables(
         let names: BTreeSet<String> = waiting.iter().map(|table| table.name.clone()).collect();
         let (ready, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|table| {
             !links.iter().any(|link| {
-                link.child == table.name && link.parent != table.name && names.contains(&link.parent)
+                link.child == table.name
+                    && link.parent != table.name
+                    && names.contains(&link.parent)
             })
         });
         if ready.is_empty() {
@@ -174,6 +185,7 @@ impl UniverseMover {
         let links = references(&*original).await?;
         let tables = common_tables(&*original, &links).await?;
         let mut changed = 0;
+        let mut unguarded = false;
         let mut surplus: Vec<(&CommonTable, Vec<String>)> = Vec::new();
         for table in &tables {
             let wanted = table.rows(&*original).await?;
@@ -188,6 +200,13 @@ impl UniverseMover {
                 .filter(|key| !wanted.contains_key(*key))
                 .cloned()
                 .collect();
+            if stale.is_empty() && gone.is_empty() {
+                continue;
+            }
+            if table.name == NEVER_CHANGED {
+                target.execute(GUARD, &[&false]).await?;
+                unguarded = true;
+            }
             // Before the new rows: they may take over a name that has to be unique.
             if !gone.is_empty() && !remove(&mut target, table, &gone, &mut changed).await? {
                 surplus.push((table, gone));
@@ -195,10 +214,10 @@ impl UniverseMover {
             if stale.is_empty() {
                 continue;
             }
-            let rows: Vec<Value> = original
+            let rows: Vec<String> = original
                 .query(
                     &format!(
-                        "SELECT to_jsonb(item) FROM public.{} AS item
+                        "SELECT to_jsonb(item)::TEXT FROM public.{} AS item
                          WHERE ROW({})::TEXT = ANY ($1) ORDER BY {}",
                         table.name,
                         table.key(),
@@ -211,6 +230,7 @@ impl UniverseMover {
                 .map(|row| row.get(0))
                 .collect();
             people_of(&*original, &*target, table, &links, &rows).await?;
+            tracing::debug!(shard_id, table = %table.name, keys = ?stale, "copying");
             for row in &rows {
                 table.write(&target, row).await?;
                 changed += 1;
@@ -222,6 +242,9 @@ impl UniverseMover {
                 tracing::warn!(shard_id, table = %table.name, rows = keys.len(),
                     "rows that the first shard does not have are still in use");
             }
+        }
+        if unguarded {
+            target.execute(GUARD, &[&true]).await?;
         }
         target.commit().await?;
         Ok(changed)
@@ -266,13 +289,17 @@ async fn people_of(
     target: &impl GenericClient,
     table: &CommonTable,
     links: &[Reference],
-    rows: &[Value],
+    rows: &[String],
 ) -> Result<(), MoveError> {
+    let values: Vec<Value> = rows
+        .iter()
+        .filter_map(|row| serde_json::from_str(row).ok())
+        .collect();
     let mut people: Vec<i32> = links
         .iter()
         .filter(|link| link.child == table.name && link.parent == "users")
         .filter_map(|link| link.field.as_deref())
-        .flat_map(|field| rows.iter().filter_map(move |row| row[field].as_i64()))
+        .flat_map(|field| values.iter().filter_map(move |row| row[field].as_i64()))
         .filter_map(|id| i32::try_from(id).ok())
         .collect();
     people.sort_unstable();

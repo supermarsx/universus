@@ -131,6 +131,16 @@ fn is_statement(text: &str) -> bool {
     .any(|verb| text.starts_with(verb))
 }
 
+/// Moves of universes and the copy of the common tables say the same to one table
+/// after the other, so no single text can be checked here. The tests in
+/// `shard_moves_postgres.rs` run these statements with every table there is.
+fn is_about_any_table(file: &str, sql: &str) -> bool {
+    file.starts_with("shard_ops/")
+        && ["public.{", "{schema}.", "FROM {"]
+            .iter()
+            .any(|table| sql.contains(table))
+}
+
 fn is_ddl(text: &str) -> bool {
     let text = one_line(text).to_ascii_uppercase();
     [
@@ -442,6 +452,9 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             }
             let extends_query = literal.is_template && sql.starts_with("{} WHERE ");
             if !is_statement(&sql) && !extends_query {
+                continue;
+            }
+            if literal.is_template && is_about_any_table(file, &sql) {
                 continue;
             }
             checked += 1;

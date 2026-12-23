@@ -229,7 +229,12 @@ impl ShardKeeper {
             match mover.copy_common_tables(shard_id).await {
                 Ok(0) => Ok(()),
                 Ok(rows) => {
-                    tracing::info!(service = SERVICE_NAME, shard_id, rows, "common tables copied");
+                    tracing::info!(
+                        service = SERVICE_NAME,
+                        shard_id,
+                        rows,
+                        "common tables copied"
+                    );
                     Ok(())
                 }
                 Err(error) => Err(error.to_string()),
@@ -329,12 +334,22 @@ impl ShardKeeper {
 
     async fn migrate(&self, lease: &Lease, run: &ShardMigrationRun) -> Result<(), String> {
         let shard_id = &run.shard_id;
-        tracing::info!(service = SERVICE_NAME, run_id = run.id, shard_id, "migrating a shard");
+        tracing::info!(
+            service = SERVICE_NAME,
+            run_id = run.id,
+            shard_id,
+            "migrating a shard"
+        );
         let failure = self.migration_script(shard_id).await.err();
         let last_applied = self.last_applied(shard_id).await;
         if let Some(error) = &failure {
-            tracing::error!(service = SERVICE_NAME, run_id = run.id, shard_id, error,
-                "the migrations of a shard failed");
+            tracing::error!(
+                service = SERVICE_NAME,
+                run_id = run.id,
+                shard_id,
+                error,
+                "the migrations of a shard failed"
+            );
         }
         self.shards
             .finish_shard_migration(lease, run.id, last_applied.as_deref(), failure.as_deref())
@@ -416,11 +431,19 @@ impl ShardKeeper {
             .claim_cross_server_messages(server_id, &self.worker_id, 32, MESSAGE_LEASE_SECONDS)
             .await?
         {
-            let reason = format!("no service handles messages of type {}", message.message_type);
+            let reason = format!(
+                "no service handles messages of type {}",
+                message.message_type
+            );
             directory
                 .fail_cross_server_message(message.id, &self.worker_id, &reason, 1, 1)
                 .await?;
-            tracing::warn!(service = SERVICE_NAME, message_id = message.id, reason, "refused");
+            tracing::warn!(
+                service = SERVICE_NAME,
+                message_id = message.id,
+                reason,
+                "refused"
+            );
         }
         Ok(())
     }

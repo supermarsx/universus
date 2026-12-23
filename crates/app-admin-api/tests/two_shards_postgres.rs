@@ -43,19 +43,15 @@ impl Site {
                 format!("postgres://nobody@{address}/none"),
             ));
         }
-        let keeper = ShardRouter::connect(
-            Some(&dbs[0].connection_url()),
-            &shards[..2],
-            vec![7; 32],
-        )
-        .unwrap();
+        let keeper =
+            ShardRouter::connect(Some(&dbs[0].connection_url()), &shards[..2], vec![7; 32])
+                .unwrap();
         keeper.start().await.unwrap();
         for shard in keeper.shards() {
             keeper.maintain_shard(shard).await.unwrap();
         }
         // Like the service: it asks the directory and does not keep it.
-        let router =
-            ShardRouter::connect_reader(Some(&dbs[0].connection_url()), &shards).unwrap();
+        let router = ShardRouter::connect_reader(Some(&dbs[0].connection_url()), &shards).unwrap();
         for (db, universe) in dbs.iter().zip(UNIVERSES) {
             db.client()
                 .await
@@ -146,7 +142,10 @@ impl Site {
             .unwrap();
         let status = response.status();
         let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
     }
 
     async fn number(&self, shard: usize, sql: &str) -> i64 {
@@ -180,7 +179,9 @@ async fn staff_see_all_shards_and_change_the_one_they_name() {
     let site = Site::open(true).await;
     let (staff_id, token) = site.sign_in(0, "Boss", "superadmin").await;
 
-    let (status, body) = site.call(&token, "GET", "/api/admin/users", None, None).await;
+    let (status, body) = site
+        .call(&token, "GET", "/api/admin/users", None, None)
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["unavailableShards"], json!(["shard-3"]));
     let users = body["data"]["players"].as_array().unwrap();
@@ -196,9 +197,18 @@ async fn staff_see_all_shards_and_change_the_one_they_name() {
     let block = format!("/api/admin/users/{SAME_NUMBER}/block");
     let body = |name: &str| Some(command(name, json!({"endsAtUnix": null})));
     let (status, answer) = site.call(&token, "POST", &block, None, body("one00")).await;
-    assert_eq!((status, &answer["error"]), (StatusCode::CONFLICT, &json!("shard_required")));
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::CONFLICT, &json!("shard_required"))
+    );
     let (status, answer) = site
-        .call(&token, "POST", &block, Some(("X-Universus-Universe", "1000001")), body("one01"))
+        .call(
+            &token,
+            "POST",
+            &block,
+            Some(("X-Universus-Universe", "1000001")),
+            body("one01"),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let banned = format!("SELECT is_banned::INT::BIGINT FROM users WHERE id = {SAME_NUMBER}");
@@ -209,7 +219,11 @@ async fn staff_see_all_shards_and_change_the_one_they_name() {
          WHERE actor_user_id = {staff_id} AND action = 'player.ban' AND result = 'done'
            AND 'superadmin' = ANY (actor_roles)"
     );
-    assert_eq!(site.number(1, &record).await, 1, "on record where it happened");
+    assert_eq!(
+        site.number(1, &record).await,
+        1,
+        "on record where it happened"
+    );
     assert_eq!(site.number(0, &record).await, 0);
 
     // The same request again acts once, and the audit log shows where it was.
@@ -222,10 +236,18 @@ async fn staff_see_all_shards_and_change_the_one_they_name() {
     let (status, answer) = site
         .call(&token, "GET", "/api/admin/settings", SECOND, None)
         .await;
-    assert_eq!((status, &answer["error"]), (StatusCode::CONFLICT, &json!("platform_wide")));
-    for (header, expected) in [("shard-9", StatusCode::NOT_FOUND), ("shard-3", StatusCode::SERVICE_UNAVAILABLE)] {
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::CONFLICT, &json!("platform_wide"))
+    );
+    for (header, expected) in [
+        ("shard-9", StatusCode::NOT_FOUND),
+        ("shard-3", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
         let header = Some(("X-Universus-Shard", header));
-        let (status, _) = site.call(&token, "GET", "/api/admin/users", header, None).await;
+        let (status, _) = site
+            .call(&token, "GET", "/api/admin/users", header, None)
+            .await;
         assert_eq!(status, expected);
     }
 }
@@ -269,7 +291,9 @@ async fn staff_drain_a_shard_and_move_a_universe() {
     for shard in site.router.shards() {
         assert!(site.router.measure_shard(shard, &[]).await.unwrap());
     }
-    let (status, body) = site.call(&token, "GET", "/api/admin/shards", None, None).await;
+    let (status, body) = site
+        .call(&token, "GET", "/api/admin/shards", None, None)
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shards = body["data"]["shards"].as_array().unwrap();
     assert_eq!(shards.len(), 2);
@@ -278,36 +302,65 @@ async fn staff_drain_a_shard_and_move_a_universe() {
 
     let drain = |name: &str, draining: bool| Some(command(name, json!({"draining": draining})));
     let path = "/api/admin/shards/shard-2/drain";
-    let (status, body) = site.call(&token, "POST", path, None, drain("drain1", true)).await;
-    assert_eq!((status, &body["data"]["state"]), (StatusCode::OK, &json!("draining")));
-    let create = command("create1", json!({"name": "New", "speed": 1, "registrationOpen": true}));
+    let (status, body) = site
+        .call(&token, "POST", path, None, drain("drain1", true))
+        .await;
+    assert_eq!(
+        (status, &body["data"]["state"]),
+        (StatusCode::OK, &json!("draining"))
+    );
+    let create = command(
+        "create1",
+        json!({"name": "New", "speed": 1, "registrationOpen": true}),
+    );
     let (status, body) = site
         .call(&token, "POST", "/api/admin/universes", SECOND, Some(create))
         .await;
-    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("shard_draining")));
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("shard_draining"))
+    );
 
     let order = |name: &str| {
-        Some(command(name, json!({"universeId": 1, "targetShardId": "shard-2"})))
+        Some(command(
+            name,
+            json!({"universeId": 1, "targetShardId": "shard-2"}),
+        ))
     };
     let moves = "/api/admin/shards/moves";
-    let (status, body) = site.call(&token, "POST", moves, None, order("move01")).await;
-    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("move_blocked")));
-    let (status, _) = site.call(&token, "POST", path, None, drain("drain2", false)).await;
+    let (status, body) = site
+        .call(&token, "POST", moves, None, order("move01"))
+        .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("move_blocked"))
+    );
+    let (status, _) = site
+        .call(&token, "POST", path, None, drain("drain2", false))
+        .await;
     assert_eq!(status, StatusCode::OK);
     // The twin accounts are in the way, and the plan says so.
     let plan = "/api/admin/shards/move-plan?universeId=1&targetShardId=shard-2";
     let (_, body) = site.call(&token, "GET", plan, None, None).await;
-    assert_eq!(body["data"]["blockers"][0]["code"], json!("numbers_taken"), "{body}");
+    assert_eq!(
+        body["data"]["blockers"][0]["code"],
+        json!("numbers_taken"),
+        "{body}"
+    );
     site.dbs[1]
         .client()
         .await
         .batch_execute(&format!("DELETE FROM users WHERE id = {SAME_NUMBER}"))
         .await
         .unwrap();
-    let (status, body) = site.call(&token, "POST", moves, None, order("move02")).await;
+    let (status, body) = site
+        .call(&token, "POST", moves, None, order("move02"))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let move_id = body["data"]["moveId"].as_i64().unwrap();
-    let (_, body) = site.call(&token, "POST", moves, None, order("move03")).await;
+    let (_, body) = site
+        .call(&token, "POST", moves, None, order("move03"))
+        .await;
     assert_eq!(body["error"], json!("move_open"));
 
     let owners = [
@@ -335,7 +388,10 @@ async fn staff_drain_a_shard_and_move_a_universe() {
     let (status, body) = site
         .call(&token, "POST", &format!("{one}/cancel"), None, cancel)
         .await;
-    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("move_past_return")));
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("move_past_return"))
+    );
     let (_, body) = site
         .call(
             &token,

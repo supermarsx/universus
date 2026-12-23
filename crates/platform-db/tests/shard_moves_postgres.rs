@@ -237,8 +237,15 @@ async fn a_universe_moves_whole_and_leaves_nothing() {
     assert_eq!(pair.held(1, pair.moved).await, before);
     assert_eq!(pair.held(0, pair.other).await, other);
     for table in ["universes", "users", "planets", "moons", "combat_reports"] {
-        let column = if table == "universes" { "id" } else { "universe_id" };
-        let query = format!("SELECT COUNT(*) FROM {table} WHERE {column} = {}", pair.moved);
+        let column = if table == "universes" {
+            "id"
+        } else {
+            "universe_id"
+        };
+        let query = format!(
+            "SELECT COUNT(*) FROM {table} WHERE {column} = {}",
+            pair.moved
+        );
         assert_eq!(pair.number(0, &query).await, 0, "{table}");
     }
     let shard = pair
@@ -261,7 +268,10 @@ async fn a_universe_moves_whole_and_leaves_nothing() {
     let place = fresh.shard_of_universe(pair.moved).await.unwrap().unwrap();
     assert_eq!(place.shard_id(), "shard-2", "{}", shard.shard_id());
     let rights = "SELECT COUNT(*) FROM staff_role_grants";
-    assert_eq!((pair.number(0, rights).await, pair.number(1, rights).await), (0, 1));
+    assert_eq!(
+        (pair.number(0, rights).await, pair.number(1, rights).await),
+        (0, 1)
+    );
     let copies = "SELECT COUNT(*) FROM pg_namespace WHERE nspname LIKE 'arriving%'";
     assert_eq!(pair.number(1, copies).await, 0);
 
@@ -320,14 +330,21 @@ async fn a_kill_at_any_step_loses_nothing() {
         let done = done.unwrap_or_else(|| panic!("{place}: not finished"));
         assert_eq!(done.phase, ShardMovePhase::Done, "{place}");
         assert_eq!(pair.held(1, pair.moved).await, before, "{place}");
-        let left = format!("SELECT COUNT(*) FROM users WHERE universe_id = {}", pair.moved);
+        let left = format!(
+            "SELECT COUNT(*) FROM users WHERE universe_id = {}",
+            pair.moved
+        );
         assert_eq!(pair.number(0, &left).await, 0, "{place}");
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn staff_can_cancel_until_the_universe_has_left() {
-    for (place, returns) in [("copying", true), ("closed", true), ("only on the target", false)] {
+    for (place, returns) in [
+        ("copying", true),
+        ("closed", true),
+        ("only on the target", false),
+    ] {
         let pair = Pair::open(5).await;
         let before = pair.held(0, pair.moved).await;
         let move_id = pair.ask().await;
@@ -409,8 +426,16 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
         ))
         .await
         .unwrap();
+    // Somebody of the other universe looks after this one.
     pair.clients[0]
-        .batch_execute("UPDATE directory_shards SET state = 'draining' WHERE shard_id = 'shard-2'")
+        .batch_execute(&format!(
+            "UPDATE directory_shards SET state = 'draining' WHERE shard_id = 'shard-2';
+             SET app.staff_audited = 'yes';
+             INSERT INTO staff_role_grants (user_id, role_id, universe_id, reason)
+             SELECT (SELECT MIN(id) FROM users WHERE universe_id = {}),
+                    (SELECT id FROM roles WHERE name = 'mod'), {}, 'helps out'",
+            pair.other, pair.moved
+        ))
         .await
         .unwrap();
     let plan = pair
@@ -419,7 +444,15 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
         .await
         .unwrap();
     let codes: Vec<_> = plan.blockers.iter().map(|blocker| blocker.code).collect();
-    assert_eq!(codes, ["target_draining", "schema_differs", "accounts_taken"]);
+    assert_eq!(
+        codes,
+        [
+            "target_draining",
+            "schema_differs",
+            "accounts_taken",
+            "rights_across"
+        ]
+    );
     let before = pair.held(0, pair.moved).await;
     let move_id = pair.ask().await;
     pair.mover("one").work().await.unwrap_err();
@@ -432,10 +465,45 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
 /// Common settings follow the first shard, also what refers to its staff.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn common_tables_follow_the_first_shard() {
-    let pair = Pair::open(2).await;
+    // Migrated by itself, so at another time.
+    let second = TestServer::start().await.create_database().await;
+    let pair = Pair::on([TestDatabase::create().await, second], 2).await;
     let mover = pair.mover("one");
+    // Without any of them, so that every table is written.
+    let tables: Vec<String> = pair.clients[1]
+        .query(
+            "SELECT table_name FROM universe_move_rules() WHERE kind = 'platform'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let empty: String = tables
+        .iter()
+        .map(|table| format!("DELETE FROM {table}; "))
+        .collect();
+    pair.clients[1]
+        .batch_execute(&format!(
+            "SET session_replication_role = replica; {empty}
+             SET session_replication_role = origin"
+        ))
+        .await
+        .unwrap();
     mover.copy_common_tables("shard-2").await.unwrap();
+    for table in &tables {
+        let count = format!("SELECT COUNT(*) FROM {table}");
+        assert_eq!(
+            pair.number(1, &count).await,
+            pair.number(0, &count).await,
+            "{table}"
+        );
+    }
     assert_eq!(mover.copy_common_tables("shard-2").await, Ok(0));
+    let guarded = "SELECT COUNT(*) FROM pg_trigger
+                   WHERE tgname = 'mcp_policy_versions_stay' AND tgenabled = 'O'";
+    assert_eq!(pair.number(1, guarded).await, 1);
     pair.clients[0]
         .batch_execute(&format!(
             "SET app.staff_audited = 'yes';
@@ -486,7 +554,10 @@ async fn ten_thousand_players_move_while_others_play() {
                     Ok(Some(shard)) => {
                         let database = shard.database();
                         let _ = database.universe_stats(universe).await;
-                        database.process_due_fleet_missions("tick", 10, 30).await.unwrap();
+                        database
+                            .process_due_fleet_missions("tick", 10, 30)
+                            .await
+                            .unwrap();
                         turns += 1;
                     }
                     Err(DirectoryError::Moving) => closed += 1,

@@ -20,7 +20,11 @@ async fn ready(port: u16) -> (u16, serde_json::Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_migration_on_one_shard_leaves_the_other_serving() {
     let shards = Shards::open().await;
-    shards.write_step(1, "9001_broken.sql", "CREATE TABLE half_done (id INT);\nSELECT 1 / 0;\n");
+    shards.write_step(
+        1,
+        "9001_broken.sql",
+        "CREATE TABLE half_done (id INT);\nSELECT 1 / 0;\n",
+    );
     let port = free_port();
     let _workers = [shards.worker(port), shards.worker(free_port())];
     let answering = "SELECT string_agg(shard_id || ' ' || answering || ' '

@@ -13,6 +13,20 @@ tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-mult
 tracing = { workspace = true }
 
 [dev-dependencies]
+adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
+app-api-gateway = { path = "../app-api-gateway" }
+app-mcp-gateway = { path = "../app-mcp-gateway" }
+app-realtime-gateway = { path = "../app-realtime-gateway" }
+axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
+futures-util = "0.3"
+hyper = "0.14"
+platform-auth = { path = "../platform-auth" }
+platform-mcp = { path = "../platform-mcp" }
+platform-messages = { path = "../platform-messages" }
+platform-policy = { path = "../platform-policy" }
 platform-testkit = { path = "../platform-testkit" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth"] }
 tokio-postgres = "0.7"
+tokio-tungstenite = "0.20"
+tower = "0.4"

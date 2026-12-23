@@ -34,11 +34,11 @@ Part of the [specification](spec.md). The table describes the target. "Now" mark
 | `platform-tenancy`, `platform-tenant-routing`, `platform-sharding`, `platform-consensus`, `platform-scheduler`, `platform-worker-runtime` | Routing, shards and workers. Leases become PostgreSQL rows (SHD-013), which replaces the in-process election in `platform-consensus` | now; reworked by SH1 and SH2 |
 | `platform-policy`, `platform-mcp` | Policy engine and MCP protocol | planned (X1) |
 | `platform-testkit` | Disposable PostgreSQL for tests | now |
-| `platform-migrations` | Migration state per shard | now; reviewed by SH2 and O2 |
+| `adapter-db`, `platform-adapter`, `platform-migrations` | Adapters for other databases and transfers between them | removed (SH2) |
 | `adapter-provider-payments`, `adapter-provider-email`, `adapter-provider-sms`, `adapter-provider-bot` | Providers and bot decisions | now |
 | `adapter-provider-oidc` | OpenID Connect | planned (I2) |
 | `backend-core`, `app-core-engine` | Idle engine services (D11) | removed |
-| `adapter-db`, `platform-adapter`, `adapter-http-compat`, `benchmark-actions`, `game-queue`, `game-domain`, `platform-proto`, `platform-cache` | Unused adapters, old compatibility code and the old benchmark | O2 removes each one that still has no user |
+| `adapter-http-compat`, `benchmark-actions`, `game-queue`, `game-domain`, `platform-proto`, `platform-cache` | Unused adapters, old compatibility code and the old benchmark | O2 removes each one that still has no user |
 
 ## Tenants
 

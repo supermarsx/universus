@@ -7,9 +7,9 @@ use app_privacy_worker::{
 };
 use platform_db::{
     CommunicationEvidenceKey, Database, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    PrivacyError, PrivacyRequestCreateInput, PrivacyRequestType,
+    PrivacyError, PrivacyRequestCreateInput, PrivacyRequestType, ShardConnection, ShardRouter,
 };
-use platform_testkit::TestDatabase;
+use platform_testkit::{TestDatabase, TestServer};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -689,4 +689,232 @@ async fn a_claimed_erasure_waits_for_the_release_of_an_account_hold() {
             .await
             .unwrap()
     ));
+}
+
+/// A stopped server, which goes on also if the test fails. Otherwise the removal
+/// of its database would wait forever.
+struct Paused<'a>(&'a TestDatabase);
+
+impl<'a> Paused<'a> {
+    fn new(db: &'a TestDatabase) -> Self {
+        docker("pause", db);
+        Self(db)
+    }
+}
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        docker("unpause", self.0);
+    }
+}
+
+fn docker(action: &str, db: &TestDatabase) {
+    let output = std::process::Command::new("docker")
+        .args([action, db.server().container_name()])
+        .output()
+        .expect("docker");
+    assert!(output.status.success(), "docker {action}");
+}
+
+/// PRV-010 on two shards. A shard keeps the names of people elsewhere who did
+/// something on it. Those go with the account, also if the shard was stopped
+/// while it was erased.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_erased_name_goes_from_the_other_shards_as_well() {
+    let here = TestDatabase::create().await;
+    let there = TestServer::start().await.create_database().await;
+    let connection = |shard_id: &str, db: &TestDatabase| ShardConnection {
+        shard_id: shard_id.to_string(),
+        database_url: db.connection_url(),
+    };
+    let router = ShardRouter::connect(
+        Some(&here.connection_url()),
+        &[connection("shard-1", &here), connection("shard-2", &there)],
+        vec![7; 32],
+    )
+    .unwrap();
+    router.start().await.unwrap();
+    let client = here.client().await;
+    let actors = seed_actors(&client).await;
+    let elsewhere = there.client().await;
+    let (erased, stays) = (actors.erasure_subject, actors.export_subject);
+    for (id, name) in [
+        (erased, "WorkerErasureSubject"),
+        (stays, "WorkerExportSubject"),
+    ] {
+        elsewhere
+            .execute("SELECT person_elsewhere($1, $2)", &[&id, &name])
+            .await
+            .unwrap();
+    }
+    for shard in router.shards() {
+        router.maintain_shard(shard).await.unwrap();
+    }
+    let known = |id: i32| {
+        let elsewhere = &elsewhere;
+        async move {
+            elsewhere
+                .query_one("SELECT username FROM users WHERE id = $1", &[&id])
+                .await
+                .unwrap()
+                .get::<_, String>(0)
+        }
+    };
+    assert_eq!(known(erased).await, "WorkerErasureSubject");
+
+    let stopped = Paused::new(&there);
+    let database = here.database();
+    let request = database
+        .create_privacy_request(request(
+            1,
+            erased,
+            PrivacyRequestType::Erasure,
+            "two-shards-erasure",
+        ))
+        .await
+        .unwrap();
+    for admin_user_id in [actors.admin_one, actors.admin_two] {
+        database
+            .record_privacy_admin_decision(PrivacyAdminDecisionInput {
+                universe_id: 1,
+                request_id: request.id,
+                admin_user_id,
+                decision: PrivacyAdminDecision::Approve,
+                reason_code: "two_shards".to_string(),
+            })
+            .await
+            .unwrap();
+    }
+    let worker = worker(database, "two-shards", None, 4, 30, 1024 * 1024);
+    let gone = "SELECT privacy_erased_at IS NOT NULL FROM users WHERE id = $1";
+    let mut rounds = 0;
+    while !client
+        .query_one(gone, &[&erased])
+        .await
+        .unwrap()
+        .get::<_, bool>(0)
+    {
+        rounds += 1;
+        assert!(rounds < 20, "the account is not erased");
+        worker.run_cycle().await.unwrap();
+    }
+    // The first shard is not held up by the other one.
+    let [first, second] = router.shards() else {
+        unreachable!()
+    };
+    router.maintain_shard(first).await.unwrap();
+    assert!(router.maintain_shard(second).await.is_err());
+    drop(stopped);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while router.maintain_shard(second).await.is_err() {
+        assert!(tokio::time::Instant::now() < deadline, "it answers again");
+        sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(known(erased).await, format!("account {erased}"));
+    // Who still has an account keeps the name.
+    assert_eq!(known(stays).await, "WorkerExportSubject");
+    let listed = "SELECT COUNT(*) FROM directory_accounts
+                  WHERE username_normalized = 'workererasuresubject'";
+    assert_eq!(
+        client
+            .query_one(listed, &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+}
+
+struct Program(std::process::Child);
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Compose starts the gateway once this worker is healthy, and the gateway is what
+/// sets up the directory. Until then nobody has an account, so the worker is ready.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_start_with_two_shards_does_not_wait_for_a_gateway() {
+    let directory = TestServer::start().await.create_database().await;
+    let shards = [TestDatabase::create().await, TestDatabase::create().await];
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().to_string()
+    };
+    let key = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(TEST_KEY)
+    };
+    let program = |argument: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_app-privacy-worker"));
+        command
+            .args(argument)
+            .env("DATABASE_URL", shards[0].connection_url())
+            .env("DIRECTORY_DATABASE_URL", directory.connection_url())
+            .env(
+                "SHARD_DATABASES",
+                format!("shard-2={}", shards[1].connection_url()),
+            )
+            .env("PRIVACY_WORKER_ID", "first-start")
+            .env("PRIVACY_WORKER_HEALTH_ADDR", &address)
+            .env("PRIVACY_WORKER_POLL_INTERVAL_MS", "100")
+            .env("PRIVACY_EXPORT_KEY_ID", "v1:test-key")
+            .env("PRIVACY_EXPORT_KEY_BASE64", &key)
+            .env("COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64", &key)
+            .env("RUST_LOG", "warn")
+            .env_remove("PRIVACY_EXPORT_KEYRING_JSON")
+            .env_remove("PRIVACY_WORKER_RUN_ONCE")
+            .env_remove("REALTIME_GATEWAY_URL");
+        command
+    };
+    let healthy = || program(Some("healthcheck")).status().unwrap().success();
+    let becomes = |expected: bool| async move {
+        for _ in 0..150 {
+            if healthy() == expected {
+                return true;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        false
+    };
+    let mut worker = Program(program(None).spawn().unwrap());
+    sleep(Duration::from_secs(1)).await;
+    assert!(worker.0.try_wait().unwrap().is_none(), "it stopped");
+    assert!(becomes(true).await, "not ready before the first gateway");
+    {
+        // An answer is needed for that: without one nobody knows if there are accounts.
+        let _stopped = Paused::new(&directory);
+        assert!(becomes(false).await, "ready without a directory");
+    }
+    assert!(becomes(true).await, "not ready after the directory is back");
+
+    let connection = |shard_id: &str, db: &TestDatabase| ShardConnection {
+        shard_id: shard_id.to_string(),
+        database_url: db.connection_url(),
+    };
+    ShardRouter::connect(
+        Some(&directory.connection_url()),
+        &[
+            connection("shard-1", &shards[0]),
+            connection("shard-2", &shards[1]),
+        ],
+        vec![7; 32],
+    )
+    .unwrap()
+    .start()
+    .await
+    .unwrap();
+    // From now on it is ready because of its work.
+    sleep(Duration::from_secs(3)).await;
+    assert!(becomes(true).await, "not ready after the first gateway");
+    for db in &shards {
+        let client = db.client().await;
+        let seen =
+            "SELECT EXISTS (SELECT 1 FROM worker_heartbeats WHERE service = 'app-privacy-worker')";
+        assert!(client.query_one(seen, &[]).await.unwrap().get::<_, bool>(0));
+    }
 }

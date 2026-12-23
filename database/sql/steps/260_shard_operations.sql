@@ -75,6 +75,78 @@ CREATE TABLE IF NOT EXISTS shard_status (
     checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- What a move and the copy of the common tables change in the schema. Only the
+-- owner of the tables can do that: the functions run with the rights of the caller.
+
+-- The place where the copy of a universe grows.
+CREATE OR REPLACE FUNCTION shard_copy_open(p_schema TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF p_schema !~ '^arriving_[0-9]+$' THEN
+        RAISE EXCEPTION '% is no place for a copy', p_schema USING ERRCODE = '22023';
+    END IF;
+    EXECUTE format('CREATE SCHEMA IF NOT EXISTS %I', p_schema);
+END;
+$$;
+
+-- An empty table like the one of the game, with its key.
+CREATE OR REPLACE FUNCTION shard_copy_table(p_schema TEXT, p_table TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    copied TEXT := format('%I.%I', p_schema, p_table);
+    key TEXT;
+BEGIN
+    IF p_schema !~ '^arriving_[0-9]+$' THEN
+        RAISE EXCEPTION '% is no place for a copy', p_schema USING ERRCODE = '22023';
+    END IF;
+    IF to_regclass(copied) IS NOT NULL THEN
+        RETURN;
+    END IF;
+    SELECT string_agg(quote_ident(attname), ', ' ORDER BY attname) INTO key
+    FROM pg_index JOIN pg_attribute ON attrelid = indrelid AND attnum = ANY (indkey)
+    WHERE indrelid = format('public.%I', p_table)::REGCLASS AND indisprimary;
+    EXECUTE format('CREATE TABLE %s (LIKE public.%I, PRIMARY KEY (%s))', copied, p_table, key);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION shard_copy_remove(p_schema TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF p_schema !~ '^arriving_[0-9]+$' THEN
+        RAISE EXCEPTION '% is no place for a copy', p_schema USING ERRCODE = '22023';
+    END IF;
+    EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', p_schema);
+END;
+$$;
+
+-- Versions of the MCP policy are only ever added. Two databases made their first
+-- one at different times, though, and those of the first shard count.
+CREATE OR REPLACE FUNCTION shard_policy_versions_guarded(p_guarded BOOLEAN)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    IF p_guarded THEN
+        ALTER TABLE public.mcp_policy_versions ENABLE TRIGGER mcp_policy_versions_stay;
+    ELSE
+        ALTER TABLE public.mcp_policy_versions DISABLE TRIGGER mcp_policy_versions_stay;
+    END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION shard_copy_open(TEXT), shard_copy_table(TEXT, TEXT),
+    shard_copy_remove(TEXT), shard_policy_versions_guarded(BOOLEAN) FROM PUBLIC;
+
 INSERT INTO universe_move_exceptions (table_name, kind)
 SELECT name, 'shard'
 FROM unnest(ARRAY['shard_moves', 'shard_migration_runs', 'shard_status'])

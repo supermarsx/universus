@@ -141,7 +141,10 @@ impl ShardRouter {
         if !counters.is_empty() {
             let mut taken: HashMap<String, BTreeMap<i32, String>> = HashMap::new();
             for row in transaction
-                .query("SELECT table_name, block, shard_id FROM directory_id_blocks", &[])
+                .query(
+                    "SELECT table_name, block, shard_id FROM directory_id_blocks",
+                    &[],
+                )
                 .await
                 .map_err(fault)?
             {

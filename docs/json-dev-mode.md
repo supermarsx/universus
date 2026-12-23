@@ -19,7 +19,7 @@ Tests do not need a prepared database. The harness in `crates/platform-testkit` 
 
 ## What is being removed
 
-The unused adapter crates (`adapter-db`, `platform-adapter`), `database/runtime-adapters.json` and `database/tenants` are to be deleted by executor O2, if nothing uses them by then. Do not build on them.
+The adapter crates (`adapter-db`, `platform-adapter`, `platform-migrations`) are gone. `database/runtime-adapters.json` and `database/tenants` are to be deleted by executor O2. Do not build on them.
 
 JSON remains a format for requests, exports, language files and `jsonb` columns.
 

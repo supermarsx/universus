@@ -22,7 +22,9 @@ use super::oauth::AlreadyRegistered;
 use crate::accounts::{
     AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
 };
-use crate::auth_guard::{refusal, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken, universe_is_moving};
+use crate::auth_guard::{
+    refusal, universe_is_moving, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken,
+};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
 use crate::providers::SignInProviders;

@@ -144,7 +144,13 @@ impl Shards {
             .and_then(|row| row.get(0))
     }
 
-    pub async fn until(&self, shard: usize, limit: Duration, sql: &str, expected: &str) -> Duration {
+    pub async fn until(
+        &self,
+        shard: usize,
+        limit: Duration,
+        sql: &str,
+        expected: &str,
+    ) -> Duration {
         let start = Instant::now();
         loop {
             let now = self.text(shard, sql).await;

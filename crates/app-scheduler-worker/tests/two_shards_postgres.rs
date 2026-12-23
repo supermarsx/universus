@@ -117,7 +117,10 @@ async fn fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan() {
         .batch_execute("LOCK TABLE market_listings IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
-    let settings = [("MARKET_INTERVAL_SECS", "1"), ("SCHED_JOB_TIME_LIMIT_SECS", "4")];
+    let settings = [
+        ("MARKET_INTERVAL_SECS", "1"),
+        ("SCHED_JOB_TIME_LIMIT_SECS", "4"),
+    ];
     let programs = [shards.scheduler(&settings), shards.scheduler(&settings)];
     for world in &shards.worlds {
         until(
@@ -162,10 +165,18 @@ async fn fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan() {
             .await
             .unwrap()
             .get(0);
-        println!("shard {}: {FLEETS} fleets, late at most {late:.2} s", index + 1);
+        println!(
+            "shard {}: {FLEETS} fleets, late at most {late:.2} s",
+            index + 1
+        );
         assert!(late < 2.0, "{late}");
+        // Three jobs read the locked table. Only those are repeated, and only
+        // because they were stopped.
         let twice = "SELECT COUNT(*) FROM scheduled_tasks
-                     WHERE task_type <> 'scheduler.market' AND (fence > 1 OR attempt_count > 1)";
+                     WHERE (fence > 1 OR attempt_count > 1)
+                       AND NOT (task_type IN ('scheduler.market', 'scheduler.rankings',
+                                              'scheduler.anticheat')
+                                AND COALESCE(last_error, '') LIKE '%was stopped after 4 seconds%')";
         assert_eq!(world.number(twice).await, 0, "every task is done once");
         let scans = "SELECT COUNT(*) FROM scheduled_tasks
                      WHERE task_type = 'scheduler.anticheat' AND status = 'completed'";
@@ -179,6 +190,15 @@ async fn fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan() {
          WHERE task_type = 'scheduler.market' AND last_error LIKE '%was stopped after 4 seconds%'",
     )
     .await;
+    // Its query ends with it. Otherwise it would keep a connection of the pool
+    // busy, and the next job that gets this one would hang as well.
+    let abandoned = "SELECT COUNT(*) FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'
+                       AND query_start < now() - INTERVAL '7 seconds'";
+    for _ in 0..50 {
+        assert_eq!(shards.worlds[0].number(abandoned).await, 0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     block.rollback().await.unwrap();
     until(
         &shards.worlds[0],
@@ -201,7 +221,10 @@ async fn another_program_finishes_the_task_of_a_killed_one() {
         .batch_execute("LOCK TABLE market_listings IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
-    let settings = [("MARKET_INTERVAL_SECS", "3600"), ("SCHED_TASK_LEASE_SECS", "5")];
+    let settings = [
+        ("MARKET_INTERVAL_SECS", "3600"),
+        ("SCHED_TASK_LEASE_SECS", "5"),
+    ];
     let killed = shards.scheduler(&settings);
     let running = "SELECT COUNT(*) FROM scheduled_tasks
                    WHERE task_type = 'scheduler.market' AND lease_owner IS NOT NULL
@@ -214,7 +237,10 @@ async fn another_program_finishes_the_task_of_a_killed_one() {
                  WHERE task_type = 'scheduler.market'";
     let owners = world.client.query(owner, &[]).await.unwrap();
     assert_eq!(owners.len(), 1);
-    assert!(owners[0].get::<_, String>(0).ends_with("1"), "still the first claim");
+    assert!(
+        owners[0].get::<_, String>(0).ends_with("1"),
+        "still the first claim"
+    );
     drop(killed);
     block.rollback().await.unwrap();
     let taken = until(

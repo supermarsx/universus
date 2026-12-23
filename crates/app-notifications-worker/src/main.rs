@@ -127,7 +127,10 @@ impl Worker {
             }
             Err(error) => {
                 tracing::error!(service = SERVICE_NAME, %error, "cleanup cycle failed");
-                ("notifications.cleanup.failed", serde_json::json!({"shardId": shard.shard_id()}))
+                (
+                    "notifications.cleanup.failed",
+                    serde_json::json!({"shardId": shard.shard_id()}),
+                )
             }
         };
         if let Some(url) = &self.realtime_url {

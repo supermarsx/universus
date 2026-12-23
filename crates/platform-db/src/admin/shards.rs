@@ -10,15 +10,22 @@ use crate::{StaffError, StaffTarget};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShardChange {
     /// A draining shard takes no new universe.
-    Drain { shard_id: String, draining: bool },
+    Drain {
+        shard_id: String,
+        draining: bool,
+    },
     MoveUniverse {
         universe_id: i64,
         target_shard_id: String,
         /// What was in the way when it was planned.
         blocked: bool,
     },
-    CancelMove { move_id: i64 },
-    RunMigrations { shard_id: String },
+    CancelMove {
+        move_id: i64,
+    },
+    RunMigrations {
+        shard_id: String,
+    },
 }
 
 impl ShardChange {

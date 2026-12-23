@@ -125,11 +125,7 @@ impl MovedTable {
         )
     }
 
-    async fn parts(
-        &self,
-        client: &impl GenericClient,
-        from: &str,
-    ) -> Result<Vec<Part>, MoveError> {
+    async fn parts(&self, client: &impl GenericClient, from: &str) -> Result<Vec<Part>, MoveError> {
         client
             .query(
                 &format!(
@@ -148,9 +144,9 @@ impl MovedTable {
                 Ok(Part {
                     part: row.get("part"),
                     rows: row.get("rows"),
-                    checksum: checksum.parse().map_err(|_| {
-                        MoveError::Database(format!("{checksum} is no checksum"))
-                    })?,
+                    checksum: checksum
+                        .parse()
+                        .map_err(|_| MoveError::Database(format!("{checksum} is no checksum")))?,
                 })
             })
             .collect()
@@ -167,17 +163,7 @@ impl MovedTable {
         schema: &str,
     ) -> Result<(), MoveError> {
         target
-            .batch_execute(&format!(
-                "CREATE TABLE IF NOT EXISTS {schema}.{name} (LIKE public.{name});
-                 DO $$ BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM pg_index
-                                   WHERE indrelid = '{schema}.{name}'::REGCLASS AND indisprimary) THEN
-                        ALTER TABLE {schema}.{name} ADD PRIMARY KEY ({key});
-                    END IF;
-                 END $$",
-                name = self.name,
-                key = self.key,
-            ))
+            .execute("SELECT shard_copy_table($1, $2)", &[&schema, &self.name])
             .await?;
         Ok(())
     }

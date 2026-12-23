@@ -1,9 +1,5 @@
 # Resolves commands to run the consensus/team routing/worker runtime validation suites.
 # This orchestrates the suite described in docs/consensus-tests.md and docs/worker-runtime-tests.md.
-param(
-  [switch]$NoDocker
-)
-
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 

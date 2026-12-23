@@ -873,6 +873,7 @@ async fn a_player_of_another_shard_is_asked_as_well() {
     for shard in shards.shards() {
         shards.maintain_shard(shard).await.unwrap();
     }
+    second.number_like(&first).await;
     let here = sign_in(&first, "Twin", "player").await;
     let there = sign_in(&second, "Twin", "player").await;
     assert_eq!(here.id, there.id);

@@ -346,6 +346,7 @@ async fn two_shards_never_mix() {
     for shard in shards.shards() {
         shards.maintain_shard(shard).await.unwrap();
     }
+    second.number_like(&first).await;
     let app = build_router_with_dependencies(
         "shop-test",
         Some(first.database()),
@@ -353,6 +354,7 @@ async fn two_shards_never_mix() {
     );
     let one = sign_in(&first, "One", "player").await;
     let two = sign_in(&second, "Two", "player").await;
+    assert_eq!(one.id, two.id);
     let first_sql = first.client().await;
     first_sql.batch_execute(CODES).await.unwrap();
     first_sql

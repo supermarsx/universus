@@ -409,9 +409,12 @@ struct ProfilePayload {
 impl From<AllianceProfileRow> for ProfilePayload {
     fn from(row: AllianceProfileRow) -> Self {
         Self {
-            logo_url: row
-                .has_uploaded_logo
-                .then(|| format!("/api/alliances/{}/logo?universe={}", row.id, row.universe_id)),
+            logo_url: row.has_uploaded_logo.then(|| {
+                format!(
+                    "/api/alliances/{}/logo?universe={}",
+                    row.id, row.universe_id
+                )
+            }),
             id: row.id,
             name: row.name,
             tag: row.tag,

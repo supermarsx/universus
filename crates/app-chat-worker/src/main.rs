@@ -40,9 +40,7 @@ async fn main() -> ExitCode {
         "chat cleanup worker started"
     );
 
-    let worker = Worker {
-        realtime_url,
-    };
+    let worker = Worker { realtime_url };
     if run_once {
         let failures = shards
             .once_per_shard(|shard| {
@@ -108,7 +106,10 @@ impl Worker {
             }
             Err(error) => {
                 tracing::error!(service = SERVICE_NAME, %error, "cleanup cycle failed");
-                ("chat.cleanup.failed", serde_json::json!({"shardId": shard.shard_id()}))
+                (
+                    "chat.cleanup.failed",
+                    serde_json::json!({"shardId": shard.shard_id()}),
+                )
             }
         };
         if let Some(url) = &self.realtime_url {

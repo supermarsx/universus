@@ -104,6 +104,7 @@ impl Site {
         for shard in router.shards() {
             router.maintain_shard(shard).await.unwrap();
         }
+        dbs[1].number_like(&dbs[0]).await;
         let fake = FakeProvider::start().await;
         let mut config = fake.config();
         change(&mut config);

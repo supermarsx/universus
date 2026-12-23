@@ -186,3 +186,17 @@ ENV RUST_LOG=info
 USER 10001:10001
 
 ENTRYPOINT ["/usr/local/bin/service"]
+
+# For app-sharding-worker, which runs the migrations of a shard when staff ask.
+FROM runtime AS with-migrations
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+COPY database/scripts/migrate-db.sh /opt/universus/database/scripts/migrate-db.sh
+COPY database/sql/steps /opt/universus/database/sql/steps
+RUN sed -i 's/\r$//' /opt/universus/database/scripts/migrate-db.sh
+USER 10001:10001
+
+# Every other service: without a target, the last stage is built.
+FROM runtime AS service

@@ -24,8 +24,8 @@ use deadpool_postgres::{ClientWrapper, Object};
 use serde_json::{json, Value};
 use tokio_postgres::{GenericClient, Row, Transaction};
 
-use super::migrations::client_environment;
 use super::copy::{moved_tables, MovedTable, Sum, SAME_TEXT};
+use super::migrations::client_environment;
 use super::MoveError;
 use crate::directory::{CLOSED_NOTICE, MOVE_NOTICE};
 use crate::{
@@ -220,8 +220,14 @@ impl ShardRouter {
                              FROM universus_schema_migrations";
         let steps: Vec<String> = here.query_one(STEPS, &[]).await?.get(0);
         let their_steps: Vec<String> = there.query_one(STEPS, &[]).await?.get(0);
-        let differences = steps.iter().filter(|step| !their_steps.contains(step)).count()
-            + their_steps.iter().filter(|step| !steps.contains(step)).count();
+        let differences = steps
+            .iter()
+            .filter(|step| !their_steps.contains(step))
+            .count()
+            + their_steps
+                .iter()
+                .filter(|step| !steps.contains(step))
+                .count();
         block(
             "schema_differs",
             "The shards do not have the same migrations",
@@ -360,7 +366,10 @@ impl ShardRouter {
     }
 
     /// The shards that universes of this one may have moved to.
-    pub async fn shards_reached_from(&self, shard_id: &str) -> Result<Vec<Arc<crate::Shard>>, MoveError> {
+    pub async fn shards_reached_from(
+        &self,
+        shard_id: &str,
+    ) -> Result<Vec<Arc<crate::Shard>>, MoveError> {
         let reached: Vec<String> = self
             .directory()
             .pool
@@ -487,7 +496,10 @@ impl UniverseMover {
         };
         let owners = named_databases(VARIABLE, &list)?;
         for shard in router.shards() {
-            if !owners.iter().any(|owner| owner.shard_id == shard.shard_id()) {
+            if !owners
+                .iter()
+                .any(|owner| owner.shard_id == shard.shard_id())
+            {
                 return Err(format!("{VARIABLE} has no entry for {}", shard.shard_id()));
             }
         }
@@ -540,10 +552,7 @@ impl UniverseMover {
     }
 
     /// The same, but stops for good where `stop` says so. For tests.
-    pub async fn work_until(
-        &self,
-        stop: Option<MoveStop>,
-    ) -> Result<Option<ShardMove>, MoveError> {
+    pub async fn work_until(&self, stop: Option<MoveStop>) -> Result<Option<ShardMove>, MoveError> {
         if self.open_move().await?.is_none() {
             return Ok(None);
         }
@@ -806,7 +815,7 @@ impl Work<'_> {
         let shown = tokio::time::Instant::now();
         let schema = self.schema();
         target
-            .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS {schema}"))
+            .execute("SELECT shard_copy_open($1)", &[&schema])
             .await?;
         let tables = moved_tables(&*source, &family).await?;
         for table in &tables {
@@ -857,7 +866,10 @@ impl Work<'_> {
         let mut source = self.mover.owner(&job.source_shard_id)?.pool.get().await?;
         let family = family(&**source, job.universe_id).await?;
         let state: Option<String> = source
-            .query_opt("SELECT state FROM universes WHERE id = $1", &[&job.universe_id])
+            .query_opt(
+                "SELECT state FROM universes WHERE id = $1",
+                &[&job.universe_id],
+            )
             .await?
             .map(|row| row.get(0));
         // Before the change, so that the state can always be given back.
@@ -945,7 +957,8 @@ impl Work<'_> {
         self.stops("compared")?;
 
         let arriving = target.transaction().await?;
-        self.arrive(&arriving, &*leaving, &tables, &links, &sums).await?;
+        self.arrive(&arriving, &*leaving, &tables, &links, &sums)
+            .await?;
         let recorded: Vec<Value> = tables
             .iter()
             .zip(&sums)
@@ -1135,10 +1148,11 @@ impl Work<'_> {
             }
             rows += deleted;
         }
-        for link in links
-            .iter()
-            .filter(|link| tables.iter().any(|table| table.name == link.parent && !table.shared))
-        {
+        for link in links.iter().filter(|link| {
+            tables
+                .iter()
+                .any(|table| table.name == link.parent && !table.shared)
+        }) {
             let missing = format!(
                 "FROM public.{} AS child WHERE {}
                    AND NOT EXISTS (SELECT 1 FROM public.{} AS parent WHERE {})",
@@ -1210,7 +1224,10 @@ impl Work<'_> {
             let source = self.mover.session(&job.source_shard_id).await;
             let transaction = target.transaction().await?;
             let copied_family: Vec<i64> = transaction
-                .query(&format!("SELECT id FROM {schema}.universes ORDER BY id"), &[])
+                .query(
+                    &format!("SELECT id FROM {schema}.universes ORDER BY id"),
+                    &[],
+                )
                 .await?
                 .iter()
                 .map(|row| row.get(0))
@@ -1277,7 +1294,7 @@ impl Work<'_> {
         );
         // The universe is there; a copy that is left over is only untidy.
         if let Err(error) = target
-            .batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            .execute("SELECT shard_copy_remove($1)", &[&schema])
             .await
         {
             tracing::warn!(move_id = job.id, %error, "the copy could not be removed");
@@ -1334,7 +1351,7 @@ impl Work<'_> {
                 .pool
                 .get()
                 .await?
-                .batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema()))
+                .execute("SELECT shard_copy_remove($1)", &[&self.schema()])
                 .await?;
             Ok::<_, MoveError>(())
         };

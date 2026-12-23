@@ -165,7 +165,8 @@ impl Database {
                         COALESCE(alliance.description, '') AS description,
                         alliance.logo_preset, alliance.is_recruiting,
                         EXISTS (SELECT 1 FROM alliance_logos AS logo
-                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo, alliance.universe_id,
+                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo,
+                        founder.universe_id,
                         alliance.founder_id, founder.username AS founder_name,
                         ranked.member_count, ranked.score, ranked.rank,
                         EXTRACT(EPOCH FROM alliance.created_at::TIMESTAMPTZ)::BIGINT
@@ -214,7 +215,8 @@ impl Database {
                         COALESCE(alliance.description, '') AS description,
                         alliance.logo_preset, alliance.is_recruiting,
                         EXISTS (SELECT 1 FROM alliance_logos AS logo
-                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo, alliance.universe_id,
+                                WHERE logo.alliance_id = alliance.id) AS has_uploaded_logo,
+                        founder.universe_id,
                         alliance.founder_id, founder.username AS founder_name,
                         ranked.member_count, ranked.score, ranked.rank,
                         EXTRACT(EPOCH FROM alliance.created_at::TIMESTAMPTZ)::BIGINT

@@ -495,6 +495,20 @@ To scale the Rust API gateway:
 
 3. Redis adapter handles WebSocket session sharing
 
+### Several databases
+
+Universes can be spread over several PostgreSQL servers (shards). The variables are under "Several databases" in `.env.example`; `docker compose --profile second-shard up` starts a second one on the same machine for trying it out.
+
+1. Create the database, and run `database/scripts/migrate-db.sh` and `database/scripts/service-role.sh` on it.
+2. Set `SHARD_DATABASES`, `DIRECTORY_DATABASE_URL` and `SHARD_OWNER_DATABASES`, and restart the services. All of them read the same variables.
+3. The new shard appears at the admin site. New universes can be created there, and existing ones moved.
+
+A move copies the universe while people play. Then the universe is in maintenance while the last changes follow and row counts and checksums of every table are compared; only then does the directory point to the new shard. In two test runs, 10,000 players (128,005 rows) took 33 and 62 seconds, 16 and 25 of them in maintenance; players of other universes waited 0.2 seconds at most. A process that stops goes on where it was. Staff can cancel until the universe has been handed over.
+
+To empty a shard, set it to draining at the admin site, move its universes away, and then take it out of the variables. The first shard holds the settings that the others copy and cannot be removed.
+
+Migrations of a shard run at the start of Compose, or when staff ask for them at the admin site. A failed one is shown there and changes nothing on the other shards.
+
 ### Database Optimization
 
 1. **Connection Pooling**: Already configured (max: 20 connections)

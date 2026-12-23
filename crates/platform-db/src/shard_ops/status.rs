@@ -170,7 +170,9 @@ impl ShardRouter {
                     ordinal: row.get("ordinal"),
                     draining: row.get::<_, String>("state") == "draining",
                     answering,
-                    latency_ms: row.get::<_, Option<i32>>("latency_ms").filter(|_| answering),
+                    latency_ms: row
+                        .get::<_, Option<i32>>("latency_ms")
+                        .filter(|_| answering),
                     report: row.get("report"),
                     measured_at_unix: row.get("measured_at"),
                 }

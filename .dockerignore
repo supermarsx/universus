@@ -4,6 +4,8 @@
 !Cargo.lock
 !crates
 !assets
+!database/scripts/migrate-db.sh
+!database/sql/steps
 
 **/target
 **/node_modules

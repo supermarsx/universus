@@ -19,27 +19,41 @@ pub struct ShardMigrationRun {
 
 /// The variables with which `psql` and the migration script connect to a
 /// database.
-pub(super) fn client_environment(database_url: &str) -> Result<Vec<(&'static str, String)>, String> {
+pub(super) fn client_environment(
+    database_url: &str,
+) -> Result<Vec<(&'static str, String)>, String> {
     let config: tokio_postgres::Config = database_url
         .parse()
         .map_err(|error: tokio_postgres::Error| error.to_string())?;
     let host = config
         .get_hosts()
-        .iter()
-        .find_map(|host| match host {
-            tokio_postgres::config::Host::Tcp(name) => Some(name.clone()),
+        .first()
+        .map(|host| match host {
+            tokio_postgres::config::Host::Tcp(name) => name.clone(),
             #[cfg(unix)]
-            tokio_postgres::config::Host::Unix(path) => Some(path.display().to_string()),
+            tokio_postgres::config::Host::Unix(path) => path.display().to_string(),
         })
         .ok_or("the address names no host")?;
     let user = config.get_user().ok_or("the address names no user")?;
     let password = String::from_utf8(config.get_password().unwrap_or_default().to_vec())
         .map_err(|_| "the password is not text")?;
+    // Never less than the address asks for.
+    let encryption = match config.get_ssl_mode() {
+        tokio_postgres::config::SslMode::Disable => "disable",
+        tokio_postgres::config::SslMode::Prefer => "prefer",
+        _ => "require",
+    };
     Ok(vec![
+        ("PGSSLMODE", encryption.to_string()),
         ("PGHOST", host),
         (
             "PGPORT",
-            config.get_ports().first().copied().unwrap_or(5432).to_string(),
+            config
+                .get_ports()
+                .first()
+                .copied()
+                .unwrap_or(5432)
+                .to_string(),
         ),
         ("PGUSER", user.to_string()),
         ("PGPASSWORD", password),
@@ -152,5 +166,33 @@ impl crate::Database {
             .await
             .map(|row| row.map(|row| row.get("filename")))
             .map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_environment;
+
+    #[test]
+    fn the_migration_script_gets_the_whole_address() {
+        let read = |url| {
+            client_environment(url).map(|variables| {
+                variables
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        assert_eq!(
+            read("postgres://owner:p%40ss@db.example:6543/game?sslmode=require").unwrap(),
+            "PGSSLMODE=require PGHOST=db.example PGPORT=6543 PGUSER=owner PGPASSWORD=p@ss \
+             PGDATABASE=game"
+        );
+        assert_eq!(
+            read("postgres://owner@db/game").unwrap(),
+            "PGSSLMODE=prefer PGHOST=db PGPORT=5432 PGUSER=owner PGPASSWORD= PGDATABASE=game"
+        );
+        assert!(read("postgres:///game").is_err());
     }
 }
