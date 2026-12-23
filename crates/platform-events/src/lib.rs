@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
 // GameEventType
@@ -492,7 +493,11 @@ pub async fn publish_http_with_token(
     }
     let url = format!("{}/api/realtime/publish", base_url.trim_end_matches('/'));
     let body = build_publish_payload(channel, event);
-    let mut request = reqwest::Client::new()
+    // One for all events: each client has connections of its own, and a closed
+    // one keeps its port for minutes.
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let mut request = CLIENT
+        .get_or_init(reqwest::Client::new)
         .post(url)
         .timeout(PUBLISH_TIMEOUT)
         .bearer_auth(service_token)
@@ -511,6 +516,8 @@ pub async fn publish_http_with_token(
         }
     })?;
     let status = response.status();
+    // Only an answer that was read to its end leaves the connection usable.
+    let _ = response.bytes().await;
     if !status.is_success() {
         return Err(format!(
             "realtime publish rejected with HTTP {}",
@@ -1151,5 +1158,42 @@ mod tests {
         let json = serde_json::to_string(&env).unwrap();
         assert!(json.contains("eventType"));
         assert!(json.contains("emittedAtUnix"));
+    }
+
+    #[tokio::test]
+    async fn events_share_a_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let opened = Arc::new(AtomicUsize::new(0));
+        let counter = opened.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut part = [0; 4096];
+                    while let Ok(length @ 1..) = stream.read(&mut part).await {
+                        request.extend_from_slice(&part[..length]);
+                        // The event is the last thing in the body.
+                        if request.ends_with(b"}\"}") {
+                            request.clear();
+                            let answer = b"HTTP/1.1 202 Accepted\r\ncontent-length: 2\r\n\r\n{}";
+                            stream.write_all(answer).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let event = make_envelope("FleetDispatched", 1);
+        for _ in 0..5 {
+            let status = publish_http_with_token(&address, "ops.scheduler", &event, "token").await;
+            assert_eq!(status, Ok(202));
+        }
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
     }
 }
