@@ -8,7 +8,11 @@
     const { tokens, scopes, defaultDays, maxDays, maxTokens, serverUrl } = data;
     const text = (key, values) => escapeHtml(t(key, values));
     const date = (unix) => formatDateTime(unix * 1000);
-    const scopeName = (scope) => scopes.find((entry) => entry.scope === scope)?.description || scope;
+    const scopeName = (scope) => assistantScope(scope, scopes.find((entry) => entry.scope === scope)?.description);
+    const box = ({ scope }, index) => `<div class="field field-check"><input id="token-scope-${index}" type="checkbox" name="scope" value="${escapeHtml(scope)}"><label for="token-scope-${index}">${escapeHtml(scopeName(scope))}</label></div>`;
+    const boxes = scopes.map((entry) => [entry, box(entry, scopes.indexOf(entry))]);
+    const reading = boxes.filter(([{ writes }]) => !writes).map(([, html]) => html).join('');
+    const writing = boxes.filter(([{ writes }]) => writes).map(([, html]) => html).join('');
     const usable = tokens.filter((token) => token.usable);
     const card = (token) => `<li class="token"><div><strong dir="auto">${escapeHtml(token.name)}</strong> ${token.usable ? '' : statusChip(t(token.revokedAtUnix ? 'account.assistants.revoked' : 'account.assistants.expired'))}<small>${text('account.assistants.times', { created: date(token.createdAtUnix), expires: date(token.expiresAtUnix) })}</small><small>${token.lastUsedAtUnix ? text('account.assistants.used', { date: date(token.lastUsedAtUnix), client: token.lastClient || t('account.assistants.unknown_client') }) : text('account.assistants.unused')}</small><small>${escapeHtml(token.scopes.map(scopeName).join(' · '))}</small></div>${token.usable ? `<button type="button" class="danger compact-button" data-revoke="${escapeHtml(token.id)}" aria-label="${text('account.assistants.revoke_name', { name: token.name })}">${text('account.assistants.revoke')}</button>` : ''}</li>`;
     const list = (items, empty) => items.length ? `<ul class="plain-list">${items.map(card).join('')}</ul>` : emptyState(empty);
@@ -20,7 +24,8 @@
       <section class="panel"><h2>${text('account.assistants.tokens')}</h2>${list(sorted.filter((token) => !token.clientId), t('account.assistants.no_tokens'))}${FORM_FEEDBACK}</section>
       <section class="panel"><h2>${text('account.assistants.create')}</h2>${usable.length >= maxTokens ? `<p>${text('account.assistants.full', { max: maxTokens })}</p>` : `<form method="post" class="stacked-form" novalidate>
         ${accountField({ id: 'token-name', label: t('account.assistants.name'), hint: t('account.assistants.name_hint'), attributes: 'type="text" name="name" required maxlength="60" autocomplete="off"' })}
-        <fieldset><legend>${text('assistant.scopes')}</legend>${scopes.map(({ scope, description }, index) => `<div class="field field-check"><input id="token-scope-${index}" type="checkbox" name="scope" value="${escapeHtml(scope)}"><label for="token-scope-${index}">${escapeHtml(description)}</label></div>`).join('')}</fieldset>
+        <fieldset><legend>${text('assistant.scopes')}</legend>${reading}</fieldset>
+        ${writing ? `<fieldset><legend>${text('assistant.scopes_write')}</legend><p class="callout" role="note">${text('assistant.write_warning')}</p>${writing}</fieldset>` : ''}
         ${accountField({ id: 'token-days', label: t('account.assistants.days'), hint: t('account.assistants.days_hint', { max: maxDays }), attributes: `type="number" name="days" required min="1" max="${numeric(maxDays)}" value="${numeric(defaultDays)}"` })}
         <button type="submit">${text('account.assistants.create')}</button>${FORM_FEEDBACK}</form>`}</section>
       <section class="panel"><h2>${text('account.assistants.setup')}</h2><ol class="steps"><li>${text('account.assistants.setup_1')}</li><li>${text('account.assistants.setup_2')}${serverUrl ? ` <code>${escapeHtml(serverUrl)}</code>` : ''}</li><li>${text('account.assistants.setup_3')} <code>${escapeHtml('Authorization: Bearer …')}</code></li><li>${text('account.assistants.setup_4')}</li></ol><p>${text('account.assistants.setup_read')} ${text('assistant.data_leaves')}</p><p>${text('account.assistants.setup_end')}</p><p>${text('account.assistants.setup_care')}</p></section>`;

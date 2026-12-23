@@ -95,7 +95,7 @@
   function refundText(answer) {
     const amounts = [['metal', answer.refundedMetal], ['crystal', answer.refundedCrystal], ['deuterium', answer.refundedDeuterium]]
       .filter(([, amount]) => numeric(amount) > 0)
-      .map(([name, amount]) => t('gameplay.amount_of', { amount: numeric(amount), name: RESOURCE_LABELS[name]() }));
+      .map(([name, amount]) => t('gameplay.amount_of', { amount: numeric(amount), name: resourceName(name) }));
     return amounts.length ? t('gameplay.cancelled_refund', { amounts: listFormat.format(amounts) }) : t('gameplay.cancelled_free');
   }
   const listFormat = new Intl.ListFormat(language, { type: 'conjunction' });
@@ -167,7 +167,7 @@
       const total = () => {
         const count = Math.floor(numeric(input.value));
         feedback(form, count > 0 ? t('gameplay.order_total', {
-          price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: RESOURCE_LABELS[name]() }))),
+          price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: resourceName(name) }))),
           time: formatDuration(option.buildTimeSeconds * count)
         }) : '');
       };

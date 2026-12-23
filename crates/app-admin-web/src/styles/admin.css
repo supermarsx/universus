@@ -31,7 +31,7 @@
 @media (max-width: 47.9rem) {
   .admin .deck { flex-wrap: nowrap; }
   .admin .deck > .brand { display: inline-flex; min-height: 3.25rem; padding-inline: .9rem 0; }
-  .brand small { font-size: var(--text-xs, .75rem); }
+  .brand small { font-size: var(--text-xs, .75rem); font-stretch: 82%; }
   /* There may be fewer tabs than on the player site. */
   .admin .tab-bar ul { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 }
@@ -85,7 +85,7 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .tool-list > :is(.toolbar, p) { margin-block-start: var(--space-3); }
 .admin [data-report] .form-feedback:empty { min-height: 0; }
 @media (max-width: 47.9rem) {
-  .admin table.stack td:has(> .row-actions) { grid-column: 1 / -1; }
+  .admin table.stack td:has(> .row-actions), .admin table.stack td:has(> code) { grid-column: 1 / -1; }
   .admin .toolbar label, .admin .toolbar .field { width: 100%; }
   .admin .panel-heading > .button-row { width: 100%; }
 }

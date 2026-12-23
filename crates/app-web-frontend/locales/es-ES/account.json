@@ -317,6 +317,7 @@
   "account.privacy.restrict_confirm": "Se cierra tu sesión en todas partes y no puedes jugar. Al iniciar sesión verás solo esta página.",
   "account.privacy.erase": "Suprimir tu cuenta",
   "account.privacy.erase_text": "Borramos tu cuenta y lo que tenemos sobre ti. Hay un plazo de espera en el que puedes cancelar. Después, nadie puede recuperarla. Los mensajes que has enviado se quedan con los jugadores que los recibieron y aparecen como de un jugador eliminado. Los registros de pagos se conservan el tiempo que exige la ley.",
+  "account.privacy.backups": "Nuestras copias de seguridad cifradas siguen conteniendo tus datos hasta que también se borran. Tiempo que guardamos una copia, en días: {days}. Si alguna vez tenemos que restaurar una, volvemos a borrar tu cuenta.",
   "account.privacy.erase_provider": "Lo confirmas iniciando sesión una vez más en tu proveedor.",
   "account.privacy.erase_do": "Suprimir cuenta",
   "account.privacy.erase_title": "¿Suprimir tu cuenta?",

@@ -54,6 +54,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/account/phone", ActorPolicy::Player),
     rule!("DELETE", "/api/account/phone", ActorPolicy::Player),
     rule!("POST", "/api/account/phone/verify", ActorPolicy::Player),
+    rule!("GET", "/api/account/language", ActorPolicy::Player),
     rule!("PUT", "/api/account/language", ActorPolicy::Player),
 ];
 
@@ -70,6 +71,7 @@ pub fn router() -> Router {
         .route("/api/account/phone", post(request_code_handler))
         .route("/api/account/phone", delete(remove_phone_handler))
         .route("/api/account/phone/verify", post(verify_code_handler))
+        .route("/api/account/language", get(saved_language_handler))
         .route("/api/account/language", put(language_handler))
         .layer(DefaultBodyLimit::max(MAX_REPORT_BYTES))
 }
@@ -570,7 +572,20 @@ struct LanguageRequest {
     language: String,
 }
 
-/// The language of emails and SMS. The pages use a cookie of the site.
+/// `null` until one is saved: the site then saves the one it shows.
+async fn saved_language_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Handled {
+    let language = connected(database)?
+        .account_language(account_id(&user)?)
+        .await
+        .map_err(failed)?;
+    Ok(success(serde_json::json!({"language": language})))
+}
+
+/// The language of emails and SMS. The pages use a cookie of the site, which
+/// follows this one on other devices.
 async fn language_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,

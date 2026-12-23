@@ -22,7 +22,7 @@ use tokio_postgres::Transaction;
 use super::{
     alliance_setting, lock_actor,
     members::{check_command_id, found, invalid},
-    members_with_right, tell, AllianceError, AllianceResult, Notice,
+    members_with_right, tell_with, AllianceError, AllianceResult, Notice,
 };
 use crate::fleet::arrival::set_fleet_cargo;
 use crate::fleet::config::load_fleet_server_config;
@@ -408,7 +408,7 @@ pub(super) async fn pay_out(
             None,
         )
         .await?;
-        tell(
+        tell_with(
             transaction,
             &[user_id],
             &Notice {
@@ -421,6 +421,9 @@ pub(super) async fn pay_out(
                 ),
                 alliance_id,
             },
+            serde_json::json!({
+                "metal": amounts[0], "crystal": amounts[1], "deuterium": amounts[2]
+            }),
         )
         .await?;
     }

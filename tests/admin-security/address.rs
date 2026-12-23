@@ -107,7 +107,7 @@ async fn a_wrong_address_is_any_unknown_page() {
         ] {
             let status = stack.open(site, &path).await;
             let text = stack.send(site, Method::GET, &path, &[], None).await;
-            assert!(!text.text().await.unwrap().contains("Staff sign-in"));
+            assert!(!text.text().await.unwrap().contains("Staff login"));
             assert_ne!(status, StatusCode::UNAUTHORIZED, "{path}");
         }
         assert_eq!(
@@ -424,7 +424,7 @@ async fn a_replaced_address_ends_links_pages_and_sessions_at_once() {
                 .insert("universus_staff".into(), token.clone());
             let (status, page) = wait_for_sign_in(&stack, &browser).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
-            assert!(page.contains("Staff sign-in"));
+            assert!(page.contains("Staff login"));
         }
     }
     // And the way in again.

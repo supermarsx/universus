@@ -55,10 +55,12 @@
     if (first < 0) return t('shell.unit.second', { n: 0 });
     return parts.slice(first, first + 3).map(([amount, unit]) => t(unit, { n: amount })).join(' ');
   };
-  const pretty = (value) => String(value ?? '')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/[_-]+/g, ' ')
-    .replace(/^./, (character) => character.toUpperCase());
+  /** A code of the server in words: its name from the texts, if there is one (`name.metal_mine`), or the code itself. */
+  const pretty = (value) => {
+    const words = String(value ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+    const name = texts[`name.${words.toLowerCase().replace(/ /g, '_').replace(/^armor_/, 'armour_')}`];
+    return typeof name === 'string' ? name : words.replace(/^./, (character) => character.toUpperCase());
+  };
 
   /** Longer than the site waits for the gateway, so its answer comes first. */
   const REQUEST_TIMEOUT = 25000;
@@ -91,17 +93,29 @@
     leaveSession(`/login?ended=1&next=${encodeURIComponent(here)}`);
   }
 
+  /** The reasons that the game itself gives are in the texts. What a person wrote stays as it is. */
+  function banReason(reason) {
+    const [, check] = /^Automatic check: (.+)$/.exec(reason) || [];
+    const key = check && `shell.ban_reason.${check.toLowerCase().replace(/[^a-z]+/g, '_')}`;
+    return texts[key] ? t(key) : reason;
+  }
+
   /** Why an account is banned, and until when: only told after the password. */
   function banText({ reason, endsAtUnix }) {
     const until = endsAtUnix
       ? t('shell.error.account_banned_until', { until: formatDateTime(endsAtUnix * 1000) })
       : t('shell.error.account_banned_for_good');
-    return reason ? `${until} ${t('shell.error.account_banned_reason', { reason })}` : until;
+    return reason ? `${until} ${t('shell.error.account_banned_reason', { reason: banReason(reason) })}` : until;
   }
 
-  /** `{ metal: 5 }` as "5 Metal". */
+  /** A resource inside a sentence: German writes nouns large, the others do not. Dark Matter is a name. */
+  const resourceName = (name) => {
+    const label = RESOURCE_LABELS[name]?.() ?? name;
+    return language.startsWith('de') || name === 'darkMatter' ? label : label.toLocaleLowerCase(language);
+  };
+  /** `{ metal: 5 }` as "5 metal". */
   const amountsText = (amounts) => listFormat.format(Object.entries(amounts || {})
-    .map(([name, amount]) => `${formatNumber(amount)} ${RESOURCE_LABELS[name]?.() ?? name}`));
+    .map(([name, amount]) => `${formatNumber(amount)} ${resourceName(name)}`));
 
   /** A refusal of the rules, from its code and the facts beside it. */
   function refusalText(code, facts) {

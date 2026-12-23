@@ -69,6 +69,9 @@ struct RegisterRequest {
     /// The first open universe if absent.
     #[serde(default, alias = "universeId")]
     universe_id: Option<i64>,
+    /// The language of the page, for the first emails.
+    #[serde(default)]
+    language: Option<String>,
     #[serde(flatten)]
     terms: TermsAnswer,
     #[serde(default)]
@@ -506,6 +509,7 @@ async fn register_handler(
         password: Some(input.password),
         device_label: input.device_label,
         universe_id: input.universe_id,
+        language: input.language,
         terms: input.terms,
         challenge: input.challenge,
         provider: None,
@@ -528,6 +532,7 @@ pub(super) struct SignUp {
     pub(super) password: Option<String>,
     pub(super) device_label: Option<String>,
     pub(super) universe_id: Option<i64>,
+    pub(super) language: Option<String>,
     pub(super) terms: TermsAnswer,
     pub(super) challenge: Option<ChallengeAnswer>,
     pub(super) provider: Option<ProviderRegistration>,
@@ -641,6 +646,7 @@ pub(super) async fn register(
             }
             RegistrationError::Repository(error) => repository_error(error),
         })?;
+    save_language(&accounts, &account.id, input.language.as_deref()).await;
     // Queues nothing if the provider has verified the address.
     let verification_queued = queue_first_verification(&accounts, &account.id).await;
     let mut origin = SessionOrigin::new(&security, client.as_deref(), headers, &account);
@@ -648,6 +654,22 @@ pub(super) async fn register(
     origin.verification_queued = verification_queued;
     let response = create_session_payload(&accounts, &account, &security, origin).await;
     Ok((account, response))
+}
+
+/// The language of the first emails. Without it, or if saving it fails, they are
+/// in English, and the site saves it again when the player comes in.
+async fn save_language(accounts: &AccountRepository, account_id: &str, language: Option<&str>) {
+    let offered = platform_messages::LANGUAGES
+        .into_iter()
+        .find(|offered| Some(*offered) == language);
+    let (Some(language), Ok(database), Ok(user_id)) =
+        (offered, accounts.durable(), account_id.parse())
+    else {
+        return;
+    };
+    if let Err(error) = database.set_account_language(user_id, language).await {
+        tracing::error!(%error, "the language of a new account could not be saved");
+    }
 }
 
 /// The account exists by now, so a failure here must not look like a failed

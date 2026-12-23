@@ -315,6 +315,7 @@
   "account.privacy.restrict_confirm": "Du wirst überall abgemeldet und kannst nicht spielen. Nach der Anmeldung siehst du nur diese Seite.",
   "account.privacy.erase": "Dein Konto löschen",
   "account.privacy.erase_text": "Wir löschen dein Konto und was wir über dich gespeichert haben. Es gibt eine Wartezeit, in der du abbrechen kannst. Danach kann es niemand wiederherstellen. Nachrichten, die du gesendet hast, bleiben bei den Spielern, die sie erhalten haben, und werden als Nachrichten eines gelöschten Spielers angezeigt. Zahlungsunterlagen werden so lange aufbewahrt, wie das Gesetz es verlangt.",
+  "account.privacy.backups": "Unsere verschlüsselten Sicherungskopien enthalten deine Daten noch, bis auch sie gelöscht werden. So lange bewahren wir eine Sicherungskopie auf, in Tagen: {days}. Falls wir je eine wiederherstellen müssen, löschen wir dein Konto erneut.",
   "account.privacy.erase_provider": "Du bestätigst das, indem du dich noch einmal bei deinem Anbieter anmeldest.",
   "account.privacy.erase_do": "Konto löschen",
   "account.privacy.erase_title": "Dein Konto löschen?",

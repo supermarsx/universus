@@ -10,7 +10,7 @@
   "assistant.scopes_write": "O que pode fazer em teu nome",
   "assistant.write_warning": "Assinala estas opções apenas se a aplicação deve agir por ti. Tudo o que ela fizer conta como feito por ti, não pode ser desfeito e fica marcado como feito por uma aplicação. Textos de outros jogadores podem tentar enganar a aplicação.",
   "assistant.never": "Nunca vê o teu endereço de e-mail, a tua palavra-passe nem os teus pagamentos, e não pode comprar nada.",
-  "assistant.data_leaves": "Tudo o que ela lê é enviado à empresa que gere a aplicação, que o trata segundo as suas próprias regras. Isso inclui as mensagens que outros jogadores te enviaram, se as assinalares.",
+  "assistant.data_leaves": "Tudo o que for lido é enviado à empresa que gere a aplicação, que o trata segundo as suas próprias regras. Isso inclui as mensagens que outros jogadores te enviaram, se as assinalares.",
   "assistant.ends": "O acesso termina, o mais tardar, ao fim de 90 dias, e logo que mudes a palavra-passe.",
   "assistant.allow": "Permitir",
   "assistant.refuse": "Não permitir",

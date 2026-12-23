@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { findsPlanted, plantFaults, textFaults } from '../support/text-layout.mjs';
 
 const { mode: MODE, base: BASE, game: GAME, password: PASSWORD, people: PEOPLE } = JSON.parse(process.env.SETUP);
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -778,7 +779,7 @@ scene('key as a picture', async () => {
   await page.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!String(a[0]).endsWith('/enrolment'))return r;const b=await r.json();window.sentQr=!!b.data.qr;b.data.qr||={size:29,path:'M4 4h7v1h-7zM4 5h1v5h-1z'};return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
   await page.fill({ '#email': 'quinn@example.test', '#password': PASSWORD });
   await page.key('Enter');
-  check('staff must turn on a second factor', await page.heading('Turn on two-step sign-in'), await page.text());
+  check('staff must turn on a second factor', await page.heading('Turn on two-step login'), await page.text());
   // A key pressed before the script listens would do nothing.
   await page.ready();
   await page.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!String(a[0]).endsWith('/enrolment'))return r;const b=await r.json();window.sentQr=!!b.data.qr;b.data.qr||={size:29,path:'M4 4h7v1h-7zM4 5h1v5h-1z'};return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
@@ -788,6 +789,59 @@ scene('key as a picture', async () => {
   if (!await page.js('window.sentQr')) console.log('skip', `${MODE}: the gateway sends no squares yet; only the drawing was checked`);
   await page.look('enrolment with picture');
   check('no request leaves for another service', page.requests.every((request) => request.url.startsWith(new URL(BASE).origin) || request.url === 'about:blank'), page.requests.map((request) => request.url));
+});
+
+// The last one, so that the lists hold what the scenes before it made. The
+// pages are the same on both ports, and all of them in five languages take
+// minutes: one port is enough.
+scene('languages', async () => {
+  if (!MODE.startsWith('own')) return;
+  const page = await as('Boss');
+  const faults = async () => { await page.cdp('Page.bringToFront'); await sleep(150); return page.js(`(${textFaults})()`); };
+  await page.open('');
+  await page.js(`(${plantFaults})()`);
+  const planted = await faults();
+  check('the look at the texts sees planted faults', findsPlanted(planted), planted);
+  // A finding of the kind whose explanation the service writes in English.
+  await sql(`WITH opened AS (
+      INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Dora}) RETURNING id)
+    INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until, case_id)
+      SELECT 1, ${id.Dora}, 'hidden_automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "On 5 days it gave 60 orders without ever loading the page.", "signs": ["ordersWithoutPage", "pausesWithLimits"], "independentSources": 2, "weight": 3, "actions": 412}', now(), id FROM opened`);
+  const hidden = await sql(`SELECT max(id) FROM moderation_cases WHERE accused_id = ${id.Dora} AND subject_kind = 'anticheat'`);
+  const said = {
+    'de-DE': ['Verstecktes automatisiertes Spielen', 'deshalb muss ein Mensch nachsehen', 'Befehle, ohne die Seite dafür zu laden', 'Unabhängige Quellen'],
+    'pt-PT': ['Jogo automatizado escondido', 'por isso uma pessoa tem de ver', 'Ordens sem carregar a página respetiva', 'Fontes independentes']
+  };
+  for (const tag of ['de-DE', 'pt-PT', 'es-ES', 'fr-FR', 'it-IT']) {
+    await page.open('');
+    await page.js(`(document.querySelector('[data-language="${tag}"]').click(),1)`);
+    check(`${tag} can be chosen`, await page.until(`document.documentElement.lang==='${tag}'`));
+    await page.ready();
+    const addresses = await page.js("[...document.querySelectorAll('.rail a')].map(a=>a.getAttribute('href'))");
+    check(`${tag}: the navigation is there`, addresses.length > 10, addresses);
+    for (const address of [...addresses, `/${SLUG}/anticheat?case=${hidden}`]) {
+      await page.go(new URL(address, BASE).href);
+      if (address.includes('?case=')) {
+        for (const words of said[tag] || []) check(`${tag}: a finding is explained`, await page.says(words), [words, await page.text()]);
+      }
+      const name =`${tag} ${address.slice(SLUG.length + 1) || '/overview'}`;
+      for (const [device, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+        await page.size(width, height, width < 500);
+        const seen = await faults();
+        check(`${name}, ${device}: every text has its place`, seen.length === 0, seen);
+        const raw = await page.js(String.raw`(document.body.innerText.match(/\{\w+\}|\b(?:admin|overview|security|people|configuration|shell)\.[a-z_]+\.[a-z_.]+/g)||[]).slice(0,5)`);
+        check(`${name}, ${device}: no key instead of a text`, raw.length === 0, raw);
+        if (SHOTS && ['de-DE', 'pt-PT'].includes(tag)) {
+          await page.size(width, Math.max(height, await page.js('Math.min(5000,document.documentElement.scrollHeight)')), width < 500);
+          await sleep(120);
+          const { data } = await page.cdp('Page.captureScreenshot', { format: 'png' });
+          fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(/[ /?=]+/g, '-')}-${device}.png`), Buffer.from(data, 'base64'));
+        }
+      }
+      await page.size(1440, 900);
+    }
+  }
 });
 
 try {

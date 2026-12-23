@@ -10,7 +10,7 @@
   "assistant.scopes_write": "Was sie in deinem Namen tun darf",
   "assistant.write_warning": "Setze hier nur Häkchen, wenn die App für dich handeln soll. Alles, was sie tut, gilt als von dir getan, lässt sich nicht zurücknehmen und wird als Handlung einer App gekennzeichnet. Texte anderer Spieler könnten versuchen, die App in die Irre zu führen.",
   "assistant.never": "Deine E-Mail-Adresse, dein Passwort und deine Zahlungen sieht sie nie, und sie kann nichts kaufen.",
-  "assistant.data_leaves": "Alles, was sie liest, geht an das Unternehmen, das die App betreibt. Es geht damit nach seinen eigenen Regeln um. Dazu gehören auch Nachrichten, die andere Spieler dir geschickt haben, wenn du das Häkchen dafür setzt.",
+  "assistant.data_leaves": "Alles, was dabei gelesen wird, geht an das Unternehmen, das die App betreibt. Es geht damit nach seinen eigenen Regeln um. Dazu gehören auch Nachrichten, die andere Spieler dir geschickt haben, wenn du das Häkchen dafür setzt.",
   "assistant.ends": "Der Zugriff endet spätestens nach 90 Tagen und sobald du dein Passwort änderst.",
   "assistant.allow": "Erlauben",
   "assistant.refuse": "Nicht erlauben",

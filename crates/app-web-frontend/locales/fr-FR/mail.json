@@ -103,7 +103,7 @@
   "mail.notice.other.subject": "Nouvelle notification",
   "mail.notice.other.text": "Vous avez une nouvelle notification.",
   "mail.unsubscribe.title": "Arrêter les e-mails du jeu",
-  "mail.unsubscribe.text": "Plus d’e-mails sur les attaques, les messages et les autres événements du jeu. Vous recevrez toujours les messages sur la sécurité de votre compte et les reçus.",
+  "mail.unsubscribe.text": "Vous ne recevrez plus d’e-mails sur les attaques, les messages et les autres événements du jeu. Vous recevrez toujours les messages sur la sécurité de votre compte et les reçus.",
   "mail.unsubscribe.button": "Arrêter ces e-mails",
   "mail.unsubscribe.done": "C’est fait. Vous ne recevrez plus d’e-mails du jeu. Vous pouvez les réactiver sur la page de votre compte.",
   "mail.unsubscribe.invalid": "Ce lien est incomplet ou n’est pas valable.",

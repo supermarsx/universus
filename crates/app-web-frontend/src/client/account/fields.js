@@ -46,6 +46,9 @@
     }));
   }
 
+  /** What an assistant may do with `empire:read`, in the language of the player. */
+  const assistantScope = (scope, description) => named(`assistant.scope.${scope.replace(':', '_')}`, description || scope);
+
   /** Puts a text on the clipboard, or says that the browser did not allow it. */
   async function copyText(text) {
     try {

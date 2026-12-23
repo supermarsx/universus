@@ -454,6 +454,31 @@ async fn password_change_ends_the_other_sessions_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_language_of_the_page_is_that_of_the_first_mail() {
+    let site = Site::open().await;
+    let sign_up = |name: &'static str, language: Value| {
+        let mut body =
+            platform_testkit::sign_up_body(name, &format!("{name}@example.test"), PASSWORD);
+        body["language"] = language;
+        site.post("/api/auth/register", None, body)
+    };
+    let alice = sign_up("Alice", json!("pt-PT")).await;
+    assert_eq!(alice.status, StatusCode::OK, "{}", alice.body);
+    // A language without mails is no reason to turn anybody away.
+    let bobby = sign_up("Bobby", json!("xx")).await;
+    assert_eq!(bobby.status, StatusCode::OK, "{}", bobby.body);
+
+    let site = &site;
+    let saved = |token: String| async move {
+        let answer = site.get("/api/account/language", &token).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        answer.body["data"]["language"].clone()
+    };
+    assert_eq!(saved(alice.access()).await, "pt-PT");
+    assert_eq!(saved(bobby.access()).await, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn addresses_are_verified_changed_and_restored_by_link() {
     let site = Site::open().await;
     let registered = site.register("Alice").await;

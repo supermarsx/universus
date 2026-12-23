@@ -618,7 +618,11 @@ mod tests {
             &key(),
         )
         .unwrap();
-        assert!(mail.text.contains("15.000 Dunkle Materie"), "{}", *mail.text);
+        assert!(
+            mail.text.contains("15.000 Dunkle Materie"),
+            "{}",
+            *mail.text
+        );
         assert!(mail.text.contains("99,99\u{a0}EUR"), "{}", *mail.text);
     }
 }

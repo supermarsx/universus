@@ -5,14 +5,13 @@ use axum::extract::{ConnectInfo, MatchedPath};
 use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::{Json, RequestExt};
+use axum::RequestExt;
 use platform_auth::{LiveSession, SessionLookup};
 use platform_db::{StaffActor, StaffError};
-use serde::Serialize;
 
 use crate::accounts::AccountRepository;
 use crate::auth_guard::{refusal, shard_accounts, BearerToken, RefusalCode};
-use crate::response::{service_unavailable, Rejection};
+use crate::response::{refused, service_unavailable, Rejection};
 use crate::routes::staff_view::{is_view, view_refusal, STAFF_ADMISSION_PATH, VIEW_HEADER};
 use crate::routes::POLICY_GROUPS;
 
@@ -130,12 +129,6 @@ impl ActorRole {
     fn is_admin(self) -> bool {
         matches!(self, Self::Admin | Self::SuperAdmin)
     }
-}
-
-#[derive(Serialize)]
-struct AuthorizationError {
-    success: bool,
-    error: &'static str,
 }
 
 pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<Body>) -> Response {
@@ -496,14 +489,7 @@ pub fn effective_numeric_user_id(
 }
 
 fn authorization_response(status: StatusCode, error: &'static str) -> Response {
-    (
-        status,
-        Json(AuthorizationError {
-            success: false,
-            error,
-        }),
-    )
-        .into_response()
+    refused(status, error)
 }
 
 #[cfg(test)]

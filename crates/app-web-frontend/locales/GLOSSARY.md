@@ -241,11 +241,16 @@ Do not guess the player's gender. pt "Sessão iniciada", not "Estás ligado"; es
 
 ## Words for the admin site
 
-Prepared for the pages that are still to come. The staff site uses the same words as above, and these.
+The staff site uses the same words as above, and these. Ships, buildings, technologies, missions and
+notifications take their names there from the texts of the player site.
 
 | en-US | pt-PT | es-ES | fr-FR | de-DE | it-IT |
 |---|---|---|---|---|---|
 | role | função | rol | rôle | Rolle | ruolo |
+| game master | mestre de jogo | director de juego | maître de jeu | Spielleiter | master di gioco |
+| senior (game master, moderator) | principal | principal | principal | leitend | capo |
+| auditor | auditor | auditor | auditeur | Prüfer | revisore |
+| appeal, as a heading | recursos de banimentos | recursos de suspensiones | recours | Einsprüche | ricorsi |
 | permission | permissão | permiso | autorisation | Berechtigung | permesso |
 | scope (universes a role covers) | âmbito | ámbito | périmètre | Geltungsbereich | ambito |
 | approval by a second person | aprovação por uma segunda pessoa | aprobación por otra persona | approbation par une seconde personne | Freigabe durch eine zweite Person | approvazione di una seconda persona |

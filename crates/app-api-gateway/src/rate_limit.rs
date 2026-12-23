@@ -26,7 +26,7 @@ use platform_policy::{Limit, RateLimiter};
 use serde_json::{json, Value};
 
 use crate::accounts::AccountRepository;
-use crate::response::service_unavailable;
+use crate::response::{refused, service_unavailable};
 
 /// SEC-007. Routes with another need set their own limit.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -346,11 +346,10 @@ pub async fn enforce_rate_limits(mut request: Request<Body>, next: Next<Body>) -
         .get(header::CONTENT_LENGTH)
         .and_then(|length| length.to_str().ok()?.parse::<usize>().ok());
     if declared.is_some_and(|length| length > MAX_BODY_BYTES) {
-        return (
+        return refused(
             StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({"success": false, "error": "The request is larger than 1 MiB"})),
-        )
-            .into_response();
+            "The request is larger than 1 MiB",
+        );
     }
     let Some(limits) = request.extensions().get::<RateLimits>().cloned() else {
         tracing::error!("the router has no rate limits");

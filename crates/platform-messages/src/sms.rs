@@ -8,9 +8,8 @@ use crate::{language, phone_code, Unwritable};
 /// could hold links, and rare letters double the price.
 pub fn write_sms(delivery: &Delivery, code_key: &ActionTokenKey) -> Result<String, Unwritable> {
     let texts = language(delivery.language.as_deref());
-    let subject = |notice_type: &str| {
-        cheap_letters(texts.text(&notice_key(texts, notice_type, "subject")))
-    };
+    let subject =
+        |notice_type: &str| cheap_letters(texts.text(&notice_key(texts, notice_type, "subject")));
     Ok(match &delivery.content {
         DeliveryContent::PhoneCode { event_id } => texts.format(
             "sms.phone_code",

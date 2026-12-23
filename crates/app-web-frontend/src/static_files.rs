@@ -51,8 +51,11 @@ impl StaticFiles {
         let file = format!("{stem}.{:016x}.{extension}", hasher.finish());
         self.urls
             .insert(name.to_string(), format!("{PREFIX}{file}"));
+        #[cfg(debug_assertions)]
         let developer =
             name == "gallery.js" || name == format!("text-{}.js", i18n::PSEUDO_TAG).as_str();
+        #[cfg(not(debug_assertions))]
+        let developer = false;
         self.files.insert(
             file,
             StaticFile {
@@ -87,6 +90,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
     files.add("site.js", client::CLIENT_JS.as_bytes());
+    #[cfg(debug_assertions)]
     files.add("gallery.js", client::GALLERY_JS.as_bytes());
     for (tag, script) in i18n::scripts() {
         files.add(&format!("text-{tag}.js"), script.into_bytes());

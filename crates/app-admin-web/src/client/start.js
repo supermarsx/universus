@@ -14,12 +14,22 @@
     return true;
   }
 
+  /** Saves the language and opens the same page in it. */
+  async function chooseLanguage(tag) {
+    try {
+      const response = await fetch(`${apiPrefix}/language/${tag}`, { method: 'POST', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(t('admin.language_failed'));
+      window.location.reload();
+    } catch (_) { notify({ text: t('admin.language_failed'), tone: 'danger' }); }
+  }
+
   function start() {
     $$('[data-popover]').forEach((button) => wirePopover(button));
     $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
     $$('[data-sign-out]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, signOut)));
     const lockButton = $('#lock-button');
     lockButton?.addEventListener('click', () => withButtonLock(lockButton, lock));
+    $$('[data-language]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, () => chooseLanguage(button.dataset.language))));
     $('[data-reload]')?.addEventListener('click', () => window.location.reload());
     wireSteps();
     const root = $('[data-view]');

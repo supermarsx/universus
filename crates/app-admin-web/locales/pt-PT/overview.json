@@ -1,0 +1,98 @@
+{
+  "overview.view": "Estás a ver o jogo de um jogador até {time}:",
+  "overview.waiting.anticheat": {
+    "one": "caso antibatota para verificar",
+    "many": "de casos antibatota para verificar",
+    "other": "casos antibatota para verificar"
+  },
+  "overview.waiting.cases": {
+    "one": "denúncia para verificar",
+    "many": "de denúncias para verificar",
+    "other": "denúncias para verificar"
+  },
+  "overview.waiting.appeals": {
+    "one": "recurso de banimento para decidir",
+    "many": "de recursos de banimentos para decidir",
+    "other": "recursos de banimentos para decidir"
+  },
+  "overview.waiting.privacy": {
+    "one": "pedido de privacidade para decidir",
+    "many": "de pedidos de privacidade para decidir",
+    "other": "pedidos de privacidade para decidir"
+  },
+  "overview.waiting.approvals": {
+    "one": "alteração para aprovar",
+    "many": "de alterações para aprovar",
+    "other": "alterações para aprovar"
+  },
+  "overview.waiting.delayed": {
+    "one": "ordem atrasada",
+    "many": "de ordens atrasadas",
+    "other": "ordens atrasadas"
+  },
+  "overview.waiting.refunds": {
+    "one": "ordem falhada para reembolsar",
+    "many": "de ordens falhadas para reembolsar",
+    "other": "ordens falhadas para reembolsar"
+  },
+  "overview.title": "Visão geral",
+  "overview.loading": "A carregar números",
+  "overview.no_figures": "As tuas funções não incluem os números do jogo. As tuas páginas estão no menu.",
+  "overview.attention": "Precisa de atenção",
+  "overview.all_clear": "Nada precisa de atenção.",
+  "overview.refresh": "Atualizar",
+  "overview.as_of": "Dados de {time}",
+  "overview.problem.incidents": {
+    "one": "incidente em aberto",
+    "many": "de incidentes em aberto",
+    "other": "incidentes em aberto"
+  },
+  "overview.problem.tasks_failed": {
+    "one": "tarefa em segundo plano falhou",
+    "many": "de tarefas em segundo plano falharam",
+    "other": "tarefas em segundo plano falharam"
+  },
+  "overview.problem.tasks_overdue": {
+    "one": "tarefa em segundo plano está atrasada",
+    "many": "de tarefas em segundo plano estão atrasadas",
+    "other": "tarefas em segundo plano estão atrasadas"
+  },
+  "overview.problem.fleets_stuck": {
+    "one": "frota está presa",
+    "many": "de frotas estão presas",
+    "other": "frotas estão presas"
+  },
+  "overview.problem.fleets_overdue": {
+    "one": "frota já devia ter chegado",
+    "many": "de frotas já deviam ter chegado",
+    "other": "frotas já deviam ter chegado"
+  },
+  "overview.problem.mail_dead": {
+    "one": "mensagem não foi entregue",
+    "many": "de mensagens não foram entregues",
+    "other": "mensagens não foram entregues"
+  },
+  "overview.problem.orders_overdue": {
+    "one": "ordem de construção está atrasada",
+    "many": "de ordens de construção estão atrasadas",
+    "other": "ordens de construção estão atrasadas"
+  },
+  "overview.problem.cases": {
+    "one": "caso em aberto",
+    "many": "de casos em aberto",
+    "other": "casos em aberto"
+  },
+  "overview.players": "Jogadores",
+  "overview.players.all": "Contas",
+  "overview.players.online": "Online agora",
+  "overview.players.active": "Ativos hoje",
+  "overview.players.new": "Novos hoje",
+  "overview.players.banned": "Banidos",
+  "overview.game": "Jogo",
+  "overview.game.planets": "Colónias",
+  "overview.game.fleets": "Frotas em voo",
+  "overview.work": "Em curso",
+  "overview.work.tasks": "Tarefas em segundo plano à espera",
+  "overview.work.mail": "Mensagens à espera",
+  "overview.work.orders": "Ordens de construção"
+}
