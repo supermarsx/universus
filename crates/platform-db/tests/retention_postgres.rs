@@ -370,7 +370,8 @@ async fn a_million_old_rows_do_not_hold_up_a_fleet() {
         async move { run(&database, "one").await }
     });
 
-    let mut slowest = Duration::ZERO;
+    // How many steps fit in depends on how fast the rows go. Each is measured.
+    let mut steps = Vec::new();
     let mut flights = 0;
     while !deletion.is_finished() {
         let command = format!("flight-{flights:06}");
@@ -379,7 +380,7 @@ async fn a_million_old_rows_do_not_hold_up_a_fleet() {
             .launch(world.mission(&command, "transport", "planet", &[("small_cargo", 1)]))
             .await
             .unwrap();
-        slowest = slowest.max(started.elapsed());
+        steps.push(started.elapsed());
         assert_eq!(fleet.status, "outbound");
         world.make_due().await;
         // From the moment at which it is due until its arrival is on record,
@@ -390,18 +391,25 @@ async fn a_million_old_rows_do_not_hold_up_a_fleet() {
             .await
             .unwrap();
         assert_eq!(result.arrivals, 1, "{result:?}");
-        slowest = slowest.max(due.elapsed());
+        steps.push(due.elapsed());
         flights += 1;
         world.make_due().await;
-        database
+        let home = std::time::Instant::now();
+        let result = database
             .process_due_fleet_missions("fleets", 10, 30)
             .await
             .unwrap();
+        assert_eq!(result.returns, 1, "{result:?}");
+        steps.push(home.elapsed());
     }
     let removed = deletion.await.unwrap();
-    println!("{removed} rows went during {flights} flights; the slowest step took {slowest:?}");
+    let slowest = steps.iter().max().copied().unwrap_or_default();
+    println!(
+        "{removed} rows went during {} steps of {flights} flights; the slowest took {slowest:?}",
+        steps.len()
+    );
     assert!(removed >= 1_000_000, "{removed}");
-    assert!(flights >= 20, "{flights}");
+    assert!(steps.len() >= 20, "too few to judge: {}", steps.len());
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
 }
 

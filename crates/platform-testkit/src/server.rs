@@ -170,7 +170,7 @@ impl TestServer {
             )
             .await
         })?;
-        self.migrate_blocking(TEMPLATE, None)?;
+        self.migrate_blocking(TEMPLATE, None, &[])?;
         run_isolated(async {
             let admin = self.connect("postgres").await?;
             execute(
@@ -201,14 +201,21 @@ impl TestServer {
         Ok(())
     }
 
-    /// Run the real `migrate-db.sh`, optionally stopping after `last_version`,
-    /// then check that every step on disk was recorded.
-    pub(crate) fn migrate_blocking(&self, database: &str, last_version: Option<u32>) -> Result<()> {
+    /// Run the real `migrate-db.sh`, optionally stopping after `last_version`
+    /// and as if the steps of `absent` did not exist yet, then check that every
+    /// other step on disk was recorded.
+    pub(crate) fn migrate_blocking(
+        &self,
+        database: &str,
+        last_version: Option<u32>,
+        absent: &[u32],
+    ) -> Result<()> {
         let last = last_version.unwrap_or(u32::MAX);
         const SELECT_AND_RUN: &str = r#"set -eu
             selected=$(mktemp -d)
             for file in /universus/sql/steps/*.sql; do
                 name=${file##*/}
+                case " $2 " in *" ${name%%_*} "*) continue ;; esac
                 if [ "${name%%_*}" -le "$1" ]; then ln -s "$file" "$selected/$name"; fi
             done
             status=0
@@ -227,12 +234,17 @@ impl TestServer {
             SELECT_AND_RUN,
             "sh",
             &last.to_string(),
+            &absent
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
         ])
         .map_err(|error| format!("migrate-db.sh on {database}: {error}"))?;
 
         let expected = migrations::steps_on_disk()
             .into_iter()
-            .filter(|(version, _)| *version <= last)
+            .filter(|(version, _)| *version <= last && !absent.contains(version))
             .map(|(_, name)| name)
             .collect::<Vec<_>>();
         let applied = run_isolated(async {

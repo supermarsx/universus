@@ -1,13 +1,19 @@
 //! The figures for Prometheus and the admin overview, and what readiness says
 //! about a database (OPS-002, OPS-003, ADM-018).
 
-use platform_db::{AccountCreateInput, Database, OperationFigures, SCHEMA_VERSION};
+use platform_db::{AccountCreateInput, Database, OperationFigures, SCHEMA_STEPS, SCHEMA_VERSION};
 use platform_testkit::{migrations::steps_on_disk, TestDatabase};
 use tokio_postgres::Client;
 
 #[test]
 fn the_schema_version_is_the_newest_step() {
-    let newest = steps_on_disk()
+    let steps = steps_on_disk();
+    assert_eq!(
+        usize::try_from(SCHEMA_STEPS).unwrap(),
+        steps.len(),
+        "set SCHEMA_STEPS in crates/platform-db/src/monitoring.rs to the number of steps"
+    );
+    let newest = steps
         .into_iter()
         .map(|(version, _)| version)
         .max()

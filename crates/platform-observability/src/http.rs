@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::time::Instant;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::MatchedPath;
 use axum::http::{HeaderValue, Method, Request};
 use axum::middleware::{self, Next};
@@ -14,6 +14,7 @@ use tracing::Instrument;
 
 use crate::metrics::{Counter, Gauge, Histogram};
 use crate::monitor::{self, Readiness};
+use crate::rest::arriving;
 
 /// Carries the id from service to service.
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -193,6 +194,13 @@ async fn answer(mut request: Request<Body>, next: Next<Body>) -> Response {
         // Whoever passes the headers on passes the id on.
         request.headers_mut().insert(REQUEST_ID_HEADER, header);
     }
+    let mut rest = None;
+    if !request.body().is_end_stream() {
+        let (head, body) = request.into_parts();
+        let (body, left) = arriving(body);
+        rest = Some(left);
+        request = Request::from_parts(head, Body::wrap_stream(body));
+    }
     let work = async {
         if method == Method::GET {
             if let Some(refusal) = refusal(&route).await {
@@ -214,6 +222,9 @@ async fn answer(mut request: Request<Body>, next: Next<Body>) -> Response {
     .await;
     if let Some(header) = header {
         response.headers_mut().insert(REQUEST_ID_HEADER, header);
+    }
+    if let Some(rest) = rest {
+        rest.forget().await;
     }
     response
 }

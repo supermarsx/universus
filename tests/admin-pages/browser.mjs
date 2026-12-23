@@ -34,7 +34,8 @@ readline.createInterface({ input: process.stdin })
   .on('close', async () => { await chrome?.close(); process.exit(1); });
 async function ask(question) {
   const got = await new Promise((resolve) => { answers.push(resolve); console.log(`ASK ${JSON.stringify(question)}`); });
-  if (got.error) throw Error(`${JSON.stringify(question)}: ${got.error}`);
+  // The reason first: what comes after 1,500 letters is not printed.
+  if (got.error) throw Error(`${got.error} at ${JSON.stringify(question)}`);
   return got.value;
 }
 const sql = (text) => ask({ ask: 'sql', text });
@@ -802,13 +803,16 @@ scene('languages', async () => {
   await page.js(`(${plantFaults})()`);
   const planted = await faults();
   check('the look at the texts sees planted faults', findsPlanted(planted), planted);
-  // A finding of the kind whose explanation the service writes in English.
+  // A finding of the kind whose explanation the service writes in English. For a
+  // player without a case: the scenes before may leave one open, and more than one
+  // cannot be.
+  const suspect = await signUp('Ida');
   await sql(`WITH opened AS (
       INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
-      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${id.Dora}) RETURNING id)
+      VALUES (1, 'anticheat', nextval('antiabuse_case_numbers'), ${suspect}) RETURNING id)
     INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until, case_id)
-      SELECT 1, ${id.Dora}, 'hidden_automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "On 5 days it gave 60 orders without ever loading the page.", "signs": ["ordersWithoutPage", "pausesWithLimits"], "independentSources": 2, "weight": 3, "actions": 412}', now(), id FROM opened`);
-  const hidden = await sql(`SELECT max(id) FROM moderation_cases WHERE accused_id = ${id.Dora} AND subject_kind = 'anticheat'`);
+      SELECT 1, ${suspect}, 'hidden_automation', 0, 3, 'flag', FALSE, '{"level": "case", "explanation": "On 5 days it gave 60 orders without ever loading the page.", "signs": ["ordersWithoutPage", "pausesWithLimits"], "independentSources": 2, "weight": 3, "actions": 412}', now(), id FROM opened`);
+  const hidden = await sql(`SELECT max(id) FROM moderation_cases WHERE accused_id = ${suspect} AND subject_kind = 'anticheat'`);
   const said = {
     'de-DE': ['Verstecktes automatisiertes Spielen', 'deshalb muss ein Mensch nachsehen', 'Befehle, ohne die Seite dafür zu laden', 'Unabhängige Quellen'],
     'pt-PT': ['Jogo automatizado escondido', 'por isso uma pessoa tem de ver', 'Ordens sem carregar a página respetiva', 'Fontes independentes']

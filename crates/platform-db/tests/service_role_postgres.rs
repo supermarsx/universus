@@ -209,6 +209,32 @@ async fn the_rights_do_not_depend_on_the_history_of_a_database() {
     assert!(new.len() > 5_000);
 }
 
+/// Steps 284 to 287 were written after 288. A database that had 288 before them is
+/// not ready, gets them with the next run, and is then like any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_gets_the_steps_that_came_late() {
+    let late: Vec<u32> = platform_testkit::migrations::steps_on_disk()
+        .into_iter()
+        .map(|(version, _)| version)
+        .filter(|version| (284..288).contains(version))
+        .collect();
+    assert!(!late.is_empty());
+    let old = TestDatabase::create_empty().await;
+    old.migrate_without(&late).await;
+    let error = old.database().schema_ready().await.unwrap_err();
+    assert!(error.contains("run the migrations again"), "{error}");
+
+    old.migrate().await;
+    assert_eq!(old.database().schema_ready().await, Ok(()));
+    let fresh = TestDatabase::create().await;
+    let (new, upgraded) = (
+        all_rights(&fresh.client().await).await,
+        all_rights(&old.client().await).await,
+    );
+    let different: Vec<_> = upgraded.symmetric_difference(&new).collect();
+    assert!(different.is_empty(), "{different:#?}");
+}
+
 /// The one way for old records, and it does not open the tables (RET-001).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_can_only_have_old_records_deleted() {

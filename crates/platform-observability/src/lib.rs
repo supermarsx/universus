@@ -10,6 +10,7 @@ mod logs;
 pub mod metrics;
 mod monitor;
 mod redact;
+pub mod rest;
 pub mod work;
 
 pub use logs::init;

@@ -12,6 +12,9 @@ use crate::{Database, DbResult};
 /// The newest step in `database/sql/steps`. A service is not ready while its
 /// database has not got that far (OPS-002). A test compares it with the folder.
 pub const SCHEMA_VERSION: i32 = 288;
+/// How many steps there are. A step with a lower number may arrive after a higher
+/// one, so a database can have the newest step and still lack another.
+pub const SCHEMA_STEPS: i64 = 184;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,18 +209,26 @@ impl Database {
     /// Whether every step this program was built with has been applied.
     pub async fn schema_ready(&self) -> DbResult<()> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let version: i32 = client
+        let row = client
             .query_one(
-                "SELECT COALESCE(MAX(version), 0)::INTEGER AS version
+                "SELECT COALESCE(MAX(version), 0)::INTEGER AS version,
+                        COUNT(*) FILTER (WHERE version <= $1::INTEGER) AS steps
                  FROM universus_schema_migrations",
-                &[],
+                &[&SCHEMA_VERSION],
             )
             .await
-            .map_err(|error| error.to_string())?
-            .get("version");
+            .map_err(|error| error.to_string())?;
+        let version: i32 = row.get("version");
         if version < SCHEMA_VERSION {
             return Err(format!(
                 "the database is at step {version}, this program needs step {SCHEMA_VERSION}"
+            ));
+        }
+        let steps: i64 = row.get("steps");
+        if steps < SCHEMA_STEPS {
+            return Err(format!(
+                "the database has {steps} of the {SCHEMA_STEPS} steps up to {SCHEMA_VERSION}: \
+                 run the migrations again, they apply what is missing"
             ));
         }
         Ok(())

@@ -15,5 +15,5 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 hyper = "0.14"
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tower = { version = "0.4", features = ["util"] }

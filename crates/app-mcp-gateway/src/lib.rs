@@ -30,7 +30,12 @@ mod writes;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum_08::body::{Body, HttpBody};
+use axum_08::extract::Request;
+use axum_08::middleware::Next;
+use axum_08::response::Response;
 use axum_08::{middleware, routing::get, Router};
+use platform_observability::rest::arriving;
 use platform_policy::Server;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -103,4 +108,18 @@ pub fn router(server: Server, game: Arc<Game>, names: Names) -> Router {
                 async move { gate::readiness(&game).await }
             }),
         )
+        .layer(middleware::from_fn(read_to_the_end))
+}
+
+/// See [`platform_observability::rest`], which has this for the older axum.
+async fn read_to_the_end(request: Request, next: Next) -> Response {
+    let (head, body) = request.into_parts();
+    if body.is_end_stream() {
+        return next.run(Request::from_parts(head, body)).await;
+    }
+    let (body, rest) = arriving(body.into_data_stream());
+    let request = Request::from_parts(head, Body::from_stream(body));
+    let response = next.run(request).await;
+    rest.forget().await;
+    response
 }

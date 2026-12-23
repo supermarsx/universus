@@ -75,12 +75,17 @@ impl TestDatabase {
 
     /// Apply every step that is not applied yet, with `migrate-db.sh`.
     pub async fn migrate(&self) {
-        self.migrate_with(None).await;
+        self.migrate_with(None, &[]).await;
+    }
+
+    /// Apply every step as if those of `absent` had not been written yet.
+    pub async fn migrate_without(&self, absent: &[u32]) {
+        self.migrate_with(None, absent).await;
     }
 
     /// Apply steps up to and including `version`, with `migrate-db.sh`.
     pub async fn migrate_through(&self, version: u32) {
-        self.migrate_with(Some(version)).await;
+        self.migrate_with(Some(version), &[]).await;
     }
 
     /// See [`grant_staff_role`].
@@ -136,10 +141,11 @@ impl TestDatabase {
         }
     }
 
-    async fn migrate_with(&self, last: Option<u32>) {
+    async fn migrate_with(&self, last: Option<u32>, absent: &[u32]) {
         let server = self.server.clone();
         let name = self.name.clone();
-        tokio::task::spawn_blocking(move || server.migrate_blocking(&name, last))
+        let absent = absent.to_vec();
+        tokio::task::spawn_blocking(move || server.migrate_blocking(&name, last, &absent))
             .await
             .expect("migration task")
             .unwrap_or_else(|error| panic!("{error}"));
