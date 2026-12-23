@@ -202,7 +202,7 @@ pub(crate) async fn gateway_proxy_handler(
             return response;
         }
     };
-    let status = upstream.status();
+    let status = status_of(&upstream);
     let upstream_headers = upstream.headers().clone();
     let bytes = match upstream.bytes().await {
         Ok(bytes) => bytes,
@@ -289,6 +289,11 @@ pub(crate) fn mutation_origin_allowed(
         && origin.port_or_known_default() == expected.port_or_known_default()
 }
 
+/// The HTTP client is on a newer http crate than the server.
+pub(crate) fn status_of(upstream: &reqwest::Response) -> StatusCode {
+    StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
+}
+
 /// A change may have been made although no answer came, so a timeout has a
 /// code of its own.
 pub(crate) fn upstream_failure(error: &reqwest::Error) -> Response {
@@ -373,7 +378,7 @@ pub(crate) async fn realtime_handler(
             )
         }
     };
-    let status = upstream.status();
+    let status = status_of(&upstream);
     if status != StatusCode::SWITCHING_PROTOCOLS {
         let status = if status.is_client_error() || status.is_server_error() {
             status

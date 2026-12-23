@@ -223,7 +223,7 @@ async fn nothing_names_an_erased_person_in_redis_the_broker_or_the_log() {
     let (connection, channel) = broker.channel().await;
     let mut waiting = 0;
     while let Some(message) = channel
-        .basic_get(QUEUE, BasicGetOptions { no_ack: true })
+        .basic_get(QUEUE.into(), BasicGetOptions { no_ack: true })
         .await
         .unwrap()
     {
@@ -235,7 +235,7 @@ async fn nothing_names_an_erased_person_in_redis_the_broker_or_the_log() {
         let stored = database.store_analytics_events(&[event]).await.unwrap();
         assert_eq!((stored.stored, stored.refused), (0, 1));
     }
-    connection.close(200, "").await.unwrap();
+    connection.close(200, "".into()).await.unwrap();
     assert_eq!(waiting, 3);
 
     for (key, value) in everything_in_redis(&redis).await {

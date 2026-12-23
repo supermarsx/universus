@@ -905,3 +905,49 @@ async fn a_player_of_another_shard_is_asked_as_well() {
     assert!(!world.works(&access).await);
     assert!(world.works(&own).await);
 }
+
+/// Both can be sent by strangers: the registration of a client without any
+/// account, the call of a tool before its arguments are looked at.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hidden_nesting_in_json_is_refused() {
+    let world = World::open().await;
+    let anna = sign_in(&world.db, "Anna", "player").await;
+    let app = world.registered("App").await;
+    let (access, _) = world.tokens(&anna, &app).await;
+    let nested = platform_testkit::hidden_nesting();
+    let send = |url: &str, body: String| {
+        let request = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(&access)
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            (response.status(), response.text().await.unwrap())
+        }
+    };
+    let (status, _) = send(
+        &world.endpoints.register,
+        format!(r#"{{"client_name":"App","redirect_uris":["{BACK}"],"extra":{nested}}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for server in [&world.servers.player, &world.servers.staff] {
+        for body in [
+            format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"list_messages","arguments":{{"page":{nested}}}}}}}"#
+            ),
+            nested.clone(),
+        ] {
+            let (status, answer) = send(server, body).await;
+            // JSON-RPC refuses with an error in an answer that arrived.
+            let answered: Value = serde_json::from_str(&answer).unwrap_or_default();
+            assert!(
+                status.is_client_error() || answered["error"]["code"].is_i64(),
+                "{server}: {status} {answer:.600}"
+            );
+        }
+    }
+    world.registered("Still there").await;
+}

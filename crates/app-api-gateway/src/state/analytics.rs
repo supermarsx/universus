@@ -9,9 +9,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use lapin::options::{BasicPublishOptions, ConfirmSelectOptions, QueueDeclareOptions};
-use lapin::publisher_confirm::Confirmation;
-use lapin::types::FieldTable;
-use lapin::{BasicProperties, Channel, Connection, ConnectionProperties};
+use lapin::types::{FieldTable, ShortString};
+use lapin::{BasicProperties, Channel, Confirmation, Connection, ConnectionProperties};
 use platform_db::{AnalyticsEvent, ANALYTICS_QUEUE_NAME};
 use tokio::time::{timeout, Instant};
 
@@ -98,8 +97,8 @@ impl AnalyticsPublisher {
     async fn send(&self, channel: &Channel, event: &AnalyticsEvent) -> Result<(), String> {
         let confirmation = channel
             .basic_publish(
-                "",
-                &self.queue,
+                "".into(),
+                self.queue_name().map_err(|error| error.to_string())?,
                 // Without `mandatory` the broker would confirm an event for a
                 // queue that no longer exists, and drop it.
                 BasicPublishOptions {
@@ -157,12 +156,17 @@ impl AnalyticsPublisher {
         Ok(link)
     }
 
+    /// An error if the configured name is too long for the protocol.
+    fn queue_name(&self) -> std::io::Result<ShortString> {
+        ShortString::try_new(self.queue.as_str()).map_err(std::io::Error::other)
+    }
+
     async fn connect(&self) -> lapin::Result<Link> {
         let connection = Connection::connect(&self.url, ConnectionProperties::default()).await?;
         let channel = connection.create_channel().await?;
         channel
             .queue_declare(
-                &self.queue,
+                self.queue_name()?,
                 QueueDeclareOptions {
                     durable: true,
                     ..QueueDeclareOptions::default()

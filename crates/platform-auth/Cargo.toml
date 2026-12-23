@@ -17,8 +17,8 @@ serde_json = "1"
 sha1 = "0.10"
 argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
-reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"], optional = true }
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+ed25519-dalek = "3"
 subtle = "2"
 tokio = { workspace = true, features = ["net"] }
 zeroize = "1.8"

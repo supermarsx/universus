@@ -26,7 +26,9 @@ use crate::i18n::{negotiate, Language, Locale};
 use crate::layout::escape;
 use crate::pages::errors::unavailable_page;
 use crate::pages::public::render_public_page;
-use crate::proxy::{mutation_origin_allowed, proxy_error, upstream_failure, REQUEST_TIMEOUT};
+use crate::proxy::{
+    mutation_origin_allowed, proxy_error, status_of, upstream_failure, REQUEST_TIMEOUT,
+};
 use crate::session::{add_cookies, client_address, cookie, replace_access_cookie};
 use crate::AppState;
 
@@ -257,7 +259,7 @@ async fn open(
             return upstream_failure(&error);
         }
     };
-    let status = answer.status();
+    let status = status_of(&answer);
     let answer = match answer.json::<Value>().await {
         Ok(answer) => answer,
         Err(error) => {

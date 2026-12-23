@@ -9,26 +9,26 @@ path = "src/lib.rs"
 [features]
 # Local fake servers, one per gateway, for tests of this crate and its callers.
 # Never enable it in a service that is deployed.
-fakes = ["dep:axum", "dep:rand", "dep:rcgen", "dep:rsa"]
+fakes = ["dep:axum", "dep:getrandom", "dep:rcgen", "dep:rsa"]
 
 [dependencies]
 async-trait = "0.1"
 axum = { workspace = true, optional = true }
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 crc32fast = "1"
+getrandom = { version = "0.4", features = ["sys_rng"], optional = true }
 hex = "0.4"
 hmac = "0.12"
 platform-auth = { path = "../platform-auth" }
-rand = { version = "0.8", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
-rsa = { version = "0.9", optional = true }
+rsa = { version = "0.10", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 subtle = "2"
+time = { version = "0.3", default-features = false, features = ["formatting", "parsing"] }
 tokio = { workspace = true, features = ["net"] }
 url = "2"
 x509-parser = "0.17"

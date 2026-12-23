@@ -52,6 +52,27 @@ async fn analytics_without_a_database_are_unavailable_and_never_recorded() {
     assert_eq!(usage.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
+/// Such a body went past the parser's limit on depth and ended the whole process
+/// with serde_json 1.0.145 (RUSTSEC-2026-0650).
+#[tokio::test]
+async fn hidden_nesting_in_json_is_refused() {
+    let nested = platform_testkit::hidden_nesting();
+    let request = Request::builder()
+        .uri("/api/analytics/events")
+        .method("POST")
+        .header("authorization", format!("Bearer {}", admin_token()))
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"eventType":"page_view","properties":{nested}}}"#
+        )))
+        .unwrap();
+    let response = build_router(TEST_SERVICE_NAME)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert!(response.status().is_client_error());
+}
+
 #[tokio::test]
 async fn analytics_usage_requires_an_administrator() {
     let anonymous = get("/api/analytics/usage", None).await;

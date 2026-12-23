@@ -880,14 +880,16 @@ async fn forward_delivery_request(
             "Privacy export delivery returned an invalid response",
         );
     }
-    let status = upstream.status();
+    // The HTTP client is on a newer http crate than the server.
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let response_headers = [CONTENT_TYPE, CONTENT_DISPOSITION, CACHE_CONTROL, PRAGMA]
         .into_iter()
         .filter_map(|name| {
             upstream
                 .headers()
                 .get(name.as_str())
-                .cloned()
+                .and_then(|value| HeaderValue::from_bytes(value.as_bytes()).ok())
                 .map(|value| (name, value))
         })
         .collect::<Vec<_>>();

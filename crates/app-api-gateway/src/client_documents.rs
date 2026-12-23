@@ -296,6 +296,18 @@ mod tests {
         }
     }
 
+    /// Whoever names the address writes the document.
+    #[test]
+    fn a_document_that_hides_its_depth_is_no_document() {
+        let body = |extra: &str| {
+            format!(
+                r#"{{"client_id":"{ID}","client_name":"App","redirect_uris":["http://127.0.0.1/back"],"extra":{extra}}}"#
+            )
+        };
+        assert!(read(ID, body("1").as_bytes()).is_some());
+        assert!(read(ID, body(&platform_testkit::hidden_nesting()).as_bytes()).is_none());
+    }
+
     #[test]
     fn addresses_that_are_not_public_are_refused() {
         for inside in [

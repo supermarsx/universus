@@ -31,7 +31,7 @@ game-messaging = { path = "../game-messaging" }
 game-notifications = { path = "../game-notifications" }
 game-planet-visuals = { path = "../game-planet-visuals" }
 game-universe = { path = "../game-universe" }
-lapin = "2"
+lapin = { version = "4", default-features = false, features = ["rustls--ring", "rustls-native-certs", "tokio"] }
 platform-config = { path = "../platform-config" }
 platform-db = { path = "../platform-db" }
 platform-messages = { path = "../platform-messages" }
@@ -42,7 +42,7 @@ platform-observability = { path = "../platform-observability" }
 platform-mcp = { path = "../platform-mcp" }
 platform-policy = { path = "../platform-policy" }
 redis = { version = "0.27", default-features = false, features = ["tokio-comp"] }
-reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 subtle = "2"
 
 [dev-dependencies]

@@ -118,7 +118,7 @@ services:
   rabbitmq:
     # The stock image, not ./rabbitmq: that one imports an empty definitions
     # file at boot, which makes RabbitMQ skip creating the default user.
-    image: rabbitmq:3.13-management
+    image: rabbitmq:3.13-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
     container_name: universus_rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
@@ -907,7 +907,7 @@ services:
 
   alertmanager:
     profiles: [monitoring]
-    image: prom/alertmanager:v0.35.1
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: universus_alertmanager
     ports:
       - "127.0.0.1:9093:9093"
@@ -921,7 +921,7 @@ services:
 
   node-exporter:
     profiles: [monitoring]
-    image: prom/node-exporter:v1.13.1
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     container_name: universus_node_exporter
     ports:
       - "127.0.0.1:9100:9100"
@@ -933,7 +933,7 @@ services:
 
   blackbox-exporter:
     profiles: [monitoring]
-    image: prom/blackbox-exporter:v0.30.0
+    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
     container_name: universus_blackbox_exporter
     command: ["--config.file=/etc/blackbox_exporter/config.yml"]
     ports:
@@ -949,7 +949,7 @@ services:
   # No health check: the image holds one binary, with no shell or HTTP client.
   otel-collector:
     profiles: [monitoring]
-    image: otel/opentelemetry-collector:0.167.0
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
     container_name: universus_otel_collector
     command: ["--config=/etc/otel-collector-config.yaml"]
     volumes:

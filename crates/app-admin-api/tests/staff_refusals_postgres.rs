@@ -129,6 +129,19 @@ impl Site {
     }
 
     async fn status(&self, service: &str, route: &str, account: &Account) -> u16 {
+        self.answer_to(service, route, account, "{}")
+            .await
+            .unwrap()
+            .as_u16()
+    }
+
+    async fn answer_to(
+        &self,
+        service: &str,
+        route: &str,
+        account: &Account,
+        body: &str,
+    ) -> reqwest::Result<reqwest::StatusCode> {
         let (method, path) = route.split_once(' ').unwrap();
         self.http
             .request(
@@ -137,12 +150,10 @@ impl Site {
             )
             .bearer_auth(&account.token)
             .header("content-type", "application/json")
-            .body("{}")
+            .body(body.to_string())
             .send()
             .await
-            .unwrap()
-            .status()
-            .as_u16()
+            .map(|response| response.status())
     }
 
     async fn count(&self, condition: &str) -> i64 {
@@ -486,4 +497,57 @@ async fn a_refusal_that_cannot_be_recorded_is_still_a_refusal() {
     site.run("UPDATE auth_sessions SET authenticated_at = now() - interval '1 hour'")
         .await;
     assert_eq!(site.status(&site.gateway, route, &boss).await, 403);
+}
+
+/// Every route that takes a body, with one that ended the process of a service
+/// with an older parser. Signed in, because most look at the account first.
+#[tokio::test(flavor = "multi_thread")]
+async fn hidden_nesting_in_json_is_refused() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let player = site.player("Player").await;
+    let nested = platform_testkit::hidden_nesting();
+    let body = format!(
+        r#"{{"commandId":"nesting-0001","reason":"Nesting","eventType":"page_view","value":{nested},"properties":{nested}}}"#
+    );
+    let writes = |route: &String| {
+        ["POST ", "PUT ", "PATCH "].iter().any(|method| route.starts_with(method))
+            // They would end the session that the other routes need.
+            && !["session", "logout", "leave"].iter().any(|end| route.contains(end))
+    };
+    let gateway: Vec<String> = ROUTE_AUTHORIZATION
+        .iter()
+        .map(|rule| filled(rule.method, rule.path))
+        .collect();
+    let live = ["POST /api/realtime/publish".to_string()];
+    let mut wrong = Vec::new();
+    let mut refused_as_json = Vec::new();
+    for (service, routes, account) in [
+        (&site.admin, admin_routes(), &boss),
+        (&site.bots, bot_routes(), &boss),
+        (&site.realtime, live.to_vec(), &boss),
+        (&site.gateway, gateway, &player),
+    ] {
+        let mut refused = 0;
+        for route in routes.iter().filter(|route| writes(route)) {
+            // A route without a body answers and hangs up while it is still being
+            // sent, and the client sees only that.
+            let Ok(status) = site.answer_to(service, route, account, &body).await else {
+                continue;
+            };
+            refused += usize::from([400, 422].contains(&status.as_u16()));
+            // 501: a page that is not offered yet. 503: a service that is not here.
+            if status.is_server_error() && ![501, 503].contains(&status.as_u16()) {
+                wrong.push(format!("{route}: {status}"));
+            }
+        }
+        refused_as_json.push(refused);
+        // The services run in this process, so it would have ended with them.
+        site.status(service, &routes[0], account).await;
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(
+        refused_as_json[0] >= 40 && refused_as_json[3] >= 40,
+        "too few came as far as the body: {refused_as_json:?}"
+    );
 }
