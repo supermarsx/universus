@@ -224,6 +224,7 @@ dependencies = [
  "app-api-gateway",
  "app-bot-api",
  "app-mcp-gateway",
+ "app-privacy-worker",
  "app-realtime-gateway",
  "axum 0.6.20",
  "axum 0.8.9",
@@ -252,6 +253,7 @@ dependencies = [
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

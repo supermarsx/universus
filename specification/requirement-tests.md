@@ -668,11 +668,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PRV-004 | `priv/privacy_worker::a_large_export_comes_in_files_that_are_complete_together` |
 | PRV-005 | `priv/privacy_worker::privacy_worker_encrypts_recovers_and_dead_letters_without_cross_tenant_claims` |
 | PRV-006 | `gw/privacy_routes::erasure_needs_the_account_password`, `gw/identity::whoever_has_a_second_factor_needs_it_for_password_address_and_erasure` |
-| PRV-007 | `adm/privacy_admin::privacy_admin_requires_live_tenant_admin_and_preserves_dual_control` |
+| PRV-007 | `adm/privacy_admin::privacy_admin_requires_live_tenant_admin_and_preserves_dual_control`, `adm/erased_after_restore::nobody_comes_back_with_a_restored_shard` |
 | PRV-008 | `db/privacy_coverage::after_an_erasure_nothing_names_the_person`, `gw/privacy_traces::nothing_names_an_erased_person_in_redis_the_broker_or_the_log` |
 | PRV-009 | `db/privacy_flow::the_game_of_the_others_goes_on_after_an_erasure` |
 | PRV-010 | `db/privacy::a_worker_that_lost_its_lease_can_neither_erase_nor_deliver` |
-| PRV-011 | `db/privacy_flow::an_erasure_is_repeated_after_a_restore`, `db/recovery::what_happened_since_is_neither_repeated_nor_forgotten` |
+| PRV-011 | `adm/erased_after_restore::nobody_comes_back_with_a_restored_shard`, `adm/erased_after_restore::nobody_comes_back_when_only_the_list_of_the_backups_is_left`, `db/privacy_flow::an_erasure_is_repeated_after_a_restore`, `db/recovery::what_happened_since_is_neither_repeated_nor_forgotten` |
 | PRV-012 | `gw/identity::restricted_players_reach_their_privacy_functions_only` |
 | PRV-013 | `gw/privacy_routes::a_restricted_player_can_lift_the_restriction_and_play_again` |
 | PRV-014 | `db/privacy::a_hold_on_any_request_of_the_account_stops_a_claimed_erasure`, `adm/privacy_admin::staff_allow_the_deletion_change_periods_and_place_holds` |

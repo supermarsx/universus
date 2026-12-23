@@ -293,13 +293,13 @@ fn bytes_wanted(column: &str, checks: &[String]) -> usize {
         .unwrap_or(32)
 }
 
-fn value(table: &DataTable, column: &Column, number: i64) -> String {
+fn value(table: &DataTable, column: &Column, number: i64, universe: i64) -> String {
     let personal = table.personal.contains(&column.name.as_str());
     if let Some(value) = special(table.name, &column.name) {
         return value.replace("{n}", &number.to_string());
     }
     if column.name == "universe_id" {
-        return "1".to_string();
+        return literal(&universe.to_string());
     }
     if let Some((parent, key)) = &column.parent {
         // The row written last is one of the same person.
@@ -370,9 +370,21 @@ pub async fn fill_with(
     first: i64,
     somebody_else: bool,
 ) -> Vec<String> {
+    fill_in(client, 1, person, other, first, somebody_else).await
+}
+
+/// [`fill_with`] for people of another universe.
+pub async fn fill_in(
+    client: &Client,
+    universe: i64,
+    person: i32,
+    other: i32,
+    first: i64,
+    somebody_else: bool,
+) -> Vec<String> {
     let marks = if somebody_else { exchanged } else { |sql| sql };
     let owned = |table: &DataTable| !(table.people.is_empty() && table.held.is_empty());
-    fill_tables(client, person, other, first, marks, owned).await
+    fill_tables(client, universe, [person, other], first, marks, owned).await
 }
 
 /// A row in every table with an end that belongs to nobody.
@@ -387,13 +399,13 @@ pub async fn fill_the_operators(client: &Client) -> Vec<String> {
         )
         .await
         .unwrap();
-    fill_tables(client, 1, 2, 600_000, |sql| sql, of_the_operator).await
+    fill_tables(client, 1, [1, 2], 600_000, |sql| sql, of_the_operator).await
 }
 
 async fn fill_tables(
     client: &Client,
-    person: i32,
-    other: i32,
+    universe: i64,
+    [person, other]: [i32; 2],
     first: i64,
     marks: fn(String) -> String,
     chosen: impl Fn(&DataTable) -> bool,
@@ -453,7 +465,7 @@ async fn fill_tables(
                     || table.personal.contains(&name)
                     || special(table.name, name).is_some()
                 {
-                    value(table, column, number)
+                    value(table, column, number, universe)
                 } else {
                     continue;
                 };
@@ -557,6 +569,32 @@ async fn columns(client: &Client, table: &str) -> Vec<Column> {
         })
         .collect()
 }
+
+/// Where words of an erased person may stay, and why. Everything else must be
+/// free of them.
+pub const STAYS: &[(&str, &str)] = &[
+    (
+        "messages",
+        "sent to others, who keep them from a deleted player",
+    ),
+    ("alliances", "text of the alliance, not of its founder"),
+    ("alliance_announcements", "text of the alliance"),
+    ("alliance_history", "text of the alliance"),
+    ("diplomatic_proposals", "agreed between two alliances"),
+    ("diplomatic_relations", "agreed between two alliances"),
+    (
+        "premium_purchases",
+        "of another player, for a gift; the answer names nobody",
+    ),
+    (
+        "payment_events",
+        "facts of a payment, stored without name or address",
+    ),
+    (
+        "staff_audit_log",
+        "proof of what staff did; names accounts by number",
+    ),
+];
 
 /// Every table that holds one of the needles, with the row.
 pub async fn search(client: &Client, needles: &[&str]) -> Vec<(String, String)> {

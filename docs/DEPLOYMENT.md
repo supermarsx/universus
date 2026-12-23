@@ -328,7 +328,7 @@ and from the payment gateways, `settle` makes sure that nothing happens twice:
 | Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
 | Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`). What is due later goes out |
 | Sign-ins | Everybody signs in again. Links from mails, codes and tokens for assistants stop working |
-| Security | New passwords, second factors, blocked addresses, legal holds and withdrawn consents stay. Staff rights that were taken away stay away; new ones are not given |
+| Security | New passwords, second factors, blocked addresses, legal holds, withdrawn consents and withdrawn privacy requests stay. Staff rights that were taken away stay away; new ones are not given |
 | Erased accounts | Erased again, also from the list kept with the backups |
 | Numbers | Ids of orders, accounts and so on continue above the last one used |
 
@@ -348,6 +348,7 @@ The game itself is as it was at the chosen moment.
 | `bans_to_repeat` | Ban them again on the admin site |
 | `addresses_changed` | Their old mail address is back. Correct it if it is no longer theirs |
 | `privacy_requests_lost` | Do what they asked, or have them ask again. The legal deadline runs from the first time |
+| `erasures_to_confirm` | These players may have withdrawn their request to be erased. Ask them, and approve nothing before. Without a second copy an erasure that staff had approved is carried out only after 7 days; until then the player can withdraw it. The legal deadline runs from the first request |
 | `staff_rights` (blocks) | Name a superadmin as the text says |
 | `erasure_failed` (blocks) | The text says why |
 | `erasure_unclear` | The list of erasures names the number of an account that is younger than the erasure. Usually that is somebody else. If it is the same person, for example because a clock was wrong, erase the account on the admin site |

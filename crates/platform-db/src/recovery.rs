@@ -71,6 +71,7 @@ impl Database {
                          refunds of that time with the pages of the payment gateways, and take \
                          away again what was taken away from staff.",
             }));
+            accounts::hold_open_erasures(&transaction, restore, &mut todo).await?;
         }
         mail["messages"] = messages::settle(&transaction, restore).await?;
         payments::ask_before_paying(&transaction).await?;

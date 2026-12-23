@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use platform_db::{Database, ShardConnection, ShardRouter, DATA_INVENTORY};
 use platform_testkit::TestDatabase;
-use privacy_support::{erase, fill_with, search, ADMINS, NEEDLES, OTHER_NEEDLES};
+use privacy_support::{erase, fill_with, search, ADMINS, NEEDLES, OTHER_NEEDLES, STAYS};
 use tokio_postgres::Client;
 
 const PERSON: i32 = 601;
@@ -147,32 +147,6 @@ async fn an_export_has_every_listed_table_and_nothing_of_others() {
         );
     }
 }
-
-/// Where words of an erased person may stay, and why. Everything else must be
-/// free of them.
-const STAYS: &[(&str, &str)] = &[
-    (
-        "messages",
-        "sent to others, who keep them from a deleted player",
-    ),
-    ("alliances", "text of the alliance, not of its founder"),
-    ("alliance_announcements", "text of the alliance"),
-    ("alliance_history", "text of the alliance"),
-    ("diplomatic_proposals", "agreed between two alliances"),
-    ("diplomatic_relations", "agreed between two alliances"),
-    (
-        "premium_purchases",
-        "of another player, for a gift; the answer names nobody",
-    ),
-    (
-        "payment_events",
-        "facts of a payment, stored without name or address",
-    ),
-    (
-        "staff_audit_log",
-        "proof of what staff did; names accounts by number",
-    ),
-];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn after_an_erasure_nothing_names_the_person() {

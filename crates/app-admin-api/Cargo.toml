@@ -36,6 +36,9 @@ app-admin-web = { path = "../app-admin-web" }
 app-api-gateway = { path = "../app-api-gateway" }
 app-bot-api = { path = "../app-bot-api" }
 app-mcp-gateway = { path = "../app-mcp-gateway" }
+# Carries out the erasures of erased_after_restore_postgres.rs.
+app-privacy-worker = { path = "../app-privacy-worker" }
+zeroize = "1.8"
 app-realtime-gateway = { path = "../app-realtime-gateway" }
 axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio-tungstenite = "0.20"

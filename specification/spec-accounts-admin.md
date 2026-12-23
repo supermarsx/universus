@@ -203,7 +203,7 @@ This section states what the product does. Whether that satisfies the GDPR or ot
 - **PRV-008** [PLAN] After erasure, a search for the name, email, phone or address finds nothing outside the listed exceptions, on the shard, in the directory, in Redis, in queues and in rendered files.
 - **PRV-009** [CC] What is kept after erasure is limited to a stated reason and is pseudonymised. Battle reports and messages of other players show "deleted player".
 - **PRV-010** [PLAN] An erasure that stops midway continues from where it stopped and never reports success early.
-- **PRV-011** [NEW] Erased data can return from a backup. A list of erased account ids is kept, and erasure is repeated after each restore.
+- **PRV-011** [NEW] Erased data can return from a backup. A list of erased account ids is kept, and erasure is repeated after each restore. A request that was withdrawn stays withdrawn. If a restore cannot know that, the operator is told whom to ask, and an erasure that staff had approved waits 7 more days.
 - **PRV-012** [D15] A player can restrict the use of their data. The account can then sign in for privacy functions only, and gets 403 on game routes. The player or an admin can lift it, and it is audited.
 - **PRV-013** [PLAN] After lifting, the player can play again.
 - **PRV-014** [PLAN] An admin can place a legal hold with reason and review date. It stops erasure and retention for that account and needs no request by the player. The reason has 10 to 500 characters; the review is in 90 days unless chosen otherwise, and at most in 366. (All after "that account" is `NEW`.)

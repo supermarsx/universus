@@ -5,11 +5,10 @@
 
 #[path = "../../app-mcp-gateway/tests/support/mod.rs"]
 mod mcp;
+mod restore_support;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,17 +24,13 @@ use axum::{Extension, Router};
 use platform_auth::{ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER};
 use platform_db::{ShardConnection, ShardRouter};
 use platform_messages::unsubscribe_token;
-use platform_testkit::TestDatabase;
+use restore_support::{Databases, DIRECTORY, SHARDS};
 use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "CorrectHorse1";
 const SECRET: &str = "whsec_current";
-const EVIDENCE_KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
-/// The databases, by their place in [`World::dbs`].
-const DIRECTORY: usize = 0;
-const SHARDS: [(usize, &str, i64); 2] = [(1, "shard-1", 1), (2, "shard-2", 1_000_001)];
 
 struct Answer {
     status: StatusCode,
@@ -51,7 +46,7 @@ impl Answer {
 }
 
 struct World {
-    dbs: [TestDatabase; 3],
+    dbs: Databases,
     fake: FakeStripe,
 }
 
@@ -79,14 +74,10 @@ struct Holder {
 impl World {
     async fn open() -> Self {
         let world = Self {
-            dbs: [
-                TestDatabase::create().await,
-                TestDatabase::create().await,
-                TestDatabase::create().await,
-            ],
+            dbs: Databases::create().await,
             fake: FakeStripe::run().await,
         };
-        for db in &world.dbs {
+        for db in world.dbs.iter() {
             db.client()
                 .await
                 .batch_execute(
@@ -100,134 +91,8 @@ impl World {
         world
     }
 
-    async fn server(&self) -> tokio_postgres::Client {
-        let url = self.dbs[0]
-            .owner_url()
-            .replace(self.dbs[0].name(), "postgres");
-        let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
-            .await
-            .unwrap();
-        tokio::spawn(connection);
-        client
-    }
-
-    async fn disconnect(&self, name: &str) {
-        self.server()
-            .await
-            .query(
-                "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1",
-                &[&name],
-            )
-            .await
-            .unwrap();
-    }
-
-    /// The backup. A copy inside of the server has the counters exactly as they are.
-    async fn back_up(&self) -> String {
-        for db in &self.dbs {
-            let name = db.name();
-            self.disconnect(name).await;
-            let copy = format!("CREATE DATABASE {name}_backup TEMPLATE {name}");
-            self.server().await.batch_execute(&copy).await.unwrap();
-        }
-        let now = "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
-        self.server()
-            .await
-            .query_one(now, &[])
-            .await
-            .unwrap()
-            .get(0)
-    }
-
-    /// Puts the backup in the place of the database, which stays as `_lost`.
-    async fn restore(&self, at: usize, to: &str) {
-        let db = &self.dbs[at];
-        let name = db.name();
-        self.disconnect(name).await;
-        let server = self.server().await;
-        let comment: String = server
-            .query_one(
-                "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = $1",
-                &[&name],
-            )
-            .await
-            .unwrap()
-            .get(0);
-        for statement in [
-            format!("ALTER DATABASE {name} RENAME TO {name}_lost"),
-            format!("ALTER DATABASE {name}_backup RENAME TO {name}"),
-            // The test may only remove what carries this.
-            format!("COMMENT ON DATABASE {name} IS '{comment}'"),
-        ] {
-            server.batch_execute(&statement).await.unwrap();
-        }
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../database/scripts/backup/mark-restored.sql");
-        let container = db.server().container_name();
-        docker(&[
-            "cp",
-            script.to_str().unwrap(),
-            &format!("{container}:/tmp/mark-{name}.sql"),
-        ]);
-        let until = "now() AT TIME ZONE 'UTC'";
-        let until: String = server
-            .query_one(&format!("SELECT ({until})::TEXT || 'Z'"), &[])
-            .await
-            .unwrap()
-            .get(0);
-        docker(&[
-            "exec",
-            container,
-            "psql",
-            "-X",
-            "-q",
-            "-U",
-            "postgres",
-            "-d",
-            name,
-            "-v",
-            &format!("to={to}"),
-            "-v",
-            &format!("until={until}"),
-            "-f",
-            &format!("/tmp/mark-{name}.sql"),
-        ]);
-    }
-
-    async fn clean(&self) {
-        let server = self.server().await;
-        for db in &self.dbs {
-            for rest in ["lost", "backup"] {
-                let drop = format!("DROP DATABASE IF EXISTS {}_{rest} WITH (FORCE)", db.name());
-                server.batch_execute(&drop).await.unwrap();
-            }
-        }
-    }
-
     fn recovery(&self, command: &str, with_copy: bool) -> String {
-        let owner = |at: usize| self.dbs[at].owner_url();
-        let mut program = Command::new(env!("CARGO_BIN_EXE_app-admin-api"));
-        program
-            .args(["recovery", command])
-            .env("UNIVERSUS_ENV", "test")
-            .env("DIRECTORY_OWNER_DATABASE_URL", owner(DIRECTORY))
-            .env(
-                "SHARD_OWNER_DATABASES",
-                format!("shard-1={};shard-2={}", owner(1), owner(2)),
-            )
-            .env("COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64", EVIDENCE_KEY)
-            .envs(self.fake.settings());
-        if with_copy {
-            program.env("LOST_DATABASE_FORMAT", "{}_lost");
-        }
-        let output = program.output().unwrap();
-        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert!(
-            output.status.success(),
-            "{command}: {text}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        text
+        self.dbs.recovery(command, with_copy, &self.fake.settings())
     }
 
     async fn text(&self, at: usize, sql: &str) -> Option<String> {
@@ -269,15 +134,6 @@ impl World {
                 .unwrap();
         }
     }
-}
-
-fn docker(arguments: &[&str]) {
-    let output = Command::new("docker").args(arguments).output().unwrap();
-    assert!(
-        output.status.success(),
-        "docker {arguments:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 impl Game {
@@ -558,7 +414,7 @@ fn play(restored: &[usize], with_copy: bool) {
         .map(|shard| game.holder(&outer, &world, &format!("Early{shard}"), shard))
         .collect();
     game.stop();
-    let to = outer.block_on(world.back_up());
+    let to = outer.block_on(world.dbs.back_up());
 
     // The lost time: so much happens that every table goes on in its next block.
     outer.block_on(world.use_up_the_blocks(with_copy));
@@ -574,7 +430,7 @@ fn play(restored: &[usize], with_copy: bool) {
     let highest = |table: &str| used.iter().map(|shard| shard[table]).max().unwrap();
 
     for at in restored {
-        outer.block_on(world.restore(*at, &to));
+        outer.block_on(world.dbs.restore(*at, &to, ""));
     }
     println!("{}", world.recovery("settle", with_copy));
     let given = outer.block_on(world.blocks(1));
@@ -662,7 +518,7 @@ fn play(restored: &[usize], with_copy: bool) {
         }
     }
     game.stop();
-    outer.block_on(world.clean());
+    outer.block_on(world.dbs.clean());
 }
 
 #[test]

@@ -89,7 +89,11 @@ pub(super) async fn carry_over(
         ("privacy_consents", "*", "status <> 'granted' AND updated_at >= $1"),
         ("privacy_communication_preferences", "*", "NOT enabled AND updated_at >= $1"),
         ("account_suspensions", "id, user_id, reason, suspended_at, expires_at, is_active", "is_active"),
-        ("gdpr_requests", "id, user_id, universe_id, request_type, status, created_at", "created_at >= $1"),
+        (
+            "gdpr_requests",
+            "id, user_id, universe_id, request_type, status, created_at, cancelled_at, cancellation_reason_code",
+            "(created_at >= $1 OR cancelled_at >= $1)",
+        ),
     ] {
         let columns: Vec<&str> = columns.split(", ").collect();
         import(transaction, lost, table, &columns, condition, since).await?;
@@ -218,6 +222,39 @@ pub(super) async fn carry_over(
                AND here.channel = there.channel AND here.category = there.category
                AND here.enabled AND here.user_id IN (SELECT id FROM same_people)",
         ),
+        // Whoever took an erasure back must not lose the account to it. Work that
+        // has begun is given back first: only then can a request be withdrawn.
+        (
+            "requestsGivenBack",
+            "UPDATE gdpr_requests AS here SET status = 'queued'
+             FROM lost_gdpr_requests AS there
+             WHERE here.id = there.id AND here.user_id = there.user_id
+               AND here.universe_id = there.universe_id AND here.request_type = there.request_type
+               AND there.status = 'cancelled' AND here.status = 'processing'
+               AND NOT here.legal_hold_active AND here.user_id IN (SELECT id FROM same_people)",
+        ),
+        (
+            "requestsWithdrawn",
+            "UPDATE gdpr_requests AS here
+             SET status = 'cancelled', cancelled_at = there.cancelled_at,
+                 cancelled_by_user_id = here.user_id,
+                 cancellation_reason_code = there.cancellation_reason_code
+             FROM lost_gdpr_requests AS there
+             WHERE here.id = there.id AND here.user_id = there.user_id
+               AND here.universe_id = there.universe_id AND here.request_type = there.request_type
+               AND there.status = 'cancelled'
+               AND here.status IN ('pending', 'cooling_off', 'in_review', 'approved', 'queued', 'failed')
+               AND NOT here.legal_hold_active AND here.user_id IN (SELECT id FROM same_people)",
+        ),
+        (
+            "privacyWorkStopped",
+            "UPDATE privacy_outbox AS job
+             SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
+                 last_error_code = 'restore', updated_at = now()
+             FROM gdpr_requests AS request
+             WHERE request.id = job.request_id AND request.status = 'cancelled'
+               AND job.status IN ('pending', 'retry', 'processing')",
+        ),
     ] {
         carried.insert(what.into(), count(transaction, what, sql).await?.into());
     }
@@ -302,31 +339,94 @@ pub(super) async fn carry_over(
                                WHERE here.id = there.id AND here.user_id = there.user_id)
              ORDER BY there.id",
         ),
+        // Under a legal hold a request cannot be withdrawn, here neither.
+        (
+            "erasures_to_confirm",
+            "They withdrew this request, but here it is under a legal hold and open again. \
+             Do not approve it.",
+            "SELECT here.user_id, 'request ' || here.id AS detail
+             FROM gdpr_requests AS here
+             JOIN lost_gdpr_requests AS there
+                  ON there.id = here.id AND there.user_id = here.user_id
+             WHERE here.request_type = 'erasure' AND there.status = 'cancelled'
+               AND here.status NOT IN ('completed', 'cancelled', 'rejected')
+               AND here.user_id IN (SELECT id FROM same_people)
+             ORDER BY here.id",
+        ),
     ] {
-        let rows = transaction
-            .query(sql, &[])
-            .await
-            .map_err(|error| format!("{what}: {}", text(error)))?;
-        // Whoever is erased again in a moment needs nothing else. The lost
-        // database may not know of it, if it ends before that.
-        let accounts: Vec<Value> = rows
-            .iter()
-            .filter(|row| {
-                let user_id: i32 = row.get("user_id");
-                !restore.erased.iter().any(|gone| gone.user_id == user_id)
-            })
-            .map(|row| {
-                json!({
-                    "userId": row.get::<_, i32>("user_id"),
-                    "detail": row.get::<_, Option<String>>("detail"),
-                })
-            })
-            .collect();
-        if !accounts.is_empty() {
-            todo.push(json!({
-                "what": what, "text": text_for_operator, "count": accounts.len(), "accounts": accounts,
-            }));
-        }
+        list_accounts(transaction, restore, todo, what, text_for_operator, sql).await?;
     }
     Ok(Value::Object(carried))
+}
+
+/// Without the lost database nothing tells whether somebody has withdrawn a
+/// request that is open here. Only they can say, so what staff have approved
+/// already waits long enough to ask them, and to withdraw it once more.
+pub(super) async fn hold_open_erasures(
+    transaction: &Transaction<'_>,
+    restore: &Restore<'_>,
+    todo: &mut Vec<Value>,
+) -> DbResult<()> {
+    count(
+        transaction,
+        "erasures_to_confirm",
+        "UPDATE privacy_outbox AS job
+         SET available_at = GREATEST(job.available_at, now() + INTERVAL '7 days'),
+             status = CASE job.status WHEN 'processing' THEN 'retry' ELSE job.status END,
+             lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+         FROM gdpr_requests AS request
+         WHERE request.id = job.request_id AND request.request_type = 'erasure'
+           AND job.status IN ('pending', 'retry', 'processing')",
+    )
+    .await?;
+    list_accounts(
+        transaction,
+        restore,
+        todo,
+        "erasures_to_confirm",
+        "Their request to be erased is open, but they may have withdrawn it after the chosen \
+         moment. Ask them before anybody approves it. Those that staff have approved already are \
+         carried out in 7 days; until then the player can withdraw the request.",
+        "SELECT user_id, 'request ' || id || ' (' || status || ')' AS detail FROM gdpr_requests
+         WHERE request_type = 'erasure' AND status NOT IN ('completed', 'cancelled', 'rejected')
+         ORDER BY id",
+    )
+    .await
+}
+
+/// Adds the accounts that a query finds (`user_id`, `detail`) to the list of the
+/// operator.
+async fn list_accounts(
+    transaction: &Transaction<'_>,
+    restore: &Restore<'_>,
+    todo: &mut Vec<Value>,
+    what: &str,
+    text_for_operator: &str,
+    sql: &str,
+) -> DbResult<()> {
+    let rows = transaction
+        .query(sql, &[])
+        .await
+        .map_err(|error| format!("{what}: {}", text(error)))?;
+    // Whoever is erased again in a moment needs nothing else. The lost database
+    // may not know of it, if it ends before that.
+    let accounts: Vec<Value> = rows
+        .iter()
+        .filter(|row| {
+            let user_id: i32 = row.get("user_id");
+            !restore.erased.iter().any(|gone| gone.user_id == user_id)
+        })
+        .map(|row| {
+            json!({
+                "userId": row.get::<_, i32>("user_id"),
+                "detail": row.get::<_, Option<String>>("detail"),
+            })
+        })
+        .collect();
+    if !accounts.is_empty() {
+        todo.push(json!({
+            "what": what, "text": text_for_operator, "count": accounts.len(), "accounts": accounts,
+        }));
+    }
+    Ok(())
 }
