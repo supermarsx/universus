@@ -224,7 +224,7 @@ impl Inner {
             return StatusCode::NO_CONTENT.into_response();
         }
         if let Some(name) = visit.path.strip_prefix("/assets/") {
-            return assets::serve(name);
+            return assets::serve(name, &visit.headers);
         }
         match session::visitor(self, &visit).await {
             Visitor::Staff(staff) => pages::render(&visit, &staff),

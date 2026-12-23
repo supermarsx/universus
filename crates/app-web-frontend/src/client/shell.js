@@ -131,6 +131,8 @@
       const strong = $('[data-amount]', cell);
       if (strong.dataset.shown !== String(amount)) {
         strong.dataset.shown = String(amount);
+        // Ten digits and more do not fit; the title of the cell has them all.
+        strong.classList.toggle('is-long', Math.abs(amount) >= 1e9);
         strong.innerHTML = `<span class="full-amount">${formatNumber(amount)}</span><span class="short-amount">${formatCompact(amount)}</span>`;
       }
       const small = $('[data-rate]', cell);

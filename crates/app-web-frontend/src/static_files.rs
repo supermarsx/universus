@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
+use app_admin_web::PackedFile;
 use axum::extract::{Extension, Path};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::{client, i18n, styles, AppState};
@@ -19,8 +20,7 @@ pub(crate) const ROUTE: &str = "/static/:file";
 const PREFIX: &str = "/static/";
 
 struct StaticFile {
-    kind: &'static str,
-    bytes: Cow<'static, [u8]>,
+    contents: PackedFile,
     /// Exists only where developer pages do.
     developer: bool,
 }
@@ -37,14 +37,6 @@ impl StaticFiles {
     fn add(&mut self, name: &str, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         let (stem, extension) = name.rsplit_once('.').expect("file name with extension");
-        let kind = match extension {
-            "css" => "text/css; charset=utf-8",
-            "js" => "text/javascript; charset=utf-8",
-            "svg" => "image/svg+xml",
-            "webp" => "image/webp",
-            "woff2" => "font/woff2",
-            other => panic!("no content type for .{other}"),
-        };
         // Its keys are fixed, so every instance of a build agrees.
         let mut hasher = DefaultHasher::new();
         bytes.hash(&mut hasher);
@@ -53,11 +45,11 @@ impl StaticFiles {
             .insert(name.to_string(), format!("{PREFIX}{file}"));
         let developer =
             name == "gallery.js" || name == format!("text-{}.js", i18n::PSEUDO_TAG).as_str();
+        let contents = PackedFile::new(extension, bytes);
         self.files.insert(
             file,
             StaticFile {
-                kind,
-                bytes,
+                contents,
                 developer,
             },
         );
@@ -105,14 +97,12 @@ pub(crate) fn url(name: &str) -> &'static str {
 pub(crate) async fn serve(
     Extension(state): Extension<Arc<AppState>>,
     Path(file): Path<String>,
+    asked: HeaderMap,
 ) -> Response {
     match FILES.files.get(&file) {
         Some(file) if state.developer_pages || !file.developer => (
-            [
-                (CONTENT_TYPE, file.kind),
-                (CACHE_CONTROL, "public, max-age=31536000, immutable"),
-            ],
-            file.bytes.clone(),
+            [(CACHE_CONTROL, "public, max-age=31536000, immutable")],
+            file.contents.answer(&asked),
         )
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),

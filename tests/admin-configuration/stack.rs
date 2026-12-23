@@ -8,6 +8,7 @@
 //! services from the target directory, local stand-ins for Stripe, Adyen, a
 //! sign-in provider and an SMS provider, and a control address for the script,
 //! runs the script and removes everything.
+//! `SCRIPT=a11y/run.mjs` runs another script of `tests/` instead.
 //! With `STACK_ONLY=<file>` it writes the addresses there and runs until the
 //! file is removed, so the script can be started by hand.
 
@@ -85,8 +86,8 @@ async fn main() {
         .filter_map(|line| line.split_once('='))
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-    let ports: [u16; 6] = std::array::from_fn(|_| free_port());
-    let [gateway, admin_api, site, game, mcp, mcp_staff] = ports;
+    let ports: [u16; 7] = std::array::from_fn(|_| free_port());
+    let [gateway, admin_api, site, game, mcp, mcp_staff, realtime] = ports;
     let local = |port: u16| format!("http://127.0.0.1:{port}");
     for (name, value) in [
         ("UNIVERSUS_ENV", "test".to_string()),
@@ -192,8 +193,25 @@ async fn main() {
                 ),
             ],
         ),
-        start("app-web-frontend", game, &[]),
+        start(
+            "app-web-frontend",
+            game,
+            &[("REALTIME_GATEWAY_URL", &local(realtime))],
+        ),
         start("app-admin-web", site, &[]),
+        start(
+            "app-realtime-gateway",
+            realtime,
+            &[(
+                "REALTIME_ALLOWED_ORIGINS",
+                &format!("http://localhost:{game}"),
+            )],
+        ),
+        start(
+            "app-planet-worker",
+            free_port(),
+            &[("PLANET_WORKER_HEALTH_PORT", &free_port().to_string())],
+        ),
         start(
             "app-mcp-gateway",
             mcp,
@@ -293,8 +311,11 @@ async fn main() {
         }
         0
     } else {
+        let script = std::env::var("SCRIPT")
+            .unwrap_or_else(|_| "admin-configuration/browser.mjs".to_string());
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/admin-configuration/browser.mjs");
+            .join("../../tests")
+            .join(script);
         let mut node = Command::new("node")
             .arg(script)
             .envs(addresses)

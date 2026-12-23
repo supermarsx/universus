@@ -35,6 +35,7 @@ mod client;
 mod guard;
 mod layout;
 mod locale;
+mod packed;
 pub mod pages;
 mod proxy;
 mod session;
@@ -43,6 +44,7 @@ mod steps;
 mod styles;
 
 pub use guard::SiteUrl;
+pub use packed::PackedFile;
 pub use site::{AdminSite, AdminSiteConfig};
 
 pub const SERVICE_NAME: &str = "app-admin-web";

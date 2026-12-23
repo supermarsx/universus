@@ -1,0 +1,153 @@
+// Every page of both sites and every tab in them, for somebody with everything
+// and for somebody new, in every theme and size: axe, contrast, layout, and Tab
+// from end to end. `run.mjs` tells how to start it. Settings, besides those of
+// driver.mjs:
+//   PAGES   only pages whose name starts with one of these, by commas
+//   WHO     public, rich, empty, admin, view (staff in a game), by commas; all without it
+//   SHOTS   a directory for pictures; none are made without it
+//   QUICK   leaves out themes and Tab, to look at pictures
+import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
+import { SIZES, axe, contrast, layout, loading, mirror, none, shot, tabThrough, themesOf } from './checks.mjs';
+import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
+
+const { PAGES, WHO, QUICK } = process.env;
+const who = (name) => !WHO || WHO.split(',').includes(name);
+
+const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/appeal', '/nothing-here'];
+/** Pages that the navigation does not name. */
+const MORE = ['/messages?to=OdoKray', '/account/2fa', '/account/password', '/account/email', '/account/phone'];
+/** What the gateway keeps from staff: texts of others, purchases, and what has no route for them. */
+const HIDDEN = ['/reports', '/messages', '/notifications', '/chat', '/shop', '/matrix-shop', '/achievements', '/alliance/', '/alliance-', '/leaderboard', '/players'];
+/** Buttons that show something else or fill in a form nobody can send, by their data and id. */
+const HARMLESS = /^(details|pick|node|load|moon|page|filter|open|channel|fill|add|play|step|show|more|section|mine|own) |^#(fleet-(all|none)|galaxy-(prev|next)) |^ $/;
+const nameOf =(address) => address === '/' ? 'home' : address.slice(1).replace(/[/?=]+/g, '-');
+
+export async function walk(world) {
+  let themes;
+
+  async function inspect(page, person, name) {
+    const label = `${person} ${name}`;
+    for (const [size, format] of Object.entries(SIZES)) {
+      await page.size(...format);
+      await sleep(120);
+      none(`${label} ${size}: layout`, await layout(page));
+      none(`${label} ${size}: axe`, await axe(page, format));
+      await shot(page, `${person}-${name}-${size}`, { size: format });
+      if (QUICK || !['desktop', 'narrow', 'zoom-200'].includes(size)) continue;
+      const { found } = await tabThrough(page);
+      none(`${label} ${size}: Tab`, found);
+      if (size === 'zoom-200') continue;
+      await mirror(page, true);
+      none(`${label} ${size}: layout from right to left`, await layout(page));
+      await shot(page, `${person}-${name}-${size}-rtl`, { size: format });
+      await mirror(page, false);
+      const chosen = person === 'admin' ? themes.slice(0, 1) : size === 'narrow' ? themes.filter(([theme]) => theme.startsWith('command')) : themes;
+      for (const [theme, tokens] of chosen) {
+        const { bad, unsure, judged } = await contrast(page, tokens);
+        none(`${label} ${size}: contrast in ${theme}`, bad);
+        if (!judged && !bad.length) check(`${label} ${size}: contrast in ${theme} was judged`, false, unsure.slice(0, 5));
+      }
+    }
+    await page.size(...SIZES.desktop);
+  }
+
+  async function look(page, person, name, url, more = null) {
+    if (PAGES && !PAGES.split(',').some((part) => name.startsWith(part))) return;
+    const label = `${person} ${name}`;
+    try {
+      page.errors.length = 0;
+      await page.size(...SIZES.desktop);
+      await page.go(url);
+      // The gateway limits requests, and this walk is faster than any player.
+      for (let turn = 0; turn < 4 && await page.js("!!document.querySelector('.error-state')"); turn += 1) {
+        await sleep(15000);
+        await page.go(url);
+      }
+      none(`${label}: loads`, await page.js("[...document.querySelectorAll('.error-state')].map(n=>n.innerText)"));
+      for (const size of ['narrow', 'desktop']) {
+        await page.size(...SIZES[size]);
+        await page.go(url);
+        const { jump, most, bytes } = await loading(page);
+        if (check(`${label} ${size}: nothing jumps while it loads`, jump <= 0.1, { jump, most })) console.log(`     ${label} ${size}: moved ${jump.toFixed(3)}, ${Math.round(bytes / 1024)} KiB`);
+      }
+      const tabs = await page.js("[...(document.querySelector('main [role=tablist]')?.querySelectorAll('[role=tab]')||[])].map(n=>n.id)");
+      if (!tabs.length) await inspect(page, person, name);
+      for (const tab of tabs) {
+        await page.js(`(document.getElementById(${JSON.stringify(tab)}).click(),1)`);
+        await sleep(250);
+        await page.ready();
+        await inspect(page, person, `${name}-${tab.replace(/^(tab|channel)-/, '')}`);
+        await more?.(`${label} ${tab}`);
+      }
+      if (!tabs.length) await more?.(label);
+      none(`${label}: no script errors`, page.errors);
+    } catch (error) { check(`${label}: can be looked at`, false, error.stack); }
+  }
+
+  /** The pages in the navigation, so that a new one is never forgotten. */
+  const named = (page) => page.js("[...document.querySelectorAll('.rail .nav-link')].map(a=>a.getAttribute('href'))");
+
+  const first = await browser();
+  const start = await first.tab();
+  await comeIn(start, RICH);
+  themes = await themesOf(start, world.ids[RICH]);
+  const player = [...new Set([...await named(start), ...MORE])];
+  check('the game has its pages', player.length > 35, player);
+  await first.close();
+
+  const people = { rich, empty, public: visitor, admin, view };
+  // Side by side, each in a browser of their own.
+  await Promise.all(Object.entries(people).filter(([name]) => who(name)).map(async ([, run]) => {
+    const chrome = await browser();
+    const page = await chrome.tab();
+    try { await run(page); } finally { await chrome.close(); }
+  }));
+
+  async function rich(page) {
+    await comeIn(page, RICH);
+    for (const address of player) await look(page, 'rich', nameOf(address), GAME + address);
+    const own = world.ids[RICH];
+    for (const [name, table, address] of [['battle', `combat_reports WHERE ${own} IN (attacker_id, defender_id)`, '/reports?battle='], ['message', `messages WHERE ${own} IN (from_user_id, to_user_id)`, '/messages?id=']]) {
+      const [[newest]] = await sql(`SELECT MAX(id) FROM ${table}`);
+      if (check(`there is a ${name} to look at`, newest !== null)) await look(page, 'rich', name, `${GAME}${address}${newest}`);
+    }
+    await look(page, 'rich', 'player', `${GAME}/players?id=${world.ids[EMPTY]}`);
+  }
+  async function empty(page) {
+    await comeIn(page, EMPTY);
+    for (const address of player) await look(page, 'empty', nameOf(address), GAME + address);
+  }
+  async function visitor(page) {
+    for (const address of PUBLIC) await look(page, 'public', nameOf(address), GAME + address);
+  }
+  /** Staff look at the game of a player: nothing that changes it is offered. */
+  async function view(page) {
+    const { base } = await makeStaff(page, `${STAFF}v`);
+    await page.go(`${base}/players?id=${world.ids[RICH]}`);
+    await page.js("(document.querySelector('[data-act=view]').click(),1)");
+    await page.until("!!document.querySelector('dialog[open] [name=reason]')");
+    await page.js("(()=>{const f=document.querySelector('dialog[open] [name=reason]');f.value='Test';f.dispatchEvent(new Event('input',{bubbles:true}));f.form.requestSubmit();return 1})()");
+    if (!check('a view is ready', await page.until("!!document.querySelector('[data-open]')"), await page.text())) return;
+    await page.go(await page.js("document.querySelector('[data-open]').href"));
+    check('the game opens with a banner', await page.until("location.pathname==='/overview'&&!!document.querySelector('.staff-view-banner')"), await page.text());
+    for (const address of player) {
+      if (address.startsWith('/account')) continue;
+      const hidden = HIDDEN.some((start) => address.startsWith(start));
+      await look(page, 'view', nameOf(address), GAME + address, async (label) => {
+        const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).join(',')+' '+n.innerText.trim())");
+        if (!hidden) none(`${label}: staff see it`, await page.js("[...document.querySelectorAll('main .empty-state')].map(n=>n.innerText).filter(t=>t.startsWith('Staff cannot see'))"));
+        none(`${label}: offers no change`, offered.filter((button) => !HARMLESS.test(button)));
+      });
+    }
+  }
+  async function admin(page) {
+    const { base } = await makeStaff(page);
+    const { origin, pathname } = new URL(base);
+    const paths = await named(page);
+    check('the admin site has its pages', paths.length > 15, paths);
+    for (const path of new Set([...paths, `${pathname}/security`])) {
+      await look(page, 'admin', path.split('/').slice(2).join('-') || 'overview', origin + path);
+    }
+    await look(page, 'admin', 'player', `${base}/players?id=${world.ids[RICH]}`);
+  }
+}

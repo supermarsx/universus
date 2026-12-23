@@ -121,7 +121,7 @@
 .new-dot[hidden] { display: none; }
 
 /* Market and depot. */
-.trade { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-5); padding: .75rem 0; }
+.trade { display: grid; grid-template-columns: minmax(0, 1fr) auto auto;align-items: center; gap: var(--space-2) var(--space-5); padding: .75rem 0; }
 .trade + .trade { border-block-start: 1px solid var(--line); }
 .trade small { display: block; }
 .trade > .delivery-list { grid-column: 1 / -1; }
@@ -210,7 +210,7 @@
   .mail-layout:not(:has(.mail, form)) .mail-open { display: none; }
 }
 @media (max-width: 47.9rem) {
-  .player-head, .alliance-head { grid-template-columns: auto minmax(0, 1fr); }
+  .player-head, .alliance-head { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
   .player-head > :nth-child(3), .alliance-head > :nth-child(3) { grid-column: 1 / -1; }
   .player-portrait { width: 3.5rem; height: 3.5rem; }
   .player-portrait .icon { width: 2rem; height: 2rem; }
@@ -220,6 +220,13 @@
   .notice-row > .button, .notice-row > .button-row, .notice-row > button { grid-column: 2; justify-self: start; }
   .chat-line { padding-inline-end: .6rem; }
   .line-tools { position: static; float: inline-end; margin-block-start: -1.9rem; }
+}
+@media (max-width: 30rem) {
+  /* The name first; what is known about it below. */
+  :is(.alliance-list > li, .depot-head, .achievement) { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  :is(.alliance-list > li, .depot-head, .achievement) > :nth-child(3) { grid-column: 2; }
+  .achievement-worth { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); text-align: start; }
+  .report-row:has(time) { align-items: start; }
 }
 
 /* A mark right behind a name. */

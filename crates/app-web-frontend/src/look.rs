@@ -154,7 +154,8 @@ const HIGH_CONTRAST: &str = "--void:#000000;--deck:#000000;--surface:#000000;--r
 --hover:#22222c;--line:#8f8f9c;--line-strong:#ffffff;--text:#ffffff;--muted:#dedee6;--ice:#cfd8ff;\
 --edge:#ffffff80;--tint:#ffffff1a;--lit:none;--danger:#ffb3ab;--warn:#ffdc8a;--good:#a8f0c6;";
 
-const CALM: &str = "*,*::before,*::after{scroll-behavior:auto!important;\
+/// `--calm` tells the scripts, which draw the maps, the same.
+const CALM: &str = "html:root{--calm:1}\n*,*::before,*::after{scroll-behavior:auto!important;\
 animation-duration:.01ms!important;animation-iteration-count:1!important;\
 transition-duration:.01ms!important}\n";
 

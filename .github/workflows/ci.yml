@@ -76,6 +76,40 @@ jobs:
         shell: pwsh
         run: scripts/rust/run-cutover-validation.ps1
 
+  # Every page of both sites in every theme and size (A11-015, A11-016). There
+  # is no way to leave a page out: whatever cannot be looked at fails.
+  accessibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build the services
+        run: cargo build --locked --bins
+
+      - name: The pinned axe-core
+        run: |
+          curl -fsS https://registry.npmjs.org/axe-core/-/axe-core-4.10.3.tgz | tar -xz -C "$RUNNER_TEMP" package/axe.min.js
+          echo "880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb  $RUNNER_TEMP/package/axe.min.js" | sha256sum --check
+
+      - name: Both sites with axe, in every theme, and by keyboard
+        env:
+          SCRIPT: a11y/run.mjs
+          STACK_ENV: AUTH_REGISTRATION_IP_ATTEMPT_LIMIT=1000
+          CHROME: /usr/bin/google-chrome
+        run: AXE="$RUNNER_TEMP/package/axe.min.js" cargo run --locked -p app-admin-web --example admin-configuration
+
   migrations:
     runs-on: ubuntu-latest
     services:

@@ -118,10 +118,13 @@ impl SurfaceModel for Carbon {
         let (hills, _) = eroded_fbm(q, 4.2, 9, 0.54, s ^ 0x03, lod);
         let crests = ridged(q, 4.2, 7, 0.54, s ^ 0x04, lod);
         // Crystal grows in faceted fields along the ranges.
+        // It covers whole regions and only frays along the crests: a net of thin
+        // pale lines around the globe looks like a fault.
+        let region = fbm(q, 2.1, 8, 0.56, s ^ 0x07, lod);
         let field = smoothstep(
-            0.98 - self.crystals * 0.22,
-            1.30 - self.crystals * 0.12,
-            crests + basin * 0.40,
+            0.42 - self.crystals * 0.28,
+            0.80 - self.crystals * 0.28,
+            region + (crests - 0.5) * 0.30,
         );
         let (edge, tone) = plates(q * 34.0, s ^ 0x05);
         let facets = (tone - 0.5) * 0.5 + (0.30 - edge) * 0.5;
@@ -166,7 +169,8 @@ impl SurfaceModel for Carbon {
         ground = ground.lerp(self.soot, stain * 0.72);
         let glitter = 0.62 + tone * 0.55;
         ground = ground.lerp(
-            self.crystal * glitter,
+            self.graphite
+                .lerp(self.crystal * glitter, 0.45 + field * 0.40),
             clamp01(field * 1.1) * (1.0 - stain * 0.7) * (0.45 + self.crystals * 0.40),
         );
         ground = ground.lerp(self.graphite * 0.8, smoothstep(0.35, 1.0, slope) * 0.25);

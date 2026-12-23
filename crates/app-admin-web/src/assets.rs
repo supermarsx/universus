@@ -5,10 +5,10 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use axum::http::header::CONTENT_TYPE;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::packed::PackedFile;
 use crate::{client, locale, styles};
 
 macro_rules! shared {
@@ -17,10 +17,8 @@ macro_rules! shared {
     };
 }
 
-type File = (&'static str, Cow<'static, [u8]>);
-
-static FILES: LazyLock<Vec<File>> = LazyLock::new(|| {
-    vec![
+static FILES: LazyLock<Vec<(&'static str, PackedFile)>> = LazyLock::new(|| {
+    let files: Vec<(&'static str, Cow<'static, [u8]>)> = vec![
         ("site.css", styles::style_sheet().into_bytes().into()),
         ("site.js", client::script().into_bytes().into()),
         ("text.js", locale::script().into_bytes().into()),
@@ -29,21 +27,19 @@ static FILES: LazyLock<Vec<File>> = LazyLock::new(|| {
         ("horizon.webp", shared!("art/horizon.webp")),
         ("horizon-small.webp", shared!("art/horizon-small.webp")),
         ("world-0.webp", shared!("art/world-0.webp")),
-    ]
+    ];
+    let packed = files.into_iter().map(|(name, bytes)| {
+        let (_, extension) = name.rsplit_once('.').expect("file name with extension");
+        (name, PackedFile::new(extension, bytes))
+    });
+    packed.collect()
 });
 
-pub(crate) fn serve(name: &str) -> Response {
-    let Some((name, bytes)) = FILES.iter().find(|(known, _)| *known == name) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let kind = match name.rsplit_once('.').map(|(_, extension)| extension) {
-        Some("css") => "text/css; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("woff2") => "font/woff2",
-        _ => "image/webp",
-    };
-    ([(CONTENT_TYPE, kind)], bytes.clone()).into_response()
+pub(crate) fn serve(name: &str, asked: &HeaderMap) -> Response {
+    match FILES.iter().find(|(known, _)| *known == name) {
+        Some((_, file)) => file.answer(asked),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -54,8 +50,10 @@ mod tests {
     fn every_file_the_style_sheet_names_exists() {
         for part in styles::style_sheet().split("url(").skip(1) {
             let name = part.split(')').next().unwrap();
-            assert_eq!(serve(name).status(), StatusCode::OK, "{name}");
+            let answer = serve(name, &HeaderMap::new());
+            assert_eq!(answer.status(), StatusCode::OK, "{name}");
         }
-        assert_eq!(serve("../Cargo.toml").status(), StatusCode::NOT_FOUND);
+        let answer = serve("../Cargo.toml", &HeaderMap::new());
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
     }
 }

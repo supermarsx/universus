@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 platform-observability = { path = "../platform-observability" }
 axum = { workspace = true }
+flate2 = "1"
 platform-auth = { path = "../platform-auth" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { workspace = true }

@@ -31,7 +31,7 @@
 @media (max-width: 47.9rem) {
   .admin .deck { flex-wrap: nowrap; }
   .admin .deck > .brand { display: inline-flex; min-height: 3.25rem; padding-inline: .9rem 0; }
-  .brand small { font-size: var(--text-xs, .75rem); }
+  .brand small { font-size: var(--text-xs, .75rem); font-stretch: 82%; }
   /* There may be fewer tabs than on the player site. */
   .admin .tab-bar ul { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 }
@@ -85,9 +85,27 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .tool-list > :is(.toolbar, p) { margin-block-start: var(--space-3); }
 .admin [data-report] .form-feedback:empty { min-height: 0; }
 @media (max-width: 47.9rem) {
-  .admin table.stack td:has(> .row-actions) { grid-column: 1 / -1; }
+  .admin table.stack td:has(> .row-actions), .admin table.stack td:has(> code) { grid-column: 1 / -1; }
   .admin .toolbar label, .admin .toolbar .field { width: 100%; }
   .admin .panel-heading > .button-row { width: 100%; }
+}
+/* Beside the narrow navigation, wide tables need every bit of the panel. */
+@media (min-width: 40.01rem) and (max-width: 64rem) {
+  .admin table.stack :is(td, th) { padding-inline: .3rem; overflow-wrap: anywhere; }
+  .admin table.stack :is(button, .button, .status-chip) { overflow-wrap: normal; white-space: nowrap; }
+  .admin table.stack td:has(button) { overflow-wrap: normal; }
+  .admin table.stack button { padding-inline: .5rem; }
+  .admin table.stack thead th { white-space: normal; overflow-wrap: normal; vertical-align: bottom; }
+  /* Eight columns or more: whatever has two words may take two lines. */
+  .admin table.stack:has(thead th:nth-child(8)) :is(td button, .status-chip) { white-space: normal; }
+  .admin table.stack:has(thead th:nth-child(8)) :is(td, th) { padding-inline: .2rem; overflow-wrap: break-word; }
+  .admin table.stack:has(thead th:nth-child(8)) td { font-size: var(--text-s); }
+  .admin table.stack:has(thead th:nth-child(8)) thead th { font-size: .7rem; font-stretch: 85%; }
+}
+@media (max-width: 24rem) {
+  /* Which site it is, below the name instead of beside it. */
+  .admin .deck > .brand { display: grid; grid-template-columns: auto 1fr; column-gap: .5rem; align-content: center; line-height: 1.1; }
+  .admin .deck > .brand .icon { grid-row: 1 / 3; }
 }
 
 /* --- People and safety --- */
@@ -122,6 +140,8 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .entries > li + li { padding-block-start: .75rem; border-top: 1px solid var(--line); }
 .details { display: grid; gap: .2rem; margin: 0; }
 .details > div { display: grid; grid-template-columns: minmax(6rem, 2fr) 3fr; gap: .75rem; }
+td .details > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.admin .panel h2 { overflow-wrap: anywhere; min-width: 0; }
 .details dt { color: var(--muted); }
 .details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .evidence { margin-block: .5rem; }
@@ -144,6 +164,9 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .sheet-of-parts td details .facts { grid-template-columns: minmax(0, 1fr); }
 .sheet-of-parts .toolbar input:not([type="checkbox"]) { width: 100%; min-width: 0; }
 .sheet-of-parts .toolbar .field-check label { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; }
+/* Panels come from the top down: one that waits for its turn, or came early,
+   takes no room until those before it are there, or they would push it down. */
+[data-view] [aria-busy="true"]:not([data-loaded]) ~ :is([data-loaded], [aria-busy="true"]) { display: none; }
 /* The heading of the panel says it already; the table keeps its name for screen readers. */
 .sheet-of-parts .panel:has(h2) caption { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 @media (min-width: 40.01rem) and (max-width: 64rem) {

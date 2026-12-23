@@ -36,7 +36,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 34;
+pub const GLOBE_RENDERER_VERSION: u32 = 35;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
