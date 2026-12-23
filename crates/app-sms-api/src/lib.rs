@@ -10,6 +10,7 @@ use platform_messages::{
     PHONE_CODE_KEY_ENV,
 };
 
+#[derive(Clone)]
 pub struct SmsCarrier {
     pub provider: Arc<HttpSmsProvider>,
     pub code_key: ActionTokenKey,

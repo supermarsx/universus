@@ -261,6 +261,7 @@ impl Database {
         Ok(map_cross_server_message_row(&row))
     }
 
+    /// Also takes over what another worker took and did not finish in time.
     pub async fn claim_cross_server_messages(
         &self,
         target_server_id: &str,
@@ -281,7 +282,7 @@ impl Database {
                     SELECT id
                     FROM cross_server_messages
                     WHERE target_server_id = $1
-                      AND status IN ('queued', 'retry')
+                      AND status IN ('queued', 'retry', 'processing')
                       AND (lease_until IS NULL OR lease_until < now())
                     ORDER BY created_at ASC, id ASC
                     FOR UPDATE SKIP LOCKED
@@ -315,7 +316,12 @@ impl Database {
             .collect())
     }
 
-    pub async fn ack_cross_server_message(&self, message_id: i64) -> DbResult<bool> {
+    /// `false` if the message is not in the hands of this worker any more.
+    pub async fn ack_cross_server_message(
+        &self,
+        message_id: i64,
+        worker_id: &str,
+    ) -> DbResult<bool> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
@@ -326,17 +332,20 @@ impl Database {
                     lease_until = NULL,
                     processed_at = now(),
                     updated_at = now()
-                 WHERE id = $1",
-                &[&message_id],
+                 WHERE id = $1 AND status = 'processing' AND lease_owner = $2
+                   AND lease_until > now()",
+                &[&message_id, &worker_id],
             )
             .await
             .map_err(|error| error.to_string())?;
         Ok(affected > 0)
     }
 
+    /// `false` if the message is not in the hands of this worker any more.
     pub async fn fail_cross_server_message(
         &self,
         message_id: i64,
+        worker_id: &str,
         error_message: &str,
         retry_delay_secs: i64,
         max_attempts: i32,
@@ -360,8 +369,15 @@ impl Database {
                     END,
                     last_error = $2,
                     updated_at = now()
-                 WHERE id = $1",
-                &[&message_id, &error_message, &safe_delay, &safe_attempts],
+                 WHERE id = $1 AND status = 'processing' AND lease_owner = $5
+                   AND lease_until > now()",
+                &[
+                    &message_id,
+                    &error_message,
+                    &safe_delay,
+                    &safe_attempts,
+                    &worker_id,
+                ],
             )
             .await
             .map_err(|error| error.to_string())?;

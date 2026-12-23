@@ -1,3 +1,5 @@
+mod recovery;
+
 use std::net::SocketAddr;
 
 use anyhow::{bail, Context, Result};
@@ -37,7 +39,8 @@ async fn main() -> Result<()> {
     match arguments.as_slice() {
         [] => serve().await,
         ["staff", command @ ..] => staff(command).await,
-        _ => bail!("{STAFF_USAGE}"),
+        ["recovery", command @ ..] => recovery::run(command).await,
+        _ => bail!("{STAFF_USAGE}\n\n{}", recovery::USAGE),
     }
 }
 
@@ -134,6 +137,9 @@ async fn serve() -> Result<()> {
     let proxies = platform_auth::TrustedProxies::from_env().map_err(anyhow::Error::msg)?;
 
     let database = database().await?;
+    let shards = platform_db::ShardRouter::from_environment()
+        .map_err(anyhow::Error::msg)
+        .context("reading the settings of the databases")?;
     database
         .privacy_repository_ready()
         .await
@@ -154,7 +160,7 @@ async fn serve() -> Result<()> {
         }
     };
     let app = build_router(
-        AppState::new(database)
+        AppState::sharded(shards)
             .with_proxies(proxies)
             .with_limiter(limiter)
             .with_review(Review::from_environment())

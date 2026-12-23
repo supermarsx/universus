@@ -1,12 +1,12 @@
 //! Reads the journal of one database and hands its events to the connections.
 //!
 //! Every instance reads for itself, so instances need neither each other nor a
-//! broker. For another shard, start another reader.
+//! broker. Every shard has a reader of its own.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use platform_db::{Database, LiveCursor};
+use platform_db::{Database, LiveCursor, Shard};
 use tokio::time::Instant;
 
 use crate::hub::{CloseCause, ConnectionHub};
@@ -38,16 +38,17 @@ impl Journal {
 
 /// Runs until the process ends.
 pub(crate) async fn read_journal(
-    database: Database,
+    shard: Arc<Shard>,
     hub: ConnectionHub,
     journal: Journal,
     interval: Duration,
     queue_capacity: usize,
 ) {
+    let database = shard.database();
     let mut cursor = None::<LiveCursor>;
     let mut failing = false;
     loop {
-        match tokio::time::timeout(READ_LIMIT, read(&database, cursor.as_ref())).await {
+        match tokio::time::timeout(READ_LIMIT, read(database, cursor.as_ref())).await {
             Ok(Ok((events, next))) => {
                 cursor = Some(next);
                 journal.mark();
@@ -66,11 +67,12 @@ pub(crate) async fn read_journal(
                         _ => "timed out".to_string(),
                     };
                     tracing::error!(service = SERVICE_NAME, %error, "reading live events failed");
+                    shard.suspect().await;
                 }
                 failing = true;
                 if !journal.is_live() {
                     // Nobody is left who would need the events in between.
-                    hub.close_all(CloseCause::EventsUnavailable);
+                    hub.close_shard(shard.shard_id(), CloseCause::EventsUnavailable);
                     cursor = None;
                 }
             }

@@ -1,4 +1,5 @@
-//! Scheduled task queue with owner leases.
+//! Scheduled task queue with owner leases. Every claim raises the number of the
+//! task (its fence), and only the latest claim may record how the task ended.
 
 use tokio_postgres::types::Json;
 
@@ -14,6 +15,8 @@ pub struct ScheduledTaskRow {
     pub attempt_count: i32,
     pub lease_owner: Option<String>,
     pub lease_until_unix: Option<i64>,
+    /// Number of this claim.
+    pub fence: i64,
 }
 
 #[derive(Clone)]
@@ -48,7 +51,8 @@ impl Database {
                     CASE
                         WHEN lease_until IS NULL THEN NULL
                         ELSE EXTRACT(EPOCH FROM lease_until)::BIGINT
-                    END AS lease_until_unix",
+                    END AS lease_until_unix,
+                    fence",
                 &[
                     &input.task_type,
                     &Json(input.payload),
@@ -67,6 +71,29 @@ impl Database {
         limit: i64,
         lease_seconds: i64,
     ) -> DbResult<Vec<ScheduledTaskRow>> {
+        self.claim_tasks(worker_id, None, limit, lease_seconds)
+            .await
+    }
+
+    /// Only tasks of these types, for a worker that does not do the others.
+    pub async fn claim_due_scheduled_tasks_of(
+        &self,
+        worker_id: &str,
+        task_types: &[&str],
+        limit: i64,
+        lease_seconds: i64,
+    ) -> DbResult<Vec<ScheduledTaskRow>> {
+        self.claim_tasks(worker_id, Some(task_types), limit, lease_seconds)
+            .await
+    }
+
+    async fn claim_tasks(
+        &self,
+        worker_id: &str,
+        task_types: Option<&[&str]>,
+        limit: i64,
+        lease_seconds: i64,
+    ) -> DbResult<Vec<ScheduledTaskRow>> {
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let safe_lease = lease_seconds.max(5);
@@ -82,6 +109,7 @@ impl Database {
                     WHERE status IN ('queued', 'retry', 'running')
                       AND run_at <= now()
                       AND (lease_until IS NULL OR lease_until < now())
+                      AND ($4::TEXT[] IS NULL OR task_type = ANY ($4))
                     ORDER BY run_at ASC, id ASC
                     FOR UPDATE SKIP LOCKED
                     LIMIT $1
@@ -91,6 +119,7 @@ impl Database {
                     status = 'running',
                     lease_owner = $2,
                     lease_until = now() + ($3::BIGINT * INTERVAL '1 second'),
+                    fence = t.fence + 1,
                     updated_at = now()
                 FROM candidates
                 WHERE t.id = candidates.id
@@ -105,8 +134,9 @@ impl Database {
                     CASE
                         WHEN t.lease_until IS NULL THEN NULL
                         ELSE EXTRACT(EPOCH FROM t.lease_until)::BIGINT
-                    END AS lease_until_unix",
-                &[&safe_limit, &worker_id, &safe_lease],
+                    END AS lease_until_unix,
+                    t.fence",
+                &[&safe_limit, &worker_id, &safe_lease, &task_types],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -177,6 +207,73 @@ impl Database {
                    AND lease_owner = $2
                    AND lease_until >= now()",
                 &[&task_id, &lease_owner],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(affected > 0)
+    }
+
+    /// Records that a claimed task is done. `false` if somebody else claimed it
+    /// since: then this worker was too late, and nothing is recorded.
+    pub async fn complete_claimed_task(&self, task: &ScheduledTaskRow) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let affected = client
+            .execute(
+                "UPDATE scheduled_tasks
+                 SET status = 'completed', lease_owner = NULL, lease_until = NULL,
+                     completed_at = now(), updated_at = now()
+                 WHERE id = $1 AND status = 'running' AND fence = $2",
+                &[&task.id, &task.fence],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(affected > 0)
+    }
+
+    /// Records that a claimed task failed, like [`Self::complete_claimed_task`].
+    pub async fn fail_claimed_task(
+        &self,
+        task: &ScheduledTaskRow,
+        error_message: &str,
+        retry_delay_secs: i64,
+        max_attempts: i32,
+    ) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let affected = client
+            .execute(
+                "UPDATE scheduled_tasks
+                 SET attempt_count = attempt_count + 1,
+                     status = CASE WHEN attempt_count + 1 >= $5 THEN 'failed' ELSE 'retry' END,
+                     run_at = CASE WHEN attempt_count + 1 >= $5 THEN run_at
+                                   ELSE now() + ($4::BIGINT * INTERVAL '1 second') END,
+                     last_error = $3, lease_owner = NULL, lease_until = NULL, updated_at = now()
+                 WHERE id = $1 AND status = 'running' AND fence = $2",
+                &[
+                    &task.id,
+                    &task.fence,
+                    &error_message,
+                    &retry_delay_secs.max(1),
+                    &max_attempts.max(1),
+                ],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(affected > 0)
+    }
+
+    /// More time for a claimed task. `false` if somebody else claimed it since.
+    pub async fn renew_claimed_task(
+        &self,
+        task: &ScheduledTaskRow,
+        lease_seconds: i64,
+    ) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let affected = client
+            .execute(
+                "UPDATE scheduled_tasks
+                 SET lease_until = now() + ($3::BIGINT * INTERVAL '1 second')
+                 WHERE id = $1 AND status = 'running' AND fence = $2",
+                &[&task.id, &task.fence, &lease_seconds.max(5)],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -278,5 +375,6 @@ fn map_scheduled_task_row(row: &tokio_postgres::Row) -> ScheduledTaskRow {
         attempt_count: row.get::<_, i32>("attempt_count"),
         lease_owner: row.get::<_, Option<String>>("lease_owner"),
         lease_until_unix: row.get::<_, Option<i64>>("lease_until_unix"),
+        fence: row.get::<_, i64>("fence"),
     }
 }

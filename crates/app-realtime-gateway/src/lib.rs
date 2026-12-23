@@ -54,6 +54,8 @@ struct ReadinessStatus {
     database_configured: bool,
     database_connected: Option<bool>,
     journal_read: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unavailable_shards: Vec<String>,
     active_connections: usize,
     dropped_events: u64,
     backpressure_disconnects: u64,
@@ -75,17 +77,17 @@ pub fn build_router() -> Router {
     app_with_state(AppState::default())
 }
 
-/// The gateway of a database, reading its journal. A broker is only needed for
+/// The gateway of one or several databases, reading their journals. A broker is only needed for
 /// events of the publishing route.
 pub async fn build_gateway(
-    database: platform_db::Database,
+    shards: impl Into<platform_db::ShardRouter>,
     redis_url: Option<&str>,
 ) -> Result<Router, String> {
     let runtime = match redis_url {
         Some(url) => bridge::RealtimeRuntime::redis(url).await?,
         None => bridge::RealtimeRuntime::local(),
     };
-    let state = AppState::with_dependencies(runtime, Some(database), true);
+    let state = AppState::with_dependencies(runtime, Some(shards.into()), true);
     state.follow_journal(state::DEFAULT_POLL_INTERVAL);
     Ok(app_with_state(state))
 }
@@ -304,11 +306,18 @@ async fn note_refused(
     claims: &platform_auth::Claims,
     refusal: &str,
 ) {
-    let Some(database) = state.database.as_ref() else {
-        return;
+    // On record where the account is.
+    let shard = match state.shard_of(claims.universe_id).await {
+        Ok(Some(shard)) => shard,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!(%error, "a refusal is not on record");
+            return;
+        }
     };
     // The peer is the site or a proxy, which says nothing about the caller.
-    database
+    shard
+        .database()
         .note_refused_caller(claims, None, &route, &route, refusal)
         .await;
 }
@@ -370,21 +379,26 @@ async fn health() -> Json<ServiceStatus> {
 }
 
 async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStatus>) {
-    let database_connected = match state.database.as_ref() {
-        Some(database) => Some(matches!(
-            tokio::time::timeout(std::time::Duration::from_secs(2), database.ping()).await,
-            Ok(Ok(()))
-        )),
+    // Without one of the shards the players of the others still have theirs.
+    let unavailable_shards = match &state.shards {
+        Some(shards) => state::unavailable_shards(shards).await,
+        None => Vec::new(),
+    };
+    let database_connected = match &state.shards {
+        Some(shards) => Some(unavailable_shards.len() < shards.shards().len()),
         None if state.database_configured => Some(false),
         None => None,
     };
-    let journal_read = state.database.is_some().then(|| state.journal_is_live());
+    let journal_read = state
+        .shards
+        .is_some()
+        .then(|| state.journals.values().any(live::Journal::is_live));
     let bus_ready = state.runtime.bus_is_ready();
     // What players are told comes from the database. Without the broker only
     // reports of workers are missing, which is no reason to turn players away.
     let ready = database_connected.unwrap_or(true)
         && journal_read.unwrap_or(true)
-        && (bus_ready || state.database.is_some());
+        && (bus_ready || state.shards.is_some());
     (
         if ready {
             StatusCode::OK
@@ -407,6 +421,7 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStat
             database_configured: state.database_configured,
             database_connected,
             journal_read,
+            unavailable_shards,
             active_connections: state.runtime.active_connections(),
             dropped_events: state.runtime.dropped_events(),
             backpressure_disconnects: state.runtime.backpressure_disconnects(),

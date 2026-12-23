@@ -46,7 +46,7 @@ impl RankingCache {
                 let url = std::env::var("REDIS_URL")
                     .ok()
                     .filter(|url| !url.trim().is_empty())?;
-                match redis::Client::open(url) {
+                match platform_tls::redis_client(&url) {
                     Ok(client) => Some(RankingCache {
                         inner: Arc::new(Inner {
                             client,

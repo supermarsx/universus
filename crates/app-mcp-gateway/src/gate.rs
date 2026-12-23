@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
+use app_admin_api::routing::HomeShard;
 use app_api_gateway::accounts::AccountRepository;
 use app_api_gateway::terms::require_conditions;
 use axum_08::body::Body;
@@ -319,15 +320,26 @@ async fn player(game: &Game, secret: &str) -> Result<Visitor, Response> {
 }
 
 async fn staff(game: &Game, secret: &str, address: Option<String>) -> Result<Visitor, Response> {
-    let found = game
-        .first
+    let universe_id = mcp_token_universe(McpServerKind::Staff, secret).ok_or_else(invalid)?;
+    let shard = game
+        .shards
+        .shard_of_universe(universe_id)
+        .await
+        .map_err(|error| unavailable(&error.to_string()))?
+        .ok_or_else(invalid)?;
+    let home = HomeShard {
+        shard_id: shard.shard_id().to_string(),
+        database: shard.database().clone(),
+    };
+    let found = home
+        .database
         .live_mcp_token(McpServerKind::Staff, secret)
         .await
         .map_err(|error| unavailable(&error.to_string()))?
         .ok_or_else(invalid)?;
     let actor = StaffActor::mcp(found.user_id, found.token_id, address);
-    let access = game
-        .first
+    let access = home
+        .database
         .staff_access(&actor)
         .await
         .map_err(|error| unavailable(&error.to_string()))?
@@ -340,7 +352,10 @@ async fn staff(game: &Game, secret: &str, address: Option<String>) -> Result<Vis
         &found,
         access.roles.clone(),
         access.permission_names(),
-        Person::Staff(actor),
-        game.first.clone(),
+        Person::Staff {
+            actor,
+            home: home.clone(),
+        },
+        home.database,
     ))
 }

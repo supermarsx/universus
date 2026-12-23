@@ -1,6 +1,7 @@
 //! Merges of universes that staff have announced or started.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use platform_db::{Database, UniverseMergePhase};
@@ -19,15 +20,28 @@ pub const JOB: Job = Job {
 const PAUSE: Duration = Duration::from_millis(20);
 const PAUSE_AFTER_ERROR: Duration = Duration::from_secs(1);
 
-/// Whether this process is at work on a merge. Another process may be as well:
-/// the steps themselves exclude each other.
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The shards on which this process is at work on a merge. Another process may
+/// be as well: the steps themselves exclude each other.
+static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-struct Running;
+struct Running(String);
+
+impl Running {
+    fn start(shard_id: &str) -> Option<Self> {
+        RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(shard_id.to_string())
+            .then(|| Self(shard_id.to_string()))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        RUNNING.store(false, Ordering::Release);
+        RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
     }
 }
 
@@ -40,8 +54,8 @@ fn run(context: JobContext<'_>) -> JobFuture<'_> {
             .open_universe_merge()
             .await
             .map_err(|error| format!("universe merge cannot be read: {error}"))?;
-        if open.is_some() && !RUNNING.swap(true, Ordering::AcqRel) {
-            let running = Running;
+        let running = open.as_ref().and_then(|_| Running::start(context.shard_id));
+        if let Some(running) = running {
             let database = context.database.clone();
             let work = async move {
                 let _running = running;

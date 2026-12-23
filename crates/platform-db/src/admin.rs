@@ -18,6 +18,7 @@ mod payments;
 mod players;
 mod promotions;
 mod settings;
+mod shards;
 mod views;
 
 use std::collections::BTreeMap;
@@ -39,6 +40,7 @@ pub use payments::*;
 pub use players::*;
 pub use promotions::*;
 pub use settings::*;
+pub use shards::*;
 pub use views::*;
 
 use crate::rbac::without_secrets;
@@ -248,6 +250,8 @@ pub enum StaffChange {
     Promotion(PromotionChange),
     /// Advertising.
     Ads(AdChange),
+    /// Draining shards, moving universes, migrations.
+    Shards(ShardChange),
     CreateBots {
         universe_id: i64,
         count: i32,
@@ -349,6 +353,7 @@ impl StaffChange {
             Self::DecideAppeal { .. } => "appeal.decide",
             Self::Promotion(change) => change.name(),
             Self::Ads(change) => change.name(),
+            Self::Shards(change) => change.name(),
             Self::CreateBots { .. } => "bot.create",
             Self::ConfigureBot { .. } => "bot.configure",
             Self::PauseBots { paused: true, .. } => "bot.pause",
@@ -396,6 +401,7 @@ impl StaffChange {
             Self::Payment(change) => change.permission(),
             Self::Promotion(change) => change.permission(),
             Self::Ads(change) => change.permission(),
+            Self::Shards(change) => change.permission(),
             Self::CreateBots { .. } => Permission::UniverseGenerateBots,
             Self::ConfigureBot { .. } => Permission::BotConfig,
             Self::PauseBots { .. } | Self::RemoveBots { .. } => Permission::BotManage,
@@ -432,6 +438,7 @@ impl StaffChange {
             | Self::ResetAntiabuseRule { .. }
             | Self::ReleaseRuleBan { .. }
             | Self::DecideAppeal { .. }
+            | Self::Shards(_)
             | Self::RemoveBots { .. } => true,
             Self::ChangeUniverse { change, .. } => {
                 matches!(
@@ -649,6 +656,7 @@ impl StaffChange {
             }
             Self::Promotion(change) => change.target(&**client).await,
             Self::Ads(change) => Ok(change.target()),
+            Self::Shards(change) => Ok(change.target()),
             Self::CreateBots { universe_id, .. } => Ok(StaffTarget::in_universe(
                 *universe_id,
                 "universe",
@@ -769,6 +777,7 @@ impl StaffChange {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }
             Self::Promotion(change) => change.apply(work).await,
+            Self::Shards(change) => change.apply(work).await,
             Self::Ads(change) => change.apply(work).await,
             Self::CreateBots {
                 universe_id,

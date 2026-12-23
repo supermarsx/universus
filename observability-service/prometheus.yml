@@ -1,7 +1,14 @@
 global:
   scrape_interval: 15s
 
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
 scrape_configs:
+  # Backups of every database server; rules in backup-alerts.yml.
+  - job_name: 'backup'
+    static_configs:
+      - targets: ['backup:9187']
   - job_name: 'prometheus'
     static_configs:
       - targets: ['localhost:9090']

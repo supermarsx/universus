@@ -17,20 +17,23 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use platform_auth::{authenticate_request, require_service_scope, AuthConfig, AuthUser};
 use platform_db::{
-    CommunicationActor, CommunicationCategory, CommunicationChannel, CommunicationEnqueueInput,
-    CommunicationEvidenceKey, Database, COMMUNICATION_SCOPE_AUDIT_READ,
-    COMMUNICATION_SCOPE_ENQUEUE, COMMUNICATION_SCOPE_GLOBAL,
+    process_instance, CommunicationActor, CommunicationCategory, CommunicationChannel,
+    CommunicationEnqueueInput, CommunicationEvidenceKey, Database, ShardRouter,
+    COMMUNICATION_SCOPE_AUDIT_READ, COMMUNICATION_SCOPE_ENQUEUE, COMMUNICATION_SCOPE_GLOBAL,
 };
-use platform_messages::{number, setting, Carrier, Dispatcher, DispatcherSettings, Health};
+use platform_messages::{
+    dispatchers, number, run_dispatchers, setting, token_authority, Carrier, Dispatcher,
+    DispatcherSettings, Health, ShardDispatchers,
+};
 use serde::{Deserialize, Serialize};
 
 const SERVICE_NAME: &str = "app-sms-api";
 
 #[derive(Clone)]
 struct AppState {
-    database: Database,
+    shards: ShardRouter,
     evidence_key: CommunicationEvidenceKey,
-    dispatcher: Arc<Dispatcher<SmsCarrier>>,
+    dispatchers: ShardDispatchers<SmsCarrier>,
     max_staleness_seconds: u64,
 }
 
@@ -220,11 +223,23 @@ fn authenticated_actor(
 async fn health(State(state): State<Arc<AppState>>) -> Response {
     Health::check(
         SERVICE_NAME,
-        &state.database,
-        &state.dispatcher,
+        &state.shards,
+        &state.dispatchers,
         state.max_staleness_seconds,
     )
     .await
+}
+
+/// The database that holds a universe now.
+async fn database_of(state: &AppState, universe_id: i64) -> Result<Database, ApiError> {
+    match state.shards.shard_of_universe(universe_id).await {
+        Ok(Some(shard)) => Ok(shard.database().clone()),
+        Ok(None) => Err(ApiError::invalid("universe_unknown")),
+        Err(error) => {
+            tracing::warn!(service = SERVICE_NAME, universe_id, %error, "no shard for a request");
+            Err(ApiError::internal("shard_unavailable"))
+        }
+    }
 }
 
 async fn enqueue(
@@ -235,8 +250,8 @@ async fn enqueue(
     let actor = authenticated_actor(&headers, COMMUNICATION_SCOPE_ENQUEUE, request.universe_id)?;
     let category = CommunicationCategory::parse(&request.category)
         .map_err(|_| ApiError::invalid("communication_category_invalid"))?;
-    let result = state
-        .database
+    let result = database_of(&state, request.universe_id)
+        .await?
         .enqueue_communication(
             CommunicationEnqueueInput {
                 universe_id: request.universe_id,
@@ -270,8 +285,8 @@ async fn status(
     Query(query): Query<TenantQuery>,
 ) -> Result<Json<StatusResponse>, ApiError> {
     let actor = authenticated_actor(&headers, COMMUNICATION_SCOPE_AUDIT_READ, query.universe_id)?;
-    let items = state
-        .database
+    let items = database_of(&state, query.universe_id)
+        .await?
         .communication_status_aggregates(query.universe_id, &actor)
         .await
         .map_err(|_| ApiError::internal("communication_status_unavailable"))?
@@ -298,8 +313,8 @@ async fn audit(
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<AuditResponse>, ApiError> {
     let actor = authenticated_actor(&headers, COMMUNICATION_SCOPE_AUDIT_READ, query.universe_id)?;
-    let delivery_events = state
-        .database
+    let database = database_of(&state, query.universe_id).await?;
+    let delivery_events = database
         .communication_audit_events(query.universe_id, query.limit, &actor)
         .await
         .map_err(|_| ApiError::internal("communication_audit_unavailable"))?
@@ -316,8 +331,7 @@ async fn audit(
             created_at_unix: event.created_at_unix,
         })
         .collect();
-    let control_events = state
-        .database
+    let control_events = database
         .communication_control_audit_events(query.universe_id, query.limit, &actor)
         .await
         .map_err(|_| ApiError::internal("communication_audit_unavailable"))?
@@ -386,8 +400,9 @@ async fn run() -> Result<(), String> {
     let universe_ids = universe_ids_from_env()?;
     let settings = DispatcherSettings {
         universe_ids: universe_ids.clone(),
-        worker_id: setting("SMS_DISPATCH_WORKER_ID")
-            .unwrap_or_else(|| "sms-api-dispatcher-1".into()),
+        worker_id: process_instance(
+            &setting("SMS_DISPATCH_WORKER_ID").unwrap_or_else(|| "sms-api-dispatcher".into()),
+        ),
         concurrency: number("SMS_WORKER_CLAIM_LIMIT", 8, 1..=100)? as usize,
         lease_seconds,
         poll_interval: Duration::from_millis(
@@ -406,13 +421,8 @@ async fn run() -> Result<(), String> {
         .map_err(|_| "the authentication configuration is invalid")?;
     let evidence_key = CommunicationEvidenceKey::from_env()
         .map_err(|_| "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 is invalid")?;
-    let database = Database::try_from_env()
-        .map_err(|_| "DATABASE_URL is invalid")?
-        .ok_or("DATABASE_URL is required")?;
-    database
-        .communication_repository_ready()
-        .await
-        .map_err(|_| "the communication tables are not available")?;
+    let shards = ShardRouter::from_environment()?;
+    shards.announce(SERVICE_NAME);
 
     let carrier = SmsCarrier::from_env();
     match &carrier {
@@ -424,19 +434,24 @@ async fn run() -> Result<(), String> {
         ),
         Err(reason) => tracing::warn!(service = SERVICE_NAME, reason, port, "SMS is off"),
     }
-    let dispatcher = Dispatcher::new(
-        database.clone(),
-        carrier,
-        platform_messages::token_authority(token_file, universe_ids),
-        evidence_key.clone(),
-        settings,
-    );
+    let dispatchers = dispatchers(&shards, |shard| {
+        Dispatcher::new(
+            shard.database().clone(),
+            carrier.clone(),
+            token_authority(token_file.clone(), universe_ids.clone()),
+            evidence_key.clone(),
+            settings.clone(),
+        )
+    });
     let mut stop = platform_messages::shutdown_signal();
-    let sending = tokio::spawn(Arc::clone(&dispatcher).run(stop.clone()));
+    let sending = {
+        let (shards, dispatchers, stop) = (shards.clone(), Arc::clone(&dispatchers), stop.clone());
+        tokio::spawn(async move { run_dispatchers(&shards, &dispatchers, stop).await })
+    };
     let state = Arc::new(AppState {
-        database,
+        shards,
         evidence_key,
-        dispatcher,
+        dispatchers,
         max_staleness_seconds,
     });
     axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))

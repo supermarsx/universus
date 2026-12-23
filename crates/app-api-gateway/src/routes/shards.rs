@@ -19,7 +19,7 @@ use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, not_implemented, service_unavailable, success};
 
 const UNAVAILABLE: &str = "The shard registry is unavailable";
-const MOVING: &str = "Moving players between shards is not available yet";
+const MOVING: &str = "A player cannot move alone; staff move whole universes at the admin site";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

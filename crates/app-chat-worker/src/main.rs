@@ -1,7 +1,9 @@
 //! Chat clean-up worker: ended mutes and the journal of live events.
 //!
 //! Environment:
-//! - `DATABASE_URL` (required)
+//! - `DATABASE_URL` (required), and `SHARD_DATABASES` with `DIRECTORY_DATABASE_URL`
+//!   for further shards. Each is cleaned on its own, so one that is stopped holds
+//!   up no other.
 //! - `CHAT_CLEANUP_INTERVAL_SECS`: time between cycles (default 300). The journal
 //!   keeps its rows for ten minutes and up to two intervals more.
 //! - `CHAT_CLEANUP_RUN_ONCE`: `true` runs one cycle and exits, with a failure code
@@ -12,7 +14,8 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_chat_worker::run_cleanup_cycle;
-use platform_db::Database;
+use platform_db::{Shard, ShardRouter};
+use tokio::sync::watch;
 
 const SERVICE_NAME: &str = "app-chat-worker";
 
@@ -23,11 +26,11 @@ async fn main() -> ExitCode {
         Ok(interval_secs) => interval_secs,
         Err(error) => return fail(&error),
     };
-    let database = match Database::try_from_env() {
-        Ok(Some(database)) => database,
-        Ok(None) => return fail("DATABASE_URL is not set"),
+    let shards = match ShardRouter::from_environment() {
+        Ok(shards) => shards,
         Err(error) => return fail(&error),
     };
+    shards.announce(SERVICE_NAME);
     let run_once = text("CHAT_CLEANUP_RUN_ONCE").is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let realtime_url = text("REALTIME_GATEWAY_URL");
     tracing::info!(
@@ -37,9 +40,53 @@ async fn main() -> ExitCode {
         "chat cleanup worker started"
     );
 
-    let mut stop = std::pin::pin!(shutdown_signal());
-    loop {
-        let cycle = run_cleanup_cycle(&database, now_unix()).await;
+    let worker = Worker { realtime_url };
+    if run_once {
+        let failures = shards
+            .once_per_shard(|shard| {
+                let worker = worker.clone();
+                async move { worker.cycle(&shard).await }
+            })
+            .await;
+        for (shard_id, error) in &failures {
+            tracing::error!(service = SERVICE_NAME, shard_id, error, "the cycle failed");
+        }
+        return if failures.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let (stopping, stop) = watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = stopping.send(true);
+    });
+    let interval = Duration::from_secs(u64::from(interval_secs));
+    shards
+        .run_per_shard(stop, move |shard, mut stop| {
+            let worker = worker.clone();
+            async move {
+                while !*stop.borrow() {
+                    // What went wrong is in the log; the next cycle tries again.
+                    let _ = worker.cycle(&shard).await;
+                    let _ = tokio::time::timeout(interval, stop.wait_for(|stop| *stop)).await;
+                }
+            }
+        })
+        .await;
+    tracing::info!(service = SERVICE_NAME, "worker shutdown complete");
+    ExitCode::SUCCESS
+}
+
+#[derive(Clone)]
+struct Worker {
+    realtime_url: Option<String>,
+}
+
+impl Worker {
+    async fn cycle(&self, shard: &Shard) -> Result<(), String> {
+        let cycle = run_cleanup_cycle(shard.database(), now_unix()).await;
         let (event_type, payload) = match &cycle {
             Ok(result) => {
                 tracing::info!(
@@ -51,6 +98,7 @@ async fn main() -> ExitCode {
                 (
                     "chat.cleanup.completed",
                     serde_json::json!({
+                        "shardId": shard.shard_id(),
                         "expiredMutesRemoved": result.expired_mutes_removed,
                         "liveEventsRemoved": result.live_events_removed
                     }),
@@ -58,29 +106,19 @@ async fn main() -> ExitCode {
             }
             Err(error) => {
                 tracing::error!(service = SERVICE_NAME, %error, "cleanup cycle failed");
-                ("chat.cleanup.failed", serde_json::json!({}))
+                (
+                    "chat.cleanup.failed",
+                    serde_json::json!({"shardId": shard.shard_id()}),
+                )
             }
         };
-        if let Some(url) = &realtime_url {
+        if let Some(url) = &self.realtime_url {
             let event = platform_events::build_event(event_type, &payload);
             if let Err(error) = platform_events::publish_http(url, "ops.chat", &event).await {
                 tracing::warn!(service = SERVICE_NAME, event_type, %error, "failed to publish ops event");
             }
         }
-        if run_once {
-            return if cycle.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            };
-        }
-        tokio::select! {
-            () = &mut stop => {
-                tracing::info!(service = SERVICE_NAME, "worker shutdown complete");
-                return ExitCode::SUCCESS;
-            }
-            () = tokio::time::sleep(Duration::from_secs(u64::from(interval_secs))) => {}
-        }
+        cycle.map(|_| ()).map_err(|error| error.to_string())
     }
 }
 

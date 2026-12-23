@@ -994,6 +994,7 @@ impl Database {
                  LEFT JOIN users AS account
                    ON account.universe_id = universe.id AND account.is_bot
                  LEFT JOIN bots AS bot ON bot.user_id = account.id
+                 WHERE universe.id > 0
                  GROUP BY universe.id ORDER BY universe.id",
                 &[],
             )

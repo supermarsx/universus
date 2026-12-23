@@ -24,7 +24,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use platform_db::{
     CommunicationActor, CommunicationEvidenceKey, Database, EncryptedPrivacyPayload,
     ExportDownload, PreparedExportArtifact, PrivacyCorrectionPatch, PrivacyError, PrivacyJob,
-    PrivacyRetentionAudit, RetentionProgress, COMMUNICATION_SCOPE_GLOBAL,
+    PrivacyRetentionAudit, RetentionProgress, ShardRouter, COMMUNICATION_SCOPE_GLOBAL,
     COMMUNICATION_SCOPE_RETENTION,
 };
 use rand::{rngs::OsRng, RngCore};
@@ -36,7 +36,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicI64, Ordering},
-        Arc,
+        Arc, Mutex, PoisonError,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -966,6 +966,7 @@ pub enum JobOutcome {
 
 #[derive(Clone)]
 pub struct PrivacyWorker {
+    shard_id: Arc<str>,
     database: Database,
     settings: Arc<ProcessorSettings>,
     encryptor: Arc<ExportEncryptor>,
@@ -996,6 +997,7 @@ impl PrivacyWorker {
     ) -> Result<Self, WorkerError> {
         settings.validate()?;
         Ok(Self {
+            shard_id: "shard-1".into(),
             database,
             settings: Arc::new(settings),
             encryptor: Arc::new(encryptor),
@@ -1007,6 +1009,12 @@ impl PrivacyWorker {
                 last: None,
             })),
         })
+    }
+
+    /// Names the shard in what is announced: the numbers of jobs repeat.
+    pub fn on_shard(mut self, shard_id: &str) -> Self {
+        self.shard_id = shard_id.into();
+        self
     }
 
     /// Follows the periods and the approval of the first shard.
@@ -1106,7 +1114,10 @@ impl PrivacyWorker {
             Ok(Ok(())) => JobOutcome::Completed,
             Ok(Err(failure)) if failure.lease_lost => JobOutcome::LeaseLost,
             Ok(Err(failure)) => self.record_failure(&job, failure.code).await,
-            Err(_) => self.record_failure(&job, "job_timeout").await,
+            Err(_) => {
+                self.database.end_stopped_work().await;
+                self.record_failure(&job, "job_timeout").await
+            }
         };
         match outcome {
             JobOutcome::Completed => {
@@ -1119,7 +1130,9 @@ impl PrivacyWorker {
                 self.ops
                     .publish(
                         "privacy.worker.job_completed",
-                        &serde_json::json!({"jobType": job_type, "attempt": attempt}),
+                        &serde_json::json!({
+                            "shardId": &*self.shard_id, "jobType": job_type, "attempt": attempt
+                        }),
                     )
                     .await;
             }
@@ -1135,6 +1148,7 @@ impl PrivacyWorker {
                     .publish(
                         "privacy.worker.job_failed",
                         &serde_json::json!({
+                            "shardId": &*self.shard_id,
                             "jobType": job_type,
                             "attempt": attempt,
                             "errorCode": error_code,
@@ -1341,6 +1355,7 @@ pub struct HealthState {
     ready: AtomicBool,
     last_database_success_unix: AtomicI64,
     stale_after_seconds: i64,
+    shards: Mutex<Vec<(String, Arc<HealthState>)>>,
 }
 
 impl HealthState {
@@ -1350,7 +1365,30 @@ impl HealthState {
             ready: AtomicBool::new(false),
             last_database_success_unix: AtomicI64::new(0),
             stale_after_seconds: stale_after.as_secs().min(i64::MAX as u64) as i64,
+            shards: Mutex::new(Vec::new()),
         })
+    }
+
+    /// The state of the work on one shard. The service is ready while one of its
+    /// shards is: a restart would not bring back the others, and would stop it.
+    pub fn of_shard(&self, shard_id: &str) -> Arc<Self> {
+        let mut shards = self.shards.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, state)) = shards.iter().find(|(known, _)| known == shard_id) {
+            return state.clone();
+        }
+        let state = Self::new(Duration::from_secs(self.stale_after_seconds.unsigned_abs()));
+        shards.push((shard_id.to_string(), state.clone()));
+        state
+    }
+
+    pub fn unavailable_shards(&self) -> Vec<String> {
+        self.shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, state)| !state.is_ready())
+            .map(|(shard_id, _)| shard_id.clone())
+            .collect()
     }
 
     pub fn mark_database_success(&self) {
@@ -1374,6 +1412,15 @@ impl HealthState {
 
     pub fn is_ready(&self) -> bool {
         let last_success = self.last_database_success_unix.load(Ordering::Acquire);
+        let one_shard = self
+            .shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(_, state)| state.is_ready());
+        if self.is_live() && one_shard {
+            return true;
+        }
         self.is_live()
             && self.ready.load(Ordering::Acquire)
             && last_success > 0
@@ -1389,14 +1436,14 @@ pub struct HealthServer {
 
 #[derive(Clone)]
 pub struct DeliveryState {
-    database: Database,
+    shards: ShardRouter,
     encryptor: Arc<ExportEncryptor>,
     token_ttl_seconds: i64,
 }
 
 impl DeliveryState {
     pub fn new(
-        database: Database,
+        shards: impl Into<ShardRouter>,
         encryptor: Arc<ExportEncryptor>,
         token_ttl_seconds: i64,
     ) -> Result<Self, WorkerError> {
@@ -1404,7 +1451,7 @@ impl DeliveryState {
             return Err(WorkerError::InvalidConfiguration);
         }
         Ok(Self {
-            database,
+            shards: shards.into(),
             encryptor,
             token_ttl_seconds,
         })
@@ -1525,14 +1572,12 @@ async fn issue_export_delivery_handler(
     Path(request_id): Path<i32>,
     headers: HeaderMap,
 ) -> Response<Body> {
-    let (universe_id, user_id) =
-        match authenticate_subject(&state.delivery.database, &headers).await {
+    let (database, universe_id, user_id) =
+        match authenticate_subject(&state.delivery.shards, &headers).await {
             Ok(subject) => subject,
             Err(response) => return response,
         };
-    match state
-        .delivery
-        .database
+    match database
         .issue_export_delivery(
             universe_id,
             user_id,
@@ -1575,8 +1620,8 @@ async fn download_export_handler(
     Query(ExportPart { part }): Query<ExportPart>,
     headers: HeaderMap,
 ) -> Response<Body> {
-    let (universe_id, user_id) =
-        match authenticate_subject(&state.delivery.database, &headers).await {
+    let (database, universe_id, user_id) =
+        match authenticate_subject(&state.delivery.shards, &headers).await {
             Ok(subject) => subject,
             Err(response) => return response,
         };
@@ -1586,9 +1631,7 @@ async fn download_export_handler(
     else {
         return no_store_error(StatusCode::BAD_REQUEST, "privacy_delivery_token_required");
     };
-    let download = match state
-        .delivery
-        .database
+    let download = match database
         .prepare_export_part(universe_id, user_id, request_id, part, token)
         .await
     {
@@ -1604,9 +1647,7 @@ async fn download_export_handler(
             )
         }
     };
-    if state
-        .delivery
-        .database
+    if database
         .finalize_export_part(universe_id, user_id, request_id, part, token)
         .await
         .is_err()
@@ -1632,10 +1673,12 @@ async fn download_export_handler(
     response
 }
 
+/// The number of a request means nothing without the shard, so the universe of
+/// the token decides where to look.
 async fn authenticate_subject(
-    database: &Database,
+    shards: &ShardRouter,
     headers: &HeaderMap,
-) -> Result<(i64, i32), Response<Body>> {
+) -> Result<(Database, i64, i32), Response<Body>> {
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -1661,6 +1704,18 @@ async fn authenticate_subject(
         .ok()
         .filter(|value| *value > 0)
         .ok_or_else(|| no_store_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    let unavailable = || {
+        no_store_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "authentication_unavailable",
+        )
+    };
+    let shard = shards
+        .shard_of_universe(universe_id)
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(|| no_store_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    let database = shard.database().clone();
     let live = database
         .validate_auth_session(
             &claims.sub,
@@ -1669,16 +1724,11 @@ async fn authenticate_subject(
             Some(universe_id),
         )
         .await
-        .map_err(|_| {
-            no_store_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "authentication_unavailable",
-            )
-        })?;
+        .map_err(|_| unavailable())?;
     if !live {
         return Err(no_store_error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
-    Ok((universe_id, user_id))
+    Ok((database, universe_id, user_id))
 }
 
 fn no_store_json<T: Serialize>(status: StatusCode, payload: &T) -> Response<Body> {
@@ -1741,7 +1791,8 @@ async fn readiness_handler(State(state): State<Arc<HealthState>>) -> impl IntoRe
         status,
         Json(serde_json::json!({
             "service": SERVICE_NAME,
-            "status": if status == StatusCode::OK { "ready" } else { "not_ready" }
+            "status": if status == StatusCode::OK { "ready" } else { "not_ready" },
+            "unavailableShards": state.unavailable_shards()
         })),
     )
 }

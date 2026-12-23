@@ -29,6 +29,7 @@ use crate::shards;
 #[derive(Clone, Copy)]
 pub struct JobContext<'a> {
     pub database: &'a Database,
+    pub shard_id: &'a str,
     /// Payload of the scheduled task, for its result.
     pub payload: &'a serde_json::Value,
     pub worker_id: &'a str,
@@ -80,6 +81,9 @@ pub const JOBS: [Job; 15] = [
     ads::JOB,
     accounts::JOB,
 ];
+
+/// Arrivals, which have to be on time.
+pub const FLEETS: &str = fleet::JOB.task_type;
 
 /// Whether a job has a lane of its own beside the game, which must not wait for
 /// it. All others run one after the other.

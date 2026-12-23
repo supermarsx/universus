@@ -9,8 +9,3 @@
 # runs, it fails if a listed test passes, does not run, or fails with another
 # error, and if a test fails without being listed. Whoever closes the gap
 # deletes the line. Do not add a line to hide a new fault.
-
-# The PostgreSQL adapter looks up its whole URL as a host name (Windows || Unix wording).
-adapter-db | sql_adapters::postgres_adapter_executes_script_and_logs | OPS-8 | (os error 11003) || failed to lookup address information
-# The MySQL adapter ignores `logPath`, so the test cannot open the log it asked for.
-adapter-db | sql_adapters::mysql_adapter_executes_script_and_logs | OPS-8 | (os error 2)

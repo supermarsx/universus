@@ -26,6 +26,18 @@ if [ "${PGUSER:-}" = "$role" ]; then
     exit 1
 fi
 
+# scripts/backup/recover.sh opens the game again after a restore.
+ask() { psql -X -At -v ON_ERROR_STOP=1 -c "$1"; }
+waiting=$(ask "SELECT to_regclass('universus_recovery.restore') IS NOT NULL")
+if [ "$waiting" = t ]; then
+    waiting=$(ask "SELECT EXISTS (SELECT 1 FROM universus_recovery.restore WHERE released_at IS NULL)")
+fi
+if [ "$waiting" != f ]; then
+    echo "This database was restored and is not settled yet, so no service may use it: payments and" >&2
+    echo "mails could be made twice, and erased accounts are back. Go on with scripts/backup/recover.sh" >&2
+    exit 1
+fi
+
 psql -X -q -v ON_ERROR_STOP=1 -v role="$role" <<'SQL'
 \getenv password DATABASE_SERVICE_PASSWORD
 BEGIN;

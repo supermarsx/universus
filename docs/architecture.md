@@ -48,7 +48,7 @@ Ports are the defaults of `docker-compose.yml`, which is the authority.
 
 ## Universes and shards
 
-A shard is one PostgreSQL database with the full schema. A universe lives wholly on one shard, and an account belongs to one universe. A small directory database maps accounts and universes to shards and keeps names unique. With one shard, the directory is in the same database. This is the recommended design, which the user has not yet confirmed (OPEN-A). Work that must run once uses a lease row with a fencing number. See [Sharding](../specification/spec-rust-backend.md#3-sharding).
+A shard is one PostgreSQL database with the full schema. A universe lives wholly on one shard, and an account belongs to one universe. A small directory database maps accounts and universes to shards and keeps names unique. With one shard, the directory is in the same database. Work that must run once uses a lease row with a fencing number. Every service serves all shards; one that does not answer holds up its own universes only. The sharding worker measures the shards, copies the common settings of the first one to the others, moves universes and runs migrations, all on orders that staff give at the admin site. See [Sharding](../specification/spec-rust-backend.md#3-sharding).
 
 Some crates say "tenant". It means a universe.
 
@@ -69,7 +69,7 @@ Services give live and ready checks, metrics for Prometheus and structured logs.
 
 ## Not built yet
 
-At the time of writing (2026-12-22, plan batch 1), at least these parts of the picture do not exist or are incomplete: directory and shard routing, database leases with fencing, the MCP gateway, the policy engine, OpenID Connect, the shared admin port with slug, the retention job, and point-in-time restore. The plan and its logs hold the current state.
+At the time of writing (2026-12-22, plan batch 1), at least these parts of the picture do not exist or are incomplete: the MCP gateway, the policy engine, OpenID Connect, the shared admin port with slug, the retention job, and point-in-time restore. The plan and its logs hold the current state.
 
 ## History
 

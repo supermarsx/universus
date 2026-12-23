@@ -219,7 +219,7 @@ impl Tools {
             arguments,
             ..
         } = *calling;
-        let (Person::Staff(actor), Some(permission), Some(id)) =
+        let (Person::Staff { actor, home }, Some(permission), Some(id)) =
             (&visitor.person, tool.permission, tool.command_id(arguments))
         else {
             return Err(failed(&StaffError::SessionRequired));
@@ -227,7 +227,11 @@ impl Tools {
         let rehearsing = actor
             .rehearsing()
             .ok_or_else(|| failed(&StaffError::SessionRequired))?;
-        let rehearsal = self.send(calling, &Person::Staff(rehearsing)).await;
+        let rehearsing = Person::Staff {
+            actor: rehearsing,
+            home: home.clone(),
+        };
+        let rehearsal = self.send(calling, &rehearsing).await;
         if !rehearsal.status.is_success() {
             return Err(rehearsal);
         }

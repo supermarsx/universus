@@ -1,7 +1,9 @@
 //! Analytics worker. See the library for what it guarantees.
 //!
 //! Environment:
-//! - `DATABASE_URL` (required)
+//! - `DATABASE_URL` (required), and `SHARD_DATABASES` with `DIRECTORY_DATABASE_URL`
+//!   for further shards. Each has a queue of its own, `<queue name>.<shard>`, so
+//!   the events of a shard that is stopped wait and hold up nobody.
 //! - `RABBITMQ_URL`: without it the worker ends, and the API stores events itself
 //! - `ANALYTICS_QUEUE_DISABLED`: `true` ends the worker
 //! - `ANALYTICS_QUEUE_NAME` (default `analytics_events`)
@@ -11,10 +13,11 @@
 
 use std::env;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
-use app_analytics_worker::{run, ConsumerConfig, WorkerMetrics, SERVICE_NAME};
-use platform_db::{Database, ANALYTICS_QUEUE_NAME};
+use app_analytics_worker::{run_on_shards, ConsumerConfig, WorkerMetrics, SERVICE_NAME};
+use platform_db::{analytics_queue_of_shard, ShardRouter, ANALYTICS_QUEUE_NAME};
 use tokio::sync::watch;
 
 #[tokio::main]
@@ -38,11 +41,11 @@ async fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    let database = match Database::try_from_env() {
-        Ok(Some(database)) => database,
-        Ok(None) => return fail("DATABASE_URL is not set"),
+    let shards = match ShardRouter::from_environment() {
+        Ok(shards) => shards,
         Err(error) => return fail(&error),
     };
+    shards.announce(SERVICE_NAME);
     let (batch_size, batch_wait_ms) = match (
         number("ANALYTICS_BATCH_SIZE", 100, 1_000),
         number("ANALYTICS_BATCH_WAIT_MS", 1_000, 60_000),
@@ -69,8 +72,23 @@ async fn main() -> ExitCode {
         // `run` ends on its own; the sender only has to outlive it.
         std::future::pending::<()>().await;
     });
-    let metrics = WorkerMetrics::default();
-    run(&config, &database, &metrics, stop).await;
+    let metrics = Arc::new(WorkerMetrics::default());
+    let router = shards.clone();
+    let counted = metrics.clone();
+    shards
+        .run_per_shard(stop, move |shard, stop| {
+            let (router, metrics) = (router.clone(), counted.clone());
+            let config = ConsumerConfig {
+                queue_name: analytics_queue_of_shard(
+                    &config.queue_name,
+                    shard.shard_id(),
+                    router.is_first(&shard),
+                ),
+                ..config.clone()
+            };
+            async move { run_on_shards(&config, &router, &metrics, stop).await }
+        })
+        .await;
     tracing::info!(service = SERVICE_NAME, %metrics, "worker shutdown complete");
     ExitCode::SUCCESS
 }

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+platform-tls = { path = "../platform-tls", features = ["amqp", "redis"] }
 axum = { workspace = true }
 aes-gcm = "0.10"
 base64 = "0.22"

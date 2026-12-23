@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::accounts::{AccountRepository, ChosenShard};
-use crate::auth_guard::{refusal, BearerToken};
+use crate::auth_guard::{refusal, universe_is_moving, BearerToken};
 use crate::response::{not_found, service_unavailable, success, unauthorized, Rejection};
 use crate::routes::staff_view::{END_PATH, OPEN_PATH};
 use crate::routes::universe::check_universe_is_playable;
@@ -57,6 +57,9 @@ const STATIC_ROUTES: &[&str] = &[
     "/api/webhooks/payments/:provider",
     "/assets/planets/:image",
 ];
+
+/// An `<img>` sends no token, so its address names the universe.
+const LOGO_PATH: &str = "/api/alliances/:alliance_id/logo";
 
 pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Response {
     let Some(accounts) = request.extensions().get::<AccountRepository>().cloned() else {
@@ -89,6 +92,15 @@ pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Res
     }
     if path == "/api/universe/:id" && matches!(*request.method(), Method::GET | Method::HEAD) {
         return match universe_in_path(&accounts, request.uri().path()).await {
+            Ok(accounts) => run_on_shard(accounts, request, next, false).await,
+            Err(refusal) => refusal.into_response(),
+        };
+    }
+
+    if path == LOGO_PATH {
+        // The number of an alliance alone could be one of several shards.
+        let place = universe_in_query(&accounts, request.uri().query()).await;
+        return match place {
             Ok(accounts) => run_on_shard(accounts, request, next, false).await,
             Err(refusal) => refusal.into_response(),
         };
@@ -301,6 +313,25 @@ async fn universe_in_path(
         .rsplit('/')
         .next()
         .and_then(|id| id.parse::<i64>().ok());
+    on_shard_of(accounts, id).await
+}
+
+async fn universe_in_query(
+    accounts: &AccountRepository,
+    query: Option<&str>,
+) -> Result<AccountRepository, Rejection> {
+    let id = query
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .find_map(|pair| pair.strip_prefix("universe="))
+        .and_then(|id| id.parse::<i64>().ok());
+    on_shard_of(accounts, id).await
+}
+
+async fn on_shard_of(
+    accounts: &AccountRepository,
+    id: Option<i64>,
+) -> Result<AccountRepository, Rejection> {
     let place = match id {
         Some(id) => accounts.for_universe(id).await,
         None => Ok(None),
@@ -308,7 +339,9 @@ async fn universe_in_path(
     place
         .map_err(|error| {
             tracing::warn!(?error, "universe unavailable");
-            service_unavailable("This universe is unavailable, try again later")
+            universe_is_moving(&format!("{error:?}")).unwrap_or_else(|| {
+                service_unavailable("This universe is unavailable, try again later")
+            })
         })?
         .ok_or_else(|| not_found("Universe not found").into())
 }
@@ -383,7 +416,8 @@ async fn sign_in_route(
             }
             Err(error) => {
                 tracing::warn!(?error, "the shard of a request could not be found");
-                return service_unavailable("Account service is unavailable");
+                return universe_is_moving(&format!("{error:?}"))
+                    .unwrap_or_else(|| service_unavailable("Account service is unavailable"));
             }
         };
         let shard = accounts.shard().cloned();

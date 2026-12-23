@@ -67,6 +67,12 @@ impl TestDatabase {
         }
     }
 
+    /// For the one service that signs in as the owner of the tables: the one
+    /// that moves universes and runs migrations.
+    pub fn owner_url(&self) -> String {
+        self.server.url(&self.name)
+    }
+
     /// Apply every step that is not applied yet, with `migrate-db.sh`.
     pub async fn migrate(&self) {
         self.migrate_with(None).await;

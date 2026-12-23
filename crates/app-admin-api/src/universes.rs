@@ -70,6 +70,9 @@ async fn create(
     Extension(staff): Extension<Staff>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(refused) = crate::shards::takes_universes(&state).await {
+        return staff_error(refused);
+    }
     run(&state.database, &staff.actor, body, |body: CreateBody| {
         Ok(StaffChange::CreateUniverse {
             name: body.name,

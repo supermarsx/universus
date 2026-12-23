@@ -24,7 +24,7 @@ impl AppState {
             .others
             .entry(shard_id.to_string())
             .or_insert_with(|| AppState {
-                analytics_inner: Arc::new(Mutex::new(AnalyticsState::without_broker())),
+                analytics_inner: Arc::new(Mutex::new(AnalyticsState::of_shard(shard_id))),
                 ..AppState::new()
             })
             .clone()

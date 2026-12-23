@@ -131,6 +131,16 @@ fn is_statement(text: &str) -> bool {
     .any(|verb| text.starts_with(verb))
 }
 
+/// Moves of universes and the copy of the common tables say the same to one table
+/// after the other, so no single text can be checked here. The tests in
+/// `shard_moves_postgres.rs` run these statements with every table there is.
+fn is_about_any_table(file: &str, sql: &str) -> bool {
+    file.starts_with("shard_ops/")
+        && ["public.{", "{schema}.", "FROM {"]
+            .iter()
+            .any(|table| sql.contains(table))
+}
+
 fn is_ddl(text: &str) -> bool {
     let text = one_line(text).to_ascii_uppercase();
     [
@@ -425,6 +435,43 @@ fn describe(error: &tokio_postgres::Error) -> String {
         .map_or_else(|| error.to_string(), |error| error.message().to_string())
 }
 
+/// The tables that exist only while a restored database is settled, made by the
+/// same statements as then: the marks of the restore, a copy of each table for
+/// the rows of the lost database, and what is derived from those.
+async fn create_recovery_tables(client: &Client, sources: &[(String, Vec<Literal>)]) {
+    let path = "../../database/scripts/backup/mark-restored.sql";
+    let marks = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+    let from = marks.find("CREATE SCHEMA").unwrap();
+    let to = marks.find("TRUNCATE").unwrap();
+    client.batch_execute(&marks[from..to]).await.unwrap();
+    client
+        .batch_execute(
+            "DO $$ DECLARE name TEXT; BEGIN
+                FOR name IN SELECT table_name FROM information_schema.tables
+                            WHERE table_schema = 'public' LOOP
+                    EXECUTE format('CREATE TEMP TABLE %I AS SELECT * FROM public.%I WITH NO DATA',
+                                   'lost_' || name, name);
+                END LOOP;
+             END $$",
+        )
+        .await
+        .unwrap();
+    let mut made = 0;
+    for (_, literals) in sources
+        .iter()
+        .filter(|(file, _)| file.starts_with("recovery"))
+    {
+        for literal in literals {
+            if literal.text.starts_with("CREATE TEMP TABLE") && !literal.is_template {
+                let kept = literal.text.replace(" ON COMMIT DROP", "");
+                client.batch_execute(&kept).await.unwrap();
+                made += 1;
+            }
+        }
+    }
+    assert_eq!(made, 2, "statements that make tables for a recovery");
+}
+
 #[tokio::test]
 async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
     let db = TestDatabase::create().await;
@@ -444,6 +491,7 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             (name, string_literals(&source))
         })
         .collect::<Vec<_>>();
+    create_recovery_tables(&client, &sources).await;
     let mut known = KNOWN_FAILURES
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
@@ -475,6 +523,9 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             }
             let extends_query = literal.is_template && sql.starts_with("{} WHERE ");
             if !is_statement(&sql) && !extends_query {
+                continue;
+            }
+            if literal.is_template && is_about_any_table(file, &sql) {
                 continue;
             }
             checked += 1;

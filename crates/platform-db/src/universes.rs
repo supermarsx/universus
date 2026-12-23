@@ -178,7 +178,8 @@ pub async fn registration_universe(
     let row = transaction
         .query_opt(
             "SELECT id, name, state, registration_open FROM universes
-             WHERE CASE WHEN $1::BIGINT IS NULL
+             WHERE id > 0
+               AND CASE WHEN $1::BIGINT IS NULL
                         THEN registration_open AND state = 'online'
                         ELSE id = $1 END
              ORDER BY id LIMIT 1 FOR SHARE",
@@ -595,7 +596,8 @@ async fn universe_rows<C: GenericClient + Sync>(
                      WHERE users.universe_id = universes.id
                        AND users.privacy_erased_at IS NULL) AS player_count
              FROM universes
-             WHERE $1::BIGINT IS NULL OR id = $1
+             -- Number 0 stands for the universes on other shards.
+             WHERE id > 0 AND ($1::BIGINT IS NULL OR id = $1)
              ORDER BY id",
             &[&id],
         )

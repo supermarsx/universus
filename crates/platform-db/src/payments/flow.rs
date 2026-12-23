@@ -75,6 +75,18 @@ impl Database {
         Ok(applied)
     }
 
+    /// Makes the credit agree with the stored record, for an order that a restore
+    /// brought back. Returns the Dark Matter given or taken.
+    pub(crate) async fn settle_order_again(&self, order_id: i64) -> Result<i32, PurchaseError> {
+        let mut client = self.payment_client().await?;
+        let transaction = client.transaction().await?;
+        let row = lock_order(&transaction, order_id).await?;
+        let record = read_order_record(&row)?;
+        let credit = settle_order(&transaction, &row, &record).await?;
+        transaction.commit().await?;
+        Ok(credit)
+    }
+
     /// Asks the gateway about an order and brings it up to date. This is how
     /// an order recovers from a lost notice or a crash.
     pub async fn check_payment_order(

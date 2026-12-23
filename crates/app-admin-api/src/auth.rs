@@ -41,12 +41,14 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::{Permission, SessionRejection, SessionRequirement, FORWARDED_FOR_HEADER};
 use platform_db::{
-    StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings, StaffSessionState,
+    Database, StaffAccess, StaffActor, StaffError, StaffFactor, StaffSecuritySettings,
+    StaffSessionState,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::response::{error, ok, staff_error};
+use crate::routing::HomeShard;
 use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -220,8 +222,8 @@ pub(crate) async fn authorize(
         Some(_) => return Err(error(StatusCode::FORBIDDEN, "permission_denied")),
         None => actor_of_session(state, request, &template, &route).await?,
     };
-    let access = state
-        .database
+    let (home_shard, home) = home_of(state, request);
+    let access = home
         .staff_access(&actor)
         .await
         .map_err(staff_error)?
@@ -232,6 +234,19 @@ pub(crate) async fn authorize(
         refusal(policy, &access, second_person)
     } else {
         Some("permission_denied")
+    };
+    let actor = if home_shard == state.shard_id {
+        actor
+    } else if !access.is_staff() {
+        // Nothing here stands for a player of another shard.
+        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
+    } else {
+        // What happens there is on record there, under this name.
+        actor
+            .introduce(&home, &state.database)
+            .await
+            .map_err(staff_error)?;
+        actor.visiting(&home_shard, &home)
     };
     if let Some(refusal) = refusal {
         // Refused either way, also when it cannot be recorded.
@@ -258,6 +273,14 @@ pub(crate) async fn authorize(
 fn is_tool(method: &Method, path: &str) -> bool {
     platform_mcp::tools_of(platform_policy::Server::Staff)
         .any(|tool| tool.writes && tool.method == method.as_str() && tool.route == path)
+}
+
+/// The shard of the account, whose rights and session count everywhere.
+fn home_of(state: &AppState, request: &Request<Body>) -> (String, Database) {
+    match request.extensions().get::<HomeShard>() {
+        Some(home) => (home.shard_id.clone(), home.database.clone()),
+        None => (state.shard_id.clone(), state.database.clone()),
+    }
 }
 
 /// Who the bearer token of a request stands for.
@@ -296,13 +319,10 @@ async fn actor_of_session(
         None => None,
     };
     let config = platform_auth::AuthConfig::from_env();
-    let accepted = platform_auth::authenticate_session(
-        &config,
-        &state.database,
-        &token,
-        SessionRequirement::default(),
-    )
-    .await;
+    let home = home_of(state, request).1;
+    let accepted =
+        platform_auth::authenticate_session(&config, &home, &token, SessionRequirement::default())
+            .await;
     let accepted = match accepted {
         Ok(accepted) => accepted,
         Err(rejection) => {
@@ -312,9 +332,7 @@ async fn actor_of_session(
             // The session is live, but its account may not come here.
             if rejection.status() == 403 {
                 if let Ok(claims) = platform_auth::validate_token(&config, &token) {
-                    state
-                        .database
-                        .note_refused_caller(&claims, address, template, route, rejection.code())
+                    home.note_refused_caller(&claims, address, template, route, rejection.code())
                         .await;
                 }
             }
