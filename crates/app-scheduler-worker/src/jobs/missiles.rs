@@ -1,5 +1,7 @@
 //! Impacts of interplanetary missiles.
 
+use platform_db::{Database, MissileProcessResult};
+
 use super::{Job, JobContext, JobFuture, ProcessedTask};
 use crate::SERVICE_NAME;
 
@@ -12,18 +14,23 @@ pub const JOB: Job = Job {
     run: Some(run),
 };
 
+/// Fleets that land at the same place later wait for this, so their job does it
+/// as well. Each attack is locked while it is resolved.
+pub(super) async fn resolve_due(database: &Database) -> Result<MissileProcessResult, String> {
+    let result = database
+        .process_due_missile_attacks(MISSILE_PROCESS_LIMIT)
+        .await
+        .map_err(|error| format!("missile processing failed: {error}"))?;
+    // The attacks themselves are retried; this is for whoever has to find out why.
+    for error in &result.errors {
+        tracing::error!(service = SERVICE_NAME, %error, "missile attack could not be resolved");
+    }
+    Ok(result)
+}
+
 fn run(context: JobContext<'_>) -> JobFuture<'_> {
     Box::pin(async move {
-        let result = context
-            .database
-            .process_due_missile_attacks(MISSILE_PROCESS_LIMIT)
-            .await
-            .map_err(|error| format!("missile processing failed: {error}"))?;
-        // The attacks themselves are retried; this is for whoever has to find
-        // out why.
-        for error in &result.errors {
-            tracing::error!(service = SERVICE_NAME, %error, "missile attack could not be resolved");
-        }
+        let result = resolve_due(context.database).await?;
         // Without the error texts: this result is also published as an event.
         Ok(ProcessedTask::new(serde_json::json!({
             "kind": "missile_tick",

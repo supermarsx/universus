@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::auth::{
     admit, clear_attempts, client_block, confirm_password, hash_password_off_thread, identity_keys,
-    issue_auth_payload, kdf_error, session_repository_error, session_security, valid_email,
+    issue_auth_payload, kdf_error, session_repository_error, session_security, valid_email, Asker,
 };
 use crate::accounts::{AccountRepository, RepositoryError};
 use crate::auth_guard::{refusal, require_second_factor, AuthUser, AuthenticatedClaims};
@@ -252,7 +252,8 @@ async fn reset_password_handler(
             {
                 return Err(link_error(AuthSessionError::InvalidToken).into());
             }
-            let hash = hash_password_off_thread(input.password)
+            let asker = Asker::account(&format!("link {digest:?}"));
+            let hash = hash_password_off_thread(asker, input.password)
                 .await
                 .map_err(kdf_error)?;
             let email = database
@@ -298,9 +299,10 @@ async fn change_password_handler(
             let account =
                 confirm_password(&accounts, &security, &claims.sub, &input.current_password)
                     .await?;
-            let new_password_hash = hash_password_off_thread(input.new_password)
-                .await
-                .map_err(kdf_error)?;
+            let new_password_hash =
+                hash_password_off_thread(Asker::account(&claims.sub), input.new_password)
+                    .await
+                    .map_err(kdf_error)?;
             let refresh_token = platform_auth::generate_opaque_refresh_token();
             let issue = database
                 .change_account_password(

@@ -11,10 +11,10 @@ use crate::{Database, DbResult};
 
 /// The newest step in `database/sql/steps`. A service is not ready while its
 /// database has not got that far (OPS-002). A test compares it with the folder.
-pub const SCHEMA_VERSION: i32 = 293;
+pub const SCHEMA_VERSION: i32 = 294;
 /// How many steps there are. A step with a lower number may arrive after a higher
 /// one, so a database can have the newest step and still lack another.
-pub const SCHEMA_STEPS: i64 = 191;
+pub const SCHEMA_STEPS: i64 = 193;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]

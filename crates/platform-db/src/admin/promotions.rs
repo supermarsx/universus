@@ -732,8 +732,10 @@ async fn save_matrix(
         .batch_execute("LOCK TABLE matrix_levels, matrix_sources IN SHARE ROW EXCLUSIVE MODE")
         .await?;
     let old = matrix_json(
-        &read_sources(work.transaction).await.map_err(shop_error)?,
-        &read_levels(work.transaction).await.map_err(shop_error)?,
+        &read_sources(&**work.transaction)
+            .await
+            .map_err(shop_error)?,
+        &read_levels(&**work.transaction).await.map_err(shop_error)?,
     );
     for source in sources {
         work.transaction

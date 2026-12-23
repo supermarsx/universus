@@ -8,7 +8,8 @@ use std::fmt;
 
 use game_economy::{Building, Location};
 use game_moon::mechanics::{moon_fields, MoonRules};
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::buildings::open_building_levels;
 use super::effects::load_work_speeds;
@@ -179,11 +180,11 @@ async fn read_context(
     user_id: i32,
     moon_id: i32,
 ) -> Result<Option<MoonOrderContext>, GameplayWriteError> {
-    let settings = load_balance_settings(transaction)
+    let settings = load_balance_settings(&**transaction)
         .await
         .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
     let Some(moon) = read_moons(
-        transaction,
+        &**transaction,
         user_id,
         MoonFilter::Moon(moon_id),
         &settings.moon,

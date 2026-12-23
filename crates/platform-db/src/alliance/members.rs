@@ -8,13 +8,13 @@ use game_alliance::{
     DESCRIPTION_MAX_CHARS, LOGO_PRESETS,
 };
 use tokio_postgres::error::SqlState;
-use tokio_postgres::Transaction;
 
 use super::{
     alliance_chat_membership, alliance_setting, diplomacy, lock_actor, lock_alliance, member_ids,
     members_with_right, rank_of, rights_of_rank, tell, tell_with, treasury, AllianceError,
     AllianceResult, Notice,
 };
+use crate::cached::Transaction;
 use crate::gameplay::lock_planet;
 use crate::{player_has_blocked, BlockArea, Database};
 
@@ -775,7 +775,7 @@ pub async fn release_departed_member(
     transaction: &Transaction<'_>,
     user_id: i32,
 ) -> AllianceResult<()> {
-    if let Some(alliance_id) = alliance_chat_membership(transaction, user_id).await? {
+    if let Some(alliance_id) = alliance_chat_membership(&**transaction, user_id).await? {
         transaction
             .query_opt(
                 "SELECT id FROM alliances WHERE id = $1 FOR NO KEY UPDATE",
@@ -977,7 +977,7 @@ async fn admit(
             "This player is already in an alliance",
         ));
     }
-    let limit = alliance_setting(transaction, "alliance.max_members").await?;
+    let limit = alliance_setting(&**transaction, "alliance.max_members").await?;
     let members = member_ids(transaction, alliance_id).await?.len();
     if i64::try_from(members).unwrap_or(i64::MAX) >= limit {
         return Err(AllianceError::Conflict("The alliance is full"));

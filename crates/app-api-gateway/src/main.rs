@@ -30,6 +30,30 @@ fn monitor(database: Option<&Database>, accounts: &AccountRepository) -> Monitor
         })
 }
 
+/// Connections that wait to be taken up. When many players come at once, the
+/// system refuses those for whom there is no room.
+const WAITING_CONNECTIONS: i32 = 4_096;
+
+fn listen(addr: SocketAddr) -> std::io::Result<std::net::TcpListener> {
+    let socket = if addr.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    // As the standard library does: elsewhere a restart would find its port
+    // taken, while on Windows two services could then share one.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    // Windows takes 200 at most, unless the number is negative (SOMAXCONN_HINT).
+    let waiting = if cfg!(windows) {
+        -WAITING_CONNECTIONS
+    } else {
+        WAITING_CONNECTIONS
+    };
+    tokio::net::TcpSocket::listen(socket, waiting as u32)?.into_std()
+}
+
 #[tokio::main]
 async fn main() {
     platform_observability::init(SERVICE_NAME);
@@ -40,6 +64,10 @@ async fn main() {
     let proxies =
         platform_auth::TrustedProxies::from_env().expect("invalid trusted proxy configuration");
     let database = Database::from_env();
+    if let Some(database) = &database {
+        let connections = platform_config::parse_env("API_DATABASE_CONNECTIONS", 16_usize);
+        database.allow_connections(connections.clamp(4, 200));
+    }
     let accounts = AccountRepository::from_environment(database.clone());
     monitor(database.as_ref(), &accounts)
         .start()
@@ -50,7 +78,8 @@ async fn main() {
     let addr = platform_observability::listen_address(port).expect("invalid LISTEN_ADDRESS");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
-    let server = axum::Server::bind(&addr)
+    let server = axum::Server::from_tcp(listen(addr).expect("the port cannot be opened"))
+        .expect("the port cannot be served")
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(platform_observability::asked_to_stop());
     platform_observability::until_stopped(server)

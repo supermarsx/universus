@@ -18,7 +18,8 @@ use game_fleet::{
 use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::attempts::MAX_FLEET_ATTEMPTS;
 use super::config::FleetServerConfig;

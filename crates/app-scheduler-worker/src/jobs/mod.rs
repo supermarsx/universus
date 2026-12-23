@@ -20,8 +20,11 @@ pub mod staff;
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use platform_db::{Database, GameplayCompletion};
+use platform_observability::is_stopping;
+use tokio::time::Instant;
 
 use crate::shards;
 
@@ -34,6 +37,24 @@ pub struct JobContext<'a> {
     pub payload: &'a serde_json::Value,
     pub worker_id: &'a str,
     pub lease_seconds: i64,
+    pub fleets_at_once: usize,
+    /// What has to be on time is looked for until then, not only once.
+    pub look_until: Option<Instant>,
+}
+
+impl JobContext<'_> {
+    /// Waits a moment before the next look. False when it is time to end, or the
+    /// service was told to stop (WRK-005).
+    pub async fn look_again(&self) -> bool {
+        const PAUSE: Duration = Duration::from_millis(250);
+        match self.look_until {
+            Some(end) if !is_stopping() && Instant::now() + PAUSE < end => {
+                tokio::time::sleep(PAUSE).await;
+                !is_stopping()
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -84,6 +105,8 @@ pub const JOBS: [Job; 15] = [
 
 /// Arrivals, which have to be on time.
 pub const FLEETS: &str = fleet::JOB.task_type;
+/// Buildings, research and units, which have to be on time as well.
+pub const ORDERS: &str = queues::JOB.task_type;
 
 /// Whether a job has a lane of its own beside the game, which must not wait for
 /// it. All others run one after the other.

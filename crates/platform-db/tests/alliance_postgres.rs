@@ -40,6 +40,12 @@ impl World {
         }
     }
 
+    /// A connection of the kind that the services have.
+    async fn pooled_client(&self) -> deadpool_postgres::ClientWrapper {
+        // Its task ends with the connection and is not ours to end.
+        deadpool_postgres::ClientWrapper::new(self.db.client().await, tokio::spawn(async {}))
+    }
+
     /// A player with a full planet that produces nothing.
     async fn player(&self, name: &str) -> Player {
         let id: i32 = self
@@ -880,7 +886,7 @@ async fn all_009_a_war_is_won_by_what_was_destroyed() {
     assert_eq!(world.events(soldier).await.last().unwrap(), "war_declared");
     world.join(founder, late, alliance).await;
 
-    let mut raw = world.db.client().await;
+    let mut raw = world.pooled_client().await;
     for (report, attacker, defender, a_lost, d_lost, expected) in [
         (1, soldier, enemy, 1, 10, true),
         // The same report again.
@@ -988,7 +994,7 @@ async fn a_battle_and_the_treasury_do_not_block_each_other() {
         .declare_alliance_war(founder.id, other, "")
         .await
         .unwrap();
-    let mut raw = world.db.client().await;
+    let mut raw = world.pooled_client().await;
     for (report, disband) in [(1, false), (2, true)] {
         let battle = raw.transaction().await.unwrap();
         battle
@@ -1177,7 +1183,7 @@ async fn all_012_an_alliance_outlives_its_founder() {
         ))
         .await
         .unwrap();
-    let mut raw = world.db.client().await;
+    let mut raw = world.pooled_client().await;
     let transaction = raw.transaction().await.unwrap();
     release_departed_member(&transaction, officer.id)
         .await

@@ -6,11 +6,10 @@
 //! Starting and ending lock the player first, which excludes fleet launches,
 //! then the planets, which excludes orders, completions and cancellations.
 
-use tokio_postgres::Transaction;
-
 use super::settle::materialize_owned_planets;
 use super::site::lock_owned_moons;
 use super::types::{map_write_db_error, parse_id, GameplayWriteError};
+use crate::cached::{Cached, Transaction};
 use crate::Database;
 
 /// Shortest vacation (VAC-001).

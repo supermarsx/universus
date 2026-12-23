@@ -80,7 +80,7 @@ async fn change(
     key: Option<&str>,
     change: SettingChange<'_>,
 ) -> Result<Done, StaffError> {
-    let before = crate::config::read_settings(work.transaction, category, key).await?;
+    let before = crate::config::read_settings(&**work.transaction, category, key).await?;
     let old_revision = revision(work).await?;
     let after = apply_setting_change(
         work.transaction,

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::OnceLock;
 
 use game_economy::Unit;
 use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
@@ -314,6 +315,20 @@ pub(crate) struct ClaimedMission {
     pub(crate) claim_attempt: i64,
     pub(crate) resolution_seed: [u8; 32],
     pub(crate) ships: BTreeMap<String, i64>,
+    /// See [`ClaimedMission::leaves_with`].
+    pub(crate) new_cargo: OnceLock<[i64; 3]>,
+}
+
+impl ClaimedMission {
+    /// The cargo after this phase. It is stored together with the end of the
+    /// phase: a row that one transaction changes twice is checked against the
+    /// places it refers to, and to wait for those now, with others locked, can
+    /// be a deadlock.
+    pub(crate) fn leaves_with(&self, cargo: [i64; 3]) -> DbResult<()> {
+        self.new_cargo
+            .set(cargo)
+            .map_err(|_| "the cargo of a fleet was settled twice".to_string())
+    }
 }
 
 #[derive(Debug)]

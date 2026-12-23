@@ -605,7 +605,7 @@ async fn lock_account(transaction: &Transaction<'_>, user_id: i32) -> DbResult<O
 }
 
 pub(crate) async fn give_achievement(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     user_id: i32,
     achievement_id: i32,
     granted_by: &str,
@@ -663,7 +663,7 @@ pub(crate) async fn give_badge(
 }
 
 pub(crate) async fn give_reward(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     user_id: i32,
     reward_id: i32,
 ) -> DbResult<Option<bool>> {
@@ -688,7 +688,7 @@ pub(crate) async fn give_reward(
 
 /// Badge, reward and notice of an achievement that was just stored as earned.
 async fn hand_over(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     universe_id: i64,
     user_id: i32,
     achievement_id: i32,
@@ -711,7 +711,7 @@ async fn hand_over(
     }
     // Whoever set the reward gets the achievement without it (ACT-023).
     let is_own = is_own_price(
-        transaction,
+        &**transaction,
         user_id,
         "achievement",
         &achievement_id.to_string(),
@@ -766,7 +766,7 @@ async fn add_badge(transaction: &Transaction<'_>, user_id: i32, badge_id: i32) -
 
 /// Pays a reward unless the player has it. The caller holds the account.
 async fn pay_reward(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     universe_id: i64,
     user_id: i32,
     row: &Row,

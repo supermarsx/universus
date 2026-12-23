@@ -6,8 +6,8 @@ mod privacy_support;
 use std::collections::BTreeMap;
 
 use platform_db::{
-    AbandonBlocker, ChatPage, MessageBox, ShardConnection, ShardMovePhase, ShardRouter,
-    UniverseActor, UniverseCreateInput, UniverseMover, DATA_INVENTORY,
+    AbandonBlocker, ChatPage, FleetLaunchInput, FleetSourceKind, MessageBox, ShardConnection,
+    ShardMovePhase, ShardRouter, UniverseActor, UniverseCreateInput, UniverseMover, DATA_INVENTORY,
 };
 use platform_testkit::TestDatabase;
 use privacy_support::fill_in_universe;
@@ -458,6 +458,102 @@ async fn the_chat_of_an_alliance_goes_along() {
     assert_eq!((count(0).await, count(1).await), (0, 1));
     two.go("shard-2", "shard-1").await;
     assert_eq!((count(0).await, count(1).await), (1, 0));
+}
+
+/// FLT-027. Three fleets land at one place at the same moment. The second was
+/// launched on shard 2 and has the highest number of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fleets_at_one_place_land_in_their_order_after_a_move() {
+    let two = Two::open().await;
+    let (people, universe) = (two.people(two.moved).await, two.moved);
+    let mut planets = Vec::new();
+    for (person, position) in people[..2].iter().zip([4, 8]) {
+        let planet: i32 = two.clients[0]
+            .query_one(
+                "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position,
+                                      small_cargo, metal, deuterium)
+                 VALUES ($1, $2, 'Place', 1, 30, $3, 50, 100000, 100000) RETURNING id",
+                &[person, &universe, &position],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        planets.push(planet);
+    }
+    let sender = people[0];
+    two.clients[0]
+        .execute(
+            "INSERT INTO research (user_id, computer_technology, combustion_drive)
+             VALUES ($1, 10, 6)
+             ON CONFLICT (user_id) DO UPDATE SET computer_technology = 10, combustion_drive = 6",
+            &[&sender],
+        )
+        .await
+        .unwrap();
+    let launch = |shard: usize, key: &'static str| {
+        let (database, origin) = (two.dbs[shard].database(), planets[0]);
+        async move {
+            let sent = database.launch_fleet(FleetLaunchInput {
+                user_id: sender.to_string(),
+                universe_id: universe,
+                command_id: key.to_string(),
+                mission_type: "transport".to_string(),
+                source_kind: FleetSourceKind::Planet,
+                origin_planet_id: origin.to_string(),
+                origin_moon_id: None,
+                target_kind: "planet".to_string(),
+                target_galaxy: 1,
+                target_system: 30,
+                target_position: 8,
+                acs_group_id: None,
+                ships: BTreeMap::from([("small_cargo".to_string(), 5)]),
+                cargo_metal: 100,
+                cargo_crystal: 0,
+                cargo_deuterium: 0,
+                speed_percent: 10,
+                hold_seconds: 0,
+            });
+            // The next one is launched in a later second.
+            let id = sent.await.unwrap().mission.id;
+            tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+            id
+        }
+    };
+    // All arrive in the same moment, which is over.
+    let arrive = |shard: usize| {
+        let client = &two.clients[shard];
+        async move {
+            client
+                .batch_execute(&format!(
+                    "SET session_replication_role = replica;
+                     UPDATE fleets SET departed_at = departed_at - INTERVAL '2 hours',
+                         arrives_at = now() - INTERVAL '1 hour',
+                         unadjusted_arrives_at = now() - INTERVAL '1 hour',
+                         phase_due_at = now() - INTERVAL '1 hour',
+                         returns_at = now() + INTERVAL '1 hour'
+                     WHERE universe_id = {universe} AND status = 'outbound';
+                     SET session_replication_role = origin"
+                ))
+                .await
+                .unwrap();
+        }
+    };
+
+    let first = launch(0, "first").await;
+    two.go("shard-1", "shard-2").await;
+    let second = launch(1, "second").await;
+    two.go("shard-2", "shard-1").await;
+    let third = launch(0, "third").await;
+    let number = |id: &str| id.parse::<i32>().unwrap();
+    assert!(number(&second) > number(&third), "{second} {third}");
+    arrive(0).await;
+    let landed = two.dbs[0]
+        .database()
+        .process_due_fleet_missions("worker", 100, 30)
+        .await
+        .unwrap();
+    assert_eq!(landed.errors, Vec::<String>::new());
+    assert_eq!(landed.fleet_ids, [first, second, third]);
 }
 
 /// Each shard gives numbers out of its own range. What came into being on

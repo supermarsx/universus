@@ -314,7 +314,7 @@ struct ErasedSubject {
 /// transaction: either all of it happens, or nothing. The caller has locked the
 /// alliance and the account, and has checked that the erasure is allowed.
 async fn erase_account(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     universe_id: i64,
     user_id: i32,
     request_id: i32,

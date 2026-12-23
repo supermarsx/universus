@@ -20,6 +20,9 @@ const SERVICE_NAME: &str = "app-scheduler-worker";
 const TASKS_PER_TICK: usize = 16;
 /// A lane that starts no job for this long hangs. Longer than any job takes.
 const LANE_LIMIT: Duration = Duration::from_secs(600);
+/// Connections to a shard besides those of the fleets.
+const OTHER_CONNECTIONS: usize = 16;
+const MOST_FLEETS_AT_ONCE: usize = 64;
 
 #[derive(Clone)]
 struct SchedulerProcessingConfig {
@@ -33,6 +36,9 @@ struct SchedulerProcessingConfig {
     retry_delay_secs: i64,
     max_attempts: i32,
     job_time_limit: Duration,
+    fleets_at_once: usize,
+    /// Jobs that have to be on time look for work until their next run.
+    keeps_looking: bool,
     /// The shard in the figures, if there are several.
     counted_as: Option<String>,
     /// What this lane does. Tasks of other types are left to their lane.
@@ -99,6 +105,7 @@ async fn main() -> Result<(), String> {
     let retry_delay_secs = bounded_env("SCHED_TASK_RETRY_DELAY_SECS", 15_i64, 1)?;
     let max_attempts = bounded_env("SCHED_TASK_MAX_ATTEMPTS", 3_i32, 1)?;
     let job_time_limit = Duration::from_secs(bounded_env("SCHED_JOB_TIME_LIMIT_SECS", 120_u64, 1)?);
+    let fleets_at_once = bounded_env("SCHED_FLEETS_AT_ONCE", 16_usize, 1)?.min(MOST_FLEETS_AT_ONCE);
     let runtime_max_inflight = bounded_env("SCHED_RUNTIME_MAX_INFLIGHT", 32_usize, 1)?;
     let tenant_id = std::env::var("SCHED_TENANT_ID")
         .ok()
@@ -130,6 +137,7 @@ async fn main() -> Result<(), String> {
         max_attempts,
         runtime_max_inflight,
         ?job_time_limit,
+        fleets_at_once,
         tenant_id,
         shards = shards.shards().len(),
         queue_name,
@@ -149,6 +157,8 @@ async fn main() -> Result<(), String> {
         retry_delay_secs,
         max_attempts,
         job_time_limit,
+        fleets_at_once,
+        run_once,
         runtime_max_inflight,
         jobs: job_specs,
     };
@@ -187,12 +197,18 @@ struct ShardWork {
     retry_delay_secs: i64,
     max_attempts: i32,
     job_time_limit: Duration,
+    fleets_at_once: usize,
+    run_once: bool,
     runtime_max_inflight: usize,
     jobs: Vec<SchedulerJobSpec>,
 }
 
 impl ShardWork {
     async fn lane(&self, shard: &Shard, jobs: Vec<SchedulerJobSpec>) -> Result<Lane, String> {
+        // One for each fleet, and those that all other jobs share.
+        shard
+            .database()
+            .allow_connections(OTHER_CONNECTIONS + self.fleets_at_once);
         let route = SchedulerRouteSettings {
             shard_id: shard.shard_id().to_string(),
             ..self.route.clone()
@@ -206,6 +222,8 @@ impl ShardWork {
             retry_delay_secs: self.retry_delay_secs,
             max_attempts: self.max_attempts,
             job_time_limit: self.job_time_limit,
+            fleets_at_once: self.fleets_at_once,
+            keeps_looking: !self.run_once,
             counted_as: work::current_shard(),
             task_types: jobs.iter().map(|job| job.task_type).collect(),
         };
@@ -213,25 +231,34 @@ impl ShardWork {
     }
 
     /// A scheduler runs one of its jobs at a time, whoever starts them, so every
-    /// lane has one of its own. Fleets have to be on time, whatever another job
-    /// is doing, or hangs in.
+    /// lane has one of its own. Fleets and orders have to be on time, whatever
+    /// another job is doing, or hangs in.
     async fn run(self, shard: Arc<Shard>) {
         let (beside, game): (Vec<_>, Vec<_>) = self
             .jobs
             .iter()
             .copied()
             .partition(|job| jobs::runs_beside_the_game(job.task_type));
-        let (fleets, game) = game
+        let (fleets, game): (Vec<_>, Vec<_>) = game
             .into_iter()
             .partition(|job| job.task_type == jobs::FLEETS);
+        let (orders, game) = game
+            .into_iter()
+            .partition(|job| job.task_type == jobs::ORDERS);
         let lanes = async {
-            let (fleets, game, beside) = tokio::try_join!(
+            let (fleets, orders, game, beside) = tokio::try_join!(
                 self.lane(&shard, fleets),
+                self.lane(&shard, orders),
                 self.lane(&shard, game),
                 self.lane(&shard, beside)
             )?;
-            tokio::try_join!(fleets.run("fleets"), game.run("game"), beside.run("beside"))
-                .map(|_| ())
+            tokio::try_join!(
+                fleets.run("fleets"),
+                orders.run("orders"),
+                game.run("game"),
+                beside.run("beside")
+            )
+            .map(|_| ())
         };
         if let Err(error) = lanes.await {
             tracing::error!(service = SERVICE_NAME, %error, "no jobs run for this shard");
@@ -333,10 +360,7 @@ impl Lane {
                 () = sleep_until(*at) => {}
             }
             work::started_late_by(job.task_type, at.elapsed());
-            let since_1970 = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            let next = Instant::now() + until_next_run(since_1970, job.cadence_secs);
+            let next = Instant::now() + until_next_run(since_1970(), job.cadence_secs);
             trigger_recurring_platform_job(&self.scheduler, job.task_type).await;
             // Runs that were missed while another job was busy are not made up for.
             *at = next.max(Instant::now());
@@ -580,6 +604,11 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
             payload: &work.payload,
             worker_id: &settings.worker_id,
             lease_seconds: settings.lease_secs,
+            fleets_at_once: settings.fleets_at_once,
+            look_until: settings.keeps_looking.then(|| {
+                let cadence = work.payload["cadenceSecs"].as_u64().unwrap_or(1);
+                look_until(since_1970(), cadence, settings.job_time_limit)
+            }),
         };
         process_task(&work.task_type, context).await
     });
@@ -828,6 +857,21 @@ fn until_next_run(now: Duration, cadence_secs: u64) -> Duration {
     next - now + MARGIN
 }
 
+/// Until when a job that has to be on time goes on looking for work: the start
+/// of a later run. Between two runs nobody looks, so they are not all short. It
+/// never takes so long that it would be stopped.
+fn look_until(now: Duration, cadence_secs: u64, job_time_limit: Duration) -> Instant {
+    const SHORTEST: Duration = Duration::from_secs(10);
+    let until = until_next_run(now, cadence_secs).max(SHORTEST);
+    Instant::now() + until.min(job_time_limit / 2)
+}
+
+fn since_1970() -> Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
 fn scheduler_task_key(task_type: &str, run_at_unix: i64, cadence_secs: u64) -> String {
     let cadence_bucket = run_at_unix / cadence_secs.max(1) as i64;
     format!("{task_type}:{cadence_bucket}")
@@ -860,6 +904,8 @@ mod tests {
             payload,
             worker_id,
             lease_seconds,
+            fleets_at_once: 8,
+            look_until: None,
         };
         super::process_task(task_type, context).await
     }
@@ -875,6 +921,8 @@ mod tests {
             max_attempts: 3,
             counted_as: None,
             job_time_limit: Duration::from_secs(60),
+            fleets_at_once: 8,
+            keeps_looking: false,
             task_types: Vec::new(),
         }
     }

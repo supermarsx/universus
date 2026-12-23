@@ -42,7 +42,7 @@ pub(super) async fn mute(
     if !checks.get::<_, bool>("channel_ok") {
         return Err(StaffError::Invalid("channel_id"));
     }
-    let running = active_chat_mutes(work.transaction, user_id).await?;
+    let running = active_chat_mutes(&**work.transaction, user_id).await?;
     let before = running.iter().find(|mute| mute.channel_id == channel_id);
     let before = facts(before);
     let mute = set_chat_mute(

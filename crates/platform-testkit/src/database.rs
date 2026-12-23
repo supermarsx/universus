@@ -34,6 +34,17 @@ impl TestDatabase {
         }
     }
 
+    pub(crate) fn with_migrated(mut self, migrated: bool) -> Self {
+        self.migrated = migrated;
+        self
+    }
+
+    /// Another database that holds the same, to go on from one state in several
+    /// ways. Every connection to this one ends.
+    pub async fn copy(&self) -> Self {
+        self.server.copy_database(&self.name, self.migrated).await
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

@@ -22,6 +22,12 @@ const STARTING_METAL: i64 = 125_000;
 const STARTING_CRYSTAL: i64 = 94_500;
 const STARTING_DEUTERIUM: i64 = 40_250;
 
+/// A connection of the kind that the services have.
+async fn pooled_client(db: &TestDatabase) -> deadpool_postgres::ClientWrapper {
+    // Its task ends with the connection and is not ours to end.
+    deadpool_postgres::ClientWrapper::new(db.client().await, tokio::spawn(async {}))
+}
+
 async fn set_starting_stock(client: &Client, metal: i64, crystal: i64, deuterium: i64) {
     for (resource, amount) in [
         ("metal", metal),
@@ -2029,7 +2035,7 @@ async fn a_facility_in_use_cannot_be_upgraded() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn destroyed_units_take_back_the_points_they_gave() {
     let db = TestDatabase::create().await;
-    let mut client = db.client().await;
+    let mut client = pooled_client(&db).await;
     let database = db.database();
     let player = rich_player(&db, &client, "Loser").await;
     for _ in 0..3 {
@@ -2401,7 +2407,7 @@ async fn every_production_setting_changes_what_a_planet_earns() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modifiers_feed_the_displayed_rate_and_the_credited_amount() {
     let db = TestDatabase::create().await;
-    let mut client = db.client().await;
+    let mut client = pooled_client(&db).await;
     let database = db.database();
     let player = rich_player(&db, &client, "Booster").await;
     let other = rich_player(&db, &client, "Plain").await;
@@ -3115,7 +3121,7 @@ async fn a_poisoned_order_waits_for_the_end_of_the_vacation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_space_dock_returns_part_of_the_lost_ships() {
     let db = TestDatabase::create().await;
-    let mut client = db.client().await;
+    let mut client = pooled_client(&db).await;
     let database = db.database();
     let player = rich_player(&db, &client, "Admiral").await;
     let lose = [
@@ -3303,7 +3309,7 @@ async fn a_planet_name_has_1_to_32_characters() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_stock_does_not_depend_on_how_often_a_planet_is_read() {
     let db = TestDatabase::create().await;
-    let mut client = db.client().await;
+    let mut client = pooled_client(&db).await;
     let database = db.database();
     let columns = [
         (

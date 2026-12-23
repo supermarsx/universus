@@ -405,7 +405,7 @@ pub(super) async fn decide(
     if asked.requested_by == work.staff_id {
         return Err(StaffError::Conflict("grant_second_person"));
     }
-    if same_household(work.transaction, work.staff_id, asked.requested_by).await? {
+    if same_household(&**work.transaction, work.staff_id, asked.requested_by).await? {
         return Err(StaffError::Conflict("grant_second_person"));
     }
     let mut done = Done::new(

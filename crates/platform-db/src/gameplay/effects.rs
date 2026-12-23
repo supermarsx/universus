@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use game_economy::{Building, Unit, UnitClass};
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
+use tokio_postgres::Row;
+
+use crate::cached::{Cached, Transaction};
 
 use super::score::change_score;
 use super::settle::{finish_read, lock_planet};
@@ -246,42 +248,70 @@ pub(crate) struct ProductionHistory {
 /// The work grows with their number and not with the time that has passed. A
 /// planet that missed more counts the time before the oldest of them at the
 /// rate that this one replaced.
-const HISTORY_LIMIT: i64 = 10_000;
+pub(crate) const HISTORY_LIMIT: i64 = 10_000;
 
-pub(crate) async fn load_production_history(
-    transaction: &Transaction<'_>,
-    planet_id: i32,
+/// The two questions of [`production_history_of`], for a planet and
+/// [`HISTORY_LIMIT`]. The changes, the newest first:
+///
+/// Before a merge brought the planet to its universe, the speed of the old one
+/// applied; the merge itself is a change of speed.
+pub(crate) const RATE_CHANGES: &str = "SELECT change.rate, change.value_before, change.value_after,
+            EXTRACT(EPOCH FROM change.changed_at - planet.last_resource_update)
+                ::DOUBLE PRECISION AS at_seconds
+     FROM planets AS planet
+     LEFT JOIN universe_merges AS came
+       ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
+     CROSS JOIN LATERAL (
+         SELECT entry.id, entry.rate, entry.value_before, entry.value_after,
+                entry.changed_at
+         FROM production_rate_changes AS entry
+         WHERE entry.changed_at > planet.last_resource_update
+           AND (entry.universe_id IS NULL
+                OR (entry.universe_id = planet.universe_id
+                    AND (came.id IS NULL OR entry.changed_at > came.switched_at))
+                OR (entry.universe_id = came.source_id
+                    AND entry.changed_at <= came.switched_at))
+         UNION ALL
+         SELECT 0, 'universe.speed', came.source_speed, came.target_speed, came.switched_at
+         WHERE came.id IS NOT NULL
+     ) AS change
+     WHERE planet.id = $1
+     ORDER BY change.changed_at DESC, change.id DESC LIMIT $2";
+
+/// Modifiers that touch the time since the planet's last update. Those of a
+/// universe end or begin for a planet with its merge.
+pub(crate) const TIMED_BONUSES: &str = "SELECT modifier.effect, modifier.bonus_percent,
+            EXTRACT(EPOCH FROM period.starts_at - planet.last_resource_update)
+                ::DOUBLE PRECISION AS from_seconds,
+            EXTRACT(EPOCH FROM period.ends_at - planet.last_resource_update)
+                ::DOUBLE PRECISION AS to_seconds,
+            (period.ends_at IS NULL OR period.ends_at > clock_timestamp()) AS active
+     FROM planets AS planet
+     LEFT JOIN universe_merges AS came
+       ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
+     JOIN gameplay_modifiers AS modifier
+       ON modifier.user_id = planet.user_id
+       OR modifier.universe_id = planet.universe_id
+       OR modifier.universe_id = came.source_id
+     CROSS JOIN LATERAL (
+         SELECT CASE WHEN modifier.universe_id = planet.universe_id
+                     THEN GREATEST(modifier.starts_at, came.switched_at)
+                     ELSE modifier.starts_at END AS starts_at,
+                CASE WHEN modifier.universe_id = came.source_id
+                     THEN LEAST(modifier.ends_at, came.switched_at)
+                     ELSE modifier.ends_at END AS ends_at
+     ) AS period
+     WHERE planet.id = $1 AND period.starts_at <= clock_timestamp()
+       AND (period.ends_at IS NULL
+            OR (period.ends_at > planet.last_resource_update
+                AND period.ends_at > period.starts_at))
+     ORDER BY period.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2";
+
+/// What [`RATE_CHANGES`] and [`TIMED_BONUSES`] have found.
+pub(crate) fn production_history_of(
+    rows: &[Row],
+    bonuses: &[Row],
 ) -> Result<ProductionHistory, GameplayWriteError> {
-    let rows = transaction
-        .query(
-            // Before a merge brought the planet to its universe, the speed of the
-            // old one applied; the merge itself is a change of speed.
-            "SELECT change.rate, change.value_before, change.value_after,
-                    EXTRACT(EPOCH FROM change.changed_at - planet.last_resource_update)
-                        ::DOUBLE PRECISION AS at_seconds
-             FROM planets AS planet
-             LEFT JOIN universe_merges AS came
-               ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
-             CROSS JOIN LATERAL (
-                 SELECT entry.id, entry.rate, entry.value_before, entry.value_after,
-                        entry.changed_at
-                 FROM production_rate_changes AS entry
-                 WHERE entry.changed_at > planet.last_resource_update
-                   AND (entry.universe_id IS NULL
-                        OR (entry.universe_id = planet.universe_id
-                            AND (came.id IS NULL OR entry.changed_at > came.switched_at))
-                        OR (entry.universe_id = came.source_id
-                            AND entry.changed_at <= came.switched_at))
-                 UNION ALL
-                 SELECT 0, 'universe.speed', came.source_speed, came.target_speed, came.switched_at
-                 WHERE came.id IS NOT NULL
-             ) AS change
-             WHERE planet.id = $1
-             ORDER BY change.changed_at DESC, change.id DESC LIMIT $2",
-            &[&planet_id, &HISTORY_LIMIT],
-        )
-        .await
-        .map_err(map_write_db_error)?;
     let changes = rows
         .iter()
         .rev()
@@ -297,51 +327,8 @@ pub(crate) async fn load_production_history(
             })
         })
         .collect::<Result<_, GameplayWriteError>>()?;
-    Ok(ProductionHistory {
-        changes,
-        bonuses: load_timed_bonuses(transaction, planet_id).await?,
-    })
-}
-
-/// Modifiers that touch the time since the planet's last update.
-async fn load_timed_bonuses(
-    transaction: &Transaction<'_>,
-    planet_id: i32,
-) -> Result<Vec<TimedBonus>, GameplayWriteError> {
-    let rows = transaction
-        .query(
-            // Those of a universe end or begin for a planet with its merge.
-            "SELECT modifier.effect, modifier.bonus_percent,
-                    EXTRACT(EPOCH FROM period.starts_at - planet.last_resource_update)
-                        ::DOUBLE PRECISION AS from_seconds,
-                    EXTRACT(EPOCH FROM period.ends_at - planet.last_resource_update)
-                        ::DOUBLE PRECISION AS to_seconds,
-                    (period.ends_at IS NULL OR period.ends_at > clock_timestamp()) AS active
-             FROM planets AS planet
-             LEFT JOIN universe_merges AS came
-               ON came.id = planet.merge_id AND came.switched_at > planet.last_resource_update
-             JOIN gameplay_modifiers AS modifier
-               ON modifier.user_id = planet.user_id
-               OR modifier.universe_id = planet.universe_id
-               OR modifier.universe_id = came.source_id
-             CROSS JOIN LATERAL (
-                 SELECT CASE WHEN modifier.universe_id = planet.universe_id
-                             THEN GREATEST(modifier.starts_at, came.switched_at)
-                             ELSE modifier.starts_at END AS starts_at,
-                        CASE WHEN modifier.universe_id = came.source_id
-                             THEN LEAST(modifier.ends_at, came.switched_at)
-                             ELSE modifier.ends_at END AS ends_at
-             ) AS period
-             WHERE planet.id = $1 AND period.starts_at <= clock_timestamp()
-               AND (period.ends_at IS NULL
-                    OR (period.ends_at > planet.last_resource_update
-                        AND period.ends_at > period.starts_at))
-             ORDER BY period.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2",
-            &[&planet_id, &HISTORY_LIMIT],
-        )
-        .await
-        .map_err(map_write_db_error)?;
-    rows.iter()
+    let bonuses = bonuses
+        .iter()
         .map(|row| {
             Ok(TimedBonus {
                 effect: read_effect(row)?,
@@ -353,7 +340,8 @@ async fn load_timed_bonuses(
                 active: row.get("active"),
             })
         })
-        .collect()
+        .collect::<Result<_, GameplayWriteError>>()?;
+    Ok(ProductionHistory { changes, bonuses })
 }
 
 /// The factors in force now on the planets of these players, by planet. One that

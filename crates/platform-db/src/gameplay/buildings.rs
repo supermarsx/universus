@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 
 use game_economy::{Building, Location};
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::commands::{keep_answer, take_key, Remember};
 use super::defenses::rules_display_name;
@@ -274,7 +275,7 @@ pub(crate) async fn no_room_for(
     let planet_id = match site {
         Site::Planet(planet_id) => planet_id,
         Site::Moon(moon_id) => {
-            let rules = load_balance_settings(transaction)
+            let rules = load_balance_settings(&**transaction)
                 .await
                 .map_err(|error| GameplayWriteError::Database(error.to_string()))?
                 .moon;

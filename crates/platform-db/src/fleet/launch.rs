@@ -12,12 +12,12 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
 
 use super::acs::{
     add_member, check_holding_places, ensure_verified, join_schedule, lock_group_to_join,
     validate_join,
 };
+use super::arrival::change_ships;
 use super::config::{load_fleet_server_config, FleetServerConfig};
 use super::moon_hooks::ensure_destroy_pause;
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
@@ -27,6 +27,7 @@ use super::types::{
     FleetLaunchResult, FleetPreview, FleetSourceKind, FleetWriteError, LocationState, SHIP_TYPES,
 };
 use crate::bots::ensure_bot_limits;
+use crate::cached::{Cached, Transaction};
 use crate::{
     alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
     Database,
@@ -389,17 +390,20 @@ pub(crate) async fn store_fleet(
         .await
         .map_err(map_fleet_insert_error)?;
     let fleet_id = inserted.get::<_, i32>("id");
-    for (ship_type, count) in fleet.ships {
-        transaction
-            .execute(
-                "INSERT INTO fleet_mission_ships
-                    (fleet_id, ship_type, initial_count, current_count)
-                 VALUES ($1, $2, $3, $3)",
-                &[&fleet_id, ship_type, count],
-            )
-            .await
-            .map_err(map_fleet_db_error)?;
-    }
+    let (ship_types, counts): (Vec<&str>, Vec<i64>) = fleet
+        .ships
+        .iter()
+        .map(|(ship_type, count)| (ship_type.as_str(), *count))
+        .unzip();
+    transaction
+        .execute(
+            "INSERT INTO fleet_mission_ships (fleet_id, ship_type, initial_count, current_count)
+             SELECT $1, ship_type, count, count
+             FROM unnest($2::TEXT[], $3::BIGINT[]) AS sent (ship_type, count)",
+            &[&fleet_id, &ship_types, &counts],
+        )
+        .await
+        .map_err(map_fleet_db_error)?;
     append_fleet_event(
         transaction,
         fleet.universe_id,
@@ -522,7 +526,7 @@ async fn prepare_launch(
         input.cargo_deuterium,
     );
     let mut movement = config.movement(input.speed_percent, input.hold_seconds);
-    let faster = premium_bonuses(transaction, account.user_id)
+    let faster = premium_bonuses(&**transaction, account.user_id)
         .await
         .map_err(map_fleet_db_error)?
         .fleet_speed_percent;
@@ -996,7 +1000,7 @@ async fn lock_and_validate_target(
         }
         if is_hostile_mission(mission_type) {
             let allowed = target.owner_id != account.user_id
-                && alliance_attack_rule(transaction, account.user_id, target.owner_id)
+                && alliance_attack_rule(&**transaction, account.user_id, target.owner_id)
                     .await
                     .map_err(alliance_rule_error)?
                     == AttackRule::Allowed;
@@ -1017,7 +1021,7 @@ async fn lock_and_validate_target(
         if matches!(mission_type, FleetMissionType::AcsDefend) {
             if target.owner_id != account.user_id {
                 ensure_verified(transaction, account.user_id).await?;
-                if !alliance_may_fight_together(transaction, account.user_id, target.owner_id)
+                if !alliance_may_fight_together(&**transaction, account.user_id, target.owner_id)
                     .await
                     .map_err(alliance_rule_error)?
                 {
@@ -1251,7 +1255,7 @@ pub(crate) async fn ensure_fleet_slots(
         )
         .await
         .map_err(map_fleet_db_error)?;
-    let more = premium_bonuses(transaction, account.user_id)
+    let more = premium_bonuses(&**transaction, account.user_id)
         .await
         .map_err(map_fleet_db_error)?
         .fleet_slots;
@@ -1416,28 +1420,24 @@ pub(crate) async fn deduct_launch_inventory(
     if resource_update != 1 {
         return Err(FleetWriteError::InsufficientResources);
     }
-    for (ship_type, count) in ships {
-        if !SHIP_TYPES.contains(&ship_type.as_str()) {
-            return Err(FleetWriteError::Invalid(
-                "unsupported ship type".to_string(),
-            ));
-        }
-        let updated = transaction
-            .execute(
-                &format!(
-                    "UPDATE {table}
-                     SET {ship_type} = {ship_type} - $2
-                     WHERE id = $1 AND {ship_type} >= $2"
-                ),
-                &[&location_id, count],
-            )
-            .await
-            .map_err(map_fleet_db_error)?;
-        if updated != 1 {
-            return Err(FleetWriteError::InsufficientShips);
-        }
+    if ships
+        .keys()
+        .any(|ship_type| !SHIP_TYPES.contains(&ship_type.as_str()))
+    {
+        return Err(FleetWriteError::Invalid(
+            "unsupported ship type".to_string(),
+        ));
     }
-    Ok(())
+    let changed = change_ships(transaction, table, location_id, |ship_type| {
+        -ships.get(ship_type).copied().unwrap_or(0)
+    })
+    .await
+    .map_err(map_fleet_db_error)?;
+    if changed {
+        Ok(())
+    } else {
+        Err(FleetWriteError::InsufficientShips)
+    }
 }
 
 fn map_fleet_insert_error(error: tokio_postgres::Error) -> FleetWriteError {

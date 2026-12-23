@@ -8,6 +8,7 @@ signed token  crates/platform-auth/tests/values_of_older_builds.rs  sha256:31f6c
 signed token  crates/platform-auth/tests/values_of_older_builds.rs  sha256:69cffe78df10f5c170da05681af70de5decd17c4d28681e9d4d7609b0da032c5  signed with a key of one repeated byte
 provider key  tests/e2e/stack.mjs  sk_test[_]imitation  invented, for the imitation of Stripe
 provider key  crates/adapter-provider-payments/src/fake/stripe.rs  sk_test[_]fake_key  invented, for the imitation of Stripe
+provider key  tests/load/src/races.rs  sk_test[_]fake_key  invented, for the imitation of Stripe
 provider key  crates/platform-db/tests/payments_postgres.rs  sk_live[_]not_a_real_key  invented, must be refused
 password in an address  crates/platform-observability/src/redact.rs  ://service:hunter2{1,2}hunter2@  invented, must not reach a log
 file that is kept private  crates/adapter-provider-payments/src/fake/fixtures/paypal-test-cert.pem  .*  certificate without a key, for the imitation of PayPal; only in the history

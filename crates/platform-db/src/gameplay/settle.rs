@@ -2,20 +2,21 @@
 
 use std::collections::BTreeMap;
 
-use tokio_postgres::Transaction;
-
 use game_economy::{Unit, UnitClass};
 
 use super::buildings::building_columns;
 use super::effects::{
-    active_production_bonuses, current_production_bonuses, load_production_history, BonusSums,
-    ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus,
+    active_production_bonuses, current_production_bonuses, production_history_of, BonusSums,
+    ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus, HISTORY_LIMIT, RATE_CHANGES,
+    TIMED_BONUSES,
 };
 use super::types::{
     map_write_db_error, parse_id, parse_optional_id, GameplayPlanetRow,
     GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError,
 };
-use crate::{load_balance_settings, Database, DbResult, EconomySettings, SettingsError};
+use crate::cached::{Cached, Transaction};
+use crate::config::{balance_settings_of, kept_balance_settings, BALANCE_KEYS, BALANCE_SETTINGS};
+use crate::{Database, DbResult, EconomySettings, SettingsError};
 
 /// Longest name a player can give a planet (PLN-008).
 const MAX_PLANET_NAME: usize = 32;
@@ -162,6 +163,20 @@ impl Database {
         let planet = row.as_ref().map(map_planet_row);
         finish_read(transaction).await?;
         Ok(planet)
+    }
+
+    /// Brings the stock of a planet up to date, if this player owns it.
+    pub(crate) async fn settle_planet(&self, user_id: i32, planet_id: i32) -> DbResult<()> {
+        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let transaction = client
+            .transaction()
+            .await
+            .map_err(|error| error.to_string())?;
+        match lock_planet(&transaction, user_id, planet_id, None).await {
+            Ok(_) => finish_read(transaction).await,
+            Err(GameplayWriteError::NotFound) => Ok(()),
+            Err(error) => Err(read_materialization_error(error)),
+        }
     }
 
     /// Materialize an owned planet and return the same production/energy
@@ -745,10 +760,13 @@ pub(crate) async fn materialize_planet(
     let level = level_column
         .map(|column| format!("COALESCE(p.{column}, 0) AS current_level,"))
         .unwrap_or_default();
-    let row = transaction
-        .query_opt(
-            &format!(
-                "SELECT {level}
+    // A statement that waited for the planet still sees other tables as they
+    // were before the wait, so the rest is read by new ones after it.
+    let [planet, owner, settings, changes, bonuses] = transaction
+        .query_together([
+            (
+                &format!(
+                    "SELECT {level}
                         COALESCE(p.metal, 0)::BIGINT AS metal,
                         COALESCE(p.crystal, 0)::BIGINT AS crystal,
                         COALESCE(p.deuterium, 0)::BIGINT AS deuterium,
@@ -781,32 +799,35 @@ pub(crate) async fn materialize_planet(
                  FROM planets p
                  WHERE p.id = $1 AND p.user_id = $2
                  FOR UPDATE OF p"
+                ),
+                &[&planet_id, &user_id],
             ),
-            &[&planet_id, &user_id],
-        )
-        .await
-        .map_err(map_write_db_error)?
-        .ok_or(GameplayWriteError::NotFound)?;
-    let current_level = level_column.map(|_| row.get::<_, i32>("current_level"));
-    let elapsed_seconds = row.get::<_, i64>("elapsed_seconds");
-    // A statement that waited for the planet still sees other tables as they
-    // were before the wait, so the rest is read by new ones.
-    let owner = transaction
-        .query_one(
-            "SELECT u.vacation_mode, COALESCE(r.energy_technology, 0) AS energy_technology,
+            (
+                "SELECT u.vacation_mode, COALESCE(r.energy_technology, 0) AS energy_technology,
                     universe.speed AS universe_speed
              FROM users u LEFT JOIN research r ON r.user_id = u.id
              JOIN planets p ON p.id = $2
              JOIN universes universe ON universe.id = p.universe_id
              WHERE u.id = $1",
-            &[&user_id, &planet_id],
-        )
+                &[&user_id, &planet_id],
+            ),
+            (BALANCE_SETTINGS, &[&BALANCE_KEYS]),
+            // Read last: a change that the present rates miss must be in the history.
+            (RATE_CHANGES, &[&planet_id, &HISTORY_LIMIT]),
+            (TIMED_BONUSES, &[&planet_id, &HISTORY_LIMIT]),
+        ])
         .await
         .map_err(map_write_db_error)?;
+    let (Some(row), Some(owner)) = (planet.first(), owner.first()) else {
+        return Err(GameplayWriteError::NotFound);
+    };
+    let current_level = level_column.map(|_| row.get::<_, i32>("current_level"));
+    let elapsed_seconds = row.get::<_, i64>("elapsed_seconds");
     let on_vacation = owner.get::<_, bool>("vacation_mode");
-    let economy = load_economy_settings(transaction).await?;
-    // Read last: a change that the present rates miss must be in the history.
-    let history = load_production_history(transaction, planet_id).await?;
+    let economy = balance_settings_of(&settings)
+        .map_err(|error| GameplayWriteError::Retryable(error.to_string()))?
+        .economy;
+    let history = production_history_of(&changes, &bonuses)?;
     let mut materialized = accrue(
         ResourceAccrualSnapshot {
             // Time in vacation passes without production (VAC-002).
@@ -987,7 +1008,7 @@ pub(crate) async fn lock_planet(
 pub(crate) async fn load_economy_settings(
     transaction: &Transaction<'_>,
 ) -> Result<EconomySettings, GameplayWriteError> {
-    load_balance_settings(transaction)
+    kept_balance_settings(transaction)
         .await
         .map(|settings| settings.economy)
         .map_err(|error: SettingsError| GameplayWriteError::Retryable(error.to_string()))

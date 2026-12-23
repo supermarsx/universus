@@ -151,7 +151,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | FLT-013 | `db/premium_fleet::fleets_are_faster_and_more` (part) |
 | FLT-014 | `db/fleet::durable_fleet_is_idempotent_tenant_safe_and_restart_deterministic` |
 | FLT-015 | By hand: the transaction of the launch was read |
-| FLT-016 | `db/fleet_rules::a_recall_and_an_arrival_never_both_happen` |
+| FLT-016 | `db/fleet_rules::a_recall_and_an_arrival_never_both_happen`, `db/fleet_rules::a_fleet_that_is_overdue_cannot_be_recalled` |
 | FLT-017 | `db/fleet_rules::fleets_that_cross_are_resolved_once_and_without_deadlock`, `db/hostile_fleet::a_crash_in_battle_is_repeated_once_and_then_counted` |
 | FLT-018 | `db/hostile_fleet::failing_fleets_return_everything_and_do_not_delay_healthy_ones`, `dbsrc/fleet/attempts::pauses_double_up_to_an_hour` |
 | FLT-019 | `gw/fleet_routes::a_transport_is_previewed_sent_delivered_and_comes_home`, `db/fleet_rules::a_changed_target_sends_every_fleet_home_with_its_cargo` |
@@ -162,6 +162,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | FLT-024 | `db/fleet_rules::a_preview_matches_the_launch_and_changes_nothing` |
 | FLT-025 | `gw/fleet_routes::a_transport_is_previewed_sent_delivered_and_comes_home` |
 | FLT-026 | `db/galaxy::doubling_the_speed_shortens_the_next_flight_only` |
+| FLT-027 | `db/fleet_order::any_number_of_workers_gives_the_result_of_one`, `db/fleet_order::a_few_of_many_due_fleets_are_found_without_a_look_at_all`, `db/fleet_order::a_look_at_a_place_reads_that_place_alone`, `db/fleet_order::a_transport_waits_for_an_attack_that_lands_before_it`, `db/shard_moves_everything::fleets_at_one_place_land_in_their_order_after_a_move`, on Unix `sch/stop::wrk_005_fleets_that_take_too_long_arrive_once_with_the_next_scheduler` |
 | EXP-001 | `db/fleet_rules::expeditions_wait_and_bring_what_the_table_says` |
 | EXP-002 | `db/fleet_rules::expeditions_wait_and_bring_what_the_table_says` |
 | EXP-003 | `dbsrc/fleet/expedition::the_shipped_table_gives_the_documented_shares` |
@@ -783,7 +784,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | WRK-002 | `adm/deliveries::staff_see_dead_messages_and_queue_each_again_once` (part) |
 | WRK-003 | `sch/two_shards::fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan` |
 | WRK-004 | `crates/app-api-gateway/tests/authorization_matrix.rs::every_route_enforces_the_complete_actor_matrix` |
-| WRK-005 | On Unix, one for each service: `sch/stop::wrk_005_the_job_in_hand_is_finished_and_no_other_is_begun`, `sch/stop::wrk_005_a_job_that_takes_too_long_is_left_to_the_next_scheduler`, `gw/stop::wrk_005_a_request_under_way_gets_its_answer`, `adm/stop::wrk_005_a_request_under_way_gets_its_answer`, `mcp/stop::wrk_005_a_request_under_way_gets_its_answer`, `mail/stop::wrk_005_a_message_under_way_is_recorded_and_not_sent_again`, `pics/stop::wrk_005_a_picture_in_hand_is_given_back_at_once`, `priv/stop::wrk_005_the_request_in_hand_is_carried_out`, `shard/stop::wrk_005_work_that_can_be_broken_off_does_not_hold_it_up`, `bots/stop::wrk_005_the_turns_under_way_are_finished`, `pages/stop::wrk_005_a_request_under_way_gets_its_answer`, `crates/app-bot-worker/tests/stop.rs::wrk_005_the_turns_under_way_are_finished_and_no_others_begun`; the other services have a `stop` test of the same kind |
+| WRK-005 | On Unix, one for each service: `sch/stop::wrk_005_the_job_in_hand_is_finished_and_no_other_is_begun`, `sch/stop::wrk_005_a_job_that_takes_too_long_is_left_to_the_next_scheduler`, `sch/stop::wrk_005_fleets_in_hand_arrive_and_no_others_are_taken`, `sch/stop::wrk_005_fleets_that_take_too_long_arrive_once_with_the_next_scheduler`, `gw/stop::wrk_005_a_request_under_way_gets_its_answer`, `adm/stop::wrk_005_a_request_under_way_gets_its_answer`, `mcp/stop::wrk_005_a_request_under_way_gets_its_answer`, `mail/stop::wrk_005_a_message_under_way_is_recorded_and_not_sent_again`, `pics/stop::wrk_005_a_picture_in_hand_is_given_back_at_once`, `priv/stop::wrk_005_the_request_in_hand_is_carried_out`, `shard/stop::wrk_005_work_that_can_be_broken_off_does_not_hold_it_up`, `bots/stop::wrk_005_the_turns_under_way_are_finished`, `pages/stop::wrk_005_a_request_under_way_gets_its_answer`, `crates/app-bot-worker/tests/stop.rs::wrk_005_the_turns_under_way_are_finished_and_no_others_begun`; the other services have a `stop` test of the same kind |
 | WRK-006 | `db/monitoring::ops_003_figures_count_what_is_late_and_stop_when_it_is_done` (part: not under load) |
 | WRK-007 | `observability-service/tests/alerts.test.yml` |
 | OPS-001 | By hand: someone follows the readme on a clean machine; done on 2026-12-23 |

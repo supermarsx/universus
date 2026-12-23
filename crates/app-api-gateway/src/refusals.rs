@@ -218,6 +218,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("expedition missions must target the configured expedition position", "expedition_position"),
     ("only expedition missions may target the expedition position", "expedition_position"),
     ("only an outbound fleet can be recalled", "not_recallable"),
+    ("the fleet has already arrived", "already_arrived"),
     ("a trade delivery cannot be recalled", "trade_not_recallable"),
     ("the alliance has ended; this fleet must collect the resources", "treasury_not_recallable"),
     ("only a fleet that is on its way can open a joint attack", "joint_attack_needs_fleet"),

@@ -313,7 +313,7 @@ impl Done {
 }
 
 struct Work<'a> {
-    transaction: &'a Transaction<'a>,
+    transaction: &'a crate::cached::Transaction<'a>,
     actor: &'a StaffActor,
     staff_id: i32,
     /// Who looked it over, if a second person had to.

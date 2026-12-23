@@ -5,9 +5,9 @@
 //! needs a group takes it before anything else.
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use game_acs::{latest_arrival, latest_departure};
-use tokio_postgres::Transaction;
 
 use super::launch::{alliance_rule_error, AccountState};
 use super::notices::tell_attack_is_over;
@@ -15,6 +15,7 @@ use super::types::{
     db_error_text, map_fleet_db_error, parse_i32, ClaimedMission, FleetLaunchInput,
     FleetMissionClaim, FleetWriteError,
 };
+use crate::cached::{Cached, Transaction};
 use crate::{alliance_may_fight_together, email_is_verified, load_balance_settings, DbResult};
 
 /// Fleets of others and of the owner that may hold at one planet and its moon at
@@ -38,7 +39,7 @@ pub(crate) async fn ensure_verified(
     transaction: &Transaction<'_>,
     user_id: i32,
 ) -> Result<(), FleetWriteError> {
-    if email_is_verified(transaction, user_id)
+    if email_is_verified(&**transaction, user_id)
         .await
         .map_err(map_fleet_db_error)?
     {
@@ -123,7 +124,7 @@ pub(crate) async fn validate_join(
     if taking_part >= i64::from(group.get::<_, i32>("max_participants")) {
         return refused("the joint attack is full");
     }
-    if !alliance_may_fight_together(transaction, account.user_id, group.get("invited_by"))
+    if !alliance_may_fight_together(&**transaction, account.user_id, group.get("invited_by"))
         .await
         .map_err(alliance_rule_error)?
     {
@@ -147,7 +148,7 @@ pub(crate) async fn join_schedule(
             latest_departure: None,
         });
     };
-    let percent = load_balance_settings(transaction)
+    let percent = load_balance_settings(&**transaction)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet
@@ -372,9 +373,10 @@ pub(crate) async fn lock_missions(
     transaction: &Transaction<'_>,
     fleet_ids: &[i32],
 ) -> DbResult<Vec<ClaimedMission>> {
-    let rows = transaction
-        .query(
-            "SELECT id, universe_id, user_id, mission_type, status,
+    let [rows, ships] = transaction
+        .query_together([
+            (
+                "SELECT id, universe_id, user_id, mission_type, status,
                     origin_kind, origin_planet_id, origin_moon_id,
                     target_kind, target_planet_id, target_moon_id, target_owner_id,
                     origin_galaxy, origin_system, origin_position,
@@ -387,16 +389,14 @@ pub(crate) async fn lock_missions(
              FROM fleets
              WHERE id = ANY($1) AND status IN ('outbound', 'holding', 'returning')
              ORDER BY id FOR UPDATE",
-            &[&fleet_ids],
-        )
-        .await
-        .map_err(db_error_text)?;
-    let ships = transaction
-        .query(
-            "SELECT fleet_id, ship_type, current_count FROM fleet_mission_ships
+                &[&fleet_ids],
+            ),
+            (
+                "SELECT fleet_id, ship_type, current_count FROM fleet_mission_ships
              WHERE fleet_id = ANY($1) ORDER BY fleet_id, ship_type FOR UPDATE",
-            &[&fleet_ids],
-        )
+                &[&fleet_ids],
+            ),
+        ])
         .await
         .map_err(db_error_text)?;
     let mut missions = Vec::with_capacity(rows.len());
@@ -447,6 +447,7 @@ pub(crate) async fn lock_missions(
                 .filter(|ship| ship.get::<_, i32>("fleet_id") == id)
                 .map(|ship| (ship.get("ship_type"), ship.get("current_count")))
                 .collect(),
+            new_cargo: OnceLock::new(),
         });
     }
     missions.sort_by_key(|mission| fleet_ids.iter().position(|id| *id == mission.id));

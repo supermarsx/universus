@@ -464,6 +464,8 @@ pub fn user_notification_channel(universe_id: i64, user_id: impl fmt::Display) -
 /// end of the response. Publishing is best effort, so a stalled gateway must
 /// not stall the worker or request that produced the event.
 pub const PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a connection is kept without a message.
+const PUBLISH_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub async fn publish_http(
     base_url: &str,
@@ -493,11 +495,7 @@ pub async fn publish_http_with_token(
     }
     let url = format!("{}/api/realtime/publish", base_url.trim_end_matches('/'));
     let body = build_publish_payload(channel, event);
-    // One for all events: each client has connections of its own, and a closed
-    // one keeps its port for minutes.
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let mut request = CLIENT
-        .get_or_init(reqwest::Client::new)
+    let mut request = publish_client()
         .post(url)
         .timeout(PUBLISH_TIMEOUT)
         .bearer_auth(service_token)
@@ -525,6 +523,21 @@ pub async fn publish_http_with_token(
         ));
     }
     Ok(status.as_u16())
+}
+
+/// One for the whole process, so that messages share connections. A new one for
+/// each message leaves a closed connection behind, and its port is taken for
+/// minutes. A request is not repeated when its connection breaks in the middle:
+/// whoever sends from an outbox does that.
+fn publish_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .pool_idle_timeout(PUBLISH_IDLE)
+            .pool_max_idle_per_host(8)
+            .build()
+            .unwrap_or_default()
+    })
 }
 
 /// Returns the crate name for a basic compile-time sanity check.

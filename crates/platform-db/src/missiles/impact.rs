@@ -7,21 +7,27 @@
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
+use futures_util::StreamExt;
 use game_combat::strength_multiplier_milli;
 use game_economy::{Unit, UnitClass};
 use game_fleet::Coordinates;
 use tokio_postgres::types::Json;
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::Row;
+
+use crate::cached::{Cached, Transaction};
 
 use super::rules::{destroyed_defences, Strike};
 use super::{place, tell_player, MissileNotice};
-use crate::fleet::{db_error_text, lock_players, lock_target_planet, position_json, LocationState};
+use crate::fleet::{
+    db_error_text, is_transient, lock_players, lock_target_planet, position_json, LocationState,
+};
 use crate::{
     load_balance_settings, lower_score_for_units, record_alliance_war_missiles, Database, DbResult,
     FleetWriteError,
 };
 
 const MAX_BATCH: usize = 1_000;
+const IMPACTS_AT_ONCE: usize = 4;
 /// Failed attempts after which staff are told. The missiles stay in flight and
 /// are tried again every hour, because there is nowhere to send them back to.
 const ATTEMPTS_BEFORE_STAFF: i32 = 5;
@@ -73,7 +79,8 @@ impl Impact {
 
 impl Database {
     /// Resolve impacts that are due, the earliest first. An attack that fails
-    /// does not hold up the others.
+    /// does not hold up the others. Impacts at different places run side by side;
+    /// at one place they keep their order, among fleets as well (FLT-027).
     pub async fn process_due_missile_attacks(
         &self,
         limit: usize,
@@ -81,43 +88,70 @@ impl Database {
         if limit == 0 || limit > MAX_BATCH {
             return Err("missile process limit is outside supported bounds".to_string());
         }
-        let due = {
-            let client = self.pool.get().await.map_err(|error| error.to_string())?;
-            client
-                .query(
-                    "SELECT id, failed_attempts, clock_timestamp() AS found_at FROM missile_attacks
-                     WHERE status = 'in_flight'
-                       AND COALESCE(retry_at, arrives_at) <= clock_timestamp()
-                       AND NOT universe_is_held(universe_id)
-                     ORDER BY COALESCE(retry_at, arrives_at), id
-                     LIMIT $1",
-                    &[&(limit as i64)],
-                )
-                .await
-                .map_err(db_error_text)?
-        };
         let mut result = MissileProcessResult::default();
-        for row in due {
-            let id = row.get::<_, i32>("id");
-            match self.resolve_missile_attack(id, row.get("found_at")).await {
-                Ok(true) => {
-                    result.resolved += 1;
-                    result.attack_ids.push(id);
-                }
-                Ok(false) => result.skipped += 1,
-                Err(error) => {
-                    result.failed += 1;
-                    match self
-                        .record_missile_failure(id, row.get("failed_attempts"), &error)
-                        .await
-                    {
-                        Ok(gave_up) => result.gave_up += usize::from(gave_up),
-                        // It stays due and is tried again at the next tick.
-                        Err(unrecorded) => result.errors.push(format!(
-                            "missile attack {id}: failure not recorded: {unrecorded}"
-                        )),
+        let mut seen = Vec::<i32>::new();
+        while seen.len() < limit {
+            let due = {
+                let client = self.pool.get().await.map_err(|error| error.to_string())?;
+                client
+                    .query(
+                        "SELECT id, failed_attempts, clock_timestamp() AS found_at
+                         FROM missile_attacks
+                         WHERE status = 'in_flight'
+                           AND COALESCE(retry_at, arrives_at) <= clock_timestamp()
+                           AND NOT universe_is_held(universe_id)
+                           AND id <> ALL($2)
+                           AND NOT missiles_have_to_wait(missile_attacks)
+                         ORDER BY COALESCE(retry_at, arrives_at), id
+                         LIMIT $1",
+                        &[&((limit - seen.len()) as i64), &seen],
+                    )
+                    .await
+                    .map_err(db_error_text)?
+            };
+            if due.is_empty() {
+                break;
+            }
+            seen.extend(due.iter().map(|row| row.get::<_, i32>("id")));
+            let attacks = due
+                .iter()
+                .map(|row| {
+                    (
+                        row.get::<_, i32>("id"),
+                        row.get::<_, i32>("failed_attempts"),
+                        row.get::<_, SystemTime>("found_at"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut impacts = futures_util::stream::iter(attacks)
+                .map(|(id, failures, found_at)| async move {
+                    let end = self.resolve_missile_attack(id, found_at).await;
+                    (id, failures, end)
+                })
+                .buffer_unordered(IMPACTS_AT_ONCE);
+            while let Some((id, failures, end)) = impacts.next().await {
+                match end {
+                    Ok(true) => {
+                        result.resolved += 1;
+                        result.attack_ids.push(id);
                     }
-                    result.errors.push(format!("missile attack {id}: {error}"));
+                    Ok(false) => result.skipped += 1,
+                    // As after a deadlock. It stays due.
+                    Err(error) if is_transient(&error) => {
+                        tracing::warn!(id, error, "missiles could not be resolved at once");
+                        result.skipped += 1;
+                    }
+                    Err(error) => {
+                        result.failed += 1;
+                        match self.record_missile_failure(id, failures, &error).await {
+                            Ok(gave_up) => result.gave_up += usize::from(gave_up),
+                            // It stays due and is tried again at the next tick.
+                            Err(unrecorded) => result.errors.push(format!(
+                                "missile attack {id}: failure not recorded: {unrecorded}"
+                            )),
+                        }
+                        result.errors.push(format!("missile attack {id}: {error}"));
+                    }
                 }
             }
         }
@@ -137,6 +171,7 @@ impl Database {
                    AND COALESCE(retry_at, arrives_at)
                        <= GREATEST(clock_timestamp(), $2::TIMESTAMPTZ)
                    AND NOT universe_is_held(universe_id)
+                   AND NOT missiles_have_to_wait(missile_attacks)
                  FOR UPDATE SKIP LOCKED",
                 &[&id, &found_at],
             )
@@ -312,7 +347,7 @@ async fn hit_planet(
         .map_err(db_error_text)?
         .get::<_, i64>("anti_ballistic_missile");
     let intercepted = interceptors.min(flight.missiles);
-    let settings = load_balance_settings(transaction)
+    let settings = load_balance_settings(&**transaction)
         .await
         .map_err(|error| error.to_string())?
         .combat;
@@ -344,11 +379,9 @@ async fn hit_planet(
         debug_assert_eq!(unit.class(), UnitClass::Defence);
         changes.push(format!("{0} = {0} - {count}", unit.key()));
     }
-    let updated = transaction
-        .execute(
-            &format!("UPDATE planets SET {} WHERE id = $1", changes.join(", ")),
-            &[&target.planet_id],
-        )
+    // Every impact has a text of its own, which is not worth keeping.
+    let update = format!("UPDATE planets SET {} WHERE id = $1", changes.join(", "));
+    let updated = tokio_postgres::Transaction::execute(transaction, &update, &[&target.planet_id])
         .await
         .map_err(db_error_text)?;
     if updated != 1 {

@@ -10,13 +10,13 @@ use std::time::Duration;
 
 use game_fleet::FleetMissionType;
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
 
 use super::acs::in_group;
 use super::notices::{
     append_fleet_event, notify_player, tell_attack_is_over, Notice, NoticeSubject,
 };
 use super::types::{db_error_text, FleetMissionClaim, FleetProcessResult};
+use crate::cached::{Cached, Transaction};
 use crate::{Database, DbResult};
 
 /// Attempts at one phase before the fleet is sent home.
@@ -38,7 +38,8 @@ fn pause_seconds(failed_attempts: i32) -> i64 {
 impl Database {
     /// Commit that work on a claimed phase starts now, with a full lease. A
     /// claim deep in a batch may have waited past its lease; it is still good
-    /// unless another worker took the fleet. Returns false in that case.
+    /// unless another worker took the fleet. Returns false in that case, and if
+    /// something else has to happen at this place first (FLT-027).
     pub async fn begin_fleet_attempt(
         &self,
         worker_id: &str,
@@ -54,7 +55,8 @@ impl Database {
                                              ($7::BIGINT * INTERVAL '1 second')
                  WHERE id = $1 AND universe_id = $2 AND status = $3
                    AND phase_generation = $4 AND claim_attempt = $5
-                   AND resolution_owner = $6",
+                   AND resolution_owner = $6
+                   AND NOT fleet_has_to_wait(fleets)",
                 &[
                     &claim.fleet_id,
                     &claim.universe_id,
@@ -163,13 +165,15 @@ impl Database {
 
     /// Count attempts whose worker vanished: begun, lease over, never ended.
     /// Without this a battle that kills its worker would be retried for ever.
+    /// Returns the fleets that lost one.
     pub(crate) async fn count_lost_fleet_attempts(
         &self,
         limit: usize,
         result: &mut FleetProcessResult,
-    ) -> DbResult<()> {
+    ) -> DbResult<Vec<i32>> {
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let mut last_id = 0_i32;
+        let mut counted = Vec::new();
         for _ in 0..limit {
             let transaction = client.transaction().await.map_err(db_error_text)?;
             // A row still locked by a live worker is skipped.
@@ -186,9 +190,10 @@ impl Database {
                 .await
                 .map_err(db_error_text)?;
             let Some(lost) = lost else {
-                return Ok(());
+                break;
             };
             last_id = lost.get("id");
+            counted.push(last_id);
             result.failed += 1;
             result
                 .errors
@@ -200,7 +205,7 @@ impl Database {
                 result.gave_up += usize::from(gave_up);
             }
         }
-        Ok(())
+        Ok(counted)
     }
 }
 
@@ -264,7 +269,9 @@ async fn record_failure(
             reason_code,
         )
         .await?;
-    } else {
+    } else if attempts > 1 || error != LOST_ATTEMPT {
+        // Whoever stops a worker takes up to a dozen fleets from it. They are not
+        // to blame, and a pause would let others land before them (FLT-027).
         transaction
             .execute(
                 "UPDATE fleets

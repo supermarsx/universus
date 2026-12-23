@@ -17,7 +17,7 @@ Part of the [specification](spec.md): which crate serves each route family, and 
 | `/api/users`, `/api/player-blocks`, `/api/player-reports` | `app-api-gateway`: `users`, `player_blocks` | RNK-009, MSG-005, MSG-007 |
 | `/api/universe`, `/api/galaxy`, `/api/debris` | `app-api-gateway`: `universe`, `galaxy`, `debris` | UNI-001 to UNI-012, DEB-001 to DEB-005 |
 | `/api/planets`, `/api/research`, `/api/shipyard` | `app-api-gateway`: `planets`, `colonies`, `research`, `shipyard` | PLN-001 to PLN-010, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 |
-| `/api/fleet`, `/api/acs`, `/api/depot`, `/api/missiles`, `/api/reports`, `/api/combat` | `app-api-gateway`: `fleet`, `acs`, `missiles`, `reports`, `simulator` | FLT-001 to FLT-026, ACS-001 to ACS-012, SHP-008, ESP-006, CMB-018, CMB-020 |
+| `/api/fleet`, `/api/acs`, `/api/depot`, `/api/missiles`, `/api/reports`, `/api/combat` | `app-api-gateway`: `fleet`, `acs`, `missiles`, `reports`, `simulator` | FLT-001 to FLT-027, ACS-001 to ACS-012, SHP-008, ESP-006, CMB-018, CMB-020 |
 | `/api/moons` | `app-api-gateway`: `moons` | MOO-001 to MOO-048 |
 | `/api/alliance`, `/api/alliances` | `app-api-gateway`: `alliance` | ALL-001 to ALL-014 |
 | `/api/messages`, `/api/chat`, `/api/notifications` | `app-api-gateway`: `messages`, `chat`, `notifications` | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-007 |

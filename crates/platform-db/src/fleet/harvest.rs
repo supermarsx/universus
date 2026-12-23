@@ -1,10 +1,8 @@
 //! Debris harvest arrivals.
 
-use tokio_postgres::Transaction;
-
-use super::arrival::set_fleet_cargo;
 use super::notices::notify_fleet_owner;
 use super::types::{db_error_text, hold_of, ArrivalDisposition, ClaimedMission};
+use crate::cached::{Cached, Transaction};
 use crate::DbResult;
 
 const RECYCLER: &str = "recycler";
@@ -65,12 +63,7 @@ pub(crate) async fn resolve_harvest(
             )
             .await
             .map_err(db_error_text)?;
-        set_fleet_cargo(
-            transaction,
-            mission.id,
-            [cargo[0] + metal, cargo[1] + crystal, cargo[2] + deuterium],
-        )
-        .await?;
+        mission.leaves_with([cargo[0] + metal, cargo[1] + crystal, cargo[2] + deuterium])?;
     }
     let collected = serde_json::json!({
         "metal": metal, "crystal": crystal, "deuterium": deuterium

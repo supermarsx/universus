@@ -27,8 +27,9 @@ use std::fmt;
 
 use game_alliance::{AllianceRank, AllianceRight};
 use tokio_postgres::error::SqlState;
-use tokio_postgres::{GenericClient, Transaction};
+use tokio_postgres::GenericClient;
 
+use crate::cached::Transaction;
 use crate::fleet::types::{UNIVERSE_MERGING, UNIVERSE_NOT_ONLINE};
 use crate::{MergeAnnouncement, UniversePlayAccess};
 
@@ -248,7 +249,7 @@ async fn lock_actor(
     user_id: i32,
     other: Option<i32>,
 ) -> AllianceResult<Actor> {
-    let alliance_id = alliance_chat_membership(transaction, user_id)
+    let alliance_id = alliance_chat_membership(&**transaction, user_id)
         .await?
         .ok_or(AllianceError::NotMember)?;
     if other == Some(alliance_id) {
@@ -277,7 +278,7 @@ async fn lock_actor(
     Ok(Actor {
         alliance_id,
         rank,
-        rights: rights_of_rank(transaction, alliance_id, rank).await?,
+        rights: rights_of_rank(&**transaction, alliance_id, rank).await?,
         tag: row.get("tag"),
     })
 }

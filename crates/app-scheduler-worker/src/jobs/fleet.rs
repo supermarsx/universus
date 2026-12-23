@@ -1,11 +1,15 @@
 //! Fleet arrivals, stays and returns.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use platform_db::FleetProcessResult;
+use tokio::time::Instant;
 
 use super::{Job, JobContext, JobFuture, ProcessedTask};
 use crate::SERVICE_NAME;
 
-const FLEET_PROCESS_LIMIT: usize = 100;
+const FLEET_PROCESS_LIMIT: usize = 1_000;
+const MOST_FLEETS_TOLD: usize = 100;
 
 pub const JOB: Job = Job {
     task_type: "scheduler.fleet",
@@ -28,25 +32,81 @@ pub const MOON_DESTROY_JOB: Job = Job {
 };
 
 fn run_moon_destroy(context: JobContext<'_>) -> JobFuture<'_> {
+    // Once: other jobs wait for the end of this one. And few at a time: with as
+    // many as the other job, fleets could take every connection.
+    let context = JobContext {
+        look_until: None,
+        fleets_at_once: context.fleets_at_once.min(4),
+        ..context
+    };
     Box::pin(resolve_due_fleets(context, "moon_destroy_tick"))
 }
 
 async fn resolve_due_fleets(context: JobContext<'_>, kind: &str) -> Result<ProcessedTask, String> {
-    let result = context
-        .database
-        .process_due_fleet_missions(
-            context.worker_id,
-            FLEET_PROCESS_LIMIT,
-            context.lease_seconds,
-        )
-        .await
-        .map_err(|error| format!("authoritative fleet processing failed: {error}"))?;
-    log_failures(&result);
+    // A fleet waits for missiles that hit its place before it arrives, so they
+    // are looked for before and meanwhile.
+    resolve_missiles(&context).await;
+    let ended = AtomicBool::new(false);
+    let fleets = async {
+        let result = resolve_fleets(&context).await;
+        ended.store(true, Ordering::Relaxed);
+        result
+    };
+    let missiles = async {
+        while !ended.load(Ordering::Relaxed) && context.look_again().await {
+            resolve_missiles(&context).await;
+        }
+    };
+    let (result, ()) = tokio::join!(fleets, missiles);
     Ok(ProcessedTask::new(tick_payload(
         kind,
-        &result,
+        &result?,
         context.payload,
     )))
+}
+
+async fn resolve_missiles(context: &JobContext<'_>) {
+    if let Err(error) = super::missiles::resolve_due(context.database).await {
+        tracing::error!(service = SERVICE_NAME, %error, "missiles were not looked at");
+    }
+}
+
+async fn resolve_fleets(context: &JobContext<'_>) -> Result<FleetProcessResult, String> {
+    let mut result = FleetProcessResult::default();
+    loop {
+        let pass = context
+            .database
+            .process_due_fleets_together(
+                context.worker_id,
+                FLEET_PROCESS_LIMIT,
+                context.lease_seconds,
+                context.fleets_at_once,
+            )
+            .await
+            .map_err(|error| format!("authoritative fleet processing failed: {error}"))?;
+        log_failures(&pass);
+        let found = pass.arrivals + pass.returns;
+        add(&mut result, pass);
+        // After an outage there is more, and it is late already.
+        let more = found >= FLEET_PROCESS_LIMIT
+            && !platform_observability::is_stopping()
+            && context.look_until.is_some_and(|end| Instant::now() < end);
+        if !more && !context.look_again().await {
+            break;
+        }
+    }
+    Ok(result)
+}
+
+fn add(sum: &mut FleetProcessResult, pass: FleetProcessResult) {
+    sum.arrivals += pass.arrivals;
+    sum.returns += pass.returns;
+    sum.skipped += pass.skipped;
+    sum.failed += pass.failed;
+    sum.gave_up += pass.gave_up;
+    // An event has a largest size. The counts are complete.
+    let room = MOST_FLEETS_TOLD.saturating_sub(sum.fleet_ids.len());
+    sum.fleet_ids.extend(pass.fleet_ids.into_iter().take(room));
 }
 
 /// The fleets themselves are retried by the repository; this is for whoever

@@ -8,6 +8,7 @@ use axum::Json;
 use futures_util::StreamExt;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 
 use crate::channels::may_publish;
 use crate::hub::ConnectionHub;
@@ -22,6 +23,8 @@ const DEFAULT_IDLE_TIMEOUT_SECONDS: usize = 90;
 
 const REDIS_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const REDIS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Less than the sender of an event waits.
+const REDIS_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct BusEvent {
@@ -55,8 +58,76 @@ pub(crate) struct PublishReceipt {
 #[derive(Clone)]
 pub(crate) enum FanoutBackend {
     Local,
-    Redis(redis::Client),
+    Redis(RedisPublisher),
     RedisUnavailable,
+}
+
+/// Sends events over one connection that all share. A connection for each event
+/// would leave a closed one behind, and its port is taken for minutes.
+#[derive(Clone)]
+pub(crate) struct RedisPublisher {
+    client: redis::Client,
+    kept: Arc<Mutex<Kept>>,
+}
+
+#[derive(Default)]
+struct Kept {
+    connection: Option<redis::aio::MultiplexedConnection>,
+    /// Which one it is.
+    number: u64,
+}
+
+impl RedisPublisher {
+    pub(crate) fn new(client: redis::Client) -> Self {
+        Self {
+            client,
+            kept: Arc::default(),
+        }
+    }
+
+    /// Never sends an event again by itself: after an error Redis may have it.
+    /// The sender hears of the error, and an outbox repeats it.
+    async fn publish(&self, payload: String) -> Result<(), String> {
+        let (mut connection, number) = self.connection().await?;
+        let sent = tokio::time::timeout(
+            REDIS_ANSWER_TIMEOUT,
+            connection.publish::<_, _, usize>(REDIS_BUS_CHANNEL, payload),
+        )
+        .await
+        .map_err(|_| "Redis did not answer in time".to_string())
+        .and_then(|answer| answer.map_err(|error| error.to_string()));
+        if sent.is_err() {
+            let mut kept = self.kept.lock().await;
+            if kept.number == number {
+                kept.connection = None;
+            }
+        }
+        sent.map(|_| ())
+    }
+
+    async fn connection(&self) -> Result<(redis::aio::MultiplexedConnection, u64), String> {
+        let mut kept = self.kept.lock().await;
+        if let Some(connection) = &kept.connection {
+            return Ok((connection.clone(), kept.number));
+        }
+        // The others wait for this one instead of connecting as well.
+        let connection = tokio::time::timeout(
+            REDIS_CONNECT_TIMEOUT,
+            self.client.get_multiplexed_async_connection(),
+        )
+        .await
+        .map_err(|_| "Redis publish connection timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+        kept.number += 1;
+        kept.connection = Some(connection.clone());
+        Ok((connection, kept.number))
+    }
+
+    /// Redis has gone away, so the connection is of no use any more. Without this
+    /// the first event after a restart of Redis would fail.
+    async fn forget(&self) {
+        self.kept.lock().await.connection = None;
+    }
 }
 
 impl RealtimeRuntime {
@@ -72,10 +143,11 @@ impl RealtimeRuntime {
     pub(crate) async fn redis(url: &str) -> Result<Self, String> {
         let client = platform_tls::redis_client(url)?;
         let initial = prepare_pubsub(&client).await;
-        let runtime = Self::with_backend(FanoutBackend::Redis(client.clone()), initial.is_ok());
+        let publisher = RedisPublisher::new(client);
+        let runtime = Self::with_backend(FanoutBackend::Redis(publisher.clone()), initial.is_ok());
         let hub = runtime.inner.hub.clone();
         let connected = runtime.inner.redis_connected.clone();
-        tokio::spawn(redis_listener_loop(client, initial.ok(), hub, connected));
+        tokio::spawn(redis_listener_loop(publisher, initial.ok(), hub, connected));
         Ok(runtime)
     }
 
@@ -172,22 +244,12 @@ impl RealtimeRuntime {
                 })
             }
             FanoutBackend::RedisUnavailable => Err("Redis pub/sub is unavailable".to_string()),
-            FanoutBackend::Redis(client) => {
+            FanoutBackend::Redis(publisher) => {
                 if !self.redis_connected() {
                     return Err("Redis pub/sub is unavailable".to_string());
                 }
                 let payload = serde_json::to_string(&event).map_err(|error| error.to_string())?;
-                let mut connection = tokio::time::timeout(
-                    REDIS_CONNECT_TIMEOUT,
-                    client.get_multiplexed_async_connection(),
-                )
-                .await
-                .map_err(|_| "Redis publish connection timed out".to_string())?
-                .map_err(|error| error.to_string())?;
-                let _: usize = connection
-                    .publish(REDIS_BUS_CHANNEL, payload)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                publisher.publish(payload).await?;
                 Ok(PublishReceipt {
                     delivered_to: None,
                     local_subscribers: self.inner.hub.subscriber_count(&event.channel),
@@ -221,14 +283,14 @@ fn redis_timeout_error() -> redis::RedisError {
 }
 
 async fn redis_listener_loop(
-    client: redis::Client,
+    publisher: RedisPublisher,
     mut pubsub: Option<redis::aio::PubSub>,
     hub: ConnectionHub,
     connected: Arc<AtomicBool>,
 ) {
     loop {
         if pubsub.is_none() {
-            match prepare_pubsub(&client).await {
+            match prepare_pubsub(&publisher.client).await {
                 Ok(new_pubsub) => pubsub = Some(new_pubsub),
                 Err(error) => {
                     connected.store(false, Ordering::Release);
@@ -254,6 +316,7 @@ async fn redis_listener_loop(
             }
         }
         connected.store(false, Ordering::Release);
+        publisher.forget().await;
         tokio::time::sleep(REDIS_RECONNECT_DELAY).await;
     }
 }
@@ -390,4 +453,104 @@ pub(crate) async fn recent_events(
         .cloned()
         .collect::<Vec<_>>();
     Json(RecentEventsResponse { events, total })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(sequence: u64) -> BusEvent {
+        BusEvent {
+            event_id: format!("test:{sequence}"),
+            channel: "global".to_string(),
+            event: "{}".to_string(),
+            sequence,
+        }
+    }
+
+    async fn connections_so_far(control: &mut redis::aio::MultiplexedConnection) -> u64 {
+        let stats: String = redis::cmd("INFO")
+            .arg("stats")
+            .query_async(control)
+            .await
+            .unwrap();
+        stats
+            .lines()
+            .find_map(|line| line.strip_prefix("total_connections_received:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    async fn publish_when_ready(runtime: &RealtimeRuntime, sequence: u64) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while let Err(error) = runtime.publish(event(sequence)).await {
+            assert!(tokio::time::Instant::now() < deadline, "{error}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn events_share_one_connection_that_comes_back() {
+        let server = platform_testkit::TestRedis::start();
+        let client = redis::Client::open(server.url()).unwrap();
+        let mut heard = client.get_async_pubsub().await.unwrap();
+        heard.subscribe(REDIS_BUS_CHANNEL).await.unwrap();
+        let mut heard = heard.into_on_message();
+        let mut control = client.get_multiplexed_async_connection().await.unwrap();
+        let runtime = RealtimeRuntime::redis(server.url()).await.unwrap();
+        let mut next = async || {
+            let message = tokio::time::timeout(Duration::from_secs(10), heard.next())
+                .await
+                .expect("an event")
+                .unwrap();
+            let text = message.get_payload::<String>().unwrap();
+            serde_json::from_str::<BusEvent>(&text).unwrap().sequence
+        };
+
+        publish_when_ready(&runtime, 0).await;
+        assert_eq!(next().await, 0);
+        let before = connections_so_far(&mut control).await;
+        let sent = futures_util::future::join_all((1..=200).map(|n| runtime.publish(event(n))));
+        assert!(sent.await.iter().all(Result::is_ok));
+        let mut all = Vec::new();
+        for _ in 1..=200 {
+            all.push(next().await);
+        }
+        all.sort_unstable();
+        assert_eq!(all, (1..=200).collect::<Vec<_>>(), "each event once");
+        assert_eq!(connections_so_far(&mut control).await, before);
+
+        // Redis closes the connection of the publisher, but not that of listeners.
+        let closed: u64 = redis::cmd("CLIENT")
+            .arg("KILL")
+            .arg("TYPE")
+            .arg("normal")
+            .arg("SKIPME")
+            .arg("yes")
+            .query_async(&mut control)
+            .await
+            .unwrap();
+        assert_eq!(closed, 1);
+        publish_when_ready(&runtime, 201).await;
+        assert_eq!(next().await, 201);
+
+        // No answer for a while. The sender is told in time, and what it was told
+        // has failed is not sent again behind its back once Redis is there.
+        server.pause();
+        let start = std::time::Instant::now();
+        assert!(runtime.publish(event(202)).await.is_err());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        server.resume();
+        publish_when_ready(&runtime, 203).await;
+        let mut after = Vec::new();
+        while after.last() != Some(&203) {
+            after.push(next().await);
+        }
+        assert!(
+            after == [203] || after == [202, 203],
+            "at most once: {after:?}"
+        );
+    }
 }

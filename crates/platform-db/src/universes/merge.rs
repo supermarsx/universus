@@ -847,7 +847,7 @@ async fn enter(
 /// makes between this and the switch is credited when it is next read, at the
 /// old speed as well (`planets.merge_id`).
 async fn settle_some(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     merge: &UniverseMergeProgress,
 ) -> Result<(), UniverseMergeError> {
     let planets = transaction
@@ -888,7 +888,7 @@ async fn settle_some(
 /// next question, which takes most of the time otherwise. They are locked in the
 /// order of the list.
 async fn settle_together(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     planets: &[tokio_postgres::Row],
 ) -> Result<(), UniverseMergeError> {
     let mut running = planets

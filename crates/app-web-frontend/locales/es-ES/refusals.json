@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "Esta misión necesita una nave especial: {unit}.",
   "refusals.too_many_holding": "No pueden mantener la posición allí más flotas. Límite: {limit}.",
   "refusals.not_recallable": "Solo puede dar la vuelta una flota que va hacia el objetivo.",
+  "refusals.already_arrived": "Esta flota ya ha llegado a su objetivo y no puede dar la vuelta.",
   "refusals.trade_not_recallable": "La entrega de un intercambio no puede dar la vuelta.",
   "refusals.treasury_not_recallable": "La alianza ha terminado, así que esta flota debe recoger su parte.",
   "refusals.joint_attack_needs_fleet": "Envía primero el ataque. Una flota en camino puede abrir un ataque conjunto.",

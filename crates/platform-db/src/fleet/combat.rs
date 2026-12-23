@@ -12,7 +12,8 @@ use game_economy::Unit;
 use game_fleet::FleetTargetKind;
 use game_moon::mechanics::{moon_chance_percent, resolve_destruction, roll_moon, MoonRules};
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::arrival::{set_fleet_cargo, take_points};
 use super::moon_hooks::raze_moon;
@@ -22,9 +23,10 @@ use super::types::{
     mission_target_json, short_phase_seed, ArrivalDisposition, ClaimedMission, LocationState,
     SOLAR_SATELLITE,
 };
+use crate::config::kept_balance_settings;
 use crate::{
-    change_score, load_balance_settings, premium_bonuses, record_alliance_war_battle,
-    save_ships_in_dock, CombatSettings, DbResult, GameplayCompletionKind, PremiumBonuses,
+    change_score, premium_bonuses, record_alliance_war_battle, save_ships_in_dock, CombatSettings,
+    DbResult, GameplayCompletionKind, PremiumBonuses,
 };
 
 type Losses = BTreeMap<Unit, i64>;
@@ -47,12 +49,12 @@ pub(crate) async fn resolve_combat_arrival(
         return Err("a battle needs an attacker".to_string());
     };
     // One snapshot for the whole battle, and stored with it.
-    let settings = load_balance_settings(transaction)
+    let settings = kept_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?;
     // PRM-004: what the owner of the target has, and only once. Guests lose nothing
     // to a raid, so theirs does not count.
-    let protection = premium_bonuses(transaction, target.owner_id)
+    let protection = premium_bonuses(&**transaction, target.owner_id)
         .await
         .map_err(db_error_text)?
         .protection_percent;
@@ -193,20 +195,14 @@ pub(crate) async fn resolve_combat_arrival(
             crystal + fleet.loot.crystal,
             deuterium + fleet.loot.deuterium,
         ];
-        set_fleet_cargo(
-            transaction,
-            mission.id,
-            cargo_that_fits(cargo, hold_of(mission, left)?),
-        )
-        .await?;
+        mission.leaves_with(cargo_that_fits(cargo, hold_of(mission, left)?))?;
     }
     for (mission, fleet) in holders.iter().zip(guests) {
-        set_fleet_cargo(
-            transaction,
-            mission.id,
-            cargo_that_fits(loaded(mission), fleet.cargo_capacity),
-        )
-        .await?;
+        // They go on holding, except those that are destroyed.
+        let cargo = cargo_that_fits(loaded(mission), fleet.cargo_capacity);
+        if cargo != loaded(mission) {
+            set_fleet_cargo(transaction, mission.id, cargo).await?;
+        }
     }
 
     let winner = match report.outcome {
@@ -534,7 +530,7 @@ async fn apply_officers(
     user_id: i32,
     side: &mut Combatant,
 ) -> DbResult<()> {
-    let bonuses = premium_bonuses(transaction, user_id)
+    let bonuses = premium_bonuses(&**transaction, user_id)
         .await
         .map_err(db_error_text)?;
     apply_bonuses(side, &bonuses);
@@ -651,11 +647,9 @@ async fn set_location_after_battle(
         .collect::<Vec<_>>()
         .join(", ");
     if !counts.is_empty() {
-        transaction
-            .execute(
-                &format!("UPDATE {table} SET {counts} WHERE id = $1"),
-                &[&location_id],
-            )
+        // Every battle has a text of its own, which is not worth keeping.
+        let update = format!("UPDATE {table} SET {counts} WHERE id = $1");
+        tokio_postgres::Transaction::execute(transaction, &update, &[&location_id])
             .await
             .map_err(db_error_text)?;
     }

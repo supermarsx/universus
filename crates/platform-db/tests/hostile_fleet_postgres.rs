@@ -460,7 +460,9 @@ async fn lose_a_worker_in_battle(world: &World) {
         if let Some(row) = sleeping {
             break row.get::<_, i32>("pid");
         }
-        assert!(!worker.is_finished(), "the battle did not hang");
+        if worker.is_finished() {
+            panic!("the battle did not hang: {:?}", worker.await);
+        }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
     // Another worker cannot take the fleet while the battle runs.
@@ -550,9 +552,34 @@ async fn a_battle_that_always_kills_its_worker_sends_the_fleet_home_once() {
     sabotage_battles(&world, "hang").await;
     for attempt in 1..=5 {
         lose_a_worker_in_battle(&world).await;
-        let (one, two) = tokio::join!(world.tick(), world.tick());
+        // The first lost attempt gives no pause (FLT-018), so a second worker would
+        // take the fleet at once and hang as well.
+        let second = async {
+            match attempt {
+                1 => Default::default(),
+                _ => world.tick().await,
+            }
+        };
+        let (one, two) = tokio::join!(world.tick(), second);
         assert_eq!(one.failed + two.failed, 1, "attempt {attempt}");
         assert_eq!(one.gave_up + two.gave_up, usize::from(attempt == 5));
+        // So it cannot take one worker after the other.
+        let pause: Option<i64> = world
+            .client
+            .query_one(
+                "SELECT EXTRACT(EPOCH FROM fleet.retry_at - event.occurred_at)::BIGINT
+                 FROM fleets AS fleet JOIN fleet_mission_events AS event
+                   ON event.fleet_id = fleet.id AND event.event_type = 'resolution_failed'
+                 ORDER BY event.id DESC LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            pause,
+            [None, Some(60), Some(120), Some(240), None][attempt - 1]
+        );
         skip_pauses(&world).await;
     }
     let turned = world.fleet(&fleet.id).await;

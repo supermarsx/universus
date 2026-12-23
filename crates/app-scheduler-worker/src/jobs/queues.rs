@@ -5,6 +5,7 @@ use platform_db::{GameplayCompletion, GameplayCompletionKind, GameplayProcessRes
 use super::{Job, JobContext, JobFuture, ProcessedTask};
 
 const QUEUE_LIMIT_PER_KIND: usize = 100;
+const MOST_COMPLETIONS_TOLD: usize = 3 * QUEUE_LIMIT_PER_KIND;
 
 pub const JOB: Job = Job {
     task_type: "scheduler.game_loop",
@@ -17,11 +18,26 @@ pub const JOB: Job = Job {
 /// guards this call, but the query itself is not limited to one universe.
 fn run(context: JobContext<'_>) -> JobFuture<'_> {
     Box::pin(async move {
-        let result = context
-            .database
-            .process_due_gameplay_queues(QUEUE_LIMIT_PER_KIND)
-            .await
-            .map_err(|error| format!("authoritative gameplay processing failed: {error}"))?;
+        let mut result = GameplayProcessResult::default();
+        loop {
+            let pass = context
+                .database
+                .process_due_gameplay_queues(QUEUE_LIMIT_PER_KIND)
+                .await
+                .map_err(|error| format!("authoritative gameplay processing failed: {error}"))?;
+            result.buildings += pass.buildings;
+            result.research += pass.research;
+            result.ships += pass.ships;
+            result.failed += pass.failed;
+            // An event has a largest size. The counts are complete.
+            let room = MOST_COMPLETIONS_TOLD.saturating_sub(result.completions.len());
+            result
+                .completions
+                .extend(pass.completions.into_iter().take(room));
+            if !context.look_again().await {
+                break;
+            }
+        }
         Ok(ProcessedTask {
             result: gameplay_process_payload(&result, context.payload),
             completions: result.completions,

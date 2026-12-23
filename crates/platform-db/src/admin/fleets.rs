@@ -244,7 +244,7 @@ pub(super) async fn move_planet(
     if row.get("busy") {
         return Err(StaffError::Conflict("fleets_under_way"));
     }
-    let bounds = load_balance_settings(transaction)
+    let bounds = load_balance_settings(&**transaction)
         .await
         .map_err(|error| StaffError::Database(error.to_string()))?
         .fleet;

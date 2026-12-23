@@ -1014,6 +1014,7 @@ async fn the_missile_steps_upgrade_a_database_in_use() {
             "ALTER TABLE war_battles DROP COLUMN missile_attack_id;
              ALTER TABLE messages DROP COLUMN missile_attack_id;
              DROP FUNCTION missile_report_readers;
+             DROP FUNCTION missiles_have_to_wait;
              DROP TABLE missile_attacks;
              DELETE FROM config_parameters WHERE parameter_key LIKE 'missiles.%'",
         )
@@ -1024,6 +1025,8 @@ async fn the_missile_steps_upgrade_a_database_in_use() {
             include_str!("../../../database/sql/steps/223_missile_attacks.sql"),
             include_str!("../../../database/sql/steps/224_missile_settings.sql"),
             include_str!("../../../database/sql/steps/225_missile_reports_in_inbox.sql"),
+            // Its function for missiles went with their table.
+            include_str!("../../../database/sql/steps/294_order_at_one_place.sql"),
         ] {
             world.client.batch_execute(step).await.unwrap();
         }

@@ -241,7 +241,9 @@ async fn validate_gameplay_schema_definitions(client: &tokio_postgres::Client) -
         .query(
             "SELECT indexname, indexdef
              FROM pg_indexes
-             WHERE schemaname = 'public'",
+             WHERE schemaname = 'public'
+               AND tablename IN ('planets', 'construction_queue', 'research_queue',
+                                 'shipyard_queue')",
             &[],
         )
         .await

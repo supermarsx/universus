@@ -834,7 +834,7 @@ async fn closed_to_deliveries(
 }
 
 async fn deliver_pack(
-    transaction: &Transaction<'_>,
+    transaction: &crate::cached::Transaction<'_>,
     user_id: i32,
     planet_id: i32,
     purchase_id: i64,

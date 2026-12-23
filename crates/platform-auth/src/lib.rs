@@ -4,11 +4,15 @@
 //! Provides JWT token management, password hashing, session management,
 //! role-based access control, and auth middleware helpers for Axum services.
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
+use argon2::password_hash::{
+    self, Decimal, Ident, Output, ParamsString, PasswordHash, PasswordHasher, PasswordVerifier,
+    Salt, SaltString,
+};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -1103,6 +1107,80 @@ pub fn refresh_access_token(
 // Password hashing (Argon2id PHC format)
 // ---------------------------------------------------------------------------
 
+thread_local! {
+    /// What the last hash of this thread worked in, for the next one. With new
+    /// memory for each hash, glibc kept several blocks of 19 MiB for every
+    /// thread: 26 threads grew to 3.5 GB.
+    static MEMORY: RefCell<Vec<Block>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The same Argon2 with the same defaults, in memory that is used again.
+#[derive(Default)]
+struct Hasher {
+    algorithm: Algorithm,
+    version: Version,
+    params: Params,
+}
+
+impl PasswordHasher for Hasher {
+    type Params = Params;
+
+    fn hash_password_customized<'a>(
+        &self,
+        password: &[u8],
+        algorithm: Option<Ident<'a>>,
+        version: Option<Decimal>,
+        params: Params,
+        salt: impl Into<Salt<'a>>,
+    ) -> password_hash::Result<PasswordHash<'a>> {
+        let algorithm = algorithm.map(Algorithm::try_from).transpose()?;
+        let version = version.map(Version::try_from).transpose()?;
+        Self {
+            algorithm: algorithm.unwrap_or_default(),
+            version: version.unwrap_or_default(),
+            params,
+        }
+        .hash_password(password, salt)
+    }
+
+    fn hash_password<'a>(
+        &self,
+        password: &[u8],
+        salt: impl Into<Salt<'a>>,
+    ) -> password_hash::Result<PasswordHash<'a>> {
+        let salt = salt.into();
+        let mut decoded = [0_u8; 64];
+        let decoded = salt.decode_b64(&mut decoded)?;
+        let length = self
+            .params
+            .output_len()
+            .unwrap_or(Params::DEFAULT_OUTPUT_LEN);
+        let argon2 = Argon2::new(self.algorithm, self.version, self.params.clone());
+        let output = Output::init_with(length, |output| {
+            MEMORY.with_borrow_mut(|memory| {
+                let blocks = self.params.block_count();
+                if memory.len() < blocks {
+                    memory.resize(blocks, Block::default());
+                }
+                argon2.hash_password_into_with_memory(
+                    password,
+                    decoded,
+                    output,
+                    &mut memory[..blocks],
+                )
+            })?;
+            Ok(())
+        })?;
+        Ok(PasswordHash {
+            algorithm: self.algorithm.ident(),
+            version: Some(self.version.into()),
+            params: ParamsString::try_from(&self.params)?,
+            salt: Some(salt),
+            hash: Some(output),
+        })
+    }
+}
+
 /// Hash a password with Argon2id and a cryptographically random salt.
 ///
 /// The Argon2 crate's reviewed defaults define the memory and time parameters.
@@ -1110,7 +1188,7 @@ pub fn refresh_access_token(
 /// executor worker threads.
 pub fn hash_password(password: &str) -> Result<String, AuthError> {
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
+    Hasher::default()
         .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|_| AuthError::PasswordHashFailed)
@@ -1121,7 +1199,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(stored) else {
         return false;
     };
-    Argon2::default()
+    Hasher::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
 }
@@ -1704,6 +1782,32 @@ mod tests {
     }
 
     // -- Password hashing -------------------------------------------------
+
+    #[test]
+    fn hashes_in_used_memory_are_those_of_the_crate() {
+        let salt = SaltString::encode_b64(b"sixteen bytes ok").unwrap();
+        // The second one works in what the first and a smaller one have left.
+        let small = Params::new(64, 1, 1, Some(24)).unwrap();
+        for password in ["Str0ngP@ss", "an0ther-Passw0rd"] {
+            let ours = Hasher::default()
+                .hash_password(password.as_bytes(), &salt)
+                .unwrap()
+                .to_string();
+            let theirs = Argon2::default()
+                .hash_password(password.as_bytes(), &salt)
+                .unwrap()
+                .to_string();
+            assert_eq!(ours, theirs);
+            let other = Argon2::new(Algorithm::Argon2i, Version::V0x10, small.clone())
+                .hash_password(password.as_bytes(), &salt)
+                .unwrap()
+                .to_string();
+            assert!(verify_password(password, &other), "{other}");
+            assert!(!verify_password("wrongpassword", &other));
+            assert!(verify_password(password, &theirs));
+            assert!(!verify_password("wrongpassword", &theirs));
+        }
+    }
 
     #[test]
     fn hash_and_verify_password() {

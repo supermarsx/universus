@@ -1,7 +1,8 @@
 //! Research levels and queue.
 
 use game_economy::Technology;
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::commands::{keep_answer, take_key, Remember};
 use super::queue::{

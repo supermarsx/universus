@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "Per questa missione serve una nave speciale: {unit}.",
   "refusals.too_many_holding": "Nessun’altra flotta può mantenere la posizione lì. Limite: {limit}.",
   "refusals.not_recallable": "Solo una flotta in viaggio verso la destinazione può tornare indietro.",
+  "refusals.already_arrived": "Questa flotta ha già raggiunto la destinazione e non può più tornare indietro.",
   "refusals.trade_not_recallable": "La consegna di uno scambio non può tornare indietro.",
   "refusals.treasury_not_recallable": "L’alleanza non esiste più, quindi questa flotta deve ritirare la sua parte.",
   "refusals.joint_attack_needs_fleet": "Prima invia l’attacco. Una flotta in viaggio può aprire un attacco congiunto.",

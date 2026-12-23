@@ -8,7 +8,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::site::Site;
 use super::types::{

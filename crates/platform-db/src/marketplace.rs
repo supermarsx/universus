@@ -18,9 +18,10 @@ use game_fleet::{Coordinates, FleetMissionType, Resources};
 use game_marketplace::{fee, Resource, Terms};
 use std::fmt;
 use tokio_postgres::error::SqlState;
-use tokio_postgres::{GenericClient, Transaction};
+use tokio_postgres::GenericClient;
 
-use crate::fleet::arrival::{add_resources, add_ships, set_fleet_cargo};
+use crate::cached::{Cached, Transaction};
+use crate::fleet::arrival::{add_resources, add_ships};
 use crate::fleet::config::{load_fleet_server_config, FleetServerConfig};
 use crate::fleet::launch::{
     deduct_launch_inventory, ensure_fleet_slots, ensure_source_inventory, ensure_source_resources,
@@ -911,7 +912,7 @@ async fn universe_of(transaction: &Transaction<'_>, user_id: i32) -> MarketResul
 }
 
 async fn require_verified(transaction: &Transaction<'_>, user_id: i32) -> MarketResult<()> {
-    if email_is_verified(transaction, user_id).await? {
+    if email_is_verified(&**transaction, user_id).await? {
         Ok(())
     } else {
         Err(MarketError::EmailUnverified)
@@ -986,8 +987,8 @@ async fn either_has_blocked(
     other: i32,
 ) -> MarketResult<bool> {
     Ok(
-        player_has_blocked(transaction, one, other, BlockArea::Invitations).await?
-            || player_has_blocked(transaction, other, one, BlockArea::Invitations).await?,
+        player_has_blocked(&**transaction, one, other, BlockArea::Invitations).await?
+            || player_has_blocked(&**transaction, other, one, BlockArea::Invitations).await?,
     )
 }
 
@@ -1192,7 +1193,7 @@ pub(crate) async fn trade_fleet_arrived(
             cargo[2],
         )
         .await?;
-        set_fleet_cargo(transaction, mission.id, [0, 0, 0]).await?;
+        mission.leaves_with([0, 0, 0])?;
         tell_trader(
             transaction,
             receiver,

@@ -156,7 +156,7 @@ impl AdChange {
                     )
                     .await?;
                 renew_question(work).await?;
-                Ok(Done::new(before, settings(work.transaction).await?))
+                Ok(Done::new(before, settings(&**work.transaction).await?))
             }
             Self::Placement { code, enabled } => {
                 let changed = work
@@ -234,7 +234,7 @@ async fn lock_settings(work: &Work<'_>) -> Result<Value, StaffError> {
     work.transaction
         .query_one("SELECT id FROM ad_settings FOR UPDATE", &[])
         .await?;
-    settings(work.transaction).await
+    settings(&**work.transaction).await
 }
 
 async fn settings(client: &(impl GenericClient + Sync)) -> Result<Value, StaffError> {
