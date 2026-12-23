@@ -23,7 +23,6 @@ use std::sync::Arc;
 
 use app_sharding_worker::{status_router, Settings, ShardKeeper, SERVICE_NAME};
 use platform_db::{ShardRouter, UniverseMover};
-use tokio::sync::watch;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -64,7 +63,6 @@ async fn run() -> Result<(), String> {
         );
     }
     shards.announce(SERVICE_NAME);
-    let (stop, stopped) = watch::channel(false);
     let directory = shards.directory().clone();
     let keeper = ShardKeeper::new(shards, mover, settings)?;
     // Only the directory: with a shard that does not answer the work goes on.
@@ -82,11 +80,7 @@ async fn run() -> Result<(), String> {
         .serve(status_router(Arc::clone(&keeper)).into_make_service());
     tokio::spawn(server);
     tracing::info!(service = SERVICE_NAME, %address, "sharding worker started");
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        let _ = stop.send(true);
-    });
-    keeper.run(stopped).await;
+    keeper.run(platform_observability::stopping()).await;
     Ok(())
 }
 
@@ -103,19 +97,4 @@ fn number(name: &str, default: i64) -> Result<i64, String> {
         .ok()
         .filter(|value| *value > 0)
         .ok_or_else(|| format!("{name} must be a positive number"))
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
-            return;
-        }
-    }
-    let _ = tokio::signal::ctrl_c().await;
 }

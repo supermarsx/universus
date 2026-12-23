@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use app_analytics_worker::{run_on_shards, ConsumerConfig, WorkerMetrics, SERVICE_NAME};
 use platform_db::{analytics_queue_of_shard, ShardRouter, ANALYTICS_QUEUE_NAME};
-use tokio::sync::watch;
+use platform_observability::{finish_within, stopping, IN_HAND};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -70,31 +70,23 @@ async fn main() -> ExitCode {
     if let Err(error) = monitor.start() {
         return fail(&error);
     }
-    let (stop_sender, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        tracing::info!(service = SERVICE_NAME, "shutdown signal received");
-        let _ = stop_sender.send(true);
-        // `run` ends on its own; the sender only has to outlive it.
-        std::future::pending::<()>().await;
-    });
     let metrics = Arc::new(WorkerMetrics::default());
     let router = shards.clone();
     let counted = metrics.clone();
-    shards
-        .run_per_shard(stop, move |shard, stop| {
-            let (router, metrics) = (router.clone(), counted.clone());
-            let config = ConsumerConfig {
-                queue_name: analytics_queue_of_shard(
-                    &config.queue_name,
-                    shard.shard_id(),
-                    router.is_first(&shard),
-                ),
-                ..config.clone()
-            };
-            async move { run_on_shards(&config, &router, &metrics, stop).await }
-        })
-        .await;
+    let queues = shards.run_per_shard(stopping(), move |shard, stop| {
+        let (router, metrics) = (router.clone(), counted.clone());
+        let config = ConsumerConfig {
+            queue_name: analytics_queue_of_shard(
+                &config.queue_name,
+                shard.shard_id(),
+                router.is_first(&shard),
+            ),
+            ..config.clone()
+        };
+        async move { run_on_shards(&config, &router, &metrics, stop).await }
+    });
+    // What was not confirmed goes back into the queue.
+    finish_within(IN_HAND, queues).await;
     tracing::info!(service = SERVICE_NAME, %metrics, "worker shutdown complete");
     ExitCode::SUCCESS
 }
@@ -120,22 +112,4 @@ fn number(name: &str, default: u64, max: u64) -> Result<u64, String> {
         .ok()
         .filter(|number| (1..=max).contains(number))
         .ok_or_else(|| format!("{name} must be a number from 1 to {max}"))
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
-            return;
-        }
-    }
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(service = SERVICE_NAME, %error, "cannot listen for shutdown signals");
-        std::future::pending::<()>().await;
-    }
 }

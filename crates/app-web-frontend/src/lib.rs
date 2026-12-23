@@ -338,9 +338,10 @@ pub async fn serve() {
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let site = platform_observability::http::observe(build_router_with_state(state));
-    axum::Server::bind(&addr)
+    let server = axum::Server::bind(&addr)
         .serve(site.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(platform_observability::asked_to_stop())
+        .with_graceful_shutdown(platform_observability::asked_to_stop());
+    platform_observability::until_stopped(server)
         .await
         .expect("server failed");
 }

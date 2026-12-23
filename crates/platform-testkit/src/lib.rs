@@ -26,6 +26,7 @@ mod docker;
 pub mod migrations;
 mod nesting;
 mod numbers;
+mod program;
 mod redis;
 pub mod report;
 mod server;
@@ -33,6 +34,7 @@ mod sign_up;
 
 pub use database::{grant_staff_role, TestDatabase};
 pub use nesting::hidden_nesting;
+pub use program::{free_port, request_text, Held, Program, StoppingServer, Upstream};
 pub use redis::TestRedis;
 pub use server::{TestServer, CONTAINER_ENV};
 pub use sign_up::{sign_up_body, solve_challenge, solving_challenges, verify_address};

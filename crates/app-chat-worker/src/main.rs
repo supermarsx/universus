@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use app_chat_worker::run_cleanup_cycle;
 use platform_db::{Shard, ShardRouter};
 use platform_observability::work::{beat, run};
-use tokio::sync::watch;
+use platform_observability::{finish_within, stopping, IN_HAND};
 
 const SERVICE_NAME: &str = "app-chat-worker";
 const LOOP: &str = "chat_cleanup";
@@ -64,27 +64,21 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    let (stopping, stop) = watch::channel(false);
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        let _ = stopping.send(true);
-    });
     let interval = Duration::from_secs(u64::from(interval_secs));
     // Two missed cycles, and time for one that takes long.
     let stale_after = interval * 2 + Duration::from_secs(600);
-    shards
-        .run_per_shard(stop, move |shard, mut stop| {
-            let worker = worker.clone();
-            async move {
-                while !*stop.borrow() {
-                    beat(LOOP, stale_after);
-                    // What went wrong is in the log; the next cycle tries again.
-                    let _ = worker.cycle(&shard).await;
-                    let _ = tokio::time::timeout(interval, stop.wait_for(|stop| *stop)).await;
-                }
+    let cycles = shards.run_per_shard(stopping(), move |shard, mut stop| {
+        let worker = worker.clone();
+        async move {
+            while !*stop.borrow() {
+                beat(LOOP, stale_after);
+                // What went wrong is in the log; the next cycle tries again.
+                let _ = worker.cycle(&shard).await;
+                let _ = tokio::time::timeout(interval, stop.wait_for(|stop| *stop)).await;
             }
-        })
-        .await;
+        }
+    });
+    finish_within(IN_HAND, cycles).await;
     tracing::info!(service = SERVICE_NAME, "worker shutdown complete");
     ExitCode::SUCCESS
 }
@@ -159,21 +153,4 @@ fn number(name: &str, default: u32) -> Result<u32, String> {
         .ok()
         .filter(|number| (1..=i32::MAX as u32).contains(number))
         .ok_or_else(|| format!("{name} must be a positive number"))
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
-            return;
-        }
-    }
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
-    }
 }

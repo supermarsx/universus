@@ -1102,7 +1102,9 @@ impl PrivacyWorker {
                 JobOutcome::FailureUnrecorded { .. } => report.failure_unrecorded += 1,
             }
         }
-        self.delete_old_records().await;
+        if !platform_observability::is_stopping() {
+            self.delete_old_records().await;
+        }
         Ok(report)
     }
 

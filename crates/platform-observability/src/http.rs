@@ -104,6 +104,11 @@ pub(crate) fn span(id: &str) -> tracing::Span {
     )
 }
 
+/// How many requests wait for an answer.
+pub(crate) fn in_flight() -> u64 {
+    IN_FLIGHT.value(&[]) as u64
+}
+
 struct InFlight;
 
 impl InFlight {

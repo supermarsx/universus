@@ -24,7 +24,6 @@ use platform_tenancy::{TenantAccessLevel, TenantContext};
 use platform_worker_runtime::WorkerRuntime;
 use reqwest::{Client, Url};
 use serde_json::Value;
-use tokio::signal;
 use tokio::sync::oneshot;
 use tokio::time;
 
@@ -306,115 +305,119 @@ async fn main() {
         "worker startup"
     );
 
-    loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                let cycle = metrics.snapshot().cycles_total + 1;
-                tracing::info!(
-                    service = SERVICE_NAME,
-                    cycle,
-                    endpoint = %endpoint,
-                    "processing cycle started"
-                );
+    let mut stop = platform_observability::stopping();
+    let cycles = async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopping| *stopping) => break,
+                _ = interval.tick() => {
+                    let cycle =metrics.snapshot().cycles_total + 1;
+                    tracing::info!(
+                        service = SERVICE_NAME,
+                        cycle,
+                        endpoint = %endpoint,
+                        "processing cycle started"
+                    );
 
-                let client_ref = client.clone();
-                let endpoint_ref = endpoint.clone();
-                let service_token_ref = service_token.clone();
-                let context = tenant_context.clone();
-                let (done_tx, done_rx) = oneshot::channel::<Result<ProcessCallOutcome, String>>();
-                platform_observability::work::beat("bot_turns", stale_after);
-                let spawned = runtime.spawn_tenant_task(context, async move {
-                    let call = call_process_all_bots(&client_ref, &endpoint_ref, &service_token_ref);
-                    let result = platform_observability::work::run("bot_turns", call).await;
-                    let _ = done_tx.send(result);
-                    Ok(())
-                });
-                let cycle_result = match spawned {
-                    Ok(_job_id) => match done_rx.await {
-                        Ok(result) => result,
-                        Err(_) => Err("bot runtime task ended before reporting result".to_string()),
-                    },
-                    Err(error) => Err(format!("failed to schedule bot cycle: {error}")),
-                };
+                    let client_ref = client.clone();
+                    let endpoint_ref = endpoint.clone();
+                    let service_token_ref = service_token.clone();
+                    let context = tenant_context.clone();
+                    let (done_tx, done_rx) = oneshot::channel::<Result<ProcessCallOutcome, String>>();
+                    platform_observability::work::beat("bot_turns", stale_after);
+                    let spawned = runtime.spawn_tenant_task(context, async move {
+                        let call = call_process_all_bots(&client_ref, &endpoint_ref, &service_token_ref);
+                        let result = platform_observability::work::run("bot_turns", call).await;
+                        let _ = done_tx.send(result);
+                        Ok(())
+                    });
+                    let cycle_result = match spawned {
+                        Ok(_job_id) => match done_rx.await {
+                            Ok(result) => result,
+                            Err(_) => Err("bot runtime task ended before reporting result".to_string()),
+                        },
+                        Err(error) => Err(format!("failed to schedule bot cycle: {error}")),
+                    };
 
-                match cycle_result {
-                    Ok(outcome) => {
-                        let bots = outcome.processed_count.unwrap_or(0);
-                        metrics.record_success(bots);
-                        // More are due than one call can play. A call that
-                        // played nobody waits, or this would never rest.
-                        if outcome.remaining > 0 && bots > 0 {
-                            interval.reset_immediately();
+                    match cycle_result {
+                        Ok(outcome) => {
+                            let bots = outcome.processed_count.unwrap_or(0);
+                            metrics.record_success(bots);
+                            // More are due than one call can play. A call that
+                            // played nobody waits, or this would never rest.
+                            if outcome.remaining > 0 && bots > 0 {
+                                interval.reset_immediately();
+                            }
+
+                            tracing::info!(
+                                service = SERVICE_NAME,
+                                cycle,
+                                processed_bots = bots,
+                                remaining_bots = outcome.remaining,
+                                // As `message` it would take the place of the text.
+                                answer = outcome.message.as_deref(),
+                                "processing cycle completed"
+                            );
+
+                            if let Some(url) = &realtime_url {
+                                publish_ops_event(
+                                    url,
+                                    "bot.processing.completed",
+                                    &serde_json::json!({
+                                        "cycle": cycle,
+                                        "botsProcessed": bots,
+                                        "message": outcome.message
+                                    }),
+                                )
+                                .await;
+                            }
                         }
+                        Err(error) => {
+                            metrics.record_failure();
 
-                        tracing::info!(
-                            service = SERVICE_NAME,
-                            cycle,
-                            processed_bots = bots,
-                            remaining_bots = outcome.remaining,
-                            message = ?outcome.message,
-                            "processing cycle completed"
-                        );
+                            tracing::error!(
+                                service = SERVICE_NAME,
+                                cycle,
+                                endpoint = %endpoint,
+                                error = %error,
+                                "processing cycle failed"
+                            );
 
-                        if let Some(url) = &realtime_url {
-                            publish_ops_event(
-                                url,
-                                "bot.processing.completed",
-                                &serde_json::json!({
-                                    "cycle": cycle,
-                                    "botsProcessed": bots,
-                                    "message": outcome.message
-                                }),
-                            )
-                            .await;
+                            if let Some(url) = &realtime_url {
+                                publish_ops_event(
+                                    url,
+                                    "bot.processing.failed",
+                                    &serde_json::json!({
+                                        "cycle": cycle,
+                                        "error": error,
+                                        "endpoint": endpoint.as_str()
+                                    }),
+                                )
+                                .await;
+                            }
                         }
                     }
-                    Err(error) => {
-                        metrics.record_failure();
 
-                        tracing::error!(
-                            service = SERVICE_NAME,
-                            cycle,
-                            endpoint = %endpoint,
-                            error = %error,
-                            "processing cycle failed"
-                        );
-
-                        if let Some(url) = &realtime_url {
-                            publish_ops_event(
-                                url,
-                                "bot.processing.failed",
-                                &serde_json::json!({
-                                    "cycle": cycle,
-                                    "error": error,
-                                    "endpoint": endpoint.as_str()
-                                }),
-                            )
-                            .await;
-                        }
-                    }
+                    // Log runtime stats after each cycle
+                    let rt_stats = runtime.stats().await;
+                    let snap = metrics.snapshot();
+                    tracing::info!(
+                        service = SERVICE_NAME,
+                        cycles_total = snap.cycles_total,
+                        cycles_success = snap.cycles_success,
+                        cycles_failed = snap.cycles_failed,
+                        total_bots_processed = snap.total_bots_processed,
+                        runtime_inflight = rt_stats.total_inflight,
+                        runtime_completed = rt_stats.total_completed,
+                        "bot worker stats"
+                    );
                 }
-
-                // Log runtime stats after each cycle
-                let rt_stats = runtime.stats().await;
-                let snap = metrics.snapshot();
-                tracing::info!(
-                    service = SERVICE_NAME,
-                    cycles_total = snap.cycles_total,
-                    cycles_success = snap.cycles_success,
-                    cycles_failed = snap.cycles_failed,
-                    total_bots_processed = snap.total_bots_processed,
-                    runtime_inflight = rt_stats.total_inflight,
-                    runtime_completed = rt_stats.total_completed,
-                    "bot worker stats"
-                );
-            }
-            _ = signal::ctrl_c() => {
-                tracing::info!(service = SERVICE_NAME, "shutdown signal received");
-                break;
             }
         }
-    }
+    };
+    // The bot API ends the turns it has begun by itself.
+    platform_observability::finish_within(platform_observability::IN_HAND, cycles).await;
 
     let snap = metrics.snapshot();
     tracing::info!(
@@ -426,7 +429,6 @@ async fn main() {
         "final metrics at shutdown"
     );
 
-    runtime.shutdown(Duration::from_secs(5)).await;
     tracing::info!(service = SERVICE_NAME, "worker shutdown complete");
 }
 

@@ -11,6 +11,10 @@ use tokio::{
     time::{timeout, Instant},
 };
 
+/// What was handed to somebody else has to be recorded. Less than the 80 seconds
+/// of `stop_grace_period`.
+const IN_HAND: Duration = Duration::from_secs(65);
+
 #[tokio::main]
 async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
@@ -87,11 +91,7 @@ async fn run() -> Result<(), WorkerError> {
     let health_server =
         spawn_privacy_service_server(config.health_addr, Arc::clone(&health), delivery)?;
     let first_start = tokio::spawn(ready_until_first_gateway(shards.clone(), health.clone()));
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        let _ = shutdown_tx.send(true);
-    });
+    let stop = platform_observability::stopping();
 
     tracing::info!(
         service = SERVICE_NAME,
@@ -160,12 +160,11 @@ async fn run() -> Result<(), WorkerError> {
             Err(WorkerError::ClaimFailed)
         }
     } else {
-        shards
-            .run_per_shard(shutdown_rx, move |shard, stop| {
-                let work = work.clone();
-                async move { work.run(&shard, stop).await }
-            })
-            .await;
+        let cycles = shards.run_per_shard(stop, move |shard, stop| {
+            let work = work.clone();
+            async move { work.run(&shard, stop).await }
+        });
+        platform_observability::finish_within(IN_HAND, cycles).await;
         Ok(())
     };
 
@@ -173,7 +172,10 @@ async fn run() -> Result<(), WorkerError> {
     health.mark_shutdown();
     ops.publish("privacy.worker.stopped", &serde_json::json!({}))
         .await;
-    health_server.shutdown().await?;
+    // A connection on which nobody asks must not hold up the end.
+    if let Ok(ended) = timeout(Duration::from_secs(5), health_server.shutdown()).await {
+        ended?;
+    }
     result?;
     tracing::info!(service = SERVICE_NAME, "privacy worker shutdown complete");
     Ok(())
@@ -248,7 +250,7 @@ impl Work {
             }
             if let Some(worker) = &worker {
                 let _ = self.cycle(shard, worker).await;
-                if Instant::now() >= next_retention {
+                if Instant::now() >= next_retention && !*stop.borrow() {
                     let _ = self.retention(shard, worker).await;
                     next_retention = Instant::now() + self.retention_interval;
                 }
@@ -327,19 +329,4 @@ impl Work {
             }
         }
     }
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-            }
-            return;
-        }
-    }
-    let _ = tokio::signal::ctrl_c().await;
 }

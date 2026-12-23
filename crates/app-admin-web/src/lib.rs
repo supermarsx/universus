@@ -132,12 +132,13 @@ pub async fn serve() {
         .expect("invalid METRICS_PORT");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
-    axum::Server::bind(&addr)
+    let server = axum::Server::bind(&addr)
         .serve(
             platform_observability::http::observe(own_port_router(site))
                 .into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(platform_observability::asked_to_stop())
+        .with_graceful_shutdown(platform_observability::asked_to_stop());
+    platform_observability::until_stopped(server)
         .await
         .expect("server failed");
 }

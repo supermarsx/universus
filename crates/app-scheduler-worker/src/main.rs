@@ -4,14 +4,14 @@ mod shards;
 use jobs::{active_jobs, process_task, JobContext, JOBS};
 use platform_consensus::LeaseCoordinator;
 use platform_db::{process_instance, Database, ScheduledTaskRow, Shard, ShardRouter};
-use platform_observability::work;
+use platform_observability::{finish_within, is_stopping, stopping, work, IN_HAND};
 use platform_scheduler::{JobConfig, JobHandler, JobKind, Scheduler};
 use platform_sharding::{ShardConfig, ShardingCatalog};
 use platform_tenant_routing::{TenantRouteConfig, TenantRouter, TenantRoutingDecision};
 use platform_worker_runtime::WorkerRuntime;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, Duration, Instant};
 
@@ -167,11 +167,13 @@ async fn main() -> Result<(), String> {
         };
     }
     shards.monitor().start()?;
-    // Kept until the end of the process: without a sender the work would stop.
-    let (_running, stop) = watch::channel(false);
-    shards
-        .run_per_shard(stop, move |shard, _| shard_work.clone().run(shard))
-        .await;
+    let lanes = shards.run_per_shard(stopping(), move |shard, _| shard_work.clone().run(shard));
+    // A task ends itself when its time is over, and needs a little longer for that.
+    finish_within(IN_HAND + Duration::from_secs(5), lanes).await;
+    if is_stopping() {
+        tracing::info!(service = SERVICE_NAME, "worker shutdown complete");
+        return Ok(());
+    }
     Err("the scheduler has no jobs".to_string())
 }
 
@@ -310,8 +312,9 @@ impl Lane {
         })
     }
 
-    /// Always the job that has been due the longest.
+    /// Always the job that has been due the longest, until told to stop.
     async fn run(self, name: &str) -> Result<(), String> {
+        let mut stop = stopping();
         let job_count = self.jobs.len();
         let start = Instant::now();
         let mut due = self
@@ -324,7 +327,11 @@ impl Lane {
                 return Err("the scheduler has no jobs".to_string());
             };
             work::beat(name, LANE_LIMIT);
-            sleep_until(*at).await;
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopping| *stopping) => return Ok(()),
+                () = sleep_until(*at) => {}
+            }
             work::started_late_by(job.task_type, at.elapsed());
             let since_1970 = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -511,6 +518,9 @@ async fn enqueue_and_process_tick(
     let mut failures = Vec::new();
     // One at a time: a claim runs out, and only the running task renews its own.
     for _ in 0..TASKS_PER_TICK {
+        if is_stopping() {
+            break;
+        }
         let claimed = processing
             .database
             .claim_due_scheduled_tasks_of(
@@ -554,6 +564,8 @@ enum TaskEnd {
     Failed(String),
     /// Another scheduler has the task by now, and records its end.
     Lost,
+    /// The service stops. Whoever claims the task after its lease does it again.
+    Left,
 }
 
 /// Does the work of a task on a task of its own: one that panics or takes too
@@ -572,7 +584,12 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
         process_task(&work.task_type, context).await
     });
     let limit = sleep(processing.job_time_limit);
-    tokio::pin!(limit);
+    let service_ends = async {
+        let mut stop = stopping();
+        let _ = stop.wait_for(|stopping| *stopping).await;
+        sleep(IN_HAND).await;
+    };
+    tokio::pin!(limit, service_ends);
     let every = Duration::from_millis((processing.lease_secs.max(5) as u64) * 1_000 / 3);
     let mut renewal = tokio::time::interval_at(Instant::now() + every, every);
     renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -592,6 +609,10 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
                     "the job was stopped after {} seconds",
                     processing.job_time_limit.as_secs()
                 ));
+            }
+            () = &mut service_ends => {
+                stop(processing, &mut running).await;
+                return TaskEnd::Left;
             }
             _ = renewal.tick() => {
                 let asked = Instant::now();
@@ -634,6 +655,7 @@ async fn process_claimed_task(
     let processed = match run_task(processing, task).await {
         TaskEnd::Done(processed) => processed,
         TaskEnd::Lost => return Err(lost(task)),
+        TaskEnd::Left => return Err("the service stops; the task is left to its lease".to_string()),
         TaskEnd::Failed(process_error) => {
             let lifecycle_error = record_task_failure(processing, task, &process_error)
                 .await
