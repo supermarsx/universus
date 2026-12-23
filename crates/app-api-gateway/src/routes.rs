@@ -54,6 +54,7 @@ use crate::accounts::AccountRepository;
 use crate::authorization::{enforce_route_authorization, rule, ActorPolicy, RouteAuthorization};
 use crate::providers::SignInProviders;
 use crate::rate_limit::{enforce_rate_limits, RateLimits, MAX_BODY_BYTES};
+use crate::request_counts::{count_requests, RequestCounter};
 use crate::shard_route::route_to_shard;
 use crate::state::AppState;
 
@@ -205,16 +206,31 @@ pub fn build_router_with_limits(
     providers: SignInProviders,
     limits: RateLimits,
 ) -> Router {
+    let counter = RequestCounter::default();
+    build_router_with_counter(service_name, db, accounts, providers, limits, counter)
+}
+
+/// `counter` is what [`RequestCounter::write_down`] is called on.
+pub fn build_router_with_counter(
+    service_name: &'static str,
+    db: Option<Database>,
+    accounts: AccountRepository,
+    providers: SignInProviders,
+    limits: RateLimits,
+    counter: RequestCounter,
+) -> Router {
     Router::new()
         .route("/health", get(move || health(service_name)))
         .route("/api/health", get(move || health(service_name)))
         .route("/ready", get(move |accounts| ready(service_name, accounts)))
         .merge(feature_routes())
         // Layers run from the last one added to the first: authorization, then
-        // rate limits, then shard selection, then the handler.
+        // counting, then rate limits, then shard selection, then the handler.
         .layer(middleware::from_fn(route_to_shard))
         .layer(middleware::from_fn(enforce_rate_limits))
+        .layer(middleware::from_fn(count_requests))
         .layer(middleware::from_fn(enforce_route_authorization))
+        .layer(Extension(counter))
         .layer(Extension(AppState::new()))
         .layer(Extension(accounts))
         .layer(Extension(providers))

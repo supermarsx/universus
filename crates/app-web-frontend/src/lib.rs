@@ -77,6 +77,8 @@ pub struct AppState {
     pub secure_cookies: bool,
     /// The optional third-party check is on, so the forms may load it.
     pub captcha: bool,
+    /// How long backups are kept, which the privacy page tells (RET-010).
+    pub backup_keep_days: u16,
     /// Machines whose `X-Forwarded-For` names the browser. None by default.
     pub trusted_proxies: TrustedProxies,
     pub session_renewer: Arc<session::SessionRenewer>,
@@ -86,6 +88,21 @@ pub struct AppState {
     pub admin_site: Option<AdminSiteConfig>,
     /// Offers the component gallery and the pseudo language. Development only.
     pub developer_pages: bool,
+}
+
+/// The same default and limits as `database/scripts/backup/prune.sh`, which
+/// refuses to work with any other number.
+fn backup_keep_days(setting: Option<&str>) -> u16 {
+    let Some(setting) = setting.map(str::trim).filter(|text| !text.is_empty()) else {
+        return 30;
+    };
+    match setting.parse() {
+        Ok(days @ 1..=180) => days,
+        _ => {
+            tracing::error!("BACKUP_KEEP_DAYS must be between 1 and 180; the privacy page says 30");
+            30
+        }
+    }
 }
 
 impl AppState {
@@ -126,6 +143,7 @@ impl AppState {
             secure_cookies,
             captcha: std::env::var("CAPTCHA_PROVIDER")
                 .is_ok_and(|provider| provider.trim() == "turnstile"),
+            backup_keep_days: backup_keep_days(std::env::var("BACKUP_KEEP_DAYS").ok().as_deref()),
             trusted_proxies: TrustedProxies::from_env()
                 .map_err(CookieSecurityError::InvalidTrustedProxies)?,
             session_renewer: Arc::default(),
@@ -400,6 +418,37 @@ mod tests {
     use axum::http::header::CONTENT_TYPE;
     use axum::http::Request;
     use tower::ServiceExt;
+
+    #[test]
+    fn the_period_of_the_backups_is_the_one_of_prune() {
+        for (setting, days) in [
+            (None, 30),
+            (Some(""), 30),
+            (Some(" 45 "), 45),
+            (Some("180"), 180),
+            (Some("181"), 30),
+            (Some("0"), 30),
+            (Some("a month"), 30),
+        ] {
+            assert_eq!(backup_keep_days(setting), days, "{setting:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_privacy_page_knows_the_period_of_the_backups() {
+        let mut state = test_state();
+        state.backup_keep_days = 45;
+        let request = Request::get("/account/privacy")
+            .header("Cookie", format!("universus_token={}", user_token()))
+            .body(Body::empty())
+            .unwrap();
+        let page = build_router_with_state(state)
+            .oneshot(request)
+            .await
+            .unwrap();
+        let page = hyper::body::to_bytes(page.into_body()).await.unwrap();
+        assert!(String::from_utf8_lossy(&page).contains(r#"data-backup-days="45""#));
+    }
 
     #[tokio::test]
     async fn health_returns_ok() {

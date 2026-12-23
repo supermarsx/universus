@@ -139,6 +139,7 @@ pub(crate) async fn template_page(
     headers: HeaderMap,
 ) -> Response {
     let ads = pages::ads::PageAds::find(&state, &headers, uri.path(), locale).await;
+    let body = page_body_for(title).replace("@backup-days", &state.backup_keep_days.to_string());
     let html = Html(
         Shell {
             locale,
@@ -151,7 +152,7 @@ pub(crate) async fn template_page(
             admin_links: None,
             // Ads and questions about them stay outside of what a player's CSS
             // can change.
-            body: &ads.around(&look::skin(section, &locale.render(&page_body_for(title)))),
+            body: &ads.around(&look::skin(section, &locale.render(&body))),
             sidebar: &ads.sidebar,
             script: "site.js",
         }

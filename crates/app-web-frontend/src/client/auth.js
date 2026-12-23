@@ -521,6 +521,7 @@
         feedback(verification, t('public.email.resent'));
       });
     });
+    releaseForm(verification);
 
     async function show() {
       const answer = await captureApi('/api/auth/conditions');
@@ -558,7 +559,9 @@
     $$('[data-auth-form]').forEach((form) => {
       form.addEventListener('input', (event) => { if (event.target.id) fieldError(event.target, ''); });
       AUTH_FORMS[form.dataset.authForm](form);
+      releaseForm(form);
     });
+    $$('[data-still-loading]').forEach((node) => node.remove());
     $$('[data-providers]').forEach(wireProviders);
   }
 

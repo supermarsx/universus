@@ -16,6 +16,8 @@ pub struct PostgresTarget {
     pub config: Config,
     /// `None`: without TLS.
     pub tls: Option<PostgresTls>,
+    /// With TLS, the file of the authorities or "system", as `PGSSLROOTCERT` has it.
+    pub authority: Option<String>,
 }
 
 /// Reads an address. `sslmode` means what it means to `psql`, except that every
@@ -60,7 +62,11 @@ fn postgres_with(url: &str, default_authority: &str) -> Result<PostgresTarget, S
         .map_err(|_| "it is not a valid PostgreSQL address".to_string())?;
     if !is_encrypted {
         config.ssl_mode(tokio_postgres::config::SslMode::Disable);
-        return Ok(PostgresTarget { config, tls: None });
+        return Ok(PostgresTarget {
+            config,
+            tls: None,
+            authority: None,
+        });
     }
     config.ssl_mode(tokio_postgres::config::SslMode::Require);
     let pem = match authority.as_str() {
@@ -70,9 +76,13 @@ fn postgres_with(url: &str, default_authority: &str) -> Result<PostgresTarget, S
     let tls = PostgresTls {
         config: crate::client_config("sslrootcert", pem.as_deref())?,
     };
+    if authority.is_empty() {
+        authority = "system".to_string();
+    }
     Ok(PostgresTarget {
         config,
         tls: Some(tls),
+        authority: Some(authority),
     })
 }
 

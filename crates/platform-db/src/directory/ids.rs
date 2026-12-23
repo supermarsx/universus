@@ -15,16 +15,35 @@ const WIDE_BLOCK: i64 = 1_000_000_000_000;
 /// The numbers stay exact in the browser.
 const WIDE_LIMIT: i64 = 9_007_199_254_740_991;
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// The last whole block of an INTEGER.
+pub(crate) const LAST_BLOCK: i32 = 213;
 
-struct Counter {
-    table: String,
-    wide: bool,
-    last: i64,
-    upper: i64,
+pub(crate) struct Counter {
+    pub(crate) table: String,
+    pub(crate) wide: bool,
+    pub(crate) last: i64,
+    pub(crate) upper: i64,
+}
+
+/// The counters of all tables of a database.
+pub(crate) async fn read_counters(
+    game: &impl deadpool_postgres::GenericClient,
+) -> Result<Vec<Counter>, tokio_postgres::Error> {
+    Ok(game
+        .query("SELECT * FROM shard_id_counters()", &[])
+        .await?
+        .iter()
+        .map(|row| Counter {
+            table: row.get("table_name"),
+            wide: row.get("wide"),
+            last: row.get("last"),
+            upper: row.get("upper"),
+        })
+        .collect())
 }
 
 impl Counter {
-    fn size(&self) -> i64 {
+    pub(crate) fn size(&self) -> i64 {
         if self.wide {
             WIDE_BLOCK
         } else {
@@ -37,12 +56,26 @@ impl Counter {
         ((self.last - 1).max(0) / self.size()) as i32
     }
 
-    /// Not in a block yet, or at the last quarter of it.
-    fn needs_block(&self) -> bool {
-        self.upper % self.size() != 0 || self.last > self.upper - self.size() / 4
+    /// Whether it runs in a block, and not up to the end of the type.
+    pub(crate) fn is_started(&self) -> bool {
+        self.upper % self.size() == 0
     }
 
-    fn bounds(&self, block: i32) -> DirectoryResult<(i64, i64)> {
+    /// The block it runs in, also before its first number.
+    pub(crate) fn used_block(&self) -> i32 {
+        if self.is_started() {
+            (self.upper / self.size() - 1) as i32
+        } else {
+            self.block()
+        }
+    }
+
+    /// Not in a block yet, or at the last quarter of it.
+    fn needs_block(&self) -> bool {
+        !self.is_started() || self.last > self.upper - self.size() / 4
+    }
+
+    pub(crate) fn bounds(&self, block: i32) -> DirectoryResult<(i64, i64)> {
         let (first, last) = (
             i64::from(block) * self.size() + 1,
             (i64::from(block) + 1) * self.size(),
@@ -76,7 +109,7 @@ fn choose(
         let blocks = taken.get(&counter.table).unwrap_or(&nothing);
         let here = counter.block();
         let owned = |block: &i32| blocks.get(block).is_some_and(|owner| owner == shard_id);
-        let started = counter.upper % counter.size() == 0;
+        let started = counter.is_started();
         // Taken before, but the service ended before the counter was told.
         let waiting = blocks
             .iter()
@@ -125,17 +158,10 @@ impl ShardRouter {
             .await
             .map_err(fault)?;
         let game = shard.database.pool.get().await.map_err(fault)?;
-        let counters: Vec<Counter> = game
-            .query("SELECT * FROM shard_id_counters()", &[])
+        let counters: Vec<Counter> = read_counters(&game)
             .await
             .map_err(fault)?
-            .iter()
-            .map(|row| Counter {
-                table: row.get("table_name"),
-                wide: row.get("wide"),
-                last: row.get("last"),
-                upper: row.get("upper"),
-            })
+            .into_iter()
             .filter(Counter::needs_block)
             .collect();
         if !counters.is_empty() {

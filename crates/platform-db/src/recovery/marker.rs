@@ -13,6 +13,8 @@ pub struct WaitingRestore {
     pub id: i64,
     pub restored_to: SystemTime,
     pub lost_until: SystemTime,
+    /// The counters are where nobody has been.
+    pub has_numbers: bool,
     pub is_settled: bool,
     pub is_checked: bool,
 }
@@ -34,7 +36,8 @@ impl Database {
         }
         Ok(client
             .query_opt(
-                "SELECT id, restored_to, lost_until, settled_at IS NOT NULL AS settled,
+                "SELECT id, restored_to, lost_until, numbers_at IS NOT NULL AS numbered,
+                        settled_at IS NOT NULL AS settled,
                         checked_at IS NOT NULL AS checked
                  FROM universus_recovery.restore WHERE released_at IS NULL
                  ORDER BY id DESC LIMIT 1",
@@ -46,9 +49,41 @@ impl Database {
                 id: row.get("id"),
                 restored_to: row.get("restored_to"),
                 lost_until: row.get("lost_until"),
+                has_numbers: row.get("numbered"),
                 is_settled: row.get("settled"),
                 is_checked: row.get("checked"),
             }))
+    }
+
+    /// How far a copy for looking things up reaches. `restore-server.sh --lost` notes
+    /// it there.
+    pub async fn lost_state_reaches(&self) -> DbResult<Option<SystemTime>> {
+        let client = self.recovery_client().await?;
+        let noted: bool = client
+            .query_one(
+                "SELECT to_regclass('universus_recovery.reached') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(text)?
+            .get(0);
+        if !noted {
+            return Ok(None);
+        }
+        client
+            .query_one("SELECT MAX(at) FROM universus_recovery.reached", &[])
+            .await
+            .map(|row| row.get(0))
+            .map_err(text)
+    }
+
+    pub async fn note_restore_numbers(&self, id: i64) -> DbResult<()> {
+        self.note_restore(
+            "UPDATE universus_recovery.restore SET numbers_at = now()
+             WHERE id = $1 AND released_at IS NULL",
+            &[&id],
+        )
+        .await
     }
 
     /// `report` goes without names: the row stays for good.
@@ -96,6 +131,7 @@ impl Database {
         self.note_restore(
             "UPDATE universus_recovery.restore SET released_at = now()
              WHERE id = $1 AND released_at IS NULL AND settled_at IS NOT NULL
+               AND numbers_at IS NOT NULL
                AND checked_at IS NOT NULL",
             &[&id],
         )

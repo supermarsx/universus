@@ -205,9 +205,9 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let boss = site.staff("Boss", "superadmin").await;
     let moderator = site.staff("Mod", "super_mod").await;
     let shown = read(&admin, RULES, &boss).await;
-    assert_eq!(shown["rules"].as_array().unwrap().len(), 8);
+    assert_eq!(shown["rules"].as_array().unwrap().len(), 12);
     assert_eq!(shown["opinions"]["state"], "off");
-    let forever = &shown["rules"][7]["rule"];
+    let forever = &shown["rules"][11]["rule"];
     assert_eq!(
         (&forever["key"], &forever["mode"], &forever["action"]),
         (
@@ -226,7 +226,7 @@ async fn staff_configure_rules_with_versions_and_limits() {
         .map(|(is, can)| (is.as_bool().unwrap(), can.as_bool().unwrap()))
         .collect();
     let (no, yes) = ((false, false), (true, true));
-    assert_eq!(strength, [no, no, yes, no, no, no, no, no]);
+    assert_eq!(strength, [no, no, yes, no, no, no, no, no, no, no, no, no]);
 
     let mut pushing = shown["rules"][1]["rule"].clone();
     for field in ["key", "version"] {
@@ -297,7 +297,15 @@ async fn no_setting_lets_gifts_loans_and_trades_ban_by_themselves() {
     let admin = site.admin(Review::Off);
     let boss = site.staff("Boss", "superadmin").await;
     let shown = read(&admin, RULES, &boss).await;
-    for key in ["pushing", "one_sided_trade", "alliance_treasury"] {
+    for key in [
+        "pushing",
+        "one_sided_trade",
+        "alliance_treasury",
+        "arranged_battles",
+        "joint_attacks",
+        "detours",
+        "hidden_automation",
+    ] {
         let mut rule = shown["rules"]
             .as_array()
             .unwrap()
@@ -334,7 +342,7 @@ async fn no_setting_lets_gifts_loans_and_trades_ban_by_themselves() {
              FROM antiabuse_rule_versions"
         )
         .await,
-        "3 false flag"
+        "7 false flag"
     );
 }
 

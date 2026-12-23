@@ -88,7 +88,7 @@
       const [{ planet }, research] = await Promise.all([chosenPlanet(root), api('/api/research')]);
       const levels = Object.fromEntries(research.map((tech) => [ruleKey(tech.techId), tech.level]));
       const mine = (side, index) => fleetOf({ ...planet.defences, ...planet.ships }, levels, side, index);
-      root.innerHTML = `<p>${escapeHtml(t('gameplay.simulator.about'))}</p><form id="simulator-form" novalidate><div id="simulated-fleets"></div>
+      root.innerHTML = `<p>${escapeHtml(t('gameplay.simulator.about'))}</p><form method="post" id="simulator-form" novalidate><div id="simulated-fleets"></div>
         <section class="panel"><h2>${escapeHtml(t('gameplay.simulator.stock'))}</h2><div class="cargo-row">${RESOURCE_NAMES.map((name) => `<div class="field resource-${name}"><label for="stock-${name}">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</label><input id="stock-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>`).join('')}</div><div class="field field-check"><input id="simulator-protection" type="checkbox" name="protection"><label for="simulator-protection">${escapeHtml(t('gameplay.simulator.protection'))}</label></div></section>
         <p class="form-feedback" role="status"></p><button type="submit">${icon('m-attack')}<span>${escapeHtml(t('gameplay.simulator.fight'))}</span></button></form><div id="simulation-result"></div>`;
       const form = $('#simulator-form', root);

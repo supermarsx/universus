@@ -28,7 +28,7 @@
     const box = ({ scope, description, writes }) => `<div class="field field-check"><input id="scope-${escapeHtml(scope)}" type="checkbox" name="scope" value="${escapeHtml(scope)}"${writes ? '' : ' checked'}><label for="scope-${escapeHtml(scope)}">${escapeHtml(description)}</label></div>`;
     const reading = scopes.filter(({ writes }) => !writes);
     const writing = scopes.filter(({ writes }) => writes);
-    root.innerHTML = `<form class="panel stacked-form" novalidate>
+    root.innerHTML = `<form method="post" class="panel stacked-form" novalidate>
       <h2>${text('assistant.ask', { name: client.name })}</h2>
       <p class="callout" role="note">${text('assistant.unverified')}${client.publishedBy ? ` ${text('assistant.published_by', { host: client.publishedBy })}` : ''}</p>
       <p>${text('assistant.returns_to')} <strong>${escapeHtml(returnsTo)}</strong></p>

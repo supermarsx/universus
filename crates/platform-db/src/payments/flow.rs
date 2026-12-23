@@ -362,7 +362,7 @@ pub(super) async fn lock_order(
             "SELECT id, reference, user_id, dark_matter, amount_minor, status, credited, attention,
                     credit_changes, receipt_sent_at IS NOT NULL AS has_receipt, record,
                     can_be_paid, checkout_started_at IS NOT NULL AS has_started,
-                    EXTRACT(EPOCH FROM now())::BIGINT AS now,
+                    unix_seconds(now()) AS now,
                     created_at < now() - INTERVAL '35 days' AS is_old
              FROM payment_orders WHERE id = $1 FOR UPDATE",
             &[&order_id],

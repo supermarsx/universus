@@ -60,6 +60,7 @@
       event.preventDefault();
       if (validateForm(form)) withButtonLock($('button', form), async () => feedback(form, 'Renamed.'));
     });
+    releaseForm(form);
     const NOTICES = {
       info: { title: '', text: 'Your colony was renamed.' },
       good: { title: 'Metal mine finished', text: 'New Terra now has level 14.' },

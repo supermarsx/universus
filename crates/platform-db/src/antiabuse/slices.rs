@@ -28,17 +28,23 @@ enum Stage {
     Transports,
     Trades,
     Treasuries,
+    Battles,
+    Detours,
     Automation,
+    Hidden,
     Bans,
 }
 
 impl Stage {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 9] = [
         Self::Access,
         Self::Transports,
         Self::Trades,
         Self::Treasuries,
+        Self::Battles,
+        Self::Detours,
         Self::Automation,
+        Self::Hidden,
         Self::Bans,
     ];
 
@@ -48,7 +54,10 @@ impl Stage {
             Self::Transports => "transports",
             Self::Trades => "trades",
             Self::Treasuries => "treasuries",
+            Self::Battles => "battles",
+            Self::Detours => "detours",
             Self::Automation => "automation",
+            Self::Hidden => "hidden",
             Self::Bans => "bans",
         }
     }
@@ -269,7 +278,10 @@ impl Database {
             Stage::Transports => look.transports(&mut batch, &mut found).await,
             Stage::Trades => look.trades(&mut batch, &mut found).await,
             Stage::Treasuries => look.treasuries(&mut batch, &mut found).await,
+            Stage::Battles => look.battles(&mut batch).await,
+            Stage::Detours => look.detours(&mut batch, &mut found).await,
             Stage::Automation => look.rhythms(&mut batch, &mut found).await,
+            Stage::Hidden => look.hidden(&mut batch, &mut found).await,
             Stage::Bans => {
                 self.enforce_rules(rules, &transaction, &mut batch, &mut found)
                     .await

@@ -22,7 +22,13 @@ param(
     # Keep no copy of the old files.
     [switch]$DiscardOld,
     # Do not restore a second time to look things up.
-    [switch]$WithoutLost
+    [switch]$WithoutLost,
+    # When the services stopped, if that was long before this command. Numbers for new
+    # accounts are skipped for the time in between.
+    [string]$LostUntil,
+    # If only these servers of BACKUP_SERVERS were lost. The others stay as they are.
+    # Give it to settle, release and clean as well.
+    [string[]]$Only
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -43,6 +49,14 @@ $servers = @(Invoke-Once --entrypoint "$scripts/plan.sh" backup servers | Where-
         [pscustomobject]@{ Name = $name; Service = $service; Lost = "$project-$service-lost" }
     })
 if ($servers.Count -eq 0) { throw 'BACKUP_SERVERS is empty' }
+$everyServer = $servers
+if ($Only) {
+    $Only = @($Only -split ',')
+    $unknown = $Only | Where-Object { $_ -notin $servers.Name }
+    if ($unknown) { throw "BACKUP_SERVERS has no $($unknown -join ', ')" }
+    $servers = @($servers | Where-Object { $_.Name -in $Only })
+}
+$onlyHint = if ($Only) { " -Only $($Only -join ',')" } else { '' }
 
 # Runs `docker compose run` with other arguments for each server, all at once.
 function Invoke-ForEveryServer([string]$Task, [scriptblock]$Arguments) {
@@ -69,15 +83,17 @@ function Clear-Queues {
     Invoke-Once --user root --entrypoint sh redis -c 'find /data -mindepth 1 -delete'
     Invoke-Once --user root --entrypoint sh rabbitmq -c 'find /var/lib/rabbitmq -mindepth 1 -delete'
 }
+# Those that were not restored too: the settling and the comparison need all.
 function Start-Databases {
-    $services = $servers.Service
+    $services = $everyServer.Service
     Invoke-Docker compose up -d --no-deps --wait @services
 }
 function Invoke-Recovery([string]$Step) {
     $env:SHARD_OWNER_DATABASES = "$(Invoke-Once --entrypoint "$scripts/plan.sh" database-migrate owners)".Trim()
+    $env:DIRECTORY_OWNER_DATABASE_URL = "$(Invoke-Once --entrypoint "$scripts/plan.sh" database-migrate directory)".Trim()
     try {
-        Invoke-Once -e SHARD_OWNER_DATABASES -e LOST_HOST_FORMAT -e LOST_DATABASE_FORMAT rust-admin-api recovery $Step
-    } finally { $env:SHARD_OWNER_DATABASES = $null }
+        Invoke-Once -e SHARD_OWNER_DATABASES -e DIRECTORY_OWNER_DATABASE_URL -e LOST_HOST_FORMAT -e LOST_DATABASE_FORMAT rust-admin-api recovery $Step
+    } finally { $env:SHARD_OWNER_DATABASES = $null; $env:DIRECTORY_OWNER_DATABASE_URL = $null }
 }
 function Test-Rollback {
     $service = $servers[0].Service
@@ -97,10 +113,12 @@ switch ($Command) {
     'restore' {
         if (-not $To) { throw '-To must be a time in UTC like 2026-12-22T18:30:00Z, or newest' }
         if ($To -eq 'newest' -and $WithoutLost) { throw '-To newest needs the second restore that -WithoutLost leaves out' }
+        if ($LostUntil -and $LostUntil -notmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$') { throw '-LostUntil must be a time in UTC like 2026-12-22T18:30:00Z' }
         Write-Step 'Stopping everything'
         Remove-Lost
         Invoke-Docker compose stop
-        $until = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $now = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $until = if ($LostUntil) { $LostUntil } else { $now }
         if (-not $WithoutLost) {
             Write-Step 'Restoring the newest state next to it, to look up what happened after the chosen moment'
             foreach ($server in $servers) {
@@ -126,6 +144,9 @@ switch ($Command) {
                 throw "the backups of all servers reach only to $newest, not to $To. The databases are unchanged, the services are stopped. Use -To newest or an earlier time"
             }
         }
+        if ([string]::CompareOrdinal($To, $until) -gt 0 -or [string]::CompareOrdinal($until, $now) -gt 0) {
+            throw '-LostUntil must be between -To and now. The databases are unchanged, the services are stopped'
+        }
         Write-Step "Restoring to $To"
         Invoke-ForEveryServer 'restore' {
             param($server)
@@ -144,7 +165,7 @@ switch ($Command) {
                 '-e', "PGDATA=/scratch/lost-$($server.Name)", '-e', 'BACKUP_ENCRYPTION_RECIPIENT=', $server.Service
             }
         }
-        Write-Step "Restored to $To. Next: recover.ps1 settle"
+        Write-Step "Restored to $To. Next: recover.ps1 settle$onlyHint"
     }
     'rollback' {
         Write-Step 'Stopping the services'
@@ -183,7 +204,7 @@ switch ($Command) {
             Write-Step 'There is no copy of the lost state, so everything unclear is held back'
         }
         Invoke-Recovery settle
-        Write-Step 'Settled. Read "todo" above. Next: recover.ps1 release'
+        Write-Step "Settled. Read `"todo`" above. Next: recover.ps1 release$onlyHint"
     }
     'release' {
         $env:LOST_HOST_FORMAT = ''; $env:LOST_DATABASE_FORMAT = ''

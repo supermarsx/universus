@@ -19,14 +19,17 @@ use serde_json::json;
 
 use crate::accounts::AccountRepository;
 use crate::auth_guard::refusal;
-use crate::authorization::{admit_staff_change, rule, ActorPolicy, RouteAuthorization};
+use crate::authorization::{
+    admit_staff_change, record_outcome, rule, ActorPolicy, RouteAuthorization,
+};
 use crate::response::{bad_request, internal_error, service_unavailable, success, unauthorized};
 
 /// Set on every answer to a view, so that the page can never forget the banner.
 pub const VIEW_HEADER: &str = "x-universus-staff-view";
 pub const OPEN_PATH: &str = "/api/auth/staff-view/open";
 pub const END_PATH: &str = "/api/auth/staff-view/end";
-/// A service without a database asks here whether a change by staff may begin.
+/// A service without a database asks here whether a change by staff may begin,
+/// and tells below it how the change ended.
 pub const STAFF_ADMISSION_PATH: &str = "/api/staff-changes";
 
 pub const POLICIES: &[RouteAuthorization] = &[
@@ -38,6 +41,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     // the view in the body is the proof, as the code is for opening.
     rule!("POST", "/api/auth/staff-view/end", ActorPolicy::Public),
     rule!("POST", "/api/staff-changes", ActorPolicy::SuperAdmin),
+    rule!(
+        "POST",
+        "/api/staff-changes/outcome",
+        ActorPolicy::SuperAdmin
+    ),
 ];
 
 /// What a view shows: the game. Left out on purpose are messages and chat,
@@ -110,6 +118,7 @@ pub fn router() -> Router {
         .route("/api/auth/staff-refusals", post(refusal_handler))
         .route("/api/auth/staff-view/end", post(end_handler))
         .route("/api/staff-changes", post(admission_handler))
+        .route("/api/staff-changes/outcome", post(outcome_handler))
 }
 
 pub fn is_view(claims: &Claims) -> bool {
@@ -321,8 +330,38 @@ async fn admission_handler(
             |(method, template)| format!("bots: {method} {template}"),
         );
     match admit_staff_change(&accounts, &claims, address, &template, &route).await {
-        Ok(()) => success(json!({"admitted": true})),
+        Ok(entry) => success(json!({"admitted": true, "entry": entry})),
         Err(refused) => refused.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutcomeBody {
+    /// The entry that the admission named.
+    entry: i64,
+    /// The HTTP status of the answer.
+    status: u16,
+}
+
+/// How a change that was admitted above has ended. Only the first answer for an
+/// entry of the same person counts.
+async fn outcome_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    Extension(claims): Extension<Claims>,
+    payload: Result<Json<OutcomeBody>, JsonRejection>,
+) -> Response {
+    let body = match payload {
+        Ok(Json(body)) if (100..=599).contains(&body.status) => body,
+        _ => return bad_request("entry and status are required"),
+    };
+    // Only for the bot API: nobody tells the outcome of the gateway's own routes.
+    match record_outcome(&accounts, &claims, body.entry, "bots: ", body.status).await {
+        Ok(()) => success(json!({"recorded": true})),
+        Err(cause) => {
+            tracing::error!(%cause, "the outcome of a staff change was not recorded");
+            service_unavailable("The outcome cannot be recorded now")
+        }
     }
 }
 

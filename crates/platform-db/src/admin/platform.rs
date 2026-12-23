@@ -95,6 +95,7 @@ fn read_map(value: Value) -> Result<BTreeMap<String, String>, StaffError> {
 }
 
 /// The retired settings that held access to a mail provider.
+// The same condition as in erase_old_mail_secret_history() of step 283.
 const OLD_SECRETS: &str = "retired_at IS NOT NULL AND parameter_key LIKE 'notifications.%'
     AND (is_secret OR parameter_key = 'notifications.smtp_username')";
 
@@ -474,17 +475,12 @@ impl Database {
             .iter()
             .map(|row| row.get("key"))
             .collect();
-        let history = transaction
-            .execute(
-                &format!(
-                    "UPDATE config_change_history SET old_value = NULL, new_value = NULL
-                     WHERE (COALESCE(old_value, '') <> '' OR COALESCE(new_value, '') <> '')
-                       AND parameter_id IN (SELECT parameter_id FROM config_parameters
-                                            WHERE {OLD_SECRETS})"
-                ),
-                &[],
-            )
-            .await?;
+        // The services cannot change the history. This takes these values out of
+        // it and nothing else.
+        let history: i64 = transaction
+            .query_one("SELECT erase_old_mail_secret_history()", &[])
+            .await?
+            .get(0);
         if erased.is_empty() && history == 0 {
             return Err(action.refuse(StaffError::Conflict("no_change")).await);
         }

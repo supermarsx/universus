@@ -442,7 +442,7 @@
 
   function showCalls(target) {
     const filter = { server: '', decision: '', tool: '', userId: '', beforeId: null };
-    target.innerHTML = section(t('configuration.mcp.calls'), `<form class="toolbar" method="get" novalidate>
+    target.innerHTML = section(t('configuration.mcp.calls'), `<form class="toolbar" method="post" novalidate>
       <label for="calls-server">${escapeHtml(t('configuration.mcp.servers'))}<select id="calls-server" name="server"><option value="">${escapeHtml(t('configuration.all'))}</option>${['player', 'staff'].map((server) => `<option value="${server}">${escapeHtml(t(`configuration.mcp.server.${server}`))}</option>`).join('')}</select></label>
       <label for="calls-decision">${escapeHtml(t('configuration.mcp.decision'))}<select id="calls-decision" name="decision"><option value="">${escapeHtml(t('configuration.all'))}</option>${['allow', 'deny', 'needs_approval'].map((name) => `<option value="${name}">${escapeHtml(t(`configuration.mcp.decision.${name}`))}</option>`).join('')}</select></label>
       <label for="calls-tool">${escapeHtml(t('configuration.mcp.tool'))}<input id="calls-tool" name="tool" maxlength="100" autocomplete="off"></label>

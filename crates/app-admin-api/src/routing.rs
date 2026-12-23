@@ -62,6 +62,7 @@ const PLATFORM: &[&str] = &[
     "/api/admin/achievements",
     "/api/admin/ads",
     "/api/admin/anticheat/rules",
+    "/api/admin/communications",
     "/api/admin/mcp/policy",
     "/api/admin/mcp/servers",
     "/api/admin/payments/limits",
@@ -73,6 +74,7 @@ const PLATFORM: &[&str] = &[
     "/api/admin/security",
     "/api/admin/settings",
     "/api/admin/shop/items",
+    "/api/admin/sign-in-providers",
     "/api/admin/status/incidents",
 ];
 
@@ -427,6 +429,16 @@ mod tests {
             (Method::GET, "/api/admin/users/7", Reach::One),
             (Method::POST, "/api/admin/universes", Reach::One),
             (Method::GET, "/api/admin/settingsx", Reach::One),
+            (
+                Method::PUT,
+                "/api/admin/communications/email",
+                Reach::Platform,
+            ),
+            (
+                Method::PUT,
+                "/api/admin/sign-in-providers/discord/roles",
+                Reach::Platform,
+            ),
         ] {
             assert_eq!(reach(&method, path), expected, "{method} {path}");
         }

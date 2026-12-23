@@ -137,6 +137,20 @@ tests:
         exp_samples:
           - {labels: '{mountpoint="/data/postgres"}', value: 1}
 
+  - name: a daily deletion that stopped, and one that leaves a table behind
+    interval: 15s
+    input_series:
+      - {series: 'universus_deletion_age_seconds{shard="shard-1"}', values: '90000+0x40'}
+      - {series: 'universus_deletion_age_seconds{shard="shard-2"}', values: '93601+15x40'}
+      - {series: 'universus_deletion_failures{shard="shard-1"}', values: '2x40'}
+      - {series: 'universus_deletion_failures{shard="shard-2"}', values: '0x40'}
+    promql_expr_test:
+      - expr: count by (alertname, shard) (ALERTS{alertname=~"Deletion.*", alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - {labels: '{alertname="DeletionBehind", shard="shard-2"}', value: 1}
+          - {labels: '{alertname="DeletionFails", shard="shard-1"}', value: 1}
+
   - name: a provider that works again
     interval: 15s
     input_series:

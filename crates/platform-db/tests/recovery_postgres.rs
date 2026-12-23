@@ -3,7 +3,7 @@
 
 mod payment_support;
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use adapter_provider_payments::Provider;
 use payment_support::{balance, sign_up, Bank, Shop};
@@ -274,6 +274,10 @@ async fn what_happened_since_is_neither_repeated_nor_forgotten() {
         evidence_key: &key,
         gateways: Some(&shop.gateways),
     };
+    database
+        .skip_numbers_after_restore(Some(&lost_database), None)
+        .await
+        .unwrap();
     let mut reports = Vec::new();
     // The second time an operator repeats the command.
     for round in 0..2 {
@@ -413,7 +417,12 @@ async fn without_the_lost_database_nothing_unclear_goes_out() {
     };
     let erased = [entry(bob, times.get(0)), entry(newcomer, times.get(1))];
     let key = key();
-    let report = owner_of(&shop.db)
+    let restored = owner_of(&shop.db);
+    restored
+        .skip_numbers_after_restore(None, Some(Duration::ZERO))
+        .await
+        .unwrap();
+    let report = restored
         .settle_after_restore(&Restore {
             restored_to: SystemTime::now(),
             lost_until: SystemTime::now(),

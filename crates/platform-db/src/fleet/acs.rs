@@ -153,7 +153,7 @@ pub(crate) async fn join_schedule(
         .acs_max_delay_percent;
     let group = transaction
         .query_one(
-            "SELECT EXTRACT(EPOCH FROM rendezvous_at)::BIGINT AS rendezvous, schedule_generation
+            "SELECT unix_seconds(rendezvous_at) AS rendezvous, schedule_generation
              FROM acs_groups WHERE id = $1",
             &[&group_id],
         )

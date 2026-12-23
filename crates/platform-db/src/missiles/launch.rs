@@ -58,10 +58,7 @@ impl Database {
         lock_both_players(&transaction, &input, &order).await?;
         let launch = prepare(&transaction, &input, &order).await?;
         let now_unix = transaction
-            .query_one(
-                "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now",
-                &[],
-            )
+            .query_one("SELECT unix_seconds(clock_timestamp()) AS now", &[])
             .await
             .map_err(map_fleet_db_error)?
             .get::<_, i64>("now");
@@ -129,8 +126,8 @@ impl Database {
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                         moment.now, moment.now + $16::BIGINT * INTERVAL '1 second'
                  FROM (SELECT clock_timestamp() AS now) AS moment
-                 RETURNING *, EXTRACT(EPOCH FROM launched_at)::BIGINT AS launched_at_unix,
-                              EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix",
+                 RETURNING *, unix_seconds(launched_at) AS launched_at_unix,
+                              unix_seconds(arrives_at) AS arrives_at_unix",
                 &[
                     &input.universe_id,
                     &order.user_id,
@@ -320,8 +317,8 @@ async fn find_replay(
 ) -> Result<Option<MissileAttackRow>, FleetWriteError> {
     let row: Option<Row> = transaction
         .query_opt(
-            "SELECT *, EXTRACT(EPOCH FROM launched_at)::BIGINT AS launched_at_unix,
-                    EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix
+            "SELECT *, unix_seconds(launched_at) AS launched_at_unix,
+                    unix_seconds(arrives_at) AS arrives_at_unix
              FROM missile_attacks WHERE attacker_id = $1 AND command_id = $2",
             &[&user_id, &command_id],
         )

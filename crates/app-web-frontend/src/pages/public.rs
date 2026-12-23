@@ -150,7 +150,7 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
       <button type="button" class="link-button" data-back>{{{{public.login.back}}}}</button>
     </div>
   </div>
-  <button type="submit" class="wide">{{{{public.login.submit}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.login.submit}}}}</button>
   {FEEDBACK}
 </form>
 {PROVIDERS}
@@ -248,7 +248,7 @@ pub(crate) async fn register_page(
         r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>"#.to_string(),
         terms_fields(),
         format!(
-            r#"<button type="submit" class="wide">{{{{public.register.submit}}}}</button>{FEEDBACK}</form>{providers}
+            r#"<button type="submit" class="wide" disabled data-held>{{{{public.register.submit}}}}</button>{FEEDBACK}</form>{providers}
 <p class="auth-switch">{{{{public.register.have_account}}}} <a href="/login">{{{{public.register.login}}}}</a></p>"#,
             providers = if provider { "" } else { PROVIDERS },
         ),
@@ -273,7 +273,7 @@ pub(crate) async fn second_factor_page(
   <div data-method="authenticator">{authenticator}</div>
   <div data-method="backup" hidden>{backup}</div>
   <div class="button-row"><button type="button" class="link-button" data-switch-method>{{{{public.login.use_backup}}}}</button></div>
-  <button type="submit" class="wide">{{{{public.login.submit}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.login.submit}}}}</button>
   {FEEDBACK}
 </form>
 <p class="auth-switch"><a href="/login">{{{{public.login.back}}}}</a></p>"#
@@ -304,11 +304,11 @@ pub(crate) async fn conditions_page(
         r#"<p class="lead" role="status" data-conditions-lead>{{{{public.email.progress}}}}</p>
 <form id="conditions-form" class="auth-form" data-auth-form="conditions" data-next="{next}" method="post" novalidate hidden>
   {terms}
-  <button type="submit" class="wide">{{{{public.conditions.submit}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.conditions.submit}}}}</button>
   {FEEDBACK}
 </form>
 <form class="auth-form" data-verification method="post" novalidate hidden>
-  <button type="submit" class="wide">{{{{public.email.resend}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.email.resend}}}}</button>
   {FEEDBACK}
 </form>
 <p class="auth-switch"><a href="/account/privacy">{{{{public.conditions.privacy}}}}</a> &middot; <button type="button" class="link-button" data-leave>{{{{public.conditions.logout}}}}</button></p>"#,
@@ -399,7 +399,7 @@ pub(crate) async fn forgot_password_page(
         r#"<p class="lead">{{{{public.forgot.lead}}}}</p>
 <form id="forgot-form" class="auth-form" data-auth-form="forgot" method="post" novalidate>
   {email}
-  <button type="submit" class="wide">{{{{public.forgot.submit}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.forgot.submit}}}}</button>
   {FEEDBACK}
 </form>
 <p class="auth-switch"><a href="/login">{{{{public.back_to_login}}}}</a></p>"#
@@ -420,7 +420,7 @@ pub(crate) async fn reset_password_page(
         r#"<p class="lead">{{{{public.reset.lead}}}}</p>
 <form id="reset-form" class="auth-form" data-auth-form="reset" method="post" novalidate>
   {fields}
-  <button type="submit" class="wide">{{{{public.reset.submit}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{public.reset.submit}}}}</button>
   {FEEDBACK}
 </form>
 <p class="auth-switch"><a href="/forgot-password">{{{{public.reset.new_link}}}}</a></p>"#,
@@ -464,7 +464,7 @@ pub(crate) async fn email_link_page(
     let body = format!(
         r#"<p class="lead">{{{{{lead}}}}}</p>
 <form class="auth-form" data-auth-form="email" data-action="{action}" method="post" novalidate>
-  <button type="submit" class="wide">{{{{{submit}}}}}</button>
+  <button type="submit" class="wide" disabled data-held>{{{{{submit}}}}}</button>
   {resend}
   {FEEDBACK}
 </form>
@@ -522,6 +522,7 @@ pub(crate) fn render_public_page(
         r#"<main id="content" class="public-page" tabindex="-1">
   <h1>{{{{{}}}}}</h1>
   <noscript><p class="callout">{{{{public.needs_script}}}}</p></noscript>
+  <p class="callout still-loading" data-still-loading>{{{{public.still_loading}}}}</p>
   {template}
 </main>"#,
         crate::i18n::page_key(path)

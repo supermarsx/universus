@@ -115,7 +115,45 @@ pub enum McpApprovalEnd {
     Stopped,
 }
 
+/// What a change by an assistant of the staff is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTarget {
+    Player,
+    Planet,
+    Fleet,
+    ChatLine,
+    Case,
+    Finding,
+    Appeal,
+    Bot,
+}
+
 impl Database {
+    /// Whether this database has the target with that number. The entry that
+    /// stands for a person of another shard is not one.
+    pub async fn has_mcp_target(&self, target: McpTarget, id: i64) -> Result<bool, StaffError> {
+        let question = match target {
+            McpTarget::Player => {
+                "SELECT EXISTS (SELECT 1 FROM users WHERE universe_id <> 0 AND id = $1::BIGINT)"
+            }
+            McpTarget::Planet => "SELECT EXISTS (SELECT 1 FROM planets WHERE id = $1::BIGINT)",
+            McpTarget::Fleet => "SELECT EXISTS (SELECT 1 FROM fleets WHERE id = $1::BIGINT)",
+            McpTarget::ChatLine => {
+                "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Case => {
+                "SELECT EXISTS (SELECT 1 FROM moderation_cases WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Finding => {
+                "SELECT EXISTS (SELECT 1 FROM antiabuse_findings WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Appeal => "SELECT EXISTS (SELECT 1 FROM ban_appeals WHERE id = $1::BIGINT)",
+            McpTarget::Bot => "SELECT EXISTS (SELECT 1 FROM bots WHERE user_id = $1::BIGINT)",
+        };
+        let client = self.pool.get().await?;
+        Ok(client.query_one(question, &[&id]).await?.get(0))
+    }
+
     /// The request with this id of the client's choice, if there is one.
     pub async fn mcp_approval_of_command(
         &self,

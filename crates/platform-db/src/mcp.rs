@@ -448,7 +448,7 @@ impl Database {
                             NOT users.email_verified AND users.verification_due_at <= now()
                                 AS verification_overdue,
                             CASE WHEN NOT users.email_verified
-                                 THEN EXTRACT(EPOCH FROM users.verification_due_at)::BIGINT END
+                                 THEN unix_seconds(users.verification_due_at) END
                                 AS verification_due_at_unix,
                             accepted.terms_version, accepted.minimum_age,
                             factor.confirmed_at IS NOT NULL AS second_factor_enrolled,

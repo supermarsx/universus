@@ -34,6 +34,14 @@ names! {
         Automation => "automation",
         OneSidedTrade => "one_sided_trade",
         AllianceTreasury => "alliance_treasury",
+        /// Battles that one side seems to lose on purpose.
+        ArrangedBattles => "arranged_battles",
+        /// Loot of joint attacks that always goes to a guest.
+        JointAttacks => "joint_attacks",
+        /// Gifts in small parts on several ways, or through other players.
+        Detours => "detours",
+        /// A program that hides behind random pauses and nights.
+        HiddenAutomation => "hidden_automation",
         /// Notes that together are worth a look.
         RepeatedNotes => "repeated_notes",
         RepeatedViolations => "repeated_violations",
@@ -121,6 +129,38 @@ const ALLIANCE_TREASURY: &[ParamSpec] = &[
     param("deposit_hours", 336, 1, 720),
     param("weaker_receiver_severity", 1, 1, 5),
 ];
+const ARRANGED_BATTLES: &[ParamSpec] = &[
+    // Three of a few battles go the same way by accident, also between friends.
+    param("min_battles", 4, 2, 100),
+    // One battle that is worth less does not count, in percent of a day of production.
+    param("min_battle_percent", 40, 1, 10_000),
+    param("share_percent", 200, 1, 100_000),
+    // From here on it is striking even between two who have nothing to do with each other.
+    param("many_battles", 5, 2, 100),
+];
+const JOINT_ATTACKS: &[ParamSpec] = &[
+    param("min_battles", 8, 2, 100),
+    param("share_percent", 300, 1, 100_000),
+];
+const DETOURS: &[ParamSpec] = &[
+    param("min_ways", 2, 2, 8),
+    // Of a day of production of the one who gives.
+    param("share_percent", 400, 1, 100_000),
+    // Through another player.
+    param("min_times", 4, 1, 100),
+    param("chain_percent", 150, 1, 100_000),
+    // Accounts that feed the same one, what they give at least, and what it gets.
+    param("min_feeders", 3, 2, 100),
+    param("feeder_percent", 200, 1, 100_000),
+    param("fed_percent", 200, 1, 100_000),
+    // A common project is over sooner.
+    param("feeding_days", 9, 1, 180),
+];
+const HIDDEN_AUTOMATION: &[ParamSpec] = &[
+    param("min_actions", 150, 50, 100_000),
+    // Signs weigh one or two. Two sources are needed in any case.
+    param("min_weight", 3, 2, 10),
+];
 // Of the same rule, about the same other player.
 const REPEATED_NOTES: &[ParamSpec] = &[param("notes", 4, 2, 100)];
 const REPEATED_VIOLATIONS: &[ParamSpec] = &[
@@ -137,6 +177,10 @@ impl RuleKey {
             Self::Automation => AUTOMATION,
             Self::OneSidedTrade => ONE_SIDED_TRADE,
             Self::AllianceTreasury => ALLIANCE_TREASURY,
+            Self::ArrangedBattles => ARRANGED_BATTLES,
+            Self::JointAttacks => JOINT_ATTACKS,
+            Self::Detours => DETOURS,
+            Self::HiddenAutomation => HIDDEN_AUTOMATION,
             Self::RepeatedNotes => REPEATED_NOTES,
             Self::RepeatedViolations => REPEATED_VIOLATIONS,
             Self::RepeatedBans => REPEATED_BANS,
@@ -158,13 +202,20 @@ impl RuleKey {
         matches!(self, Self::Automation)
     }
 
-    /// About what one player gave another: transports, loans, trades and treasuries.
-    /// Friends and alliances do the same, so only a person can tell. No setting
-    /// makes it ban before one has confirmed it (ANT-005).
+    /// About what one player gave another, whichever way, and about programs that
+    /// only several signs together give away. Friends, alliances and people with
+    /// habits do the same, so only a person can tell. No setting makes it ban
+    /// before one has confirmed it (ANT-005).
     pub const fn needs_a_person(self) -> bool {
         matches!(
             self,
-            Self::Pushing | Self::OneSidedTrade | Self::AllianceTreasury
+            Self::Pushing
+                | Self::OneSidedTrade
+                | Self::AllianceTreasury
+                | Self::ArrangedBattles
+                | Self::JointAttacks
+                | Self::Detours
+                | Self::HiddenAutomation
         )
     }
 
@@ -177,6 +228,12 @@ impl RuleKey {
             Self::Automation => "Automatic check: play that looks automated",
             Self::OneSidedTrade => "Automatic check: one-sided trades with another account",
             Self::AllianceTreasury => "Automatic check: resources passed on by a treasury",
+            Self::ArrangedBattles => {
+                "Automatic check: battles lost for the gain of another account"
+            }
+            Self::JointAttacks => "Automatic check: one-sided loot of joint attacks",
+            Self::Detours => "Automatic check: resources passed on to another account by detours",
+            Self::HiddenAutomation => "Automatic check: play that looks automated",
             Self::RepeatedNotes => "Automatic check: play that was noticed repeatedly",
             Self::RepeatedViolations => "Automatic check: repeated breaches of the rules of play",
             Self::RepeatedBans => "Automatic check: further breaches after earlier bans",
@@ -210,8 +267,8 @@ const MAX_BAN_HOURS: i32 = 365 * 24;
 /// Code and words of a refused setting that would ban without a person.
 pub const NEEDS_CONFIRMATION: &str = "needs_confirmation";
 pub const NEEDS_CONFIRMATION_REASON: &str =
-    "This rule cannot ban by itself. Friends and alliances also give, lend and trade unevenly, \
-     so a person has to confirm each finding first.";
+    "This rule cannot ban by itself. Honest players also give, lend, trade and lose unevenly or \
+     play by the clock, so a person has to confirm each finding first.";
 
 impl Rule {
     pub fn default_for(key: RuleKey) -> Self {
@@ -221,6 +278,11 @@ impl Rule {
             RuleKey::Automation => (Mode::Active, RuleAction::Flag, 3, 120, None),
             RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 2, 120, None),
             RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 2, 72, None),
+            // The rule itself makes findings lighter that friends often cause.
+            RuleKey::ArrangedBattles => (Mode::Active, RuleAction::Flag, 3, 336, None),
+            RuleKey::JointAttacks => (Mode::Active, RuleAction::Flag, 3, 336, None),
+            RuleKey::Detours => (Mode::Active, RuleAction::Flag, 3, 336, None),
+            RuleKey::HiddenAutomation => (Mode::Active, RuleAction::Flag, 3, 336, None),
             // The severity that the finding gets which opens the case.
             RuleKey::RepeatedNotes => (Mode::Active, RuleAction::Flag, 3, 336, None),
             RuleKey::RepeatedViolations => {
@@ -374,6 +436,10 @@ mod tests {
             RuleKey::Pushing,
             RuleKey::OneSidedTrade,
             RuleKey::AllianceTreasury,
+            RuleKey::ArrangedBattles,
+            RuleKey::JointAttacks,
+            RuleKey::Detours,
+            RuleKey::HiddenAutomation,
         ] {
             for (action, ban_hours) in [
                 (RuleAction::TemporaryBan, Some(24)),

@@ -7,10 +7,12 @@ mod support;
 use std::collections::BTreeMap;
 
 use app_admin_api::state::AppState;
+use app_api_gateway::accounts::AccountRepository;
 use axum::Router;
+use platform_db::{ShardConnection, ShardRouter};
 use platform_mcp::{find_tool, tools_of};
 use platform_policy::Server;
-use platform_testkit::TestDatabase;
+use platform_testkit::{TestDatabase, TestServer};
 use serde_json::{json, Value};
 use support::signed_in::{call, sign_in, Actor};
 use support::{
@@ -910,5 +912,107 @@ async fn prepare(office: &Office, name: &str, ids: &BTreeMap<&'static str, i64>)
                 .await;
         }
         _ => {}
+    }
+}
+
+/// Token, request and change are one transaction, so an assistant changes only
+/// what is on the shard of its owner. Anything else is refused at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_on_another_shard_is_refused_before_anybody_is_asked() {
+    let dbs = [
+        TestDatabase::create().await,
+        TestServer::start().await.create_database().await,
+    ];
+    let connection = |index: usize| ShardConnection {
+        shard_id: format!("shard-{}", index + 1),
+        database_url: dbs[index].connection_url(),
+    };
+    let router = ShardRouter::connect(
+        Some(&dbs[0].connection_url()),
+        &[connection(0), connection(1)],
+        vec![7; 32],
+    )
+    .unwrap();
+    router.start().await.unwrap();
+    for shard in router.shards() {
+        router.maintain_shard(shard).await.unwrap();
+    }
+    let run = |index: usize, statement: String| {
+        let db = &dbs[index];
+        async move { db.client().await.batch_execute(&statement).await.unwrap() }
+    };
+    let first = sign_in(&dbs[0], "First", "superadmin").await;
+    let here = sign_in(&dbs[0], "Here", "player").await;
+    run(1, "ALTER SEQUENCE users_id_seq RESTART WITH 900001".into()).await;
+    let second = sign_in(&dbs[1], "Second", "superadmin").await;
+    let there = sign_in(&dbs[1], "There", "player").await;
+    set_policy(&dbs[0], &everything()).await;
+    let servers = Servers::start(dbs[0].database(), AccountRepository::sharded(router)).await;
+    let clients = [
+        connect(&servers.staff, &staff_token(&dbs[0], &first).await).await,
+        connect(&servers.staff, &staff_token(&dbs[1], &second).await).await,
+    ];
+    let ban = |id: i32, command: &str| json!({"userId": id, "endsAtUnix": null, "reason": "Cheating", "commandId": command});
+    let refused = |index: usize, tool: &'static str, arguments: Value, code: &'static str| {
+        let client = &clients[index];
+        async move {
+            let answer = call_tool(client, tool, arguments).await.unwrap();
+            let told = answer.structured_content.clone().unwrap_or_default();
+            assert_eq!(answer.is_error, Some(true), "{tool}: {told}");
+            let said = &told["data"]["answer"];
+            assert_eq!(said["error"]["untrustedText"], code, "{tool}: {told}");
+            let reason = said["reason"]["untrustedText"].to_string();
+            assert!(reason.contains("Nothing was done"), "{reason}");
+        }
+    };
+    let other = "on_another_shard";
+    refused(0, "ban_player", ban(there.id, "ban-there"), other).await;
+    refused(1, "ban_player", ban(here.id, "ban-here1"), other).await;
+    let stop = |universe: i64, command: &str| json!({"universeId": universe, "reason": "Repairs", "commandId": command});
+    refused(0, "start_maintenance", stop(1_000_001, "stop-0001"), other).await;
+    refused(1, "start_maintenance", stop(1, "stop-0002"), other).await;
+    let setting =
+        json!({"key": "game.speed", "value": "2", "reason": "x", "commandId": "set-00001"});
+    refused(1, "set_setting", setting, "platform_wide").await;
+    // Harmless changes that need nobody else are no exception.
+    let make_case =
+        "INSERT INTO moderation_cases (id, universe_id, subject_kind, subject_id, accused_id)
+                     OVERRIDING SYSTEM VALUE
+                     SELECT 990001, universe_id, 'player_name', id, id
+                     FROM users WHERE username = 'There'";
+    run(1, make_case.into()).await;
+    let note = json!({"caseId": 990_001, "note": "seen", "commandId": "note-0001"});
+    refused(0, "add_case_note", note, other).await;
+    // The same number twice, from before there were shards.
+    let twin = format!("UPDATE users SET id = {} WHERE username = 'Twin'", here.id);
+    sign_in(&dbs[1], "Twin", "player").await;
+    run(1, format!("SET session_replication_role = replica; {twin}")).await;
+    refused(0, "ban_player", ban(here.id, "ban-twin1"), other).await;
+    run(
+        1,
+        format!(
+            "SET session_replication_role = replica;
+                    UPDATE users SET id = 990002 WHERE id = {}",
+            here.id
+        ),
+    )
+    .await;
+    // Whoever does not know does nothing.
+    run(1, "ALTER TABLE planets RENAME TO hidden".into()).await;
+    let mv = json!({"planetId": 7, "galaxy": 1, "system": 2, "position": 3, "reason": "x",
+                    "commandId": "move-0001"});
+    refused(0, "move_planet", mv, "shard_unavailable").await;
+    run(1, "ALTER TABLE hidden RENAME TO planets".into()).await;
+    for db in &dbs {
+        let done = "SELECT (SELECT COUNT(*) FROM mcp_approvals)
+                         + (SELECT COUNT(*) FROM users WHERE is_banned AND universe_id <> 0)
+                         + (SELECT COUNT(*) FROM moderation_case_notes)";
+        let row = db.client().await.query_one(done, &[]).await.unwrap();
+        assert_eq!(row.get::<_, i64>(0), 0);
+    }
+    // What is at home is asked for as before, on both.
+    for (index, player) in [(0, here.id), (1, there.id)] {
+        let waiting = data(&clients[index], "ban_player", ban(player, "ban-home1")).await;
+        assert_eq!(waiting["status"], "waiting", "{waiting}");
     }
 }

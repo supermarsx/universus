@@ -106,6 +106,10 @@ async fn records_cannot_be_rewritten_by_a_service() {
         "TRUNCATE staff_audit_log",
         "UPDATE dark_matter_ledger SET amount = 1",
         "DELETE FROM dark_matter_ledger",
+        // A move runs the conditions in here as the owner of the tables.
+        "UPDATE universe_move_exceptions SET condition = 'TRUE'",
+        "INSERT INTO universe_move_exceptions (table_name, kind) VALUES ('users', 'shard')",
+        "DELETE FROM universe_departures",
         "UPDATE config_change_history SET change_id = change_id",
         "DELETE FROM config_change_history",
     ] {

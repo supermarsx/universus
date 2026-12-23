@@ -374,6 +374,29 @@
     }
   }
 
+  /**
+   * Lets a form of the server be sent. Its button is off in the page, because
+   * without this script nothing would take what was typed: Enter must not throw
+   * it away. Call it once the form has its listener.
+   */
+  function releaseForm(form) {
+    $$('button[data-held]', form).forEach((button) => {
+      button.disabled = false;
+      button.removeAttribute('data-held');
+    });
+  }
+
+  /** The script came late: puts the cursor there only if the reader has not chosen a place. */
+  function focusFirst(input) {
+    if (document.activeElement === document.body || !document.activeElement) input.focus();
+  }
+
+  // The scripts send every form without an address. If one ever has no listener
+  // or its listener fails, the browser must not send it or reload the page.
+  window.addEventListener('submit', (event) => {
+    if (!event.target.hasAttribute('action')) event.preventDefault();
+  });
+
   function jsonBody(value) {
     return JSON.stringify(value);
   }

@@ -210,7 +210,7 @@
       const number = (name, label, value, extra = '') => `<div class="field"><label for="fleet-${name}">${escapeHtml(label)}</label><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${escapeHtml(value)}" ${extra}></div>`;
       root.innerHTML = `
         <div id="fleet-movements">${movementPanels(movements)}</div>
-        <form id="fleet-form" class="fleet-layout" novalidate>
+        <form method="post" id="fleet-form" class="fleet-layout" novalidate>
           <div class="fleet-steps">
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.fleet.ships_label'))}</h2><div class="button-row"><button type="button" class="secondary compact-button" id="fleet-all">${escapeHtml(t('gameplay.fleet.all'))}</button><button type="button" class="secondary compact-button" id="fleet-none">${escapeHtml(t('gameplay.fleet.clear'))}</button></div></div>
               <div class="field origin-field"><label for="fleet-origin">${escapeHtml(t('gameplay.fleet.from'))}</label><select id="fleet-origin" name="origin">${places.map((item) => `<option value="${escapeHtml(item.key)}"${item === from ? ' selected' : ''}>${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('')}</select></div>

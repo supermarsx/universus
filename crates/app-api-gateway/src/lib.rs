@@ -8,6 +8,7 @@ pub mod helpers;
 pub mod providers;
 pub mod rate_limit;
 pub mod refusals;
+pub mod request_counts;
 pub mod response;
 pub mod routes;
 pub mod shard_route;

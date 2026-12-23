@@ -18,7 +18,7 @@
       ${serverUrl ? '' : `<p class="callout" role="note">${text('account.assistants.off')}</p>`}
       <section class="panel"><h2>${text('account.assistants.apps')}</h2>${list(sorted.filter((token) => token.clientId), t('account.assistants.no_apps'))}</section>
       <section class="panel"><h2>${text('account.assistants.tokens')}</h2>${list(sorted.filter((token) => !token.clientId), t('account.assistants.no_tokens'))}${FORM_FEEDBACK}</section>
-      <section class="panel"><h2>${text('account.assistants.create')}</h2>${usable.length >= maxTokens ? `<p>${text('account.assistants.full', { max: maxTokens })}</p>` : `<form class="stacked-form" novalidate>
+      <section class="panel"><h2>${text('account.assistants.create')}</h2>${usable.length >= maxTokens ? `<p>${text('account.assistants.full', { max: maxTokens })}</p>` : `<form method="post" class="stacked-form" novalidate>
         ${accountField({ id: 'token-name', label: t('account.assistants.name'), hint: t('account.assistants.name_hint'), attributes: 'type="text" name="name" required maxlength="60" autocomplete="off"' })}
         <fieldset><legend>${text('assistant.scopes')}</legend>${scopes.map(({ scope, description }, index) => `<div class="field field-check"><input id="token-scope-${index}" type="checkbox" name="scope" value="${escapeHtml(scope)}"><label for="token-scope-${index}">${escapeHtml(description)}</label></div>`).join('')}</fieldset>
         ${accountField({ id: 'token-days', label: t('account.assistants.days'), hint: t('account.assistants.days_hint', { max: maxDays }), attributes: `type="number" name="days" required min="1" max="${numeric(maxDays)}" value="${numeric(defaultDays)}"` })}

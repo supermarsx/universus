@@ -450,10 +450,7 @@ pub(crate) async fn store_fleet(
 
 pub(crate) async fn launch_time(transaction: &Transaction<'_>) -> Result<i64, FleetWriteError> {
     transaction
-        .query_one(
-            "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now",
-            &[],
-        )
+        .query_one("SELECT unix_seconds(clock_timestamp()) AS now", &[])
         .await
         .map(|row| row.get("now"))
         .map_err(map_fleet_db_error)

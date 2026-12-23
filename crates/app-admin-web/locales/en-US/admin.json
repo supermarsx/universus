@@ -2,6 +2,7 @@
   "admin.site": "Universus administration",
   "admin.area": "Administration",
   "admin.needs_script": "This site needs JavaScript. Turn it on and reload the page.",
+  "admin.still_loading": "The page is still loading, so forms cannot be sent yet. What you type stays. If this does not go away, check your connection and reload the page.",
   "admin.group.start": "Start",
   "admin.group.people": "People",
   "admin.group.safety": "Safety",

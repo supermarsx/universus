@@ -779,6 +779,8 @@ scene('key as a picture', async () => {
   await page.fill({ '#email': 'quinn@example.test', '#password': PASSWORD });
   await page.key('Enter');
   check('staff must turn on a second factor', await page.heading('Turn on two-step sign-in'), await page.text());
+  // A key pressed before the script listens would do nothing.
+  await page.ready();
   await page.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!String(a[0]).endsWith('/enrolment'))return r;const b=await r.json();window.sentQr=!!b.data.qr;b.data.qr||={size:29,path:'M4 4h7v1h-7zM4 5h1v5h-1z'};return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
   await page.fill({ '#password': PASSWORD });
   await page.key('Enter');

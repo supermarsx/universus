@@ -326,9 +326,11 @@ async function journey(mode, origin) {
   await other.fill({ '#email': emailOf(helper), '#password': PASSWORD });
   await other.key('Enter');
   check(`${mode}: second person`, await other.heading('Turn on two-step sign-in'), await other.text());
+  // The script puts the focus into the field and sends the form.
+  await other.ready();
   await other.type(PASSWORD);
   await other.key('Enter');
-  await other.until("!document.querySelector('[data-step-form=enrol-code]').hidden");
+  check(`${mode}: the second person gets a key`, await other.until("!document.querySelector('[data-step-form=enrol-code]').hidden"), await other.text());
   const otherSecret = await other.js("document.querySelector('[data-secret]').textContent");
   await other.fill({ '[data-step-form=enrol-code] [name=code]': totp(otherSecret) });
   await other.key('Enter');

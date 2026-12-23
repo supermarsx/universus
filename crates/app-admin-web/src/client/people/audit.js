@@ -28,13 +28,20 @@
     } while (from);
   }
 
+  /** How something ended, with the tone of its mark. */
+  const AUDIT_RESULTS = { done: 'good', refused: 'danger', failed: 'danger', unclear: 'warn', running: '' };
+  function auditResult({ result, refusal }) {
+    const why = result === 'unclear' ? t('audit.result.unclear_text') : refusal ? codeText(refusal) : '';
+    return `${statusChip(t(`audit.result.${result}`), AUDIT_RESULTS[result])}${why ? ` <span class="field-hint">${escapeHtml(why)}</span>` : ''}`;
+  }
+
   registerView('audit', async (root) => {
     const bar = filterBar(['actor', 'action', 'kind', 'target', 'result', 'from', 'until'], [
       { name: 'actor', label: t('audit.actor'), attributes: 'inputmode="numeric" pattern="[0-9]*"' },
       { name: 'action', label: t('audit.action'), hint: t('audit.action.hint'), attributes: 'maxlength="100" autocapitalize="none" spellcheck="false"' },
       { name: 'kind', label: t('audit.target_type'), attributes: 'maxlength="60" autocapitalize="none" spellcheck="false"' },
       { name: 'target', label: t('audit.target_id'), attributes: 'maxlength="100"' },
-      { name: 'result', label: t('audit.result'), options: [['', t('people.search.all')], ['done', t('audit.result.done')], ['refused', t('audit.result.refused')]] },
+      { name: 'result', label: t('audit.result'), options: [['', t('people.search.all')], ...Object.keys(AUDIT_RESULTS).map((result) => [result, t(`audit.result.${result}`)])] },
       { name: 'from', label: t('audit.from'), type: 'datetime-local' },
       { name: 'until', label: t('audit.until'), type: 'datetime-local' }
     ]);
@@ -62,7 +69,7 @@
           { label: t('audit.action'), html: (row) => `<code>${escapeHtml(row.action)}</code>` },
           { label: t('audit.who'), html: who },
           { label: t('audit.target'), html: hit },
-          { label: t('audit.result'), html: (row) => row.result === 'refused' ? `${statusChip(t('audit.result.refused'), 'danger')} <span class="field-hint">${escapeHtml(codeText(row.refusal || ''))}</span>` : statusChip(t('audit.result.done'), 'good') },
+          { label: t('audit.result'), html: auditResult },
           { label: t('people.reason'), html: (row) => `${row.reason ? written(row.reason) : ''}<details><summary>${say('audit.details')}</summary>${facts([[t('audit.source'), escapeHtml(named('audit.source', row.source))], [t('people.universe'), row.universeId ? escapeHtml(String(row.universeId)) : nothing], [t('audit.address'), row.clientAddress ? `<span dir="ltr">${escapeHtml(row.clientAddress)}</span>` : nothing]])}${row.before ? `<h3>${say('audit.before')}</h3>${details(row.before)}` : ''}${row.after ? `<h3>${say('audit.after')}</h3>${details(row.after)}` : ''}</details>` }
         ]
       })

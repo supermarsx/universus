@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use app_api_gateway::accounts::{validate_runtime_configuration, AccountRepository, IdentityKeys};
 use app_api_gateway::authorization::{ActorPolicy, ROUTE_AUTHORIZATION};
-use app_api_gateway::routes::build_router_with_dependencies;
+use app_api_gateway::providers::SignInProviders;
+use app_api_gateway::rate_limit::RateLimits;
+use app_api_gateway::request_counts::RequestCounter;
+use app_api_gateway::routes::{build_router_with_counter, build_router_with_dependencies};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Request, StatusCode};
@@ -31,6 +34,7 @@ const KEY: [u8; 32] = [7; 32];
 
 struct Shards {
     app: Router,
+    counter: RequestCounter,
     router: ShardRouter,
     dbs: [TestDatabase; 2],
     /// Password hashing admits few callers at once, so tests take turns.
@@ -89,10 +93,17 @@ fn connection(shard_id: &str, db: &TestDatabase) -> ShardConnection {
 }
 
 fn gateway(router: &ShardRouter, first: &TestDatabase) -> Router {
-    build_router_with_dependencies(
+    counting_gateway(router, first, RequestCounter::default())
+}
+
+fn counting_gateway(router: &ShardRouter, first: &TestDatabase, counter: RequestCounter) -> Router {
+    build_router_with_counter(
         "sharding-test",
         Some(first.database()),
         AccountRepository::sharded(router.clone()),
+        SignInProviders::shared(),
+        RateLimits::from_environment(),
+        counter,
     )
 }
 
@@ -128,8 +139,10 @@ impl Shards {
         router.start().await.unwrap();
         maintain(&router).await;
         second.number_like(&first).await;
+        let counter = RequestCounter::default();
         Self {
-            app: gateway(&router, &first),
+            app: counting_gateway(&router, &first, counter.clone()),
+            counter,
             router,
             dbs: [first, second],
             _turn: turn,
@@ -581,6 +594,8 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
                 unserved.push(format!("{} {}", rule.method, rule.path));
             }
         }
+        // Otherwise they come on the side, perhaps while the other shard is looked at.
+        shards.counter.write_down().await;
         println!("shard {own}: {served} of {called} routes served, not: {unserved:#?}");
         assert!(called > 100 && served > 40, "{served} of {called} served");
         assert_eq!(
@@ -589,7 +604,7 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
             "from shard {own}"
         );
         let own_after = content(&shards.dbs[own]).await;
-        for table in ["planets", "notifications"] {
+        for table in ["planets", "notifications", "antiabuse_request_days"] {
             assert_ne!(
                 own_after[table], own_before[table],
                 "{table} was not written"
@@ -1602,6 +1617,7 @@ async fn a_single_database_becomes_the_first_of_two_shards() {
     .unwrap();
     router.start().await.unwrap();
     let shards = Shards {
+        counter: RequestCounter::default(),
         app,
         router: router.clone(),
         dbs: [first, second],
@@ -1631,6 +1647,36 @@ async fn a_single_database_becomes_the_first_of_two_shards() {
     let left = "SELECT COUNT(*) FROM directory_sync_queue";
     maintain(&router).await;
     assert_eq!(several.count(0, left).await, 0);
+}
+
+/// An instance with the old key enters accounts for up to half a minute and holds
+/// the key meanwhile. One that starts with a new key waits for it.
+#[tokio::test]
+async fn a_start_with_another_key_waits_for_a_running_round() {
+    environment();
+    let db = TestDatabase::create().await;
+    let start = |key: [u8; 32]| {
+        let url = db.connection_url();
+        let shard = connection("shard-1", &db);
+        async move {
+            ShardRouter::connect(Some(&url), &[shard], key.to_vec())
+                .unwrap()
+                .start()
+                .await
+        }
+    };
+    start(KEY).await.unwrap();
+    let round = db.client().await;
+    round
+        .batch_execute("BEGIN; SELECT 1 FROM directory_identity FOR SHARE")
+        .await
+        .unwrap();
+    // Longer than a question to the directory may take.
+    let (started, _) = tokio::join!(start([8; 32]), async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        round.batch_execute("COMMIT").await.unwrap();
+    });
+    started.unwrap();
 }
 
 #[tokio::test]

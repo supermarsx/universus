@@ -114,8 +114,8 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query(
-                "SELECT *, EXTRACT(EPOCH FROM launched_at)::BIGINT AS launched_at_unix,
-                        EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix
+                "SELECT *, unix_seconds(launched_at) AS launched_at_unix,
+                        unix_seconds(arrives_at) AS arrives_at_unix
                  FROM missile_attacks
                  WHERE universe_id = $1 AND attacker_id = $2 AND status = 'in_flight'
                  ORDER BY arrives_at, id",

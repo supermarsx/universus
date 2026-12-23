@@ -67,6 +67,43 @@ async fn run(client: &Client, statement: &str) {
         .unwrap_or_else(|error| panic!("{statement}: {error:?}"));
 }
 
+/// The daily deletion counts from its approval on, and says what it left behind.
+#[tokio::test]
+async fn ops_003_the_daily_deletion_shows_its_age_and_its_failures() {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let figures = || async {
+        let found = database.operation_figures().await.expect("figures");
+        (found.deletion_seconds_ago, found.deletion_failures)
+    };
+    assert_eq!(figures().await, (None, 0), "nobody has approved it");
+    run(
+        &client,
+        "INSERT INTO retention_approvals (approved_at, reason, counted)
+         VALUES (now() - INTERVAL '3 hours', 'Looked at', '{}'),
+                (now() - INTERVAL '1 hour', 'Again', '{}')",
+    )
+    .await;
+    let (age, failures) = figures().await;
+    assert!((10_790..10_900).contains(&age.unwrap()), "{age:?}");
+    assert_eq!(failures, 0);
+    // Yesterday's failure is over once a newer run has begun.
+    run(
+        &client,
+        "INSERT INTO retention_runs (run_on, finished_at)
+         VALUES (CURRENT_DATE - 1, now() - INTERVAL '2 hours'), (CURRENT_DATE, NULL);
+         INSERT INTO retention_run_counts (run_on, rule, category, last_error)
+         VALUES (CURRENT_DATE - 1, 'chat_messages', 'chat', 'refused'),
+                (CURRENT_DATE - 1, 'player_events', 'game', 'too_slow'),
+                (CURRENT_DATE, 'chat_messages', 'chat', NULL),
+                (CURRENT_DATE, 'player_events', 'game', 'too_slow')",
+    )
+    .await;
+    let (age, failures) = figures().await;
+    assert!((7_190..7_300).contains(&age.unwrap()), "{age:?}");
+    assert_eq!(failures, 1);
+}
+
 #[tokio::test]
 async fn ops_003_figures_count_what_is_late_and_stop_when_it_is_done() {
     let db = TestDatabase::create().await;

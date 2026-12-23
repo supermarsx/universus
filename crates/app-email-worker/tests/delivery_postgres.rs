@@ -998,9 +998,12 @@ async fn an_unverified_player_is_warned_once_before_the_limit() {
                 .await
                 .unwrap();
         }
+        // Shortly before the next minute: rounding up would tell another one.
         site.sql
             .execute(
-                "UPDATE users SET verification_due_at = now() + $2::TEXT::INTERVAL WHERE id = $1",
+                "UPDATE users SET verification_due_at =
+                    date_trunc('minute', now() + $2::TEXT::INTERVAL) + INTERVAL '59.7 seconds'
+                 WHERE id = $1",
                 &[&id, &due],
             )
             .await

@@ -23,7 +23,7 @@ async function told(status, answer) {
   // The scripts of a page are one function, which this file only begins;
   // the table is from the part after it.
   const api = new Function('document', 'window', 'fetch', 'globalThis', `return ${source}\nconst UNIVERSE_SHUT = {};\n${labels}\n${names}\nreturn api;\n})();`)(
-    document, { setTimeout, clearTimeout, location: { pathname: '/login' } }, async () => response, { universusText: texts }
+    document, { setTimeout, clearTimeout, addEventListener() {}, location: { pathname: '/login' } }, async () => response, { universusText: texts }
   );
   return api('/api/auth/login', { method: 'POST' }).then(() => assert.fail('refused'), (error) => error.message);
 }

@@ -24,7 +24,7 @@
   function showOrders(target) {
     const wanted = new URLSearchParams(window.location.search).get('order');
     const filter = { userId: '', reference: '', which: '', status: '', before: null };
-    target.innerHTML = `${section(t('configuration.payments.orders'), `<form class="toolbar" method="get" data-find novalidate>
+    target.innerHTML = `${section(t('configuration.payments.orders'), `<form class="toolbar" method="post" data-find novalidate>
       <label for="orders-reference">${escapeHtml(t('configuration.payments.reference'))}<input id="orders-reference" name="reference" maxlength="100" autocomplete="off"></label>
       <label for="orders-user">${escapeHtml(t('configuration.player_number'))}<input id="orders-user" name="userId" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="off"></label>
       <label for="orders-which">${escapeHtml(t('configuration.payments.show'))}<select id="orders-which" name="which"><option value="">${escapeHtml(t('configuration.all'))}</option><option value="attention">${escapeHtml(t('configuration.payments.needs_attention'))}</option><option value="review">${escapeHtml(t('configuration.payments.waiting_review'))}</option></select></label>
@@ -571,7 +571,7 @@
   }
 
   function showPurchases(target) {
-    target.innerHTML = `${section(t('configuration.shop.purchases'), `<form class="toolbar" method="get" novalidate><div class="field"><label for="purchases-user">${escapeHtml(t('configuration.player_number'))}</label><input id="purchases-user" name="userId" required inputmode="numeric" pattern="[0-9]+" maxlength="10" autocomplete="off" aria-describedby="purchases-user-error"><p class="field-error" id="purchases-user-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('configuration.search'))}</button></form><div data-found></div>`, { text: t('configuration.shop.purchases_text') })}`;
+    target.innerHTML = `${section(t('configuration.shop.purchases'), `<form class="toolbar" method="post" novalidate><div class="field"><label for="purchases-user">${escapeHtml(t('configuration.player_number'))}</label><input id="purchases-user" name="userId" required inputmode="numeric" pattern="[0-9]+" maxlength="10" autocomplete="off" aria-describedby="purchases-user-error"><p class="field-error" id="purchases-user-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('configuration.search'))}</button></form><div data-found></div>`, { text: t('configuration.shop.purchases_text') })}`;
     const form = $('form', target);
     const found = $('[data-found]', target);
     form.addEventListener('submit', (event) => {

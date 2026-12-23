@@ -54,7 +54,13 @@ fn free_port() -> u16 {
     (0..12_000)
         .map(|_| u64::from(NEXT.fetch_add(1, Ordering::Relaxed)))
         .map(|step| 20_000 + ((first + step) % 12_000) as u16)
-        .find(|port| TcpListener::bind(("0.0.0.0", *port)).is_ok())
+        // Windows gives out 0.0.0.0 although another program has 127.0.0.1, and
+        // that one would get our requests.
+        .find(|port| {
+            ["127.0.0.1", "0.0.0.0"]
+                .iter()
+                .all(|address| TcpListener::bind((*address, *port)).is_ok())
+        })
         .expect("a free port")
 }
 

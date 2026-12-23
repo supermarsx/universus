@@ -1855,6 +1855,49 @@ async fn staff_changes_at_the_gateway_need_a_fresh_proof_and_are_recorded() {
             Some(boss.id)
         )
     );
+    assert_eq!((entry.result.as_str(), entry.refusal), ("done", None));
+
+    // The log tells how the route answered, not only that it was allowed to begin.
+    let (status, _, _) = Site::request(&site.game, route, &boss.token, Some(json!({}))).await;
+    assert!(status.is_client_error(), "{status}");
+    let log = "/api/admin/audit?action=route.change";
+    let entries = site.read(log, &boss).await;
+    let entries = entries["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "one for each request: {entries:?}");
+    assert_eq!(entries[0]["result"], "refused");
+    assert_eq!(entries[0]["refusal"], format!("http_{}", status.as_u16()));
+    assert_eq!(entries[1]["result"], "done");
+
+    // Without an outcome it runs, and after a while nobody can say what it did.
+    // Nobody can add one for a route of the gateway by hand.
+    site.run(&format!(
+        "INSERT INTO staff_audit_log (source, actor_user_id, action, target_type, target_id, result)
+         VALUES ('admin', {}, 'route.change', 'route', '{route}', 'requested')",
+        boss.id
+    ))
+    .await;
+    let open = site
+        .number("SELECT id FROM staff_audit_log ORDER BY id DESC LIMIT 1")
+        .await;
+    let outcome = "POST /api/staff-changes/outcome";
+    let claimed = Some(json!({"entry": open, "status": 200}));
+    let (status, _, _) = Site::request(&site.game, outcome, &boss.token, claimed).await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = site.read(log, &boss).await;
+    assert_eq!(entries["entries"][0]["result"], "running");
+    site.run(&format!(
+        "INSERT INTO staff_audit_log
+            (source, actor_user_id, action, target_type, target_id, result, occurred_at)
+         VALUES ('admin', {}, 'route.change', 'route', '{route}', 'requested',
+                 now() - INTERVAL '3 minutes')",
+        boss.id
+    ))
+    .await;
+    let unclear = site.read(&format!("{log}&result=unclear"), &boss).await;
+    let unclear = unclear["entries"].as_array().unwrap();
+    assert_eq!(unclear.len(), 1, "{unclear:?}");
+    assert_eq!(unclear[0]["result"], "unclear");
+
     site.run("UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '6 minutes'")
         .await;
     for (route, body) in [

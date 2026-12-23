@@ -31,7 +31,7 @@
       const number = (name, label, value, most) => `<div class="field"><label for="${name}-num">${escapeHtml(label)}</label><input id="${name}-num" name="${name}" type="number" inputmode="numeric" min="1" max="${most}" step="1" value="${numeric(value)}" required></div>`;
       const tab = (name, label, selected) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${selected}" data-tab="${name}">${escapeHtml(label)}</button>`;
       root.innerHTML = `
-        <form id="galaxy-controls" class="toolbar galaxy-controls" novalidate>
+        <form method="post" id="galaxy-controls" class="toolbar galaxy-controls" novalidate>
           <button type="button" class="secondary" id="galaxy-prev" aria-label="${escapeHtml(t('gameplay.galaxy.previous'))}"><span class="turn-back">${icon('chevron')}</span></button>
           ${number('galaxy', t('gameplay.galaxy.galaxy'), here.galaxy, galaxies.length)}${number('system', t('gameplay.galaxy.system'), here.system, galaxies.find((item) => item.galaxy === numeric(here.galaxy))?.systems ?? 1)}
           <button type="button" class="secondary" id="galaxy-next" aria-label="${escapeHtml(t('gameplay.galaxy.next'))}"><span class="turn-on">${icon('chevron')}</span></button>

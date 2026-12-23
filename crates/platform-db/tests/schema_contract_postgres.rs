@@ -444,6 +444,13 @@ async fn create_recovery_tables(client: &Client, sources: &[(String, Vec<Literal
     let from = marks.find("CREATE SCHEMA").unwrap();
     let to = marks.find("TRUNCATE").unwrap();
     client.batch_execute(&marks[from..to]).await.unwrap();
+    let path = "../../database/scripts/backup/restore-server.sh";
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+    let from = script
+        .find("CREATE TABLE IF NOT EXISTS universus_recovery.reached")
+        .unwrap();
+    let statement = script[from..].split(';').next().unwrap();
+    client.batch_execute(statement).await.unwrap();
     client
         .batch_execute(
             "DO $$ DECLARE name TEXT; BEGIN

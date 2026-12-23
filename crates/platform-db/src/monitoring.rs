@@ -11,7 +11,7 @@ use crate::{Database, DbResult};
 
 /// The newest step in `database/sql/steps`. A service is not ready while its
 /// database has not got that far (OPS-002). A test compares it with the folder.
-pub const SCHEMA_VERSION: i32 = 279;
+pub const SCHEMA_VERSION: i32 = 283;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,11 @@ pub struct OperationFigures {
     pub antiabuse_lag_seconds: Option<i64>,
     pub antiabuse_findings_open: i64,
     pub retention_seconds_ago: Option<i64>,
+    /// Seconds since the daily deletion of old records last ended, or since
+    /// somebody first approved it. `None` while nobody has.
+    pub deletion_seconds_ago: Option<i64>,
+    /// Tables that its newest run could not work off.
+    pub deletion_failures: i64,
     pub connections: i64,
     pub connections_allowed: i64,
     pub size_bytes: i64,
@@ -186,6 +191,12 @@ const REST: &str = "SELECT
             AS antiabuse_findings_open,
         (SELECT EXTRACT(EPOCH FROM now() - MAX(created_at))::BIGINT
          FROM privacy_retention_runs WHERE actor_type = 'system') AS retention_seconds_ago,
+        (SELECT EXTRACT(EPOCH FROM now() - GREATEST(
+                    MIN(approved_at), (SELECT MAX(finished_at) FROM retention_runs)))::BIGINT
+         FROM retention_approvals) AS deletion_seconds_ago,
+        (SELECT COUNT(*) FROM retention_run_counts
+         WHERE run_on = (SELECT MAX(run_on) FROM retention_runs) AND last_error IS NOT NULL)
+            AS deletion_failures,
         (SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database())
             AS connections,
         current_setting('max_connections')::BIGINT AS connections_allowed,
@@ -290,6 +301,8 @@ impl Database {
             antiabuse_lag_seconds: rest.get("antiabuse_lag_seconds"),
             antiabuse_findings_open: rest.get("antiabuse_findings_open"),
             retention_seconds_ago: rest.get("retention_seconds_ago"),
+            deletion_seconds_ago: rest.get("deletion_seconds_ago"),
+            deletion_failures: rest.get("deletion_failures"),
             connections: rest.get("connections"),
             connections_allowed: rest.get("connections_allowed"),
             size_bytes: rest.get("size_bytes"),
@@ -371,8 +384,18 @@ impl OperationFigures {
             ),
             (
                 "universus_retention_age_seconds",
-                "Time since old data was last deleted",
+                "Time since old exports and evidence were last deleted",
                 self.retention_seconds_ago,
+            ),
+            (
+                "universus_deletion_age_seconds",
+                "Time since the daily deletion of old records last ended",
+                self.deletion_seconds_ago,
+            ),
+            (
+                "universus_deletion_failures",
+                "Tables that the newest daily deletion could not work off",
+                Some(self.deletion_failures),
             ),
             (
                 "universus_database_connections",
@@ -425,6 +448,10 @@ impl OperationFigures {
                 "findingsOpen": self.antiabuse_findings_open,
             },
             "retentionSecondsAgo": self.retention_seconds_ago,
+            "deletion": {
+                "secondsAgo": self.deletion_seconds_ago,
+                "failures": self.deletion_failures,
+            },
             "database": {
                 "connections": self.connections,
                 "connectionsAllowed": self.connections_allowed,

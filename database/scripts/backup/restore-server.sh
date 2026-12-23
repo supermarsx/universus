@@ -205,6 +205,13 @@ SELECT 'ALTER ROLE universus_service NOLOGIN'
 WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'universus_service') \gexec
 SQL
 if [ -n "$is_lost" ]; then
+    # app-admin-api asks for it: what came after that is not known.
+    for database in $(ask postgres "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate"); do
+        ask "$database" "CREATE SCHEMA IF NOT EXISTS universus_recovery;
+            CREATE TABLE IF NOT EXISTS universus_recovery.reached (at TIMESTAMPTZ NOT NULL);
+            TRUNCATE universus_recovery.reached;
+            INSERT INTO universus_recovery.reached VALUES ('$reached')" >/dev/null
+    done
     echo "$reached" >"$directory.reached"
     say "$name: the newest state that can be restored is from $reached"
     exit 0

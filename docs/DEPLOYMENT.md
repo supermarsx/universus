@@ -227,7 +227,7 @@ dump is loaded into an empty database.
 
 Everything is encrypted before it is written. After `BACKUP_KEEP_DAYS` days (30) it is
 deleted; the newest copy stays in any case. Erased people are in the backups for that
-long, so the privacy page must name the number, and more than 180 is refused.
+long, so the privacy page of a player names the number, and more than 180 is refused.
 
 **Keep a copy somewhere else.** A backup on the machine it protects does not survive a
 fire or a thief. Nothing here sends anything anywhere: copy the directory with a tool of
@@ -290,6 +290,18 @@ then the same words.
 - **`recover.sh clean`** deletes the old databases. Do it when you are sure that you do not
   need to go back further, and within 30 days: erased people may be in them.
 
+**Only one server is lost.** `--only shard-2` leaves the other servers of `BACKUP_SERVERS`
+as they are; give it to `settle`, `release` and `clean` as well. Restore to `newest`, so
+that the parts fit together, and do not start the services before `release`: the databases
+that were not lost would let them in. If the directory has a database of its own, name it in
+`BACKUP_SERVERS` and `DIRECTORY_OWNER_DATABASE_URL`.
+
+**The services stopped long before you restore.** Add `--lost-until 2026-12-22T18:30:00Z`,
+the time when they stopped. What was used between the last archived change and that time is
+not known, so `settle` skips 20,000 numbers for each second of it. There are about 210
+blocks of ten million numbers for accounts, planets and so on. `settle` shows how many are
+left (`blocksLeft`), and refuses to use the last 50.
+
 In a drill with two shards and 40 players on one machine, `restore` took 38 seconds,
 `settle` 17, `release` 21, and the start 43. A large database takes longer, mostly for
 copying it. The loss was the last 11 to 31 seconds of play, with the whole machine gone.
@@ -297,6 +309,15 @@ Right after the start many people sign in at once; some read "busy" and get in a
 try.
 
 ### What happened after the chosen moment
+
+Nobody gets the number of an account, message or order from the lost time, because old
+links and payment gateways may still name it. Every restored shard goes on with new blocks
+of numbers.
+
+Everybody signs in again, players and staff, also on shards that were not restored. Links
+in mails, codes, tokens for assistants and downloads from before are refused. Two kinds of
+links go on working, for the person they were sent to: "undo the change of my address",
+which is the way back from a stolen account, and the link that ends a kind of mail.
 
 A second copy of the databases is restored up to the last change and only read. From it
 and from the payment gateways, `settle` makes sure that nothing happens twice:

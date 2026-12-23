@@ -697,7 +697,7 @@ async fn start_checkout(
     let order = transaction
         .query_opt(
             "SELECT record, provider, status, review, dark_matter, checkout_request,
-                    EXTRACT(EPOCH FROM now())::BIGINT AS now,
+                    unix_seconds(now()) AS now,
                     COALESCE(checkout_started_at > now() - $3 * INTERVAL '1 second', TRUE)
                         AS repeatable
              FROM payment_orders WHERE id = $1 AND user_id = $2 FOR UPDATE",

@@ -22,9 +22,10 @@ pub struct ShardMigrationRun {
 pub(super) fn client_environment(
     database_url: &str,
 ) -> Result<Vec<(&'static str, String)>, String> {
-    let config: tokio_postgres::Config = database_url
-        .parse()
-        .map_err(|error: tokio_postgres::Error| error.to_string())?;
+    // Read as the services read it: tokio-postgres alone does not know verify-full.
+    let platform_tls::PostgresTarget {
+        config, authority, ..
+    } = platform_tls::postgres(database_url)?;
     let host = config
         .get_hosts()
         .first()
@@ -38,13 +39,14 @@ pub(super) fn client_environment(
     let password = String::from_utf8(config.get_password().unwrap_or_default().to_vec())
         .map_err(|_| "the password is not text")?;
     // Never less than the address asks for.
-    let encryption = match config.get_ssl_mode() {
-        tokio_postgres::config::SslMode::Disable => "disable",
-        tokio_postgres::config::SslMode::Prefer => "prefer",
-        _ => "require",
+    let encryption = match authority {
+        Some(authority) => vec![
+            ("PGSSLMODE", "verify-full".to_string()),
+            ("PGSSLROOTCERT", authority),
+        ],
+        None => vec![("PGSSLMODE", "prefer".to_string())],
     };
-    Ok(vec![
-        ("PGSSLMODE", encryption.to_string()),
+    let place = vec![
         ("PGHOST", host),
         (
             "PGPORT",
@@ -61,7 +63,8 @@ pub(super) fn client_environment(
             "PGDATABASE",
             config.get_dbname().unwrap_or(user).to_string(),
         ),
-    ])
+    ];
+    Ok(encryption.into_iter().chain(place).collect())
 }
 
 const COLUMNS: &str = "id, shard_id, state, last_applied, error,
@@ -175,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_migration_script_gets_the_whole_address() {
-        let read = |url| {
+        let read = |url: &str| {
             client_environment(url).map(|variables| {
                 variables
                     .into_iter()
@@ -184,11 +187,17 @@ mod tests {
                     .join(" ")
             })
         };
-        assert_eq!(
-            read("postgres://owner:p%40ss@db.example:6543/game?sslmode=require").unwrap(),
-            "PGSSLMODE=require PGHOST=db.example PGPORT=6543 PGUSER=owner PGPASSWORD=p@ss \
-             PGDATABASE=game"
-        );
+        // Every mode with TLS checks the certificate, as for the services.
+        for mode in ["require", "verify-full"] {
+            let url = format!(
+                "postgres://owner:p%40ss@db.example:6543/game?sslmode={mode}&sslrootcert=system"
+            );
+            assert_eq!(
+                read(&url).unwrap(),
+                "PGSSLMODE=verify-full PGSSLROOTCERT=system PGHOST=db.example PGPORT=6543 \
+                 PGUSER=owner PGPASSWORD=p@ss PGDATABASE=game"
+            );
+        }
         assert_eq!(
             read("postgres://owner@db/game").unwrap(),
             "PGSSLMODE=prefer PGHOST=db PGPORT=5432 PGUSER=owner PGPASSWORD= PGDATABASE=game"
