@@ -123,6 +123,7 @@ Every action must really change the database and write one audit entry naming th
 - **ACT-021** [NEW] Dark Matter by staff follows one set of rules, whether as an adjustment, a reward, a badge or an achievement: the right, a reason, a step-up, an entry in the log, and a limit per member of staff in 24 hours. The limit is a security setting, 10,000 unless changed, from 0 to 1,000,000. What goes above it waits up to 7 days for a second member of staff with the same right, and nothing is given before. The API for players gives nothing to anybody, whatever the role.
 - **ACT-022** [NEW] Prices of packs in real money, and codes and sales for payments, can be changed only by finance and superadmin (`payments:prices`), with a reason, a step-up and an entry in the log.
 - **ACT-023** [NEW] Whoever set a price, a code, a sale or the rewards of a season gains nothing from it, and neither does their household (`own_price`). A season gives them their place without the reward.
+- **ACT-024** [NEW] Whoever has the right to refund can give a player an achievement, a badge or a reward from the player's page. The choice shows secret entries and what the player already has, also to staff who may not read the catalogue. It is refused while the player is banned (`player_banned`) or on legal hold (`player_held`), both when it is asked for and when a second person approves it. An adjustment of Dark Matter is still possible for them, for example for a refund.
 
 ## 5. Anti-cheat
 

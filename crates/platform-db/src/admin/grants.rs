@@ -296,14 +296,23 @@ impl Database {
             .query(
                 "SELECT given.id, given.requested_by, asked.username::TEXT AS requested_by_name,
                         given.universe_id, given.player_id, player.username::TEXT AS player_name,
-                        given.action, given.change, given.dark_matter, given.is_open_ended,
-                        given.reason,
+                        given.action, given.permission, given.change, given.dark_matter,
+                        given.is_open_ended, given.reason,
                         CASE WHEN given.status = 'waiting'
                                   AND given.created_at < now() - make_interval(days => $1)
                              THEN 'expired' ELSE given.status END AS state,
                         unix_seconds(given.created_at) AS created_at,
                         given.decided_by, second.username::TEXT AS decided_by_name,
-                        unix_seconds(given.decided_at) AS decided_at, given.decision_reason
+                        unix_seconds(given.decided_at) AS decided_at, given.decision_reason,
+                        COALESCE(
+                            (SELECT code FROM achievements WHERE id = COALESCE(
+                                given.change #>> '{Reward,Give,gift,Achievement}',
+                                given.change #>> '{Reward,Achievement,id}')::INTEGER),
+                            (SELECT code FROM badges
+                             WHERE id = (given.change #>> '{Reward,Give,gift,Badge}')::INTEGER),
+                            (SELECT code FROM rewards
+                             WHERE id = (given.change #>> '{Reward,Give,gift,Reward}')::INTEGER)
+                        ) AS entry_code
                      FROM staff_grants AS given
                      LEFT JOIN users AS asked ON asked.id = given.requested_by
                      LEFT JOIN users AS second ON second.id = given.decided_by
@@ -323,7 +332,9 @@ impl Database {
                 player_id: row.get("player_id"),
                 player_name: row.get("player_name"),
                 action: row.get("action"),
+                permission: row.get("permission"),
                 change: row.get("change"),
+                entry_code: row.get("entry_code"),
                 dark_matter: row.get("dark_matter"),
                 is_open_ended: row.get("is_open_ended"),
                 reason: row.get("reason"),
@@ -347,8 +358,13 @@ pub struct StaffGrantRow {
     pub player_id: Option<i32>,
     pub player_name: Option<String>,
     pub action: String,
+    /// The right that the change itself needs, also from whoever approves it.
+    pub permission: String,
     /// What was asked for. `None` for what was given at once.
     pub change: Option<Value>,
+    /// The code of the achievement, badge or reward that was asked for. A
+    /// reward has that of its achievement.
+    pub entry_code: Option<String>,
     pub dark_matter: i64,
     pub is_open_ended: bool,
     pub reason: String,

@@ -24,6 +24,7 @@ const ROLES: &[(&str, &[&str])] = &[
         "super_game_master",
         &[
             "user:read",
+            "game:events",
             "game:resources",
             "fleet:manage",
             "monitoring:read",
@@ -34,6 +35,7 @@ const ROLES: &[(&str, &[&str])] = &[
         "game_master",
         &[
             "user:read",
+            "game:events",
             "game:resources",
             "fleet:manage",
             "monitoring:read",
@@ -76,6 +78,7 @@ const PAGES: &[(&str, &[&str], &str)] = &[
     ("/audit", &["audit:read"], "audit"),
     ("/repairs", &["fleet:manage"], "fleets/stuck"),
     ("/repairs", &["game:resources"], "orders/failed"),
+    ("/achievements", &["game:events"], "achievements"),
 ];
 
 #[tokio::test(flavor = "multi_thread")]

@@ -70,6 +70,7 @@
   "commerce.effect.fleet_speed": "Vitesse de flotte",
   "commerce.effect.protection": "Protection",
   "commerce.effect.energy": "Énergie",
+  "commerce.effect.unit_time": "Chantier spatial",
   "commerce.effect_line.metal": "{amount}\u00a0% de métal en plus",
   "commerce.effect_line.crystal": "{amount}\u00a0% de cristal en plus",
   "commerce.effect_line.deuterium": "{amount}\u00a0% de deutérium en plus",

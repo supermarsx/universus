@@ -67,6 +67,7 @@
   "commerce.effect.fleet_speed": "Fleet speed",
   "commerce.effect.protection": "Protection",
   "commerce.effect.energy": "Energy",
+  "commerce.effect.unit_time": "Shipyard",
   "commerce.effect_line.metal": "{amount}% more metal",
   "commerce.effect_line.crystal": "{amount}% more crystal",
   "commerce.effect_line.deuterium": "{amount}% more deuterium",

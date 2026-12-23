@@ -167,6 +167,8 @@
   "shell.error.own_account": "Bei deinem eigenen Konto kannst du das nicht tun.",
   "shell.error.own_household": "Soweit das Spiel weiß, wohnst du mit diesem Spieler zusammen. Das muss jemand anderes tun.",
   "shell.error.already_given": "Der Spieler hat das schon.",
+  "shell.error.player_banned": "Dieser Spieler ist gesperrt und kann das erst bekommen, wenn die Sperre vorbei ist.",
+  "shell.error.player_held": "Dieses Konto unterliegt einer gesetzlichen Aufbewahrung und muss bleiben, wie es ist. Bis sie aufgehoben ist, kann nichts vergeben werden.",
   "shell.error.grant_second_person": "Du oder jemand aus deinem Haushalt hat das beantragt. Entscheiden muss jemand anderes.",
   "shell.error.grant_decided": "Darüber wurde schon entschieden.",
   "shell.error.grant_expired": "Das hat mehr als eine Woche gewartet. Es muss neu beantragt werden.",

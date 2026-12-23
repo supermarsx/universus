@@ -205,7 +205,26 @@ fn season_total(rewards: &[SeasonReward]) -> i64 {
         .sum()
 }
 
+/// The second person gets the same answer, if it became so while the gift waited.
 async fn give(work: &Work<'_>, user_id: i32, gift: Gift) -> Result<Done, StaffError> {
+    let player = work
+        .transaction
+        .query_opt(
+            "SELECT is_banned,
+                    EXISTS (SELECT 1 FROM privacy_held_accounts AS held
+                            WHERE held.user_id = users.id) AS is_held
+             FROM users WHERE id = $1 AND privacy_erased_at IS NULL FOR NO KEY UPDATE OF users",
+            &[&user_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    if player.get("is_banned") {
+        return Err(StaffError::Conflict("player_banned"));
+    }
+    // What the account holds is evidence and stays as it is.
+    if player.get("is_held") {
+        return Err(StaffError::Conflict("player_held"));
+    }
     let by = format!("staff:{}", work.staff_id);
     let given = match gift {
         Gift::Achievement(id) => give_achievement(work.transaction, user_id, id, &by).await,

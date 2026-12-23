@@ -70,6 +70,7 @@
   "commerce.effect.fleet_speed": "Velocidade das frotas",
   "commerce.effect.protection": "Proteção",
   "commerce.effect.energy": "Energia",
+  "commerce.effect.unit_time": "Estaleiro",
   "commerce.effect_line.metal": "Mais {amount}% de metal",
   "commerce.effect_line.crystal": "Mais {amount}% de cristal",
   "commerce.effect_line.deuterium": "Mais {amount}% de deutério",

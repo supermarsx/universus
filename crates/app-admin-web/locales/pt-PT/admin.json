@@ -167,6 +167,8 @@
   "shell.error.own_account": "Não podes fazer isto à tua própria conta.",
   "shell.error.own_household": "Pelo que o jogo sabe, tu e este jogador vivem na mesma casa. Tem de ser outra pessoa a fazer isto.",
   "shell.error.already_given": "O jogador já tem isto.",
+  "shell.error.player_banned": "Este jogador está banido e não pode receber isto até o banimento terminar.",
+  "shell.error.player_held": "Esta conta está sob conservação legal e tem de ficar como está. Nada pode ser dado até a conservação ser levantada.",
   "shell.error.grant_second_person": "Foste tu, ou alguém da tua casa, a pedir isto. Tem de ser outra pessoa a decidir.",
   "shell.error.grant_decided": "Isto já foi decidido.",
   "shell.error.grant_expired": "Isto esperou mais de uma semana. É preciso pedir de novo.",

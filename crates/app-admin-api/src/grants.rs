@@ -10,6 +10,7 @@ use platform_db::{GameRewardChange, Gift, StaffChange, StaffError, StaffGrantRow
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::achievements::reward_json;
 use crate::auth::{AdminPolicy, RoutePolicy, Staff};
 use crate::commands::{run, Nothing};
 use crate::response::{ok, staff_error};
@@ -18,6 +19,12 @@ use crate::state::AppState;
 const GIVE: AdminPolicy = AdminPolicy::destructive(Permission::PaymentsRefund);
 
 pub const POLICIES: &[RoutePolicy] = &[
+    // Whoever gives needs the choice, also without the right to the catalogue.
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/users/:id/gifts",
+        AdminPolicy::private_read(Permission::PaymentsRefund),
+    ),
     RoutePolicy::new("POST", "/api/admin/users/:id/achievements/:entry", GIVE),
     RoutePolicy::new("POST", "/api/admin/users/:id/badges/:entry", GIVE),
     RoutePolicy::new("POST", "/api/admin/users/:id/rewards/:entry", GIVE),
@@ -31,6 +38,7 @@ pub const POLICIES: &[RoutePolicy] = &[
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/admin/users/:id/gifts", get(gifts))
         .route(
             "/api/admin/users/:id/achievements/:entry",
             post(give_achievement),
@@ -39,6 +47,55 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/users/:id/rewards/:entry", post(give_reward))
         .route("/api/admin/grants", get(grants))
         .route("/api/admin/grants/:id/decision", post(decide))
+}
+
+/// All achievements, badges and rewards, and which of them the player has.
+async fn gifts(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+) -> Response {
+    let read = async {
+        let universe_id = state.database.player_universe(user_id).await?;
+        if !staff
+            .access
+            .allows_in(Permission::PaymentsRefund, universe_id)
+        {
+            return Err(StaffError::PermissionDenied);
+        }
+        state
+            .database
+            .gifts_for(user_id)
+            .await
+            .map_err(StaffError::Database)
+    };
+    match read.await {
+        Ok(gifts) => ok(json!({
+            "achievements": gifts.achievements.iter().map(|row| json!({
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "points": row.points,
+                "badge": row.badge_code,
+                "reward": row.reward.as_ref().map(reward_json),
+                "given": row.unlocked_at_unix.is_some(),
+            })).collect::<Vec<_>>(),
+            "badges": gifts.badges.iter().map(|row| json!({
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "given": row.earned_at_unix.is_some(),
+            })).collect::<Vec<_>>(),
+            "rewards": gifts.rewards.iter().map(|row| json!({
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "reward": reward_json(&row.reward),
+                "given": row.is_given,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(refused) => staff_error(refused),
+    }
 }
 
 async fn give(state: AppState, staff: Staff, user_id: i32, gift: Gift, body: Value) -> Response {
@@ -83,7 +140,9 @@ fn grant_json(row: &StaffGrantRow, staff: &Staff) -> Value {
     json!({
         "id": row.id,
         "action": row.action,
+        "permission": row.permission,
         "change": row.change,
+        "entry": row.entry_code,
         "darkMatter": row.dark_matter,
         "openEnded": row.is_open_ended,
         "reason": row.reason,
