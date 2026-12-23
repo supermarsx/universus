@@ -18,6 +18,8 @@ pub mod dashboard;
 pub mod deliveries;
 pub mod figures;
 pub mod mcp_approvals;
+pub mod mcp_changes;
+pub mod mcp_places;
 pub mod mcp_policy;
 pub mod moderation;
 pub mod payments;

@@ -335,3 +335,120 @@ async fn decisions_and_holds_only_go_one_step_forward() {
         .unwrap();
     assert!(row.get::<_, bool>(0) && row.get::<_, bool>(1));
 }
+
+/// MCP-011: a request about another shard goes over "running" to one end, and
+/// the receipt of its change is written once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_change_and_its_receipt_only_go_forward() {
+    let db = TestDatabase::create().await;
+    let owner = db.client().await;
+    owner
+        .batch_execute(
+            "INSERT INTO users (id, universe_id, username, email, password_hash)
+             SELECT id, 1, 'Person' || id, id || '@example.test', '!test!'
+             FROM generate_series(601, 602) AS id",
+        )
+        .await
+        .unwrap();
+    let service = db.client().await;
+    service
+        .batch_execute(
+            "SET ROLE universus_app;
+             INSERT INTO mcp_approvals (universe_id, user_id, tool, permission, command_id, arguments)
+             VALUES (1, 601, 'ban_player', 'users:ban', 'command-1', '{\"id\": 604}')",
+        )
+        .await
+        .unwrap();
+    let refused = |statement: &'static str, code: SqlState| {
+        let service = &service;
+        async move {
+            let error = service.batch_execute(statement).await.expect_err(statement);
+            assert_eq!(error.code(), Some(&code), "{statement}: {error:?}");
+        }
+    };
+    let never = SqlState::INSUFFICIENT_PRIVILEGE;
+    refused(
+        "UPDATE mcp_approvals SET status = 'running', decided_by = 602, decided_at = now()",
+        SqlState::CHECK_VIOLATION,
+    )
+    .await;
+    service
+        .batch_execute(
+            "UPDATE mcp_approvals SET status = 'running', decided_by = 602, decided_at = now(),
+                 change_id = gen_random_uuid(), target_shard_id = 'shard-2',
+                 approver_universe_id = 1, approver_proof_at = now()",
+        )
+        .await
+        .unwrap();
+    for statement in [
+        "UPDATE mcp_approvals SET status = 'waiting'",
+        "UPDATE mcp_approvals SET status = 'refused'",
+        "UPDATE mcp_approvals SET decided_by = 601",
+        "UPDATE mcp_approvals SET decided_at = now() + INTERVAL '1 hour'",
+        "UPDATE mcp_approvals SET approver_proof_at = now() - INTERVAL '1 hour'",
+        "UPDATE mcp_approvals SET approver_universe_id = 2",
+        "UPDATE mcp_approvals SET answer = '{}'",
+        "UPDATE mcp_approvals SET arguments = '{}', status = 'done'",
+        // Another shard only with another number for the change.
+        "UPDATE mcp_approvals SET target_shard_id = 'shard-3'",
+    ] {
+        refused(statement, never.clone()).await;
+    }
+    service
+        .batch_execute(
+            "UPDATE mcp_approvals SET target_shard_id = 'shard-3', change_id = gen_random_uuid();
+             INSERT INTO mcp_change_receipts (change_id, home_shard_id, approval_id, requested_by,
+                                              approved_by, tool, done)
+             SELECT change_id, 'shard-1', id, user_id, decided_by, tool, TRUE FROM mcp_approvals",
+        )
+        .await
+        .unwrap();
+    refused(
+        "INSERT INTO mcp_change_receipts (change_id, home_shard_id, approval_id, requested_by,
+                                          approved_by, tool, done, outcome)
+         SELECT change_id, 'shard-1', id, user_id, decided_by, tool, FALSE, 'x' FROM mcp_approvals",
+        SqlState::UNIQUE_VIOLATION,
+    )
+    .await;
+    for statement in [
+        "UPDATE mcp_change_receipts SET done = FALSE, outcome = 'x'",
+        "DELETE FROM mcp_change_receipts",
+    ] {
+        refused(statement, never.clone()).await;
+    }
+    // Old ones go after their period, but not a request that has no end yet.
+    owner
+        .batch_execute(
+            "UPDATE mcp_approvals SET created_at = created_at - INTERVAL '30 years',
+                                      expires_at = expires_at - INTERVAL '30 years';
+             UPDATE mcp_change_receipts SET created_at = created_at - INTERVAL '30 years'",
+        )
+        .await
+        .unwrap();
+    let forget = |table: &'static str| {
+        let service = &service;
+        async move {
+            let removed: i64 = service
+                .query_one("SELECT retention_forget_evidence($1, 100)", &[&table])
+                .await
+                .unwrap()
+                .get(0);
+            removed
+        }
+    };
+    assert_eq!(forget("mcp_approvals").await, 0);
+    service
+        .batch_execute("UPDATE mcp_approvals SET status = 'done', finished_at = now()")
+        .await
+        .unwrap();
+    for statement in [
+        "UPDATE mcp_approvals SET status = 'running'",
+        "UPDATE mcp_approvals SET status = 'failed'",
+        "UPDATE mcp_approvals SET finished_at = NULL",
+        "UPDATE mcp_approvals SET change_id = gen_random_uuid()",
+    ] {
+        refused(statement, never.clone()).await;
+    }
+    assert_eq!(forget("mcp_approvals").await, 1);
+    assert_eq!(forget("mcp_change_receipts").await, 1);
+}

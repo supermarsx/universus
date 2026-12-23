@@ -14,6 +14,7 @@ use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
 use crate::commands::run;
 use crate::figures;
 use crate::response::{error, not_implemented, ok, staff_error};
+use crate::routing::HomeShard;
 use crate::state::AppState;
 
 const READ: AdminPolicy = AdminPolicy::requires(Permission::MonitoringRead);
@@ -89,15 +90,62 @@ async fn dashboard(State(state): State<AppState>, Extension(staff): Extension<St
     }
 }
 
+/// Requests of assistants wait on the shards of those who asked, and staff of
+/// all shards may approve them. Without the answer of a shard it is not known
+/// how many do.
+async fn approvals_of_all_shards(
+    state: &AppState,
+    staff: &Staff,
+    home: &HomeShard,
+) -> (i64, Option<i64>) {
+    let (mut waiting, mut approvers) = (0, Some(0));
+    for shard in state.router.shards() {
+        let myself = (shard.shard_id() == home.shard_id).then_some(staff.access.user_id);
+        let counted = match state.router.usable(shard).await {
+            Ok(()) => shard
+                .database()
+                .mcp_waiting(&staff.access, myself)
+                .await
+                .map_err(|cause| cause.to_string()),
+            Err(cause) => Err(cause.to_string()),
+        };
+        match counted {
+            Ok((there, others)) => {
+                waiting += there;
+                approvers = approvers.map(|known| known + others);
+            }
+            Err(cause) => {
+                tracing::warn!(%cause, shard_id = %shard.shard_id(), "requests were not counted");
+                approvers = None;
+            }
+        }
+    }
+    (waiting, approvers)
+}
+
 /// How much waits for this person, and who they are.
-async fn waiting(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+async fn waiting(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    home: Option<Extension<HomeShard>>,
+) -> Response {
     if !staff.access.address_allowed {
         return error(StatusCode::FORBIDDEN, "address_not_allowed");
     }
     if let Some(step) = missing_step(&staff.access) {
         return error(StatusCode::FORBIDDEN, step);
     }
-    match state.database.staff_waiting(&staff.access).await {
+    let mut counted = state.database.staff_waiting(&staff.access).await;
+    if let (Ok(waiting), Some(Extension(home)), None) =
+        (&mut counted, home, state.router.only_shard())
+    {
+        if waiting.mcp_approvals.is_some() {
+            let (requests, others) = approvals_of_all_shards(&state, &staff, &home).await;
+            waiting.mcp_approvals = Some(requests);
+            waiting.other_approvers = others;
+        }
+    }
+    match counted {
         Ok(waiting) => ok(json!({
             "userId": staff.access.user_id,
             "cases": waiting.cases,

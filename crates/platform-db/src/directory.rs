@@ -533,6 +533,26 @@ impl ShardRouter {
         Ok(Some(shard.clone()))
     }
 
+    /// The same, asking the directory first. For a change that was wanted a while
+    /// ago: the universe may have moved since.
+    pub async fn shard_of_universe_now(
+        &self,
+        universe_id: i64,
+    ) -> DirectoryResult<Option<Arc<Shard>>> {
+        if self.only_shard().is_none() {
+            self.reload_placements().await?;
+        }
+        self.shard_of_universe(universe_id).await
+    }
+
+    /// The last known name of that shard, also while it does not answer.
+    pub fn last_shard_of_universe(&self, universe_id: i64) -> Option<String> {
+        match self.only_shard() {
+            Some(only) => Some(only.shard_id.clone()),
+            None => self.remembered(universe_id).map(|place| place.shard_id),
+        }
+    }
+
     /// The shard to ask for an account with this address. An unknown address
     /// gets a shard as well, always the same one: whoever tries it sees what
     /// they would see for an account there, also while that shard is stopped.

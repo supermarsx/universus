@@ -53,6 +53,9 @@ enum Reach {
 const HOME: &[&str] = &[
     "/api/admin/session",
     "/api/admin/session/activation",
+    // What one's own assistant asked for is where its token is.
+    "/api/admin/mcp/requests",
+    "/api/admin/mcp/requests/:id",
     "/api/admin/mcp/tokens",
     "/api/admin/mcp/tokens/:id",
 ];
@@ -86,6 +89,7 @@ const LISTS: &[&str] = &[
     "/api/admin/cases",
     "/api/admin/fleets/stuck",
     "/api/admin/maintenance",
+    "/api/admin/mcp/approvals",
     "/api/admin/mcp/calls",
     "/api/admin/orders/failed",
     "/api/admin/payments/orders",
@@ -398,7 +402,12 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
             site.all(request).await
         }
         // A number without its shard: never guess what is to be changed.
-        Reach::One if named.is_none() && request.method() != Method::GET => {
+        // Somebody approves what they read here, so that is no guess either.
+        Reach::One
+            if named.is_none()
+                && (request.method() != Method::GET
+                    || path.starts_with("/api/admin/mcp/approvals/")) =>
+        {
             error(StatusCode::CONFLICT, "shard_required")
         }
         Reach::List | Reach::One => {
@@ -417,6 +426,9 @@ mod tests {
         for (method, path, expected) in [
             (Method::GET, "/api/admin/session", Reach::Home),
             (Method::DELETE, "/api/admin/mcp/tokens/5", Reach::Home),
+            (Method::GET, "/api/admin/mcp/requests/5", Reach::Home),
+            (Method::GET, "/api/admin/mcp/approvals", Reach::List),
+            (Method::GET, "/api/admin/mcp/approvals/5", Reach::One),
             (Method::GET, "/api/admin/privacy/requests", Reach::Home),
             (
                 Method::PUT,

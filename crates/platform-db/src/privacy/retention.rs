@@ -660,13 +660,14 @@ async fn remove_rows(
             )
             .await?
             .get::<_, i64>(0) as u64),
-        "mcp_approvals" | "privacy_legal_holds" => Ok(transaction
+        "mcp_approvals" | "mcp_change_receipts" | "privacy_legal_holds" => Ok(transaction
             .query_one(
                 "SELECT retention_forget_evidence($1, $2)",
                 &[&rule.table, &(size as i32)],
             )
             .await?
-            .get::<_, i64>(0) as u64),
+            .get::<_, i64>(0)
+            as u64),
         "gdpr_requests" => remove_requests(transaction, rule, size).await,
         _ => transaction.execute(&rule.remove_sql(), &[&size]).await,
     }

@@ -197,6 +197,36 @@ impl Database {
         })
     }
 
+    /// Of one of several shards: how many requests of assistants wait there for
+    /// this person, and how many staff accounts there may approve them. `myself`
+    /// only where the account is: elsewhere that number is somebody else.
+    pub async fn mcp_waiting(
+        &self,
+        access: &StaffAccess,
+        myself: Option<i32>,
+    ) -> Result<(i64, i64), StaffError> {
+        let scope = access.scope(Permission::McpApprove);
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT (SELECT COUNT(*) FROM mcp_approvals
+                         WHERE status = 'waiting' AND expires_at > now()
+                           AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))) AS waiting,
+                        (SELECT COUNT(DISTINCT user_id) FROM staff_role_grants
+                         WHERE user_id IS DISTINCT FROM $2::INTEGER
+                           AND staff_can(user_id, $3, 'mcp:approve')) AS approvers",
+                &[
+                    &scope.as_ref().and_then(universes_of),
+                    &myself,
+                    &access.universe_id,
+                ],
+            )
+            .await?;
+        Ok((row.get("waiting"), row.get("approvers")))
+    }
+
     /// Counts only, and only what the roles show, so nothing private is read.
     pub async fn staff_waiting(&self, access: &StaffAccess) -> Result<StaffWaiting, StaffError> {
         let scope = |permission| {

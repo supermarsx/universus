@@ -766,6 +766,31 @@ scene('approvals', async () => {
   await other.act('approve');
   await other.send();
   check('and they can', await other.until("!document.querySelector('[data-act=\"approve\"]')") && await banned('Hugo') === 't', await other.text());
+
+  // Several servers (two_shards_postgres.rs tests the API). Here is one, so the names of the others are put into its answers.
+  const third = await request('Hugo', 'approve-0004', 'Spam once more');
+  const several = `(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);if(!/mcp\\/approvals/.test(String(a[0])))return r;const b=await r.json();
+    if(b.data?.approvals){b.data.approvals=b.data.approvals.flatMap(x=>[{...x,shardId:'shard-1',targetShardId:'shard-2',targetAnswers:false},{...x,shardId:'shard-2',targetShardId:'shard-2',status:'running'}]);b.data.unavailableShards=['shard-3']}
+    else if(b.data&&window.asRunning)Object.assign(b.data.approval??b.data,{status:'running',mayApprove:false});
+    return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`;
+  await page.open('/approvals');
+  await page.js(several);
+  await page.js("(()=>{const f=document.querySelector('form [name=status]').form;f.requestSubmit();return 1})()");
+  check('the requests of all servers are one list', await page.until("document.querySelectorAll('[data-list] tbody tr').length===2") && await page.says('shard-1') && await page.says('shard-2'), await page.text());
+  check('a server without an answer is named', await page.says('their entries are missing here: shard-3') && await page.says('Does not answer'), await page.text());
+  check('a change under way says so', await page.js("document.querySelector('[data-list] tbody').innerText.includes('Running')"), await page.text());
+  check('a number of another server is no link to a player', !await page.has('[data-list] tbody a[href*="players"]'));
+  check('the link says on which server the request is', await page.has(`[data-list] a[href$="/approvals?request=${third}&shard=shard-2"]`), await page.js("document.querySelector('[data-list]').innerHTML"));
+  await page.look('approvals of several servers');
+  await page.open(`/approvals?request=${third}&shard=shard-1`);
+  const named = (part) => page.requests.some((sent) => sent.url.includes(part) && Object.entries(sent.headers).some(([name, value]) => name.toLowerCase() === 'x-universus-shard' && value === 'shard-1'));
+  check('a request is read on its server', await page.says('Changes on') && named(`/mcp/approvals/${third}`), await page.text());
+  await page.js(`${several}&&(window.asRunning=true)`);
+  await page.act('approve');
+  await page.send();
+  check('the decision goes to the same server', named(`/mcp/approvals/${third}/approve`), page.requests.at(-1));
+  check('what is not confirmed is not called done', await page.until("!!document.querySelector('[data-running]')") && !await page.has('[data-act="approve"]') && !await page.says('Approved and carried out'), await page.text());
+  await page.look('approval under way');
   return undefined;
 });
 

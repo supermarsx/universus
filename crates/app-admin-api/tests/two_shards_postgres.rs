@@ -252,6 +252,40 @@ async fn staff_see_all_shards_and_change_the_one_they_name() {
     }
 }
 
+/// MCP-011: requests wait on the shard of whoever asked, and staff of every
+/// shard may approve them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_of_assistants_are_counted_on_all_shards() {
+    for with_dead_shard in [false, true] {
+        let site = Site::open(with_dead_shard).await;
+        let (_, token) = site.sign_in(0, "Boss", "superadmin").await;
+        let (asker, _) = site.sign_in(1, "Asker", "superadmin").await;
+        site.dbs[1]
+            .client()
+            .await
+            .execute(
+                "INSERT INTO mcp_approvals (universe_id, user_id, tool, permission, command_id,
+                                            arguments)
+                 VALUES (1, $1, 'ban_player', 'user:ban', 'command-1', '{}')",
+                &[&asker],
+            )
+            .await
+            .unwrap();
+        let (status, body) = site
+            .call(&token, "GET", "/api/admin/waiting", None, None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["mcpApprovals"], json!(1), "{body}");
+        // With a silent shard nobody can say that there is no one else.
+        let others = if with_dead_shard {
+            Value::Null
+        } else {
+            json!(1)
+        };
+        assert_eq!(body["data"]["otherApprovers"], others, "{body}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rights_are_those_of_the_home_shard() {
     let site = Site::open(false).await;

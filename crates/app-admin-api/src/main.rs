@@ -180,6 +180,7 @@ async fn serve() -> Result<()> {
         })
         .start()
         .map_err(anyhow::Error::msg)?;
+    tokio::spawn(app_admin_api::mcp_changes::watch(state.clone()));
     let app = platform_observability::http::observe(build_router(state));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
