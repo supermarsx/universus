@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 platform-tls = { path = "../platform-tls", features = ["redis"] }
+platform-observability = { path = "../platform-observability" }
 axum = { workspace = true, features = ["ws"] }
 futures-util = { version = "0.3", features = ["sink"] }
 platform-auth = { path = "../platform-auth" }
@@ -13,7 +14,6 @@ redis = { version = "0.27", default-features = false, features = ["tokio-comp"] 
 serde = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde_json = "1.0"
 platform-db = { path = "../platform-db" }
 

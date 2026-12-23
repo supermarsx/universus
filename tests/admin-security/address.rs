@@ -30,7 +30,16 @@ async fn fingerprint(
         .headers()
         .iter()
         .filter(|(name, _)| *name != "date")
-        .map(|(name, value)| (name.to_string(), hide(value.to_str().unwrap())))
+        .map(|(name, value)| {
+            let value = value.to_str().unwrap();
+            // Random for every request, so only its presence and form can tell anything.
+            if name == "x-request-id" {
+                let is_id = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+                assert!(value.len() == 32 && value.bytes().all(is_id), "{value}");
+                return (name.to_string(), "RANDOM".to_string());
+            }
+            (name.to_string(), hide(value))
+        })
         .collect();
     names.sort();
     (status, names, hide(&answer.text().await.unwrap()))

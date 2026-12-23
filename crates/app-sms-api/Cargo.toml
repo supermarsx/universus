@@ -4,13 +4,13 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+platform-observability = { path = "../platform-observability" }
 adapter-provider-sms = { path = "../adapter-provider-sms" }
 axum = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
 platform-messages = { path = "../platform-messages" }

@@ -44,7 +44,6 @@ const MAX_LINK_BODY_BYTES: usize = 64 * 1024;
 const STATIC_ROUTES: &[&str] = &[
     "/health",
     "/api/health",
-    "/metrics",
     "/ready",
     "/api/themes",
     "/api/themes/:id",
@@ -62,6 +61,10 @@ const STATIC_ROUTES: &[&str] = &[
 const LOGO_PATH: &str = "/api/alliances/:alliance_id/logo";
 
 pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Response {
+    let universe = request.extensions().get::<Claims>();
+    if let Some(universe_id) = universe.and_then(|claims| claims.universe_id) {
+        platform_observability::http::note_universe(universe_id);
+    }
     let Some(accounts) = request.extensions().get::<AccountRepository>().cloned() else {
         return next.run(request).await;
     };

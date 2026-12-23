@@ -15,6 +15,8 @@ use platform_db::{
     process_instance, Lease, MigrationStep, Shard, ShardMigrationRun, ShardMove, ShardMovePhase,
     ShardRouter, ShardServerUpsert, UniverseMover,
 };
+use platform_observability::work::{self, beat};
+use platform_observability::Figure;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -32,6 +34,13 @@ const MIGRATION_LEASE_TIME: Duration = Duration::from_secs(60);
 const MESSAGE_LEASE_SECONDS: i64 = 30;
 /// After this long without a word from the directory the service is not ready.
 const LONGEST_SILENCE: Duration = Duration::from_secs(60);
+/// Longer than a round of these loops takes. A loop that is silent for so long
+/// counts as stopped.
+const QUICK_ROUND: Duration = Duration::from_secs(180);
+const REGISTRY_ROUND: Duration = Duration::from_secs(600);
+/// A round holds a whole move, or all migrations that wait. How long a move takes
+/// is told by its own figures.
+const LONG_ROUND: Duration = Duration::from_secs(6 * 3_600);
 /// Of what the migration script printed, for staff.
 const ERROR_CHARACTERS: usize = 2_000;
 
@@ -108,35 +117,70 @@ impl ShardKeeper {
         let mut loops = JoinSet::new();
         for shard in self.shards.shards() {
             let (this, shard) = (self.clone(), shard.clone());
-            loops.spawn(repeat(stop.clone(), MEASURE_PAUSE, move || {
-                let (this, shard) = (this.clone(), shard.clone());
-                async move { this.measure(&shard).await }
-            }));
+            let name = format!("measure {}", shard.shard_id());
+            loops.spawn(repeat(
+                name,
+                QUICK_ROUND,
+                stop.clone(),
+                MEASURE_PAUSE,
+                move || {
+                    let (this, shard) = (this.clone(), shard.clone());
+                    async move { this.measure(&shard).await }
+                },
+            ));
         }
         if let Some(mover) = &self.mover {
             for shard in &self.shards.shards()[1..] {
                 let (this, mover, shard) = (self.clone(), mover.clone(), shard.clone());
-                loops.spawn(repeat(stop.clone(), COPY_PAUSE, move || {
-                    let (this, mover, shard) = (this.clone(), mover.clone(), shard.clone());
-                    async move { this.copy_common_tables(&mover, &shard).await }
-                }));
+                let name = format!("common tables of {}", shard.shard_id());
+                loops.spawn(repeat(
+                    name,
+                    QUICK_ROUND,
+                    stop.clone(),
+                    COPY_PAUSE,
+                    move || {
+                        let (this, mover, shard) = (this.clone(), mover.clone(), shard.clone());
+                        async move { this.copy_common_tables(&mover, &shard).await }
+                    },
+                ));
             }
             let (this, mover) = (self.clone(), mover.clone());
-            loops.spawn(repeat(stop.clone(), ORDER_PAUSE, move || {
-                let (this, mover) = (this.clone(), mover.clone());
-                async move { this.move_universes(&mover).await }
-            }));
+            let name = "moves".to_string();
+            loops.spawn(repeat(
+                name,
+                LONG_ROUND,
+                stop.clone(),
+                ORDER_PAUSE,
+                move || {
+                    let (this, mover) = (this.clone(), mover.clone());
+                    async move { this.move_universes(&mover).await }
+                },
+            ));
         }
         let this = self.clone();
-        loops.spawn(repeat(stop.clone(), ORDER_PAUSE, move || {
-            let this = this.clone();
-            async move { this.run_migrations().await }
-        }));
+        let name = "migrations".to_string();
+        loops.spawn(repeat(
+            name,
+            LONG_ROUND,
+            stop.clone(),
+            ORDER_PAUSE,
+            move || {
+                let this = this.clone();
+                async move { this.run_migrations().await }
+            },
+        ));
         let this = self.clone();
-        loops.spawn(repeat(stop.clone(), MESSAGE_PAUSE, move || {
-            let this = this.clone();
-            async move { this.look_after_registry().await }
-        }));
+        let name = "registry".to_string();
+        loops.spawn(repeat(
+            name,
+            REGISTRY_ROUND,
+            stop.clone(),
+            MESSAGE_PAUSE,
+            move || {
+                let this = this.clone();
+                async move { this.look_after_registry().await }
+            },
+        ));
         let mut stop = stop;
         let _ = stop.wait_for(|stopping| *stopping).await;
         // What was begun is safe to break off at any point.
@@ -249,7 +293,7 @@ impl ShardKeeper {
     // ----- Moves -----------------------------------------------------------
 
     async fn move_universes(&self, mover: &UniverseMover) {
-        match mover.work().await {
+        match work::run("moves", mover.work()).await {
             Ok(None) => self.note("moves", Ok(())),
             Ok(Some(ended)) => {
                 self.note("moves", Ok(()));
@@ -257,6 +301,55 @@ impl ShardKeeper {
             }
             Err(error) => self.note("moves", Err(error.to_string())),
         }
+    }
+
+    /// What Prometheus is told about the move under way, and about migrations that
+    /// failed. Nothing while the directory does not answer.
+    pub async fn figures(&self) -> Vec<Figure> {
+        let figure = |name, help, labels, value| Figure {
+            name,
+            help,
+            labels,
+            value,
+        };
+        let mut figures = Vec::new();
+        if let Ok(moves) = self.shards.universe_moves().await {
+            let open = moves.iter().find(|job| job.finished_at_unix.is_none());
+            figures.push(figure(
+                "universus_shard_moves_open",
+                "Universes that are moving to another shard",
+                Vec::new(),
+                f64::from(u8::from(open.is_some())),
+            ));
+            if let Some(job) = open {
+                let phase = || vec![("phase", job.phase.as_str().to_string())];
+                figures.push(figure(
+                    "universus_shard_move_phase_seconds",
+                    "Time since the move under way entered its phase",
+                    phase(),
+                    job.phase_seconds,
+                ));
+                figures.push(figure(
+                    "universus_shard_move_failures",
+                    "Attempts in a row at this phase of the move that failed",
+                    phase(),
+                    f64::from(job.failures),
+                ));
+            }
+        }
+        for shard in self.shards.shards() {
+            let shard_id = shard.shard_id();
+            if let Ok(runs) = self.shards.shard_migration_runs(shard_id).await {
+                let failed = runs.first().is_some_and(|run| run.state == "failed");
+                figures.push(figure(
+                    "universus_shard_migration_failed",
+                    "Whether the last migration that staff asked for failed",
+                    vec![("shard", shard_id.to_string())],
+                    f64::from(u8::from(failed)),
+                ));
+            }
+        }
+        figures
     }
 
     async fn report_move(&self, ended: &ShardMove) {
@@ -293,7 +386,7 @@ impl ShardKeeper {
     // ----- Migrations ------------------------------------------------------
 
     async fn run_migrations(&self) {
-        let result = self.next_migration().await;
+        let result = work::run("migrations", self.next_migration()).await;
         self.note("migrations", result);
     }
 
@@ -481,12 +574,18 @@ impl ShardKeeper {
 
 /// Again and again until `stop`. A round that panics is logged, and the next one
 /// follows.
-async fn repeat<F, Round>(mut stop: watch::Receiver<bool>, pause: Duration, round: F)
-where
+async fn repeat<F, Round>(
+    name: String,
+    longest_round: Duration,
+    mut stop: watch::Receiver<bool>,
+    pause: Duration,
+    round: F,
+) where
     F: Fn() -> Round,
     Round: Future<Output = ()> + Send + 'static,
 {
     while !*stop.borrow() {
+        beat(&name, longest_round);
         let mut running = JoinSet::new();
         running.spawn(round());
         if let Some(Err(error)) = running.join_next().await {

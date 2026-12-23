@@ -180,6 +180,20 @@ impl RateLimiter {
         self.redis.is_some()
     }
 
+    /// Whether the counts are shared at the moment, as far as they should be.
+    pub async fn answers(&self) -> Result<(), String> {
+        let Some(redis) = &self.redis else {
+            return Ok(());
+        };
+        redis
+            .run(
+                |mut link| async move { redis::cmd("PING").query_async::<String>(&mut link).await },
+            )
+            .await
+            .map(|_| ())
+            .ok_or_else(|| "Redis does not answer".to_string())
+    }
+
     /// Counts a call before it runs, so that simultaneous ones cannot exceed
     /// the limit together.
     pub async fn take(&self, key: &str, limit: Limit) -> Taken {

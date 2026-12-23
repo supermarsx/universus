@@ -27,6 +27,7 @@ mod mcp_commands;
 mod mcp_oauth;
 mod messaging;
 mod missiles;
+mod monitoring;
 mod moons;
 mod notifications;
 mod oauth;
@@ -41,7 +42,6 @@ mod recovery;
 mod reports;
 mod rips;
 mod scheduler_tasks;
-mod schema;
 mod shard_ops;
 mod shards;
 mod themes;
@@ -57,6 +57,7 @@ pub use gameplay::*;
 pub use leases::*;
 pub use live::*;
 pub use missiles::*;
+pub use monitoring::*;
 pub use moons::*;
 pub use notifications::*;
 pub use privacy::*;
@@ -119,8 +120,6 @@ pub use rbac::*;
 pub use recovery::*;
 #[allow(unused_imports)]
 pub use reports::*;
-#[allow(unused_imports)]
-pub use schema::*;
 #[allow(unused_imports)]
 pub use themes::*;
 

@@ -1,0 +1,297 @@
+# When somebody has to be told, and what that person can do.
+#
+# `meaning` says what is wrong for the players or the operator, `action` what to look
+# at first. Commands are for the folder with docker-compose.yml. The alerts about
+# backups are in backup-alerts.yml. tests/alerts.test.yml checks the rules.
+groups:
+  - name: services
+    rules:
+      - alert: ServiceDown
+        # No container answers. If one of several is gone, InstanceMissing tells; the old
+        # address of a replaced one also counts as gone for a while. Prometheus forgets a
+        # container whose name is gone, and then there is no `up` at all.
+        expr: |
+          max by (job) (up{job!~"backup|planet-pictures"}) == 0
+          or absent(up{job="rust-api-gateway"})
+          or absent(up{job="rust-web-frontend"})
+          or absent(up{job="rust-admin-web"})
+          or absent(up{job="rust-admin-api"})
+          or absent(up{job="rust-mcp-gateway"})
+          or absent(up{job="rust-bot-api"})
+          or absent(up{job="rust-bot-worker"})
+          or absent(up{job="rust-sms-api"})
+          or absent(up{job="rust-email-worker"})
+          or absent(up{job="rust-analytics-worker"})
+          or absent(up{job="rust-realtime-gateway"})
+          or absent(up{job="rust-notifications-worker"})
+          or absent(up{job="rust-chat-worker"})
+          or absent(up{job="rust-scheduler-worker"})
+          or absent(up{job="rust-privacy-worker"})
+          or absent(up{job="rust-planet-worker"})
+          or absent(up{job="rust-sharding-worker"})
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} does not run."
+          meaning: "What this service does is not done. Without rust-scheduler-worker the game stands still: no fleet arrives and no building is finished."
+          action: "docker compose ps {{ $labels.job }}, then docker compose logs --tail 100 {{ $labels.job }}. If it ended by itself, the last lines say why. Start it with docker compose up -d {{ $labels.job }}."
+      - alert: InstanceMissing
+        expr: |
+          count by (job) (up{job=~"rust-.*"} == 1)
+            < max_over_time(count by (job) (up{job=~"rust-.*"} == 1)[1h:15s])
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} runs in fewer containers than an hour ago."
+          meaning: "The others do the work, but there is less in reserve. After you reduced the number on purpose the alert ends within an hour."
+          action: "docker compose ps -a and the logs of the container that ended."
+      - alert: ServiceNotReady
+        expr: min by (job) (universus_ready) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} runs, but cannot do its work."
+          meaning: "Something it cannot do without is missing: the database, a database step, another service or its own loop."
+          action: "DependencyDown and LoopStopped name the reason, and so does docker compose logs {{ $labels.job }}. Repair that; the service recovers by itself."
+      - alert: DependencyDown
+        expr: min by (job, dependency) (universus_dependency_up{dependency!="schema"}) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} does not reach {{ $labels.dependency }}."
+          meaning: "Without the database nothing works. Without redis limits count per container and events reach players late. Without the broker analytics wait in the gateway."
+          action: "docker compose ps shows whether that service runs. If it does, look at its logs, its password and its connection limit."
+      - alert: DatabaseSchemaOld
+        expr: |
+          group by (job) (universus_dependency_up{dependency="schema"} == 0
+            and on (job, instance) universus_dependency_up{dependency="database"} == 1)
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} is newer than its database."
+          meaning: "Steps of the database are missing, so parts of the service would fail."
+          action: "docker compose run --rm database-migrate, and read what it says if it fails. Every shard needs it."
+      - alert: LoopStopped
+        expr: |
+          group by (job, loop) (
+            time() - universus_loop_last_seen_timestamp_seconds > universus_loop_stale_after_seconds)
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The loop {{ $labels.loop }} of {{ $labels.job }} hangs."
+          meaning: "The process runs, but this work of it is not done any more."
+          action: "Often it waits for a lock: SELECT pid, state, wait_event_type, query FROM pg_stat_activity WHERE state <> 'idle' shows who holds it. Otherwise docker compose restart {{ $labels.job }}; open work is taken up again."
+      - alert: ServerErrors
+        # Five a minute at least, so that one failed request at night wakes nobody.
+        expr: |
+          sum by (job) (rate(universus_http_requests_total{status=~"5..",route!~"/ready|/health"}[5m])) > 5 / 60
+          and sum by (job) (rate(universus_http_requests_total{status=~"5..",route!~"/ready|/health"}[5m]))
+            > 0.02 * sum by (job) (rate(universus_http_requests_total[5m]))
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} answers {{ $value | humanize }} requests a second with an error."
+          meaning: "More than two of a hundred requests fail, and players see it."
+          action: "docker compose logs {{ $labels.job }} and look for \"request failed\". The request_id of such a line finds the same request in the logs of the other services."
+      - alert: AnswersSlow
+        expr: |
+          histogram_quantile(0.95, sum by (job, le) (rate(universus_http_request_seconds_bucket[5m]))) > 1
+          and sum by (job) (rate(universus_http_request_seconds_count[5m])) > 5 / 60
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "One request in twenty to {{ $labels.job }} takes longer than {{ $value | humanizeDuration }}."
+          meaning: "The game feels slow."
+          action: "The dashboard \"Services\" shows which route. If all are slow, look at the database: its connections, long queries and the processor of the machine."
+  - name: work
+    rules:
+      - alert: GameWorkLate
+        expr: max by (shard, kind) (universus_work_late{kind=~"fleets|buildings|research|units|missiles"}) > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} {{ $labels.kind }} are late on {{ $labels.shard }}."
+          meaning: "Players see things that should have arrived or been finished more than a minute ago."
+          action: "If rust-scheduler-worker is down or its loop hangs, repair that. If WorkFails names the same kind, its logs say why the work fails. What is late is caught up in order; nothing is lost."
+      - alert: OtherWorkLate
+        expr: max by (shard, kind) (universus_work_late{kind!~"fleets|buildings|research|units|missiles"}) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} of {{ $labels.kind }} wait longer than they should on {{ $labels.shard }}."
+          meaning: "Mails, bots, privacy requests or payments are not handled in time. Refunds and payment notices are money of players."
+          action: "email: rust-email-worker, sms: rust-sms-api, privacy: rust-privacy-worker, bots: rust-bot-worker and rust-bot-api, all others: rust-scheduler-worker. Look at that service and its logs."
+      - alert: WorkFails
+        expr: max by (shard, kind) (universus_work_failing) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} of {{ $labels.kind }} fail again and again on {{ $labels.shard }}."
+          meaning: "It is tried again by itself, but has not worked for ten minutes."
+          action: "The logs of the service that does the work name the reason. The admin site shows single fleets, orders and deliveries."
+      - alert: WorkGivenUp
+        expr: max by (shard, kind) (universus_work_dead_last_hour) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} of {{ $labels.kind }} were given up in the last hour on {{ $labels.shard }}."
+          meaning: "Nobody tries these again by itself: a mail that is not sent, a privacy request that is not carried out."
+          action: "Find the reason in the logs, repair it, then start them again at the admin site (Deliveries, Privacy)."
+      - alert: JobFails
+        # Of several containers one that succeeds is enough.
+        expr: min by (job, task) (universus_job_failures_in_a_row) >= 2
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.task }} of {{ $labels.job }} has failed {{ $value }} times in a row."
+          meaning: "This work is not done at all."
+          action: "docker compose logs {{ $labels.job }}; every failed run has a line with the reason."
+      - alert: JobsStartLate
+        # Prometheus writes 5 as 5.0.
+        expr: |
+          sum by (job, task) (increase(universus_job_start_delay_seconds_count[5m]))
+            - sum by (job, task) (increase(universus_job_start_delay_seconds_bucket{le="5.0"}[5m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.task }} starts more than five seconds late."
+          meaning: "The scheduler does not keep up, so fleets and orders are late as well."
+          action: "The dashboard \"Game and work\" shows which job takes long. It holds up the others."
+      - alert: MessagesNotSent
+        # Each worker knows only how its own last attempt went.
+        expr: max by (channel) (universus_message_channel_ready) == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.channel }} cannot be sent."
+          meaning: "The provider refuses or does not answer, or the token of the service has expired. Players get no codes and no links. The messages wait and are sent later."
+          action: "The page Deliveries of the admin site names the reason. Check the state of the provider, the settings EMAIL_* or SMS_* and the token files. The alert ends with the next message that is sent."
+      - alert: AntiCheatBehind
+        expr: max by (shard) (universus_antiabuse_lag_seconds) > 1800
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The anti-cheat scan of {{ $labels.shard }} is {{ $value | humanizeDuration }} behind."
+          meaning: "New cheating is not found."
+          action: "docker compose logs rust-scheduler-worker and look for scheduler.anticheat."
+      - alert: RetentionBehind
+        expr: max by (shard) (universus_retention_age_seconds) > 26 * 3600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Old data of {{ $labels.shard }} was last deleted {{ $value | humanizeDuration }} ago."
+          meaning: "Personal data is kept longer than promised."
+          action: "docker compose logs rust-privacy-worker and look for retention."
+      - alert: PlanetPicturesFail
+        # They have failed three times already. The worker forgets an order after an hour
+        # in which nobody asked for the picture, so this must be told well before.
+        expr: max(universus_planet_images_failing) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} pictures of planets cannot be drawn."
+          meaning: "Players see a simple picture instead."
+          action: "docker compose logs rust-planet-worker names the pictures and the reason."
+  - name: payments
+    rules:
+      - alert: PaidNotCredited
+        expr: max by (shard) (universus_payment_orders_paid_not_credited) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} paid orders gave their player nothing on {{ $labels.shard }}."
+          meaning: "Somebody paid and has no Dark Matter."
+          action: "Open the order at the admin site under Payments; its history says what is missing. The scheduler tries again every minute."
+      - alert: PaymentDifferences
+        expr: max by (shard) (universus_payment_differences_open) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} differences to the payment gateways are open on {{ $labels.shard }}."
+          meaning: "Our books and those of a gateway do not agree."
+          action: "Compare each with the pages of the gateway and settle it at the admin site under Payments."
+      - alert: PaymentsNotCompared
+        expr: max by (shard) (universus_payment_reconciliation_age_seconds) > 26 * 3600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The books of {{ $labels.shard }} were last compared {{ $value | humanizeDuration }} ago."
+          meaning: "Lost or doubled payments are not noticed."
+          action: "docker compose logs rust-scheduler-worker and look for scheduler.payments. The reporting key of the gateway may have expired."
+      - alert: RefundFailed
+        expr: max by (shard) (universus_payment_refunds_failed) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value }} refunds did not reach their player on {{ $labels.shard }}."
+          meaning: "The gateway refused to pay the money back."
+          action: "Pay it back at the pages of the gateway, and note it at the order at the admin site."
+      - alert: PaymentNoticesRefused
+        # Strangers send rubbish now and then; a wrong secret refuses every notice.
+        expr: |
+          sum by (provider) (increase(universus_payment_webhooks_total{result="refused"}[15m])) >= 5
+          or sum by (provider) (increase(universus_payment_webhooks_total{result="failed"}[15m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Notices of {{ $labels.provider }} are not taken."
+          meaning: "Paid orders are credited only when the scheduler asks the gateway itself, which is later. If the secret is right, somebody tries to forge payments."
+          action: "Compare the webhook secret in the settings with the one at the gateway. The gateway sends the notices again by itself."
+  - name: data
+    rules:
+      - alert: ShardDown
+        expr: max by (shard) (universus_shard_up) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The database {{ $labels.shard }} does not answer."
+          meaning: "The universes in it cannot be played, and none of the other alerts sees what is wrong there."
+          action: "docker compose ps database and its logs. Is the disk full, or are all connections taken? How to restore is in docs/DEPLOYMENT.md, \"Backups\"."
+      - alert: ShardMoveStuck
+        # Copying takes as long as the universe is large, and nobody waits for it. From
+        # then on its players see maintenance.
+        expr: |
+          max by (phase) (universus_shard_move_phase_seconds{phase!="copying"}) > 300
+          or max by (phase) (universus_shard_move_failures) >= 3
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The move of a universe to another shard does not get on: {{ $labels.phase }}."
+          meaning: "While it is not copying, the players of that universe are locked out. Nothing is lost; the move goes on by itself once the cause is gone."
+          action: "The page Shards of the admin site shows the error and can cancel the move until the universe has left. docker compose logs rust-sharding-worker names the shard that does not answer."
+      - alert: ShardMigrationFailed
+        expr: max by (shard) (universus_shard_migration_failed) == 1
+        labels: {severity: warning}
+        annotations:
+          summary: "The migrations of {{ $labels.shard }} have failed."
+          meaning: "The step that failed changed nothing, but this shard is behind the others."
+          action: "The page Shards of the admin site shows what the script said. Repair that and start the migrations there again."
+      - alert: DatabaseConnectionsScarce
+        expr: max by (shard) (universus_database_connections) > 0.85 * max by (shard) (universus_database_connections_limit)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} connections to {{ $labels.shard }} are open, close to the limit."
+          meaning: "Soon services will be refused."
+          action: "SELECT usename, application_name, count(*) FROM pg_stat_activity GROUP BY 1, 2 shows who has them. Every container of ours opens 16 at most. Raise max_connections or run fewer containers."
+      - alert: ConnectionsAwaited
+        expr: max by (job) (universus_db_pool_waiting) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Requests of {{ $labels.job }} wait for a connection to the database."
+          meaning: "All connections of this service are busy, so everything in it is slow."
+          action: "Look for long queries in pg_stat_activity. If there are none, a second container helps, see docker-compose.scale.yml."
+      - alert: DiskFillsUp
+        expr: node_filesystem_avail_bytes{mountpoint=~"/data/.*"} < 0.15 * node_filesystem_size_bytes{mountpoint=~"/data/.*"}
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The disk under {{ $labels.mountpoint }} has {{ $value | humanize1024 }}B left."
+          meaning: "With a full disk the database stops and the game with it."
+          action: "Make room or enlarge the disk now. Never delete files in the folder of the database. An archive that does not take the changes fills it too, see ArchiveBehind."
+  - name: monitoring
+    rules:
+      - alert: AlertsNotDelivered
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Alerts do not reach their destination by {{ $labels.integration }}."
+          meaning: "You see this only here."
+          action: "Check ALERT_WEBHOOK_URL or ALERT_EMAIL_TO and ALERT_SMTP_*; docker compose logs alertmanager names the reason."

@@ -109,8 +109,9 @@ pub struct ShardMove {
     pub requested_at_unix: i64,
     pub updated_at_unix: i64,
     pub finished_at_unix: Option<i64>,
+    /// Since the phase began.
+    pub phase_seconds: f64,
     state_before: Option<String>,
-    phase_seconds: f64,
 }
 
 fn read_move(row: &Row) -> Result<ShardMove, MoveError> {

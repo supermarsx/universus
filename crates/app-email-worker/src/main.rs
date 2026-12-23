@@ -98,6 +98,7 @@ async fn run() -> Result<(), String> {
         )
     });
     let mut stop = platform_messages::shutdown_signal();
+    shards.monitor().start()?;
     let sending = {
         let (shards, dispatchers, stop) = (shards.clone(), Arc::clone(&dispatchers), stop.clone());
         tokio::spawn(async move { run_dispatchers(&shards, &dispatchers, stop).await })

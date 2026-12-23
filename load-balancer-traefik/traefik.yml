@@ -1,45 +1,64 @@
-# Traefik v3 configuration for Universus Monorepo
-# See https://doc.traefik.io/traefik/
+# Static settings of the load balancer in docker-compose.scale.yml.
+# https://doc.traefik.io/traefik/
 
 entryPoints:
-  web:
-    address: ":80"
-  websecure:
-    address: ":443"
+  # The site on the common ports, for a machine that players reach directly.
+  http: {address: ":80"}
+  https: {address: ":443"}
+  # Each service on its own port, as without the load balancer.
+  web: {address: ":3005"}
+  admin-web: {address: ":3006"}
+  api: {address: ":3000"}
+  admin-api: {address: ":3001"}
+  bot-api: {address: ":4001"}
+  sms-api: {address: ":3003"}
+  realtime: {address: ":4004"}
+  mcp: {address: ":3020"}
+  mcp-staff: {address: ":3021"}
+  ping: {address: "127.0.0.1:8082"}
 
 providers:
-  docker:
-    exposedByDefault: false
   file:
     filename: /etc/traefik/dynamic.yml
-    watch: true
 
-api:
-  dashboard: true
-  insecure: false
+ping:
+  entryPoint: ping
 
-entryPoints:
-  web:
-    address: ":80"
-  websecure:
-    address: ":443"
-  traefik:
-    address: ":8080"
+serversTransport:
+  forwardingTimeouts:
+    dialTimeout: 3s
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
 
 log:
   level: INFO
+  format: json
 
-# Without paths: the address of the admin site is a secret and may be one.
+# Only what failed, and without paths, addresses and headers: the address of the
+# admin site is a secret and a path may be one. The services log every request.
 accessLog:
+  format: json
+  filters:
+    statusCodes: ["500-599"]
   fields:
+    defaultMode: drop
     names:
-      RequestPath: drop
-      RequestLine: drop
+      time: keep
+      ServiceName: keep
+      ServiceAddr: keep
+      DownstreamStatus: keep
+      OriginStatus: keep
+      Duration: keep
+      RetryAttempts: keep
+    headers:
+      defaultMode: drop
 
+# Used only when SITE_HOST is set. ACME_EMAIL is the address for Let's Encrypt.
 certificatesResolvers:
   letsencrypt:
     acme:
-      email: "admin@example.com"
-      storage: acme.json
+      storage: /certificates/acme.json
       httpChallenge:
-        entryPoint: web
+        entryPoint: http

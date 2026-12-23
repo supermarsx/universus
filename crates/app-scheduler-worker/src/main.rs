@@ -4,6 +4,7 @@ mod shards;
 use jobs::{active_jobs, process_task, JobContext, JOBS};
 use platform_consensus::LeaseCoordinator;
 use platform_db::{process_instance, Database, ScheduledTaskRow, Shard, ShardRouter};
+use platform_observability::work;
 use platform_scheduler::{JobConfig, JobHandler, JobKind, Scheduler};
 use platform_sharding::{ShardConfig, ShardingCatalog};
 use platform_tenant_routing::{TenantRouteConfig, TenantRouter, TenantRoutingDecision};
@@ -17,6 +18,8 @@ use tokio::time::{sleep, sleep_until, Duration, Instant};
 const SERVICE_NAME: &str = "app-scheduler-worker";
 /// Overdue tasks that one run of a job makes up for.
 const TASKS_PER_TICK: usize = 16;
+/// A lane that starts no job for this long hangs. Longer than any job takes.
+const LANE_LIMIT: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 struct SchedulerProcessingConfig {
@@ -30,6 +33,8 @@ struct SchedulerProcessingConfig {
     retry_delay_secs: i64,
     max_attempts: i32,
     job_time_limit: Duration,
+    /// The shard in the figures, if there are several.
+    counted_as: Option<String>,
     /// What this lane does. Tasks of other types are left to their lane.
     task_types: Vec<&'static str>,
 }
@@ -161,6 +166,7 @@ async fn main() -> Result<(), String> {
                 .join("; "))
         };
     }
+    shards.monitor().start()?;
     // Kept until the end of the process: without a sender the work would stop.
     let (_running, stop) = watch::channel(false);
     shards
@@ -198,6 +204,7 @@ impl ShardWork {
             retry_delay_secs: self.retry_delay_secs,
             max_attempts: self.max_attempts,
             job_time_limit: self.job_time_limit,
+            counted_as: work::current_shard(),
             task_types: jobs.iter().map(|job| job.task_type).collect(),
         };
         Lane::new(self.runtime_max_inflight, route, processing, jobs).await
@@ -221,7 +228,8 @@ impl ShardWork {
                 self.lane(&shard, game),
                 self.lane(&shard, beside)
             )?;
-            tokio::try_join!(fleets.run(), game.run(), beside.run()).map(|_| ())
+            tokio::try_join!(fleets.run("fleets"), game.run("game"), beside.run("beside"))
+                .map(|_| ())
         };
         if let Err(error) = lanes.await {
             tracing::error!(service = SERVICE_NAME, %error, "no jobs run for this shard");
@@ -303,7 +311,7 @@ impl Lane {
     }
 
     /// Always the job that has been due the longest.
-    async fn run(self) -> Result<(), String> {
+    async fn run(self, name: &str) -> Result<(), String> {
         let job_count = self.jobs.len();
         let start = Instant::now();
         let mut due = self
@@ -315,7 +323,9 @@ impl Lane {
             let Some((at, job)) = due.iter_mut().min_by_key(|(at, _)| *at) else {
                 return Err("the scheduler has no jobs".to_string());
             };
+            work::beat(name, LANE_LIMIT);
             sleep_until(*at).await;
+            work::started_late_by(job.task_type, at.elapsed());
             let since_1970 = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
@@ -425,13 +435,15 @@ async fn register_scheduler_job(
             let (done_tx, done_rx) = oneshot::channel::<Result<(), String>>();
             runtime
                 .spawn_tenant_task(context, async move {
-                    let result = enqueue_and_process_tick(
+                    let tick = enqueue_and_process_tick(
                         &processing,
                         &task_type,
                         job.cadence_secs,
                         &tick_route,
-                    )
-                    .await;
+                    );
+                    let result =
+                        work::on_shard(processing.counted_as.clone(), work::run(&task_type, tick))
+                            .await;
                     let runtime_result = result
                         .as_ref()
                         .map(|_| ())
@@ -839,6 +851,7 @@ mod tests {
             lease_secs: 30,
             retry_delay_secs: 1,
             max_attempts: 3,
+            counted_as: None,
             job_time_limit: Duration::from_secs(60),
             task_types: Vec::new(),
         }

@@ -8,6 +8,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use platform_auth::{AuthConfig, TrustedProxies, FORWARDED_FOR_HEADER};
+use platform_observability::http::Route;
 
 use crate::address::SiteAddress;
 use crate::guard::{add_headers, SiteUrl};
@@ -140,6 +141,26 @@ impl AdminSite {
         self.0.address.is_known()
     }
 
+    pub(crate) async fn admin_api_answers(&self) -> Result<(), String> {
+        self.probe(&self.0.config.admin_api_url).await
+    }
+
+    pub(crate) async fn gateway_answers(&self) -> Result<(), String> {
+        self.probe(&self.0.config.gateway_url).await
+    }
+
+    async fn probe(&self, address: &str) -> Result<(), String> {
+        self.0
+            .client
+            .get(format!("{address}/ready"))
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map(|_| ())
+            .map_err(|error| error.without_url().to_string())
+    }
+
     /// Answers a request for the admin site. Any other comes back unchanged,
     /// and so does one that names the address but was sent by another site.
     pub async fn handle(&self, request: Request<Body>) -> Result<Response, Request<Body>> {
@@ -174,6 +195,8 @@ impl AdminSite {
             }
         };
         add_headers(&mut response, site.config.site_url.https());
+        // The path holds the secret, and the router does not know these pages.
+        response.extensions_mut().insert(Route("admin site"));
         Ok(response)
     }
 }

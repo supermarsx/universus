@@ -119,6 +119,8 @@ impl PlanetWorker {
     pub async fn run(self: &Arc<Self>, mut stop: watch::Receiver<bool>) -> Result<(), String> {
         let mut clean_at = Instant::now();
         while !*stop.borrow() {
+            // Longer than one drawing may take.
+            platform_observability::work::beat("pictures", Duration::from_secs(400));
             if Instant::now() >= clean_at {
                 clean_at = Instant::now() + CLEAN_EVERY;
                 match self

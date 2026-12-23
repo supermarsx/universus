@@ -15,9 +15,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_chat_worker::run_cleanup_cycle;
 use platform_db::{Shard, ShardRouter};
+use platform_observability::work::{beat, run};
 use tokio::sync::watch;
 
 const SERVICE_NAME: &str = "app-chat-worker";
+const LOOP: &str = "chat_cleanup";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -40,6 +42,11 @@ async fn main() -> ExitCode {
         "chat cleanup worker started"
     );
 
+    if !run_once {
+        if let Err(error) = shards.monitor().start() {
+            return fail(&error);
+        }
+    }
     let worker = Worker { realtime_url };
     if run_once {
         let failures = shards
@@ -63,11 +70,14 @@ async fn main() -> ExitCode {
         let _ = stopping.send(true);
     });
     let interval = Duration::from_secs(u64::from(interval_secs));
+    // Two missed cycles, and time for one that takes long.
+    let stale_after = interval * 2 + Duration::from_secs(600);
     shards
         .run_per_shard(stop, move |shard, mut stop| {
             let worker = worker.clone();
             async move {
                 while !*stop.borrow() {
+                    beat(LOOP, stale_after);
                     // What went wrong is in the log; the next cycle tries again.
                     let _ = worker.cycle(&shard).await;
                     let _ = tokio::time::timeout(interval, stop.wait_for(|stop| *stop)).await;
@@ -86,7 +96,7 @@ struct Worker {
 
 impl Worker {
     async fn cycle(&self, shard: &Shard) -> Result<(), String> {
-        let cycle = run_cleanup_cycle(shard.database(), now_unix()).await;
+        let cycle = run(LOOP, run_cleanup_cycle(shard.database(), now_unix())).await;
         let (event_type, payload) = match &cycle {
             Ok(result) => {
                 tracing::info!(

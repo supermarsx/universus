@@ -103,6 +103,10 @@ impl Shards {
 
     /// The migrations run on the server of the second shard, which has `psql`.
     pub fn worker(&self, health_port: u16) -> Program {
+        self.measured_worker(health_port, free_port())
+    }
+
+    pub fn measured_worker(&self, health_port: u16, metrics_port: u16) -> Program {
         let url = |shard: usize| self.dbs[shard].connection_url();
         let container = self.dbs[1].server().container_name();
         let command = format!(
@@ -125,6 +129,7 @@ impl Shards {
                 .env("MIGRATION_COMMAND", command)
                 .env("MIGRATION_SQL_DIR", &self.steps)
                 .env("SHARDING_WORKER_HEALTH_PORT", health_port.to_string())
+                .env("METRICS_PORT", metrics_port.to_string())
                 .env("RUST_LOG", "info")
                 .env_remove("REALTIME_GATEWAY_URL")
                 .stdout(Stdio::inherit())

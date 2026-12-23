@@ -17,7 +17,7 @@ use axum::response::Response;
 use axum::routing::any;
 use axum::Router;
 
-use crate::proxy::{proxy_error, status_of, upstream_failure, REQUEST_TIMEOUT};
+use crate::proxy::{proxy_error, status_of, traced, upstream_failure, REQUEST_TIMEOUT};
 use crate::session::client_address;
 use crate::AppState;
 
@@ -80,7 +80,7 @@ async fn relay(
         Ok(method) => method,
         Err(_) => return proxy_error(StatusCode::METHOD_NOT_ALLOWED, "Invalid method"),
     };
-    let mut request = state.http_client.request(method, format!("{gateway}{uri}"));
+    let mut request = traced(state.http_client.request(method, format!("{gateway}{uri}")));
     for (name, value) in &headers {
         if REQUEST_HEADERS.contains(name) || is_of_mcp(name.as_str()) {
             request = request.header(name.as_str(), value.as_bytes());
@@ -95,8 +95,9 @@ async fn relay(
     let mut upstream = match sent {
         Ok(Ok(upstream)) => upstream,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "MCP server cannot be reached");
-            return upstream_failure(&error);
+            let failure = upstream_failure(&error);
+            tracing::warn!(error = %error.without_url(), "MCP server cannot be reached");
+            return failure;
         }
         Err(_) => return proxy_error(StatusCode::GATEWAY_TIMEOUT, "The MCP server did not answer"),
     };
@@ -124,7 +125,7 @@ async fn relay(
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    tracing::warn!(%error, "an answer of the MCP server broke off");
+                    tracing::warn!(error = %error.without_url(), "an answer of the MCP server broke off");
                     sender.abort();
                     break;
                 }

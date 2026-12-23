@@ -44,6 +44,7 @@ async fn run() -> Result<(), String> {
         port_from_env("PLANET_WORKER_HEALTH_PORT", DEFAULT_PORT)?,
     ));
     tracing::info!(threads = settings.threads, %address, "planet worker started");
+    database.monitor().start()?;
     let worker = PlanetWorker::new(database, settings);
     let server = axum::Server::try_bind(&address)
         .map_err(|error| error.to_string())?

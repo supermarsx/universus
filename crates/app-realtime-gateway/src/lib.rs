@@ -6,6 +6,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use platform_observability::{Figure, Monitor};
 use serde::Serialize;
 
 mod bridge;
@@ -351,7 +352,7 @@ pub fn listen_port(default_port: u16) -> u16 {
 }
 
 pub async fn serve() {
-    tracing_subscriber::fmt::init();
+    platform_observability::init(SERVICE_NAME);
 
     platform_auth::AuthConfig::from_env()
         .validate_runtime()
@@ -361,14 +362,69 @@ pub async fn serve() {
     let state = app_state_from_env()
         .await
         .expect("invalid realtime transport configuration");
-    let app = app_with_state(state);
+    monitor(&state).start().expect("invalid METRICS_PORT");
+    let app = platform_observability::http::observe(app_with_state(state));
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     axum::Server::bind(&addr)
         .serve(app.into_make_service())
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .expect("server failed");
+}
+
+/// What players are told comes from the database, so only that is needed. Without
+/// Redis the reports of workers reach one instance only. With several shards the
+/// players of one still have their events when another is gone.
+fn monitor(state: &AppState) -> Monitor {
+    let monitor = match &state.shards {
+        Some(shards) => shards.monitor(),
+        None => Monitor::new(),
+    };
+    let (journal, journals) = (state.clone(), state.clone());
+    let (bus, sockets) = (state.clone(), state.clone());
+    let gone = |present: bool, what: &str| present.then_some(()).ok_or_else(|| what.to_string());
+    monitor
+        .needs("journal", move || {
+            let (shards, live) = journal.live_journals();
+            async move { gone(shards == 0 || live > 0, "no journal of live events is read") }
+        })
+        .uses("journals of all shards", move || {
+            let (shards, live) = journals.live_journals();
+            async move { gone(live == shards, "a journal of live events is not read") }
+        })
+        .uses("redis", move || {
+            let ready = bus.runtime.bus_is_ready();
+            async move { gone(ready, "Redis does not answer") }
+        })
+        .figures(move || {
+            let runtime = &sockets.runtime;
+            let figures = [
+                (
+                    "universus_sockets_open",
+                    "Open connections of players",
+                    runtime.active_connections() as f64,
+                ),
+                (
+                    "universus_socket_events_dropped",
+                    "Events not delivered since the start, because the player was too slow",
+                    runtime.dropped_events() as f64,
+                ),
+                (
+                    "universus_sockets_closed_as_too_slow",
+                    "Connections closed since the start, because the player was too slow",
+                    runtime.backpressure_disconnects() as f64,
+                ),
+            ]
+            .map(|(name, help, value)| Figure {
+                name,
+                help,
+                labels: Vec::new(),
+                value,
+            });
+            async move { figures.to_vec() }
+        })
 }
 
 async fn health() -> Json<ServiceStatus> {

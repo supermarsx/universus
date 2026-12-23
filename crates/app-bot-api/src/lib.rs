@@ -294,14 +294,16 @@ pub fn listen_port(default_port: u16) -> u16 {
 }
 
 pub async fn serve() -> Result<(), String> {
-    tracing_subscriber::fmt::init();
+    platform_observability::init(SERVICE_NAME);
     let shards = ShardRouter::from_environment()?;
     shards.announce(SERVICE_NAME);
-    let app = build_router_with(Some(shards));
+    shards.monitor().start()?;
+    let app = platform_observability::http::observe(build_router_with(Some(shards)));
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
     axum::Server::bind(&addr)
         .serve(app.into_make_service())
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .map_err(|error| error.to_string())
 }

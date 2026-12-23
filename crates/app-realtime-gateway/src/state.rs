@@ -91,6 +91,15 @@ impl AppState {
         })
     }
 
+    /// How many shards there are, and how many of them have a live journal.
+    pub(crate) fn live_journals(&self) -> (usize, usize) {
+        let shards = self.shards.iter().flat_map(|shards| shards.shards());
+        let live = shards
+            .clone()
+            .filter(|shard| self.journal_is_live(Some(shard)));
+        (shards.count(), live.count())
+    }
+
     /// Where the sessions of a token are. A token without a universe is one of a
     /// service or from before there were shards. `None` without a database, and
     /// if there is no such universe.

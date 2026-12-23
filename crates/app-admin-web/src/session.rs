@@ -4,6 +4,7 @@
 use axum::http::header::COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
 use platform_auth::{cookie_value, validate_token, Permission, FORWARDED_FOR_HEADER, STAFF_COOKIE};
+use platform_observability::http::{request_id, REQUEST_ID_HEADER};
 use serde::Deserialize;
 
 use crate::site::{Inner, Visit};
@@ -110,6 +111,9 @@ pub(crate) async fn visitor(site: &Inner, visit: &Visit) -> Visitor {
         .get(format!("{}/api/admin/session", site.config.admin_api_url))
         .timeout(TIMEOUT)
         .bearer_auth(token);
+    if let Some(id) = request_id() {
+        request = request.header(REQUEST_ID_HEADER, id);
+    }
     if let Some(address) = &visit.client_address {
         request = request.header(FORWARDED_FOR_HEADER, address);
     }

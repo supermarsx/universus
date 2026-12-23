@@ -13,6 +13,7 @@
 //! - `SERVER_ENDPOINT`, `SERVER_REGION`, `SERVER_MAX_CAPACITY`: for the registry
 //!   of servers, which gets an entry for every shard
 //! - `SHARD_STALE_AFTER_SECS` (default 120)
+//! - `METRICS_PORT`: opens `/metrics` for Prometheus, never to be published
 //! - `REALTIME_GATEWAY_URL`: where moves and migrations are announced
 
 use std::net::SocketAddr;
@@ -64,7 +65,17 @@ async fn run() -> Result<(), String> {
     }
     shards.announce(SERVICE_NAME);
     let (stop, stopped) = watch::channel(false);
+    let directory = shards.directory().clone();
     let keeper = ShardKeeper::new(shards, mover, settings)?;
+    // Only the directory: with a shard that does not answer the work goes on.
+    let measured = Arc::clone(&keeper);
+    directory
+        .monitor()
+        .figures(move || {
+            let keeper = Arc::clone(&measured);
+            async move { keeper.figures().await }
+        })
+        .start()?;
     let address = SocketAddr::from(([0, 0, 0, 0], port));
     let server = axum::Server::try_bind(&address)
         .map_err(|error| format!("port {port}: {error}"))?

@@ -74,6 +74,16 @@ impl ShardRouter {
 }
 
 impl ShardRouter {
+    /// What a service with these databases depends on. With several shards the
+    /// work goes on when one of them stops, so only the directory is needed; the
+    /// state of the shards is told by the admin API.
+    pub fn monitor(&self) -> platform_observability::Monitor {
+        match self.only_shard() {
+            Some(shard) => shard.database().monitor(),
+            None => self.directory().monitor(),
+        }
+    }
+
     /// Tells every shard, for as long as the process runs, that this copy of a
     /// service works there. Staff see it with the shards (SHD-015).
     pub fn announce(&self, service: &'static str) {
@@ -111,8 +121,13 @@ async fn serve<F, Work>(
                     tracing::info!("the shard is back");
                     reported = false;
                 }
+                let several = router.only_shard().is_none();
                 let running = tokio::spawn(
-                    work(shard.clone(), stop.clone()).instrument(tracing::Span::current()),
+                    platform_observability::work::on_shard(
+                        several.then(|| shard.shard_id().to_string()),
+                        work(shard.clone(), stop.clone()),
+                    )
+                    .instrument(tracing::Span::current()),
                 );
                 match running.await {
                     Ok(()) => return,

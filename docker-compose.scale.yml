@@ -1,0 +1,314 @@
+# Two containers of every service behind a load balancer:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build
+#
+# If one container of a service ends, the other goes on, and
+# scripts/deploy/staging.ps1 replaces them one after the other while the game runs.
+# See load-balancer-traefik/README.md.
+#
+# Each container can be reached by a name of its own (rust-api-gateway-1, -2) and
+# by the common one, which gives the addresses of both. PostgreSQL, Redis,
+# RabbitMQ and rust-sharding-worker stay single. The last one only moves universes
+# and measures the databases, which can wait until it is back.
+
+services:
+  load-balancer:
+    # Reads two files. It gets no access to Docker, which would be access to the
+    # whole machine.
+    image: traefik:v3.3.7@sha256:2cd5cc75530c8d07ae0587c743d23eb30cae2436d07017a5ff78498b1a43d09f
+    container_name: universus_load_balancer
+    read_only: true
+    cap_drop: [ALL]
+    # Ports below 1024.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "5"}
+    environment:
+      SITE_HOST: ${SITE_HOST:-}
+      TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./load-balancer-traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./load-balancer-traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - load_balancer_certificates:/certificates
+    # The same ports as without it.
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${WEB_PORT:-8080}:3005"
+      - "${API_PORT:-3300}:3000"
+      - "${BOT_PORT:-4301}:4001"
+      - "127.0.0.1:${ADMIN_PORT:-4302}:3001"
+      - "${SMS_PORT:-4303}:3003"
+      - "${REALTIME_PORT:-4304}:4004"
+      - "${ADMIN_WEB_BIND:-127.0.0.1}:${ADMIN_WEB_PORT:-4305}:3006"
+      - "127.0.0.1:${MCP_PORT:-3020}:3020"
+      - "127.0.0.1:${MCP_STAFF_PORT:-3021}:3021"
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  database:
+    # Every container of ours opens 16 connections at most, and most stay open. The
+    # usual limit of 100 is nearly reached with two of each.
+    command: ["-c", "max_connections=300"]
+
+  rust-api-gateway:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,load-balancer
+    networks:
+      default:
+        aliases: [rust-api-gateway-1]
+  rust-api-gateway-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-api-gateway
+    container_name: universus_rust_api_gateway_2
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,load-balancer
+    networks:
+      default:
+        aliases: [rust-api-gateway, rust-api-gateway-2]
+
+  rust-web-frontend:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: load-balancer,${TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-web-frontend-1]
+  rust-web-frontend-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-web-frontend
+    container_name: universus_rust_web_frontend_2
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: load-balancer,${TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-web-frontend, rust-web-frontend-2]
+
+  rust-admin-web:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: load-balancer,${TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-admin-web-1]
+  rust-admin-web-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-admin-web
+    container_name: universus_rust_admin_web_2
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: load-balancer,${TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-admin-web, rust-admin-web-2]
+
+  rust-admin-api:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,load-balancer,${ADMIN_TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-admin-api-1]
+  rust-admin-api-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-admin-api
+    container_name: universus_rust_admin_api_2
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,load-balancer,${ADMIN_TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-admin-api, rust-admin-api-2]
+
+  rust-mcp-gateway:
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,load-balancer,${MCP_TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-mcp-gateway-1]
+  rust-mcp-gateway-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-mcp-gateway
+    container_name: universus_rust_mcp_gateway_2
+    ports: !reset []
+    environment:
+      TRUSTED_PROXIES: rust-web-frontend,load-balancer,${MCP_TRUSTED_PROXIES:-}
+    networks:
+      default:
+        aliases: [rust-mcp-gateway, rust-mcp-gateway-2]
+
+  rust-bot-api:
+    ports: !reset []
+    networks:
+      default:
+        aliases: [rust-bot-api-1]
+  rust-bot-api-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-bot-api
+    container_name: universus_rust_bot_api_2
+    ports: !reset []
+    networks:
+      default:
+        aliases: [rust-bot-api, rust-bot-api-2]
+
+  rust-realtime-gateway:
+    ports: !reset []
+    networks:
+      default:
+        aliases: [rust-realtime-gateway-1]
+  rust-realtime-gateway-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-realtime-gateway
+    container_name: universus_rust_realtime_gateway_2
+    ports: !reset []
+    networks:
+      default:
+        aliases: [rust-realtime-gateway, rust-realtime-gateway-2]
+
+  rust-sms-api:
+    ports: !reset []
+    networks:
+      default:
+        aliases: [rust-sms-api-1]
+  rust-sms-api-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-sms-api
+    container_name: universus_rust_sms_api_2
+    ports: !reset []
+    environment:
+      SMS_DISPATCH_WORKER_ID: sms-worker-2
+    networks:
+      default:
+        aliases: [rust-sms-api, rust-sms-api-2]
+
+  rust-bot-worker:
+    networks:
+      default:
+        aliases: [rust-bot-worker-1]
+  rust-bot-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-bot-worker
+    container_name: universus_rust_bot_worker_2
+    networks:
+      default:
+        aliases: [rust-bot-worker, rust-bot-worker-2]
+
+  rust-email-worker:
+    networks:
+      default:
+        aliases: [rust-email-worker-1]
+  rust-email-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-email-worker
+    container_name: universus_rust_email_worker_2
+    environment:
+      EMAIL_WORKER_ID: email-worker-2
+    networks:
+      default:
+        aliases: [rust-email-worker, rust-email-worker-2]
+
+  rust-analytics-worker:
+    networks:
+      default:
+        aliases: [rust-analytics-worker-1]
+  rust-analytics-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-analytics-worker
+    container_name: universus_rust_analytics_worker_2
+    networks:
+      default:
+        aliases: [rust-analytics-worker, rust-analytics-worker-2]
+
+  rust-notifications-worker:
+    networks:
+      default:
+        aliases: [rust-notifications-worker-1]
+  rust-notifications-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-notifications-worker
+    container_name: universus_rust_notifications_worker_2
+    networks:
+      default:
+        aliases: [rust-notifications-worker, rust-notifications-worker-2]
+
+  rust-chat-worker:
+    networks:
+      default:
+        aliases: [rust-chat-worker-1]
+  rust-chat-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-chat-worker
+    container_name: universus_rust_chat_worker_2
+    networks:
+      default:
+        aliases: [rust-chat-worker, rust-chat-worker-2]
+
+  rust-scheduler-worker:
+    networks:
+      default:
+        aliases: [rust-scheduler-worker-1]
+  rust-scheduler-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-scheduler-worker
+    container_name: universus_rust_scheduler_worker_2
+    environment:
+      SCHEDULER_WORKER_ID: app-scheduler-worker-2
+    networks:
+      default:
+        aliases: [rust-scheduler-worker, rust-scheduler-worker-2]
+
+  rust-privacy-worker:
+    networks:
+      default:
+        aliases: [rust-privacy-worker-1]
+  rust-privacy-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-privacy-worker
+    container_name: universus_rust_privacy_worker_2
+    environment:
+      PRIVACY_WORKER_ID: ${PRIVACY_WORKER_ID}-2
+    networks:
+      default:
+        aliases: [rust-privacy-worker, rust-privacy-worker-2]
+
+  rust-planet-worker:
+    networks:
+      default:
+        aliases: [rust-planet-worker-1]
+  rust-planet-worker-2:
+    extends:
+      file: docker-compose.yml
+      service: rust-planet-worker
+    container_name: universus_rust_planet_worker_2
+    networks:
+      default:
+        aliases: [rust-planet-worker, rust-planet-worker-2]
+
+volumes:
+  load_balancer_certificates:

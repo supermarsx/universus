@@ -1,5 +1,8 @@
 x-runtime-environment: &runtime-environment
   UNIVERSUS_ENV: production
+  # /health, /ready and /metrics of every service, for Prometheus and the health
+  # checks. Never publish this port.
+  METRICS_PORT: 9464
 
 # Every service of ours. The image runs it as user 10001. It writes no files: all
 # data is in the database, and logs go to the output.
@@ -7,6 +10,11 @@ x-hardened-service: &hardened-service
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  # Several times what a service needs, so that one with a fault cannot take the
+  # memory of the database.
+  mem_limit: 512m
+  # A service that is told to stop answers open requests first.
+  stop_grace_period: 30s
   # Docker keeps logs without a limit by itself. The scheduler alone writes some
   # 300 MB a day while nobody plays.
   logging:
@@ -600,10 +608,8 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${BOT_WORKER_REALTIME_PUBLISH_TOKEN:?BOT_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       BOT_WORKER_INTERVAL_MS: 60000
-    # These workers have no status of their own yet: this proves only that the
-    # process runs and can reach what it calls, not that its cycles succeed.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "rust-bot-api:4001", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -730,9 +736,8 @@ services:
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
-    # A consumer without its broker connection is doing nothing.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5672"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -796,9 +801,8 @@ services:
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       NOTIFICATION_CLEANUP_INTERVAL_SECS: 900
       NOTIFICATION_ARCHIVE_RETENTION_DAYS: 30
-    # Reachability only; see rust-bot-worker.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -824,9 +828,8 @@ services:
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       CHAT_CLEANUP_INTERVAL_SECS: 300
-    # Reachability only; see rust-bot-worker.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -868,9 +871,8 @@ services:
       SCHED_TASK_LEASE_SECS: 30
       SCHED_TASK_RETRY_DELAY_SECS: 15
       SCHED_TASK_MAX_ATTEMPTS: 3
-    # Polls every few seconds, so a healthy worker always holds a database connection.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5432"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -937,6 +939,7 @@ services:
       <<: *database-dependencies
     environment:
       <<: *shards-environment
+      METRICS_PORT: 9464
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       PLANET_WORKER_THREADS: ${PLANET_WORKER_THREADS:-}
@@ -999,101 +1002,114 @@ services:
     restart: unless-stopped
 
 
-  # Monitoring starts only with `--profile monitoring`. alertmanager and
-  # otel-collector exit at startup until their files in observability-service/
-  # are corrected: no SMTP host, and the removed `logging` exporter.
+  # Monitoring starts only with `--profile monitoring`. Its pages are on 127.0.0.1
+  # and must not be published: only Grafana asks for a password. See
+  # observability-service/README.md.
   prometheus:
     profiles: [monitoring]
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.prometheus
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: universus_prometheus
+    <<: *hardened-service
+    mem_limit: 1g
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
-      - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability-service/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
       - ./observability-service/backup-alerts.yml:/etc/prometheus/rules/backup-alerts.yml:ro
-    depends_on:
-      - rust-api-gateway
-      - node-exporter
-      - blackbox-exporter
+      - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
 
   grafana:
     profiles: [monitoring]
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.grafana
+    image: grafana/grafana:12.3.1@sha256:2175aaa91c96733d86d31cf270d5310b278654b03f5718c59de12a865380a31f
     container_name: universus_grafana
+    <<: *hardened-service
+    tmpfs: ["/tmp"]
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       - prometheus
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
+      # It tells nobody outside about this installation and fetches nothing.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./observability-service/grafana-provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability-service/grafana-provisioning/dashboards.yaml:/etc/grafana/provisioning/dashboards/universus.yaml:ro
+      - ./observability-service/grafana-provisioning/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
       interval: 10s
       timeout: 5s
       retries: 12
+    restart: unless-stopped
 
   alertmanager:
     profiles: [monitoring]
     image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: universus_alertmanager
+    <<: *hardened-service
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
     ports:
-      - "127.0.0.1:9093:9093"
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    # Without a destination alerts are only shown on that page.
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
     volumes:
-      - ./observability-service/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+      - ./observability-service/alertmanager.sh:/etc/alertmanager/start.sh:ro
+      - alertmanager_data:/alertmanager
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
 
+  # Load and disks of the machine. It sees the disk with the data by its volume,
+  # and nothing else of the machine's files.
   node-exporter:
     profiles: [monitoring]
     image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     container_name: universus_node_exporter
-    ports:
-      - "127.0.0.1:9100:9100"
+    <<: *hardened-service
+    command:
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.loadavg
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|etc)($$|/)
+    volumes:
+      - postgres_data:/data/postgres:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
       interval: 10s
       timeout: 5s
       retries: 6
-
-  blackbox-exporter:
-    profiles: [monitoring]
-    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
-    container_name: universus_blackbox_exporter
-    command: ["--config.file=/etc/blackbox_exporter/config.yml"]
-    ports:
-      - "127.0.0.1:9115:9115"
-    volumes:
-      - ./observability-service/blackbox.yml:/etc/blackbox_exporter/config.yml
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9115/-/healthy"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-
-  # No health check: the image holds one binary, with no shell or HTTP client.
-  otel-collector:
-    profiles: [monitoring]
-    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
-    container_name: universus_otel_collector
-    command: ["--config=/etc/otel-collector-config.yaml"]
-    volumes:
-      - ./observability-service/otel-collector-config.yaml:/etc/otel-collector-config.yaml
-    ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:8889:8889"
+    restart: unless-stopped
 
 volumes:
   backup_data:
@@ -1102,6 +1118,9 @@ volumes:
   postgres_shard_2_data:
   redis_data:
   rabbitmq_data:
+  prometheus_data:
+  grafana_data:
+  alertmanager_data:
 
 secrets:
   backup_verify_identity:

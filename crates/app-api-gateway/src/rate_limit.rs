@@ -36,7 +36,7 @@ const SETTINGS_FOR: Duration = Duration::from_secs(10);
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Watched by machines, which must never be refused.
-const UNLIMITED: &[&str] = &["/health", "/api/health", "/metrics", "/ready"];
+const UNLIMITED: &[&str] = &["/health", "/api/health", "/ready"];
 
 const LAUNCHES: &str = "fleet.launches_per_hour";
 const MESSAGES: &str = "messages.per_minute";

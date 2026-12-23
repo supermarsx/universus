@@ -111,3 +111,82 @@ async fn common_settings_spread_and_unknown_messages_are_refused() {
         shards.until(shard, SOON, seen, "app-sharding-worker").await;
     }
 }
+
+/// What the alerts ServiceDown, LoopStopped, ShardMoveStuck and ShardMigrationFailed
+/// read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prometheus_learns_of_a_stuck_move_and_a_failed_migration() {
+    let shards = Shards::open().await;
+    let metrics = free_port();
+    let _worker = shards.measured_worker(free_port(), metrics);
+    let expect = |lines: Vec<String>| async move {
+        let mut text = String::new();
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let Ok(answer) = reqwest::get(format!("http://127.0.0.1:{metrics}/metrics")).await
+            else {
+                continue;
+            };
+            text = answer.text().await.unwrap();
+            if lines.iter().all(|line| text.contains(line)) {
+                return text;
+            }
+        }
+        panic!("{lines:?} is not all in\n{text}");
+    };
+    let loops = [
+        "measure shard-1",
+        "measure shard-2",
+        "common tables of shard-2",
+        "moves",
+        "migrations",
+        "registry",
+    ];
+    let mut lines = vec![
+        "universus_ready 1\n".to_string(),
+        "universus_dependency_up{dependency=\"database\"} 1\n".to_string(),
+        "universus_shard_moves_open 0\n".to_string(),
+        "universus_shard_migration_failed{shard=\"shard-2\"} 0\n".to_string(),
+    ];
+    lines.extend(
+        loops.map(|name| format!("universus_loop_last_seen_timestamp_seconds{{loop=\"{name}\"}} ")),
+    );
+    let text = expect(lines).await;
+    assert!(!text.contains("universus_shard_move_phase_seconds{"));
+
+    // Another process has the lease of the moves and does not go on.
+    let directory = shards.dbs[0].client().await;
+    let held =
+        shards
+            .keeper
+            .directory()
+            .acquire_lease("shard-moves", "hangs", Duration::from_secs(300));
+    held.await
+        .unwrap()
+        .expect("the lease is free between rounds");
+    directory
+        .batch_execute(
+            "INSERT INTO shard_moves (universe_id, source_shard_id, target_shard_id, phase,
+                                      phase_since, failures)
+             VALUES (1, 'shard-1', 'shard-2', 'verifying', now() - INTERVAL '10 minutes', 2);
+             INSERT INTO shard_migration_runs (shard_id, state, finished_at)
+             VALUES ('shard-2', 'failed', now())",
+        )
+        .await
+        .unwrap();
+    let text = expect(vec![
+        "universus_shard_moves_open 1\n".to_string(),
+        "universus_shard_move_failures{phase=\"verifying\"} 2\n".to_string(),
+        "universus_shard_migration_failed{shard=\"shard-2\"} 1\n".to_string(),
+        "universus_shard_migration_failed{shard=\"shard-1\"} 0\n".to_string(),
+    ])
+    .await;
+    let seconds: f64 = text
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("universus_shard_move_phase_seconds{phase=\"verifying\"} ")
+        })
+        .and_then(|value| value.parse().ok())
+        .unwrap();
+    assert!((600.0..700.0).contains(&seconds), "{seconds}");
+}

@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: universus
+    type: file
+    folder: Universus
+    # The files in this repository are the truth. Copy a dashboard to change it.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

@@ -4,6 +4,7 @@ use app_privacy_worker::{
     SERVICE_NAME,
 };
 use platform_db::{CommunicationEvidenceKey, Shard, ShardRouter};
+use platform_observability::work::{self, beat};
 use std::{process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
     sync::watch,
@@ -44,6 +45,13 @@ async fn run() -> Result<(), WorkerError> {
         WorkerError::DatabaseConfiguration
     })?;
     shards.announce(SERVICE_NAME);
+
+    if !config.run_once {
+        shards.monitor().start().map_err(|error| {
+            tracing::error!(%error, "the metrics port cannot be opened");
+            WorkerError::HealthServer
+        })?;
+    }
 
     let encryptor = ExportEncryptor::from_keyring(
         config.export_keyring.clone(),
@@ -113,6 +121,10 @@ async fn run() -> Result<(), WorkerError> {
         evidence_key: config.communication_evidence_key.clone(),
         ops: ops.clone(),
         health: health.clone(),
+        // Every request of a cycle may take its whole time.
+        stale_after: config.poll_interval
+            + config.job_timeout * u32::try_from(config.claim_limit).unwrap_or(100).max(1)
+            + Duration::from_secs(1_800),
         poll_interval: config.poll_interval,
         retention_interval: config.retention_interval,
     };
@@ -192,6 +204,7 @@ struct Work {
     evidence_key: CommunicationEvidenceKey,
     ops: OpsPublisher,
     health: Arc<HealthState>,
+    stale_after: Duration,
     poll_interval: Duration,
     retention_interval: Duration,
 }
@@ -221,6 +234,7 @@ impl Work {
         let mut worker = None;
         let mut next_retention = Instant::now();
         while !*stop.borrow() {
+            beat("privacy", self.stale_after);
             if worker.is_none() {
                 match self.worker(shard).await {
                     Ok(ready) => worker = Some(ready),
@@ -246,7 +260,7 @@ impl Work {
     async fn cycle(&self, shard: &Shard, worker: &PrivacyWorker) -> Result<(), WorkerError> {
         let shard_id = shard.shard_id();
         let health = self.health.of_shard(shard_id);
-        match worker.run_cycle().await {
+        match work::run("privacy", worker.run_cycle()).await {
             Ok(report) => {
                 if report.failure_unrecorded == 0 {
                     health.mark_database_success();

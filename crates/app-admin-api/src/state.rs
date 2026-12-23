@@ -5,6 +5,8 @@ use platform_auth::TrustedProxies;
 use platform_db::{CommunicationEvidenceKey, Database, ShardRouter};
 use platform_policy::RateLimiter;
 
+use crate::figures::NamedShard;
+
 /// Who gives an opinion on anti-cheat cases when staff ask for one.
 #[derive(Clone, Debug, Default)]
 pub enum Review {
@@ -82,6 +84,15 @@ impl AppState {
             shard_id: shard_id.to_string(),
             ..self.clone()
         }
+    }
+
+    /// The databases whose state is shown.
+    pub fn shards(&self) -> Vec<NamedShard> {
+        self.router
+            .shards()
+            .iter()
+            .map(|shard| (shard.shard_id().to_string(), shard.database().clone()))
+            .collect()
     }
 
     pub fn with_proxies(self, proxies: TrustedProxies) -> Self {

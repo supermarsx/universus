@@ -11,6 +11,7 @@ use axum::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, RequestExt};
 use platform_auth::{validate_token, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER, STAFF_SITE_HEADER};
+use platform_observability::http::{request_id, REQUEST_ID_HEADER};
 use serde_json::{json, Value};
 
 use crate::session::{cookie, expired_cookie, token};
@@ -94,6 +95,9 @@ pub(crate) async fn forward(
         if let Some(value) = visit.headers.get(&name) {
             upstream = upstream.header(name.as_str(), value.as_bytes());
         }
+    }
+    if let Some(id) = request_id() {
+        upstream = upstream.header(REQUEST_ID_HEADER, id);
     }
     if let Some(address) = &visit.client_address {
         upstream = upstream.header(FORWARDED_FOR_HEADER, address);
