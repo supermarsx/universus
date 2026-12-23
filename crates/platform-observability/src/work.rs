@@ -132,6 +132,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_shard_does_not_hide_the_failures_of_another() {
+        let _turn = crate::monitor::tests::LOOPS.lock().await;
         let on = |shard: &str| Some(shard.to_string());
         on_shard(on("s1"), run("sharded_job", async { Ok::<_, ()>(()) }))
             .await
@@ -156,6 +157,11 @@ mod tests {
             assert!(text.contains(expected), "{expected}\n{text}");
         }
         assert!(stopped_loops().contains(&"sharded_loop s2".to_string()));
+        on_shard(on("s2"), async {
+            beat("sharded_loop", Duration::from_secs(600))
+        })
+        .await;
+        assert_eq!(stopped_loops(), Vec::<String>::new());
     }
 
     #[tokio::test]

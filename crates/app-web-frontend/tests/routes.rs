@@ -148,14 +148,20 @@ fn service_image_uses_a_fixed_exec_form_entrypoint() {
         .join("Dockerfile.service");
     let dockerfile = std::fs::read_to_string(&dockerfile_path)
         .unwrap_or_else(|error| panic!("read {}: {error}", dockerfile_path.display()));
-    let entrypoint = dockerfile
+    // Before it come the stages that build, and the one that writes new credentials.
+    let (_, services) = dockerfile
+        .split_once(" AS runtime\n")
+        .or_else(|| dockerfile.split_once(" AS runtime\r\n"))
+        .expect("the stage that every service image starts from");
+    let entrypoints: Vec<&str> = services
         .lines()
-        .find(|line| line.trim_start().starts_with("ENTRYPOINT"))
-        .expect("shared service image entrypoint");
+        .map(str::trim)
+        .filter(|line| line.starts_with("ENTRYPOINT"))
+        .collect();
 
     assert_eq!(
-        entrypoint.trim(),
-        r#"ENTRYPOINT ["/usr/local/bin/service"]"#,
+        entrypoints,
+        [r#"ENTRYPOINT ["/usr/local/bin/service"]"#],
         "runtime startup must not depend on build-only ARG expansion or a shell"
     );
     assert!(

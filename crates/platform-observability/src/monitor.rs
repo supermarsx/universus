@@ -350,15 +350,16 @@ pub(crate) async fn refusal() -> Option<Readiness> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
     use std::sync::atomic::Ordering::Relaxed;
     use tower::ServiceExt;
 
-    /// All monitors of a process see the same loops, so these tests take turns.
-    static LOOPS: Mutex<()> = Mutex::const_new(());
+    /// All monitors of a process see the same loops, so tests with loops take turns
+    /// and leave none that has stopped.
+    pub(crate) static LOOPS: Mutex<()> = Mutex::const_new(());
 
     async fn get_text(app: &Router, path: &str) -> (StatusCode, String) {
         let request = Request::builder().uri(path).body(Body::empty()).unwrap();

@@ -280,7 +280,15 @@ mod tests {
         assert!(
             text.contains("universus_http_request_seconds_count{route=\"/api/observed/:id\"} 4\n")
         );
-        assert!(!text.contains("k3v9x2m1") && !text.contains("911"));
+        // The values themselves may have any digits; what must not tell are the labels.
+        let labels: Vec<&str> = text
+            .lines()
+            .filter_map(|line| Some(line.split_once('{')?.1.rsplit_once('}')?.0))
+            .collect();
+        assert!(labels.len() > 3, "{text}");
+        for told in ["k3v9x2m1", "911", "912"] {
+            assert!(!labels.iter().any(|label| label.contains(told)), "{told}");
+        }
         assert!(request_id().is_none());
     }
 
