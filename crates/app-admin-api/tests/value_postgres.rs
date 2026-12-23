@@ -881,18 +881,33 @@ async fn staff_choose_an_achievement_a_badge_or_a_reward_for_a_player() {
         .await;
     // A ban brings the resources up to date, so this is read after it.
     let before = office.belongings(&ada).await;
-    for route in [&give, &badge, &reward] {
-        assert_eq!(
-            office.change(route, &boss, json!({})).await,
-            (409, json!("player_banned")),
-            "{route}"
-        );
-    }
     let yes = json!({"approve": true});
-    assert_eq!(
-        office.change(&decide, &boss, yes.clone()).await,
-        (409, json!("player_banned"))
-    );
+    // Who may not read about legal holds gets one answer for both, so that it
+    // does not tell them which it is. `give` would wait for approval, so it is
+    // refused while it is only tried out.
+    let second = office.staff("Second", "finance").await;
+    let refused = |cause: &'static str| {
+        let (office, boss, finance, second) = (&office, &boss, &finance, &second);
+        let (give, badge, reward, decide, yes) = (&give, &badge, &reward, &decide, &yes);
+        async move {
+            for (person, code) in [(boss, cause), (finance, "gift_not_possible")] {
+                for route in [give, badge, reward] {
+                    assert_eq!(
+                        office.change(route, person, json!({})).await,
+                        (409, json!(code)),
+                        "{route}"
+                    );
+                }
+            }
+            for (person, code) in [(boss, cause), (second, "gift_not_possible")] {
+                assert_eq!(
+                    office.change(decide, person, yes.clone()).await,
+                    (409, json!(code))
+                );
+            }
+        }
+    };
+    refused("player_banned").await;
     assert_eq!(office.belongings(&ada).await, before);
     office.done(&unblock, &boss, json!({})).await;
     let before = office.belongings(&ada).await;
@@ -903,18 +918,39 @@ async fn staff_choose_an_achievement_a_badge_or_a_reward_for_a_player() {
             ada.id
         ))
         .await;
-    for route in [&give, &badge, &reward] {
-        assert_eq!(
-            office.change(route, &boss, json!({})).await,
-            (409, json!("player_held")),
-            "{route}"
-        );
-    }
-    assert_eq!(
-        office.change(&decide, &boss, yes.clone()).await,
-        (409, json!("player_held"))
-    );
+    refused("player_held").await;
     assert_eq!(office.belongings(&ada).await, before);
+    // A correction is no present: it stays possible.
+    let correct = format!("POST /api/admin/users/{}/dark-matter", ada.id);
+    office.done(&correct, &finance, json!({"amount": 7})).await;
+    let start = start + 7;
+
+    // The log is read by people without that right, too. It says the same for
+    // everybody, whoever was refused.
+    let auditor = office.staff("Auditor", "auditor").await;
+    let log = office
+        .done(
+            "GET /api/admin/audit?result=refused&limit=200",
+            &auditor,
+            json!({}),
+        )
+        .await;
+    let refusals: Vec<_> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["refusal"] != "permission_denied")
+        .map(|entry| entry["refusal"].as_str().unwrap())
+        .collect();
+    assert_eq!(refusals, ["gift_not_possible"; 16]);
+    let given = office
+        .done("GET /api/admin/grants", &finance, json!({}))
+        .await;
+    for told in [&log, &given] {
+        for word in ["player_held", "player_banned", "legal", "hold"] {
+            assert!(!told.to_string().contains(word), "{word}: {told}");
+        }
+    }
     office
         .run(
             "UPDATE privacy_legal_holds SET released_at = now(),

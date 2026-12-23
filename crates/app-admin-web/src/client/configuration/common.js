@@ -123,7 +123,7 @@
       },
       show: (field, value) => value.length ? value.map((key) => field.options.find(([known]) => known === key)?.[1] ?? key).join(', ') : t('configuration.none')
     },
-    /** Rows of `columns`, each a small field. With `fixed` their number stays. */
+    /** Rows of `columns`, each a small field. With `fixed` their number stays. `summary(rows)` is one more line when they are shown. */
     table: {
       group: true,
       input: (field, value, attributes, id) => `<div class="field-rows" data-rows>${(value || []).map((row, index) => tableRow(field, row, `${id}-${index}`)).join('')}</div>${field.fixed ? '' : `<button type="button" class="secondary compact-button" data-add-row="${escapeHtml(field.name)}">${icon('plus')}${escapeHtml(field.add || t('configuration.field.add_row'))}</button>`}`,
@@ -145,7 +145,7 @@
         }
         return '';
       },
-      show: (field, value) => value.length ? value.map((row) => field.showRow ? field.showRow(row) : field.columns.filter(({ name }) => row[name] !== null && row[name] !== undefined && row[name] !== '').map((column) => `${column.label}: ${showValue(column, row[column.name])}`).join(', ')).join('\n') : t('configuration.none')
+      show: (field, value) => value.length ? value.map((row) => field.showRow ? field.showRow(row) : field.columns.filter(({ name }) => row[name] !== null && row[name] !== undefined && row[name] !== '').map((column) => `${column.label}: ${showValue(column, row[column.name])}`).join(', ')).concat(field.summary?.(value) || []).join('\n') : t('configuration.none')
     },
     /** One text per language. English is what everybody else gets. */
     texts: {

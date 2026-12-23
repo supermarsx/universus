@@ -96,6 +96,7 @@ const LISTS: &[&str] = &[
     "/api/admin/mcp/calls",
     "/api/admin/orders/failed",
     "/api/admin/payments/orders",
+    "/api/admin/places",
     "/api/admin/shop/purchases",
     "/api/admin/staff",
     "/api/admin/universes",

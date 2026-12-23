@@ -13,6 +13,7 @@ use tokio_postgres::Row;
 use super::grants::{set_price, Amount};
 use super::{Done, Work};
 use crate::achievements::{give_achievement, give_badge, give_reward, reward_of};
+use crate::rbac::GIFT_NOT_POSSIBLE;
 use crate::{AchievementReward, ModifierEffect, StaffError, StaffTarget};
 
 const MAX_SEASON_SECONDS: i64 = 366 * 86_400;
@@ -207,23 +208,33 @@ fn season_total(rewards: &[SeasonReward]) -> i64 {
 
 /// The second person gets the same answer, if it became so while the gift waited.
 async fn give(work: &Work<'_>, user_id: i32, gift: Gift) -> Result<Done, StaffError> {
+    // Who reads the answer. That of an assistant is kept with its request, where
+    // others read it, so it never tells more.
+    let reader = work.actor.user_id().filter(|_| !work.actor.is_mcp());
     let player = work
         .transaction
         .query_opt(
             "SELECT is_banned,
                     EXISTS (SELECT 1 FROM privacy_held_accounts AS held
-                            WHERE held.user_id = users.id) AS is_held
+                            WHERE held.user_id = users.id) AS is_held,
+                    COALESCE(staff_can($2, universe_id, $3), FALSE) AS may_know
              FROM users WHERE id = $1 AND privacy_erased_at IS NULL FOR NO KEY UPDATE OF users",
-            &[&user_id],
+            &[&user_id, &reader, &Permission::PrivacyRead.as_str()],
         )
         .await?
         .ok_or(StaffError::NotFound)?;
-    if player.get("is_banned") {
-        return Err(StaffError::Conflict("player_banned"));
-    }
-    // What the account holds is evidence and stays as it is.
-    if player.get("is_held") {
-        return Err(StaffError::Conflict("player_held"));
+    // What a held account has is evidence and stays as it is.
+    let cause = match (player.get("is_banned"), player.get("is_held")) {
+        (false, false) => None,
+        (true, _) => Some("player_banned"),
+        (false, true) => Some("player_held"),
+    };
+    if let Some(cause) = cause {
+        return Err(StaffError::Conflict(if player.get("may_know") {
+            cause
+        } else {
+            GIFT_NOT_POSSIBLE
+        }));
     }
     let by = format!("staff:{}", work.staff_id);
     let given = match gift {

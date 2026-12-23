@@ -7,6 +7,7 @@ pub(super) const SCRIPT: &str = concat!(
     include_str!("common.js"),
     include_str!("game.js"),
     include_str!("achievements.js"),
+    include_str!("seasons.js"),
     include_str!("commerce.js"),
     include_str!("platform.js"),
     include_str!("access.js"),

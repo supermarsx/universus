@@ -1299,7 +1299,7 @@ impl<'a> StaffAction<'a> {
     pub async fn refuse(self, error: StaffError) -> StaffError {
         let recorded = async {
             self.transaction.batch_execute("ROLLBACK; BEGIN").await?;
-            self.write(None, None, Some(error.code())).await?;
+            self.write(None, None, Some(error.recorded_code())).await?;
             Ok::<_, StaffError>(self.transaction.commit().await?)
         };
         match recorded.await {

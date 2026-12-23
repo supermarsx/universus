@@ -35,6 +35,8 @@ You see only the pages that your roles allow.
 | Game settings | Every value of the game, with bounds, history and "Use default" |
 | Universes | Create, open, maintain, close and merge |
 | Achievements | Every achievement with its badge and reward; switch it on or off, change points and reward |
+| Seasons | The seasons of each universe; create one or cancel it |
+| Score checks | What the nightly recount of the scores found; read only |
 | Bots | Create bots, pause them, choose how they play |
 | **Business** | |
 | Payments | Orders, refunds, differences to the providers, the seller, real or test payments |
@@ -76,9 +78,13 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for a colleague with the same right: Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
 
-**Give an achievement, badge or reward.** On the page of the player, "Achievement or reward", with a reason. Finance and superadmin can. The rules are those for Dark Matter; besides, a banned player and an account on legal hold get nothing.
+**Give an achievement, badge or reward.** On the page of the player, "Achievement or reward", with a reason. Finance and superadmin can. The rules are those for Dark Matter; besides, some accounts cannot receive gifts at the moment, for example banned ones. Only staff who may read about privacy requests are told the cause. A correction or refund of Dark Matter stays possible.
 
 **Change an achievement.** Achievements, "Change". It counts for everybody who earns it from then on. More Dark Matter as a reward waits for a second person who may both manage achievements and give Dark Matter; by default only a superadmin may.
+
+**Create a season.** Seasons, choose the universe, "New season". It cannot be changed afterwards, only cancelled; then nobody gets a reward. The rewards of all places together count towards your limit for 24 hours; above it the season waits like an achievement does. Whoever created it gets no reward from it.
+
+**Look at a score check.** Score checks. Every night the scores are counted again from what players own. A difference is a fault in the game: nothing is corrected, so report it.
 
 **Change a price in real money.** Only finance and superadmin can. Whoever set a price cannot buy for it, and neither can their household.
 

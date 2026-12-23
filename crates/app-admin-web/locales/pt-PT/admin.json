@@ -168,6 +168,8 @@
   "shell.error.own_household": "Pelo que o jogo sabe, tu e este jogador vivem na mesma casa. Tem de ser outra pessoa a fazer isto.",
   "shell.error.already_given": "O jogador já tem isto.",
   "shell.error.player_banned": "Este jogador está banido e não pode receber isto até o banimento terminar.",
+  "shell.error.gift_not_possible": "De momento, esta conta não pode receber presentes.",
+  "shell.error.season_is_over": "Esta temporada já terminou ou já foi cancelada.",
   "shell.error.player_held": "Esta conta está sob conservação legal e tem de ficar como está. Nada pode ser dado até a conservação ser levantada.",
   "shell.error.grant_second_person": "Foste tu, ou alguém da tua casa, a pedir isto. Tem de ser outra pessoa a decidir.",
   "shell.error.grant_decided": "Isto já foi decidido.",

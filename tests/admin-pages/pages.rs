@@ -79,6 +79,8 @@ const PAGES: &[(&str, &[&str], &str)] = &[
     ("/repairs", &["fleet:manage"], "fleets/stuck"),
     ("/repairs", &["game:resources"], "orders/failed"),
     ("/achievements", &["game:events"], "achievements"),
+    ("/seasons", &["game:events"], "seasons/1"),
+    ("/score-checks", &["monitoring:read"], "score-checks/1"),
 ];
 
 #[tokio::test(flavor = "multi_thread")]

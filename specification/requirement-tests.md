@@ -347,7 +347,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | RNK-007 | `db/leaderboard::pages_own_place_and_daily_history` |
 | RNK-008 | `db/leaderboard::banned_erased_and_vacationing_players_are_shown_as_decided`, `db/bots::bots_are_not_ranked_and_buy_nothing` |
 | RNK-009 | `gw/rankings::a_profile_tells_others_nothing_private` |
-| RNK-010 | `db/leaderboard::a_recount_gives_the_same_scores`, `adm/achievements::seasons_are_created_once_and_score_checks_are_shown` |
+| RNK-010 | `db/leaderboard::a_recount_gives_the_same_scores`, `adm/achievements::seasons_are_created_once_and_score_checks_are_shown`, `tests/admin-pages/browser.mjs` |
 | ACH-001 | `db/achievements::every_achievement_is_earned_and_paid_exactly_once` |
 | ACH-002 | `db/achievements::playing_earns_achievements` |
 | ACH-003 | `db/achievements::every_achievement_is_earned_and_paid_exactly_once` |
@@ -355,7 +355,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACH-005 | `db/achievements::playing_earns_achievements`, `db/achievements::mines_produce_and_deliveries_do_not` |
 | ACH-006 | `db/achievements::a_secret_stays_secret_until_it_is_earned` |
 | ACH-007 | `db/achievements::a_player_shows_up_to_three_own_badges` |
-| ACH-008 | `db/achievements::a_season_ends_once_and_pays_once` |
+| ACH-008 | `db/achievements::a_season_ends_once_and_pays_once`, `tests/admin-pages/browser.mjs` |
 | ACH-009 | `db/achievements::a_season_ends_once_and_pays_once`, `db/leaderboard::a_universe_merge_joins_the_rankings` |
 | ACH-010 | `db/achievements::every_achievement_is_earned_and_paid_exactly_once` |
 | ACH-011 | `adm/achievements::changing_an_entry_takes_nothing_away`, `tests/admin-pages/browser.mjs` |
@@ -616,6 +616,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACT-022 | `adm/value::prices_in_real_money_are_for_finance_and_superadmins` |
 | ACT-023 | `adm/value::nobody_gains_from_a_price_they_set` |
 | ACT-024 | `adm/value::staff_choose_an_achievement_a_badge_or_a_reward_for_a_player`, `tests/admin-pages/browser.mjs` |
+| ACT-025 | `crates/app-admin-api/tests/site_routes.rs::every_route_has_a_page_or_a_reason` (part: the pages it lists as missing are not built) |
 
 ## Anti-cheat, assistants
 

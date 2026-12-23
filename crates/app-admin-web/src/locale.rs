@@ -45,6 +45,7 @@ const NAMES_BY_KIND: &[&str] = &[
     "social.achievement.",
     "social.badge.",
     "social.reward.",
+    "social.score.",
     "commerce.effect.",
 ];
 

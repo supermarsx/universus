@@ -168,6 +168,8 @@
   "shell.error.own_household": "As far as the game knows, you and this player share a household. Somebody else has to do this.",
   "shell.error.already_given": "The player already has this.",
   "shell.error.player_banned": "This player is banned and cannot get this until the ban has ended.",
+  "shell.error.gift_not_possible": "This account cannot receive gifts at the moment.",
+  "shell.error.season_is_over": "This season is over or was cancelled already.",
   "shell.error.player_held": "This account is on legal hold and has to stay as it is. Nothing can be given until the hold is released.",
   "shell.error.grant_second_person": "You or somebody of your household asked for this. Somebody else has to decide.",
   "shell.error.grant_decided": "This has already been decided.",

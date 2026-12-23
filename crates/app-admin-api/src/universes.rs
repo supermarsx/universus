@@ -2,6 +2,7 @@
 //! is planned first, is at the API gateway: `PATCH /api/universe/:id/merge`.
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, patch};
 use axum::{Extension, Json, Router};
@@ -11,15 +12,16 @@ use platform_db::{StaffChange, StaffError, UniverseChange};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
 use crate::commands::run;
-use crate::response::{ok, staff_error};
+use crate::response::{error, ok, staff_error};
 use crate::state::AppState;
 
 /// Closing one also asks for a sign-in proof; the change itself checks that.
 const MANAGE: AdminPolicy = AdminPolicy::requires(Permission::UniverseManage);
 
 pub const POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new("GET", "/api/admin/places", AdminPolicy::Staff),
     RoutePolicy::new("GET", "/api/admin/universes", MANAGE),
     RoutePolicy::new("POST", "/api/admin/universes", MANAGE),
     RoutePolicy::new("PATCH", "/api/admin/universes/:id", MANAGE),
@@ -27,8 +29,38 @@ pub const POLICIES: &[RoutePolicy] = &[
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/admin/places", get(places))
         .route("/api/admin/universes", get(list).post(create))
         .route("/api/admin/universes/:id", patch(update))
+}
+
+/// The databases and what is in them, so that a page can ask which one is meant.
+/// Names of universes are public, and how many play in them as well.
+async fn places(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    if let Some(step) = missing_step(&staff.access) {
+        return error(StatusCode::FORBIDDEN, step);
+    }
+    let draining = match state.router.shard_is_draining(&state.shard_id).await {
+        Ok(draining) => draining,
+        Err(cause) => return staff_error(StaffError::Database(cause.to_string())),
+    };
+    match state.database.list_universes().await {
+        Ok(universes) => ok(json!({
+            "shards": [{
+                "shardId": state.shard_id,
+                "takesUniverses": !draining,
+                "players": universes.iter().map(|universe| universe.player_count).sum::<i64>(),
+            }],
+            "universes": universes.iter().map(|universe| json!({
+                "id": universe.id,
+                "name": universe.name,
+                "state": universe.state.as_str(),
+                "mergedInto": universe.merged_into,
+                "shardId": state.shard_id,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(cause) => staff_error(StaffError::Database(cause)),
+    }
 }
 
 /// `servers` is this shard alone. Joined with the others, and named like every
