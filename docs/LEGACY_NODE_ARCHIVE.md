@@ -1,3 +1,5 @@
+> **Historical document.** The files named here are gone. The current documents are listed in [README.md](README.md).
+
 ### Removed Node-Era References
 The files listed below were referenced historically but have been deleted from this workspace because the Rust backend is the only supported stack from now on:
 

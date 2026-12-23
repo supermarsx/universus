@@ -1,7 +1,8 @@
 # Running Universus
 
 For trying the game on your own machine, follow [readme.md](../readme.md). This
-guide is for a server with real players. All commands run in the directory with
+guide is for a server with real players. First read [what you must
+supply](before-launch.md); daily work is in [operations.md](operations.md). All commands run in the directory with
 `docker-compose.yml`. Those for `sh` have a PowerShell twin where one is named.
 
 - [Installing](#installing)
@@ -153,10 +154,10 @@ that locks everyone out.
 
 ## Upgrading
 
-1. Read the notes for the version, and compare your `.env` with the new
+1. Read the [upgrade notes](upgrade-notes.md), and compare your `.env` with the new
    `.env.example`. Two settings that older installations lack:
    - `DATABASE_SERVICE_PASSWORD` (`openssl rand -hex 24`). Compose does not start
-     without it. The old `DATABASE_URL_INTERNAL` is no longer read; remove it.
+     without it.
    - The `BACKUP_` settings [above](#installing). Without them an upgrade that changes
      the database is refused. If this very upgrade brings the backups, make one by
      hand first: `docker compose exec database pg_dump -Fc -U postgres universus_rpg > before.dump`,

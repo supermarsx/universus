@@ -72,10 +72,6 @@ jobs:
       - name: Workspace tests on a disposable PostgreSQL
         run: bash scripts/test/pg-harness.sh cargo test --workspace --locked
 
-      - name: Cutover validation
-        shell: pwsh
-        run: scripts/rust/run-cutover-validation.ps1
-
   migrations:
     runs-on: ubuntu-latest
     services:
@@ -164,7 +160,7 @@ jobs:
         run: |
           curl -fsS -o /dev/null http://localhost:8080/game-api/api/auth/register \
             -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' \
-            -d '{"username":"ci_smoke","email":"ci-smoke@example.test","password":"Correct-Horse-42-Battery"}'
+            -d '{"username":"ci_smoke","email":"ci-smoke@example.test","password":"Correct-Horse-42-Battery","acceptTerms":true,"confirmAge":true}'
 
       - name: No logs with secrets or personal data
         run: |

@@ -30,7 +30,6 @@ mod player_blocks;
 mod privacy;
 mod reports;
 mod research;
-mod rips;
 mod second_factor;
 mod shards;
 mod shipyard;
@@ -102,7 +101,6 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     privacy::POLICIES,
     reports::POLICIES,
     research::POLICIES,
-    rips::POLICIES,
     second_factor::POLICIES,
     shards::POLICIES,
     shipyard::POLICIES,
@@ -148,7 +146,6 @@ fn feature_routes() -> Router {
         .merge(privacy::router())
         .merge(reports::router())
         .merge(research::router())
-        .merge(rips::router())
         .merge(second_factor::router())
         .merge(shards::router())
         .merge(shipyard::router())

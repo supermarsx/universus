@@ -36,7 +36,6 @@
 
 mod battle;
 mod engine;
-mod legacy;
 mod rng;
 
 #[cfg(test)]
@@ -45,14 +44,7 @@ mod reference_tests;
 pub use battle::{
     basis_points, hold_space, resolve_battle, strength_multiplier_milli, Battle, BattleOutcome,
     BattleReport, BattleRound, CombatError, CombatRules, CombatTechnology, Combatant,
-    CombatantReport, PlanetStock, SideRound, UnitOutcome, MAX_CARGO_MULTIPLIER_MILLI, MAX_ROUNDS,
-    MAX_STRENGTH_MULTIPLIER_MILLI, MAX_TECHNOLOGY_LEVEL, MAX_UNITS_PER_SIDE,
+    CombatantReport, Debris, Loot, PlanetStock, SideRound, UnitOutcome, MAX_CARGO_MULTIPLIER_MILLI,
+    MAX_ROUNDS, MAX_STRENGTH_MULTIPLIER_MILLI, MAX_TECHNOLOGY_LEVEL, MAX_UNITS_PER_SIDE,
 };
 pub use engine::EXACT_UNITS_PER_SIDE;
-pub use legacy::{
-    generate_combat_report, generate_combat_report_with_seed_256, simulate_combat,
-    simulate_combat_with_config, simulate_combat_with_seed_256, try_generate_combat_report,
-    try_generate_combat_report_with_seed_256, try_simulate_combat, CombatConfig, CombatInput,
-    CombatReport, CombatResult, Debris, DebrisConfig, DefenseRebuildConfig, Loot, RoundDetail,
-    RoundResult, TechLevels, UnitRoundStats, DEFAULT_MAX_ROUNDS,
-};

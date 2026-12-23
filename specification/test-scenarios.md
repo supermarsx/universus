@@ -1,12 +1,12 @@
 # Test scenarios
 
-Part of the [specification](spec.md). This file says how requirements are proved. It lists what must be tested, not what has passed. Results belong in the verification logs of the plan.
+Part of the [specification](spec.md). This file says how requirements are proved. The test of each one is in [requirement-tests.md](requirement-tests.md).
 
 ## 1. Rules for evidence
 
 - **TST-001** [PLAN] A requirement is proved by a test that fails without the behaviour, run against a real PostgreSQL from the harness. A test of a fixed answer proves nothing.
 - **TST-002** [PLAN] Tests that need a container fail when there is none.
-- **TST-003** [PLAN] A test names the requirement ids that it proves. A report lists every id with its tests, and ids without a test. (The report is `NEW`.)
+- **TST-003** [PLAN] [requirement-tests.md](requirement-tests.md) lists every id with its test, or says why there is none. `node scripts/check-documents.mjs` fails if an id is missing there or a test does not exist. (The list is `NEW`.)
 - **TST-004** [PLAN] Outside providers are replaced by local fakes. What was checked only against a fake is reported as such.
 - **TST-005** [PLAN] What can only be judged by looking, such as IMG-005, I18-013 and page layout, is judged from pictures by someone other than the author.
 - **TST-006** [PLAN] A script returns failure if any step fails.

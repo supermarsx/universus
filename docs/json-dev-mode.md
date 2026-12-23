@@ -17,9 +17,9 @@ Run PostgreSQL in a container. Docker Compose starts it together with Redis, Rab
 
 Tests do not need a prepared database. The harness in `crates/platform-testkit` starts a disposable one and removes it afterwards. It never uses `DATABASE_URL`.
 
-## What is being removed
+## What was removed
 
-The adapter crates (`adapter-db`, `platform-adapter`, `platform-migrations`) are gone. `database/runtime-adapters.json` and `database/tenants` are to be deleted by executor O2. Do not build on them.
+The crates for other databases, their list of settings and the folder of tenants are gone; see [spec-history.md](../specification/spec-history.md).
 
 JSON remains a format for requests, exports, language files and `jsonb` columns.
 

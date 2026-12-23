@@ -1,25 +1,35 @@
-# Universus Database Project
+# Database
 
-This folder packages the Universus PostgreSQL schema and migrations as a standalone project.
+PostgreSQL 16 with the schema of the game. The Compose services `database`,
+`database-migrate` and `backup` use the image that `Dockerfile` here builds.
 
-## Contents
+- `sql/steps/`: numbered files that create and change the schema.
+- `scripts/migrate-db.sh`: applies the steps that are missing, in the order of their
+  numbers, each completely or not at all. It records a checksum of each, and two runs at
+  the same time wait for each other. Compose runs it at every start.
+- `scripts/service-role.sh`: creates `universus_service`, the role of the services.
+- `scripts/backup/`: backups and restoring; see [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md#backups).
 
-- `Dockerfile` builds a custom Postgres image with the schema automatically applied.
-- `scripts/init-db.sh` runs during container startup and applies the ordered step files under `sql/steps`.
-- `sql/steps/` contains every initialization stage, including the former migrations (numbered so they execute deterministically).
+## A database that Compose does not run
 
-## Usage
+Needs a POSIX shell (on Windows Git Bash or WSL) and the clients `psql` and `pg_isready`:
 
-The root `docker-compose.yml` references this project as the `database` service. To run the full stack:
-
-```bash
-docker-compose up -d database
+```sh
+export PGHOST=localhost PGPORT=5432 PGUSER=postgres PGPASSWORD=<password> PGDATABASE=universus_rpg
+createdb universus_rpg
+sh database/scripts/migrate-db.sh
+DATABASE_SERVICE_PASSWORD=<another password> sh database/scripts/service-role.sh
 ```
 
-Environment variables (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`) can be overridden via .env or the compose file as needed.
+`sh database/scripts/test-migrations.sh` tests the runner itself in a database of its own.
 
-## Schema rules
+## Rules for the schema
 
-- Only the steps in `sql/steps` create or change tables. Services never do, so their database role needs no `CREATE` right.
-- An applied step is never edited: `scripts/migrate-db.sh` records its checksum and stops if the content differs. LF and CRLF copies of the same content count as equal.
-- A new statement in `crates/platform-db` must prepare against the migrated schema (`tests/schema_contract_postgres.rs`).
+- Only the steps create or change tables. The role of the services may not.
+- An applied step is never edited: the runner stops if its content has changed. LF and
+  CRLF copies count as equal. A change is a new step with the next free number.
+- A new table needs a line in `crates/platform-db/tests/service_role_rights.txt` and in the
+  inventory of personal data, `crates/platform-db/src/privacy/inventory_tables.rs`. Tests
+  fail without them.
+- Every statement in `crates/platform-db` must be accepted by the migrated schema
+  (`crates/platform-db/tests/schema_contract_postgres.rs`).

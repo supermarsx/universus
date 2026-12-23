@@ -19,11 +19,8 @@ tracing = { workspace = true }
 adapter-provider-oidc = { path = "../adapter-provider-oidc" }
 adapter-provider-payments = { path = "../adapter-provider-payments" }
 app-privacy-worker = { path = "../app-privacy-worker" }
-game-achievements = { path = "../game-achievements" }
 game-alliance = { path = "../game-alliance" }
-game-chat = { path = "../game-chat" }
 game-combat = { path = "../game-combat" }
-game-domain = { path = "../game-domain" }
 game-economy = { path = "../game-economy" }
 game-fleet = { path = "../game-fleet" }
 game-galaxy = { path = "../game-galaxy" }
@@ -36,7 +33,6 @@ lapin = { version = "4", default-features = false, features = ["rustls--ring", "
 platform-config = { path = "../platform-config" }
 platform-db = { path = "../platform-db" }
 platform-messages = { path = "../platform-messages" }
-platform-events = { path = "../platform-events" }
 platform-auth = { path = "../platform-auth" }
 platform-errors = { path = "../platform-errors" }
 platform-observability = { path = "../platform-observability" }

@@ -17,7 +17,6 @@ tracing = { workspace = true }
 app-api-gateway = { path = "../app-api-gateway" }
 app-sms-api = { path = "../app-sms-api" }
 app-web-frontend = { path = "../app-web-frontend" }
-adapter-provider-sms = { path = "../adapter-provider-sms" }
 base64 = "0.22"
 hmac = "0.12"
 platform-testkit = { path = "../platform-testkit" }
