@@ -490,6 +490,150 @@ async fn sockets_close_soon_after_the_session_ends() {
 }
 
 /// What a merge does to the sessions of its source, without an event for each.
+/// IDN-005: seven days without a verified address, then nothing until it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_past_the_verification_limit_loses_its_socket() {
+    let world = World::new().await;
+    let gateway = Gateway::start(world.database.clone(), None).await;
+    let http = |player: &Player| {
+        hyper::Request::get(format!("http://{}/api/realtime/channels", gateway.address))
+            .header("authorization", format!("Bearer {}", player.token))
+            .body(hyper::Body::empty())
+            .unwrap()
+    };
+    let ask = |request| async move {
+        hyper::Client::new()
+            .request(request)
+            .await
+            .unwrap()
+            .status()
+    };
+    // The time runs out by itself, which nobody writes down; and staff or a
+    // changed setting move it.
+    for (name, sooner) in [("Clock", "2 seconds"), ("Moved", "-1 seconds")] {
+        let player = world.player(name).await;
+        world
+            .run(&format!(
+                "UPDATE users SET email_verified = FALSE WHERE id = {}",
+                player.id
+            ))
+            .await;
+        let mut socket = gateway.open(&player).await;
+        // Until then everything arrives, also what it is told about the limit.
+        world.notice(&player).await;
+        socket.event("notification.created").await;
+        let limit = format!(
+            "UPDATE users SET verification_due_at = now() + interval '{sooner}' WHERE id = {}",
+            player.id
+        );
+        world.run(&limit).await;
+        assert_eq!(
+            socket.close_code(Duration::from_secs(5)).await,
+            Some(1008),
+            "{name}"
+        );
+        match gateway.try_open(&player).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 403, "{name}"),
+            Err(error) => panic!("{name}: {error}"),
+            Ok(_) => panic!("{name}: subscribed again"),
+        }
+        assert_eq!(ask(http(&player)).await, StatusCode::FORBIDDEN);
+
+        world
+            .run(&format!(
+                "UPDATE users SET email_verified = TRUE WHERE id = {}",
+                player.id
+            ))
+            .await;
+        let mut socket = gateway.open(&player).await;
+        world.notice(&player).await;
+        socket.event("notification.created").await;
+        assert_eq!(ask(http(&player)).await, StatusCode::OK);
+    }
+}
+
+/// IDN-003: new terms end the game until they are accepted, here as at the API
+/// gateway. The terms are a setting of the process, so this test runs itself
+/// again in a process of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_arrives_before_the_current_terms_are_accepted() {
+    if std::env::var("TERMS_VERSION").as_deref() != Ok("2") {
+        let own = tokio::task::spawn_blocking(|| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "nothing_arrives_before_the_current_terms_are_accepted",
+                    "--nocapture",
+                ])
+                .env("TERMS_VERSION", "2")
+                .env("MINIMUM_AGE", "16")
+                .output()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        let said = String::from_utf8_lossy(&own.stdout) + String::from_utf8_lossy(&own.stderr);
+        assert!(own.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let world = World::new().await;
+    let gateway = Gateway::start(world.database.clone(), None).await;
+    let player = world.player("Anna").await;
+    let accept = |version: &str, minimum_age: i32| {
+        let terms = platform_auth::AcceptedTerms {
+            version: version.to_string(),
+            minimum_age,
+        };
+        let (database, id) = (world.database.clone(), player.id);
+        async move { database.accept_terms(id, &terms).await.unwrap() }
+    };
+    let list = || async {
+        let request =
+            hyper::Request::get(format!("http://{}/api/realtime/channels", gateway.address))
+                .header("authorization", format!("Bearer {}", player.token))
+                .body(hyper::Body::empty())
+                .unwrap();
+        let answer = hyper::Client::new().request(request).await.unwrap();
+        let status = answer.status();
+        let body = to_bytes(answer.into_body()).await.unwrap();
+        let body = serde_json::from_slice::<Value>(&body).unwrap();
+        (status, body["code"].as_str().map(str::to_string))
+    };
+    let refused = (
+        StatusCode::FORBIDDEN,
+        Some("terms_acceptance_required".to_string()),
+    );
+    // Never asked, an older version, and a lower age than is asked for now.
+    for (version, minimum_age) in [(None, 0), (Some("1"), 16), (Some("2"), 13)] {
+        if let Some(version) = version {
+            accept(version, minimum_age).await;
+        }
+        assert_eq!(list().await, refused, "{version:?}");
+        match gateway.try_open(&player).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 403, "{version:?}"),
+            Err(error) => panic!("{version:?}: {error}"),
+            Ok(_) => panic!("{version:?}: connected"),
+        }
+    }
+    accept("2", 16).await;
+    assert_eq!(list().await, (StatusCode::OK, None));
+    let mut socket = gateway.open(&player).await;
+    world.notice(&player).await;
+    socket.event("notification.created").await;
+
+    // An open connection asks the same question whenever it looks again.
+    world
+        .run("DELETE FROM account_terms_acceptances WHERE terms_version = '2'")
+        .await;
+    world
+        .run(&format!(
+            "UPDATE users SET email_verified = FALSE WHERE id = {}",
+            player.id
+        ))
+        .await;
+    assert_eq!(socket.close_code(Duration::from_secs(5)).await, Some(1008));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_event_checks_every_session_of_a_universe() {
     let world = World::new().await;

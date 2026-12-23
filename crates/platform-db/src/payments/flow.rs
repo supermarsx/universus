@@ -6,10 +6,10 @@ use adapter_provider_payments::{
 use game_premium::share_of_pack;
 use serde_json::json;
 use tokio_postgres::types::Json;
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::{GenericClient, Row, Transaction};
 
 use super::checkout::{repeat_request, REPEAT_SECONDS};
-use super::{decimal_amount, parse_provider, read_record, PaymentOrderRow, PurchaseError};
+use super::{decimal_amount, parse_provider, read_order_record, PaymentOrderRow, PurchaseError};
 use crate::premium::{post_entry, tell, NewEntry};
 use crate::{notify, Database, NotificationInput};
 
@@ -44,7 +44,7 @@ impl Database {
         let mut client = self.payment_client().await?;
         let transaction = client.transaction().await?;
         let row = lock_order(&transaction, order_id).await?;
-        let mut record = read_record(&row)?;
+        let mut record = read_order_record(&row)?;
         let outcome = record.apply(update).map_err(|error| {
             tracing::warn!(order_id, %error, "a payment update does not fit its order");
             PurchaseError::Refused("another_payment")
@@ -114,18 +114,30 @@ impl Database {
             // The process may have ended between the gateway's answer and
             // storing its id. Asking again gives the same checkout.
             let Some(stored) = stored.filter(|_| may_repeat) else {
-                return self.expire_payment_order(order_id).await;
+                return self.expire_payment_order(order_id, None).await;
             };
-            let checkout = gateway
+            let checkout = match gateway
                 .create_checkout(&repeat_request(&record, &stored)?)
-                .await?;
+                .await
+            {
+                // There is no page, so none has to be closed.
+                Err(PaymentError::Rejected { .. }) if record.has_ended() => {
+                    return self.expire_payment_order(order_id, None).await;
+                }
+                checkout => checkout?,
+            };
             self.attach_payment_checkout(order_id, &checkout.checkout_id)
                 .await?;
             record = self.payment_record(order_id).await?;
         }
+        if record.has_ended() && record.can_still_be_paid() {
+            return self.close_payment_page(gateways, order_id).await;
+        }
         let update = match gateway.refresh(&record).await {
             Err(PaymentError::NotFound(_)) if record.payment_id().is_none() => {
-                return self.expire_payment_order(order_id).await;
+                return self
+                    .expire_payment_order(order_id, record.checkout_id())
+                    .await;
             }
             update => update?,
         };
@@ -180,12 +192,81 @@ impl Database {
         self.apply_payment_update(order_id, &update, None).await
     }
 
-    /// For a checkout that never came about or that the gateway forgot.
-    async fn expire_payment_order(&self, order_id: i64) -> Result<AppliedPayment, PurchaseError> {
+    /// Closes the page of an order that ended while the gateway made it. Until
+    /// that has worked, the scheduler tries again.
+    pub(super) async fn close_payment_page(
+        &self,
+        gateways: &Gateways,
+        order_id: i64,
+    ) -> Result<AppliedPayment, PurchaseError> {
+        let record = self.payment_record(order_id).await?;
+        let gateway = gateways
+            .get(record.provider())
+            .map_err(|_| PurchaseError::Refused("provider_unavailable"))?;
+        let update = match gateway.cancel_checkout(&record).await {
+            Err(PaymentError::NotFound(_)) => {
+                return self
+                    .expire_payment_order(order_id, record.checkout_id())
+                    .await;
+            }
+            // The buyer was faster.
+            Err(PaymentError::NotAllowedNow(_)) => gateway.refresh(&record).await?,
+            update => update?,
+        };
+        self.apply_payment_update(order_id, &update, None).await
+    }
+
+    /// Gives up an order that has no page yet. `false` if it has one by now.
+    pub(super) async fn cancel_unopened_order(&self, order_id: i64) -> Result<bool, PurchaseError> {
         let mut client = self.payment_client().await?;
         let transaction = client.transaction().await?;
         let row = lock_order(&transaction, order_id).await?;
-        let mut record = read_record(&row)?;
+        let mut record = read_order_record(&row)?;
+        if record.checkout_id().is_some() {
+            return Ok(false);
+        }
+        // It may have ended already, or be paid: Adyen's notice does not name
+        // the page.
+        if !matches!(
+            record.status(),
+            PaymentStatus::Created | PaymentStatus::Pending | PaymentStatus::Failed
+        ) {
+            return Ok(true);
+        }
+        // The gateway may be making the page right now. Whoever gets its
+        // answer closes it; if nobody does, the scheduler.
+        record.mark_cancelled(row.get("has_started"));
+        settle_order(&transaction, &row, &record).await?;
+        transaction
+            .execute(
+                "UPDATE payment_orders
+                 SET checks = 0, next_check_at = now() + INTERVAL '1 minute'
+                 WHERE id = $1 AND can_be_paid",
+                &[&order_id],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    /// For a checkout that never came about or that the gateway forgot. `seen`
+    /// is the checkout that was asked for: if the order has another one by
+    /// now, nothing is known about that.
+    async fn expire_payment_order(
+        &self,
+        order_id: i64,
+        seen: Option<&str>,
+    ) -> Result<AppliedPayment, PurchaseError> {
+        let mut client = self.payment_client().await?;
+        let transaction = client.transaction().await?;
+        let row = lock_order(&transaction, order_id).await?;
+        let mut record = read_order_record(&row)?;
+        if record.checkout_id() != seen {
+            return Ok(AppliedPayment {
+                outcome: Outcome::Stale,
+                credit: 0,
+            });
+        }
         let before = record.status();
         record.mark_expired();
         let credit = settle_order(&transaction, &row, &record).await?;
@@ -200,11 +281,75 @@ impl Database {
     }
 }
 
-async fn lock_order(transaction: &Transaction<'_>, order_id: i64) -> Result<Row, PurchaseError> {
+/// What can still be given back of an order.
+pub(crate) struct RefundRoom {
+    pub record: PaymentRecord,
+    pub status: String,
+    pub left: i64,
+}
+
+/// Counts what was paid, less disputes and all refunds, those too that wait or
+/// of which nobody knows whether they were made. `except` leaves one out.
+///
+/// To decide with it, lock the order in a statement before this one. A lock in
+/// the same statement does not help: what others did while it waited for the
+/// lock would be missing from the sum.
+pub(crate) async fn refund_room(
+    client: &(impl GenericClient + Sync),
+    order_id: i64,
+    except: Option<i64>,
+) -> Result<Option<RefundRoom>, PurchaseError> {
+    let Some(order) = client
+        .query_opt(
+            "SELECT record, status, can_be_paid FROM payment_orders WHERE id = $1",
+            &[&order_id],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    let record = read_order_record(&order)?;
+    let mut left = record.refundable().minor();
+    for refund in client
+        .query(
+            "SELECT refund.id, refund.amount_minor FROM payment_refunds AS refund
+             WHERE refund.order_id = $1 AND refund.id IS DISTINCT FROM $2
+               AND (refund.state <> 'failed' OR EXISTS (
+                   SELECT 1 FROM payment_differences AS unclear
+                   WHERE unclear.order_id = refund.order_id AND unclear.kind = 'refund_unclear'
+                     AND unclear.subject = 'refund ' || refund.id
+                     AND unclear.resolved_at IS NULL))",
+            &[&order_id, &except],
+        )
+        .await?
+    {
+        // What the gateway has told us is in the record already.
+        let reference = format!("r{}", refund.get::<_, i64>("id"));
+        let is_known = record
+            .refunds()
+            .values()
+            .filter_map(|known| known.reference.as_ref())
+            .any(|known| known.as_str() == reference);
+        if !is_known {
+            left -= refund.get::<_, i64>("amount_minor");
+        }
+    }
+    Ok(Some(RefundRoom {
+        record,
+        status: order.get("status"),
+        left,
+    }))
+}
+
+pub(super) async fn lock_order(
+    transaction: &Transaction<'_>,
+    order_id: i64,
+) -> Result<Row, PurchaseError> {
     transaction
         .query_opt(
             "SELECT id, reference, user_id, dark_matter, amount_minor, status, credited, attention,
                     credit_changes, receipt_sent_at IS NOT NULL AS has_receipt, record,
+                    can_be_paid, checkout_started_at IS NOT NULL AS has_started,
                     EXTRACT(EPOCH FROM now())::BIGINT AS now,
                     created_at < now() - INTERVAL '35 days' AS is_old
              FROM payment_orders WHERE id = $1 FOR UPDATE",
@@ -225,11 +370,9 @@ async fn settle_order(
     let user_id: i32 = row.get("user_id");
     let status = record.status();
     let credited: i32 = row.get("credited");
-    let due = share_of_pack(
-        row.get("dark_matter"),
-        record.retained().minor(),
-        row.get("amount_minor"),
-    );
+    let lost_price = lost_discount(transaction, order_id).await?;
+    let price = lost_price.unwrap_or(row.get("amount_minor"));
+    let due = share_of_pack(row.get("dark_matter"), record.retained().minor(), price);
     let difference = due - credited;
     let mut changes: i32 = row.get("credit_changes");
     if difference != 0 {
@@ -259,21 +402,29 @@ async fn settle_order(
 
     let is_receipt_due = due > 0 && !row.get::<_, bool>("has_receipt");
     if is_receipt_due {
-        send_receipt(transaction, row, record).await?;
+        let bought = share_of_pack(row.get("dark_matter"), record.expected().minor(), price);
+        send_receipt(transaction, row, record, bought).await?;
     } else if difference != 0 || status.as_str() != row.get::<_, String>("status") {
         tell_buyer(transaction, order_id, user_id, status, difference).await?;
     }
 
-    let attention = serde_json::to_value(record.attention())
+    let mut attention = serde_json::to_value(record.attention())
         .map_err(|error| PurchaseError::Database(error.to_string()))?;
+    if let (Some(_), true, Some(problems)) = (lost_price, changes > 0, attention.as_array_mut()) {
+        problems.push("discount_lost".into());
+    }
     note_problems(transaction, row, record, &attention).await?;
 
     // While something can still happen the scheduler asks again; a paid order
     // is left to the daily comparison.
-    let is_open = matches!(
-        status,
-        PaymentStatus::Created | PaymentStatus::Pending | PaymentStatus::Failed
-    ) && !row.get::<_, bool>("is_old");
+    let is_old: bool = row.get("is_old");
+    let can_be_paid = record.can_still_be_paid() && !is_old;
+    let is_open = can_be_paid
+        || !is_old
+            && matches!(
+                status,
+                PaymentStatus::Created | PaymentStatus::Pending | PaymentStatus::Failed
+            );
     transaction
         .execute(
             "UPDATE payment_orders
@@ -284,7 +435,7 @@ async fn settle_order(
                  next_check_at = CASE WHEN $10 THEN now()
                                       WHEN $11 THEN COALESCE(next_check_at, now() + INTERVAL '10 minutes')
                                  END,
-                 updated_at = now()
+                 can_be_paid = $12, updated_at = now()
              WHERE id = $1",
             &[
                 &order_id,
@@ -296,12 +447,30 @@ async fn settle_order(
                 &changes,
                 &attention,
                 &is_receipt_due,
-                &(record.needs_capture() && !read_record(row)?.needs_capture()),
+                &(record.needs_capture() && !read_order_record(row)?.needs_capture()),
                 &is_open,
+                &can_be_paid,
             ],
         )
         .await?;
     Ok(difference)
+}
+
+/// The regular price of an order whose code or piece of a sale was given back
+/// before the money came. Somebody else may have it by now, so the money buys
+/// what it is worth without the discount.
+async fn lost_discount(
+    transaction: &Transaction<'_>,
+    order_id: i64,
+) -> Result<Option<i64>, PurchaseError> {
+    Ok(transaction
+        .query_opt(
+            "SELECT state, regular_price FROM shop_discount_uses WHERE order_id = $1 FOR UPDATE",
+            &[&order_id],
+        )
+        .await?
+        .filter(|taken| taken.get::<_, String>("state") == "released")
+        .and_then(|taken| taken.get("regular_price")))
 }
 
 /// Puts what is new to look at on the list of staff.
@@ -350,8 +519,9 @@ async fn send_receipt(
     transaction: &Transaction<'_>,
     row: &Row,
     record: &PaymentRecord,
+    dark_matter: i32,
 ) -> Result<(), PurchaseError> {
-    let item = format!("{} Dark Matter", row.get::<_, i32>("dark_matter"));
+    let item = format!("{dark_matter} Dark Matter");
     let amount = decimal_amount(record.expected());
     let currency = record.currency();
     let message = format!("{item} for {amount} {}", currency.code());

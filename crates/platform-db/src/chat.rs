@@ -678,9 +678,7 @@ async fn ensure_pause(
 ) -> ChatResult<()> {
     let wait = transaction
         .query_opt(
-            "SELECT CEIL(EXTRACT(EPOCH FROM
-                        sent_at + $3::INTEGER * INTERVAL '1 second' - clock_timestamp()
-                    ))::BIGINT AS wait
+            "SELECT seconds_left(sent_at, $3::INTEGER) AS wait
              FROM chat_messages WHERE user_id = $1 AND channel_id = $2
              ORDER BY id DESC LIMIT 1",
             &[&user_id, &channel_id, &seconds],

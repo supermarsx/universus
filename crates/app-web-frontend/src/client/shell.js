@@ -238,7 +238,8 @@
       }, REFRESH_EVERY);
       signedOutHandlers.add(() => window.clearInterval(refreshTimer));
       refresh();
-      realtime.start();
+      // A look by staff gets no live events; it reads what the API shows.
+      if (!meta('staff-view')) realtime.start();
     }
 
     return { start, refresh };

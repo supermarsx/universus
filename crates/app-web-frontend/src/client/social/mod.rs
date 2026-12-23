@@ -1,9 +1,18 @@
 //! Script parts of the social pages.
 
-pub(super) const STANDINGS_AND_MESSAGES: &str =
-    concat!(include_str!("leaderboard.js"), include_str!("messages.js"),);
+pub(super) const STANDINGS_AND_MESSAGES: &str = concat!(
+    include_str!("shared.js"),
+    include_str!("leaderboard.js"),
+    include_str!("players.js"),
+    include_str!("messages.js"),
+    include_str!("chat.js"),
+    include_str!("market.js"),
+);
 
 pub(super) const NOTIFICATIONS_AND_ALLIANCE: &str = concat!(
     include_str!("notifications.js"),
     include_str!("alliance.js"),
+    include_str!("diplomacy.js"),
+    include_str!("manage.js"),
+    include_str!("depot.js"),
 );

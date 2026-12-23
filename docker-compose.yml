@@ -7,6 +7,11 @@ x-hardened-service: &hardened-service
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  # Docker keeps logs without a limit by itself. The scheduler alone writes some
+  # 300 MB a day while nobody plays.
+  logging:
+    driver: json-file
+    options: {max-size: "50m", max-file: "5"}
 
 x-auth-verifier-environment: &auth-verifier-environment
   <<: *runtime-environment
@@ -303,6 +308,8 @@ services:
       ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
       ADMIN_API_URL: http://rust-admin-api:3001
       API_GATEWAY_URL: http://rust-api-gateway:3000
+      # Where a look at the game of a player opens.
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     ports:
       - "${ADMIN_WEB_BIND:-127.0.0.1}:${ADMIN_WEB_PORT:-4305}:3006"
@@ -339,6 +346,9 @@ services:
       PORT: 3001
       REDIS_URL: redis://redis:6379
       MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
+      # The same as for rust-api-gateway. Without it staff cannot queue a message
+      # again that could not be delivered.
+      COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:-}
       # Opinions of a language model on anti-cheat cases, off by default.
       ANTICHEAT_LLM_PROVIDER: ${ANTICHEAT_LLM_PROVIDER:-off}
       ANTICHEAT_LLM_API_KEY: ${ANTICHEAT_LLM_API_KEY:-}
@@ -545,6 +555,7 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_SMTP_USERNAME: ${EMAIL_SMTP_USERNAME:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_SMTP_CA_FILE: ${EMAIL_SMTP_CA_FILE:-}
       EMAIL_PROVIDER_BEARER_TOKEN: ${EMAIL_PROVIDER_BEARER_TOKEN:-}
       EMAIL_PROVIDER_KEY: ${EMAIL_PROVIDER_KEY:-}
       EMAIL_PROVIDER_TIMEOUT_SECONDS: ${EMAIL_PROVIDER_TIMEOUT_SECONDS:-15}
@@ -615,6 +626,9 @@ services:
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-realtime-gateway
+      # The same as for rust-api-gateway: live updates wait for the terms too.
+      TERMS_VERSION: ${TERMS_VERSION:-}
+      MINIMUM_AGE: ${MINIMUM_AGE:-}
       RUST_LOG: info
       PORT: 4004
       DATABASE_URL: *service-database-url
@@ -710,13 +724,17 @@ services:
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       GAME_LOOP_INTERVAL_SECS: 5
-      FLEET_SCHEDULER_INTERVAL_SECS: 10
+      # Fleets arrive this late at most.
+      FLEET_SCHEDULER_INTERVAL_SECS: 1
       MOON_DESTROY_INTERVAL_SECS: 10
       SHARD_HEALTH_INTERVAL_SECS: 60
       STAFF_INTERVAL_SECS: ${STAFF_INTERVAL_SECS:-60}
+      ACCOUNTS_INTERVAL_SECS: ${ACCOUNTS_INTERVAL_SECS:-600}
+      VERIFICATION_WARNING_DAYS: ${VERIFICATION_WARNING_DAYS:-}
       PAYMENTS_INTERVAL_SECS: ${PAYMENTS_INTERVAL_SECS:-60}
       ADS_INTERVAL_SECS: ${ADS_INTERVAL_SECS:-600}
       ANTICHEAT_INTERVAL_SECS: ${ANTICHEAT_INTERVAL_SECS:-300}
+      ANTICHEAT_SLICE_INTERVAL_SECS: ${ANTICHEAT_SLICE_INTERVAL_SECS:-2}
       ACHIEVEMENTS_INTERVAL_SECS: ${ACHIEVEMENTS_INTERVAL_SECS:-10}
       RANKINGS_INTERVAL_SECS: ${RANKINGS_INTERVAL_SECS:-900}
       SCHED_TASK_LEASE_SECS: 30

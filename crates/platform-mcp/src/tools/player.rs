@@ -1,11 +1,13 @@
-//! Tools of the player server. A player sees what the site shows them.
+//! Tools of the player server that read. A player sees what the site shows them.
 //!
 //! Left out on purpose: the profile with its email address, chat, the shop and
 //! payments, privacy requests, and everything about signing in.
 
 use platform_policy::Server;
 
-use super::{filter, id, Kind, Param, Place, Tool, ANY_ID, LARGE_ID};
+use super::player_write::{CARGO_SHIPS, FLEET, JOINT_FLEET, LISTING, MISSILES, UNITS};
+use super::{body, filter, id, large_id, Kind, Param, Place, Tool, ANY_ID, COORDINATE, LARGE_ID};
+use crate::measures::NOTHING;
 
 pub const SCOPES: &[(&str, &str)] = &[
     (
@@ -27,6 +29,25 @@ pub const SCOPES: &[(&str, &str)] = &[
         "market:read",
         "The marketplace, your listings and your trades",
     ),
+    ("rankings:read", "Rankings, seasons and your achievements"),
+    (
+        "empire:write",
+        "Build, research and order ships and defence, and cancel such orders",
+    ),
+    (
+        "fleet:write",
+        "Send fleets and missiles, also to attack, and call fleets back",
+    ),
+    (
+        "market:write",
+        "Offer goods on the marketplace and accept offers",
+    ),
+    ("messages:write", "Write to other players in your name"),
+    (
+        "alliance:write",
+        "Act in your alliance as your rank allows: applications, invitations, circulars, diplomacy \
+         and the treasury",
+    ),
 ];
 
 const fn tool(
@@ -41,18 +62,42 @@ const fn tool(
         description,
         server: Server::Player,
         scope,
+        method: "GET",
         route,
         permission: None,
         params,
+        fixed: &[],
+        own: None,
         marks: false,
+        writes: false,
+        approval: false,
+        takes_command: false,
+        names_price: false,
+        moves: NOTHING,
     }
 }
 
-const PLANET: &[Param] = &[id(
+/// A question that needs a body. It changes nothing.
+const fn asking(tool: Tool) -> Tool {
+    Tool {
+        method: "POST",
+        ..tool
+    }
+}
+
+const fn about_me(tool: Tool) -> Tool {
+    Tool {
+        own: Some("user_id"),
+        ..tool
+    }
+}
+
+const ONE_PLANET: Param = id(
     "planetId",
     "planet_id",
     "Id of one of your planets, from list_planets",
-)];
+);
+const PLANET: &[Param] = &[ONE_PLANET];
 const MOON: &[Param] = &[id(
     "moonId",
     "moon_id",
@@ -79,12 +124,8 @@ const fn limit(max: i64) -> Param {
         "How many entries to return at most",
     )
 }
-const RESOURCES: Kind = Kind::Choice(&["metal", "crystal", "deuterium"]);
-const COORDINATE: Kind = Kind::Number {
-    min: 1,
-    max: 10_000,
-};
-const fn coordinate(name: &'static str, description: &'static str) -> Param {
+pub(super) const RESOURCES: Kind = Kind::Choice(&["metal", "crystal", "deuterium"]);
+pub(super) const fn coordinate(name: &'static str, description: &'static str) -> Param {
     Param {
         name,
         description,
@@ -93,6 +134,22 @@ const fn coordinate(name: &'static str, description: &'static str) -> Param {
         required: true,
     }
 }
+
+const BUILDINGS: Kind = super::player_write::PLANET_BUILDINGS;
+const RANKING: &[Param] = &[
+    filter(
+        "category",
+        "category",
+        Kind::Choice(&["total", "economy", "research", "military"]),
+        "Which points, all of them if left out",
+    ),
+    filter(
+        "page",
+        "page",
+        Kind::Text { max: 6 },
+        "Number of the page from 1, or \"own\" for the page with you",
+    ),
+];
 
 pub const TOOLS: &[Tool] = &[
     tool(
@@ -547,5 +604,217 @@ pub const TOOLS: &[Tool] = &[
         "/api/marketplace/my-history",
         &[before(LARGE_ID), limit(100)],
         "Your finished trades and closed listings, newest first.",
+    ),
+    asking(tool(
+        "get_building_quote",
+        "empire:read",
+        "/api/planets/:planet_id/build-quote",
+        &[
+            ONE_PLANET,
+            body("buildingType", "buildingType", BUILDINGS, "The building"),
+        ],
+        "Cost and time of the next level of a building on one of your planets.",
+    )),
+    tool(
+        "get_unit_options",
+        "empire:read",
+        "/api/shipyard/:planet_id/build-options",
+        &[
+            ONE_PLANET,
+            filter(
+                "locked",
+                "locked",
+                Kind::Flag,
+                "Also list what you cannot build yet",
+            ),
+        ],
+        "Ships, defence and missiles that one of your planets can build, with prices.",
+    ),
+    asking(tool(
+        "get_unit_order_preview",
+        "empire:read",
+        "/api/shipyard/:planet_id/build-preview",
+        &[
+            ONE_PLANET,
+            body("unitType", "shipType", UNITS, "What to build"),
+            body(
+                "quantity",
+                "quantity",
+                Kind::Number { min: 1, max: 1_000_000 },
+                "How many",
+            ),
+        ],
+        "Cost and time of an order of ships or defence. Orders nothing.",
+    )),
+    tool(
+        "list_phalanx_scans",
+        "empire:read",
+        "/api/moons/:moon_id/phalanx/scans",
+        MOON,
+        "Earlier scans of the phalanx of one of your moons.",
+    ),
+    asking(tool(
+        "get_fleet_preview",
+        "fleet:read",
+        "/api/fleet/preview",
+        FLEET,
+        "Flight time, fuel and problems of a fleet as send_fleet would send it. Sends nothing.",
+    )),
+    asking(tool(
+        "get_missile_preview",
+        "fleet:read",
+        "/api/missiles/preview",
+        MISSILES,
+        "What a missile attack as launch_missiles would start needs. Launches nothing.",
+    )),
+    tool(
+        "get_moon_destruction_odds",
+        "fleet:read",
+        "/api/moons/destroy-chance",
+        &[
+            Param {
+                place: Place::Query("galaxy"),
+                ..coordinate("galaxy", "Number of the galaxy")
+            },
+            Param {
+                place: Place::Query("system"),
+                ..coordinate("system", "Number of the solar system")
+            },
+            Param {
+                place: Place::Query("position"),
+                ..coordinate("position", "Position in the solar system")
+            },
+            Param {
+                required: true,
+                ..filter(
+                    "deathstars",
+                    "deathstars",
+                    Kind::Number { min: 1, max: 1_000_000 },
+                    "Deathstars that survive the battle",
+                )
+            },
+        ],
+        "How likely deathstars destroy a moon, and are lost themselves.",
+    ),
+    tool(
+        "list_joint_attacks",
+        "fleet:read",
+        "/api/acs",
+        &[],
+        "Joint attacks you lead, take part in or are invited to.",
+    ),
+    tool(
+        "get_joint_attack",
+        "fleet:read",
+        "/api/acs/:group_id",
+        &[id("groupId", "group_id", "Id from list_joint_attacks")],
+        "One joint attack with its fleets and guests.",
+    ),
+    asking(tool(
+        "get_joint_attack_preview",
+        "fleet:read",
+        "/api/acs/:group_id/preview",
+        JOINT_FLEET,
+        "Whether a fleet can join a joint attack in time, and its fuel. Sends nothing.",
+    )),
+    tool(
+        "get_alliance_depot",
+        "fleet:read",
+        "/api/depot/:planet_id",
+        PLANET,
+        "Allied fleets that hold at one of your planets, and what its alliance depot can supply.",
+    ),
+    asking(tool(
+        "get_market_offer_quote",
+        "market:read",
+        "/api/marketplace/listings/quote",
+        LISTING,
+        "Fee and flight of a listing as create_market_listing would make it. Offers nothing.",
+    )),
+    asking(tool(
+        "get_market_acceptance_quote",
+        "market:read",
+        "/api/marketplace/listings/:id/quote",
+        &[
+            large_id("listingId", "id", "Id from list_market_listings"),
+            body("planetId", "planetId", ANY_ID, "Your planet that pays"),
+            CARGO_SHIPS,
+        ],
+        "Price, fuel and flight if you accepted a listing. Accepts nothing.",
+    )),
+    tool(
+        "get_player_ranking",
+        "rankings:read",
+        "/api/leaderboard/players",
+        RANKING,
+        "The ranking of the players of your universe, one page at a time.",
+    ),
+    tool(
+        "get_alliance_ranking",
+        "rankings:read",
+        "/api/leaderboard/alliances",
+        RANKING,
+        "The ranking of the alliances of your universe, one page at a time.",
+    ),
+    tool(
+        "get_ranking_history",
+        "rankings:read",
+        "/api/leaderboard/history",
+        &[filter(
+            "board",
+            "board",
+            Kind::Choice(&["players", "alliances"]),
+            "Your own places, or those of your alliance",
+        )],
+        "Your places and points over the last weeks.",
+    ),
+    tool(
+        "list_achievements",
+        "rankings:read",
+        "/api/achievements",
+        &[],
+        "Every achievement of the game and its reward.",
+    ),
+    about_me(tool(
+        "list_my_achievements",
+        "rankings:read",
+        "/api/achievements/user/:user_id/achievements",
+        &[],
+        "Your progress in every achievement.",
+    )),
+    about_me(tool(
+        "list_my_badges",
+        "rankings:read",
+        "/api/achievements/user/:user_id/badges",
+        &[],
+        "The badges you have earned.",
+    )),
+    about_me(tool(
+        "list_my_rewards",
+        "rankings:read",
+        "/api/achievements/user/:user_id/rewards",
+        &[],
+        "The rewards you got for achievements.",
+    )),
+    tool(
+        "list_seasons",
+        "rankings:read",
+        "/api/achievements/ladders",
+        &[],
+        "The seasons of your universe, running and past.",
+    ),
+    tool(
+        "get_season",
+        "rankings:read",
+        "/api/achievements/ladders/:id",
+        &[id("seasonId", "id", "Id from list_seasons")],
+        "The best players of a season, and your own place in it.",
+    ),
+    tool(
+        "get_hall_of_fame",
+        "rankings:read",
+        "/api/achievements/hall-of-fame",
+        &[limit(50)],
+        "The winners of past seasons.",
     ),
 ];

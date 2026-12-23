@@ -1,13 +1,15 @@
 //! Planet reads and resource accrual.
 
+use std::collections::BTreeMap;
+
 use tokio_postgres::Transaction;
 
 use game_economy::{Unit, UnitClass};
 
 use super::buildings::building_columns;
 use super::effects::{
-    current_production_bonuses, load_production_history, BonusSums, ProductionBonuses,
-    ProductionHistory, ProductionRate, TimedBonus,
+    active_production_bonuses, current_production_bonuses, load_production_history, BonusSums,
+    ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus,
 };
 use super::types::{
     map_write_db_error, parse_id, parse_optional_id, GameplayPlanetRow,
@@ -882,6 +884,88 @@ pub(crate) async fn materialize_planet(
         },
         materialized,
     ))
+}
+
+/// What the planets of each of these players earn in an hour, by the state in
+/// which they were last updated: metal, crystal and deuterium. `None` in
+/// vacation. Reads only, and locks nothing, so it says nothing about the stock.
+pub(crate) async fn hourly_income(
+    transaction: &Transaction<'_>,
+    user_ids: &[i32],
+) -> Result<BTreeMap<i32, Option<[i64; 3]>>, GameplayWriteError> {
+    let mut income = BTreeMap::new();
+    if user_ids.is_empty() {
+        return Ok(income);
+    }
+    let bonuses = active_production_bonuses(transaction, user_ids).await?;
+    let settings = ProductionSettings::from(&load_economy_settings(transaction).await?);
+    let rows = transaction
+        .query(
+            "SELECT planet.id, planet.user_id, owner.vacation_mode,
+                    COALESCE(planet.deuterium, 0)::BIGINT AS deuterium,
+                    COALESCE(planet.metal_mine, 0) AS metal_mine,
+                    COALESCE(planet.crystal_mine, 0) AS crystal_mine,
+                    COALESCE(planet.deuterium_synthesizer, 0) AS deuterium_synthesizer,
+                    COALESCE(planet.solar_plant, 0) AS solar_plant,
+                    COALESCE(planet.fusion_reactor, 0) AS fusion_reactor,
+                    COALESCE(planet.solar_satellite, 0)::BIGINT AS solar_satellites,
+                    planet.temperature AS max_temperature,
+                    COALESCE(research.energy_technology, 0) AS energy_technology,
+                    universe.speed AS universe_speed
+             FROM planets AS planet
+             JOIN users AS owner ON owner.id = planet.user_id
+             JOIN universes AS universe ON universe.id = planet.universe_id
+             LEFT JOIN research ON research.user_id = planet.user_id
+             WHERE planet.user_id = ANY($1)",
+            &[&user_ids],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    for row in rows {
+        let user_id = row.get("user_id");
+        if row.get("vacation_mode") {
+            income.insert(user_id, None);
+            continue;
+        }
+        let rates = calculate_resource_materialization(ResourceAccrualSnapshot {
+            elapsed_seconds: 0.0,
+            metal: 0,
+            crystal: 0,
+            deuterium: row.get("deuterium"),
+            metal_remainder: 0.0,
+            crystal_remainder: 0.0,
+            deuterium_remainder: 0.0,
+            metal_mine: row.get("metal_mine"),
+            crystal_mine: row.get("crystal_mine"),
+            deuterium_synthesizer: row.get("deuterium_synthesizer"),
+            solar_plant: row.get("solar_plant"),
+            fusion_reactor: row.get("fusion_reactor"),
+            metal_storage: 0,
+            crystal_storage: 0,
+            deuterium_tank: 0,
+            solar_satellites: row.get("solar_satellites"),
+            max_temperature: row.get("max_temperature"),
+            energy_technology: row.get("energy_technology"),
+            universe_speed: row.get("universe_speed"),
+            settings,
+            bonuses: bonuses
+                .get(&row.get("id"))
+                .copied()
+                .unwrap_or(ProductionBonuses::NONE),
+        })
+        .map_err(GameplayWriteError::Database)?;
+        if let Some(sum) = income.entry(user_id).or_insert(Some([0; 3])) {
+            for (total, rate) in sum.iter_mut().zip([
+                rates.metal_per_hour,
+                rates.crystal_per_hour,
+                rates.deuterium_per_hour,
+            ]) {
+                let rate = finite_floor_to_i64(rate).map_err(GameplayWriteError::Database)?;
+                *total = i64::saturating_add(*total, rate);
+            }
+        }
+    }
+    Ok(income)
 }
 
 pub(crate) async fn lock_planet(

@@ -139,7 +139,7 @@ impl Site {
                 "POST /api/admin/anticheat/findings/{}/judgement",
                 row.get::<_, i64>("id")
             );
-            let body = command(json!({"confirmed": true}));
+            let body = command(json!({"confirmed": true, "andBan": true}));
             let (status, answer) = call(admin, &path, token, body).await;
             assert_eq!(status, 200, "{answer}");
         }
@@ -205,9 +205,9 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let boss = site.staff("Boss", "superadmin").await;
     let moderator = site.staff("Mod", "super_mod").await;
     let shown = read(&admin, RULES, &boss).await;
-    assert_eq!(shown["rules"].as_array().unwrap().len(), 7);
+    assert_eq!(shown["rules"].as_array().unwrap().len(), 8);
     assert_eq!(shown["opinions"]["state"], "off");
-    let forever = &shown["rules"][6]["rule"];
+    let forever = &shown["rules"][7]["rule"];
     assert_eq!(
         (&forever["key"], &forever["mode"], &forever["action"]),
         (
@@ -225,8 +225,8 @@ async fn staff_configure_rules_with_versions_and_limits() {
         .map(|entry| (&entry["rule"]["strongEvidence"], &entry["canBeStrong"]))
         .map(|(is, can)| (is.as_bool().unwrap(), can.as_bool().unwrap()))
         .collect();
-    let (no, may, yes) = ((false, false), (false, true), (true, true));
-    assert_eq!(strength, [no, may, yes, may, no, no, no]);
+    let (no, yes) = ((false, false), (true, true));
+    assert_eq!(strength, [no, no, yes, no, no, no, no, no]);
 
     let mut pushing = shown["rules"][1]["rule"].clone();
     for field in ["key", "version"] {
@@ -234,7 +234,6 @@ async fn staff_configure_rules_with_versions_and_limits() {
     }
     pushing["expectedVersion"] = 0.into();
     pushing["params"]["share_percent"] = 80.into();
-    pushing["strongEvidence"] = true.into();
     let path = format!("PUT {RULES}/pushing");
     let set = |body: Value| {
         let (admin, boss, path) = (admin.clone(), boss.clone(), path.clone());
@@ -279,7 +278,7 @@ async fn staff_configure_rules_with_versions_and_limits() {
     let versions = history["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[1]["rule"]["params"]["share_percent"], 80);
-    assert_eq!(versions[1]["rule"]["strongEvidence"], true);
+    assert_eq!(versions[1]["rule"]["strongEvidence"], false);
     assert_eq!(versions[0]["rule"]["strongEvidence"], false);
     assert_eq!(
         site.text(
@@ -287,6 +286,55 @@ async fn staff_configure_rules_with_versions_and_limits() {
         )
         .await,
         "antiabuse.rule_set,antiabuse.rule_reset"
+    );
+}
+
+/// ANT-005: what players give each other never bans before a person has confirmed
+/// it. The site refuses such a setting and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_setting_lets_gifts_loans_and_trades_ban_by_themselves() {
+    let site = Site::open().await;
+    let admin = site.admin(Review::Off);
+    let boss = site.staff("Boss", "superadmin").await;
+    let shown = read(&admin, RULES, &boss).await;
+    for key in ["pushing", "one_sided_trade", "alliance_treasury"] {
+        let mut rule = shown["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["rule"]["key"] == key)
+            .unwrap()["rule"]
+            .clone();
+        for field in ["key", "version"] {
+            rule.as_object_mut().unwrap().remove(field);
+        }
+        rule["expectedVersion"] = 0.into();
+        let path = format!("PUT {RULES}/{key}");
+        for (field, value, hours) in [
+            ("strongEvidence", json!(true), json!(null)),
+            ("action", json!("temporary_ban"), json!(24)),
+            ("action", json!("permanent_ban"), json!(null)),
+        ] {
+            let mut wrong = rule.clone();
+            wrong[field] = value;
+            wrong["banHours"] = hours;
+            let refused = call(&admin, &path, &boss, command(wrong)).await;
+            assert_eq!(refusal(&refused), (400, "needs_confirmation"), "{key}");
+            let reason = refused.1["message"].as_str().unwrap();
+            assert!(reason.contains("a person has to confirm"), "{reason}");
+        }
+        // Everything else about the rule can be set.
+        rule["severity"] = 5.into();
+        let (status, answer) = call(&admin, &path, &boss, command(rule)).await;
+        assert_eq!(status, 200, "{key}: {answer}");
+    }
+    assert_eq!(
+        site.text(
+            "SELECT COUNT(*) || ' ' || BOOL_OR(strong_evidence) || ' ' || MAX(action)
+             FROM antiabuse_rule_versions"
+        )
+        .await,
+        "3 false flag"
     );
 }
 
@@ -313,8 +361,35 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
     let judgement = command(json!({"confirmed": true}));
     let denied = call(&admin, &path, &support, judgement).await;
     assert_eq!(refusal(&denied), (403, "permission_denied"));
+    // Moderators confirm, and the ban waits for somebody who may ban.
     site.confirm_all(&admin, &moderator).await;
+    assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 0);
+    let listed = read(&admin, &format!("{CASES}?status=open"), &moderator).await;
+    assert_eq!(listed["cases"][0]["banWaiting"], true);
+    let release = format!("POST {CASES}/{case_id}/ban");
+    let denied = call(&admin, &release, &moderator, command(json!({}))).await;
+    assert_eq!(refusal(&denied), (403, "permission_denied"));
+    let session = "UPDATE auth_sessions SET second_factor_at = now() - INTERVAL";
+    site.run(&format!("{session} '1 hour'")).await;
+    let denied = call(&admin, &release, &boss, command(json!({}))).await;
+    assert_eq!(refusal(&denied).1, "step_up_required");
+    site.run(&format!("{session} '0 hours'")).await;
+    let (status, answer) = call(&admin, &release, &boss, command(json!({}))).await;
+    assert_eq!((status, &answer["data"]["ban"]), (200, &json!("follows")));
     assert_eq!(site.database.antiabuse_pass().await.unwrap().bans, 1);
+
+    // What led to no case can be looked up.
+    site.run(&format!(
+        "INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity,
+                action, is_trial, evidence, covers_until)
+         VALUES (1, {bob}, 'pushing', 0, 2, 'flag', FALSE, '{{}}', now())"
+    ))
+    .await;
+    for (user, count) in [(ada, 0), (bob, 1)] {
+        let path = format!("/api/admin/anticheat/notes?userId={user}");
+        let shown = read(&admin, &path, &moderator).await;
+        assert_eq!(shown["notes"].as_array().unwrap().len(), count);
+    }
     let listed = read(&admin, &format!("{CASES}?status=open"), &moderator).await;
     assert_eq!(listed["cases"][0]["id"], case_id);
     assert_eq!(listed["cases"][0]["findings"], 3);
@@ -359,7 +434,11 @@ async fn a_case_shows_everything_and_an_appeal_gives_access_back() {
         "POST /api/admin/anticheat/appeals/{}/decision",
         appeals["appeals"][0]["id"]
     );
-    let (status, answer) = call(&admin, &path, &boss, command(json!({"accept": true}))).await;
+    // Boss let the ban happen, so somebody else decides (ANT-011).
+    let own = call(&admin, &path, &boss, command(json!({"accept": true}))).await;
+    assert_eq!(refusal(&own), (409, "own_ban"));
+    let other = site.staff("Other", "superadmin").await;
+    let (status, answer) = call(&admin, &path, &other, command(json!({"accept": true}))).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["data"]["accessRestored"], true);
     assert_eq!(

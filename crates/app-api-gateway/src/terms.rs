@@ -5,14 +5,13 @@
 //! that nobody has written.
 
 use axum::http::StatusCode;
-use platform_auth::{production_like_environment, runtime_environment, AcceptedTerms, LiveSession};
+use platform_auth::{
+    production_like_environment, runtime_environment, AcceptedTerms, LiveSession, RequiredTerms,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::auth_guard::refusal;
 use crate::response::Rejection;
-
-const DRAFT_VERSION: &str = "draft";
-const DEFAULT_MINIMUM_AGE: i32 = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +24,8 @@ pub struct TermsSettings {
     pub draft: bool,
     #[serde(skip)]
     missing: Vec<&'static str>,
+    #[serde(skip)]
+    required: RequiredTerms,
 }
 
 /// What a form sends. Both boxes start empty.
@@ -44,6 +45,7 @@ impl TermsSettings {
     }
 
     fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let required = RequiredTerms::read(&variable)?;
         let mut missing = Vec::new();
         let mut setting = |name: &'static str| {
             let value = variable(name)
@@ -54,24 +56,10 @@ impl TermsSettings {
             }
             value
         };
-        let version = setting("TERMS_VERSION");
-        let minimum_age = setting("MINIMUM_AGE");
+        setting("TERMS_VERSION");
+        setting("MINIMUM_AGE");
         let terms_url = setting("TERMS_URL");
         let privacy_url = setting("PRIVACY_POLICY_URL");
-        if version
-            .as_ref()
-            .is_some_and(|version| version.chars().count() > 50 || version == DRAFT_VERSION)
-        {
-            return Err("TERMS_VERSION must have at most 50 characters and not be draft".into());
-        }
-        let minimum_age = match minimum_age {
-            None => DEFAULT_MINIMUM_AGE,
-            Some(age) => age
-                .parse()
-                .ok()
-                .filter(|age| (0..=99).contains(age))
-                .ok_or("MINIMUM_AGE must be a number from 0 to 99")?,
-        };
         for (name, address) in [
             ("TERMS_URL", &terms_url),
             ("PRIVACY_POLICY_URL", &privacy_url),
@@ -85,12 +73,13 @@ impl TermsSettings {
             }
         }
         Ok(Self {
-            draft: version.is_none(),
-            version: version.unwrap_or_else(|| DRAFT_VERSION.to_string()),
-            minimum_age,
+            draft: required.is_draft(),
+            version: required.version.clone(),
+            minimum_age: required.minimum_age,
             terms_url: terms_url.unwrap_or_else(|| "/terms".to_string()),
             privacy_url: privacy_url.unwrap_or_else(|| "/privacy-policy".to_string()),
             missing,
+            required,
         })
     }
 
@@ -152,36 +141,22 @@ impl TermsSettings {
 
     /// Whether an account has to be asked.
     pub fn outstanding(&self, accepted: Option<&AcceptedTerms>) -> bool {
-        !self.draft
-            && !accepted.is_some_and(|accepted| {
-                accepted.version == self.version && accepted.minimum_age >= self.minimum_age
-            })
+        self.required.outstanding(accepted)
     }
 }
 
 /// Refuses to play on without verified address or accepted terms.
 pub fn require_conditions(session: &LiveSession) -> Result<(), Rejection> {
-    let settings = TermsSettings::from_environment().map_err(|error| {
+    let missing = session.missing_condition().map_err(|error| {
         tracing::error!(%error, "invalid terms settings");
         crate::response::service_unavailable("Account service is unavailable")
     })?;
-    if settings.outstanding(session.conditions.accepted_terms.as_ref()) {
-        return Err(refusal(
-            StatusCode::FORBIDDEN,
-            "terms_acceptance_required",
-            "Accept the current terms to go on playing.",
-        )
-        .into());
+    match missing {
+        Some(missing) => {
+            Err(refusal(StatusCode::FORBIDDEN, missing.code(), missing.message()).into())
+        }
+        None => Ok(()),
     }
-    if session.conditions.verification_overdue {
-        return Err(refusal(
-            StatusCode::FORBIDDEN,
-            "verification_required",
-            "Verify your email address to go on playing.",
-        )
-        .into());
-    }
-    Ok(())
 }
 
 /// A path on this site, which a browser cannot read as another host.

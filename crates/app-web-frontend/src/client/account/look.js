@@ -1,0 +1,67 @@
+  // --- Appearance (UIX-010 to UIX-012) --------------------------------------
+
+  /** Takes the new look at once. The browser loads the sheet again, as it may not keep it. */
+  function refreshLook() {
+    const sheet = $('link[href^="/look/"]');
+    if (!sheet) return;
+    const fresh = sheet.cloneNode();
+    fresh.href = `${sheet.getAttribute('href').split('?')[0]}?${Date.now()}`;
+    fresh.addEventListener('load', () => sheet.remove(), { once: true });
+    sheet.after(fresh);
+  }
+
+  async function loadAppearance(root) {
+    loading(root, t('account.loading'));
+    let look;
+    let own;
+    try { [look, own] = await Promise.all([api('/api/themes/user/preferences'), api('/api/themes/user/custom-css')]); }
+    catch (error) { return failure(root, error, () => loadAppearance(root)); }
+    const text = (key, values) => escapeHtml(t(key, values));
+    const nameOf = (theme) => texts[`account.look.theme.${theme.style}`] || theme.name || theme.key;
+    const card = (theme, index) => `<label class="theme-card swatch-${escapeHtml(/^[a-z0-9-]+$/.test(theme.style) ? theme.style : 'command')}"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${theme.key === look.themeKey ? ' checked' : ''}><span class="theme-picture" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="theme-${index}">${escapeHtml(nameOf(theme))}</span>${theme.owned ? `<small>${text('account.look.owned')}</small>` : ''}</label>`;
+    root.innerHTML = `<form class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend><div class="theme-grid">${look.themes.map(card).join('')}</div></fieldset><p class="field-hint">${text('account.look.more')} <a href="/shop">${text('page.shop')}</a></p></form>
+      <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}${switchRow({ label: t('account.look.motion'), detail: t('account.look.motion_text'), checked: look.reduceMotion, data: { flag: 'reduceMotion' } })}</section>
+      <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
+        <form class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
+        ${switchRow({ label: t('account.look.css_on'), checked: own.enabled, data: { css: 'enabled' } })}
+        <div class="button-row"><button type="submit">${text('account.save')}</button><button type="button" class="secondary" data-clear>${text('account.look.css_clear')}</button></div>${FORM_FEEDBACK}</form><div data-removed></div></section>`;
+    const form = $('[data-css]', root);
+    form.elements.css.value = own.customCss;
+    const enabled = $('[data-css="enabled"]', form);
+
+    function showRemoved({ removed, applied, customCss }) {
+      const target = $('[data-removed]', root);
+      target.innerHTML = removed.length ? `<h3>${text('account.look.removed', { count: removed.length })}</h3><p>${text(applied ? 'account.look.removed_text' : 'account.look.removed_all')}</p><ul class="plain-list">${removed.map((item) => `<li><span><small>${text('account.look.line', { line: item.line })}</small> <code>${escapeHtml(item.what)}</code></span><span>${text(`account.look.reason.${item.reason}`)}</span></li>`).join('')}</ul>` : customCss.trim() && !applied ? `<p>${text('account.look.removed_all')}</p>` : '';
+    }
+    showRemoved(own);
+    finish(root);
+
+    const saveLook = async (change) => {
+      look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
+      refreshLook();
+    };
+    $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
+    $('[data-look]', root).addEventListener('change', async (event) => {
+      try {
+        await saveLook({ themeKey: event.target.value });
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) {
+        $$('input[name="theme"]', root).forEach((input) => { input.checked = input.value === look.themeKey; });
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      }
+    });
+    onSubmit(form, t('public.reset.progress'), async () => {
+      own = await api('/api/themes/user/custom-css', { method: 'PUT', body: jsonBody({ css: form.elements.css.value, enabled: enabled.checked }) });
+      enabled.checked = own.enabled;
+      showRemoved(own);
+      feedback(form, t(own.enabled ? 'account.look.css_saved' : 'account.look.css_saved_off'));
+    });
+    $('[data-clear]', form).addEventListener('click', async () => {
+      if (!await confirmAction({ title: t('account.look.css_clear'), text: t('account.look.css_clear_text'), confirm: t('account.look.css_clear'), danger: true })) return;
+      form.elements.css.value = '';
+      enabled.checked = false;
+      form.requestSubmit();
+    });
+  }
+  registerView('appearance', loadAppearance);
+

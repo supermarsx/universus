@@ -349,7 +349,7 @@ impl PrivacyCorrectionPatch {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PrivacyErasureResult {
     pub already_completed: bool,
     pub credentials_deleted: u64,
@@ -384,6 +384,8 @@ pub struct ExportDeliveryGrant {
     /// Returned once. This value is never persisted by the repository.
     pub token: String,
     pub expires_at_unix: i64,
+    /// Numbers of the files that the token opens.
+    pub parts: Vec<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -562,7 +564,29 @@ pub(crate) fn fixed_array<const N: usize>(value: Vec<u8>) -> Result<[u8; N], Pri
         .map_err(|_| PrivacyError::Database("invalid fixed-length digest metadata".to_string()))
 }
 
-pub(crate) fn database_error(error: impl fmt::Display) -> PrivacyError {
+/// Names the cause without the values of a row, which can be personal data.
+pub(crate) fn database_error(error: impl std::error::Error) -> PrivacyError {
+    let mut cause: Option<&dyn std::error::Error> = error.source();
+    while let Some(source) = cause {
+        if let Some(refused) = source.downcast_ref::<tokio_postgres::error::DbError>() {
+            let code = refused.code().code();
+            let mut text = format!("{error} {code}");
+            for name in [refused.table(), refused.constraint()]
+                .into_iter()
+                .flatten()
+            {
+                text.push(' ');
+                text.push_str(name);
+            }
+            // Mistakes in a statement and refusals that a trigger words itself.
+            if code.starts_with("42") || code.starts_with("P0") {
+                text.push_str(": ");
+                text.push_str(refused.message());
+            }
+            return PrivacyError::Database(text);
+        }
+        cause = source.source();
+    }
     PrivacyError::Database(error.to_string())
 }
 

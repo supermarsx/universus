@@ -1,0 +1,180 @@
+//! Themes and own CSS through the routes (UIX-010 to UIX-012).
+
+#[path = "support/signed_in.rs"]
+mod signed_in;
+
+use axum::http::StatusCode;
+use axum::Router;
+use platform_testkit::TestDatabase;
+use serde_json::{json, Value};
+use signed_in::{call, router, sign_in, Actor};
+
+const CURRENT: &str = "/api/themes/current";
+const CHOICE: &str = "/api/themes/user/preferences";
+const CSS: &str = "/api/themes/user/custom-css";
+
+async fn get(app: &Router, player: &Actor, path: &str) -> Value {
+    let (status, body) = call(app, "GET", path, player, None).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    body["data"].clone()
+}
+
+async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Value) {
+    let (status, body) = call(app, "PUT", path, player, Some(body)).await;
+    let part = if status == StatusCode::OK {
+        "data"
+    } else {
+        "code"
+    };
+    (status.as_u16(), body[part].clone())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_theme_is_free_or_owned() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Painter", "player").await;
+
+    let first = get(&app, &player, CHOICE).await;
+    assert_eq!(first["themeKey"], "command");
+    assert_eq!(first["themes"].as_array().unwrap().len(), 4);
+
+    for unknown in ["matrix-complete", "solstice", "", "polar; "] {
+        let answer = put(&app, &player, CHOICE, json!({"themeKey": unknown})).await;
+        assert_eq!(answer, (404, json!("theme_not_owned")), "{unknown}");
+    }
+    let (status, _) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"themeKey": "ember", "reduceMotion": true}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    // One change leaves the others alone.
+    let (_, answer) = put(&app, &player, CHOICE, json!({"highContrast": true})).await;
+    assert_eq!(answer["themeKey"], "ember");
+    let look = get(&app, &player, CURRENT).await;
+    assert_eq!(
+        look,
+        json!({"style": "ember", "highContrast": true, "reduceMotion": true, "customCss": ""})
+    );
+
+    sql.execute(
+        "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source)
+         VALUES ($1, 'matrix-complete', 'theme', 'purchase'),
+                ($1, 'architect-theme', 'theme', 'matrix')",
+        &[&player.id],
+    )
+    .await
+    .unwrap();
+    let (status, answer) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"themeKey": "architect-theme"}),
+    )
+    .await;
+    assert_eq!(
+        (status, &answer["themeKey"]),
+        (200, &json!("architect-theme"))
+    );
+    assert_eq!(answer["themes"].as_array().unwrap().len(), 6);
+    // The same as putting it on in the shop, and the other way round.
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/shop-enhanced/my-cosmetics/wear",
+        &player,
+        Some(json!({"cosmetic": "matrix-complete"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        get(&app, &player, CURRENT).await["style"],
+        "matrix-complete"
+    );
+    let (_, answer) = put(&app, &player, CHOICE, json!({"themeKey": "polar"})).await;
+    assert_eq!(answer["themeKey"], "polar");
+    let worn: i64 = sql
+        .query_one("SELECT COUNT(*) FROM player_cosmetics WHERE worn", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(worn, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn own_css_is_filtered_and_reaches_only_its_owner() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let app = router(&db);
+    let owner = sign_in(&db, "Owner", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let source = ".panel{color:gold;position:fixed}\ninput[value^=a]{background:url(//evil.test)}";
+    let (status, saved) = put(&app, &owner, CSS, json!({"css": source, "enabled": true})).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["customCss"], source);
+    assert_eq!(saved["removed"].as_array().unwrap().len(), 2, "{saved}");
+    assert_eq!(saved["removed"][1]["reason"], "selector");
+    let applied = get(&app, &owner, CURRENT).await["customCss"].clone();
+    let applied = applied.as_str().unwrap();
+    assert!(applied.contains(".game-skin.game-skin .panel{color:gold;}"));
+    assert!(!applied.contains("evil") && !applied.contains("fixed"));
+
+    assert_eq!(get(&app, &other, CURRENT).await["customCss"], "");
+    assert_eq!(get(&app, &other, CSS).await["customCss"], "");
+    // Naming somebody else does nothing.
+    let path = format!("{CURRENT}?userId={}", owner.id);
+    assert_eq!(get(&app, &other, &path).await["customCss"], "");
+    let (status, _) = put(
+        &app,
+        &other,
+        CSS,
+        json!({"css": "p{color:red}", "enabled": true, "userId": owner.id}),
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // What came into the table another way is filtered as well.
+    sql.execute(
+        "UPDATE theme_preferences SET custom_css = '@import ''//evil.test''; html{color:red}'
+         WHERE user_id = $1",
+        &[&owner.id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &owner, CURRENT).await["customCss"], "");
+
+    let (_, off) = put(&app, &owner, CSS, json!({"css": source, "enabled": false})).await;
+    assert_eq!(
+        (&off["enabled"], &off["customCss"]),
+        (&json!(false), &json!(source))
+    );
+    assert_eq!(get(&app, &owner, CURRENT).await["customCss"], "");
+
+    let long = "a".repeat(32 * 1024 + 1);
+    let refused = put(&app, &owner, CSS, json!({"css": long, "enabled": true})).await;
+    assert_eq!(refused, (400, json!("custom_css_too_large")));
+
+    // Only the trigger is tested here; `privacy_postgres.rs` has the erasure.
+    sql.batch_execute(&format!(
+        "ALTER TABLE users DROP CONSTRAINT users_privacy_erasure_consistent;
+         ALTER TABLE users DISABLE TRIGGER USER;
+         ALTER TABLE users ENABLE TRIGGER users_forget_look;
+         UPDATE users SET privacy_erased_at = now() WHERE id = {};",
+        owner.id
+    ))
+    .await
+    .unwrap();
+    let left: i64 = sql
+        .query_one(
+            "SELECT COUNT(*) FROM theme_preferences WHERE user_id = $1",
+            &[&owner.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(left, 0);
+}

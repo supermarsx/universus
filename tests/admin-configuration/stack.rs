@@ -169,6 +169,11 @@ async fn main() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         Service(name, child)
     };
+    // What the gateway falls back to in tests.
+    let evidence_key = (
+        "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+        "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
+    );
     let (mcp_port, staff_port) = (mcp.to_string(), mcp_staff.to_string());
     let mut services = vec![
         start("app-admin-api", admin_api, &[]),
@@ -207,11 +212,22 @@ async fn main() {
                     "COMMUNICATION_SERVICE_TOKEN_FILE",
                     token_file.to_str().unwrap(),
                 ),
-                // What the gateway falls back to in tests.
+                evidence_key,
+            ],
+        ),
+        // Deletes old records once staff have approved it.
+        start(
+            "app-privacy-worker",
+            free_port(),
+            &[
+                ("PRIVACY_WORKER_ID", "admin-configuration"),
+                ("PRIVACY_WORKER_HEALTH_ADDR", "127.0.0.1:0"),
+                ("PRIVACY_EXPORT_KEY_ID", "v1:browser-test"),
                 (
-                    "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
-                    "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
+                    "PRIVACY_EXPORT_KEY_BASE64",
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 ),
+                evidence_key,
             ],
         ),
     ];
@@ -269,7 +285,7 @@ async fn main() {
         ("MCP_URL", local(mcp)),
         ("MCP_STAFF_URL", local(mcp_staff)),
     ];
-    let code = if let Ok(file) = std::env::var("STACK_ONLY") {
+    let mut code = if let Ok(file) = std::env::var("STACK_ONLY") {
         let lines = addresses.map(|(name, value)| format!("export {name}={value}\n"));
         std::fs::write(&file, lines.concat()).unwrap();
         while Path::new(&file).exists() {
@@ -287,6 +303,13 @@ async fn main() {
         let status = tokio::task::spawn_blocking(move || node.wait()).await;
         status.unwrap().unwrap().code().unwrap_or(1)
     };
+    // A program that gave up on the way proves nothing.
+    for Service(name, child) in &mut services {
+        if let Some(status) = child.try_wait().unwrap() {
+            eprintln!("{name} ended early with {status}");
+            code = 1;
+        }
+    }
     drop(services);
     drop(database);
     std::process::exit(code);

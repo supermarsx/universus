@@ -1247,6 +1247,88 @@ async fn one_poisoned_row_does_not_stop_the_others() {
         .unwrap();
 }
 
+thread_local! {
+    static LOGGED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keeps what each thread logs, for the test that runs on it.
+struct Logged;
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        LOGGED.with_borrow_mut(|logged| logged.extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// One thread, so that the log of this test alone is read.
+#[tokio::test]
+async fn a_fault_while_settling_is_logged_and_shown_and_loses_nothing() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Delayed").await;
+    let order = player.build(&database, "metal_mine", 1, 0).await.unwrap();
+    let next = player.build(&database, "solar_plant", 1, 0).await.unwrap();
+    assert_eq!(next.status, "waiting");
+    poison_planet(
+        &client,
+        player.planet_id,
+        "NEW.metal_mine IS DISTINCT FROM OLD.metal_mine",
+    )
+    .await;
+
+    // For all threads: a subscriber of one thread can miss a line that another
+    // thread reached first without one.
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(|| Logged)
+        .init();
+    let pass = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!(pass, Default::default(), "neither completed nor given up");
+    let log = String::from_utf8(LOGGED.take()).unwrap();
+    let line = log
+        .lines()
+        .find(|line| line.contains("an order could not be completed"))
+        .expect("a line for the fault");
+    assert!(line.contains("ERROR"), "{line}");
+    assert!(line.contains(&format!("order_id={}", order.id)), "{line}");
+    assert!(line.contains("injected completion failure"), "{line}");
+
+    let delayed = database.delayed_orders_of(None, 10).await.unwrap();
+    assert_eq!(delayed.len(), 1, "{delayed:?}");
+    assert_eq!((&delayed[0].id, delayed[0].attempts), (&order.id, 1));
+    assert!(delayed[0].reason.contains("injected completion failure"));
+    assert!(delayed[0].next_attempt_at_unix.is_some());
+    let elsewhere = database.delayed_orders_of(Some(&[-1]), 10).await.unwrap();
+    assert!(elsewhere.is_empty());
+
+    client
+        .batch_execute(
+            "DROP TRIGGER poison ON planets;
+             UPDATE construction_queue SET next_attempt_at = now() WHERE attempts > 0",
+        )
+        .await
+        .unwrap();
+    let pass = database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!((pass.buildings, pass.failed), (2, 0), "the next one too");
+    let planet = player.planet(&database).await;
+    assert_eq!(planet.buildings["metal_mine"], 1);
+    assert_eq!(planet.buildings["solar_plant"], 1);
+    let costs = "SELECT SUM(metal_cost)::BIGINT::TEXT FROM construction_queue";
+    let costs: i64 = text(&client, costs).await.parse().unwrap();
+    assert_eq!(planet.metal, RICH - costs, "each paid once");
+    assert!(database
+        .delayed_orders_of(None, 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refund_that_cannot_be_paid_is_owed_and_paid_once_later() {
     let db = TestDatabase::create().await;
@@ -1342,6 +1424,17 @@ async fn defences_and_missiles_are_built_within_their_limits() {
     assert_eq!(
         text(&client, "SELECT message FROM notifications").await,
         "3 x Rocket Launcher finished."
+    );
+    let facts = "SELECT concat_ws(' ', notice.metadata ->> 'event', notice.metadata ->> 'item',
+                       notice.metadata ->> 'quantity',
+                       notice.metadata -> 'target' = jsonb_build_object('kind', 'planet',
+                           'galaxy', planet.galaxy, 'system', planet.system,
+                           'position', planet.position),
+                       (notice.metadata ->> 'planetId')::INTEGER = planet.id)
+                 FROM notifications AS notice JOIN planets AS planet USING (user_id)";
+    assert_eq!(
+        text(&client, facts).await,
+        "shipyard_complete rocket_launcher 3 t t"
     );
 
     // One dome: the second is refused while the first is queued, and after.
@@ -3650,7 +3743,11 @@ async fn a_cancel_that_waits_behind_the_start_of_a_building_is_refunded() {
             free += 1;
         }
         database.process_due_gameplay_queues(10).await.unwrap();
-        assert!(player.building_queue(&database).await.is_empty());
+        // The stored rows say why, should an order be left.
+        let left = "SELECT COALESCE(json_agg(q)::TEXT || clock_timestamp()::TEXT, '')
+                    FROM construction_queue q WHERE status IN ('queued', 'waiting')";
+        let left = text(&client, left).await;
+        assert_eq!(left, "", "round {round}, worker first: {worker_first}");
         let planet = player.planet(&database).await;
         assert_eq!(planet.buildings["metal_mine"], mine + 1);
         assert_eq!(planet.buildings["solar_plant"], 0);

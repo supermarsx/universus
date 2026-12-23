@@ -1,7 +1,8 @@
 //! A player's own tokens for the MCP server (MCP-004, MCP-005). The server
 //! itself is `app-mcp-gateway`.
 
-use axum::extract::Path;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Router};
@@ -22,6 +23,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/mcp/tokens", ActorPolicy::Player),
     rule!("POST", "/api/mcp/tokens", ActorPolicy::Player),
     rule!("DELETE", "/api/mcp/tokens/:token_id", ActorPolicy::Player),
+    rule!("GET", "/api/mcp/actions", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
@@ -29,6 +31,7 @@ pub fn router() -> Router {
         .route("/api/mcp/tokens", get(list_handler))
         .route("/api/mcp/tokens", post(issue_handler))
         .route("/api/mcp/tokens/:token_id", delete(revoke_handler))
+        .route("/api/mcp/actions", get(actions_handler))
 }
 
 fn token_json(token: &McpTokenRow) -> Value {
@@ -45,6 +48,47 @@ fn token_json(token: &McpTokenRow) -> Value {
         "clientId": token.client_id,
         "usable": token.usable,
     })
+}
+
+/// `writes`: the page never ticks it for the player.
+pub(super) fn scope_json(scope: &str, description: &str) -> Value {
+    json!({
+        "scope": scope,
+        "description": description,
+        "writes": platform_mcp::scope_writes(scope),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ActionsQuery {
+    before_id: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// What assistants did in the player's name (MCP-022), newest first.
+async fn actions_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    query: Result<Query<ActionsQuery>, QueryRejection>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let Query(query) = query.map_err(|_| Rejection::from(bad_request("Invalid page")))?;
+    let actions = database
+        .mcp_actions_of(user_id, query.before_id, query.limit.unwrap_or(50))
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({"actions": actions.iter().map(|action| json!({
+        "id": action.id,
+        "occurredAtUnix": action.created_at_unix,
+        "client": action.client,
+        "tool": action.tool,
+        "arguments": action.arguments,
+        // done, running, or unknown: the game did not say.
+        "state": action.state,
+    })).collect::<Vec<_>>()}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -69,7 +113,7 @@ async fn list_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
         .map_err(refuse)?;
     let scopes: Vec<_> = platform_mcp::scopes(Server::Player)
         .iter()
-        .map(|(scope, description)| json!({"scope": scope, "description": description}))
+        .map(|(scope, description)| scope_json(scope, description))
         .collect();
     Ok(success(json!({
         "tokens": tokens.iter().map(token_json).collect::<Vec<_>>(),
@@ -148,15 +192,23 @@ pub(super) fn universe_of(user: &platform_auth::AuthUser) -> Result<i64, Rejecti
 }
 
 pub(super) fn refuse(error: StaffError) -> Rejection {
-    let message = match &error {
-        StaffError::NotFound => "There is no such token",
-        StaffError::SessionRequired => "Sign in again",
-        StaffError::Invalid("name") => "The name must have 1 to 60 characters",
-        StaffError::Invalid("scopes") => "Choose at least one of the listed scopes",
-        StaffError::Invalid("days") => "The token cannot live that long",
-        StaffError::Conflict("too_many_tokens") => {
-            "You have as many tokens as you may have. Revoke one first."
-        }
+    let (code, message) = match &error {
+        StaffError::NotFound => ("token_not_found", "There is no such token"),
+        StaffError::SessionRequired => ("session_over", "Sign in again"),
+        StaffError::Invalid("name") => (
+            "token_name_invalid",
+            "The name must have 1 to 60 characters",
+        ),
+        StaffError::Invalid("scopes") => (
+            "token_scopes_missing",
+            "Choose at least one of the listed scopes",
+        ),
+        StaffError::Invalid("days") => ("token_days_invalid", "The token cannot live that long"),
+        StaffError::Invalid("limit") => ("invalid_request", "A page has 1 to 100 entries"),
+        StaffError::Conflict("too_many_tokens") => (
+            "too_many_tokens",
+            "You have as many tokens as you may have. Revoke one first.",
+        ),
         _ => {
             tracing::error!(%error, "MCP token request failed");
             return service_unavailable("MCP tokens are unavailable").into();
@@ -166,5 +218,5 @@ pub(super) fn refuse(error: StaffError) -> Rejection {
         StaffError::SessionRequired => StatusCode::UNAUTHORIZED,
         _ => StatusCode::from_u16(error.status()).unwrap_or(StatusCode::BAD_REQUEST),
     };
-    refusal(status, error.code(), message).into()
+    refusal(status, code, message).into()
 }

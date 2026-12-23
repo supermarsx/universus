@@ -34,6 +34,8 @@ names! {
         Automation => "automation",
         OneSidedTrade => "one_sided_trade",
         AllianceTreasury => "alliance_treasury",
+        /// Notes that together are worth a look.
+        RepeatedNotes => "repeated_notes",
         RepeatedViolations => "repeated_violations",
         RepeatedBans => "repeated_bans",
     }
@@ -94,14 +96,15 @@ const PUSHING: &[ParamSpec] = &[
     // What came back within this time is no gift.
     param("return_hours", 168, 1, 720),
     // Help for somebody weaker is at most this severe.
-    param("weaker_receiver_severity", 2, 1, 5),
+    param("weaker_receiver_severity", 1, 1, 5),
 ];
 const AUTOMATION: &[ParamSpec] = &[
     param("min_actions", 60, 10, 10_000),
     // Shorter pauses are somebody clicking through a list.
     param("min_interval_seconds", 120, 10, 86_400),
-    param("tolerance_seconds", 2, 0, 600),
-    param("regular_percent", 50, 10, 100),
+    param("tolerance_seconds", 1, 0, 600),
+    // Below this it is an attentive player with a countdown, and not even a note.
+    param("regular_percent", 80, 10, 100),
     param("rest_minutes", 240, 30, 1_440),
     param("rest_days", 4, 1, 30),
 ];
@@ -116,8 +119,10 @@ const ALLIANCE_TREASURY: &[ParamSpec] = &[
     param("min_points", 1_000, 0, 1_000_000_000),
     // How far back a deposit is still known as that of its member.
     param("deposit_hours", 336, 1, 720),
-    param("weaker_receiver_severity", 2, 1, 5),
+    param("weaker_receiver_severity", 1, 1, 5),
 ];
+// Of the same rule, about the same other player.
+const REPEATED_NOTES: &[ParamSpec] = &[param("notes", 4, 2, 100)];
 const REPEATED_VIOLATIONS: &[ParamSpec] = &[
     param("violations", 3, 2, 100),
     param("min_severity", 3, 2, 5),
@@ -132,6 +137,7 @@ impl RuleKey {
             Self::Automation => AUTOMATION,
             Self::OneSidedTrade => ONE_SIDED_TRADE,
             Self::AllianceTreasury => ALLIANCE_TREASURY,
+            Self::RepeatedNotes => REPEATED_NOTES,
             Self::RepeatedViolations => REPEATED_VIOLATIONS,
             Self::RepeatedBans => REPEATED_BANS,
         }
@@ -139,14 +145,27 @@ impl RuleKey {
 
     /// Looks at play. The others count what these found.
     pub const fn is_signal(self) -> bool {
-        !matches!(self, Self::RepeatedViolations | Self::RepeatedBans)
+        !matches!(
+            self,
+            Self::RepeatedNotes | Self::RepeatedViolations | Self::RepeatedBans
+        )
     }
 
     /// Whether staff may let its findings count towards a ban before a person has
-    /// looked at them. Never for an address (ANT-007), nor for a treasury, where
-    /// the resources of all members are mixed.
+    /// looked at them. Never for an address (ANT-007), nor for what one player gives
+    /// another, whichever way: a machine cannot see why.
     pub const fn can_be_strong(self) -> bool {
-        matches!(self, Self::Pushing | Self::Automation | Self::OneSidedTrade)
+        matches!(self, Self::Automation)
+    }
+
+    /// About what one player gave another: transports, loans, trades and treasuries.
+    /// Friends and alliances do the same, so only a person can tell. No setting
+    /// makes it ban before one has confirmed it (ANT-005).
+    pub const fn needs_a_person(self) -> bool {
+        matches!(
+            self,
+            Self::Pushing | Self::OneSidedTrade | Self::AllianceTreasury
+        )
     }
 
     /// What the banned player reads. No threshold and no other player in it
@@ -158,6 +177,7 @@ impl RuleKey {
             Self::Automation => "Automatic check: play that looks automated",
             Self::OneSidedTrade => "Automatic check: one-sided trades with another account",
             Self::AllianceTreasury => "Automatic check: resources passed on by a treasury",
+            Self::RepeatedNotes => "Automatic check: play that was noticed repeatedly",
             Self::RepeatedViolations => "Automatic check: repeated breaches of the rules of play",
             Self::RepeatedBans => "Automatic check: further breaches after earlier bans",
         }
@@ -184,16 +204,25 @@ pub struct Rule {
 
 /// Findings and network addresses are kept for six months at most.
 pub const MAX_WINDOW_HOURS: i32 = 180 * 24;
+/// From here on a person has to look. What is less severe is a note.
+pub const CASE_SEVERITY: i32 = 3;
 const MAX_BAN_HOURS: i32 = 365 * 24;
+/// Code and words of a refused setting that would ban without a person.
+pub const NEEDS_CONFIRMATION: &str = "needs_confirmation";
+pub const NEEDS_CONFIRMATION_REASON: &str =
+    "This rule cannot ban by itself. Friends and alliances also give, lend and trade unevenly, \
+     so a person has to confirm each finding first.";
 
 impl Rule {
     pub fn default_for(key: RuleKey) -> Self {
         let (mode, action, severity, window_hours, ban_hours) = match key {
             RuleKey::SharedAccess => (Mode::Active, RuleAction::Flag, 2, 720, None),
-            RuleKey::Pushing => (Mode::Active, RuleAction::Flag, 3, 24, None),
+            RuleKey::Pushing => (Mode::Active, RuleAction::Flag, 2, 24, None),
             RuleKey::Automation => (Mode::Active, RuleAction::Flag, 3, 120, None),
-            RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 3, 120, None),
-            RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 3, 72, None),
+            RuleKey::OneSidedTrade => (Mode::Active, RuleAction::Flag, 2, 120, None),
+            RuleKey::AllianceTreasury => (Mode::Active, RuleAction::Flag, 2, 72, None),
+            // The severity that the finding gets which opens the case.
+            RuleKey::RepeatedNotes => (Mode::Active, RuleAction::Flag, 3, 336, None),
             RuleKey::RepeatedViolations => {
                 (Mode::Active, RuleAction::TemporaryBan, 4, 336, Some(72))
             }
@@ -208,7 +237,8 @@ impl Rule {
             severity,
             window_hours,
             ban_hours,
-            // ANT-005: a machine shows in the times. Gifts, loans and bad trades have
+            // ANT-005: a rhythm that is beyond a person is left to no person to judge, and
+            // `may_ban_unseen` says which is. Gifts, loans and bad trades have
             // innocent reasons that only a person can see.
             strong_evidence: matches!(key, RuleKey::Automation),
             params: key
@@ -221,11 +251,13 @@ impl Rule {
 
     /// The name of the first field that is not acceptable.
     pub fn check(&self) -> Result<(), &'static str> {
+        if self.key.needs_a_person() && (self.action.bans() || self.strong_evidence) {
+            return Err(NEEDS_CONFIRMATION);
+        }
         let (lowest, highest) = match self.key {
             // ANT-007: an address or a device alone never bans, whatever is set.
-            RuleKey::SharedAccess | RuleKey::AllianceTreasury => {
-                (RuleAction::Note, RuleAction::Flag)
-            }
+            RuleKey::SharedAccess => (RuleAction::Note, RuleAction::Flag),
+            RuleKey::RepeatedNotes => (RuleAction::Flag, RuleAction::Flag),
             RuleKey::RepeatedViolations => (RuleAction::TemporaryBan, RuleAction::TemporaryBan),
             RuleKey::RepeatedBans => (RuleAction::PermanentBan, RuleAction::PermanentBan),
             _ => (RuleAction::Note, RuleAction::PermanentBan),
@@ -238,7 +270,12 @@ impl Rule {
         } else {
             5
         };
-        if !(1..=highest_severity).contains(&self.severity) {
+        let lowest_severity = if self.key == RuleKey::RepeatedNotes {
+            CASE_SEVERITY
+        } else {
+            1
+        };
+        if !(lowest_severity..=highest_severity).contains(&self.severity) {
             return Err("severity");
         }
         if !(1..=MAX_WINDOW_HOURS).contains(&self.window_hours) {
@@ -314,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn ant_005_only_automation_is_strong_evidence_until_staff_say_so() {
+    fn ant_005_only_automation_can_be_strong_evidence() {
         for key in RuleKey::ALL {
             let rule = Rule::default_for(*key);
             assert_eq!(rule.strong_evidence, *key == RuleKey::Automation);
@@ -323,10 +360,32 @@ mod tests {
                 ..rule
             };
             let expected = match key {
-                RuleKey::Pushing | RuleKey::Automation | RuleKey::OneSidedTrade => Ok(()),
+                RuleKey::Automation => Ok(()),
+                key if key.needs_a_person() => Err(NEEDS_CONFIRMATION),
                 _ => Err("strong_evidence"),
             };
             assert_eq!(strict.check(), expected, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn what_players_give_each_other_never_bans_by_itself() {
+        for key in [
+            RuleKey::Pushing,
+            RuleKey::OneSidedTrade,
+            RuleKey::AllianceTreasury,
+        ] {
+            for (action, ban_hours) in [
+                (RuleAction::TemporaryBan, Some(24)),
+                (RuleAction::PermanentBan, None),
+            ] {
+                let bans = Rule {
+                    action,
+                    ban_hours,
+                    ..Rule::default_for(key)
+                };
+                assert_eq!(bans.check(), Err(NEEDS_CONFIRMATION), "{key:?}");
+            }
         }
     }
 
@@ -346,7 +405,7 @@ mod tests {
             let ban = Rule {
                 action: RuleAction::TemporaryBan,
                 ban_hours: hours,
-                ..rule.clone()
+                ..Rule::default_for(RuleKey::Automation)
             };
             assert_eq!(ban.check(), Err("ban_hours"));
         }

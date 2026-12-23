@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 pub struct ErrorEnvelope {
     pub status: &'static str,
     pub error: &'static str,
+    /// Why, in plain words, where the code alone does not say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<&'static str>,
 }
 
 pub fn error(status: StatusCode, error: &'static str) -> Response {
@@ -17,6 +20,8 @@ pub fn error(status: StatusCode, error: &'static str) -> Response {
         Json(ErrorEnvelope {
             status: "error",
             error,
+            message: (error == game_antiabuse::NEEDS_CONFIRMATION)
+                .then_some(game_antiabuse::NEEDS_CONFIRMATION_REASON),
         }),
     )
         .into_response()

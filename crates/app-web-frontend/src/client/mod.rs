@@ -27,6 +27,7 @@ fn script(gallery: &str) -> String {
         social::NOTIFICATIONS_AND_ALLIANCE,
         account::VIEWS,
         include_str!("ads.js"),
+        include_str!("staff_view.js"),
         gallery,
         include_str!("start.js"),
     ]

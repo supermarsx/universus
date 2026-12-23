@@ -5,7 +5,7 @@
 
   function jointMember(member) {
     const notes = [member.leads && t('gameplay.joint.leads'), !member.takingPart && t('gameplay.joint.turned_back')].filter(Boolean);
-    return `<li><span dir="auto">${escapeHtml(member.username)}</span>${notes.length ? ` <small>${escapeHtml(listFormat.format(notes))}</small>` : ''}</li>`;
+    return `<li><span>${playerName(member.username)}</span>${notes.length ? ` <small>${escapeHtml(listFormat.format(notes))}</small>` : ''}</li>`;
   }
 
   function jointItem(group) {
@@ -15,7 +15,7 @@
     const invited = (group.invitations || []).filter((invitation) => invitation.status === 'open').map((invitation) => invitation.username);
     return `<li class="joint-attack" data-joint="${escapeHtml(group.groupId)}"><span class="order-icon mission-attack">${icon('m-attack')}</span>
       <div class="movement-text"><strong>${escapeHtml(t('gameplay.joint.on', { place: target, kind: placeKind(group.target.kind) }))}</strong> <span class="status-chip${group.role === 'invited' ? ' warn' : ''}">${escapeHtml({ leader: () => t('gameplay.joint.role_leader'), member: () => t('gameplay.joint.role_member'), invited: () => t('gameplay.joint.role_invited') }[group.role]())}</span>
-        <ul class="joint-members" aria-label="${escapeHtml(t('gameplay.joint.members', { amount: group.members.filter((member) => member.takingPart).length, total: numeric(group.maxParticipants) }))}">${group.members.map(jointMember).join('')}</ul>${invited.length ? `<small>${escapeHtml(t('gameplay.joint.waiting_for', { names: listFormat.format(invited) }))}</small>` : ''}</div>
+        <ul class="joint-members" aria-label="${escapeHtml(t('gameplay.joint.members', { amount: group.members.filter((member) => member.takingPart).length, total: numeric(group.maxParticipants) }))}">${group.members.map(jointMember).join('')}</ul>${invited.length ? `<small>${markBots(t('gameplay.joint.waiting_for', { names: listFormat.format(invited) }))}</small>` : ''}</div>
       <div class="movement-time"><time class="queue-time" data-ends="${numeric(group.arrivesAt) * 1000}">${escapeHtml(formatDuration(Math.max(0, group.arrivesAt - group.now)))}</time><small>${escapeHtml(t('gameplay.fleet.there_at', { time: shortMoment(group.arrivesAt) }))}</small></div>
       <div class="movement-actions">${actions}</div></li>`;
   }
@@ -63,6 +63,14 @@
       notify({ tone: 'good', id: 'joint', text: t('gameplay.joint.declined') });
     } catch (error) { notify({ tone: 'danger', id: 'joint', text: error.message }); }
     refreshPage();
+  }
+
+  /** When a planned flight arrives and is back if it leaves at `now`. The clock
+   * runs on, but a fleet that joins waits for the group. */
+  function flightTimes(trip, now) {
+    const flown = now + trip.durationSeconds;
+    const arrival = trip.latestDepartureAt ? Math.max(trip.arrivesAt, flown) : flown;
+    return { arrival, back: arrival + numeric(trip.returnsAt) - trip.arrivesAt };
   }
 
   // On the fleet page the form takes over; from other pages the way leads there.

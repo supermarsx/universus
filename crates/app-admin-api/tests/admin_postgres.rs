@@ -742,6 +742,15 @@ async fn act_008_and_009_fleets_come_back_and_planets_move() {
         json!([])
     );
     site.run(&format!(
+        "UPDATE fleets SET failed_attempts = 2, retry_at = now() + INTERVAL '1 minute'
+         WHERE id = {stuck}"
+    ))
+    .await;
+    let listed = site.read("/api/admin/fleets/stuck", &boss).await;
+    assert_eq!(listed["fleets"], json!([]));
+    assert_eq!(listed["delayed"][0]["fleetId"], stuck);
+    assert_eq!(listed["delayed"][0]["failedAttempts"], 2);
+    site.run(&format!(
         "UPDATE fleets SET failed_attempts = 5, retry_at = now() + INTERVAL '1 hour'
          WHERE id = {stuck}"
     ))
@@ -915,6 +924,23 @@ async fn a_failed_order_is_listed_and_paid_back_once() {
     let listed = site.read("/api/admin/orders/failed", &boss).await;
     assert_eq!(listed["orders"][0]["orderId"], order.to_string());
     assert_eq!(listed["orders"][0]["refunded"], false);
+    assert_eq!(listed["delayed"], json!([]));
+    site.run(&format!(
+        "INSERT INTO construction_queue
+            (planet_id, location_type, building_type, level, start_time, end_time, metal_cost,
+             crystal_cost, deuterium_cost, status, paid, attempts, next_attempt_at, failure_reason)
+         VALUES ({}, 'planet', 'solar_plant', 1, now(), now(), 75, 30, 0, 'queued', TRUE, 2,
+                 now() + INTERVAL '20 seconds', 'disk full')",
+        ada.planet_id
+    ))
+    .await;
+    let listed = site.read("/api/admin/orders/failed", &boss).await;
+    let delayed = &listed["delayed"][0];
+    assert_eq!(delayed["planetId"], ada.planet_id.to_string());
+    assert_eq!(delayed["item"], "solar_plant");
+    assert_eq!(delayed["attempts"], 2);
+    assert_eq!(delayed["failure"], "disk full");
+    assert!(delayed["nextAttemptAtUnix"].is_i64());
     let metal = format!(
         "SELECT metal::BIGINT FROM planets WHERE id = {}",
         ada.planet_id
@@ -1601,7 +1627,11 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
             let columns = match table.as_str() {
                 // The admin session is used, and requests are counted.
                 "auth_sessions" | "staff_sessions" => " - 'last_used_at'",
-                "auth_throttle" | "auth_rate_limits" | "staff_audit_log" => continue,
+                // Staff functions refuse the view, and that is on record.
+                "auth_throttle"
+                | "auth_rate_limits"
+                | "staff_audit_log"
+                | "staff_refusal_counts" => continue,
                 _ => "",
             };
             let digest: Option<String> = site
@@ -1703,6 +1733,62 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     site.change(&end, &boss, json!({})).await;
     assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
     let (status, _, _) = Site::request(&site.game, "GET /api/planets", &token, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// The button in the banner of the game.
+#[tokio::test(flavor = "multi_thread")]
+async fn act_011_a_view_can_be_ended_from_the_game() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let end = "POST /api/auth/staff-view/end";
+    let started = site
+        .change(
+            &format!("POST /api/admin/users/{}/view", ada.id),
+            &boss,
+            json!({}),
+        )
+        .await;
+    let (_, _, body) = Site::request(
+        &site.game,
+        "POST /api/auth/staff-view/open",
+        "none",
+        Some(json!({"code": started["code"], "universeId": 1})),
+    )
+    .await;
+    let opened: Value = serde_json::from_slice(&body).unwrap();
+    let token = opened["data"]["accessToken"].as_str().unwrap();
+    let still_open = "SELECT COUNT(*) FROM staff_views WHERE ended_at IS NULL";
+    let open_views = || async {
+        site.sql
+            .query_one(still_open, &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+
+    // As a session the view changes nothing, not even itself.
+    let body = Some(json!({ "token": token }));
+    let (status, _, _) = Site::request(&site.game, end, token, body.clone()).await;
+    assert_eq!((status, open_views().await), (StatusCode::FORBIDDEN, 1));
+    // Neither the session of a player nor a made-up token ends one.
+    let (content, _) = token.rsplit_once('.').unwrap();
+    let (_, signature) = ada.token.rsplit_once('.').unwrap();
+    let forged = format!("{content}.{signature}");
+    for wrong in [ada.token.as_str(), forged.as_str(), "none"] {
+        let body = Some(json!({ "token": wrong }));
+        let (status, _, _) = Site::request(&site.game, end, "none", body).await;
+        assert_eq!((status, open_views().await), (StatusCode::UNAUTHORIZED, 1));
+    }
+
+    // Twice is once: the player is told a single time.
+    for _ in 0..2 {
+        let (status, _, _) = Site::request(&site.game, end, "none", body.clone()).await;
+        assert_eq!((status, open_views().await), (StatusCode::OK, 0));
+        assert_eq!(site.notices(ada.id).await, ["account_viewed"]);
+    }
+    let (status, _, _) = Site::request(&site.game, "GET /api/planets", token, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 

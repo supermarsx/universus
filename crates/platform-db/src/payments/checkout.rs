@@ -9,9 +9,10 @@ use serde_json::{json, Value};
 use tokio_postgres::types::Json;
 use tokio_postgres::{GenericClient, Transaction};
 
+use super::flow::lock_order;
 use super::{
-    mode_key, parse_provider, read_record, PaymentOrderRow, PaymentSettings, PurchaseError,
-    ORDER_COLUMNS, SETTINGS,
+    mode_key, parse_provider, read_order_record, read_record, PaymentOrderRow, PaymentSettings,
+    PurchaseError, ORDER_COLUMNS, SETTINGS,
 };
 use crate::promotions::{quote, record_use, running_sales, Priced, SaleTarget, UsedFor};
 use crate::{email_is_verified, Database, RunningSale};
@@ -359,58 +360,71 @@ impl Database {
                 return Err(error.into());
             }
         };
-        self.attach_payment_checkout(order_id, &checkout.checkout_id)
-            .await?;
+        if !self
+            .attach_payment_checkout(order_id, &checkout.checkout_id)
+            .await?
+        {
+            // The order ended while the gateway made the page. Nobody gets to
+            // see it, and what the order held may belong to somebody else.
+            if let Err(error) = self.close_payment_page(gateways, order_id).await {
+                tracing::warn!(order_id, %error, "the page of a given up order is closed later");
+            }
+            return Err(PurchaseError::Refused("not_payable"));
+        }
         Ok(PaymentCheckout {
             order: self.payment_order(user_id, order_id).await?,
             redirect_url: Some(checkout.redirect_url.into()),
         })
     }
 
+    /// Stores the page that the gateway made. `false` if the order ended
+    /// meanwhile: the page is stored only to be closed.
     pub(super) async fn attach_payment_checkout(
         &self,
         order_id: i64,
         checkout_id: &str,
-    ) -> Result<(), PurchaseError> {
+    ) -> Result<bool, PurchaseError> {
         let mut client = self.payment_client().await?;
         let transaction = client.transaction().await?;
-        let row = transaction
-            .query_one(
-                "SELECT record FROM payment_orders WHERE id = $1 FOR UPDATE",
-                &[&order_id],
-            )
-            .await?;
-        let mut record = read_record(&row)?;
+        let row = lock_order(&transaction, order_id).await?;
+        let mut record = read_order_record(&row)?;
         // A notice may have been faster and named it already.
         if record.checkout_id().is_none() {
             record.attach_checkout(checkout_id);
             transaction
                 .execute(
                     "UPDATE payment_orders
-                     SET record = $2, checkout_id = $3, status = $4, updated_at = now()
+                     SET record = $2, checkout_id = $3, status = $4, can_be_paid = $5,
+                         next_check_at = CASE WHEN $6 THEN now() ELSE next_check_at END,
+                         updated_at = now()
                      WHERE id = $1",
                     &[
                         &order_id,
                         &Json(&record),
                         &checkout_id,
                         &record.status().as_str(),
+                        &record.can_still_be_paid(),
+                        &record.has_ended(),
                     ],
                 )
                 .await?;
         }
         transaction.commit().await?;
-        Ok(())
+        Ok(!record.has_ended())
     }
 
-    /// For an order whose checkout the gateway refused to make.
+    /// For an order whose checkout the gateway refused to make. It can be opened
+    /// again for a while, and counts for the limits until it cannot: then the
+    /// scheduler lets it expire.
     async fn fail_payment_order(&self, order_id: i64) -> Result<(), PurchaseError> {
         self.payment_client()
             .await?
             .execute(
                 "UPDATE payment_orders
-                 SET status = 'failed', next_check_at = NULL, updated_at = now()
+                 SET status = 'failed', updated_at = now(),
+                     next_check_at = checkout_started_at + $2 * INTERVAL '1 second'
                  WHERE id = $1 AND checkout_id IS NULL AND status = 'created'",
-                &[&order_id],
+                &[&order_id, &(REPEAT_SECONDS as f64)],
             )
             .await?;
         Ok(())
@@ -472,22 +486,10 @@ impl Database {
             return Err(PurchaseError::Refused("not_payable"));
         }
         let provider = parse_provider(&order.provider)?;
-        let record = self.payment_record(order_id).await?;
-        if record.checkout_id().is_none() {
-            // If the page is being made right now, its answer finds the order
-            // cancelled and the buyer sees a page that nobody waits for; a
-            // payment there would still be credited.
-            self.payment_client()
-                .await?
-                .execute(
-                    "UPDATE payment_orders
-                     SET status = 'cancelled', next_check_at = NULL, updated_at = now()
-                     WHERE id = $1 AND checkout_id IS NULL AND status IN ('created', 'failed')",
-                    &[&order_id],
-                )
-                .await?;
+        if self.cancel_unopened_order(order_id).await? {
             return self.payment_order(user_id, order_id).await;
         }
+        let record = self.payment_record(order_id).await?;
         let gateway = gateways
             .get(provider)
             .map_err(|_| PurchaseError::Refused("provider_unavailable"))?;
@@ -512,12 +514,12 @@ impl Database {
             .payment_client()
             .await?
             .query_opt(
-                "SELECT record FROM payment_orders WHERE id = $1",
+                "SELECT record, status, can_be_paid FROM payment_orders WHERE id = $1",
                 &[&order_id],
             )
             .await?
             .ok_or(PurchaseError::NotFound)?;
-        read_record(&row)
+        read_order_record(&row)
     }
 }
 
@@ -601,14 +603,22 @@ async fn insert_order(
         )
         .await?
         .ok_or(PurchaseError::Refused("currency_not_supported"))?;
+    // An order that can still be paid counts whatever its status is, and as one
+    // of today, because it can be paid today. A paid one counts from the day of
+    // its payment.
     let spent = transaction
         .query_one(
             "SELECT COALESCE(SUM(amount_minor)
-                        FILTER (WHERE created_at > now() - INTERVAL '24 hours'), 0)::BIGINT AS day,
-                    COALESCE(SUM(amount_minor), 0)::BIGINT AS month
-             FROM payment_orders
-             WHERE user_id = $1 AND currency = $2::TEXT AND created_at > now() - INTERVAL '30 days'
-               AND status NOT IN ('failed', 'cancelled', 'expired')",
+                        FILTER (WHERE since > now() - INTERVAL '24 hours'), 0)::BIGINT AS day,
+                    COALESCE(SUM(amount_minor)
+                        FILTER (WHERE since > now() - INTERVAL '30 days'), 0)::BIGINT AS month
+             FROM (SELECT amount_minor,
+                          CASE WHEN can_be_paid AND review <> 'waiting' THEN now()
+                               ELSE GREATEST(created_at, paid_at) END AS since
+                   FROM payment_orders
+                   WHERE user_id = $1 AND currency = $2::TEXT
+                     AND (can_be_paid OR status NOT IN ('failed', 'cancelled', 'expired'))
+                  ) AS counted",
             &[&user_id, &input.currency],
         )
         .await?;

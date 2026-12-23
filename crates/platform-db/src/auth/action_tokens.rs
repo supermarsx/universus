@@ -225,9 +225,9 @@ impl Database {
                 "INSERT INTO auth_sessions (
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
                     device_label, ip_digest, user_agent_digest, expires_at,
-                    authenticated_at, second_factor_at
+                    authenticated_at, second_factor_at, client_network
                  ) SELECT $1, $2, user_id, universe_id, $3, device_label, ip_digest,
-                          user_agent_digest, expires_at, now(), second_factor_at
+                          user_agent_digest, expires_at, now(), second_factor_at, client_network
                    FROM auth_sessions WHERE session_id = $4
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[

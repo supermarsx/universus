@@ -107,7 +107,7 @@ pub(super) fn parse_unit(value: &str) -> Option<Unit> {
 }
 
 /// `metal_mine` as `metalMine`, the form the API uses for buildings and units.
-pub(super) fn camel_case(key: &str) -> String {
+pub(crate) fn camel_case(key: &str) -> String {
     let mut upper = false;
     key.chars()
         .filter_map(|character| {

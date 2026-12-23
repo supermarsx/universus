@@ -255,7 +255,73 @@ pub struct StuckFleetRow {
     pub treasury_reserve: [i64; 3],
 }
 
+/// A fleet that failed and is tried again, or that is overdue for any other
+/// reason, and is not given up yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelayedFleetRow {
+    pub fleet_id: i32,
+    pub universe_id: i64,
+    pub user_id: i32,
+    pub mission_type: String,
+    pub status: String,
+    pub failed_attempts: i32,
+    pub due_at_unix: i64,
+    pub next_attempt_at_unix: Option<i64>,
+    /// The kind of cause: of the last failure, `universe_held` while the universe
+    /// is closed, or `overdue` if no attempt was counted as failed. The whole
+    /// text is in the log of the scheduler.
+    pub reason: String,
+}
+
 impl Database {
+    /// For staff: fleets that a fault holds back, and all that are overdue by more
+    /// than a minute, the longest overdue first. An attempt that ends in a
+    /// deadlock counts as no failure, so failures alone do not tell.
+    /// `None` for all universes.
+    pub async fn delayed_fleets(&self, universe_id: Option<i64>) -> DbResult<Vec<DelayedFleetRow>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(
+                "SELECT fleet.id, fleet.universe_id, fleet.user_id, fleet.mission_type,
+                        fleet.status, fleet.failed_attempts,
+                        EXTRACT(EPOCH FROM fleet.phase_due_at)::BIGINT AS due_at,
+                        EXTRACT(EPOCH FROM fleet.retry_at)::BIGINT AS next_attempt_at,
+                        CASE WHEN fleet.failed_attempts > 0
+                                  THEN COALESCE(failure.reason, 'unknown')
+                             WHEN universe_is_held(fleet.universe_id) THEN 'universe_held'
+                             ELSE 'overdue' END AS reason
+                 FROM fleets AS fleet
+                 LEFT JOIN LATERAL (
+                    SELECT payload->>'reasonCode' AS reason FROM fleet_mission_events
+                    WHERE fleet_id = fleet.id AND event_type = 'resolution_failed'
+                    ORDER BY sequence DESC LIMIT 1
+                 ) AS failure ON TRUE
+                 WHERE fleet.status IN ('outbound', 'holding', 'returning')
+                   AND fleet.failed_attempts < $1
+                   AND (fleet.failed_attempts > 0
+                        OR fleet.phase_due_at < clock_timestamp() - INTERVAL '1 minute')
+                   AND ($2::BIGINT IS NULL OR fleet.universe_id = $2)
+                 ORDER BY fleet.phase_due_at, fleet.id",
+                &[&MAX_FLEET_ATTEMPTS, &universe_id],
+            )
+            .await
+            .map_err(db_error_text)?;
+        Ok(rows
+            .iter()
+            .map(|row| DelayedFleetRow {
+                fleet_id: row.get("id"),
+                universe_id: row.get("universe_id"),
+                user_id: row.get("user_id"),
+                mission_type: row.get("mission_type"),
+                status: row.get("status"),
+                failed_attempts: row.get("failed_attempts"),
+                due_at_unix: row.get("due_at"),
+                next_attempt_at_unix: row.get("next_attempt_at"),
+                reason: row.get("reason"),
+            })
+            .collect())
+    }
+
     /// For staff: every stuck fleet, of all missions, the longest overdue first.
     /// `None` for all universes.
     pub async fn stuck_fleets(&self, universe_id: Option<i64>) -> DbResult<Vec<StuckFleetRow>> {

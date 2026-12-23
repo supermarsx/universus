@@ -7,8 +7,7 @@ use std::time::Duration;
 use platform_db::{
     quotes, AuthSessionCreateInput, BotChange, BotPlan, BotScope, BotTurn,
     CommunicationEvidenceKey, Database, FleetLaunchInput, FleetSourceKind, FleetWriteError,
-    MessageSendInput, MissileLaunchInput, NewBots, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    RuleBan, StaffChange, StaffError, UniverseActor,
+    MessageSendInput, MissileLaunchInput, NewBots, RuleBan, StaffChange, StaffError, UniverseActor,
 };
 use platform_testkit::TestDatabase;
 use serde_json::json;
@@ -421,6 +420,13 @@ async fn raids_between_people_and_bots_have_limits() {
         }
     }
     assert_eq!(second, 2, "those that had not attacked yet");
+    // Launch times are rounded to the second, so one can lie a moment ahead.
+    // Nobody waits longer than the day for it.
+    yard.run(
+        "BEGIN; SET LOCAL session_replication_role = replica;
+         UPDATE fleets SET departed_at = clock_timestamp() + INTERVAL '3 seconds'; COMMIT;",
+    )
+    .await;
     // The preview says the same as the launch.
     is_limited(
         database
@@ -683,32 +689,14 @@ async fn staff_make_change_and_remove_bots() {
         .await,
         0
     );
-    // From here it is an ordinary deletion of an account, which two admins approve.
-    let second = yard.person("Second").await.id;
-    yard.db.grant_staff_role(second, "superadmin").await;
-    let requests = yard
-        .client
-        .query(
-            "SELECT id FROM gdpr_requests WHERE request_type = 'erasure'",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(requests.len(), 12);
-    for request in &requests {
-        for admin_user_id in [yard.staff_id, second] {
-            yard.database
-                .record_privacy_admin_decision(PrivacyAdminDecisionInput {
-                    universe_id: 1,
-                    request_id: request.get(0),
-                    admin_user_id,
-                    decision: PrivacyAdminDecision::Approve,
-                    reason_code: "bot_removed".to_string(),
-                })
-                .await
-                .unwrap();
-        }
-    }
+    // From here it is the deletion of an account. No person is behind a bot, so
+    // one admin approves all of them at once, and none twice.
+    let approve = || {
+        yard.database
+            .approve_bot_removals(1, yard.staff_id, "bot_removed")
+    };
+    assert_eq!(approve().await.unwrap(), 12);
+    assert_eq!(approve().await.unwrap(), 0);
     let jobs = yard
         .database
         .claim_privacy_jobs("remover", None, 100, 60)
@@ -949,8 +937,19 @@ async fn rules_leave_bots_alone_but_see_people_who_live_on_them() {
         yard.text(found).await,
         format!("{} {} true", person.id, bot.id)
     );
+    // The bots reckon with the prices of the rule, and never give more than they
+    // get by them (`decisions.rs`), so by themselves they make no such trade.
+    assert_eq!(
+        adapter_provider_bot::WORTH,
+        game_marketplace::Resource::ALL.map(game_marketplace::Resource::unit_value)
+    );
+    // Only a note: a bot that trades badly is our own mistake.
+    let weight = "SELECT severity || ' ' || action || ' ' || is_strong || ' '
+                    || (case_id IS NULL) || ' ' || (SELECT COUNT(*) FROM moderation_cases)
+             FROM antiabuse_findings";
+    assert_eq!(yard.text(weight).await, "1 note false true 0");
 
-    // The other way round it is about the one who loses, as between people.
+    // The other way round it is about the one who loses, and also only a note.
     yard.run("DELETE FROM antiabuse_findings; DELETE FROM market_listings")
         .await;
     yard.run(&trade(&person, &bot)).await;
@@ -959,6 +958,7 @@ async fn rules_leave_bots_alone_but_see_people_who_live_on_them() {
         yard.text(found).await,
         format!("{} {} false", person.id, bot.id)
     );
+    assert_eq!(yard.text(weight).await, "1 note false true 0");
 
     let ban = RuleBan {
         user_id: bot.id,

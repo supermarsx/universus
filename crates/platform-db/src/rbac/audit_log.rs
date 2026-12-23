@@ -1,11 +1,17 @@
 //! Writing and searching the append-only audit log.
 
+use std::time::Duration;
+
+use platform_auth::Claims;
 use serde_json::Value;
 use tokio_postgres::GenericClient;
 
 use super::action::StaffActor;
 use super::{StaffError, StaffScope};
-use crate::{Database, StaffSessionState};
+use crate::{Database, StaffSessionState, STAFF_VIEW_PREFIX};
+
+/// How long a refused caller may wait for the entry.
+const NOTE_LIMIT: Duration = Duration::from_secs(5);
 
 pub(super) struct AuditEntry<'a> {
     pub actor: &'a StaffActor,
@@ -139,7 +145,7 @@ pub(crate) async fn write_rule_entry(
 }
 
 /// Blanks every field whose name suggests a secret, at any depth.
-fn without_secrets(value: Value) -> Value {
+pub(crate) fn without_secrets(value: Value) -> Value {
     const SECRET_NAMES: &[&str] = &[
         "password",
         "secret",
@@ -189,6 +195,8 @@ pub struct StaffAuditFilter {
     pub target_id: Option<String>,
     pub from_unix: Option<i64>,
     pub until_unix: Option<i64>,
+    /// `done` or `refused`.
+    pub result: Option<String>,
     /// Continue after this entry.
     pub before_id: Option<i64>,
     pub limit: i64,
@@ -218,16 +226,97 @@ pub struct StaffAuditRow {
 }
 
 impl Database {
-    /// Records a request that the guard refused, before any action began.
+    /// Records a request that the guard refused, before any action began. After
+    /// five of one account for one `route` (with its placeholders) and reason, the
+    /// others of that hour are counted and become one entry. See step 247.
     pub async fn record_staff_refusal(
         &self,
         actor: &StaffActor,
-        roles: &[String],
         route: &str,
+        path: &str,
         refusal: &str,
     ) -> Result<(), StaffError> {
-        self.record_route(actor, roles, "route.refused", route, Some(refusal))
-            .await
+        let client = self.pool.get().await?;
+        client
+            .execute(
+                "SELECT staff_refusal_record($1, $2, $3, $4, $5, $6)",
+                &[
+                    &actor.source(),
+                    &actor.user_id(),
+                    &route,
+                    &path,
+                    &refusal,
+                    &actor.address(),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The same for a caller who may be anybody. It cannot fail: the caller is
+    /// refused also when that cannot be recorded, and then the service log says so.
+    pub async fn note_refused_caller(
+        &self,
+        claims: &Claims,
+        address: Option<String>,
+        route: &str,
+        path: &str,
+        refusal: &str,
+    ) {
+        // A service stands for no person.
+        let (true, Ok(user_id), Some(session_id)) = (
+            claims.is_access_token(),
+            claims.sub.parse::<i32>(),
+            claims.sid.as_deref(),
+        ) else {
+            return;
+        };
+        let noted = tokio::time::timeout(NOTE_LIMIT, async {
+            // Behind a look at somebody's game is staff, not that player.
+            let staff = self.staff_behind_view(session_id).await?;
+            let actor = StaffActor::session(staff.unwrap_or(user_id), session_id, address);
+            self.record_staff_refusal(&actor, route, path, refusal)
+                .await
+        })
+        .await;
+        match noted {
+            Ok(Ok(())) => {}
+            Ok(Err(cause)) => {
+                tracing::error!(%cause, user_id, route, refusal, "a refused staff request was not recorded");
+            }
+            Err(_) => {
+                tracing::error!(
+                    user_id,
+                    route,
+                    refusal,
+                    "a refused staff request was not recorded in time"
+                );
+            }
+        }
+    }
+
+    async fn staff_behind_view(&self, session_id: &str) -> Result<Option<i32>, StaffError> {
+        if !session_id.starts_with(STAFF_VIEW_PREFIX) {
+            return Ok(None);
+        }
+        let client = self.pool.get().await?;
+        Ok(client
+            .query_opt(
+                "SELECT staff_id FROM staff_views WHERE view_id = $1",
+                &[&session_id],
+            )
+            .await?
+            .map(|row| row.get(0)))
+    }
+
+    /// Writes the entries for the refusals that were only counted, once their
+    /// hour is over. Returns how many counts are done with.
+    pub async fn close_staff_refusals(&self, limit: i64) -> Result<i64, StaffError> {
+        let client = self.pool.get().await?;
+        Ok(client
+            .query_one("SELECT staff_refusals_close($1)", &[&limit])
+            .await?
+            .get(0))
     }
 
     /// Records that private data is about to be shown.
@@ -237,7 +326,7 @@ impl Database {
         roles: &[String],
         route: &str,
     ) -> Result<(), StaffError> {
-        self.record_route(actor, roles, "route.private_read", route, None)
+        self.record_route(actor, roles, "route.private_read", route)
             .await
     }
 
@@ -249,6 +338,7 @@ impl Database {
         &self,
         actor: &StaffActor,
         route: &str,
+        path: &str,
     ) -> Result<(), StaffError> {
         let access = self
             .staff_access(actor)
@@ -267,12 +357,17 @@ impl Database {
         };
         match refused {
             None => {
-                self.record_route(actor, &access.roles, "route.change", route, None)
+                self.record_route(actor, &access.roles, "route.change", path)
                     .await
             }
             Some(refusal) => {
-                self.record_staff_refusal(actor, &access.roles, route, refusal.code())
-                    .await?;
+                // Refused either way, also when it cannot be recorded.
+                if let Err(cause) = self
+                    .record_staff_refusal(actor, route, path, refusal.code())
+                    .await
+                {
+                    tracing::error!(%cause, route, "a refused staff change was not recorded");
+                }
                 Err(refusal)
             }
         }
@@ -284,7 +379,6 @@ impl Database {
         roles: &[String],
         action: &str,
         route: &str,
-        refusal: Option<&str>,
     ) -> Result<(), StaffError> {
         let client = self.pool.get().await?;
         insert_entry(
@@ -299,7 +393,7 @@ impl Database {
                 reason: None,
                 before: None,
                 after: None,
-                refusal,
+                refusal: None,
             },
         )
         .await
@@ -313,6 +407,9 @@ impl Database {
     ) -> Result<Vec<StaffAuditRow>, StaffError> {
         if !(1..=200).contains(&filter.limit) {
             return Err(StaffError::Invalid("limit"));
+        }
+        if !matches!(filter.result.as_deref(), None | Some("done" | "refused")) {
+            return Err(StaffError::Invalid("result"));
         }
         let universes = match scope {
             StaffScope::Everywhere => None,
@@ -338,6 +435,7 @@ impl Database {
                    AND ($6::BIGINT IS NULL OR log.occurred_at >= to_timestamp($6::BIGINT))
                    AND ($7::BIGINT IS NULL OR log.occurred_at < to_timestamp($7::BIGINT))
                    AND ($8::BIGINT IS NULL OR log.id < $8)
+                   AND ($10::TEXT IS NULL OR log.result = $10)
                  ORDER BY log.id DESC
                  LIMIT $9",
                 &[
@@ -350,6 +448,7 @@ impl Database {
                     &filter.until_unix,
                     &filter.before_id,
                     &filter.limit,
+                    &filter.result,
                 ],
             )
             .await?;

@@ -175,6 +175,22 @@ pub struct GameplayFailedOrder {
     pub refunded: bool,
 }
 
+/// An order that is still open although completing or starting it went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameplayDelayedOrder {
+    pub kind: GameplayCompletionKind,
+    pub id: String,
+    pub user_id: String,
+    pub planet_id: String,
+    /// Set if the order is for the moon of that planet.
+    pub moon_id: Option<String>,
+    pub item_type: String,
+    /// Tries to complete it so far. 0 if it could not start.
+    pub attempts: i32,
+    pub next_attempt_at_unix: Option<i64>,
+    pub reason: String,
+}
+
 /// A fully priced queue request produced by the game-domain/economy layer.
 /// The repository revalidates ownership, current level, affordability, and
 /// the single-active-queue invariant atomically.

@@ -20,6 +20,8 @@
 //! Every transaction locks the site before the queue row. That is what makes
 //! completion and cancellation exclude each other.
 
+use std::time::SystemTime;
+
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, Transaction};
 
@@ -30,8 +32,8 @@ use super::shipyard::deliver_units;
 use super::site::{lock_site, lock_site_row, Site};
 use super::types::{
     describe_db_error, map_write_db_error, parse_id, GameplayCancelledOrder, GameplayCompletion,
-    GameplayCompletionKind, GameplayFailedOrder, GameplayProcessResult, GameplayQueueInput,
-    GameplayQueueRow, GameplayWriteError,
+    GameplayCompletionKind, GameplayDelayedOrder, GameplayFailedOrder, GameplayProcessResult,
+    GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
 };
 use super::{buildings::complete_building, score::change_score};
 use crate::{notify, Database, DbResult, NotificationInput};
@@ -50,6 +52,9 @@ const START_RETRY_SECONDS: i64 = 5 * 60;
 const LOCK_WAIT: &str = "SET LOCAL lock_timeout = '2s'";
 /// Queue times have no time zone, like `now()` stored into them.
 const CLOCK: &str = "clock_timestamp()::TIMESTAMP";
+/// The same, but never before the moment `$2` at which the order was found due.
+/// The clock of the server can step back a little in between.
+const CLOCK_SINCE_FOUND: &str = "GREATEST(clock_timestamp(), $2::TIMESTAMPTZ)::TIMESTAMP";
 
 const BUILDING_SOURCE: &str = "construction_queue q
      LEFT JOIN moons m
@@ -381,7 +386,56 @@ impl Database {
         self.failed_orders_of(None, limit).await
     }
 
-    /// The same, of some universes. `None` for all.
+    /// Open orders that went wrong and are tried again, for staff: the one
+    /// due first comes first. `None` for all universes.
+    pub async fn delayed_orders_of(
+        &self,
+        universes: Option<&[i64]>,
+        limit: i64,
+    ) -> DbResult<Vec<GameplayDelayedOrder>> {
+        let limit = limit.clamp(1, 500);
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let mut delayed = Vec::new();
+        for kind in GameplayCompletionKind::ALL {
+            let [item, ..] = kind.columns();
+            let rows = client
+                .query(
+                    &format!(
+                        "SELECT {ORDER_KEY}, {item} AS item, q.attempts,
+                                COALESCE(q.failure_reason, 'unknown') AS reason,
+                                EXTRACT(EPOCH FROM q.next_attempt_at)::BIGINT AS next_attempt_at
+                         FROM {source}
+                         WHERE q.status IN ('queued', 'waiting')
+                           AND (q.attempts > 0 OR q.next_attempt_at IS NOT NULL)
+                           AND ($2::BIGINT[] IS NULL
+                                OR COALESCE(m.universe_id, p.universe_id) = ANY($2))
+                         ORDER BY {due_at}, q.id LIMIT $1",
+                        source = kind.source(),
+                        due_at = kind.due_at(),
+                    ),
+                    &[&limit, &universes],
+                )
+                .await
+                .map_err(|error| describe_db_error(&error))?;
+            delayed.extend(rows.iter().map(|row| {
+                let key = OrderKey::from_row(kind, row);
+                GameplayDelayedOrder {
+                    kind,
+                    id: key.id.to_string(),
+                    user_id: key.user_id.to_string(),
+                    planet_id: key.planet_id.to_string(),
+                    moon_id: key.site.moon_id().map(|id| id.to_string()),
+                    item_type: row.get("item"),
+                    attempts: row.get("attempts"),
+                    next_attempt_at_unix: row.get("next_attempt_at"),
+                    reason: row.get("reason"),
+                }
+            }));
+        }
+        Ok(delayed)
+    }
+
+    /// The failed orders of some universes. `None` for all.
     pub async fn failed_orders_of(
         &self,
         universes: Option<&[i64]>,
@@ -471,7 +525,7 @@ async fn process_queue(
         let due = client
             .query(
                 &format!(
-                    "SELECT {ORDER_KEY} FROM {source}
+                    "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
                      WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
                        AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
                        AND q.id <> ALL($2)
@@ -491,9 +545,18 @@ async fn process_queue(
         for row in due {
             let key = OrderKey::from_row(kind, &row);
             handled.push(key.id);
-            let settled = match settle_order(client, key).await {
+            let settled = match settle_order(client, key, row.get("found_at")).await {
                 Ok(settled) => settled,
-                Err(GameplayWriteError::Retryable(_)) => Settled::Nothing,
+                Err(GameplayWriteError::Retryable(reason)) => {
+                    // Someone else held the site. The next pass tries again.
+                    tracing::warn!(
+                        queue = kind.table(),
+                        order_id = key.id,
+                        reason,
+                        "a due order waits for the next pass"
+                    );
+                    Settled::Nothing
+                }
                 Err(error) => {
                     let failed = recover_order(client, key, &describe(error)).await;
                     if client.is_closed() {
@@ -527,8 +590,12 @@ async fn process_queue(
     Ok(())
 }
 
-/// Apply one due order in a transaction of its own.
-async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, GameplayWriteError> {
+/// Apply one order that was due at `found_at` in a transaction of its own.
+async fn settle_order(
+    client: &mut Client,
+    key: OrderKey,
+    found_at: SystemTime,
+) -> Result<Settled, GameplayWriteError> {
     let transaction = begin(client).await?;
     // This also closes the production interval at the old levels.
     let planet = lock_site(&transaction, key.user_id, key.site, None).await?;
@@ -536,7 +603,7 @@ async fn settle_order(client: &mut Client, key: OrderKey) -> Result<Settled, Gam
         // It started after the row was found.
         return Ok(Settled::Nothing);
     }
-    let Some(mut order) = lock_order(&transaction, key).await? else {
+    let Some(mut order) = lock_order_since(&transaction, key, Some(found_at)).await? else {
         return Ok(Settled::Nothing);
     };
     if order.status != "queued" || order.due <= order.delivered {
@@ -634,7 +701,7 @@ async fn recover_order(
     let Some(attempts) = attempts else {
         return Ok(Settled::Nothing);
     };
-    tracing::warn!(
+    tracing::error!(
         queue = key.kind.table(),
         order_id = key.id,
         attempts,
@@ -870,6 +937,15 @@ async fn lock_order(
     transaction: &Transaction<'_>,
     key: OrderKey,
 ) -> Result<Option<Order>, GameplayWriteError> {
+    lock_order_since(transaction, key, None).await
+}
+
+/// The same for an order that was already seen due at `found_at`.
+async fn lock_order_since(
+    transaction: &Transaction<'_>,
+    key: OrderKey,
+    found_at: Option<SystemTime>,
+) -> Result<Option<Order>, GameplayWriteError> {
     let [item, level, quantity, delivered] = key.kind.columns();
     let row = transaction
         .query_opt(
@@ -877,17 +953,17 @@ async fn lock_order(
                 "SELECT {item} AS item, {level} AS level, {quantity} AS quantity,
                         {delivered} AS delivered, q.status,
                         q.metal_cost, q.crystal_cost, q.deuterium_cost,
-                        q.end_time <= {CLOCK} AS finished,
-                        CASE WHEN q.end_time <= {CLOCK} THEN {quantity}
+                        q.end_time <= {CLOCK_SINCE_FOUND} AS finished,
+                        CASE WHEN q.end_time <= {CLOCK_SINCE_FOUND} THEN {quantity}
                              ELSE LEAST({quantity}, GREATEST({delivered}, FLOOR(
-                                 {quantity} * EXTRACT(EPOCH FROM {CLOCK} - q.start_time)
+                                 {quantity} * EXTRACT(EPOCH FROM {CLOCK_SINCE_FOUND} - q.start_time)
                                  / NULLIF(EXTRACT(EPOCH FROM q.end_time - q.start_time), 0)
                              )::BIGINT))
                         END AS due
                  FROM {} q WHERE q.id = $1 FOR UPDATE OF q",
                 key.kind.table()
             ),
-            &[&key.id],
+            &[&key.id, &found_at],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -1048,16 +1124,18 @@ async fn start_next_building(
         Err(error) => error,
     };
     run("ROLLBACK TO SAVEPOINT next_building").await?;
-    tracing::error!(?site, error = %describe(error), "a waiting building did not start");
+    let reason = describe(error);
+    tracing::error!(?site, error = %reason, "a waiting building did not start");
     transaction
         .execute(
             &format!(
                 "UPDATE construction_queue
-                 SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second'
+                 SET next_attempt_at = now() + $2::DOUBLE PRECISION * INTERVAL '1 second',
+                     failure_reason = $3
                  WHERE {here} AND status = 'waiting'",
                 here = site.orders()
             ),
-            &[&site.id(), &(START_RETRY_SECONDS as f64)],
+            &[&site.id(), &(START_RETRY_SECONDS as f64), &reason],
         )
         .await
         .map(|_| ())
@@ -1138,8 +1216,10 @@ async fn pay_and_start_building(
     }
 }
 
-/// What a site lacks for a price, in words.
-fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<String> {
+/// What a site lacks for a price.
+type Missing = Vec<(i64, &'static str)>;
+
+fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Missing> {
     let missing = [
         (cost[0] - planet.metal, "metal"),
         (cost[1] - planet.crystal, "crystal"),
@@ -1148,9 +1228,8 @@ fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Str
     ]
     .into_iter()
     .filter(|(amount, _)| *amount > 0)
-    .map(|(amount, name)| format!("{amount} {name}"))
-    .collect::<Vec<_>>();
-    (!missing.is_empty()).then(|| missing.join(", "))
+    .collect::<Missing>();
+    (!missing.is_empty()).then_some(missing)
 }
 
 /// Remove a building that could not be paid, and the higher levels that wait
@@ -1158,8 +1237,17 @@ fn missing_for(planet: &LockedPlanet, cost: [i64; 3], energy: i64) -> Option<Str
 async fn drop_unpaid_building(
     transaction: &Transaction<'_>,
     order: &Order,
-    missing: &str,
+    missing: &Missing,
 ) -> Result<(), GameplayWriteError> {
+    let lacks = missing
+        .iter()
+        .map(|(amount, name)| (name.to_string(), (*amount).into()))
+        .collect::<serde_json::Map<_, _>>();
+    let missing = missing
+        .iter()
+        .map(|(amount, name)| format!("{amount} {name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     close_order(
         transaction,
         order,
@@ -1179,6 +1267,7 @@ async fn drop_unpaid_building(
         "order_failed",
         "Construction not started",
         &message,
+        serde_json::json!({ "event": "order_not_started", "missing": lacks }),
     )
     .await
 }
@@ -1343,7 +1432,40 @@ async fn notify_player(
             format!("{what} finished."),
         ),
     };
-    store_notice(transaction, order, notice_type, title, &message).await
+    let facts = serde_json::json!({ "event": notice_type });
+    store_notice(transaction, order, notice_type, title, &message, facts).await
+}
+
+/// What the order was and where, for a text in the player's language.
+async fn notice_facts(
+    transaction: &Transaction<'_>,
+    order: &Order,
+    mut facts: serde_json::Value,
+) -> Result<serde_json::Value, tokio_postgres::Error> {
+    let place = transaction
+        .query_opt(
+            "SELECT galaxy, system, position FROM planets WHERE id = $1",
+            &[&order.planet_id],
+        )
+        .await?;
+    facts["item"] = order.item.as_str().into();
+    facts["planetId"] = order.planet_id.into();
+    match order.level {
+        Some(level) => facts["level"] = level.into(),
+        None => facts["quantity"] = order.quantity.into(),
+    }
+    if let Some(moon_id) = order.site.moon_id() {
+        facts["moonId"] = moon_id.into();
+    }
+    if let Some(place) = place {
+        facts["target"] = serde_json::json!({
+            "kind": order.site.noun(),
+            "galaxy": place.get::<_, i32>("galaxy"),
+            "system": place.get::<_, i32>("system"),
+            "position": place.get::<_, i32>("position"),
+        });
+    }
+    Ok(facts)
 }
 
 /// A type the player has switched off is not stored. The notice must not decide
@@ -1357,6 +1479,7 @@ async fn store_notice(
     notice_type: &str,
     title: &str,
     message: &str,
+    facts: serde_json::Value,
 ) -> Result<(), GameplayWriteError> {
     let savepoint = |command: &'static str| async move {
         transaction
@@ -1365,13 +1488,18 @@ async fn store_notice(
             .map_err(map_write_db_error)
     };
     savepoint("SAVEPOINT order_notice").await?;
-    let stored = notify(
-        transaction,
-        &NotificationInput {
-            reference: Some((order.kind.table(), order.id)),
-            ..NotificationInput::new(order.user_id, notice_type, title, message)
-        },
-    )
+    let stored = async {
+        let facts = notice_facts(transaction, order, facts).await?;
+        notify(
+            transaction,
+            &NotificationInput {
+                reference: Some((order.kind.table(), order.id)),
+                metadata: Some(facts),
+                ..NotificationInput::new(order.user_id, notice_type, title, message)
+            },
+        )
+        .await
+    }
     .await;
     match stored {
         Ok(_) => savepoint("RELEASE SAVEPOINT order_notice").await,

@@ -121,6 +121,19 @@ fn page(
                 ..Page::default()
             }
         }
+        DeliveryContent::VerificationReminder { due_at_unix } => Page {
+            subject: texts.text("mail.verification_reminder.subject").to_string(),
+            paragraphs: vec![texts.format(
+                "mail.verification_reminder.text",
+                &[("time", &format_time(*due_at_unix))],
+            )],
+            // The page sends a new link; the first one is long over.
+            button: Some((
+                texts.text("mail.verification_reminder.button").to_string(),
+                Zeroizing::new(format!("{site}/account/email")),
+            )),
+            notes: vec![texts.text("mail.email_verification.note").to_string()],
+        },
         DeliveryContent::Notice {
             notice_type,
             facts,
@@ -455,6 +468,7 @@ mod tests {
                 template: template.into(),
             });
         }
+        all.push(DeliveryContent::VerificationReminder { due_at_unix: 0 });
         all.push(attack("Home"));
         all.push(DeliveryContent::Summary {
             notice_type: "combat_report".into(),

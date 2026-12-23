@@ -391,8 +391,33 @@ async fn stuck_fleets(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
 ) -> Response {
+    let delayed = match state.database.delayed_fleets(None).await {
+        Ok(delayed) => delayed,
+        Err(cause) => return database_error(cause),
+    };
+    let delayed = delayed
+        .iter()
+        .filter(|fleet| {
+            staff
+                .access
+                .allows_in(Permission::FleetManage, fleet.universe_id)
+        })
+        .map(|fleet| {
+            json!({
+                "fleetId": fleet.fleet_id,
+                "universeId": fleet.universe_id,
+                "userId": fleet.user_id,
+                "missionType": fleet.mission_type,
+                "status": fleet.status,
+                "failedAttempts": fleet.failed_attempts,
+                "dueAtUnix": fleet.due_at_unix,
+                "nextAttemptAtUnix": fleet.next_attempt_at_unix,
+                "failure": fleet.reason,
+            })
+        })
+        .collect::<Vec<_>>();
     match state.database.stuck_fleets(None).await {
-        Ok(fleets) => ok(json!({"fleets": fleets
+        Ok(fleets) => ok(json!({"delayed": delayed, "fleets": fleets
             .iter()
             .filter(|fleet| {
                 staff.access.allows_in(Permission::FleetManage, fleet.universe_id)
@@ -473,18 +498,45 @@ async fn failed_orders(
         Some(StaffScope::Everywhere) => None,
         Some(StaffScope::Universes(universes)) => Some(universes),
     };
+    let kind_name = |wanted: GameplayCompletionKind| {
+        ORDER_KINDS
+            .iter()
+            .find(|(_, kind)| *kind == wanted)
+            .map(|(name, _)| name)
+    };
+    let delayed = match state
+        .database
+        .delayed_orders_of(universes.as_deref(), 200)
+        .await
+    {
+        Ok(delayed) => delayed,
+        Err(cause) => return database_error(cause),
+    };
+    let delayed = delayed
+        .iter()
+        .map(|order| {
+            json!({
+                "kind": kind_name(order.kind),
+                "orderId": order.id,
+                "userId": order.user_id,
+                "planetId": order.planet_id,
+                "moonId": order.moon_id,
+                "item": order.item_type,
+                "attempts": order.attempts,
+                "nextAttemptAtUnix": order.next_attempt_at_unix,
+                "failure": order.reason,
+            })
+        })
+        .collect::<Vec<_>>();
     match state
         .database
         .failed_orders_of(universes.as_deref(), 200)
         .await
     {
-        Ok(orders) => ok(json!({"orders": orders
+        Ok(orders) => ok(json!({"delayed": delayed, "orders": orders
             .iter()
             .map(|order| json!({
-                "kind": ORDER_KINDS
-                    .iter()
-                    .find(|(_, kind)| *kind == order.kind)
-                    .map(|(name, _)| name),
+                "kind": kind_name(order.kind),
                 "orderId": order.id,
                 "userId": order.user_id,
                 "planetId": order.planet_id,

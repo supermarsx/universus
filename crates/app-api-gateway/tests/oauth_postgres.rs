@@ -901,3 +901,130 @@ async fn one_identity_makes_one_account_however_fast_the_clicks() {
     let retried = site.sign_up(name, "c@example.test", shard).await;
     assert_eq!(retried.status, StatusCode::OK, "{}", retried.body);
 }
+
+/// IDN-022 for the requests about one's data. With a password, and without one,
+/// where the provider has to answer again.
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_about_ones_data_need_a_recent_proof() {
+    let site = Site::open().await;
+    site.fake.answers().email = Some("nova@example.test".to_string());
+    let nova = site.sign_up("Nova", "nova@example.test", 0).await.access();
+    let alice = site.password_account("Alice", 0).await.access();
+    let old = "UPDATE auth_sessions SET authenticated_at = now() - interval '11 minutes'";
+    let requests = "SELECT COUNT(*) FROM gdpr_requests";
+    let path = "/api/privacy/requests";
+    let ask = |kind: &str, key: &str, more: Value| {
+        let mut body = json!({"requestType": kind, "idempotencyKey": format!("{key}-{kind}")});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        body
+    };
+    let correction =
+        |changes: Value| json!({"confirmation": "APPLY MY CORRECTIONS", "changes": changes});
+    let erasure = json!({"confirmation": "ERASE MY ACCOUNT"});
+    site.sql(0, old).await;
+    for (name, token) in [("nova", &nova), ("alice", &alice)] {
+        for body in [
+            ask("export", name, json!({})),
+            ask(
+                "correction",
+                name,
+                correction(json!({"email": "new@example.test"})),
+            ),
+        ] {
+            site.signed_in(token, "POST", path, body)
+                .await
+                .refused(403, "step_up_required");
+        }
+        // What an earlier export holds is as private as a new one.
+        site.signed_in(token, "POST", "/api/privacy/requests/1/delivery", json!({}))
+            .await
+            .refused(403, "step_up_required");
+    }
+    // Nobody can type a password that does not exist.
+    site.signed_in(&nova, "POST", path, ask("erasure", "nova", erasure.clone()))
+        .await
+        .refused(403, "step_up_required");
+    site.signed_in(
+        &alice,
+        "POST",
+        path,
+        ask("erasure", "alice", erasure.clone()),
+    )
+    .await
+    .refused(400, "privacy_password_required");
+    assert_eq!(site.count(0, requests).await, 0);
+
+    let step_up = json!({"password": PASSWORD});
+    site.signed_in(&alice, "POST", "/api/auth/step-up", step_up)
+        .await
+        .data();
+    site.signed_in(&alice, "POST", path, ask("export", "alice", json!({})))
+        .await
+        .data();
+
+    let trip = site
+        .travel("/api/auth/oauth/confirm", Some(&nova), "authentik")
+        .await;
+    site.come_back(&trip).await.data();
+    site.signed_in(&nova, "POST", path, ask("export", "nova", json!({})))
+        .await
+        .data();
+    site.signed_in(&nova, "POST", path, ask("erasure", "nova", erasure))
+        .await
+        .data();
+    assert_eq!(site.count(0, requests).await, 3);
+
+    // The others that IDN-022 names refuse as well with an old proof, or ask for
+    // the password in the request itself.
+    site.sql(0, old).await;
+    let wrong = "WrongHorse1";
+    for (method, path, body, code) in [
+        (
+            "POST",
+            "/api/auth/password/change",
+            json!({"currentPassword": wrong, "newPassword": "AnotherHorse2"}),
+            "password_incorrect",
+        ),
+        (
+            "POST",
+            "/api/auth/email/change",
+            json!({"email": "other@example.test", "password": wrong}),
+            "password_incorrect",
+        ),
+        (
+            "POST",
+            "/api/auth/second-factor/enrolment",
+            json!({"password": wrong}),
+            "password_incorrect",
+        ),
+        (
+            "POST",
+            "/api/auth/second-factor/recovery-codes",
+            json!({"code": "123456"}),
+            "step_up_required",
+        ),
+        (
+            "POST",
+            LINK,
+            json!({"provider": "discord"}),
+            "step_up_required",
+        ),
+        (
+            "DELETE",
+            "/api/auth/oauth/links/authentik",
+            json!({}),
+            "step_up_required",
+        ),
+        (
+            "POST",
+            "/api/mcp/tokens",
+            json!({"name": "Mine", "scopes": ["empire:read"]}),
+            "step_up_required",
+        ),
+    ] {
+        let answer = site.signed_in(&alice, method, path, body).await;
+        answer.refused(403, code);
+    }
+}

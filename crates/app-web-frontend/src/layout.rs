@@ -38,7 +38,7 @@ pub(crate) fn brand(href: &str) -> String {
 pub(crate) struct Document<'a> {
     pub(crate) locale: &'static Locale,
     pub(crate) title: &'a str,
-    /// More `<meta>` elements.
+    /// More `<meta>` elements and style sheets.
     pub(crate) meta: &'a str,
     /// Attributes of `<body>`.
     pub(crate) attributes: &'a str,
@@ -59,11 +59,11 @@ impl Document<'_> {
   <meta name="color-scheme" content="dark">
   <meta name="api-prefix" content="/game-api">
   <meta name="icons" content="{icons}">
-  {meta}
   <title>{title} - Universus</title>
   <link rel="icon" type="image/webp" href="{favicon}">
   <link rel="preload" href="{font}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{css}">
+  {meta}
   <script src="{text}" defer></script>
   <script src="{script}" defer></script>
 </head>

@@ -9,13 +9,19 @@ mod admin;
 mod delivery;
 mod erasure;
 mod export;
+mod holds;
+mod inventory;
 mod jobs;
 mod requests;
 mod restriction;
+mod retention;
 mod types;
 
 pub use export::*;
+pub use holds::*;
+pub use inventory::*;
 pub use jobs::*;
+pub use retention::*;
 pub use types::*;
 
 // Nothing public in these yet beyond `Database` methods; types added later are

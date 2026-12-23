@@ -32,7 +32,7 @@ pub struct AuthSessionCreateInput {
     pub account_throttle_digest: Vec<u8>,
 }
 
-/// How the person behind a new session proved who they are.
+/// How the person behind a new session proved who they are, and from where.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct AuthSessionProof {
     /// The hash the password was checked against. The session is refused if it
@@ -45,6 +45,8 @@ pub struct AuthSessionProof {
     pub needs_step_up: bool,
     /// Signed in at the admin site.
     pub staff_site: bool,
+    /// Coarse, from `platform_auth::coarse_address`. Never a whole address.
+    pub client_network: Option<String>,
 }
 
 /// What an attempt limit counts. Stored in `auth_login_throttles.scope`.
@@ -85,6 +87,10 @@ pub struct AuthRefreshRotateInput {
     pub replacement_token_digest: Vec<u8>,
     pub ip_digest: Option<Vec<u8>>,
     pub user_agent_digest: Option<Vec<u8>>,
+    /// Coarse, from `platform_auth::coarse_address`. Never a whole address.
+    pub client_network: Option<String>,
+    /// For a session that has no label yet.
+    pub device_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +99,8 @@ pub struct AuthSessionView {
     pub staff_site: bool,
     pub session_id: String,
     pub device_label: Option<String>,
+    /// The network of the last sign-in or renewal.
+    pub client_network: Option<String>,
     pub created_at_unix: i64,
     pub last_used_at_unix: i64,
     pub expires_at_unix: i64,

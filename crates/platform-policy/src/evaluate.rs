@@ -3,7 +3,9 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::document::{minutes, name_matches, ArgumentLimit, Effect, Policy, Rate, Rule, Server};
+use crate::document::{
+    minutes, name_matches, ArgumentLimit, Budget, Effect, Policy, Rate, Rule, Server,
+};
 use crate::{Day, TimeWindow};
 
 /// Who wants to call what. The client's name is what the client says it is.
@@ -46,6 +48,7 @@ pub struct Decision {
     pub rule: Option<String>,
     /// To be counted for an allowed call.
     pub rates: Vec<Rate>,
+    pub budgets: Vec<Budget>,
 }
 
 impl Policy {
@@ -60,6 +63,7 @@ impl Policy {
                 reason: Reason::ServerOff,
                 rule: None,
                 rates: Vec::new(),
+                budgets: Vec::new(),
             };
         }
         let first = |effect| {
@@ -76,12 +80,14 @@ impl Policy {
                 reason: Reason::Rule,
                 rule: Some(rule.id.clone()),
                 rates: rule.rates.clone(),
+                budgets: rule.budgets.clone(),
             },
             None => Decision {
                 effect: Effect::Deny,
                 reason: Reason::NoRule,
                 rule: None,
                 rates: Vec::new(),
+                budgets: Vec::new(),
             },
         }
     }

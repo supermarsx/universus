@@ -33,25 +33,52 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     },
 ];
 
+/// The scripts in `client/commerce` fill these pages.
 pub(crate) fn body_for(title: &str) -> Option<String> {
-    let body = match title {
-        "Shop" => r#"<div id="shop-items" data-view="shop"><div id="dark-matter-balance" class="loading-state"><span class="spinner" aria-hidden="true"></span>Loading verified catalogue…</div></div>"#.to_string(),
-        "Matrix Shop" => r#"<div id="shop-items" data-view="matrix-shop"><div id="dark-matter-balance" class="loading-state"><span class="spinner" aria-hidden="true"></span>Decoding Matrix catalogue…</div></div>"#.to_string(),
-        _ => return None,
-    };
-    Some(body)
+    match title {
+        "Shop" => Some(super::view("shop")),
+        "Matrix Shop" => Some(super::view("matrix-shop")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::client::CLIENT_JS;
-    use crate::pages::page_body_for;
 
     #[test]
-    fn shop_views_are_progressive_and_contract_wired() {
-        let body = page_body_for("Shop");
-        assert!(body.contains("data-view=\"shop\""));
-        assert!(!body.contains("Content for"));
-        assert!(CLIENT_JS.contains("/api/shop/purchase-preview"));
+    fn every_page_has_a_registered_view() {
+        for entry in ROUTES {
+            let body = body_for(entry.title).unwrap_or_else(|| panic!("{} is empty", entry.path));
+            let view = body.split('"').nth(1).unwrap();
+            assert!(
+                CLIENT_JS.contains(&format!("registerView('{view}'")),
+                "{view} has no loader"
+            );
+        }
+    }
+
+    #[test]
+    fn the_scripts_call_the_routes_of_the_gateway() {
+        for endpoint in [
+            "/api/shop/purchases",
+            "/api/shop/gifts",
+            "/api/shop/dark-matter",
+            "/api/payments/offer",
+            "/api/payments/orders",
+            "/api/shop-enhanced/promotions/validate",
+        ] {
+            assert!(CLIENT_JS.contains(endpoint), "{endpoint} is not used");
+        }
+    }
+
+    /// The page may never tick a consent, or choose a provider, for the buyer.
+    #[test]
+    fn the_checkout_chooses_nothing_for_the_buyer() {
+        let checkout = include_str!("../client/commerce/checkout.js");
+        for word in [" checked", " selected", "checked>", "value: offer"] {
+            assert!(!checkout.contains(word), "{word}");
+        }
     }
 }

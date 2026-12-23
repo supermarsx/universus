@@ -28,6 +28,7 @@ mod client;
 mod i18n;
 mod language;
 mod layout;
+mod look;
 mod mcp_relay;
 mod nav;
 mod pages;
@@ -36,6 +37,7 @@ mod provider_sign_in;
 mod proxy;
 mod security;
 mod session;
+mod staff_view;
 mod static_files;
 mod styles;
 #[cfg(test)]
@@ -179,6 +181,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
     let (https, captcha) = (state.secure_cookies, state.captcha);
     let shared = Arc::new(state);
     let renewing = Arc::clone(&shared);
+    let looking = Arc::clone(&shared);
     let renew_session = middleware::from_fn(move |req, next| {
         session::renew_session(Arc::clone(&renewing), req, next)
     });
@@ -216,6 +219,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/conditions", get(pages::public::conditions_page))
         .route("/terms", get(pages::public::draft_page))
         .route("/privacy-policy", get(pages::public::draft_page))
+        .route("/appeal", get(pages::public::appeal_page))
+        .route(look::ROUTE, get(look::style_sheet))
         .route("/language", post(language::choose_language));
     if shared.developer_pages {
         public_routes =
@@ -256,8 +261,12 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route(static_files::ROUTE, get(static_files::serve))
         .merge(mcp_relay::routes())
+        .merge(staff_view::routes())
         // Renews and asks like the admin pages do, which would differ otherwise.
         .fallback(get(pages::errors::unknown_page).layer(renew_session))
+        .layer(middleware::from_fn(move |request, next| {
+            staff_view::carry(Arc::clone(&looking), request, next)
+        }))
         .layer(Extension(shared))
         .layer(middleware::from_fn(move |request, next| {
             security::add_headers(https, captcha, request, next)

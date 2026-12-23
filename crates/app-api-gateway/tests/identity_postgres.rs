@@ -432,6 +432,11 @@ async fn password_change_ends_the_other_sessions_only() {
     assert!(site.is_live(&replacement).await);
     assert!(!site.is_live(&other).await);
     assert!(!site.is_live(&current).await);
+    // The list of devices does not show what the change has ended.
+    let list = site.get("/api/auth/sessions", &replacement).await;
+    let sessions = list.body["data"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0]["current"], true);
     let refresh =
         |token: String| site.post("/api/auth/refresh", None, json!({"refreshToken": token}));
     assert_eq!(refresh(old_refresh).await.status, StatusCode::UNAUTHORIZED);
@@ -830,6 +835,9 @@ async fn a_restricted_player_signs_in_lifts_the_restriction_and_plays() {
         .await;
     assert_eq!(order.status, StatusCode::FORBIDDEN);
     assert_eq!(order.code(), "account_restricted");
+    // High contrast stays on the pages that are left to them.
+    let look = site.get("/api/themes/current", &restricted).await;
+    assert_eq!(look.status, StatusCode::OK, "{}", look.body);
     let state = site.get("/api/privacy/restriction", &restricted).await;
     assert_eq!(state.status, StatusCode::OK, "{}", state.body);
     assert_eq!(state.body["data"]["active"], true);
@@ -941,4 +949,99 @@ async fn an_unreachable_session_store_refuses_with_503() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
     assert!(!String::from_utf8_lossy(&body).contains("db-host"));
+}
+
+/// IDN-015: enough to recognise a session, and not more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_list_names_device_and_coarse_address() {
+    const FIREFOX: &str =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) \
+        AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+    let site = Site::open().await;
+    site.register("Alice").await;
+    let send = |path: &'static str, agent: &'static str, from: &'static str, body: Value| {
+        let mut request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::USER_AGENT, agent)
+            .header("x-forwarded-for", from)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((PROXY, 40_000))));
+        let app = site.app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            response.headers().clone()
+        }
+    };
+    let password = json!({"email": "alice@example.test", "password": PASSWORD});
+    let first = send("/api/auth/login", FIREFOX, "203.0.113.77", password.clone()).await;
+    send(
+        "/api/auth/login",
+        IPHONE,
+        "2001:db8:12:34:56:78:9a:bc",
+        password,
+    )
+    .await;
+    let token = first[ACCESS_TOKEN_HEADER].to_str().unwrap();
+    let list = site.get("/api/auth/sessions", token).await;
+    let seen: Vec<(Value, Value)> = list.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(2)
+        .map(|session| (session["deviceLabel"].clone(), session["address"].clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (json!("Safari on iPhone"), json!("2001:db8:12::/48")),
+            (json!("Firefox on Windows"), json!("203.0.113.0/24")),
+        ]
+    );
+    assert_eq!(list.body["data"][1]["current"], true);
+    // The whole address and the browser's own words are nowhere.
+    let kept = site
+        .count(
+            "SELECT COUNT(*) FROM auth_sessions AS session
+             WHERE session::TEXT ~ '203.0.113.77|9a:bc|Mozilla|rv:140'",
+        )
+        .await;
+    assert_eq!(kept, 0);
+
+    // A renewal from elsewhere moves the address, and no list of places grows.
+    let refresh = first[REFRESH_TOKEN_HEADER].to_str().unwrap();
+    let renewed = send(
+        "/api/auth/refresh",
+        FIREFOX,
+        "198.51.100.9",
+        json!({ "refreshToken": refresh }),
+    )
+    .await;
+    let token = renewed[ACCESS_TOKEN_HEADER].to_str().unwrap();
+    let list = site.get("/api/auth/sessions", token).await;
+    let current = list.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["current"] == true)
+        .unwrap();
+    assert_eq!(current["address"], "198.51.100.0/24");
+    assert_eq!(current["deviceLabel"], "Firefox on Windows");
+
+    // A new password starts a new session on the same device.
+    let changed = site
+        .post(
+            "/api/auth/password/change",
+            Some(token),
+            json!({"currentPassword": PASSWORD, "newPassword": NEW_PASSWORD}),
+        )
+        .await;
+    let list = site.get("/api/auth/sessions", &changed.access()).await;
+    let current = &list.body["data"][0];
+    assert_eq!(current["deviceLabel"], "Firefox on Windows");
+    assert_eq!(current["address"], "198.51.100.0/24");
 }

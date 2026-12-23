@@ -1,42 +1,27 @@
+//! How the site looks for the player who is signed in (UIX-010 to UIX-012).
+//!
+//! Every route is about the caller. There is no way to name another player, so
+//! nobody's CSS ever reaches anybody else.
+
 use axum::extract::Path;
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, put};
-use axum::{Extension, Json, Router};
-use serde::{Deserialize, Serialize};
+use axum::{Extension, Router};
+use platform_db::{LookChange, PlayerLook, PremiumShopError, FREE_THEMES};
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-use crate::auth_guard::BearerToken;
+use super::messages::{body, caller, Body, Db, Handled};
+use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, success};
-use crate::state::AppState;
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ThemeOverview {
-    id: i64,
-    key: &'static str,
-    name: &'static str,
-    category: &'static str,
-    is_available: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateThemePreferencesRequest {
-    theme_key: Option<String>,
-    reduce_motion: Option<bool>,
-    high_contrast: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateCustomCssRequest {
-    css: String,
-}
+use crate::custom_css::{self, CleanCss};
+use crate::response::{not_found, service_unavailable, success, Rejection};
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/themes", ActorPolicy::Public),
     rule!("GET", "/api/themes/:id", ActorPolicy::Public),
-    rule!("GET", "/api/themes/current", ActorPolicy::Public),
+    rule!("GET", "/api/themes/current", ActorPolicy::Player),
     rule!("GET", "/api/themes/user/custom-css", ActorPolicy::Player),
     rule!("PUT", "/api/themes/user/custom-css", ActorPolicy::Player),
     rule!("GET", "/api/themes/user/preferences", ActorPolicy::Player),
@@ -47,7 +32,7 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/themes/current", get(current_theme_handler))
         .route("/api/themes", get(list_themes_handler))
-        .route("/api/themes/:id", get(theme_by_id_handler))
+        .route("/api/themes/:id", get(theme_by_key_handler))
         .route("/api/themes/user/preferences", get(get_preferences_handler))
         .route(
             "/api/themes/user/preferences",
@@ -60,111 +45,151 @@ pub fn router() -> Router {
         )
 }
 
-async fn current_theme_handler() -> Response {
-    success(serde_json::json!({
-        "theme": {
-            "id": 1,
-            "key": "default",
-            "name": "Default Command",
-            "category": "standard"
-        },
-        "assets": [],
-        "cssVariables": {
-            "--accent": "#f59e0b"
-        },
-        "customCSS": ""
-    }))
+fn failed(error: PremiumShopError) -> Rejection {
+    match error {
+        PremiumShopError::NotFound("theme") => refusal(
+            StatusCode::NOT_FOUND,
+            "theme_not_owned",
+            "You do not have this theme",
+        ),
+        PremiumShopError::NotFound(_) => not_found("Player not found"),
+        PremiumShopError::Invalid(_) => refusal(
+            StatusCode::BAD_REQUEST,
+            "custom_css_too_large",
+            "The CSS may have 32 KB at most",
+        ),
+        error => {
+            tracing::error!(%error, "themes database error");
+            service_unavailable("Themes are unavailable")
+        }
+    }
+    .into()
 }
 
+fn free_theme(key: &str) -> Value {
+    json!({"key": key, "style": key, "owned": false})
+}
+
+/// Themes that everybody has. The site has their names and colours.
 async fn list_themes_handler() -> Response {
-    success(vec![
-        ThemeOverview {
-            id: 1,
-            key: "default",
-            name: "Default Command",
-            category: "standard",
-            is_available: true,
-        },
-        ThemeOverview {
-            id: 2,
-            key: "solstice",
-            name: "Solstice Event",
-            category: "seasonal",
-            is_available: true,
-        },
-    ])
+    success(FREE_THEMES.map(free_theme))
 }
 
-async fn theme_by_id_handler(Path(id): Path<i64>) -> Response {
-    success(serde_json::json!({
-        "theme": {
-            "id": id,
-            "key": format!("theme-{id}"),
-            "name": format!("Theme {id}"),
-            "category": "standard"
-        },
-        "assets": [],
-        "configurations": []
-    }))
+async fn theme_by_key_handler(Path(key): Path<String>) -> Response {
+    match FREE_THEMES.iter().find(|theme| **theme == key) {
+        Some(theme) => success(free_theme(theme)),
+        None => not_found("There is no such theme"),
+    }
 }
 
-async fn get_preferences_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    let preferences = app_state.theme_preferences(&token);
-    success(serde_json::json!({
-        "themeKey": preferences.theme_key,
-        "reduceMotion": preferences.reduce_motion,
-        "highContrast": preferences.high_contrast
-    }))
+/// What the site needs to draw a page. The CSS has passed the filter now, not
+/// only when it was saved.
+async fn current_theme_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let look = database.player_look(user_id).await.map_err(failed)?;
+    let css = if look.custom_css_enabled {
+        custom_css::clean(&look.custom_css).css
+    } else {
+        String::new()
+    };
+    Ok(success(json!({
+        "style": look.style,
+        "highContrast": look.high_contrast,
+        "reduceMotion": look.reduce_motion,
+        "customCss": css,
+    })))
+}
+
+async fn preferences(database: &platform_db::Database, user_id: i32, look: PlayerLook) -> Handled {
+    let owned = database.owned_themes(user_id).await.map_err(failed)?;
+    let mut themes = FREE_THEMES.map(free_theme).to_vec();
+    themes.extend(owned.iter().map(|theme| {
+        json!({
+            "key": theme.code,
+            "style": theme.style,
+            "name": theme.name,
+            "description": theme.description,
+            "owned": true,
+        })
+    }));
+    Ok(success(json!({
+        "themeKey": look.theme,
+        "reduceMotion": look.reduce_motion,
+        "highContrast": look.high_contrast,
+        "themes": themes,
+    })))
+}
+
+async fn get_preferences_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let look = database.player_look(user_id).await.map_err(failed)?;
+    preferences(&database, user_id, look).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateThemePreferencesRequest {
+    theme_key: Option<String>,
+    reduce_motion: Option<bool>,
+    high_contrast: Option<bool>,
 }
 
 async fn update_preferences_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Json(payload): Json<UpdateThemePreferencesRequest>,
-) -> Response {
-    if let Some(theme_key) = payload.theme_key.as_ref() {
-        if theme_key.trim().is_empty() {
-            return bad_request("Theme key cannot be empty");
-        }
-    }
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<UpdateThemePreferencesRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let input = body(payload)?;
+    let look = database
+        .change_look(
+            user_id,
+            &LookChange {
+                theme: input.theme_key,
+                reduce_motion: input.reduce_motion,
+                high_contrast: input.high_contrast,
+            },
+        )
+        .await
+        .map_err(failed)?;
+    preferences(&database, user_id, look).await
+}
 
-    let preferences = app_state.update_theme_preferences(
-        &token,
-        payload.theme_key,
-        payload.reduce_motion,
-        payload.high_contrast,
-    );
-
-    success(serde_json::json!({
-        "themeKey": preferences.theme_key,
-        "reduceMotion": preferences.reduce_motion,
-        "highContrast": preferences.high_contrast,
-        "message": "Preferences updated successfully"
+/// `applied` is what a browser gets, `removed` what the filter left out.
+fn custom_css(look: &PlayerLook) -> Response {
+    let CleanCss { css, removed } = custom_css::clean(&look.custom_css);
+    success(json!({
+        "customCss": look.custom_css,
+        "enabled": look.custom_css_enabled,
+        "applied": css,
+        "removed": removed,
+        "maxBytes": custom_css::MAX_BYTES,
     }))
 }
 
-async fn get_custom_css_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-) -> Response {
-    success(serde_json::json!({
-        "customCSS": app_state.user_custom_css(&token)
-    }))
+async fn get_custom_css_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let look = database.player_look(user_id).await.map_err(failed)?;
+    Ok(custom_css(&look))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateCustomCssRequest {
+    css: String,
+    enabled: bool,
 }
 
 async fn update_custom_css_handler(
-    BearerToken(token): BearerToken,
-    Extension(app_state): Extension<AppState>,
-    Json(payload): Json<UpdateCustomCssRequest>,
-) -> Response {
-    if payload.css.len() > 20_000 {
-        return bad_request("Custom CSS too large");
-    }
-    let updated = app_state.update_user_custom_css(&token, payload.css);
-    success(serde_json::json!({
-        "customCSS": updated
-    }))
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<UpdateCustomCssRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let input = body(payload)?;
+    let look = database
+        .save_custom_css(user_id, &input.css, input.enabled)
+        .await
+        .map_err(failed)?;
+    Ok(custom_css(&look))
 }

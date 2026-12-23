@@ -94,7 +94,12 @@ mod tests {
                 }
                 let source = std::fs::read_to_string(&path).unwrap();
                 let code = source.split("#[cfg(test)]").next().unwrap();
-                for (open, close) in [("t('", '\''), ("{{", '}'), ("text(\"", '"')] {
+                for (open, close) in [
+                    ("t('", '\''),
+                    ("say('", '\''),
+                    ("{{", '}'),
+                    ("text(\"", '"'),
+                ] {
                     for (at, _) in code.match_indices(open) {
                         let key = code[at + open.len()..].split(close).next().unwrap();
                         let whole = key.contains('.')

@@ -160,6 +160,7 @@ mod tests {
             method: axum::http::Method::GET,
             headers: Default::default(),
             client_address: None,
+            game_url: None,
         };
         render_for(&visit, staff)
     }

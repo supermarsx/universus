@@ -23,11 +23,12 @@ const VERSIONS: &str = "SELECT rule_key, version, mode, action, severity, window
         EXTRACT(EPOCH FROM changed_at)::BIGINT AS changed_at
      FROM antiabuse_rule_versions";
 
-/// `None` if this program cannot work with the row.
-fn stored_rule(row: &tokio_postgres::Row) -> Option<Rule> {
+/// `None` if this program cannot read the row. It may still be a rule that is
+/// refused today.
+fn read_rule(row: &tokio_postgres::Row) -> Option<Rule> {
     let key = RuleKey::parse(row.get("rule_key"))?;
     let version = row.get("version");
-    let rule = if row.get("is_reset") {
+    Some(if row.get("is_reset") {
         Rule {
             version,
             ..Rule::default_for(key)
@@ -44,9 +45,12 @@ fn stored_rule(row: &tokio_postgres::Row) -> Option<Rule> {
             strong_evidence: row.get("strong_evidence"),
             params: serde_json::from_value(row.get("params")).ok()?,
         }
-    };
-    rule.check().ok()?;
-    Some(rule)
+    })
+}
+
+/// `None` if this program cannot work with the row.
+fn stored_rule(row: &tokio_postgres::Row) -> Option<Rule> {
+    read_rule(row).filter(|rule| rule.check().is_ok())
 }
 
 async fn latest_versions(
@@ -201,7 +205,7 @@ impl Database {
             .await?;
         Ok(rows
             .iter()
-            .map(|row| json!({"change": change_of(row), "rule": stored_rule(row)}))
+            .map(|row| json!({"change": change_of(row), "rule": read_rule(row)}))
             .collect())
     }
 }

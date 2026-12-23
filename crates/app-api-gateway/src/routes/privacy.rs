@@ -19,8 +19,9 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
+use platform_auth::LiveSession;
 use platform_db::{
-    privacy_communication_category_is_essential, privacy_evidence_digest,
+    password_is_usable, privacy_communication_category_is_essential, privacy_evidence_digest,
     CommunicationPreferenceRow, CommunicationPreferenceUpdate, ConsentStatus, ConsentUpdate,
     Database, PrivacyConsentRow, PrivacyError, PrivacyExportAvailability,
     PrivacyRequestCreateInput, PrivacyRequestDetail, PrivacyRequestEventRow, PrivacyRequestStatus,
@@ -31,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::accounts::{AccountRepository, SessionSecurityConfig};
-use crate::auth_guard::AuthUser;
+use crate::auth_guard::{require_recent_proof, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::success;
 
@@ -177,7 +178,8 @@ struct CreatePrivacyRequest {
     idempotency_key: String,
     confirmation: Option<String>,
     changes: Option<serde_json::Value>,
-    /// The account password; required for erasure and refused elsewhere.
+    /// The account password; required for erasure, unless the account has none,
+    /// and refused elsewhere.
     password: Option<SecretText>,
 }
 
@@ -338,6 +340,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/privacy/requests/:request_id/download",
         ActorPolicy::Player
     ),
+    // People read this before they sign up.
+    rule!("GET", "/api/privacy/data-use", ActorPolicy::Public),
     rule!("GET", "/api/privacy/restriction", ActorPolicy::Player),
     rule!(
         "POST",
@@ -378,6 +382,7 @@ fn router_with_config(config: PrivacyRouteConfig) -> Router {
             "/api/privacy/requests/:request_id/download",
             post(download_export_handler),
         )
+        .route("/api/privacy/data-use", get(data_use_handler))
         .route("/api/privacy/restriction", get(restriction_handler))
         .route(
             "/api/privacy/restriction/release",
@@ -447,11 +452,13 @@ async fn list_requests_handler(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_request_handler(
     Extension(config): Extension<PrivacyRouteConfig>,
     Extension(database): Extension<Option<Database>>,
     Extension(accounts): Extension<AccountRepository>,
     AuthUser(user): AuthUser,
+    session: Option<Extension<LiveSession>>,
     headers: HeaderMap,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     payload: Result<Json<CreatePrivacyRequest>, JsonRejection>,
@@ -479,15 +486,37 @@ async fn create_request_handler(
                 return response;
             }
         }
-        (PrivacyRequestType::Erasure, None) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "privacy_password_required",
-                "The account password is required",
-            )
-        }
+        // Somebody who signs in at a provider only has no password to give.
+        (PrivacyRequestType::Erasure, None) => match has_password(&accounts, owner).await {
+            Ok(false) => {
+                if let Err(refused) = require_recent_proof(session.as_deref()) {
+                    return refused.into_response();
+                }
+            }
+            Ok(true) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "privacy_password_required",
+                    "The account password is required",
+                )
+            }
+            Err(response) => return response,
+        },
         (_, Some(_)) => return invalid_payload(),
-        (_, None) => {}
+        // Everything about the person in one file, and a new address where the
+        // links that reset the password go (IDN-022).
+        (kind, None) => {
+            let sensitive = kind == PrivacyRequestType::Export
+                || payload
+                    .changes
+                    .as_ref()
+                    .is_some_and(|changes| changes.get("email").is_some());
+            if sensitive {
+                if let Err(refused) = require_recent_proof(session.as_deref()) {
+                    return refused.into_response();
+                }
+            }
+        }
     }
     let encrypted_payload = if request_type == PrivacyRequestType::Correction {
         let Some(changes) = payload.changes.as_ref() else {
@@ -539,6 +568,15 @@ async fn create_request_handler(
         )),
         Err(error) => repository_error(error),
     }
+}
+
+async fn has_password(accounts: &AccountRepository, owner: PrivacyOwner) -> Result<bool, Response> {
+    accounts
+        .find_by_id(&owner.user_id.to_string())
+        .await
+        .map_err(|_| repository_unavailable())?
+        .map(|account| password_is_usable(&account.password_hash))
+        .ok_or_else(identity_unavailable)
 }
 
 /// Checks the password of the signed-in account. Wrong attempts are counted per
@@ -722,10 +760,23 @@ async fn cancel_request_handler(
     }
 }
 
+/// What is kept about people, why and for how long (PRV-020).
+async fn data_use_handler(Extension(database): Extension<Option<Database>>) -> Response {
+    let used = match database {
+        Some(database) => database.data_use().await,
+        None => Err(PrivacyError::Database("no database".to_string())),
+    };
+    match used {
+        Ok(used) => success(used),
+        Err(error) => repository_error(error),
+    }
+}
+
 async fn issue_export_delivery_handler(
     Extension(config): Extension<PrivacyRouteConfig>,
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
+    session: Option<Extension<LiveSession>>,
     Path(request_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
@@ -736,7 +787,18 @@ async fn issue_export_delivery_handler(
     if let Err(error) = prerequisites(&config, database, &user) {
         return error.response();
     }
+    // The grant is all that the download itself asks for.
+    if let Err(refused) = require_recent_proof(session.as_deref()) {
+        return refused.into_response();
+    }
     forward_delivery_request(&config, request_id, "delivery", &headers, None).await
+}
+
+/// An export that is too large for one file has several.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportPart {
+    part: Option<u16>,
 }
 
 async fn download_export_handler(
@@ -744,11 +806,17 @@ async fn download_export_handler(
     Extension(database): Extension<Option<Database>>,
     AuthUser(user): AuthUser,
     Path(request_id): Path<String>,
+    part: Result<Query<ExportPart>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
     let request_id = match positive_i32(&request_id) {
         Some(request_id) => request_id,
         None => return invalid_payload(),
+    };
+    let action = match part {
+        Ok(Query(ExportPart { part: None })) => "download".to_string(),
+        Ok(Query(ExportPart { part: Some(part) })) if part > 0 => format!("download?part={part}"),
+        _ => return invalid_payload(),
     };
     if let Err(error) = prerequisites(&config, database, &user) {
         return error.response();
@@ -760,20 +828,13 @@ async fn download_export_handler(
             "Privacy delivery token is required",
         );
     };
-    forward_delivery_request(
-        &config,
-        request_id,
-        "download",
-        &headers,
-        Some(delivery_token),
-    )
-    .await
+    forward_delivery_request(&config, request_id, &action, &headers, Some(delivery_token)).await
 }
 
 async fn forward_delivery_request(
     config: &PrivacyRouteConfig,
     request_id: i32,
-    action: &'static str,
+    action: &str,
     headers: &HeaderMap,
     delivery_token: Option<&HeaderValue>,
 ) -> Response {

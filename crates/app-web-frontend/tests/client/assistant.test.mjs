@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const source = readFileSync(new URL('../../src/client/account/assistant.js', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js`, import.meta.url), 'utf8');
+// The question who it is belongs to all pages of the account.
+const [identity] = /  async function withIdentity[^]*?\n  }\n/.exec(read('sign_in'));
+const source = `${identity}${read('assistant')}`;
 
 const ASKED = {
   client: { name: '<b>App</b>', publishedBy: null }, returnsTo: 'app.example', local: false,
@@ -76,6 +79,15 @@ test('only what is ticked is allowed', async () => {
   none.unticked = ['messages:read', 'empire:read'];
   await none.allow();
   assert.deepEqual([none.sent, none.feedback], [[], 'assistant.choose']);
+});
+
+test('what lets the app act is asked apart and never ticked beforehand', async () => {
+  const both = { ...ASKED, scopes: [{ ...ASKED.scopes[0], writes: false }, { scope: 'fleet:write', description: 'Send fleets', writes: true }] };
+  const { html } = await open({ asked: both });
+  assert.match(html, /value="empire:read" checked>/);
+  assert.match(html, /value="fleet:write">/);
+  assert.ok(html.indexOf('assistant.write_warning') < html.indexOf('value="fleet:write"'));
+  assert.ok(!(await open()).html.includes('assistant.write_warning'), 'nothing to warn about');
 });
 
 test('refusing goes back without asking the API', async () => {

@@ -44,9 +44,18 @@ fn program(name: &str) -> Command {
     command
 }
 
+/// Below the ports that the system gives to outgoing connections: one of those
+/// can be taken again before the service has started.
 fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    static FIRST: OnceLock<u64> = OnceLock::new();
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let first = *FIRST.get_or_init(|| RandomState::new().build_hasher().finish() % 12_000);
+    (0..12_000)
+        .map(|_| u64::from(NEXT.fetch_add(1, Ordering::Relaxed)))
+        .map(|step| 20_000 + ((first + step) % 12_000) as u16)
+        .find(|port| TcpListener::bind(("0.0.0.0", *port)).is_ok())
+        .expect("a free port")
 }
 
 struct Service {
@@ -150,7 +159,14 @@ impl Stack {
         stack.run(
             "app-admin-api",
             admin_api,
-            &[("TRUSTED_PROXIES", "127.0.0.1")],
+            &[
+                ("TRUSTED_PROXIES", "127.0.0.1"),
+                // Of these tests only, for a failed message that is queued again.
+                (
+                    "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+                    "dGVzdC1vbmx5LWV2aWRlbmNlLWtleS0zMi1ieXRlcyE=",
+                ),
+            ],
         );
         stack.run(
             "app-api-gateway",

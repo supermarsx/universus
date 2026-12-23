@@ -5,6 +5,7 @@
 //! next tick starts again; a second scheduler skips the locked row.
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use game_combat::strength_multiplier_milli;
 use game_economy::{Unit, UnitClass};
@@ -84,7 +85,7 @@ impl Database {
             let client = self.pool.get().await.map_err(|error| error.to_string())?;
             client
                 .query(
-                    "SELECT id, failed_attempts FROM missile_attacks
+                    "SELECT id, failed_attempts, clock_timestamp() AS found_at FROM missile_attacks
                      WHERE status = 'in_flight'
                        AND COALESCE(retry_at, arrives_at) <= clock_timestamp()
                        AND NOT universe_is_held(universe_id)
@@ -98,7 +99,7 @@ impl Database {
         let mut result = MissileProcessResult::default();
         for row in due {
             let id = row.get::<_, i32>("id");
-            match self.resolve_missile_attack(id).await {
+            match self.resolve_missile_attack(id, row.get("found_at")).await {
                 Ok(true) => {
                     result.resolved += 1;
                     result.attack_ids.push(id);
@@ -123,8 +124,9 @@ impl Database {
         Ok(result)
     }
 
-    /// Returns false if the attack is resolved, or being resolved, elsewhere.
-    async fn resolve_missile_attack(&self, id: i32) -> DbResult<bool> {
+    /// Returns false if the attack is resolved, or being resolved, elsewhere. It
+    /// was due at `found_at`, also if the clock has stepped back since.
+    async fn resolve_missile_attack(&self, id: i32, found_at: SystemTime) -> DbResult<bool> {
         self.settle_missile_target(id).await?;
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let transaction = client.transaction().await.map_err(db_error_text)?;
@@ -132,10 +134,11 @@ impl Database {
             .query_opt(
                 "SELECT * FROM missile_attacks
                  WHERE id = $1 AND status = 'in_flight'
-                   AND COALESCE(retry_at, arrives_at) <= clock_timestamp()
+                   AND COALESCE(retry_at, arrives_at)
+                       <= GREATEST(clock_timestamp(), $2::TIMESTAMPTZ)
                    AND NOT universe_is_held(universe_id)
                  FOR UPDATE SKIP LOCKED",
-                &[&id],
+                &[&id, &found_at],
             )
             .await
             .map_err(db_error_text)?

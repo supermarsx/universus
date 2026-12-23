@@ -431,6 +431,21 @@ impl Shop {
             .status
     }
 
+    /// The stored status, whoever the buyer is.
+    pub async fn status_of(&self, order: i64) -> String {
+        self.client
+            .query_one("SELECT status FROM payment_orders WHERE id = $1", &[&order])
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    /// How many orders could still be paid at the gateway.
+    pub async fn payable(&self) -> i64 {
+        self.number("SELECT COUNT(*) FROM payment_orders WHERE can_be_paid")
+            .await
+    }
+
     pub async fn work(&self) -> platform_db::PaymentWork {
         self.database
             .run_payment_work(&self.gateways, std::time::Duration::from_secs(20))

@@ -85,6 +85,8 @@
   }
 
   function sessionEnded() {
+    // Not the player's session, but a look by staff.
+    if (meta('staff-view')) return leaveSession('/staff-view?ended=1');
     const here = `${window.location.pathname}${window.location.search}`;
     leaveSession(`/login?ended=1&next=${encodeURIComponent(here)}`);
   }
@@ -97,10 +99,31 @@
     return reason ? `${until} ${t('shell.error.account_banned_reason', { reason })}` : until;
   }
 
+  /** `{ metal: 5 }` as "5 Metal". */
+  const amountsText = (amounts) => listFormat.format(Object.entries(amounts || {})
+    .map(([name, amount]) => `${formatNumber(amount)} ${RESOURCE_LABELS[name]?.() ?? name}`));
+
+  /** A refusal of the rules, from its code and the facts beside it. */
+  function refusalText(code, facts) {
+    const values = { ...facts };
+    if (facts.unit) values.unit = unitName(facts.unit);
+    if (facts.building) values.building = buildingName(facts.building);
+    if (facts.technology) values.technology = techName(facts.technology);
+    if (facts.retryAfterSeconds) values.wait = formatDuration(facts.retryAfterSeconds);
+    if (facts.until) values.until = formatDateTime(facts.until * 1000);
+    if (facts.missing) values.missing = amountsText(facts.missing);
+    if (facts.missingRequirements) values.missingRequirements = listFormat.format(facts.missingRequirements.map(requirementText));
+    if (facts.blockers) {
+      values.blockers = facts.blockers.map((item) => (texts[`refusals.blocker_${item.kind}`] ? t(`refusals.blocker_${item.kind}`) : item.message)).join(' ');
+    }
+    return t(`refusals.${code}`, values);
+  }
+
   function requestError(status, code, serverText, retryAfter, payload) {
     let message;
     if (code === 'account_banned') message = banText(payload || {});
     else if (texts[`shell.error.${code}`]) message = t(`shell.error.${code}`);
+    else if (texts[`refusals.${code}`]) message = refusalText(code, payload || {});
     else if (status === 501) message = t('shell.error.not_built');
     else if (status === 429) {
       message = retryAfter

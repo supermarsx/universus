@@ -67,11 +67,7 @@ fn refuse(error: ChatError) -> Rejection {
         } => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, retry_after_seconds.to_string())],
-            Json(json!({
-                "success": false,
-                "error": message,
-                "retryAfterSeconds": retry_after_seconds
-            })),
+            Json(crate::refusals::body(&message)),
         )
             .into_response(),
         ChatError::Retryable(_) => {

@@ -230,6 +230,10 @@ fn refused(error: FleetWriteError) -> Response {
     match error {
         FleetWriteError::NotFound => not_found("Planet or target not found"),
         FleetWriteError::IdempotencyConflict => conflict(&error.to_string()),
+        FleetWriteError::UniverseMerging(ref merge) => {
+            super::universe::merging_refusal(merge, &error.to_string())
+        }
+        FleetWriteError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         FleetWriteError::Retryable(message) | FleetWriteError::Database(message) => {
             failed(&message)
         }

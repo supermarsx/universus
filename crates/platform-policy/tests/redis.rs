@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use platform_policy::{Limit, RateLimiter, Receipt, Taken};
+use platform_policy::{Limit, RateLimiter, Receipt, Spending, Taken};
 use platform_testkit::TestRedis;
 
 const FOUR: Limit = Limit {
@@ -93,4 +93,31 @@ async fn an_outage_neither_lifts_the_limit_nor_stops_the_game() {
     // Redis may still carry out the fourth, which it got before it stopped.
     let _maybe = passes(&third, "a").await;
     assert!(passes(&third, "a").await.is_none());
+}
+
+#[tokio::test]
+async fn instances_share_the_amounts_too() {
+    let redis = TestRedis::start();
+    let (one, other) = (instance(&redis), instance(&redis));
+    let of = |amount| Spending {
+        key: "ships".to_string(),
+        amount,
+        most: 100,
+        seconds: 60,
+    };
+    let Taken::Granted(first) = one.spend(&of(70)).await else {
+        panic!("within the limit");
+    };
+    assert!(other.would_refuse_to_spend(&of(31)).await.is_some());
+    assert!(matches!(
+        other.spend(&of(31)).await,
+        Taken::Refused {
+            retry_after: 1..=60
+        }
+    ));
+    assert!(matches!(other.spend(&of(30)).await, Taken::Granted(_)));
+    assert!(one.would_refuse_to_spend(&of(1)).await.is_some());
+    one.give_back([first]).await;
+    assert_eq!(one.would_refuse_to_spend(&of(70)).await, None);
+    assert!(one.would_refuse_to_spend(&of(71)).await.is_some());
 }

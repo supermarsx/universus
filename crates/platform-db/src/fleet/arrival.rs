@@ -1,6 +1,7 @@
 //! Mission claims, leases and arrival resolution.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use game_economy::Unit;
 use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
@@ -19,12 +20,12 @@ use super::expedition::resolve_expedition;
 use super::harvest::resolve_harvest;
 use super::launch::{is_hostile_mission, lock_players, lock_target_moon, lock_target_planet};
 use super::notices::{
-    append_fleet_event, notify_fleet_owner, notify_player, Notice, NoticeSubject,
+    append_fleet_event, notify_fleet_owner, notify_player, try_notify_player, Notice, NoticeSubject,
 };
 use super::returns::restore_returning_fleet;
 use super::trade::{lock_delivery, resolve_delivery};
 use super::types::{
-    db_error_text, location_table_and_id, mission_origin_json, mission_target_json,
+    db_error_text, is_transient, location_table_and_id, mission_origin_json, mission_target_json,
     ArrivalDisposition, ClaimedMission, FleetMissionClaim, FleetProcessResult, FleetWriteError,
     LocationState, SHIP_TYPES,
 };
@@ -34,6 +35,14 @@ const MAX_FLEET_PROCESS_BATCH: usize = 1_000;
 const MAX_FLEET_LEASE_SECONDS: i64 = 15 * 60;
 /// Tries to lock everyone in a battle while more fleets come to it.
 const MAX_PARTY_LOOKS: usize = 5;
+/// Pauses after attempts that only bad timing spoiled.
+const RETRY_WAITS: [Duration; 4] = [
+    Duration::from_millis(5),
+    Duration::from_millis(50),
+    Duration::from_millis(200),
+    Duration::ZERO,
+];
+const LONGEST_WAIT_FOR_DUE: Duration = Duration::from_secs(1);
 
 impl Database {
     pub async fn claim_due_fleet_missions(
@@ -150,9 +159,47 @@ impl Database {
         transaction.commit().await.map_err(db_error_text)
     }
 
+    /// An attempt that is made again at once if the database only asks for that,
+    /// as after a deadlock, or if the phase is due in a moment. A fleet that
+    /// cannot be resolved now for such a reason is given back for the next
+    /// tick; nothing about it has failed.
+    async fn attempt_claimed_fleet(
+        &self,
+        worker_id: &str,
+        claim: &FleetMissionClaim,
+        lease_seconds: i64,
+    ) -> DbResult<Option<&'static str>> {
+        for wait in RETRY_WAITS {
+            let reason = match self
+                .attempt_claimed_fleet_once(worker_id, claim, lease_seconds)
+                .await
+            {
+                Ok(None) => "it is not due yet, or its claim is over".to_string(),
+                Err(error) if is_transient(&error) => error,
+                done => return done,
+            };
+            tracing::warn!(
+                fleet_id = claim.fleet_id,
+                phase = claim.phase,
+                reason,
+                "a due fleet could not be resolved at once"
+            );
+            // Another worker has it, or it is another phase by now.
+            let Some(due_in) = self.claimed_fleet_due_in(worker_id, claim).await? else {
+                return Ok(None);
+            };
+            if due_in > LONGEST_WAIT_FOR_DUE {
+                break;
+            }
+            tokio::time::sleep(wait.max(due_in)).await;
+        }
+        self.give_back_fleet(worker_id, claim).await?;
+        Ok(None)
+    }
+
     /// One full attempt at a claimed phase. The start is committed first, so an
     /// attempt that dies with its worker still counts.
-    async fn attempt_claimed_fleet(
+    async fn attempt_claimed_fleet_once(
         &self,
         worker_id: &str,
         claim: &FleetMissionClaim,
@@ -766,11 +813,35 @@ async fn resolve_fleet_arrival(
             })))
         }
         FleetMissionType::Espionage => resolve_espionage(transaction, mission, &target).await,
-        FleetMissionType::AcsDefend => Ok(ArrivalDisposition::Holding(serde_json::json!({
-            "mission": "acs_defend",
-            "holdSeconds": mission.hold_seconds,
-            "orbitEndsAt": mission.returns_at_unix - mission.duration_seconds
-        }))),
+        FleetMissionType::AcsDefend => {
+            let orbit_ends_at = mission.returns_at_unix - mission.duration_seconds;
+            if target.owner_id != mission.user_id {
+                // The host can supply the guests from an alliance depot.
+                try_notify_player(
+                    transaction,
+                    Notice {
+                        user_id: target.owner_id,
+                        kind: "fleet_arrived",
+                        title: "An ally holds at your position",
+                        message: "The fleet of an ally has arrived and defends you.",
+                        priority: 2,
+                        subject: NoticeSubject::Fleet(mission.id),
+                        metadata: serde_json::json!({
+                            "event": "ally_holding",
+                            "target": mission_target_json(mission),
+                            "planetId": mission.target_planet_id,
+                            "holdsUntil": orbit_ends_at
+                        }),
+                    },
+                )
+                .await?;
+            }
+            Ok(ArrivalDisposition::Holding(serde_json::json!({
+                "mission": "acs_defend",
+                "holdSeconds": mission.hold_seconds,
+                "orbitEndsAt": orbit_ends_at
+            })))
+        }
         FleetMissionType::Attack
         | FleetMissionType::AcsAttack
         | FleetMissionType::AcsJoin

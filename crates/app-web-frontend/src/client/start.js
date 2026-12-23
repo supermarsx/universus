@@ -14,11 +14,22 @@
   registerView('reports', loadReports, { live: true, refresh: refreshReports });
   registerView('vacation', loadVacation, LIVE);
   registerView('leaderboard', loadLeaderboard);
+  registerView('player', loadPlayer);
+  registerView('achievements', loadAchievements, LIVE);
   registerView('messages', loadMessages);
-  registerView('shop', loadShop);
-  registerView('matrix-shop', loadMatrixShop);
+  registerView('chat', loadChat);
+  registerView('marketplace', loadMarketplace, LIVE);
+  // An open order looks after itself.
+  registerView('shop', loadShop, { live: true, refresh: () => { if (!query().get('order')) reloadView(); } });
+  registerView('matrix-shop', loadMatrixShop, LIVE);
   registerView('notifications', loadNotifications);
-  registerView('alliance', loadAlliance);
+  registerView('alliance', loadAlliance, LIVE);
+  registerView('alliance-find', loadAllianceSearch, LIVE);
+  registerView('alliance-treasury', loadTreasury, LIVE);
+  registerView('alliance-depot', loadDepot, LIVE);
+  registerView('alliance-wars', loadWars, LIVE);
+  registerView('alliance-diplomacy', loadDiplomacy, LIVE);
+  registerView('alliance-manage', loadManage, LIVE);
   registerView('account', loadAccount);
   registerView('privacy', loadPrivacy);
 
@@ -91,6 +102,7 @@
   function start() {
     wireAuthentication();
     shell.start();
+    if ($('#resource-bar')) noticeAlerts.start();
     startView();
   }
 

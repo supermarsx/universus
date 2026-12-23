@@ -3,12 +3,11 @@
 use tokio_postgres::Transaction;
 
 use super::arrival::{destroy_fleet_ships, set_fleet_cargo};
-use super::config::load_fleet_server_config;
 use super::notices::notify_fleet_owner;
 use super::types::{
     cargo_that_fits, hold_of, short_phase_seed, ArrivalDisposition, ClaimedMission,
 };
-use crate::{post_dark_matter, DbResult};
+use crate::{load_balance_settings, post_dark_matter, DbResult};
 
 const LARGEST_DARK_MATTER_FIND: u64 = 255;
 
@@ -96,10 +95,11 @@ pub(crate) async fn resolve_expedition(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
 ) -> DbResult<ArrivalDisposition> {
-    let rules = load_fleet_server_config(transaction, mission.universe_id)
+    // Whatever keeps new fleets from leaving, this one has left.
+    let rules = load_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?
-        .rules;
+        .fleet;
     let outcome = rules
         .expedition_weights
         .outcome(roll(mission, b"expedition", 100));

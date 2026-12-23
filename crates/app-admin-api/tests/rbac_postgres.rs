@@ -865,16 +865,13 @@ async fn a_role_that_ends_during_a_request_changes_nothing() {
     }
 }
 
-/// 2,000 ends at the real clock, ten at a time. An answer may only be "yes" if
-/// the clock itself was before the end again: the numbers are printed.
+/// Ends at the real clock. An answer may only be "yes" if the clock of the
+/// database went back in that very round, by its own numbers.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, takes minutes"]
-async fn measure_ends_at_the_real_clock() {
+async fn an_ended_role_opens_nothing_at_the_real_clock() {
     let site = Site::open().await;
     let boss = limited_boss(&site).await;
-    let mut yes = 0;
-    let mut quickest = f64::MAX;
-    for round in 0..2_000 {
+    for round in 0..50 {
         site.sql
             .batch_execute(
                 "ALTER TABLE staff_role_grants DISABLE TRIGGER staff_role_grants_check;
@@ -896,18 +893,12 @@ async fn measure_ends_at_the_real_clock() {
             .await
             .unwrap()
             .get(0);
-        quickest = quickest.min(elapsed);
-        if answer != "403 permission_denied" {
-            yes += 1;
-        }
-        if answer != "403 permission_denied" || past < elapsed {
-            println!(
-                "round {round}: {answer}; by a steady clock at least {elapsed:.3} ms after the \
-                 end, by the database clock {past:.3} ms"
-            );
-        }
+        assert!(
+            answer == "403 permission_denied" || past < elapsed,
+            "round {round}: {answer}; by a steady clock at least {elapsed:.3} ms after the end, by \
+             the database clock {past:.3} ms"
+        );
     }
-    println!("{yes} of 2000 answered yes; quickest answer {quickest:.3} ms");
 }
 
 #[tokio::test(flavor = "multi_thread")]

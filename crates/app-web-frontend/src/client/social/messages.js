@@ -1,16 +1,192 @@
+  // --- Messages -----------------------------------------------------------------
+
+  const MESSAGE_KINDS = ['player', 'battle', 'espionage', 'alliance', 'system'];
+  const MESSAGE_PAGE = 30;
+  const MESSAGE_ICONS = { player: 'messages', battle: 'm-attack', espionage: 'm-espionage', alliance: 'alliance', system: 'info' };
+  /** The page of a report, by the kinds that messages and notices use. */
+  const REPORT_PAGES = { battle: 'battle', missiles: 'missile', espionage: 'spy' };
+  const reportAddress = (report) => `/reports?${REPORT_PAGES[report.kind]}=${id(report.id)}`;
+
+  /** Subjects of reports come from the facts, so that every language has them. */
+  function messageSubject(message) {
+    if (!message.report) return message.subject;
+    return t(`social.messages.report_${message.report.kind}`, { place: place(message.report) });
+  }
+
+  function messageRow(message, box) {
+    const other = box === 'outbox' ? message.to : message.from;
+    const gone = box === 'outbox' ? message.toDeleted : message.fromDeleted;
+    const who = gone ? escapeHtml(t('social.deleted_player')) : other ? playerName(other) : escapeHtml(t('social.messages.from_game'));
+    const text = box === 'outbox' ? t('social.messages.to') : gone || other ? t('social.messages.from') : '';
+    return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}</small></button></li>`;
+  }
+
   async function loadMessages(root) {
-    const list = $('#message-list', root); const detail = $('#message-detail', root);
-    const reload = () => loadMessages(root);
-    loading(list, 'Receiving encrypted messages…');
-    try {
-      const messages = await api('/api/messages');
-      list.innerHTML = messages.length ? messages.map((message) => `<button type="button" class="message-row ${message.unread ? 'unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="unread-dot"></span><span><strong>${escapeHtml(message.subject)}</strong><small>${escapeHtml(message.from)}</small></span><time>${new Date(message.sentAt).toLocaleString()}</time></button>`).join('') : '<div class="empty-state">Inbox zero achieved. No messages are waiting.</div>';
-      $$('.message-row', list).forEach((button) => button.addEventListener('click', async () => { loading(detail, 'Decrypting message…'); try { const message = await api(`/api/messages/${encodeURIComponent(button.dataset.message)}`); detail.innerHTML = `<article class="message-detail"><span class="eyebrow">From ${escapeHtml(message.from)}</span><h2>${escapeHtml(message.subject)}</h2><p>${escapeHtml(message.body)}</p></article>`; finish(detail); button.classList.remove('unread'); } catch (error) { failure(detail, error, () => button.click()); } }));
-      finish(list);
-    } catch (error) { failure(list, error, reload); }
-    const form = $('#compose-form', root);
-    // One key for one message, so that sending the same again after an error stores it once.
-    let pending = null;
-    form.addEventListener('submit', async (event) => { event.preventDefault(); const data = Object.fromEntries(new FormData(form)); const written = JSON.stringify(data); if (pending?.written !== written) pending = { written, commandId: globalThis.crypto?.randomUUID?.() || `message-${Date.now()}-${Math.random().toString(16).slice(2)}` }; try { await api('/api/messages/send', { method: 'POST', body: jsonBody({ ...data, commandId: pending.commandId }) }); pending = null; feedback(form, 'Message sent.'); form.reset(); } catch (error) { feedback(form, error.message, true); } });
+    const wanted = query();
+    const state = { box: 'inbox', kind: MESSAGE_KINDS.includes(wanted.get('kind')) ? wanted.get('kind') : '' };
+    const keys = orderKeys();
+    const tabs = [['inbox', t('social.messages.inbox')], ['outbox', t('social.messages.outbox')], ['blocked', t('social.block.list')]];
+    const chosen = wantedTab(root, tabs);
+    root.innerHTML = `
+      <div class="page-bar">${tabStrip(t('page.messages'), tabs, chosen).replaceAll('aria-controls="panel-outbox"', 'aria-controls="panel-inbox"')}<button type="button" data-write>${icon('messages')}<span>${escapeHtml(t('social.messages.write'))}</span></button></div>
+      <div id="panel-inbox" role="tabpanel" aria-labelledby="tab-${chosen === 'outbox' ? 'outbox' : 'inbox'}"${chosen === 'blocked' ? ' hidden' : ''}>
+        <div class="mail-tools"><fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('social.messages.folder'))}</legend>${['', ...MESSAGE_KINDS].map((kind) => `<label><input type="radio" name="kind" value="${kind}"${kind === state.kind ? ' checked' : ''}><span>${escapeHtml(t(`social.messages.kind_${kind || 'all'}`))} <span class="count-badge" data-unread="${kind}" hidden></span></span></label>`).join('')}</fieldset><button type="button" class="secondary compact-button" data-read-all>${escapeHtml(t('social.messages.read_all'))}</button></div>
+        <div class="mail-layout"><section class="panel" aria-label="${escapeHtml(t('social.messages.list'))}"><div id="message-list"></div></section><section class="panel mail-open" id="message-detail" aria-label="${escapeHtml(t('social.messages.open'))}" tabindex="-1">${emptyState(t('social.messages.none_open'))}</section></div>
+      </div>
+      <div id="panel-blocked" role="tabpanel" aria-labelledby="tab-blocked"${chosen === 'blocked' ? '' : ' hidden'}><section class="panel" id="block-list"></section></div>`;
+    state.box = chosen === 'outbox' ? 'outbox' : 'inbox';
+    const list = $('#message-list', root);
+    const detail = $('#message-detail', root);
+    let newest = 0;
+
+    const listAddress = (before = '') => `/api/messages?box=${state.box}${state.kind ? `&kind=${state.kind}` : ''}&limit=${MESSAGE_PAGE}${before ? `&before=${id(before)}` : ''}`;
+    const wireRows = () => $$('[data-message]:not([data-wired])', list).forEach((button) => {
+      button.dataset.wired = 'true';
+      button.addEventListener('click', () => open(button.dataset.message));
+    });
+
+    async function drawCounts() {
+      const answer = await captureApi('/api/messages/unread-count');
+      if (!answer.ok) return;
+      $$('[data-unread]', root).forEach((badge) => {
+        const count = numeric(badge.dataset.unread ? answer.value.byKind?.[badge.dataset.unread] : answer.value.unreadCount);
+        badge.hidden = !count;
+        badge.textContent = formatNumber(count);
+      });
+    }
+
+    async function draw() {
+      const { box, kind } = state;
+      loading(list, t('gameplay.loading'));
+      $('.mail-tools [data-read-all]', root).hidden = box === 'outbox';
+      drawCounts();
+      try {
+        const messages = await api(listAddress());
+        if (box !== state.box || kind !== state.kind) return;
+        newest = Math.max(0, ...messages.map((message) => numeric(message.id)));
+        list.innerHTML = messages.length ? `<ul class="report-list">${messages.map((message) => messageRow(message, box)).join('')}</ul>${olderButton(messages, MESSAGE_PAGE)}` : emptyState(t(box === 'outbox' ? 'social.messages.outbox_empty' : 'social.messages.inbox_empty'));
+        wireRows();
+        wireOlder(list, '[data-older]', () => $('.report-list', list), (before) => api(listAddress(before)), (message) => messageRow(message, box), MESSAGE_PAGE, wireRows);
+        markOpen();
+        finish(list);
+      } catch (error) {
+        if (box === state.box && kind === state.kind) failure(list, error, draw);
+      }
+    }
+    const markOpen = () => $$('[data-message]', list).forEach((row) => row.toggleAttribute('aria-current', row.dataset.message === detail.dataset.open));
+
+    async function open(message) {
+      detail.dataset.open = message;
+      markOpen();
+      loading(detail, t('gameplay.loading'));
+      try {
+        const item = await api(`/api/messages/${id(message)}`);
+        if (detail.dataset.open !== message) return;
+        showMessage(item);
+        finish(detail);
+        detail.focus({ preventScroll: true });
+        if (window.matchMedia('(max-width: 60rem)').matches) detail.scrollIntoView();
+        const row = $$('[data-message]', list).find((button) => button.dataset.message === message);
+        row?.classList.remove('is-unread');
+        $('.unread-word', row)?.parentElement.lastChild.remove();
+        drawCounts();
+        shell.refresh();
+      } catch (error) {
+        if (detail.dataset.open === message) failure(detail, error, () => open(message));
+      }
+    }
+
+    function showMessage(item) {
+      const isMine = Boolean(item.toUserId || item.to) && !item.fromUserId;
+      const other = isMine ? { player: item.toUserId, name: item.toDeleted ? '' : item.to } : { player: item.fromUserId, name: item.fromDeleted ? '' : item.from };
+      const isPlayer = item.kind === 'player' || Boolean(other.player);
+      const actions = [
+        !isMine && other.player && other.name && item.kind === 'player' ? `<button type="button" data-answer>${escapeHtml(t('social.messages.answer'))}</button>` : '',
+        `<button type="button" class="secondary" data-delete>${escapeHtml(t('social.messages.delete'))}</button>`,
+        !isMine && isPlayer ? `<button type="button" class="secondary" data-report>${escapeHtml(t('social.report.open'))}</button>` : '',
+        !isMine && other.player && other.name ? `<button type="button" class="secondary" data-block>${escapeHtml(t('social.block.open'))}</button>` : ''
+      ].join('');
+      const report = item.report && REPORT_PAGES[item.report.kind];
+      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
+      $('[data-answer]', detail)?.addEventListener('click', () => write(other.name, /^re:/i.test(item.subject) ? item.subject : t('social.messages.re', { subject: item.subject }).slice(0, 100)));
+      $('[data-report]', detail)?.addEventListener('click', () => openReport({ title: t('social.report.message_title'), address: `/api/messages/${id(item.id)}/report` }));
+      $('[data-block]', detail)?.addEventListener('click', () => openBlock(other.name, () => { drawBlocks(); draw(); }));
+      wireDeeds(detail, '[data-delete]', async () => {
+        const sure = await confirmAction({ title: t('social.messages.delete_title'), text: t('social.messages.delete_text'), confirm: t('social.messages.delete'), danger: true });
+        if (!sure) return '';
+        await api(`/api/messages/${id(item.id)}`, { method: 'DELETE' });
+        closeDetail();
+        return t('social.messages.deleted');
+      }, draw);
+    }
+
+    function closeDetail() {
+      delete detail.dataset.open;
+      delete detail.dataset.loaded;
+      detail.innerHTML = emptyState(t('social.messages.none_open'));
+    }
+
+    /** The text stays in the form until the server has the message. */
+    function write(to = '', subject = '') {
+      delete detail.dataset.open;
+      markOpen();
+      detail.setAttribute('aria-busy', 'false');
+      detail.innerHTML = `<h2>${escapeHtml(t('social.messages.write'))}</h2><form id="compose-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'compose-to', name: 'to', label: t('social.messages.recipient'), value: to, max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}${fieldHtml({ fieldId: 'compose-subject', name: 'subject', label: t('social.messages.subject'), value: subject, max: 100 })}${fieldHtml({ fieldId: 'compose-body', name: 'body', label: t('social.messages.text'), kind: 'textarea', rows: 9, max: 5000 })}<p class="form-feedback" role="status"></p><div class="button-row"><button type="submit">${escapeHtml(t('social.messages.send'))}</button></div></form>`;
+      const form = $('#compose-form', detail);
+      whenSent(form, async (fields) => {
+        await send('/api/messages/send', keys.sign({ to: fields.to.value.trim(), subject: fields.subject.value.trim(), body: fields.body.value.trim() }));
+        keys.done();
+        notify({ tone: 'good', id: 'message', text: t('social.messages.sent', { name: fields.to.value.trim() }) });
+        closeDetail();
+        if (state.box === 'outbox') draw();
+      });
+      $(to ? (subject ? '#compose-body' : '#compose-subject') : '#compose-to', detail).focus();
+      if (window.matchMedia('(max-width: 60rem)').matches) detail.scrollIntoView();
+    }
+
+    async function drawBlocks() {
+      const target = $('#block-list', root);
+      loading(target, t('gameplay.loading'));
+      try {
+        const blocks = await api('/api/player-blocks');
+        const scopes = Object.fromEntries(BLOCK_SCOPES());
+        target.innerHTML = `${panelHead(t('social.block.list'), blocks.length)}<p>${escapeHtml(t('social.block.text'))}</p><form id="block-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'block-name', name: 'username', label: t('social.block.name'), max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}<button type="submit" class="secondary">${escapeHtml(t('social.block.open'))}</button><p class="form-feedback" role="status"></p></form>${blocks.length ? `<ul class="plain-list">${blocks.map((block) => `<li><span>${playerLink(block.blockedUserId, block.username)} <small>${escapeHtml(scopes[block.scope] ?? block.scope)}</small></span><button type="button" class="secondary compact-button" data-unblock="${escapeHtml(block.blockedUserId)}" data-name="${escapeHtml(block.username)}">${escapeHtml(t('social.block.undo'))}</button></li>`).join('')}</ul>` : emptyState(t('social.block.none'))}`;
+        whenSent($('#block-form', target), async (fields) => openBlock(fields.username.value.trim(), drawBlocks));
+        wireDeeds(target, '[data-unblock]', async (button) => { await unblock(button.dataset.unblock); return t('social.block.undone', { name: button.dataset.name }); }, drawBlocks);
+        finish(target);
+      } catch (error) { failure(target, error, drawBlocks); }
+    }
+
+    wireTabs($('.tabs', root), (tab) => {
+      root.dataset.tab = tab.dataset.tab;
+      const isBlocked = tab.dataset.tab === 'blocked';
+      $('#panel-inbox', root).hidden = isBlocked;
+      $('#panel-blocked', root).hidden = !isBlocked;
+      if (isBlocked) return drawBlocks();
+      $('#panel-inbox', root).setAttribute('aria-labelledby', tab.id);
+      if (state.box === tab.dataset.tab) return;
+      state.box = tab.dataset.tab;
+      delete list.dataset.loaded;
+      closeDetail();
+      draw();
+    });
+    $$('[name="kind"]', root).forEach((input) => input.addEventListener('change', () => { state.kind = input.value; delete list.dataset.loaded; draw(); }));
+    $('[data-write]', root).addEventListener('click', () => {
+      if (!$('#panel-blocked', root).hidden) $('#tab-inbox', root).click();
+      write();
+    });
+    // Only what the player has seen: a message that arrives meanwhile stays unread.
+    wireDeeds(root, '[data-read-all]', async () => {
+      if (!newest) return '';
+      await send('/api/messages/read', { ...(state.kind ? { kind: state.kind } : {}), upTo: newest });
+      shell.refresh();
+      return t('social.messages.all_read');
+    }, draw);
+    follow(root, ['message'], draw);
+    if (chosen === 'blocked') drawBlocks();
+    await draw();
+    root.setAttribute('aria-busy', 'false');
+    if (wanted.get('message')) open(wanted.get('message'));
+    else if (wanted.get('to')) write(wanted.get('to'));
   }
 

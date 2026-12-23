@@ -141,10 +141,14 @@
   const RETENTION_REASONS = ['policy_change', 'legal_requirement', 'data_protection_request', 'correction'];
 
   registerView('retention', (root) => {
-    root.innerHTML = '<div data-evidence></div><div data-payments></div>';
+    root.innerHTML = '<div data-deletion></div><div data-holds></div><div data-evidence></div><div data-payments></div>';
     const evidence = $('[data-evidence]', root);
     const payments = $('[data-payments]', root);
-    if (can('privacy:read')) showEvidenceRetention(evidence);
+    if (can('privacy:read')) {
+      showDeletion($('[data-deletion]', root));
+      showHolds($('[data-holds]', root));
+      showEvidenceRetention(evidence);
+    }
     if (can('payments:read')) {
       loadPanel(payments, readShop, (found, seen, reload) => {
         const months = found.settings.financialRetentionMonths;
@@ -154,6 +158,112 @@
     }
     finish(root);
   });
+
+  /** The daily deletion: its approval, the period of every category, what it did. */
+  function showDeletion(target) {
+    // Counting can last some seconds, so it is asked for.
+    let count = false;
+    const readPeriods = () => staffApi(`/api/admin/privacy/retention/categories${count ? '?count=true' : ''}`);
+    const nameOf = (code) => wordFor('configuration.retention.category', code);
+    const total = (counts) => Object.values(counts).reduce((sum, one) => sum + one, 0);
+    const records = (number) => t('configuration.retention.records', { count: number });
+    const byCategory = (counts) => Object.entries(counts).filter(([, number]) => number).map(([code, number]) => `${nameOf(code)}: ${formatNumber(number)}`).join('\n');
+    return loadPanel(target, readPeriods, ({ categories, approval, runs, minimumMonths, maximumMonths, defaultMonths }, seen, reload) => {
+      const allowed = can('privacy:retention');
+      const kept = (one) => one.months ? t('configuration.months', { count: one.months })
+        : t(one.category === 'financial' ? 'configuration.retention.never' : 'configuration.retention.elsewhere');
+      const due = Object.fromEntries(categories.map((one) => [one.category, one.due]));
+      const state = approval
+        ? `<p>${statusChip(t('configuration.retention.approved'), 'good')} ${escapeHtml(t('configuration.retention.approved_when', { time: when(approval.approvedAtUnix), who: approval.approvedBy ? `#${approval.approvedBy}` : '–' }))}</p><p class="long-text">${escapeHtml(approval.reason)}</p>`
+        : `<div class="callout"><strong>${escapeHtml(t('configuration.retention.waiting'))}</strong><p>${escapeHtml(t(count ? 'configuration.retention.waiting_counted' : 'configuration.retention.waiting_text'))}</p></div>`;
+      target.innerHTML = `${section(t('configuration.retention.deletion'), `${state}
+        <div class="button-row"><button type="button" class="secondary" data-act="count">${escapeHtml(t('configuration.retention.count'))}</button>${!approval && allowed && count ? `<button type="button" class="danger" data-act="approve">${escapeHtml(t('configuration.retention.approve'))}</button>` : ''}</div>
+        ${count ? `<p role="status">${escapeHtml(t('configuration.retention.counted', { due: records(total(due)), held: records(categories.reduce((sum, one) => sum + one.held, 0)) }))}</p>` : ''}
+        ${dataTable({ caption: t('configuration.retention.categories'), rows: categories, empty: '', columns: [
+          { label: t('configuration.retention.category'), html: (one) => `<span class="row-title">${escapeHtml(nameOf(one.category))}</span><span class="row-note">${escapeHtml(wordFor('configuration.retention.contains', one.category))}</span>` },
+          { label: t('configuration.retention.kept'), html: (one) => `${escapeHtml(kept(one))}${one.reason ? `<span class="row-note long-text">${escapeHtml(one.reason)}</span>` : ''}` },
+          ...(count ? [
+            { label: t('configuration.retention.due'), number: true, value: (one) => formatNumber(one.due) },
+            { label: t('configuration.retention.held'), number: true, value: (one) => formatNumber(one.held) }
+          ] : []),
+          { label: t('configuration.actions'), html: (one) => one.changeable
+            ? allowed ? actButton('change', one.category, t('configuration.change'), nameOf(one.category)) : '–'
+            : `<span class="row-note">${escapeHtml(wordFor('configuration.retention.set_in', one.setting))}</span>` }
+        ] })}`, { text: t('configuration.retention.deletion_text') })}
+        ${approval ? section(t('configuration.retention.runs'), dataTable({ caption: t('configuration.retention.runs_caption'), rows: runs, empty: t('configuration.retention.no_runs'), columns: [
+          { label: t('configuration.retention.day'), value: (run) => showDay(run.day) },
+          { label: t('configuration.retention.finished'), value: (run) => run.finishedAtUnix ? when(run.finishedAtUnix) : t('configuration.retention.running') },
+          { label: t('configuration.retention.removed'), html: (run) => `<span class="lines">${escapeHtml(byCategory(run.removed) || t('configuration.none'))}</span>` },
+          { label: t('configuration.retention.failed'), html: (run) => run.failedTables.length ? `${statusChip(formatNumber(run.failedTables.length), 'danger')}<span class="row-note long-text">${escapeHtml(run.failedTables.join(', '))}</span>` : '–' }
+        ] })) : ''}`;
+      wireActions(target, {
+        count: () => { count = true; return reload(); },
+        approve: () => changeSomething({
+          title: t('configuration.retention.approve'), text: t('configuration.retention.approve_text'), confirm: t('configuration.retention.approve'), danger: true, seen, reload,
+          rows: [
+            [t('configuration.retention.deletion'), t('configuration.retention.waits'), t('configuration.retention.every_day')],
+            ...categories.filter((one) => one.due).map((one) => [nameOf(one.category), records(one.due), t('configuration.retention.gone')])
+          ],
+          request: () => ({ path: '/api/admin/privacy/retention/approval' })
+        }),
+        change: (code) => {
+          const one = categories.find(({ category }) => category === code);
+          return changeSomething({
+            title: nameOf(code), text: t('configuration.retention.counts_from', { event: wordFor('configuration.retention.from', code) }), seen, reload, values: { months: one.months },
+            fields: [{ name: 'months', label: t('configuration.retention.months'), type: 'whole', min: minimumMonths, max: maximumMonths, hint: t('configuration.retention.months_hint', { usual: defaultMonths }) }],
+            reasonLength: ({ months }) => months > defaultMonths ? 20 : 3,
+            request: ({ months }) => ({ path: `/api/admin/privacy/retention/categories/${code}`, method: 'PUT', body: { months } }),
+            current: async () => ({ months: (await readPeriods()).categories.find(({ category }) => category === code).months })
+          });
+        }
+      });
+    });
+  }
+
+  /** Accounts of which nothing may be deleted. */
+  function showHolds(target) {
+    return loadPanel(target, () => staffApi('/api/admin/privacy/holds'), ({ holds }, seen, reload) => {
+      const allowed = can('privacy:manage');
+      const dayFrom = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+      const reviewField = { name: 'reviewOn', label: t('configuration.holds.review_on'), type: 'day', min: dayFrom(1), max: dayFrom(366), hint: t('configuration.holds.review_hint') };
+      const key = (hold) => `${hold.source}-${hold.id}`;
+      const find = (id) => holds.find((hold) => key(hold) === id);
+      const wrong = (error) => ({ reviewOn: 'reviewOn', not_found: 'userId', own_account: 'userId', already_held: 'userId', erased: 'userId' }[error.code] || error.code);
+      target.innerHTML = section(t('configuration.holds.title'), dataTable({ caption: t('configuration.holds.caption'), rows: holds, empty: t('configuration.holds.none'), columns: [
+        { label: t('configuration.staff.person'), html: (hold) => `<span class="row-title">${escapeHtml(hold.username)}</span><span class="row-note">#${escapeHtml(hold.userId)}</span>` },
+        { label: t('admin.field.reason'), html: (hold) => `<span class="long-text">${escapeHtml(hold.source === 'request' ? wordFor('configuration.holds.code', hold.reason || '') : hold.reason)}</span>` },
+        { label: t('configuration.holds.review_on'), html: (hold) => `${escapeHtml(hold.reviewOn ? showDay(hold.reviewOn) : '–')}${hold.reviewDue ? ` ${statusChip(t('configuration.holds.due'), 'warn')}` : ''}` },
+        { label: t('configuration.holds.placed'), html: (hold) => `${escapeHtml(hold.placedAtUnix ? when(hold.placedAtUnix) : '–')}<span class="row-note">${hold.placedBy ? `#${escapeHtml(hold.placedBy)}` : ''}</span>` },
+        { label: t('configuration.actions'), html: (hold) => allowed ? actions(
+          actButton('review', key(hold), t('configuration.holds.review'), hold.username),
+          hold.source === 'account' && actButton('release', key(hold), t('configuration.holds.release'), hold.username, 'danger')
+        ) + (hold.source === 'request' ? `<span class="row-note">${escapeHtml(t('configuration.holds.on_request', { id: hold.id }))}</span>` : '') : '–' }
+      ] }), { text: t('configuration.holds.text'), action: newButton(allowed, 'place', t('configuration.holds.place')) });
+      wireActions(target, {
+        place: () => changeSomething({
+          title: t('configuration.holds.place'), text: t('configuration.holds.text'), seen, reload, isNew: true, confirm: t('configuration.holds.place'), values: {}, reasonLength: () => 10, wrong,
+          fields: [{ name: 'userId', label: t('configuration.player_number'), type: 'whole', min: 1, max: 2147483647, hint: t('configuration.staff.user_hint') }, reviewField],
+          request: (body) => ({ path: '/api/admin/privacy/holds', body })
+        }),
+        review: (id) => {
+          const hold = find(id);
+          return changeSomething({
+            title: `${t('configuration.holds.review')}: ${hold.username}`, text: t('configuration.holds.review_text'), seen, reload, reasonLength: () => 10, wrong,
+            values: { reviewOn: hold.reviewOn }, fields: [reviewField],
+            request: ({ reviewOn }) => ({ path: `/api/admin/privacy/holds/${hold.id}/review`, body: { source: hold.source, reviewOn } })
+          });
+        },
+        release: (id) => {
+          const hold = find(id);
+          return changeSomething({
+            title: t('configuration.holds.release'), text: t('configuration.holds.release_text'), confirm: t('configuration.holds.release'), danger: true, seen, reload, reasonLength: () => 10,
+            rows: [[`${hold.username} (#${hold.userId})`, t('configuration.holds.held'), t('configuration.holds.free')]],
+            request: () => ({ path: `/api/admin/privacy/holds/${hold.id}/release` })
+          });
+        }
+      });
+    });
+  }
 
   function showEvidenceRetention(target) {
     const read = () => staffApi('/api/admin/privacy/retention/settings');

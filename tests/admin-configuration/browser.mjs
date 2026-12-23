@@ -230,6 +230,8 @@ await part('merge', async () => {
     check('merge: without announcements (FX4) both must be in maintenance first', await page.has('not in maintenance') && !await page.js("!!document.querySelector('[data-run]')"), await page.text());
     return;
   }
+  // A flight in the air: the merge waits for it, so that there is time to cancel.
+  const flight = await send(await homeOf(await register(`Wait${RUN}`)));
   await page.set('#announce-landingHours', '1');
   await page.press('Announce merge', `${OPEN} form`);
   await dialogOpen();
@@ -237,14 +239,15 @@ await part('merge', async () => {
   await sleep(300); await prove();
   check('merge: announced', await page.has('Announced') && await page.has('Still under way'), await page.text());
   await page.look('merge-announced');
-  // Cancel, and both go on; then announce again. Nothing is in the
-  // air, so the scheduler begins at its next look.
+  // Cancel, and both go on; then announce again without a flight, so that the
+  // scheduler begins at its next look.
   await act('cancel');
   await dialogOpen();
   await page.press('Cancel merge', 'dialog');
   await sleep(300); await prove();
   check('merge: cancelled', await page.has('Cancelled'), await page.text());
   check('merge: both universes are open again', await one(`SELECT COUNT(*) FROM universes WHERE id IN (1, ${source}) AND landing_until IS NULL`) === '2');
+  await soon('merge: the flight is home again', async () => { await overdue(flight); return one(`SELECT status FROM fleets WHERE id = ${flight}`); }, (status) => !['outbound', 'holding', 'returning'].includes(status), 60000, 1000);
   await page.set('#merge-source', source);
   await page.set('#merge-target', '1');
   await page.press('Check', OPEN);
@@ -752,17 +755,17 @@ if (await one("SELECT to_regclass('mcp_approvals') IS NOT NULL") === 't') await 
   await show('assistants', 'policy');
   await page.press('New rule', OPEN);
   await dialogOpen();
-  for (const [name, value] of Object.entries({ id: 'few-units', description: 'Test', effect: 'allow', tools: 'build_units' })) await page.set(`dialog [name=${name}]`, value);
+  for (const [name, value] of Object.entries({ id: `few-units-${RUN}`, description: 'Test', effect: 'allow', tools: 'build_units' })) await page.set(`dialog [name=${name}]`, value);
   await page.click('dialog [data-add-row=budgets]');
   check('acting: a new budget has no measure and no amount', await page.js("document.querySelector('dialog [name=measure]').value===''&&document.querySelector('dialog [name=amount]').value===''"));
   await page.set('dialog [name=measure]', 'ships');
   await page.set('dialog [name=amount]', '5');
   await page.look('acting-budget');
   await page.press('Keep in draft', 'dialog');
-  check('acting: the rule with a budget is a draft', await page.has('few-units') && await page.has('not saved yet'), await page.text());
+  check('acting: the rule with a budget is a draft', await page.has(`few-units-${RUN}`) && await page.has('not saved yet'), await page.text());
   await page.press('New rule', OPEN);
   await dialogOpen();
-  for (const [name, value] of Object.entries({ id: 'staff-ban', description: 'Test', effect: 'allow', tools: 'ban_player' })) await page.set(`dialog [name=${name}]`, value);
+  for (const [name, value] of Object.entries({ id: `staff-ban-${RUN}`, description: 'Test', effect: 'allow', tools: 'ban_player' })) await page.set(`dialog [name=${name}]`, value);
   await page.press('Keep in draft', 'dialog');
   await act('save');
   await dialogOpen();
@@ -772,11 +775,16 @@ if (await one("SELECT to_regclass('mcp_approvals') IS NOT NULL") === 't') await 
   // The budget holds for a real call.
   const issued = await game('POST', '/api/mcp/tokens', { name: 'Acts', scopes: ['empire:write'], days: 5 });
   const key = JSON.stringify(issued.body).match(/"(?:token|secret|value)":"([^"]+)"/)?.[1];
-  const planetId = Number(await one(`SELECT id FROM planets WHERE owner_id = ${buyerId} ORDER BY id LIMIT 1`));
+  const planetId = Number(await homeOf(buyerId));
+  await sql(`INSERT INTO research (user_id) VALUES (${buyerId}) ON CONFLICT DO NOTHING;
+    UPDATE research SET combustion_drive = 2 WHERE user_id = ${buyerId};
+    UPDATE planets SET shipyard = 2, metal = 1000000, crystal = 1000000, metal_storage = 10, crystal_storage = 10 WHERE id = ${planetId}`);
   const build = (quantity) => use(MCP, key, 'build_units', { planetId, unitType: 'small_cargo', quantity, commandId: randomUUID() });
-  await soon('acting: ten units are more than the budget', () => build(10), (text) => text.includes('more than the policy allows'));
+  await soon('acting: ten units are more than the budget ever allows', () => build(10), (text) => text.includes('more than the policy ever allows at once'));
   const within = await build(5);
-  check('acting: five are not', !within.includes('more than the policy allows') && !within.includes('not_available'), within);
+  check('acting: five are built', JSON.parse(within).result?.isError !== true && !within.includes('"error"'), within);
+  const further = await build(1);
+  check('acting: one more has to wait', further.includes('more than the policy allows for now. Try again in'), further);
 
   // Staff: the tool only asks.
   await change('switch', 'staff');
@@ -817,6 +825,8 @@ await part('anticheat', async () => {
   await show('anticheat-rules', 'rules');
   await act('edit', 'pushing');
   await dialogOpen();
+  const choices = () => page.js("[...document.querySelectorAll('#edit-action option:not([disabled])')].map(n=>n.value).join()");
+  check('anticheat: gifts are never offered a ban', await choices() === 'note,flag' && await page.js("!document.querySelector('#edit-strongEvidence')&&!document.querySelector('#edit-banHours')"), await choices());
   await page.look('anticheat-edit');
   await fill({ mode: 'observe', severity: '4' });
   check('anticheat: the rule observes', await save() === '', await page.text());
@@ -969,7 +979,62 @@ await part('providers', async () => {
 
 await part('retention', async () => {
   await show('retention');
-  await page.js("([...document.querySelectorAll('main button')].find(b=>b.textContent.trim().startsWith('Change'))?.setAttribute('data-first',''),1)");
+  // The first deletion waits for a person who has seen what it would take.
+  if (await one('SELECT COUNT(*) FROM retention_approvals') === '0') {
+    check('retention: nothing is deleted before an approval', await page.has('Nothing is deleted yet.') && !await page.has('Approve deletion'));
+    const old = await register(`Old${RUN}`);
+    const kept = await register(`Kept${RUN}`);
+    for (const id of [old, kept]) await sql(`INSERT INTO notifications (user_id, notification_type_id, title, message, created_at) VALUES (${id}, (SELECT MIN(id) FROM notification_types), 'Old', 'browser test', now() - INTERVAL '7 months')`);
+    const left = async () => (await sql(`SELECT user_id FROM notifications WHERE user_id IN (${old}, ${kept}) AND message = 'browser test' ORDER BY 1`)).join();
+
+    await act('place');
+    await dialogOpen();
+    check('holds: no day is suggested', await page.js("document.querySelector('#edit-reviewOn').value===''"));
+    const day = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    await page.set('#edit-userId', String(kept));
+    await page.set('#edit-reviewOn', day(-1));
+    await page.click('dialog [data-edit] button[type=submit]');
+    check('holds: a day that is over is refused', await page.has('Choose a day from'), await page.text());
+    await fill({ userId: String(kept), reviewOn: day(30) });
+    await page.set('#edit-reason', 'short');
+    check('holds: the reason has to be long enough', await page.js("document.querySelector('#edit-reason').minLength===10") && await page.has('At least 10 characters'));
+    await page.look('holds-place');
+    check('holds: placed', await save() === '', await page.text());
+    check('holds: listed with its person', await page.has(`Kept${RUN}`) && await page.has('browser test'), await page.text());
+    await page.look('holds');
+
+    await act('count');
+    await page.until("document.querySelector('main').innerText.includes('would be deleted now')", 15000);
+    const row = await page.js("[...document.querySelectorAll('[data-deletion] tbody tr')].find(r=>r.innerText.startsWith('Notifications')).innerText");
+    check('retention: the dry run counts, the hold apart', /\b1\s+1\b/.test(row), row);
+    check('retention: money without a period is never deleted', await page.has('Never deleted until set'));
+    check('retention: counting deletes nothing', await left() === [old, kept].join(), await left());
+    await page.look('retention-counted');
+    await change('change', 'chat', { months: '3' });
+    check('retention: a period is changed', await one("SELECT months FROM retention_settings WHERE category = 'chat' ORDER BY id DESC LIMIT 1") === '3');
+    await act('change', 'chat');
+    await fill({ months: '12' });
+    check('retention: longer than usual wants a longer reason', await page.has('At least 20 characters'), await page.text());
+    await page.look('retention-longer');
+    await page.press('Back', 'dialog');
+    await page.press('Cancel', 'dialog');
+    await act('approve');
+    await dialogOpen();
+    await page.look('retention-approve');
+    check('retention: approved', await save() === '', await page.text());
+    check('retention: and never asked again', !await page.has('Approve deletion') && await page.has('Approved'), await page.text());
+    check('retention: the numbers are kept with the approval', (await one("SELECT counted->>'notifications' FROM retention_approvals")) === '1');
+    await soon('retention: the old record goes, the one on hold stays', left, (ids) => ids === String(kept), 100000, 1000);
+    await show('retention');
+    await page.look('retention-approved');
+
+    const hold = await page.js("document.querySelector('[data-holds] [data-act=review]').dataset.id");
+    await change('review', hold, { reviewOn: day(60) });
+    check('holds: looked at again', await one(`SELECT review_on::TEXT FROM privacy_legal_holds WHERE user_id = ${kept} AND released_at IS NULL`) === day(60));
+    await change('release', hold);
+    check('holds: lifted', await page.has('No account is on hold.'), await page.text());
+  }
+  await page.js("([...document.querySelectorAll('[data-evidence] button')].find(b=>b.textContent.trim().startsWith('Change'))?.setAttribute('data-first',''),1)");
   await page.click('[data-first]');
   await dialogOpen();
   await page.look('retention-edit');
@@ -996,6 +1061,23 @@ await part('retention', async () => {
   await soon('retention: only the old message is gone', left, (names) => names === `Today${RUN}`);
   check('retention: the page says what it did', await page.until("(document.querySelector('#notices')?.innerText||'').length>10"), await page.text());
   await page.look('retention-done');
+});
+
+// Every page and every tab as it is at the end, with what the parts left there.
+await part('pages', async () => {
+  const servers = await page.js("fetch(location.pathname.split('/').slice(0,2).join('/')+'/api/admin/shards').then(r=>r.status)");
+  if (servers === 404) console.log('NOT DRIVEN: the page of the database servers, its route is not built');
+  for (const view of ['settings', 'universes', 'bots', 'shards', 'payments', 'shop', 'ads', 'delivery', 'assistants', 'anticheat-rules', 'staff', 'retention']) {
+    if (view === 'shards' && servers === 404) continue;
+    await show(view);
+    const tabs =await page.js("[...document.querySelectorAll('main [role=tab]')].map(n=>n.id)");
+    for (const tab of tabs.length ? tabs : ['']) {
+      if (tab) await page.click(`#${tab}`);
+      await page.ready();
+      check(`pages: ${view} ${tab} has no fault`, await page.js("!document.querySelector('main .error-state, main [data-retry]')"), await page.text());
+      await page.look(`all-${view}${tab.replace('tab', '')}`);
+    }
+  }
 });
 
 check('every change is in the audit log', Number(await one('SELECT COUNT(*) FROM staff_audit_log')) > 10);

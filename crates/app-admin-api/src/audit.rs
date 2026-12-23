@@ -38,6 +38,7 @@ struct AuditQuery {
     target_id: Option<String>,
     from_unix: Option<i64>,
     until_unix: Option<i64>,
+    result: Option<String>,
     before_id: Option<i64>,
     limit: Option<i64>,
 }
@@ -51,6 +52,7 @@ impl AuditQuery {
             target_id: self.target_id,
             from_unix: self.from_unix,
             until_unix: self.until_unix,
+            result: self.result,
             before_id: self.before_id,
             limit: self.limit.unwrap_or(50),
         }

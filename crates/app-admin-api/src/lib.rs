@@ -15,6 +15,7 @@ pub mod bots;
 pub mod commands;
 pub mod config;
 pub mod dashboard;
+pub mod deliveries;
 pub mod mcp_approvals;
 pub mod mcp_policy;
 pub mod moderation;
@@ -58,6 +59,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         config::POLICIES,
         dashboard::POLICIES,
         dashboard::UNBUILT_POLICIES,
+        deliveries::POLICIES,
         mcp_approvals::POLICIES,
         mcp_policy::POLICIES,
         moderation::POLICIES,
@@ -86,6 +88,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(bots::router())
         .merge(config::router())
         .merge(dashboard::router())
+        .merge(deliveries::router())
         .merge(mcp_approvals::router())
         .merge(mcp_policy::router())
         .merge(moderation::router())

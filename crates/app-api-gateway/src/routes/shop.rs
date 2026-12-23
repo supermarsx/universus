@@ -4,7 +4,7 @@
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{Database, PremiumPurchaseInput, PremiumShopError};
@@ -57,15 +57,26 @@ pub(super) fn email_unverified() -> Rejection {
 }
 
 pub(super) fn failed(error: PremiumShopError) -> Rejection {
+    let message = error.to_string();
     match error {
+        PremiumShopError::UniverseMerging(merge) => {
+            super::universe::merging_refusal(&merge, &message)
+        }
+        PremiumShopError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         PremiumShopError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PremiumShopError::NotFound(what) => not_found(&format!("Unknown {what}")),
         PremiumShopError::EmailUnverified => return email_unverified(),
-        PremiumShopError::InsufficientFunds { .. } => refusal(
+        PremiumShopError::InsufficientFunds { balance, price } => (
             StatusCode::CONFLICT,
-            "insufficient_funds",
-            "Not enough Dark Matter",
-        ),
+            Json(json!({
+                "success": false,
+                "code": "insufficient_funds",
+                "error": "Not enough Dark Matter",
+                "price": price,
+                "balance": balance,
+            })),
+        )
+            .into_response(),
         PremiumShopError::Conflict("too_many_attempts") => refusal(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_attempts",

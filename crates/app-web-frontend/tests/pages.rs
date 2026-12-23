@@ -10,7 +10,7 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 9] = [
+const PUBLIC: [(&str, &str); 12] = [
     ("/", "Space strategy in your browser"),
     ("/index.html", "Space strategy in your browser"),
     ("/login", "Log in"),
@@ -20,9 +20,12 @@ const PUBLIC: [(&str, &str); 9] = [
     ("/verify-email", "Confirm your email address"),
     ("/confirm-email", "Confirm your new address"),
     ("/undo-email", "Undo the address change"),
+    ("/appeal", "Appeal against a ban"),
+    ("/terms", "Terms of use"),
+    ("/privacy-policy", "Privacy policy"),
 ];
 
-const SIGNED_IN: [(&str, &str); 41] = [
+const SIGNED_IN: [(&str, &str); 50] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -48,12 +51,18 @@ const SIGNED_IN: [(&str, &str); 41] = [
     ("/notifications.html", "Notifications"),
     ("/chat", "Chat"),
     ("/chat.html", "Chat"),
+    ("/marketplace", "Marketplace"),
+    ("/achievements", "Achievements"),
+    ("/players", "Player profile"),
     ("/shop", "Shop"),
     ("/shop.html", "Shop"),
     ("/matrix-shop", "Matrix shop"),
     ("/matrix-shop.html", "Matrix shop"),
     ("/alliance", "Alliance"),
     ("/alliance/dashboard", "Alliance"),
+    ("/alliance/treasury", "Treasury"),
+    ("/alliance/depot", "Alliance depot"),
+    ("/alliance/find", "Find alliances"),
     ("/alliance/wars", "Wars"),
     ("/alliance/diplomacy", "Diplomacy"),
     ("/alliance/manage", "Manage alliance"),
@@ -63,7 +72,10 @@ const SIGNED_IN: [(&str, &str); 41] = [
     ("/account/email", "Email address"),
     ("/account/password", "Password"),
     ("/account/privacy", "Privacy and data"),
-    ("/account/transfer", "Move account"),
+    ("/account/notifications", "What to be told"),
+    ("/account/appearance", "Appearance"),
+    ("/account/phone", "Phone number"),
+    ("/account/assistants", "Assistants and apps"),
 ];
 
 const ADMIN: [&str; 12] = [

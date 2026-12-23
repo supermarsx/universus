@@ -86,7 +86,7 @@ impl SiteUrl {
         self.https
     }
 
-    fn origin(&self) -> String {
+    pub(crate) fn origin(&self) -> String {
         let scheme = if self.https { "https" } else { "http" };
         format!("{scheme}://{}", self.authority)
     }

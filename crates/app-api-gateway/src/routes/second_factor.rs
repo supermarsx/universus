@@ -91,6 +91,8 @@ struct StatusPayload {
 struct EnrolmentPayload {
     secret: String,
     uri: String,
+    /// The same as a picture, made here: the secret goes to no other service.
+    qr: platform_auth::QrPicture,
 }
 
 #[derive(Serialize)]
@@ -159,9 +161,14 @@ async fn enrol_handler(
             {
                 return Err(conflict("Remove the current second factor first").into());
             }
+            let uri = platform_auth::totp_uri(ISSUER, &account.email, &secret).to_string();
             Ok(success(EnrolmentPayload {
                 secret: platform_auth::totp_secret_text(&secret).to_string(),
-                uri: platform_auth::totp_uri(ISSUER, &account.email, &secret).to_string(),
+                qr: platform_auth::qr_picture(&uri).map_err(|error| {
+                    tracing::error!(%error, "the QR picture could not be made");
+                    service_unavailable("Account service is unavailable")
+                })?,
+                uri,
             }))
         }
         .await,

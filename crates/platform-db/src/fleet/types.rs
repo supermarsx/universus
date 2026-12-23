@@ -8,7 +8,7 @@ use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
 use sha2::{Digest, Sha256};
 use tokio_postgres::error::SqlState;
 
-use crate::DbResult;
+use crate::{DbResult, MergeAnnouncement, UniversePlayAccess};
 
 pub(crate) const SHIP_TYPES: [&str; 13] = [
     "small_cargo",
@@ -86,6 +86,10 @@ pub enum FleetWriteError {
     /// IDN-005: joint attacks and help for others need a verified address.
     EmailUnverified,
     VacationMode,
+    /// A merge of the universe is announced: nothing new starts.
+    UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Invalid(String),
     TargetProtected,
     FleetSlotsExhausted,
@@ -98,6 +102,12 @@ pub enum FleetWriteError {
     Retryable(String),
     Database(String),
 }
+
+/// Said by fleets, trades, the treasury and missiles alike.
+pub(crate) const UNIVERSE_MERGING: &str =
+    "This universe will be merged soon. No new fleets, trades or missiles can start";
+
+pub(crate) const UNIVERSE_NOT_ONLINE: &str = "the universe is not online";
 
 impl FleetWriteError {
     pub fn is_retryable(&self) -> bool {
@@ -116,6 +126,8 @@ impl fmt::Display for FleetWriteError {
             Self::EmailUnverified => {
                 formatter.write_str("verify your email address before you join others")
             }
+            Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
+            Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
             Self::VacationMode => formatter.write_str("vacation mode blocks fleet actions"),
             Self::Invalid(message) | Self::Retryable(message) | Self::Database(message) => {
                 formatter.write_str(message)
@@ -463,6 +475,22 @@ pub(crate) fn map_fleet_db_error(error: tokio_postgres::Error) -> FleetWriteErro
     } else {
         FleetWriteError::Database(db_error_text(error))
     }
+}
+
+/// Whether a described database error, from here or from the settling of a
+/// planet, only means that the same work should be done again: a deadlock, a
+/// conflict of transactions or a lock that was not free.
+pub(crate) fn is_transient(error: &str) -> bool {
+    [
+        SqlState::T_R_DEADLOCK_DETECTED,
+        SqlState::T_R_SERIALIZATION_FAILURE,
+        SqlState::LOCK_NOT_AVAILABLE,
+    ]
+    .iter()
+    .any(|state| {
+        let code = state.code();
+        error.contains(&format!("database error {code}:")) || error.contains(&format!("({code})"))
+    })
 }
 
 /// The driver's own text is only "db error". This adds the server's message and

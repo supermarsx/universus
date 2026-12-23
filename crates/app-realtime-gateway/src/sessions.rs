@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use crate::channels::{may_listen, Channel, ChannelError};
 use crate::hub::CloseCause;
 use crate::state::AppState;
-use crate::{auth_failure, session_failure};
+use crate::{auth_failure, require_conditions, session_failure};
 
 const MAX_INBOUND_MESSAGE_BYTES: usize = 16 * 1024;
 const MAX_PROTOCOL_ERRORS: u8 = 3;
@@ -76,7 +76,7 @@ pub(crate) async fn upgrade(
 ) -> Response {
     let (token, user, claims, source) = match authenticate_upgrade(&state, &headers).await {
         Ok(authenticated) => authenticated,
-        Err(rejection) => return session_failure(rejection),
+        Err(refusal) => return refusal,
     };
     if !state.journal_is_live() {
         return auth_failure(
@@ -110,8 +110,9 @@ async fn authenticate_upgrade(
         platform_auth::Claims,
         AuthSource,
     ),
-    platform_auth::SessionRejection,
+    Response,
 > {
+    let unauthenticated = || session_failure(platform_auth::SessionRejection::Unauthenticated);
     let text = |name| {
         headers
             .get(name)
@@ -127,7 +128,7 @@ async fn authenticate_upgrade(
             AuthSource::Cookie,
         ),
     };
-    let token = token.ok_or(platform_auth::SessionRejection::Unauthenticated)?;
+    let token = token.ok_or_else(unauthenticated)?;
     let config = platform_auth::AuthConfig::from_env();
     let accepted = platform_auth::authenticate_session(
         &config,
@@ -135,10 +136,12 @@ async fn authenticate_upgrade(
         token,
         platform_auth::SessionRequirement::default(),
     )
-    .await?;
+    .await
+    .map_err(session_failure)?;
+    require_conditions(accepted.session.as_ref()).map_err(|refusal| refusal.answer)?;
     let user = accepted.user();
     platform_auth::require_role(&user, platform_auth::UserRole::Player)
-        .map_err(|_| platform_auth::SessionRejection::Unauthenticated)?;
+        .map_err(|_| unauthenticated())?;
     Ok((token.to_string(), user, accepted.claims, source))
 }
 
@@ -173,7 +176,14 @@ async fn standing(
                     .satisfies(&platform_auth::SessionRequirement::default())
                     .is_ok() =>
         {
-            Standing::Live
+            match session.missing_condition() {
+                Ok(None) => Standing::Live,
+                Ok(Some(_)) => Standing::Ended,
+                Err(error) => {
+                    tracing::error!(%error, "invalid terms settings");
+                    Standing::Unknown
+                }
+            }
         }
         Ok(Ok(_)) => Standing::Ended,
         Ok(Err(error)) => {
@@ -187,7 +197,8 @@ async fn standing(
     }
 }
 
-/// When to look again because the session runs out by itself.
+/// When to look again because the session, or the time to verify the address,
+/// runs out by itself.
 async fn session_end(state: &AppState, claims: &platform_auth::Claims) -> Option<Instant> {
     let (database, session_id) = (state.database.as_ref()?, claims.sid.as_deref()?);
     let left =

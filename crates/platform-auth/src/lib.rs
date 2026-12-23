@@ -15,17 +15,25 @@ use std::str::FromStr;
 use subtle::ConstantTimeEq;
 
 mod action_token;
+mod bot_routes;
 mod client_address;
+mod client_device;
+mod conditions;
 mod live_session;
 mod permission;
+mod qr;
 mod second_factor;
 mod site_url;
 mod staff_site;
 
 pub use action_token::*;
+pub use bot_routes::*;
 pub use client_address::*;
+pub use client_device::*;
+pub use conditions::*;
 pub use live_session::*;
 pub use permission::*;
+pub use qr::*;
 pub use second_factor::*;
 pub use site_url::*;
 pub use staff_site::*;

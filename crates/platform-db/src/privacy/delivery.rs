@@ -31,8 +31,8 @@ impl Database {
         let digest = Sha256::digest(token.as_bytes());
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
-        let row = transaction
-            .query_opt(
+        let rows = transaction
+            .query(
                 "UPDATE privacy_export_artifacts AS artifact
                  SET download_token_digest = $4, token_issued_at = now(),
                      token_expires_at = LEAST(
@@ -50,7 +50,8 @@ impl Database {
                    AND artifact.purged_at IS NULL
                    AND artifact.downloaded_at IS NULL
                    AND artifact.expires_at > now()
-                 RETURNING EXTRACT(EPOCH FROM artifact.token_expires_at)::BIGINT AS expires_at",
+                 RETURNING artifact.part,
+                    EXTRACT(EPOCH FROM artifact.token_expires_at)::BIGINT AS expires_at",
                 &[
                     &request_id,
                     &universe_id,
@@ -60,8 +61,14 @@ impl Database {
                 ],
             )
             .await
-            .map_err(database_error)?
+            .map_err(database_error)?;
+        let expires_at_unix = rows
+            .iter()
+            .map(|row| row.get("expires_at"))
+            .min()
             .ok_or(PrivacyError::DeliveryDenied)?;
+        let mut parts: Vec<i32> = rows.iter().map(|row| row.get("part")).collect();
+        parts.sort_unstable();
         let delivery_dedupe = format!(
             "privacy-execution:{request_id}:export_delivery_issued:{}",
             encode_hex(&digest[..8])
@@ -81,7 +88,8 @@ impl Database {
         transaction.commit().await.map_err(database_error)?;
         Ok(ExportDeliveryGrant {
             token,
-            expires_at_unix: row.get("expires_at"),
+            expires_at_unix,
+            parts,
         })
     }
 
@@ -93,6 +101,20 @@ impl Database {
         universe_id: i64,
         user_id: i32,
         request_id: i32,
+        token: &str,
+    ) -> Result<ExportDownload, PrivacyError> {
+        self.prepare_export_part(universe_id, user_id, request_id, 1, token)
+            .await
+    }
+
+    /// One file of an export. All files of a grant share its token, and each can
+    /// be downloaded once.
+    pub async fn prepare_export_part(
+        &self,
+        universe_id: i64,
+        user_id: i32,
+        request_id: i32,
+        part: i32,
         token: &str,
     ) -> Result<ExportDownload, PrivacyError> {
         if token.is_empty() || token.len() > 200 {
@@ -109,8 +131,8 @@ impl Database {
                     downloaded_at IS NULL AS not_downloaded,
                     purged_at IS NULL AND expires_at > now() AS artifact_current
                  FROM privacy_export_artifacts
-                 WHERE request_id = $1 AND universe_id = $2 AND user_id = $3",
-                &[&request_id, &universe_id, &user_id],
+                 WHERE request_id = $1 AND universe_id = $2 AND user_id = $3 AND part = $4",
+                &[&request_id, &universe_id, &user_id, &part],
             )
             .await
             .map_err(database_error)?
@@ -155,6 +177,18 @@ impl Database {
         request_id: i32,
         token: &str,
     ) -> Result<(), PrivacyError> {
+        self.finalize_export_part(universe_id, user_id, request_id, 1, token)
+            .await
+    }
+
+    pub async fn finalize_export_part(
+        &self,
+        universe_id: i64,
+        user_id: i32,
+        request_id: i32,
+        part: i32,
+        token: &str,
+    ) -> Result<(), PrivacyError> {
         if token.is_empty() || token.len() > 200 {
             return Err(PrivacyError::DeliveryDenied);
         }
@@ -170,15 +204,24 @@ impl Database {
                    AND downloaded_at IS NULL
                    AND download_token_digest = $4
                    AND token_expires_at > now()
-                   AND purged_at IS NULL AND expires_at > now()",
-                &[&request_id, &universe_id, &user_id, &candidate.as_slice()],
+                   AND purged_at IS NULL AND expires_at > now() AND part = $5",
+                &[
+                    &request_id,
+                    &universe_id,
+                    &user_id,
+                    &candidate.as_slice(),
+                    &part,
+                ],
             )
             .await
             .map_err(database_error)?;
         if consumed != 1 {
             return Err(PrivacyError::DeliveryDenied);
         }
-        let consume_dedupe = format!("privacy-execution:{request_id}:export_consumed");
+        let consume_dedupe = match part {
+            1 => format!("privacy-execution:{request_id}:export_consumed"),
+            _ => format!("privacy-execution:{request_id}:export_consumed:{part}"),
+        };
         transaction
             .execute(
                 "INSERT INTO privacy_execution_events (

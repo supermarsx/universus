@@ -103,6 +103,9 @@
         : allowed ? t('ads.consent.granted', { date: formatDateTime(consent.answeredAt * 1000) })
         : consent.status === 'refused' ? t('ads.consent.refused') : t('ads.consent.none');
       const companies = consent.networks.map((network) => `<li>${escapeHtml(t('ads.consent.company', { name: network.name, hosts: network.hosts.join(', ') }))} <a href="${escapeHtml(network.privacyUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('ads.consent.privacy'))}<span class="sr-only"> ${escapeHtml(network.name)}. ${escapeHtml(t('ads.new_tab'))}</span></a></li>`).join('');
+      const asked = companies
+        ? `<p>${escapeHtml(t('ads.consent.what'))}</p><div><h3>${escapeHtml(t('ads.consent.companies'))}</h3><ul>${companies}</ul></div>`
+        : `<p>${escapeHtml(t('ads.consent.no_companies'))}</p>`;
       // Both answers are one press away and look the same.
       const answer = (allow, text) => `<button type="button" class="secondary" data-ad-allow="${allow}">${escapeHtml(text)}</button>`;
       const buttons = [
@@ -110,7 +113,7 @@
         isOpen && consent.status === 'none' ? answer(false, t('ads.consent.refuse')) : '',
         isOpen && !allowed ? answer(true, t('ads.consent.allow', { age: consent.adultAge })) : ''
       ].join('');
-      target.innerHTML = `<div class="ad-consent">${isOpen || allowed ? `<p>${escapeHtml(t('ads.consent.what'))}</p><div><h3>${escapeHtml(t('ads.consent.companies'))}</h3><ul>${companies}</ul></div><p>${escapeHtml(t('ads.consent.where'))}</p>` : ''}<p>${escapeHtml(state)}</p><div class="button-row">${buttons}</div><p class="form-feedback" role="status" tabindex="-1"></p></div>`;
+      target.innerHTML = `<div class="ad-consent">${isOpen || allowed ? `${asked}<p>${escapeHtml(t('ads.consent.where'))}</p>` : ''}<p>${escapeHtml(state)}</p><div class="button-row">${buttons}</div><p class="form-feedback" role="status" tabindex="-1"></p></div>`;
       const status = $('[role="status"]', target);
       status.textContent = message;
       if (message) status.focus({ preventScroll: true });

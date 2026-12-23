@@ -803,7 +803,7 @@ async fn msg_007_names_alliances_and_circulars() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_erased_account_leaves_no_messages_or_blocks() {
+async fn an_erased_account_leaves_only_what_others_received() {
     let world = World::new().await;
     let (anna, ben) = (world.player("Anna").await, world.player("Ben").await);
     let id = world.send(anna, "Ben", "k1").await;
@@ -820,17 +820,22 @@ async fn an_erased_account_leaves_no_messages_or_blocks() {
             .unwrap();
     }
     world.erase(anna).await;
-    for table in ["messages", "player_blocks", "moderation_case_messages"] {
-        let sql = format!("SELECT COUNT(*) FROM {table}");
-        assert_eq!(world.number(&sql).await, 0, "{table}");
-    }
+    assert_eq!(world.number("SELECT COUNT(*) FROM player_blocks").await, 0);
+    // What she wrote stays with him, without her name; what he wrote to her is gone.
+    assert_eq!(world.ids(ben, MessageBox::Inbox).await, [id]);
+    assert!(world.ids(ben, MessageBox::Outbox).await.is_empty());
+    assert_eq!(world.number("SELECT COUNT(*) FROM messages").await, 1);
+    let kept = database.open_player_message(ben, id).await.unwrap();
+    assert_eq!(kept.other.unwrap().username, None);
     assert_eq!(
         world
             .number("SELECT COUNT(*) FROM moderation_reports WHERE note IS NOT NULL")
             .await,
         0
     );
-    assert!(world.open_case(case).await.unwrap().messages.is_empty());
+    let opened = world.open_case(case).await.unwrap();
+    assert_eq!(opened.messages.len(), 1);
+    assert!(!format!("{opened:?}").contains("Anna"), "{opened:?}");
 }
 
 #[tokio::test]

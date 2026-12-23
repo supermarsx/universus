@@ -181,9 +181,13 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_opt(
-                "SELECT CEIL(EXTRACT(EPOCH FROM expires_at - now()))::BIGINT AS seconds
-                 FROM auth_sessions
-                 WHERE session_id = $1 AND revoked_at IS NULL AND expires_at > now()",
+                "SELECT CEIL(EXTRACT(EPOCH FROM LEAST(
+                            session.expires_at,
+                            CASE WHEN NOT users.email_verified THEN users.verification_due_at END
+                        ) - now()))::BIGINT AS seconds
+                 FROM auth_sessions AS session JOIN users ON users.id = session.user_id
+                 WHERE session.session_id = $1 AND session.revoked_at IS NULL
+                   AND session.expires_at > now()",
                 &[&session_id],
             )
             .await

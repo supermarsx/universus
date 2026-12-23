@@ -102,6 +102,13 @@
       },
       show: (field, value) => formatDateTime(value * 1000)
     },
+    /** A day of the calendar as `YYYY-MM-DD`, from `min` to `max`. */
+    day: {
+      input: (field, value, attributes) => `<input ${attributes} type="date" value="${escapeHtml(value ?? '')}">`,
+      read: (field, input) => input.value || null,
+      problem: (field, input, value) => value && (value < field.min || value > field.max) ? t('configuration.field.day', { min: showDay(field.min), max: showDay(field.max) }) : '',
+      show: (field, value) => showDay(value)
+    },
     lines: {
       input: (field, value, attributes) => `<textarea ${attributes} rows="${field.rows || 3}" spellcheck="false">${escapeHtml((value || []).join('\n'))}</textarea>`,
       read: (field, input) => [...new Set(input.value.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean))],
@@ -166,7 +173,7 @@
   function wireRows(node, fields) {
     node.addEventListener('change', (event) => {
       for (const { name, onlyIf } of fields) {
-        if (onlyIf?.[0] === event.target.name) $(`[name="${name}"]`, node).closest('.field').hidden = event.target.value !== onlyIf[1];
+        if (onlyIf?.[0] === event.target.name) $(`.field:has(> [name="${name}"])`, node).hidden = event.target.value !== onlyIf[1];
       }
     });
     node.addEventListener('click', (event) => {
@@ -192,6 +199,9 @@
     const { show } = FIELD_TYPES[field.type || 'text'];
     return show ? show(field, value) : String(value);
   }
+
+  /** `YYYY-MM-DD` as people write it. Noon is the same day in every zone. */
+  const showDay = (day) => new Intl.DateTimeFormat(language, { dateStyle: 'medium' }).format(new Date(`${day}T12:00:00`));
 
   function fieldHtml(field, value, prefix) {
     const id = `${prefix}-${field.name}`;
@@ -247,12 +257,13 @@
    * - `seen`: the revision the page was built on.
    * - `shard`: the headers of `shardOf`.
    * - `reasonCodes`: `[code, label]`s, where the route takes no free text.
+   * - `reasonLength(values)`: how many characters the route wants at least.
    * - `current()`: reads the values anew, to show them after a conflict.
    * - `wrong(error)`: the name of the field that an error code belongs to.
    *
    * Resolves to the answer of the API, or `null` if nothing was changed.
    */
-  function openEditor({ title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null }) {
+  function openEditor({ title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, reasonLength = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null }) {
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.className = 'editor';
@@ -278,6 +289,11 @@
         const changes = [...(rows || []), ...fields.filter((field) => isNew ? !field.onlyIf || isAsked(field, chosen) : !same(values[field.name], chosen[field.name]))
           .map((field) => isNew ? [field.label, showValue(field, chosen[field.name])] : [field.label, showValue(field, values[field.name]), showValue(field, chosen[field.name])])];
         if (!changes.length) return false;
+        if (reasonLength) {
+          const least = reasonLength(chosen);
+          $('#edit-reason', review).minLength = least;
+          $('#edit-reason-hint', review).textContent = t('configuration.reason_length', { count: least });
+        }
         const headings = isNew && !rows
           ? [t('configuration.compare.what'), t('configuration.compare.value')]
           : [t('configuration.compare.what'), t('configuration.compare.old'), t('configuration.compare.new')];
@@ -352,7 +368,8 @@
             if (error.status && error.status < 500) commandId = null;
             const input = edit && document.getElementById(`edit-${wrong(error)}`);
             if (!input) throw Object.prototype.hasOwnProperty.call(texts, `shell.error.${error.code}`) || !error.status || error.status >= 500 ? error : new Error(t('configuration.refused', { code: pretty(error.code) }));
-            showStep(edit);
+            // The reason stands in the second step.
+            showStep(edit.contains(input) ? edit : review);
             fieldError(input, Object.prototype.hasOwnProperty.call(texts, `shell.error.${error.code}`) ? error.message : t('configuration.field.refused'));
             input.focus();
             return;

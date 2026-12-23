@@ -31,7 +31,7 @@ use serde_json::Value;
 use crate::accounts::{AccountRepository, ChosenShard};
 use crate::auth_guard::{refusal, BearerToken};
 use crate::response::{not_found, service_unavailable, success, unauthorized, Rejection};
-use crate::routes::staff_view::OPEN_PATH;
+use crate::routes::staff_view::{END_PATH, OPEN_PATH};
 use crate::routes::universe::check_universe_is_playable;
 use crate::state::AppState;
 
@@ -79,7 +79,7 @@ pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Res
         use_database(&mut request, Some(router.directory().clone()));
         return next.run(request).await;
     }
-    if path == OPEN_PATH {
+    if path == OPEN_PATH || path == END_PATH {
         // Its body names the universe, and the handler finds the shard.
         use_database(&mut request, None);
         return next.run(request).await;

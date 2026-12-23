@@ -2,7 +2,7 @@
 
 use deadpool_postgres::Transaction;
 use platform_auth::Permission;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::access::held_roles;
 use super::audit_log::{insert_entry, AuditEntry};
@@ -14,8 +14,18 @@ use crate::Database;
 /// action never runs on a permission that is being taken away.
 const STAFF_RBAC_LOCK: i64 = 7_614_882_137;
 
-/// Actions that change nothing but the audit log.
-const SEARCHES: &[&str] = &["chat.search"];
+/// What a token may do without a second person: a search that is an action only
+/// to be on record, and changes that harm nobody. Never a destructive one.
+const AT_ONCE: &[&str] = &["chat.search", "case.assign", "case.note", "fleet.retry"];
+
+/// What no token does, not even with an approval (MCP-012).
+const NEVER_BY_TOKEN: &[Permission] = &[
+    Permission::AdminManage,
+    Permission::SecurityManage,
+    Permission::PaymentsRefund,
+    Permission::UserImpersonate,
+    Permission::McpApprove,
+];
 
 /// Who acts. The guard of the admin API builds it; handlers pass it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,17 +41,31 @@ enum Identity {
         session_id: String,
         address: Option<String>,
     },
-    /// Through the MCP server. It has no session and changes nothing.
+    /// Through the MCP server, without a session.
     Mcp {
         user_id: i32,
         token_id: i64,
         address: Option<String>,
+        purpose: Purpose,
     },
     Host,
     /// An automatic rule, not a person.
     Rule,
     /// The groups of a sign-in provider.
     Provider,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Purpose {
+    /// Reading, and what is in [`AT_ONCE`].
+    AtOnce,
+    /// Does a change to see what comes of it, and undoes it.
+    Rehearsal,
+    /// Somebody else looked at the request and wants it done.
+    Approved {
+        approval_id: i64,
+        by: Box<StaffActor>,
+    },
 }
 
 impl StaffActor {
@@ -63,15 +87,76 @@ impl StaffActor {
         self
     }
 
-    /// The holder of a staff MCP token, for reading only.
+    /// The holder of a staff MCP token. Changes nothing but what is harmless.
     pub fn mcp(user_id: i32, token_id: i64, address: Option<String>) -> Self {
         Self {
             identity: Identity::Mcp {
                 user_id,
                 token_id,
                 address,
+                purpose: Purpose::AtOnce,
             },
             seen: None,
+        }
+    }
+
+    fn mcp_for(&self, purpose: Purpose) -> Option<Self> {
+        match &self.identity {
+            Identity::Mcp {
+                user_id,
+                token_id,
+                address,
+                ..
+            } => Some(Self {
+                identity: Identity::Mcp {
+                    user_id: *user_id,
+                    token_id: *token_id,
+                    address: address.clone(),
+                    purpose,
+                },
+                seen: self.seen.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The same token, to find out what a change would do. `staff_change` then
+    /// answers with the change and undoes it. `None` for any other actor.
+    pub fn rehearsing(&self) -> Option<Self> {
+        self.mcp_for(Purpose::Rehearsal)
+    }
+
+    /// The same token, for one request that `by` approves. Both must have the
+    /// rights when the change runs. `None` for any other actor.
+    pub fn approved(&self, approval_id: i64, by: Self) -> Option<Self> {
+        self.mcp_for(Purpose::Approved {
+            approval_id,
+            by: Box::new(by),
+        })
+    }
+
+    pub fn is_mcp(&self) -> bool {
+        matches!(self.identity, Identity::Mcp { .. })
+    }
+
+    pub fn is_rehearsal(&self) -> bool {
+        matches!(
+            self.identity,
+            Identity::Mcp {
+                purpose: Purpose::Rehearsal,
+                ..
+            }
+        )
+    }
+
+    /// The request this actor may carry out, and who approves it.
+    pub fn approval(&self) -> Option<(i64, &Self)> {
+        match &self.identity {
+            Identity::Mcp {
+                purpose: Purpose::Approved { approval_id, by },
+                ..
+            } => Some((*approval_id, by)),
+            _ => None,
         }
     }
 
@@ -243,6 +328,15 @@ pub struct StaffAction<'a> {
     actor: &'a StaffActor,
     roles: Vec<String>,
     spec: StaffActionSpec,
+    /// Of an approved request, for the person who asked.
+    answer: Option<Value>,
+}
+
+/// What a person may do now in the open admin session they act with.
+struct Standing {
+    allowed: bool,
+    proved: bool,
+    roles: Vec<String>,
 }
 
 impl<'a> StaffAction<'a> {
@@ -289,6 +383,7 @@ impl<'a> StaffAction<'a> {
             actor,
             roles: Vec::new(),
             spec,
+            answer: None,
         };
         match action.check().await {
             Ok(()) => Ok(action),
@@ -302,59 +397,15 @@ impl<'a> StaffAction<'a> {
             self.check_mcp_token(token_id).await?;
         }
         if let (Some(user_id), Some(session_id)) = (self.actor.user_id(), self.actor.session_id()) {
-            let row = self
-                .transaction
-                .query_opt(
-                    "SELECT staff_can(session.user_id, $3, $4) AS allowed,
-                            LEAST(session.authenticated_at, session.second_factor_at)
-                                >= now() - make_interval(secs => settings.step_up_seconds)
-                                AND session.second_factor_at IS NOT NULL AS proved,
-                            ARRAY(SELECT roles.name::TEXT FROM staff_role_grants AS held
-                                  JOIN roles ON roles.id = held.role_id
-                                  WHERE held.user_id = session.user_id
-                                    AND (held.expires_at IS NULL OR held.expires_at > now())
-                                  ORDER BY 1) AS roles
-                     FROM auth_sessions AS session
-                     CROSS JOIN staff_security_settings AS settings
-                     WHERE session.session_id = $1 AND session.user_id = $2
-                       AND session.revoked_at IS NULL AND session.expires_at > now()
-                       AND staff_session_is_open(session.session_id)",
-                    &[
-                        &session_id,
-                        &user_id,
-                        &self.spec.target.universe_id,
-                        &self.spec.permission.as_str(),
-                    ],
-                )
-                .await?
-                .ok_or(StaffError::SessionRequired)?;
-            self.roles = row.get("roles");
-            if !row.get::<_, bool>("allowed") {
+            let standing = self.standing(user_id, session_id).await?;
+            self.roles = standing.roles;
+            if !standing.allowed {
                 return Err(StaffError::PermissionDenied);
             }
-            if self.spec.destructive && row.get::<_, Option<bool>>("proved") != Some(true) {
+            if self.spec.destructive && !standing.proved {
                 return Err(StaffError::StepUpRequired);
             }
-            if self.spec.target.player_id == Some(user_id) {
-                return Err(StaffError::OwnAccount);
-            }
-            // Roles have their own rule: nobody gives or takes what they do not hold.
-            if let (Some(player_id), true) = (
-                self.spec.target.player_id,
-                self.spec.target.kind != STAFF_KIND,
-            ) {
-                let above: bool = self
-                    .transaction
-                    .query_one(
-                        "SELECT staff_outranks($1, $2, $3) AS above",
-                        &[&user_id, &player_id, &self.spec.target.universe_id],
-                    )
-                    .await?
-                    .get("above");
-                if !above {
-                    return Err(StaffError::Outranked);
-                }
-            }
+            self.check_rank(user_id).await?;
         }
         match &self.spec.reason {
             None if self.spec.destructive => Err(StaffError::Invalid("reason_required")),
@@ -365,35 +416,163 @@ impl<'a> StaffAction<'a> {
         }
     }
 
-    /// A token changes nothing, which needs an open admin session. It gets no
-    /// further than the searches that are actions only to be on record.
-    async fn check_mcp_token(&mut self, token_id: i64) -> Result<(), StaffError> {
-        let user_id = self.actor.user_id().ok_or(StaffError::SessionRequired)?;
-        if !SEARCHES.contains(&self.spec.name) || self.spec.destructive {
-            return Err(StaffError::SessionRequired);
-        }
-        usable_staff_token(&*self.transaction, token_id, user_id, self.actor.address())
-            .await?
-            .filter(|token| token.address_allowed)
-            .ok_or(StaffError::SessionRequired)?;
-        self.roles = held_roles(&*self.transaction, user_id).await?;
-        let allowed: bool = self
+    async fn standing(&self, user_id: i32, session_id: &str) -> Result<Standing, StaffError> {
+        let row = self
             .transaction
-            .query_one(
-                "SELECT staff_can($1, $2, $3) AS allowed",
+            .query_opt(
+                "SELECT staff_can(session.user_id, $3, $4) AS allowed,
+                        LEAST(session.authenticated_at, session.second_factor_at)
+                            >= now() - make_interval(secs => settings.step_up_seconds)
+                            AND session.second_factor_at IS NOT NULL AS proved,
+                        ARRAY(SELECT roles.name::TEXT FROM staff_role_grants AS held
+                              JOIN roles ON roles.id = held.role_id
+                              WHERE held.user_id = session.user_id
+                                AND (held.expires_at IS NULL OR held.expires_at > now())
+                              ORDER BY 1) AS roles
+                 FROM auth_sessions AS session
+                 CROSS JOIN staff_security_settings AS settings
+                 WHERE session.session_id = $1 AND session.user_id = $2
+                   AND session.revoked_at IS NULL AND session.expires_at > now()
+                   AND staff_session_is_open(session.session_id)",
                 &[
+                    &session_id,
                     &user_id,
                     &self.spec.target.universe_id,
                     &self.spec.permission.as_str(),
                 ],
             )
             .await?
-            .get("allowed");
-        if allowed {
+            .ok_or(StaffError::SessionRequired)?;
+        Ok(Standing {
+            allowed: row.get("allowed"),
+            proved: row.get::<_, Option<bool>>("proved") == Some(true),
+            roles: row.get("roles"),
+        })
+    }
+
+    /// Nobody acts on their own account, or on staff who are not below them.
+    async fn check_rank(&self, user_id: i32) -> Result<(), StaffError> {
+        let Some(player_id) = self.spec.target.player_id else {
+            return Ok(());
+        };
+        if player_id == user_id {
+            return Err(StaffError::OwnAccount);
+        }
+        // Roles have their own rule: nobody gives or takes what they do not hold.
+        if self.spec.target.kind == STAFF_KIND {
+            return Ok(());
+        }
+        let above: bool = self
+            .transaction
+            .query_one(
+                "SELECT staff_outranks($1, $2, $3) AS above",
+                &[&user_id, &player_id, &self.spec.target.universe_id],
+            )
+            .await?
+            .get("above");
+        if above {
             Ok(())
         } else {
-            Err(StaffError::PermissionDenied)
+            Err(StaffError::Outranked)
         }
+    }
+
+    async fn can(&self, user_id: i32, permission: Permission) -> Result<bool, StaffError> {
+        Ok(self
+            .transaction
+            .query_one(
+                "SELECT staff_can($1, $2, $3) AS allowed",
+                &[
+                    &user_id,
+                    &self.spec.target.universe_id,
+                    &permission.as_str(),
+                ],
+            )
+            .await?
+            .get("allowed"))
+    }
+
+    /// A token acts with the rights its owner has now. Alone it only does what
+    /// is harmless; anything else needs a second person, who is checked too.
+    async fn check_mcp_token(&mut self, token_id: i64) -> Result<(), StaffError> {
+        let user_id = self.actor.user_id().ok_or(StaffError::SessionRequired)?;
+        let approval = self.actor.approval();
+        let alone = approval.is_none() && !self.actor.is_rehearsal();
+        if alone && (self.spec.destructive || !AT_ONCE.contains(&self.spec.name)) {
+            return Err(StaffError::SessionRequired);
+        }
+        if NEVER_BY_TOKEN.contains(&self.spec.permission) {
+            return Err(StaffError::PermissionDenied);
+        }
+        if let Some((approval_id, by)) = approval {
+            self.check_approval(approval_id, user_id, by).await?;
+        }
+        // The person who approves cannot do anything about this one.
+        let lost = |refusal| match approval {
+            Some(_) => StaffError::Conflict("requester_lost_access"),
+            None => refusal,
+        };
+        usable_staff_token(&*self.transaction, token_id, user_id, self.actor.address())
+            .await?
+            .filter(|token| token.address_allowed)
+            .ok_or(lost(StaffError::SessionRequired))?;
+        self.roles = held_roles(&*self.transaction, user_id).await?;
+        if !self.can(user_id, self.spec.permission).await? {
+            return Err(lost(StaffError::PermissionDenied));
+        }
+        match self.check_rank(user_id).await {
+            Err(refusal @ (StaffError::OwnAccount | StaffError::Outranked)) => Err(lost(refusal)),
+            result => result,
+        }
+    }
+
+    /// Keeps the request locked until the change is done, so that it is done
+    /// once, and looks at the person who approves it.
+    async fn check_approval(
+        &self,
+        approval_id: i64,
+        user_id: i32,
+        by: &StaffActor,
+    ) -> Result<(), StaffError> {
+        let row = self
+            .transaction
+            .query_opt(
+                "SELECT status, user_id FROM mcp_approvals WHERE id = $1 FOR UPDATE",
+                &[&approval_id],
+            )
+            .await?
+            .filter(|row| row.get::<_, i32>("user_id") == user_id)
+            .ok_or(StaffError::NotFound)?;
+        if row.get::<_, &str>("status") != "waiting" {
+            return Err(StaffError::Conflict("approval_done"));
+        }
+        // Only now, because the lock may have taken a while.
+        let expired: bool = self
+            .transaction
+            .query_one(
+                "SELECT expires_at <= clock_timestamp() AS expired
+                 FROM mcp_approvals WHERE id = $1",
+                &[&approval_id],
+            )
+            .await?
+            .get("expired");
+        if expired {
+            return Err(StaffError::Conflict("approval_expired"));
+        }
+        let (Some(approver), Some(session_id)) = (by.user_id(), by.session_id()) else {
+            return Err(StaffError::SessionRequired);
+        };
+        if approver == user_id {
+            return Err(StaffError::Conflict("own_request"));
+        }
+        let standing = self.standing(approver, session_id).await?;
+        if !standing.allowed || !self.can(approver, Permission::McpApprove).await? {
+            return Err(StaffError::PermissionDenied);
+        }
+        if !standing.proved {
+            return Err(StaffError::StepUpRequired);
+        }
+        self.check_rank(approver).await
     }
 
     pub fn transaction(&self) -> &Transaction<'a> {
@@ -405,6 +584,25 @@ impl<'a> StaffAction<'a> {
         self.spec.target.id = id.to_string();
     }
 
+    /// What an approved request answers, for the person who asked.
+    pub(crate) fn set_answer(&mut self, answer: Value) {
+        self.answer = Some(answer);
+    }
+
+    /// The target as staff see it before they approve.
+    pub(crate) fn described(&self) -> Value {
+        let target = &self.spec.target;
+        json!({
+            "action": self.spec.name,
+            "target": {
+                "kind": target.kind,
+                "id": target.id,
+                "universeId": target.universe_id,
+                "playerId": target.player_id,
+            },
+        })
+    }
+
     /// Writes the audit entry and commits it together with the change.
     ///
     /// Put account numbers into the states, not names or addresses. Fields
@@ -414,10 +612,17 @@ impl<'a> StaffAction<'a> {
         before: Option<Value>,
         after: Option<Value>,
     ) -> Result<(), StaffError> {
+        if self.actor.is_rehearsal() {
+            // Dropping the transaction undoes everything.
+            return Err(StaffError::SessionRequired);
+        }
         if self.changed_meanwhile().await? {
             return Err(self.refuse(StaffError::Conflict("changed_meanwhile")).await);
         }
         self.write(before, after, None).await?;
+        if let Some((approval_id, by)) = self.actor.approval() {
+            self.close_approval(approval_id, by).await?;
+        }
         Ok(self.transaction.commit().await?)
     }
 
@@ -454,6 +659,41 @@ impl<'a> StaffAction<'a> {
             .get("changed"))
     }
 
+    async fn close_approval(&self, approval_id: i64, by: &StaffActor) -> Result<(), StaffError> {
+        let approver = by.user_id().ok_or(StaffError::SessionRequired)?;
+        let closed = self
+            .transaction
+            .execute(
+                "UPDATE mcp_approvals
+                 SET status = 'done', decided_by = $2, decided_at = clock_timestamp(), answer = $3
+                 WHERE id = $1 AND status = 'waiting'",
+                &[&approval_id, &approver, &self.answer],
+            )
+            .await?;
+        if closed != 1 {
+            return Err(StaffError::Conflict("approval_done"));
+        }
+        insert_entry(
+            &*self.transaction,
+            AuditEntry {
+                actor: by,
+                roles: &held_roles(&*self.transaction, approver).await?,
+                action: "mcp.approval_approved",
+                target_type: "mcp_approval",
+                target_id: &approval_id.to_string(),
+                universe_id: self.spec.target.universe_id,
+                reason: None,
+                before: None,
+                after: Some(json!({
+                    "action": self.spec.name,
+                    "requestedBy": self.actor.user_id(),
+                })),
+                refusal: None,
+            },
+        )
+        .await
+    }
+
     /// Undoes everything, puts the refusal on record and returns it.
     pub async fn refuse(self, error: StaffError) -> StaffError {
         let recorded = async {
@@ -473,6 +713,19 @@ impl<'a> StaffAction<'a> {
         after: Option<Value>,
         refusal: Option<&str>,
     ) -> Result<(), StaffError> {
+        let after = match self.actor.approval() {
+            None => after,
+            Some((approval_id, by)) => {
+                let mut state = match after {
+                    Some(Value::Object(state)) => state,
+                    None => serde_json::Map::new(),
+                    Some(other) => serde_json::Map::from_iter([("state".to_string(), other)]),
+                };
+                state.insert("approvalId".to_string(), json!(approval_id));
+                state.insert("approvedBy".to_string(), json!(by.user_id()));
+                Some(Value::Object(state))
+            }
+        };
         insert_entry(
             &*self.transaction,
             AuditEntry {

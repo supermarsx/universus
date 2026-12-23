@@ -26,7 +26,9 @@ use serde_json::{json, Value};
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
+use crate::response::{
+    bad_request, conflict, not_found, refused, service_unavailable, success, Rejection,
+};
 
 const UNAVAILABLE: &str = "Alliances are unavailable";
 
@@ -235,11 +237,7 @@ fn caller(
 }
 
 fn forbidden(message: &str) -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(json!({ "success": false, "error": message })),
-    )
-        .into_response()
+    refused(StatusCode::FORBIDDEN, message)
 }
 
 fn refuse(error: AllianceError) -> Rejection {
@@ -248,6 +246,8 @@ fn refuse(error: AllianceError) -> Rejection {
         AllianceError::NotFound(_) | AllianceError::NotMember => not_found(&message),
         AllianceError::Forbidden(_) => forbidden(&message),
         AllianceError::Invalid(_) => bad_request(&message),
+        AllianceError::UniverseMerging(merge) => super::universe::merging_refusal(&merge, &message),
+        AllianceError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         AllianceError::Conflict(_)
         | AllianceError::InsufficientResources
         | AllianceError::LimitReached { .. } => conflict(&message),

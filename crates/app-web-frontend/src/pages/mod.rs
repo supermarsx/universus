@@ -53,6 +53,13 @@ pub(crate) fn routes() -> &'static [RouteEntry] {
 }
 
 /// Generate contextual body HTML for each page type.
+/// A page that the script named by `view` fills.
+pub(crate) fn view(view: &str) -> String {
+    format!(
+        r#"<div data-view="{view}"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{gameplay.loading}}}}</div></div>"#
+    )
+}
+
 pub(crate) fn page_body_for(title: &str) -> String {
     public::body_for(title)
         .or_else(|| gameplay::body_for(title))

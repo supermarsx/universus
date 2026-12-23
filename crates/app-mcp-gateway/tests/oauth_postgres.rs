@@ -319,7 +319,10 @@ async fn the_official_client_goes_the_whole_way() {
         data(&client, "list_planets", json!({})).await;
         assert_eq!(
             names(&client).await.len(),
-            platform_mcp::tools_of(platform_policy::Server::Player).count()
+            // The first policy allows reading only.
+            platform_mcp::tools_of(platform_policy::Server::Player)
+                .filter(|tool| !tool.writes)
+                .count()
         );
 
         // The player sees it among the tokens and ends it there.

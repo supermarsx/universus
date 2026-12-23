@@ -457,7 +457,7 @@
         list.innerHTML = `${missingShards(unavailableShards)}${dataTable({ caption: t('configuration.mcp.calls_caption'), rows: calls, empty: t('configuration.mcp.no_calls'), columns: [
           { label: t('configuration.when'), value: (call) => when(call.occurredAtUnix) },
           { label: t('configuration.who'), value: (call) => call.username || (call.userId ? `#${call.userId}` : '–') },
-          { label: t('configuration.mcp.tool'), html: (call) => `<code>${escapeHtml(call.tool || '–')}</code><span class="row-note">${escapeHtml(call.client || '')}</span>` },
+          { label: t('configuration.mcp.tool'), html: (call) => `<code class="tool-name">${escapeHtml(call.tool || '–').replaceAll('_', '_<wbr>')}</code><span class="row-note">${escapeHtml(call.client || '')}</span>` },
           { label: t('configuration.mcp.decision'), html: (call) => `${statusChip(wordFor('configuration.mcp.decision', call.decision), { allow: 'good', deny: 'danger' }[call.decision] || 'warn')}<span class="row-note">${escapeHtml([wordFor('configuration.mcp.reason', call.reason || ''), call.rule].filter(Boolean).join(', '))}</span>` },
           { label: t('configuration.mcp.result'), html: (call) => `${escapeHtml(call.result === 'waiting' ? t('configuration.mcp.result.waiting') : call.result ? pretty(call.result) : '–')}${call.approvalId ? `<span class="row-note">${escapeHtml(t('configuration.mcp.request_number', { id: call.approvalId }))}</span>` : ''}` },
           { label: t('configuration.mcp.version'), number: true, value: (call) => call.policyVersion ? String(call.policyVersion) : '–' }
@@ -528,6 +528,10 @@
 
   const RULE_MODES = ['off', 'observe', 'active'];
   const RULE_ACTIONS = ['note', 'flag', 'temporary_ban', 'permanent_ban'];
+  /** Only a rhythm that no person has can ban unseen. Everything else needs a
+      person to confirm it, or is there for one action alone. */
+  const RULE_CHOICES = { automation: RULE_ACTIONS, repeated_notes: ['flag'], repeated_violations: ['temporary_ban'], repeated_bans: ['permanent_ban'] };
+  const ruleChoices = (key) => RULE_CHOICES[key] || ['note', 'flag'];
   const MODE_TONES = { active: 'good', observe: 'info', off: '' };
   const readRules = () => staffApi('/api/admin/anticheat/rules');
   const ruleName = (key) => wordFor('configuration.anticheat.rule', key);
@@ -537,13 +541,14 @@
     { name: 'trials', title: t('configuration.anticheat.trials'), needs: ['reports:read'], load: showTrials }
   ]));
 
-  const cheatFields = (entry) => [
+  /** `ever`: also what older versions of the rule may hold. */
+  const cheatFields = (entry, ever = false) => [
     { name: 'mode', label: t('configuration.anticheat.mode'), type: 'choice', options: RULE_MODES.map((mode) => [mode, t(`configuration.anticheat.mode.${mode}`)]), hint: t('configuration.anticheat.mode_hint') },
-    { name: 'action', label: t('configuration.anticheat.action'), type: 'choice', options: RULE_ACTIONS.map((action) => [action, t(`configuration.anticheat.action.${action}`)]) },
-    { name: 'banHours', label: t('configuration.anticheat.ban_hours'), type: 'whole', min: 1, max: 8760, optional: true, hint: t('configuration.anticheat.ban_hint') },
+    { name: 'action', label: t('configuration.anticheat.action'), type: 'choice', options: (ever ? RULE_ACTIONS : ruleChoices(entry.rule.key)).map((action) => [action, t(`configuration.anticheat.action.${action}`)]), hint: RULE_CHOICES[entry.rule.key] ? '' : t('configuration.anticheat.no_ban_hint') },
+    ...(ever || ruleChoices(entry.rule.key).includes('temporary_ban') ? [{ name: 'banHours', label: t('configuration.anticheat.ban_hours'), type: 'whole', min: 1, max: 8760, optional: true, hint: t('configuration.anticheat.ban_hint') }] : []),
     { name: 'severity', label: t('configuration.anticheat.severity'), type: 'whole', min: 1, max: 5, hint: t('configuration.anticheat.severity_hint') },
     { name: 'windowHours', label: t('configuration.anticheat.window'), type: 'whole', min: 1, max: 4320, hint: t('configuration.anticheat.window_hint') },
-    ...(entry.canBeStrong ? [{ name: 'strongEvidence', label: t('configuration.anticheat.strong'), type: 'check', hint: t('configuration.anticheat.strong_hint') }] : []),
+    ...(ever || entry.canBeStrong ? [{ name: 'strongEvidence', label: t('configuration.anticheat.strong'), type: 'check', hint: t('configuration.anticheat.strong_hint') }] : []),
     ...entry.params.map((param) => ({ name: `param_${param.name}`, label: wordFor('configuration.anticheat.param', param.name), type: 'whole', min: param.min, max: param.max, hint: t('configuration.anticheat.param_hint', { min: param.min, max: param.max, value: param.default }) }))
   ];
   const cheatValues = (rule) => ({ mode: rule.mode, action: rule.action, banHours: rule.banHours ?? null, severity: rule.severity, windowHours: rule.windowHours, strongEvidence: rule.strongEvidence, ...Object.fromEntries(Object.entries(rule.params).map(([name, value]) => [`param_${name}`, value])) });
@@ -572,18 +577,18 @@
           return changeSomething({
             title: ruleName(key), seen, command: true, reload, fields: cheatFields(entry), values: cheatValues(entry.rule),
             request: (values) => ({ path: `/api/admin/anticheat/rules/${key}`, method: 'PUT', body: {
-              expectedVersion: base, mode: values.mode, action: values.action, severity: values.severity, windowHours: values.windowHours, banHours: values.banHours,
+              expectedVersion: base, mode: values.mode, action: values.action, severity: values.severity, windowHours: values.windowHours, banHours: values.banHours ?? null,
               strongEvidence: values.strongEvidence ?? false, params: Object.fromEntries(entry.params.map(({ name }) => [name, values[`param_${name}`]]))
             } }),
             current: async () => { const { rule } = (await readRules()).rules.find((one) => one.rule.key === key); base = rule.version; return cheatValues(rule); },
-            wrong: (error) => ({ window_hours: 'windowHours', ban_hours: 'banHours', strong_evidence: 'strongEvidence' }[error.code] || error.code)
+            wrong: (error) => ({ window_hours: 'windowHours', ban_hours: 'banHours', strong_evidence: 'strongEvidence', needs_confirmation: 'action' }[error.code] || error.code)
           });
         },
         reset: (key) => {
           const entry = find(key);
           let base = entry.rule.version;
           const [now, usual] = [cheatValues(entry.rule), cheatValues(entry.default)];
-          const fields = cheatFields(entry);
+          const fields = cheatFields(entry, true);
           return changeSomething({
             title: `${t('configuration.settings.use_default')}: ${ruleName(key)}`, seen, command: true, reload,
             rows: fields.filter(({ name }) => !same(now[name], usual[name])).map((field) => [field.label, showValue(field, now[field.name]), showValue(field, usual[field.name])]),
@@ -596,7 +601,7 @@
           let versions;
           try { ({ versions } = await staffApi(`/api/admin/anticheat/rules/${key}/history`)); }
           catch (error) { return notify({ tone: 'danger', text: error.message }); }
-          const fields = cheatFields(entry);
+          const fields = cheatFields(entry, true);
           const changed = (index) => {
             const now = versions[index].rule;
             const old = versions[index + 1]?.rule || entry.default;

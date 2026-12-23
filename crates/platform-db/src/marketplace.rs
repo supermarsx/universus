@@ -29,10 +29,11 @@ use crate::fleet::launch::{
 use crate::fleet::notices::notify_fleet_owner;
 use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDelivery};
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
+use crate::fleet::types::{UNIVERSE_MERGING, UNIVERSE_NOT_ONLINE};
 use crate::gameplay::lock_planet;
 use crate::{
     email_is_verified, notify, player_has_blocked, BlockArea, CargoShips, Database, DbResult,
-    GameplayWriteError, NotificationInput,
+    GameplayWriteError, MergeAnnouncement, NotificationInput, UniversePlayAccess,
 };
 
 const COMMAND_ID_MAX_BYTES: usize = 64;
@@ -46,6 +47,10 @@ pub enum MarketError {
     Forbidden(&'static str),
     /// Only accounts with a verified address trade (IDN-005).
     EmailUnverified,
+    /// A merge of the universe is announced: no new trades.
+    UniverseMerging(Box<MergeAnnouncement>),
+    /// The universe left play after the request was let in.
+    UniverseNotOnline(Box<UniversePlayAccess>),
     Invalid(String),
     /// The present state does not allow it.
     Conflict(&'static str),
@@ -68,6 +73,8 @@ impl fmt::Display for MarketError {
             Self::NotFound(what) => write!(formatter, "{what} not found"),
             Self::Forbidden(message) | Self::Conflict(message) => formatter.write_str(message),
             Self::Invalid(message) => formatter.write_str(message),
+            Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
+            Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
             Self::EmailUnverified => {
                 formatter.write_str("Verify your email address before you trade")
             }
@@ -124,6 +131,8 @@ impl From<FleetWriteError> for MarketError {
             FleetWriteError::VacationMode => {
                 Self::Conflict("Trade is not possible during your vacation")
             }
+            FleetWriteError::UniverseMerging(merge) => Self::UniverseMerging(merge),
+            FleetWriteError::UniverseNotOnline(access) => Self::UniverseNotOnline(access),
             FleetWriteError::Invalid(message) => Self::Invalid(message),
             FleetWriteError::FleetSlotsExhausted => Self::FleetSlotsExhausted,
             FleetWriteError::InsufficientShips => Self::InsufficientShips,
@@ -627,11 +636,17 @@ impl Database {
             _ => return Err(MarketError::Gone),
         }
         let held = transaction
-            .query_one("SELECT universe_is_held($1) AS held", &[&universe_id])
-            .await?
-            .get::<_, bool>("held");
-        if held {
-            return Err(MarketError::Conflict("The universe is in maintenance"));
+            .query_opt(
+                "SELECT maintenance_notice FROM universes WHERE id = $1 AND state = 'maintenance'",
+                &[&universe_id],
+            )
+            .await?;
+        if let Some(universe) = held {
+            return Err(MarketError::UniverseNotOnline(Box::new(
+                UniversePlayAccess::Maintenance {
+                    notice: universe.get("maintenance_notice"),
+                },
+            )));
         }
         end_listing(&transaction, &listing, "cancelled", "seller").await?;
         let row = read_listing(&transaction, listing_id).await?;
@@ -640,7 +655,8 @@ impl Database {
     }
 
     /// End listings that are over: expired, or of a seller who is banned or
-    /// erased. Listings of a universe in maintenance wait. Any number of workers
+    /// erased, or in a universe that will be merged. Listings of a universe in
+    /// maintenance wait. Any number of workers
     /// may do this at once.
     pub async fn end_due_market_listings(&self) -> MarketResult<MarketSweep> {
         let mut client = self.pool.get().await?;
@@ -650,9 +666,12 @@ impl Database {
             let transaction = client.transaction().await?;
             let due = transaction
                 .query_opt(
-                    "SELECT id, universe_id FROM market_listings
+                    "SELECT id, universe_id, market_trader_is_gone(seller_id) AS gone,
+                            universe_is_landing(universe_id) AS landing
+                     FROM market_listings
                      WHERE id > $1 AND status = 'open'
-                       AND (expires_at <= clock_timestamp() OR market_trader_is_gone(seller_id))
+                       AND (expires_at <= clock_timestamp() OR market_trader_is_gone(seller_id)
+                            OR universe_is_landing(universe_id))
                        AND NOT universe_is_held(universe_id)
                      ORDER BY id LIMIT 1
                      FOR UPDATE SKIP LOCKED",
@@ -665,10 +684,15 @@ impl Database {
             last_id = due.get("id");
             let ended = async {
                 let listing = lock_listing(&transaction, last_id, due.get("universe_id")).await?;
-                let (status, reason) = if listing.expired {
+                let (gone, landing) = (due.get::<_, bool>("gone"), due.get::<_, bool>("landing"));
+                // Without another reason it was found because its time is over.
+                // The clock may have stepped back since.
+                let (status, reason) = if listing.expired || !(gone || landing) {
                     ("expired", "time")
-                } else {
+                } else if gone {
                     ("cancelled", "seller_unavailable")
+                } else {
+                    ("cancelled", "universe_merge")
                 };
                 end_listing(&transaction, &listing, status, reason).await?;
                 Ok::<_, MarketError>(status)
@@ -915,8 +939,7 @@ async fn ensure_listing_limits(
     // Until the newest `per_hour`-th listing is an hour old.
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        created_at + INTERVAL '1 hour' - clock_timestamp())))::BIGINT AS wait
+            "SELECT GREATEST(1, seconds_left(created_at, 3600)) AS wait
              FROM market_listings
              WHERE seller_id = $1 AND created_at > clock_timestamp() - INTERVAL '1 hour'
              ORDER BY created_at DESC, id DESC OFFSET $2 LIMIT 1",

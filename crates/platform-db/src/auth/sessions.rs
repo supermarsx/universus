@@ -111,11 +111,11 @@ impl Database {
                 "INSERT INTO auth_sessions (
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
                     device_label, ip_digest, user_agent_digest, expires_at,
-                    authenticated_at, second_factor_at, staff_site
+                    authenticated_at, second_factor_at, staff_site, client_network
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                            now() + ($9::BIGINT * interval '1 second'),
                            CASE WHEN NOT $11 THEN now() END,
-                           CASE WHEN $10 THEN now() END, $12)
+                           CASE WHEN $10 THEN now() END, $12, $13)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
@@ -130,6 +130,7 @@ impl Database {
                     &proof.second_factor,
                     &proof.needs_step_up,
                     &proof.staff_site,
+                    &proof.client_network,
                 ],
             )
             .await
@@ -291,13 +292,17 @@ impl Database {
                 "UPDATE auth_sessions
                  SET rotation_counter = $2, last_used_at = now(),
                      ip_digest = COALESCE($3, ip_digest),
-                     user_agent_digest = COALESCE($4, user_agent_digest)
+                     user_agent_digest = COALESCE($4, user_agent_digest),
+                     client_network = COALESCE($5, client_network),
+                     device_label = COALESCE(device_label, $6)
                  WHERE session_id = $1",
                 &[
                     &session_id,
                     &generation.saturating_add(1),
                     &input.ip_digest,
                     &input.user_agent_digest,
+                    &input.client_network,
+                    &input.device_label,
                 ],
             )
             .await
@@ -358,6 +363,9 @@ impl Database {
                         users.privacy_restriction_active AS restricted,
                         NOT users.email_verified AND users.verification_due_at <= now()
                             AS verification_overdue,
+                        CASE WHEN NOT users.email_verified
+                             THEN EXTRACT(EPOCH FROM users.verification_due_at)::BIGINT END
+                            AS verification_due_at_unix,
                         accepted.terms_version, accepted.minimum_age,
                         GREATEST(0, EXTRACT(EPOCH FROM now() - session.authenticated_at))::BIGINT
                             AS proof_age_seconds,
@@ -419,6 +427,7 @@ impl Database {
             second_factor_enrolled: row.get("second_factor_enrolled"),
             conditions: AccountConditions {
                 verification_overdue: row.get("verification_overdue"),
+                verification_due_at_unix: row.get("verification_due_at_unix"),
                 accepted_terms: row
                     .get::<_, Option<String>>("terms_version")
                     .map(|version| AcceptedTerms {
@@ -469,13 +478,16 @@ impl Database {
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let rows = client
             .query(
-                "SELECT session_id, device_label, staff_site,
+                "SELECT session_id, device_label, staff_site, client_network,
                         EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
                         EXTRACT(EPOCH FROM last_used_at)::BIGINT AS last_used_at_unix,
                         EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix,
                         EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at_unix
                  FROM auth_sessions
                  WHERE user_id = $1
+                   -- A higher epoch of the account has ended these without a mark.
+                   AND (revoked_at IS NOT NULL OR auth_epoch_at_issue =
+                        (SELECT auth_epoch FROM users WHERE id = $1))
                  ORDER BY created_at DESC, session_id DESC
                  LIMIT 100",
                 &[&account_id],
@@ -747,6 +759,7 @@ fn map_session_view(row: &Row) -> AuthSessionView {
     AuthSessionView {
         session_id: row.get("session_id"),
         device_label: row.get("device_label"),
+        client_network: row.get("client_network"),
         created_at_unix: row.get("created_at_unix"),
         last_used_at_unix: row.get("last_used_at_unix"),
         expires_at_unix: row.get("expires_at_unix"),

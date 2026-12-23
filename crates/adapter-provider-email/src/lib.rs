@@ -237,7 +237,18 @@ impl EmailProvider {
         let environment = ProviderEnvironment::from_env()?;
         let provider_key =
             |default: &str| setting("EMAIL_PROVIDER_KEY").unwrap_or_else(|| default.to_string());
+        let private_ca = match setting("EMAIL_SMTP_CA_FILE") {
+            Some(path) => Some(std::fs::read(path).map_err(|_| {
+                EmailProviderError::Configuration("EMAIL_SMTP_CA_FILE cannot be read")
+            })?),
+            None => None,
+        };
         if address.starts_with("http:") || address.starts_with("https:") {
+            if private_ca.is_some() {
+                return Err(EmailProviderError::Configuration(
+                    "EMAIL_SMTP_CA_FILE is for SMTP only",
+                ));
+            }
             let token = setting("EMAIL_PROVIDER_BEARER_TOKEN").unwrap_or_default();
             return HttpEmailProvider::new_for_environment(
                 provider_key("email_http"),
@@ -279,6 +290,7 @@ impl EmailProvider {
             credentials,
             timeout,
             environment,
+            private_ca.as_deref(),
         )
         .map(|provider| Some(Self::Smtp(provider)))
     }

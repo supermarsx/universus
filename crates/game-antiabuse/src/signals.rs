@@ -3,7 +3,10 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::{Rule, RuleAction};
+use crate::{Mode, Rule, RuleAction, CASE_SEVERITY};
+
+/// The production of eight times the window of the rule.
+const MUCH_GIVEN: i64 = 800;
 
 /// What a rule found. The evidence is for staff only.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -13,9 +16,47 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// Whether a person has to look at it. The least severe ones are noted only.
+    /// Whether a person has to look at it. What is less severe is a note about
+    /// the player that staff can look up.
     pub fn opens_case(&self, rule: &Rule) -> bool {
-        rule.action != RuleAction::Note && self.severity > 1
+        rule.action != RuleAction::Note && self.severity >= CASE_SEVERITY
+    }
+
+    /// Whether it is a note of which several are worth a case. The least severe
+    /// ones never are.
+    pub fn adds_up(&self, rule: &Rule) -> bool {
+        rule.action != RuleAction::Note && self.severity == CASE_SEVERITY - 1
+    }
+
+    /// How much was given away, in percent of what the giver produces meanwhile.
+    /// `None` if that is not what the rule looks at.
+    pub fn percent_given(&self) -> Option<i64> {
+        self.evidence["percentOfProduction"].as_i64()
+    }
+
+    /// The same as the last of so many notes that a person has to look.
+    /// `earlier` counts those before it, and `earlier_percent` is what was given
+    /// away in them. It stays weak evidence.
+    pub fn raised(mut self, repeated: &Rule, earlier: i64, earlier_percent: i64) -> Option<Self> {
+        let notes = repeated.param("notes");
+        if repeated.mode != Mode::Active || earlier + 1 < notes {
+            return None;
+        }
+        // Some presents to a newcomer, or help in a week of war, are few and small.
+        // Whoever feeds an account does it more often or gives more.
+        let few = (earlier + 1) * 2 < notes * 3;
+        if few
+            && self
+                .percent_given()
+                .is_some_and(|last| last + earlier_percent < MUCH_GIVEN)
+        {
+            return None;
+        }
+        self.severity = repeated.severity;
+        if let Some(evidence) = self.evidence.as_object_mut() {
+            evidence.insert("earlierNotes".to_string(), json!(earlier));
+        }
+        Some(self)
     }
 }
 
@@ -148,57 +189,6 @@ pub fn one_sided_trade(rule: &Rule, seen: Trades) -> Option<Finding> {
     })
 }
 
-/// The moments at which a player did something, in seconds and in order.
-pub fn automation(rule: &Rule, times: &[i64]) -> Option<Finding> {
-    if (times.len() as i64) < rule.param("min_actions") {
-        return None;
-    }
-    let mut pauses: Vec<i64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let longest = pauses.iter().copied().max().unwrap_or_default();
-    let span = times[times.len() - 1] - times[0];
-    let no_rest =
-        span >= rule.param("rest_days") * 86_400 && longest < rule.param("rest_minutes") * 60;
-
-    pauses.retain(|pause| *pause >= rule.param("min_interval_seconds"));
-    pauses.sort_unstable();
-    let width = 2 * rule.param("tolerance_seconds");
-    // The most pauses that are equal within the tolerance.
-    let (mut start, mut most, mut usual) = (0, 0, 0);
-    for end in 0..pauses.len() {
-        while pauses[end] - pauses[start] > width {
-            start += 1;
-        }
-        if end + 1 - start > most {
-            most = end + 1 - start;
-            usual = pauses[start + (end - start) / 2];
-        }
-    }
-    let share = most * 100 / pauses.len().max(1);
-    let regular = pauses.len() as i64 * 2 >= rule.param("min_actions")
-        && share as i64 >= rule.param("regular_percent");
-
-    // Somebody who hardly sleeps may be ill, or two people. A rhythm to the
-    // second is a machine.
-    let severity = match (regular, no_rest) {
-        (true, true) => (rule.severity + 1).min(5),
-        (true, false) => rule.severity,
-        (false, true) => (rule.severity - 1).max(1),
-        (false, false) => return None,
-    };
-    Some(Finding {
-        severity,
-        evidence: json!({
-            "actions": times.len(),
-            "days": span / 86_400,
-            "longestPauseMinutes": longest / 60,
-            "usualPauseSeconds": usual,
-            "regularPercent": share,
-            "regular": regular,
-            "noRest": no_rest,
-        }),
-    })
-}
-
 /// Whether a finding may count towards a ban (ANT-005). `verdict` is what a
 /// person said: true if it was a breach.
 pub fn counts_towards_ban(is_strong: bool, verdict: Option<bool>) -> bool {
@@ -220,7 +210,7 @@ pub fn violations_that_ban(rule: &Rule, unresolved: &[(i64, i32)]) -> Option<Vec
 mod tests {
     use super::*;
     use crate::RuleKey;
-    use crate::RuleKey::{Automation, OneSidedTrade, Pushing, RepeatedViolations};
+    use crate::RuleKey::{OneSidedTrade, Pushing, RepeatedViolations};
 
     fn rule(key: RuleKey) -> Rule {
         Rule::default_for(key)
@@ -238,7 +228,7 @@ mod tests {
     #[test]
     fn ant_003_more_than_half_a_day_of_real_production() {
         let found = pushing(&rule(Pushing), GIFT).unwrap();
-        assert_eq!(found.severity, 3);
+        assert_eq!(found.severity, 2, "one gift is a note");
         assert_eq!(found.evidence["percentOfProduction"], 60);
         for honest in [
             Transfers {
@@ -269,7 +259,8 @@ mod tests {
             ..GIFT
         };
         let found = pushing(&rule(Pushing), help).unwrap();
-        assert_eq!(found.severity, 2);
+        assert_eq!(found.severity, 1);
+        assert!(!found.adds_up(&rule(Pushing)), "nor does it become a case");
         let repeated = rule(RepeatedViolations);
         assert_eq!(violations_that_ban(&repeated, &[(1, 2); 9]), None);
     }
@@ -303,7 +294,7 @@ mod tests {
         let access = rule(RuleKey::SharedAccess);
         let found = shared_access(&access, pair).unwrap();
         assert_eq!(found.severity, 2);
-        assert!(found.opens_case(&access));
+        assert!(!found.opens_case(&access) && found.adds_up(&access));
         for quieter in [
             SharedAccess {
                 declared: true,
@@ -316,7 +307,7 @@ mod tests {
         ] {
             let found = shared_access(&access, quieter).unwrap();
             assert_eq!(found.severity, 1, "lowered, not hidden");
-            assert!(!found.opens_case(&access));
+            assert!(!found.opens_case(&access) && !found.adds_up(&access));
         }
         assert_eq!(
             shared_access(&access, SharedAccess { days: 1, ..pair }),
@@ -325,19 +316,29 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_is_a_machine_and_an_uneven_player_is_not() {
-        let automation_rule = rule(Automation);
-        let clock: Vec<i64> = (0..80).map(|step| step * 600 + step % 2).collect();
-        assert_eq!(automation(&automation_rule, &clock).unwrap().severity, 3);
-        let tireless: Vec<i64> = (0..800).map(|step| step * 600).collect();
-        assert_eq!(automation(&automation_rule, &tireless).unwrap().severity, 4);
-        // Every pause differs, and there is a night.
-        let person: Vec<i64> = (0..5)
-            .flat_map(|day| (0..40).map(move |step| day * 86_400 + step * step * 30))
-            .collect();
-        assert_eq!(automation(&automation_rule, &person), None);
-        assert_eq!(automation(&automation_rule, &clock[..20]), None);
-        assert_eq!(automation(&automation_rule, &[]), None);
+    fn repeated_notes_are_worth_a_look() {
+        let repeated = rule(RuleKey::RepeatedNotes);
+        let note = Finding {
+            severity: 2,
+            evidence: json!({"a": 1}),
+        };
+        assert_eq!(note.clone().raised(&repeated, 2, 0), None);
+        let raised = note.clone().raised(&repeated, 3, 0).unwrap();
+        assert_eq!(raised.severity, 3);
+        assert_eq!(raised.evidence, json!({"a": 1, "earlierNotes": 3}));
+        assert!(raised.opens_case(&rule(Pushing)));
+        let off = Rule {
+            mode: Mode::Off,
+            ..repeated.clone()
+        };
+        assert_eq!(note.raised(&off, 9, 9_000), None);
+        // Few gifts have to be large ones.
+        let gift = pushing(&rule(Pushing), GIFT).unwrap();
+        assert_eq!(gift.percent_given(), Some(60));
+        let raised = |earlier, percent| gift.clone().raised(&repeated, earlier, percent);
+        assert!(raised(3, 739).is_none() && raised(4, 739).is_none());
+        assert!(raised(3, 740).is_some() && raised(5, 0).is_some());
+        assert!(raised(2, 9_000).is_none());
     }
 
     #[test]

@@ -241,12 +241,16 @@ async fn withdrawal_detaches_what_was_collected() {
         .client()
         .await
         .query(
-            "SELECT user_id, event_properties::TEXT FROM analytics_events ORDER BY id",
+            // The event itself names nobody (ANA-003).
+            "SELECT people.user_id, event_properties::TEXT, events.user_id IS NULL AS nameless
+             FROM analytics_events AS events
+             LEFT JOIN analytics_pseudonyms AS people USING (pseudonym) ORDER BY events.id",
             &[],
         )
         .await
         .unwrap();
     assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.get::<_, bool>(2)));
     assert_eq!(rows[0].get::<_, Option<i32>>(0), None);
     assert_eq!(rows[0].get::<_, &str>(1), "{}");
     assert_eq!(rows[1].get::<_, Option<i32>>(0), Some(other));

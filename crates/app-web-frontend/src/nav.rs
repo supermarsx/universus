@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::{page_key, Language, Locale};
 use crate::layout::{brand, escape, footer, icon, Document};
+use crate::look;
 use crate::pages::{self, page_body_for, AccessLevel, RouteEntry};
 use crate::AppState;
 
@@ -86,13 +87,22 @@ fn nav_icon(path: &str) -> &'static str {
         "/messages" => "messages",
         "/notifications" => "alerts",
         "/chat" => "chat",
+        "/marketplace" => "market",
+        "/achievements" => "trophy",
+        "/players" => "account",
+        "/alliance/treasury" => "treasury",
+        "/alliance/depot" => "b-alliance_depot",
+        "/alliance/find" => "search",
         "/shop" => "shop",
         "/matrix-shop" => "matrix",
         "/account/security" | "/account/2fa" | "/account/password" => "lock",
         "/account/email" => "messages",
         "/account/settings" => "manage",
         "/account/privacy" => "privacy",
-        "/account/transfer" => "transfer",
+        "/account/notifications" => "alerts",
+        "/account/phone" => "chat",
+        "/account/assistants" => "manage",
+        "/account/appearance" => "star",
         "/alliance/wars" => "war",
         "/alliance/diplomacy" => "diplomacy",
         "/alliance/manage" => "manage",
@@ -138,7 +148,9 @@ pub(crate) async fn template_page(
             path: uri.path(),
             username: &claims.username,
             admin_links: None,
-            body: &ads.around(&locale.render(&page_body_for(title))),
+            // Ads and questions about them stay outside of what a player's CSS
+            // can change.
+            body: &ads.around(&look::skin(section, &locale.render(&page_body_for(title)))),
             sidebar: &ads.sidebar,
             script: "site.js",
         }
@@ -216,10 +228,16 @@ impl Shell<'_> {
             meta: &format!(
                 r#"<meta name="route-title" content="{title}">
   <meta name="route-path" content="{path}">
-  <meta name="nav-section" content="{section}">"#,
+  <meta name="nav-section" content="{section}">
+  {look}"#,
                 title = escape(self.view),
                 path = escape(self.path),
                 section = escape(self.section),
+                look = if is_player_page {
+                    look::link(self.section)
+                } else {
+                    String::new()
+                },
             ),
             attributes: &format!(
                 r#"class="app{kind}" data-page="{view}""#,
@@ -356,7 +374,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
       <div class="popover" id="account-menu" hidden>
         <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
-        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
       </div>
     </div>
   </div>
@@ -462,7 +480,7 @@ mod tests {
             r#"id="colony-switcher""#,
             r#"id="notices""#,
             "player1",
-            "message-folders",
+            r#"data-view="messages""#,
             r#"href="/messages" class="nav-link active" aria-current="page""#,
         ] {
             assert!(html.contains(part), "{part}");

@@ -750,8 +750,7 @@ pub async fn file_player_report(
     }
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        reported_at + INTERVAL '1 hour' - clock_timestamp())))::BIGINT AS wait
+            "SELECT GREATEST(1, seconds_left(reported_at, 3600)) AS wait
              FROM moderation_reports
              WHERE reporter_id = $1 AND reported_at > statement_timestamp() - INTERVAL '1 hour'
              ORDER BY reported_at DESC OFFSET $2 LIMIT 1",
@@ -900,9 +899,7 @@ async fn ensure_send_limit(transaction: &Transaction<'_>, sender_id: i32) -> Mes
     let limit = send_limit(transaction).await?;
     let wait = transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        sent_at + $2::BIGINT * INTERVAL '1 second' - clock_timestamp()
-                    )))::BIGINT AS wait
+            "SELECT GREATEST(1, seconds_left(sent_at, $2::BIGINT)) AS wait
              FROM messages
              WHERE from_user_id = $1 AND message_type = 'player_message'
                AND sent_at > statement_timestamp() - $2::BIGINT * INTERVAL '1 second'

@@ -155,6 +155,7 @@ async fn authorize(
         return auth_failure(StatusCode::UNAUTHORIZED, "Unauthorized");
     };
 
+    let route = route_of(&request);
     let config = platform_auth::AuthConfig::from_env();
     let (user, has_session) = match platform_auth::authenticate_session(
         &config,
@@ -165,12 +166,20 @@ async fn authorize(
     .await
     {
         Ok(accepted) => (accepted.user(), accepted.session.is_some()),
-        Err(rejection) => return session_failure(rejection),
+        Err(rejection) => {
+            if rejection.status() == 403 {
+                note_refusal(&state, authorization, route).await;
+            }
+            return session_failure(rejection);
+        }
     };
     let admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
     let worker = admitted == Admitted::AdminsAndWorker
         && platform_auth::require_service_scope(&user, "bot.process").is_ok();
     if !admin && !worker {
+        if has_session {
+            note_refusal(&state, authorization, route).await;
+        }
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
     }
     // A service, or a token of the local development setup, is no person.
@@ -189,6 +198,28 @@ async fn authorize(
 
     request.extensions_mut().insert(user);
     next.run(request).await
+}
+
+/// Has the gateway put a refused request on record (ADM-014). The caller is
+/// refused in every case.
+async fn note_refusal(state: &AppState, token: &str, route: String) {
+    let answer = state
+        .client
+        .post(format!("{}/api/auth/staff-refusals", state.gateway))
+        .bearer_auth(token)
+        .json(&serde_json::json!({"route": &route}))
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status);
+    if let Err(cause) = answer {
+        tracing::error!(cause = %cause.without_url(), route, "a refused staff request was not recorded");
+    }
+}
+
+/// How the record names a request.
+fn route_of(request: &Request<axum::body::Body>) -> String {
+    format!("bots: {} {}", request.method(), request.uri().path())
 }
 
 /// A change by staff needs a sign-in proof of the last minutes and is put on
@@ -334,4 +365,30 @@ async fn process_all(State(state): State<AppState>, _body: Bytes) -> Response {
         "bots played"
     );
     ok(played)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The gateway only records refusals for the routes of that list (ADM-014).
+    #[test]
+    fn the_list_of_staff_routes_is_the_router() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let mut routes = Vec::new();
+        for call in source.split("\n        .route(").skip(1) {
+            let call = &call[..call.find("\n        .").unwrap_or(call.len())];
+            let path = call.split('"').nth(1).unwrap();
+            for method in ["get", "post", "put", "delete"] {
+                if path.starts_with("/api/") && call.contains(&format!("{method}(")) {
+                    routes.push((method.to_uppercase(), path.to_string()));
+                }
+            }
+        }
+        let mut listed: Vec<_> = platform_auth::BOT_STAFF_ROUTES
+            .iter()
+            .map(|(method, path)| (method.to_string(), path.to_string()))
+            .collect();
+        routes.sort();
+        listed.sort();
+        assert_eq!(routes, listed);
+    }
 }

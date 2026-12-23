@@ -12,21 +12,55 @@ use serde_json::{json, Value};
 
 const HOME: [u8; 32] = [7; 32];
 
-/// Staff count gifts without a review here, so that a few of them ban.
+/// Here staff confirm every gift the moment it is found and let the ban follow,
+/// so that a few of them ban.
 async fn world() -> World {
     let world = default_world().await;
-    strict_pushing(&world).await;
+    severe_pushing(&world).await;
+    run(
+        &world,
+        "CREATE FUNCTION staff_confirm_at_once() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+         BEGIN
+             NEW.verdict := 'confirmed';
+             NEW.verdict_reason := 'test';
+             NEW.judged_at := now();
+             NEW.ban_released_at := now();
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER staff_confirm_at_once BEFORE INSERT ON antiabuse_findings
+             FOR EACH ROW WHEN (NEW.rule_key = 'pushing' AND NOT NEW.is_trial)
+             EXECUTE FUNCTION staff_confirm_at_once();",
+    )
+    .await;
     world
 }
 
-async fn strict_pushing(world: &World) {
+/// Orders at equal pauses for longer than any person stays awake.
+async fn clockwork(world: &World, player: &Player) {
+    run(
+        world,
+        &format!(
+            "INSERT INTO research_queue (user_id, planet_id, research_type, level, start_time,
+                    end_time, metal_cost, crystal_cost, deuterium_cost, status)
+             SELECT {}, {}, 'energy_technology', 1, at, at + INTERVAL '1 second', 0, 0, 0,
+                    'completed'
+             FROM (SELECT (now() AT TIME ZONE 'UTC') - i * INTERVAL '10 minutes' AS at
+                   FROM generate_series(1, 330) AS i) AS moment",
+            player.user_id, player.planet_id
+        ),
+    )
+    .await;
+}
+
+/// Every gift that is large enough opens a case.
+async fn severe_pushing(world: &World) {
     run(
         world,
         &format!(
             "INSERT INTO antiabuse_rule_versions
-                (rule_key, version, mode, action, severity, window_hours, params, reason,
-                 strong_evidence)
-             VALUES ('pushing', 1, 'active', 'flag', 3, 24, '{}', 'test', TRUE)",
+                (rule_key, version, mode, action, severity, window_hours, params, reason)
+             SELECT 'pushing', COALESCE(MAX(version), 0) + 1, 'active', 'flag', 3, 24, '{}', 'test'
+             FROM antiabuse_rule_versions WHERE rule_key = 'pushing'",
             json!(game_antiabuse::Rule::default_for(game_antiabuse::RuleKey::Pushing).params)
         ),
     )
@@ -68,8 +102,27 @@ async fn text(world: &World, sql: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A transport that is launched, flies and unloads.
+/// Everything the scan looks at happened longer ago. The game itself cannot
+/// change when a fleet arrived, so its guard is off for a moment.
+async fn time_passes(world: &World, hours: i32) {
+    run(
+        world,
+        &format!(
+            "ALTER TABLE fleets DISABLE TRIGGER USER;
+             UPDATE fleets SET arrival_resolved_at = arrival_resolved_at - INTERVAL '{hours} hours';
+             ALTER TABLE fleets ENABLE TRIGGER USER;
+             UPDATE antiabuse_findings SET covers_until = covers_until - INTERVAL '{hours} hours';
+             UPDATE antiabuse_scan_state SET looked_at = looked_at - INTERVAL '{hours} hours',
+                    pass_from = pass_from - INTERVAL '{hours} hours',
+                    pass_until = pass_until - INTERVAL '{hours} hours'"
+        ),
+    )
+    .await;
+}
+
+/// A transport that is launched, flies and unloads, seven hours after the last.
 async fn send(world: &World, from: &Player, to: &Player, metal: i64) {
+    time_passes(world, 7).await;
     world.stock(from.planet_id, "large_cargo = 100").await;
     let mut input = world.mission(
         &platform_auth::generate_secure_id()[..20],
@@ -379,7 +432,7 @@ async fn honest_transports_are_not_pushing() {
             "SELECT string_agg(DISTINCT severity::TEXT, ',') FROM antiabuse_findings"
         )
         .await,
-        "2"
+        "1"
     );
     assert_eq!(
         world
@@ -409,7 +462,7 @@ async fn players_who_share_an_address_are_flagged_and_never_banned() {
         )
         .await;
     }
-    // Once for the pair, about the younger account.
+    // Once for the pair, about the younger account. It is a note.
     assert_eq!(
         text(
             &world,
@@ -421,7 +474,7 @@ async fn players_who_share_an_address_are_flagged_and_never_banned() {
     );
     assert_eq!(
         world.number("SELECT COUNT(*) FROM moderation_cases").await,
-        1
+        0
     );
     // However often, and with whatever else is found, it never counts.
     run(
@@ -450,9 +503,20 @@ async fn players_who_share_an_address_are_flagged_and_never_banned() {
     // Both say that they live together: lower, and still visible.
     run(
         &world,
-        "DELETE FROM antiabuse_findings; DELETE FROM moderation_cases",
+        "DELETE FROM antiabuse_findings; DELETE FROM moderation_cases;
+         DELETE FROM antiabuse_access WHERE day = (now() AT TIME ZONE 'UTC')::DATE",
     )
     .await;
+    let come_back = |ids: Vec<i32>| {
+        let world = &world;
+        async move {
+            for id in ids {
+                let session = platform_auth::generate_secure_id();
+                sign_in(world, &world.database, id, &session, Some(HOME)).await;
+            }
+        }
+    };
+    come_back(two.to_vec()).await;
     let database = &world.database;
     database
         .declare_household(two[0], " SETTLER ")
@@ -473,15 +537,25 @@ async fn players_who_share_an_address_are_flagged_and_never_banned() {
     // Many accounts on one network: a note for each, no pairs, no cases.
     run(
         &world,
-        "DELETE FROM antiabuse_findings;
+        "DELETE FROM antiabuse_findings; DELETE FROM auth_sessions;
+         DELETE FROM antiabuse_access WHERE day = (now() AT TIME ZONE 'UTC')::DATE;
          INSERT INTO users (username, email, password_hash, universe_id)
          SELECT 'pupil' || i, 'pupil' || i || '@example.test', 'x', 1
          FROM generate_series(1, 30) AS i;
          INSERT INTO antiabuse_access (user_id, universe_id, day, network_digest, device_digest)
          SELECT id, 1, (now() AT TIME ZONE 'UTC')::DATE - i, decode(repeat('07', 32), 'hex'), ''
-         FROM users, generate_series(0, 5) AS i WHERE username LIKE 'pupil%'",
+         FROM users, generate_series(1, 5) AS i WHERE username LIKE 'pupil%'",
     )
     .await;
+    let everybody = world
+        .client
+        .query(
+            "SELECT id FROM users WHERE id = ANY($1) OR username LIKE 'pupil%'",
+            &[&two.to_vec()],
+        )
+        .await
+        .unwrap();
+    come_back(everybody.iter().map(|row| row.get("id")).collect()).await;
     pass(&world).await;
     assert_eq!(
         text(
@@ -528,7 +602,9 @@ async fn a_rule_on_trial_only_says_what_it_would_do() {
     set_rule(&world, "pushing", "observe", "flag", None).await;
     run(
         &world,
-        "DELETE FROM antiabuse_findings; DELETE FROM moderation_cases",
+        "ALTER TABLE fleets DISABLE TRIGGER USER; UPDATE fleets SET arrival_resolved_at = arrival_resolved_at - INTERVAL '60 days';
+             ALTER TABLE fleets ENABLE TRIGGER USER;
+             DELETE FROM antiabuse_findings; DELETE FROM moderation_cases",
     )
     .await;
     push_three_times(&world).await;
@@ -562,7 +638,9 @@ async fn a_permanent_ban_needs_a_decision_by_staff() {
     let id = world.attacker.user_id;
     let earlier = |ended_by: &str| {
         format!(
-            "DELETE FROM account_suspensions; DELETE FROM antiabuse_findings;
+            "ALTER TABLE fleets DISABLE TRIGGER USER; UPDATE fleets SET arrival_resolved_at = arrival_resolved_at - INTERVAL '60 days';
+             ALTER TABLE fleets ENABLE TRIGGER USER;
+             DELETE FROM account_suspensions; DELETE FROM antiabuse_findings;
              DELETE FROM moderation_cases;
              UPDATE users SET is_banned = FALSE, vacation_mode = FALSE, vacation_started_at = NULL;
              INSERT INTO account_suspensions (user_id, reason, suspended_at, expires_at, is_active,
@@ -594,8 +672,18 @@ async fn a_permanent_ban_needs_a_decision_by_staff() {
     );
 
     set_rule(&world, "repeated_bans", "active", "permanent_ban", None).await;
-    for (ended_by, for_good) in [("staff", false), ("time", true)] {
+    // What staff were asked to look at again does not count either.
+    let asked = "UPDATE account_suspensions SET review_asked_at = now()";
+    for (ended_by, then, for_good) in [
+        ("staff", "", false),
+        ("time", asked, false),
+        ("time", "", true),
+    ] {
         run(&world, &earlier(ended_by)).await;
+        run(&world, then).await;
+        world
+            .stock(world.attacker.planet_id, "metal = 1000000")
+            .await;
         push_three_times(&world).await;
         assert_eq!(pass(&world).await.bans, 1, "{ended_by}");
         let ban = world
@@ -616,9 +704,10 @@ async fn staff_are_never_banned_by_a_rule() {
     push_three_times(&world).await;
     let done = pass(&world).await;
     assert_eq!((done.bans, done.trials), (0, 1), "{done:?}");
-    set_rule(&world, "pushing", "active", "permanent_ban", None).await;
-    send(&world, &world.attacker, &world.defender, 100_000).await;
-    assert_eq!(pass(&world).await.bans, 0);
+    set_rule(&world, "automation", "active", "permanent_ban", None).await;
+    clockwork(&world, &world.attacker).await;
+    let done = pass(&world).await;
+    assert_eq!((done.findings, done.bans), (1, 0), "{done:?}");
     assert_eq!(
         world
             .number("SELECT COUNT(*) FROM account_suspensions")
@@ -674,6 +763,7 @@ async fn judge(
     let judgement = StaffChange::JudgeFinding {
         finding_id: finding,
         confirmed,
+        and_ban: true,
     };
     change(world, actor, judgement).await
 }
@@ -683,6 +773,7 @@ async fn judge(
 #[tokio::test(flavor = "multi_thread")]
 async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
     let world = default_world().await;
+    severe_pushing(&world).await;
     let boss = staff(&world, &world.outsider, "superadmin").await;
     push_three_times(&world).await;
     let done = pass(&world).await;
@@ -696,10 +787,6 @@ async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
         .await,
         "pushing 3 false,pushing 3 false,pushing 3 false"
     );
-    // A stricter setting does not reach back.
-    strict_pushing(&world).await;
-    assert_eq!(pass(&world).await.bans, 0);
-
     // The third is about gifts to the staff member.
     let findings: Vec<i64> = world
         .client
@@ -725,10 +812,12 @@ async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
     assert_eq!(pass(&world).await.bans, 0, "two are confirmed");
     judge(&world, &boss, findings[1], false).await.unwrap();
     send(&world, &world.attacker, &world.defender, 100_000).await;
-    // Strict by now, so this one is strong: one confirmed, one dismissed, one
-    // strong, one that nobody judged.
+    // One confirmed, one dismissed, two that nobody judged.
     assert_eq!(pass(&world).await.bans, 0);
     judge(&world, &boss, findings[1], true).await.unwrap();
+    assert_eq!(pass(&world).await.bans, 0, "two are confirmed");
+    let last = world.number("SELECT MAX(id) FROM antiabuse_findings").await;
+    judge(&world, &boss, last, true).await.unwrap();
     assert_eq!(pass(&world).await.bans, 1);
     assert_eq!(
         text(
@@ -737,13 +826,342 @@ async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
              FROM account_suspensions, jsonb_array_elements(evidence->'findings') AS found"
         )
         .await,
-        "confirmed,confirmed,strong"
+        "confirmed,confirmed,confirmed"
     );
     assert_eq!(
         world
             .number("SELECT COUNT(*) FROM staff_audit_log WHERE action = 'finding.judge' AND result = 'done'")
             .await,
-        4
+        5
+    );
+}
+
+/// Rows of what the scan has found, without their numbers.
+async fn found(world: &World) -> String {
+    text(
+        world,
+        "SELECT string_agg(rule_key || ' ' || user_id || ' ' || COALESCE(other_id, 0) || ' '
+                || severity || ' ' || (evidence->>'sentValue') || ' ' || covers_until, ','
+                ORDER BY covers_until, user_id, other_id)
+         FROM antiabuse_findings",
+    )
+    .await
+}
+
+/// ANT-004: one gift is a note. Several to the same player are a case, with all
+/// of them in it, and still no strong evidence.
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_open_a_case_only_when_they_repeat() {
+    let world = default_world().await;
+    let count = "SELECT COUNT(*) || ' ' || COUNT(case_id) || ' ' || MAX(severity) || ' '
+                        || BOOL_OR(is_strong) FROM antiabuse_findings";
+    send(&world, &world.attacker, &world.outsider, 100_000).await;
+    for _ in 0..3 {
+        send(&world, &world.attacker, &world.defender, 100_000).await;
+        pass(&world).await;
+    }
+    assert_eq!(text(&world, count).await, "4 0 2 false");
+    let everywhere = platform_db::StaffScope::Everywhere;
+    let page = platform_db::ReviewPage {
+        limit: 50,
+        ..Default::default()
+    };
+    let notes = |user_id| {
+        let (database, everywhere, page) = (&world.database, &everywhere, &page);
+        async move {
+            let notes = database.antiabuse_notes(everywhere, user_id, page).await;
+            notes.unwrap().len()
+        }
+    };
+    assert_eq!(notes(None).await, 4);
+    assert_eq!(notes(Some(world.attacker.user_id)).await, 4);
+    assert_eq!(notes(Some(world.defender.user_id)).await, 0);
+    let elsewhere = platform_db::StaffScope::Universes(vec![987]);
+    let hidden = world
+        .database
+        .antiabuse_notes(&elsewhere, None, &page)
+        .await;
+    assert_eq!(hidden.unwrap().len(), 0);
+
+    send(&world, &world.attacker, &world.defender, 100_000).await;
+    assert_eq!(pass(&world).await.bans, 0);
+    assert_eq!(text(&world, count).await, "5 5 3 false");
+    assert_eq!(
+        world.number("SELECT COUNT(*) FROM moderation_cases").await,
+        1
+    );
+    assert_eq!(notes(None).await, 0);
+}
+
+/// Whoever stops, and wherever: the next worker finds what one that never
+/// stopped would have found, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scan_in_slices_of_many_workers_finds_the_same_once() {
+    use std::time::Duration;
+    let world = default_world().await;
+    for _ in 0..3 {
+        for (from, to) in [
+            (&world.attacker, &world.defender),
+            (&world.defender, &world.outsider),
+            (&world.attacker, &world.outsider),
+        ] {
+            send(&world, from, to, 100_000).await;
+        }
+    }
+    pass(&world).await;
+    let whole = found(&world).await;
+    assert_eq!(whole.matches("pushing").count(), 9, "{whole}");
+
+    // One batch at a time, each by another process, some of which are killed.
+    let again = "DELETE FROM antiabuse_findings; DELETE FROM moderation_cases;
+                 DELETE FROM antiabuse_scan_state";
+    run(&world, again).await;
+    let mut done = 0;
+    let mut steps = 0;
+    while done < 7 {
+        steps += 1;
+        assert!(steps < 400, "it goes on");
+        let database = world.db.database();
+        let step = tokio::spawn(async move {
+            database
+                .antiabuse_slice(Duration::ZERO, Duration::ZERO)
+                .await
+        });
+        if steps % 3 == 0 {
+            tokio::time::sleep(Duration::from_millis(steps % 17)).await;
+            world
+                .client
+                .query(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                     WHERE datname = current_database() AND pid <> pg_backend_pid()
+                       AND backend_type = 'client backend' AND state <> 'idle'",
+                    &[],
+                )
+                .await
+                .unwrap();
+        }
+        // The answer may be lost although the work was committed.
+        if step.await.unwrap().is_ok() {
+            let caught_up = "SELECT COUNT(*) FROM antiabuse_scan_state
+                             WHERE stage IS NULL AND looked_at > now() - INTERVAL '10 minutes'";
+            done += 7 * world.number(caught_up).await;
+        }
+    }
+    assert!(steps > 20, "in many steps");
+    assert_eq!(found(&world).await, whole);
+}
+
+/// One account that takes too long is left out, and the others are not.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_takes_too_long_does_not_stop_the_scan() {
+    let world = default_world().await;
+    send(&world, &world.attacker, &world.outsider, 100_000).await;
+    send(&world, &world.defender, &world.outsider, 100_000).await;
+    // A finding about this player has to wait for the row.
+    let other = world.db.client().await;
+    other
+        .batch_execute(&format!(
+            "BEGIN; SELECT 1 FROM users WHERE id = {} FOR UPDATE",
+            world.attacker.user_id
+        ))
+        .await
+        .unwrap();
+    let done = pass(&world).await;
+    assert_eq!((done.findings, done.left_out), (1, 1));
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(user_id::TEXT, ',') FROM antiabuse_findings"
+        )
+        .await,
+        world.defender.id
+    );
+}
+
+/// Nothing is lost while no worker runs, however long that is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_that_stood_still_for_days_catches_up() {
+    let world = default_world().await;
+    pass(&world).await;
+    send(&world, &world.attacker, &world.defender, 100_000).await;
+    time_passes(&world, 24 * 9).await;
+    send(&world, &world.attacker, &world.defender, 100_000).await;
+    time_passes(&world, 30).await;
+    assert_eq!(pass(&world).await.findings, 2);
+    assert_eq!(pass(&world).await, AntiabusePass::default());
+}
+
+/// The sums that the rules compare with are those of the game.
+#[tokio::test(flavor = "multi_thread")]
+async fn production_is_the_same_as_in_the_game() {
+    let world = default_world().await;
+    let player = &world.attacker;
+    run(
+        &world,
+        &format!(
+            "UPDATE planets SET metal_mine = 14, crystal_mine = 11, deuterium_synthesizer = 9,
+                    solar_plant = 12, fusion_reactor = 3, solar_satellite = 4, metal = 2000000,
+                    crystal = 0, deuterium = 50000, last_resource_update = clock_timestamp()
+             WHERE user_id = {0};
+             INSERT INTO gameplay_modifiers (user_id, effect, bonus_percent, source, starts_at)
+             VALUES ({0}, 'metal', 25, 'test', now() - INTERVAL '1 hour'),
+                    ({0}, 'energy', 10, 'test', now() - INTERVAL '1 hour'),
+                    ({0}, 'crystal', 90, 'test', now() + INTERVAL '1 hour')",
+            player.user_id
+        ),
+    )
+    .await;
+    let rates = world
+        .database
+        .gameplay_resource_projection_for_user(&player.id, &player.planet_id.to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    send(&world, player, &world.defender, 1_200_000).await;
+    assert_eq!(pass(&world).await.findings, 1);
+    let [metal, crystal, deuterium] = [
+        (game_marketplace::Resource::Metal, rates.metal_per_hour),
+        (game_marketplace::Resource::Crystal, rates.crystal_per_hour),
+        (
+            game_marketplace::Resource::Deuterium,
+            rates.deuterium_per_hour,
+        ),
+    ]
+    .map(|(kind, rate)| rate.max(0) * 24 * kind.unit_value());
+    assert!(metal > 0 && crystal > 0);
+    assert_eq!(
+        text(
+            &world,
+            "SELECT evidence->>'dailyProductionValue' FROM antiabuse_findings"
+        )
+        .await,
+        (metal + crystal + deuterium).to_string()
+    );
+}
+
+/// Nobody causes a ban by a confirmation that they could not issue.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ban_by_confirmation_needs_the_right_to_ban_and_a_fresh_proof() {
+    let world = default_world().await;
+    severe_pushing(&world).await;
+    // Somebody who is not in the findings.
+    run(
+        &world,
+        "INSERT INTO users (username, email, password_hash, universe_id)
+         VALUES ('Helper', 'helper@example.test', 'x', 1), ('Chief', 'chief@example.test', 'x', 1)",
+    )
+    .await;
+    let account = |user_id: i32| Player {
+        id: user_id.to_string(),
+        user_id,
+        planet_id: 0,
+        coordinates: (1, 1, 1),
+    };
+    let id = |name: &str| format!("SELECT id::BIGINT FROM users WHERE username = '{name}'");
+    let helper = account(world.number(&id("Helper")).await as i32);
+    let chief = account(world.number(&id("Chief")).await as i32);
+    let helper = staff(&world, &helper, "super_mod").await;
+    let chief = staff(&world, &chief, "superadmin").await;
+    push_three_times(&world).await;
+    pass(&world).await;
+    let case_id = world.number("SELECT id FROM moderation_cases").await;
+    let everywhere = platform_db::StaffScope::Everywhere;
+    let page = || async {
+        let case = world.database.antiabuse_case(&everywhere, case_id).await;
+        let case = case.unwrap();
+        let warns: Vec<bool> = case["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["confirmingBans"].as_bool().unwrap())
+            .collect();
+        (warns, case["banWaiting"].as_bool().unwrap())
+    };
+    let first = world.number("SELECT MIN(id) FROM antiabuse_findings").await;
+    let release = StaffChange::ReleaseRuleBan { case_id };
+    assert_eq!(page().await, (vec![false; 3], false));
+    let answer = judge(&world, &helper, first, true).await.unwrap();
+    assert_eq!(answer["ban"], "none");
+    judge(&world, &helper, first + 1, true).await.unwrap();
+    assert_eq!(
+        page().await,
+        (vec![false, false, true], false),
+        "it says so"
+    );
+    assert_eq!(
+        change(&world, &chief, release.clone()).await,
+        Err(StaffError::Conflict("no_ban_waiting"))
+    );
+
+    // Stored, and nothing happens.
+    let answer = judge(&world, &helper, first + 2, true).await.unwrap();
+    assert_eq!(
+        (&answer["verdict"], &answer["ban"]),
+        (&json!("confirmed"), &json!("waits"))
+    );
+    assert_eq!(pass(&world).await.bans, 0);
+    assert_eq!(page().await, (vec![false; 3], true));
+    let list = platform_db::ReviewPage {
+        limit: 50,
+        ..Default::default()
+    };
+    let cases = world.database.antiabuse_cases(&everywhere, &list).await;
+    assert_eq!(cases.unwrap()[0]["banWaiting"], true);
+    assert_eq!(
+        change(&world, &helper, release.clone()).await,
+        Err(StaffError::PermissionDenied)
+    );
+
+    // The right alone is not enough: not without a fresh proof, nor by accident.
+    let age = |minutes: i32| {
+        format!(
+            "UPDATE auth_sessions SET second_factor_at = now() - INTERVAL '{minutes} minutes'
+             WHERE user_id = {}",
+            chief.user_id().unwrap()
+        )
+    };
+    run(&world, &age(60)).await;
+    assert_eq!(
+        change(&world, &chief, release.clone()).await,
+        Err(StaffError::StepUpRequired)
+    );
+    judge(&world, &chief, first + 2, false).await.unwrap();
+    let answer = judge(&world, &chief, first + 2, true).await.unwrap();
+    assert_eq!(answer["ban"], "waits");
+    run(&world, &age(0)).await;
+    judge(&world, &chief, first + 2, false).await.unwrap();
+    let unaware = StaffChange::JudgeFinding {
+        finding_id: first + 2,
+        confirmed: true,
+        and_ban: false,
+    };
+    assert_eq!(
+        change(&world, &chief, unaware).await.unwrap()["ban"],
+        "waits"
+    );
+    assert_eq!(pass(&world).await.bans, 0);
+
+    let answer = change(&world, &chief, release).await.unwrap();
+    assert_eq!(answer["ban"], "follows");
+    assert_eq!(pass(&world).await.bans, 1);
+
+    // Whoever let it happen does not decide about the appeal.
+    let accused = world.attacker.user_id;
+    let ban = world.database.active_ban(&accused.to_string()).await;
+    let ban_id = ban.unwrap().unwrap().ban_id;
+    let text = "It was a present";
+    world
+        .database
+        .file_ban_appeal(accused, ban_id, text)
+        .await
+        .unwrap();
+    let accept = StaffChange::DecideAppeal {
+        appeal_id: world.number("SELECT id FROM ban_appeals").await,
+        accept: true,
+    };
+    assert_eq!(
+        change(&world, &chief, accept).await,
+        Err(StaffError::Conflict("own_ban"))
     );
 }
 
@@ -751,12 +1169,12 @@ async fn weak_evidence_bans_only_after_a_person_confirmed_it() {
 async fn dismissed_findings_never_count_not_even_strong_ones() {
     let world = world().await;
     let boss = staff(&world, &world.outsider, "superadmin").await;
-    send(&world, &world.attacker, &world.defender, 100_000).await;
+    clockwork(&world, &world.attacker).await;
     pass(&world).await;
     let finding = world.number("SELECT id FROM antiabuse_findings").await;
     judge(&world, &boss, finding, false).await.unwrap();
     // Not even if the rule bans by itself.
-    set_rule(&world, "pushing", "active", "permanent_ban", None).await;
+    set_rule(&world, "automation", "active", "permanent_ban", None).await;
     run(
         &world,
         "UPDATE antiabuse_findings SET action = 'permanent_ban'",
@@ -856,7 +1274,7 @@ async fn resources_passed_on_by_a_treasury_are_flagged_and_never_ban() {
         )
         .await,
         format!(
-            "alliance_treasury {} {} 3 flag {} 1 true",
+            "alliance_treasury {} {} 2 flag {} 1 false",
             taker.user_id,
             giver.user_id,
             200_000 * game_marketplace::Resource::Metal.unit_value()
@@ -890,7 +1308,7 @@ async fn orders_that_start_by_themselves_are_not_automation() {
              SELECT {}, 'light_fighter', 1, now() - i * INTERVAL '20 minutes',
                     now() - (i - 1) * INTERVAL '20 minutes', 0, 0, 0, 'completed',
                     now() - INTERVAL '3 days' + i * INTERVAL '7 seconds'
-             FROM generate_series(1, 200) AS i",
+             FROM generate_series(1, 330) AS i",
             world.attacker.planet_id
         ),
     )
@@ -899,7 +1317,8 @@ async fn orders_that_start_by_themselves_are_not_automation() {
     // The same rhythm, but of orders.
     run(
         &world,
-        "UPDATE shipyard_queue SET ordered_at = start_time AT TIME ZONE current_setting('TimeZone')",
+        "UPDATE shipyard_queue SET ordered_at = start_time AT TIME ZONE current_setting('TimeZone')
+                + INTERVAL '19 minutes'",
     )
     .await;
     assert_eq!(pass(&world).await.findings, 1);
@@ -1060,7 +1479,7 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
              SELECT {}, {}, 'energy_technology', 1, at, at + INTERVAL '1 second', 0, 0, 0,
                     'completed'
              FROM (SELECT (now() AT TIME ZONE 'UTC') - {step} AS at
-                   FROM generate_series(1, 80) AS i) AS moment",
+                   FROM generate_series(1, 300) AS i) AS moment",
             player.user_id, player.planet_id
         )
     };
@@ -1076,7 +1495,10 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
     .await;
     run(
         &world,
-        &orders(&world.outsider, "i * i * INTERVAL '40 seconds'"),
+        &orders(
+            &world.outsider,
+            "(i * 15 + i * i % 11 + i / 50 * 480) * INTERVAL '1 minute'",
+        ),
     )
     .await;
     run(
@@ -1102,6 +1524,368 @@ async fn clockwork_is_found_and_bots_are_left_alone() {
     )
     .await;
     assert_eq!(pass(&world).await, AntiabusePass::default());
+}
+
+/// Orders at moments that `at` says for each `i`, in seconds before now.
+async fn orders_at(world: &World, player: &Player, count: i32, at: &str) {
+    run(
+        world,
+        &format!(
+            "INSERT INTO research_queue (user_id, planet_id, research_type, level, start_time,
+                    end_time, metal_cost, crystal_cost, deuterium_cost, status)
+             SELECT {}, {}, 'energy_technology', 1, at, at + INTERVAL '1 second', 0, 0, 0,
+                    'completed'
+             FROM (SELECT date_trunc('second', now() AT TIME ZONE 'UTC')
+                          - ({at}) * INTERVAL '1 second' AS at
+                   FROM generate_series(1, {count}) AS i) AS moment",
+            player.user_id, player.planet_id
+        ),
+    )
+    .await;
+}
+
+/// All that was ordered and found happened four and a half days earlier.
+async fn days_pass(world: &World) {
+    time_passes(world, 108).await;
+    run(
+        world,
+        "UPDATE research_queue SET start_time = start_time - INTERVAL '108 hours',
+                end_time = end_time - INTERVAL '108 hours';
+         UPDATE antiabuse_findings SET found_at = found_at - INTERVAL '108 hours';
+         UPDATE mcp_calls SET occurred_at = occurred_at - INTERVAL '108 hours'",
+    )
+    .await;
+}
+
+/// ANT-005: nobody is banned for relaunching when the countdown ends, not even
+/// day and night, nor for what an agent did that the policy for MCP allows. A
+/// program that never sleeps and never misses a second is, and staff read why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_reaction_is_no_program_and_a_program_is_banned_with_the_reason() {
+    let world = default_world().await;
+    let (person, bot, with_agent) = (&world.attacker, &world.defender, &world.outsider);
+    let mut bans = 0;
+    for _ in 0..3 {
+        days_pass(&world).await;
+        // Ten minutes, and a different number of seconds until the button is pressed.
+        orders_at(&world, person, 640, "i * 604 + i * i % 8").await;
+        for player in [bot, with_agent] {
+            orders_at(&world, player, 640, "i * 605 + i % 2").await;
+        }
+        run(
+            &world,
+            &format!(
+                "INSERT INTO mcp_calls (occurred_at, server, universe_id, user_id, tool, arguments,
+                        decision, reason, result, duration_ms)
+                 SELECT start_time AT TIME ZONE 'UTC' - INTERVAL '300 milliseconds', 'player',
+                        universe_id, user_id, 'start_research', '{{}}', 'allow', 'rule', 'done', 400
+                 FROM research_queue JOIN users ON users.id = user_id
+                 WHERE user_id = {} AND start_time > (now() AT TIME ZONE 'UTC') - INTERVAL '108 hours'",
+                with_agent.user_id
+            ),
+        )
+        .await;
+        bans += pass(&world).await.bans;
+    }
+    assert_eq!(bans, 1);
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(concat_ws(' ', user_id, level, is_strong, times), ',' ORDER BY user_id, level)
+             FROM (SELECT user_id, evidence->>'level' AS level, is_strong, COUNT(*) AS times
+                   FROM antiabuse_findings GROUP BY 1, 2, 3) AS found"
+        )
+        .await,
+        format!(
+            "{0} case f 3,{1} beyond_a_person t 3,{1} case f 3",
+            person.id, bot.id
+        ),
+        "a program is first a case, after two days"
+    );
+    let banned = text(
+        &world,
+        "SELECT string_agg(user_id::TEXT, ',') FROM account_suspensions",
+    );
+    assert_eq!(banned.await, bot.id);
+    let words = text(
+        &world,
+        "SELECT evidence->'findings'->2->'evidence'->>'explanation' FROM account_suspensions",
+    )
+    .await;
+    assert!(
+        words.contains("day or night") && words.contains("A person could not have done this"),
+        "{words}"
+    );
+}
+
+/// ANT-005: gifts, loans, trades and treasuries never ban before a person has
+/// confirmed them: not by a new setting on any way, and not by one that was
+/// stored before, together with findings and bans of an older program.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_players_give_each_other_never_bans_without_a_person() {
+    use game_antiabuse::{Rule, RuleAction, RuleKey};
+    const KEYS: [&str; 3] = ["pushing", "one_sided_trade", "alliance_treasury"];
+    let world = default_world().await;
+    let step = include_str!("../../../database/sql/steps/274_automatic_bans_to_review.sql");
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    let assistant = StaffActor::mcp(world.outsider.user_id, 1, None);
+    let insert = |key: &str, wrong: &str| {
+        format!(
+            "INSERT INTO antiabuse_rule_versions (rule_key, version, mode, severity, window_hours,
+                    params, reason, action, ban_hours, strong_evidence)
+             VALUES ('{key}', 1, 'active', 3, 24, '{}', 'x', {wrong})",
+            json!(Rule::default_for(RuleKey::parse(key).unwrap()).params)
+        )
+    };
+    for key in KEYS {
+        let rule = Rule::default_for(RuleKey::parse(key).unwrap());
+        for wrong in [
+            Rule {
+                strong_evidence: true,
+                ..rule.clone()
+            },
+            Rule {
+                action: RuleAction::TemporaryBan,
+                ban_hours: Some(24),
+                ..rule.clone()
+            },
+            Rule {
+                action: RuleAction::PermanentBan,
+                ..rule.clone()
+            },
+        ] {
+            let wrong = StaffChange::SetAntiabuseRule { rule: wrong };
+            assert_eq!(
+                change(&world, &boss, wrong.clone()).await,
+                Err(StaffError::Invalid("needs_confirmation")),
+                "{key}"
+            );
+            // An assistant has no session, and without one nothing changes.
+            assert_eq!(
+                change(&world, &assistant, wrong).await,
+                Err(StaffError::SessionRequired),
+                "{key}"
+            );
+        }
+        for wrong in [
+            "'temporary_ban', 24, FALSE",
+            "'permanent_ban', NULL, FALSE",
+            "'flag', NULL, TRUE",
+        ] {
+            let refused = world.client.batch_execute(&insert(key, wrong)).await;
+            let refused = refused.expect_err(wrong);
+            let refused = refused.as_db_error().unwrap();
+            assert!(
+                refused.message().starts_with("needs_confirmation: "),
+                "{refused:?}"
+            );
+        }
+    }
+
+    // As an older program has left it.
+    run(
+        &world,
+        "ALTER TABLE antiabuse_rule_versions DISABLE TRIGGER antiabuse_rules_need_confirmation;
+         ALTER TABLE antiabuse_findings DROP CONSTRAINT antiabuse_findings_strong_check;",
+    )
+    .await;
+    run(&world, &insert("pushing", "'temporary_ban', 24, TRUE")).await;
+    run(
+        &world,
+        &insert("one_sided_trade", "'permanent_ban', NULL, FALSE"),
+    )
+    .await;
+    for (player, verdict) in [
+        (&world.attacker, "NULL, NULL, NULL"),
+        (&world.defender, "'confirmed', 'x', now()"),
+    ] {
+        run(
+            &world,
+            &format!(
+                "WITH item AS (
+                    INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                    SELECT universe_id, 'anticheat', nextval('antiabuse_case_numbers'), id
+                    FROM users WHERE id = {0} RETURNING id, universe_id)
+                 INSERT INTO antiabuse_findings (universe_id, user_id, other_id, rule_key,
+                        rule_version, severity, action, is_trial, evidence, covers_until, case_id,
+                        is_strong, verdict, verdict_reason, judged_at)
+                 SELECT universe_id, {0}, {1}, rule.key, 1, 3, rule.action, FALSE, '{{}}',
+                        now() - i * INTERVAL '1 day', id, TRUE, {verdict}
+                 FROM item, generate_series(1, 3) AS i,
+                      (VALUES ('pushing', 'temporary_ban'), ('one_sided_trade', 'permanent_ban'))
+                          AS rule (key, action)",
+                player.user_id, world.outsider.user_id
+            ),
+        )
+        .await;
+    }
+    assert_eq!(pass(&world).await.bans, 0, "the settings do not count");
+    let shown = world
+        .database
+        .antiabuse_rule_history(RuleKey::Pushing)
+        .await;
+    assert_eq!(shown.unwrap()[0]["rule"]["strongEvidence"], true);
+
+    for player in [&world.attacker, &world.defender] {
+        let evidence: Value = world
+            .client
+            .query_one(
+                "SELECT jsonb_build_object('findings', jsonb_agg(jsonb_build_object(
+                    'id', id, 'ruleKey', rule_key, 'isStrong', TRUE, 'verdict', verdict)))
+                 FROM antiabuse_findings WHERE user_id = $1",
+                &[&player.user_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let ban = platform_db::RuleBan {
+            user_id: player.user_id,
+            rule_key: "repeated_violations",
+            rule_version: 0,
+            reason: "Automatic check",
+            evidence,
+            ends_at_unix: Some(2_000_000_000),
+        };
+        world.database.ban_for_rule(&ban).await.unwrap();
+    }
+    for _ in 0..2 {
+        run(&world, step).await;
+    }
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(concat_ws(' ', rule_key, version, mode, action, ban_hours,
+                    strong_evidence), ',' ORDER BY rule_key, version)
+             FROM antiabuse_rule_versions"
+        )
+        .await,
+        "one_sided_trade 1 active permanent_ban f,one_sided_trade 2 active flag f,\
+         pushing 1 active temporary_ban 24 t,pushing 2 active flag f"
+    );
+    let count = "SELECT COUNT(*) FROM antiabuse_findings WHERE is_strong";
+    assert_eq!(world.number(count).await, 0);
+    let asked = "SELECT user_id FROM account_suspensions WHERE review_asked_at IS NOT NULL";
+    assert_eq!(
+        text(&world, asked).await,
+        world.attacker.user_id.to_string(),
+        "only the ban that nobody had confirmed"
+    );
+    let strong = insert("pushing", "'flag', NULL, TRUE");
+    assert!(
+        world.client.batch_execute(&strong).await.is_err(),
+        "closed again"
+    );
+    assert_eq!(pass(&world).await.bans, 0);
+}
+
+/// Bans by the old measure: a program of before that still runs cannot add one,
+/// and those there are go to staff, once, and do not count until staff say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn bans_for_quick_reactions_go_before_staff() {
+    let world = default_world().await;
+    let step = include_str!("../../../database/sql/steps/274_automatic_bans_to_review.sql");
+    let (player, lifted) = (&world.attacker, &world.defender);
+    let old_findings = |player: &Player| {
+        format!(
+            "WITH item AS (
+                INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+                SELECT universe_id, 'anticheat', nextval('antiabuse_case_numbers'), id
+                FROM users WHERE id = {0} RETURNING id, universe_id)
+             INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity,
+                    action, is_trial, evidence, covers_until, case_id, is_strong)
+             SELECT universe_id, {0}, 'automation', 0, 3, 'flag', FALSE,
+                    '{{\"regular\": true, \"noRest\": false}}', now() - i * INTERVAL '1 day', id, TRUE
+             FROM item, generate_series(1, 3) AS i",
+            player.user_id
+        )
+    };
+    for player in [player, lifted] {
+        run(&world, &old_findings(player)).await;
+    }
+    assert_eq!(pass(&world).await.bans, 0, "no ban by the old measure");
+
+    // What the old program did.
+    for player in [player, lifted] {
+        let evidence: Value = world
+            .client
+            .query_one(
+                "SELECT jsonb_build_object('caseId', MAX(case_id), 'findings', jsonb_agg(
+                    jsonb_build_object('id', id, 'ruleKey', rule_key, 'isStrong', TRUE,
+                                       'verdict', verdict)))
+                 FROM antiabuse_findings WHERE user_id = $1",
+                &[&player.user_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        world
+            .database
+            .ban_for_rule(&platform_db::RuleBan {
+                user_id: player.user_id,
+                rule_key: "repeated_violations",
+                rule_version: 0,
+                reason: "Automatic check",
+                evidence,
+                ends_at_unix: Some(4_000_000_000 / 2),
+            })
+            .await
+            .unwrap();
+    }
+    run(
+        &world,
+        &format!(
+            "UPDATE moderation_cases SET status = 'closed', closed_at = now(), decided_at = now(),
+                    decision = 'banned', decision_reason = 'The rule says so';
+             UPDATE account_suspensions SET is_active = FALSE, lifted_at = now(),
+                    ended_by = 'staff' WHERE user_id = {}",
+            lifted.user_id
+        ),
+    )
+    .await;
+    for _ in 0..2 {
+        run(&world, step).await;
+    }
+    assert_eq!(
+        text(
+            &world,
+            "SELECT string_agg(concat_ws(' ', accused_id, ban.is_active, ban.review_asked_at IS NULL,
+                    (SELECT COUNT(*) FROM antiabuse_findings AS finding
+                     WHERE case_id = item.id AND NOT is_strong),
+                    (SELECT COUNT(*) FROM moderation_case_notes WHERE case_id = item.id)), ',')
+             FROM moderation_cases AS item JOIN account_suspensions AS ban ON ban.case_id = item.id
+             WHERE item.status = 'open'"
+        )
+        .await,
+        format!("{} t f 3 1", player.user_id)
+    );
+    let notified = "SELECT COUNT(*) FROM admin_notifications
+                    WHERE notification_type = 'automatic_ban_to_review'";
+    assert_eq!(world.number(notified).await, 1);
+    let page = platform_db::ReviewPage {
+        status: Some("open".into()),
+        limit: 50,
+        ..Default::default()
+    };
+    let everywhere = platform_db::StaffScope::Everywhere;
+    let cases = world.database.antiabuse_cases(&everywhere, &page).await;
+    let cases = cases.unwrap();
+    assert_eq!(cases.len(), 1);
+    assert_eq!(
+        (
+            &cases[0]["reviewsBan"],
+            &cases[0]["isBanned"],
+            &cases[0]["banWaiting"]
+        ),
+        (&json!(true), &json!(true), &json!(false))
+    );
+
+    // Staff say that it was right.
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    let decision = StaffChange::DecideCase {
+        case_id: cases[0]["id"].as_i64().unwrap(),
+        decision: platform_db::CaseDecision::Banned,
+    };
+    change(&world, &boss, decision).await.unwrap();
 }
 
 /// ANT-011 for others: nothing a player gets differs because of a finding about

@@ -19,8 +19,8 @@ use crate::fleet::config::load_fleet_server_config;
 use crate::fleet::launch::planet_limit;
 use crate::fleet::types::map_fleet_db_error;
 use crate::{
-    Database, DbResult, FleetWriteError, MarketError, PrivacyError, PrivacyRequestCreateInput,
-    PrivacyRequestType,
+    load_balance_settings, Database, DbResult, FleetWriteError, MarketError, PrivacyError,
+    PrivacyRequestCreateInput, PrivacyRequestType,
 };
 
 /// Ends the name of every bot. No name of a person can contain a space.
@@ -96,10 +96,7 @@ pub(crate) async fn ensure_bot_limits(
         transaction
             .query_opt(
                 &format!(
-                    "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                                departed_at + $3::BIGINT * INTERVAL '1 second'
-                                - clock_timestamp()
-                            )))::BIGINT AS wait
+                    "SELECT GREATEST(1, seconds_left(departed_at, $3::BIGINT)) AS wait
                      FROM (
                          SELECT user_id, target_owner_id, departed_at, id::BIGINT AS id
                          FROM fleets WHERE mission_type = ANY ($4)
@@ -561,10 +558,15 @@ impl Database {
     ) -> DbResult<BotSurroundings> {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
-        let rules = load_fleet_server_config(&transaction, universe_id)
-            .await
-            .map_err(text)?
-            .rules;
+        // While a merge is announced nothing takes off, but bots build on.
+        let (rules, grounded) = match load_fleet_server_config(&transaction, universe_id).await {
+            Ok(config) => (config.rules, false),
+            Err(FleetWriteError::UniverseMerging(_)) => {
+                let settings = load_balance_settings(&*transaction).await;
+                (settings.map_err(text)?.fleet, true)
+            }
+            Err(error) => return Err(text(error)),
+        };
         let own = transaction
             .query_one(
                 "SELECT account.vacation_mode,
@@ -615,6 +617,11 @@ impl Database {
             expedition_position: rules.max_positions + 1,
             ..BotSurroundings::default()
         };
+        if grounded {
+            around.free_fleet_slots = 0;
+            around.free_expedition_slots = 0;
+            around.free_colony_slots = 0;
+        }
         around.avoid = transaction
             .query(
                 "SELECT DISTINCT action_key FROM bot_turns

@@ -726,6 +726,28 @@ pub(crate) async fn lock_launch_account(
     lock_account(transaction, parse_i32(&input.user_id)?, input.universe_id).await
 }
 
+/// Why nothing of this player is found in this universe. A request can wait for
+/// rows that a merge is moving, and must not hear then that they do not exist.
+pub(crate) async fn player_is_elsewhere(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    universe_id: i64,
+) -> FleetWriteError {
+    match transaction
+        .query_opt(
+            "SELECT 1 FROM users WHERE id = $1 AND universe_id <> $2",
+            &[&user_id, &universe_id],
+        )
+        .await
+    {
+        Ok(Some(_)) => {
+            FleetWriteError::Retryable("the player has changed over in a merge".to_string())
+        }
+        Ok(None) => FleetWriteError::NotFound,
+        Err(error) => map_fleet_db_error(error),
+    }
+}
+
 /// The row of a player who may give orders to fleets now.
 pub(crate) async fn lock_account(
     transaction: &Transaction<'_>,
@@ -762,8 +784,10 @@ pub(crate) async fn lock_account(
             &[&user_id, &universe_id],
         )
         .await
-        .map_err(map_fleet_db_error)?
-        .ok_or(FleetWriteError::NotFound)?;
+        .map_err(map_fleet_db_error)?;
+    let Some(row) = row else {
+        return Err(player_is_elsewhere(transaction, user_id, universe_id).await);
+    };
     if row.get::<_, bool>("vacation_mode") {
         return Err(FleetWriteError::VacationMode);
     }
@@ -1319,9 +1343,7 @@ async fn espionage_wait(
 ) -> Result<Option<i64>, FleetWriteError> {
     transaction
         .query_opt(
-            "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-                        departed_at + $3::BIGINT * INTERVAL '1 second' - clock_timestamp()
-                    )))::BIGINT AS wait
+            "SELECT GREATEST(1, seconds_left(departed_at, $3::BIGINT)) AS wait
              FROM fleets
              WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'espionage'
                AND departed_at > clock_timestamp() - $3::BIGINT * INTERVAL '1 second'

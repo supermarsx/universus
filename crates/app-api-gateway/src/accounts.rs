@@ -1087,6 +1087,7 @@ impl AccountRepository {
                         staff_site: false,
                         session_id: session.session_id.clone(),
                         device_label: session.device_label.clone(),
+                        client_network: None,
                         created_at_unix: session.created_at_unix,
                         last_used_at_unix: session.last_used_at_unix,
                         expires_at_unix: session.expires_at_unix,

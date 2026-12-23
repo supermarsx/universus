@@ -1,36 +1,60 @@
   // --- Overview ---------------------------------------------------------------
 
+  /** Who this is, and what waits for them. Asked once for each page. */
+  let waitingAnswer = null;
+  const countAgain = () => { waitingAnswer = null; };
+  const whatWaits = () => (waitingAnswer ||= staffApi('/api/admin/waiting').catch((error) => { countAgain(); throw error; }));
+
+  const WAITING = [
+    ['anticheatCases', 'overview.waiting.anticheat', '/anticheat', 'warn'],
+    ['cases', 'overview.waiting.cases', '/reports', 'warn'],
+    ['appeals', 'overview.waiting.appeals', '/appeals', 'warn'],
+    ['privacyRequests', 'overview.waiting.privacy', '/privacy', 'warn'],
+    ['mcpApprovals', 'overview.waiting.approvals', '/approvals', 'warn'],
+    ['fleetsStuck', 'overview.problem.fleets_stuck', '/repairs', 'danger'],
+    ['refundsOwed', 'overview.waiting.refunds', '/repairs', 'danger'],
+    ['ordersDelayed', 'overview.waiting.delayed', '/repairs', 'warn'],
+    ['deadMessages', 'overview.problem.mail_dead', '/deliveries', 'danger']
+  ];
+
   registerView('overview', async (root) => {
-    if (!can('monitoring:read')) {
-      root.innerHTML = emptyState(t('overview.no_figures'));
-      return finish(root);
-    }
     loading(root, t('overview.loading'));
+    countAgain();
+    let waiting;
     let figures;
-    try { figures = await staffApi('/api/admin/dashboard'); }
-    catch (error) { return failure(root, error); }
-    const { fleets, orders, tasks, mail } = figures;
+    try {
+      [waiting, figures] = await Promise.all([whatWaits(), can('monitoring:read') ? staffApi('/api/admin/dashboard') : null]);
+    } catch (error) { return failure(root, error); }
+    const own = WAITING.filter(([name]) => waiting[name] !== null && waiting[name] !== undefined);
     const problems = [
-      [figures.incidentsOpen, 'overview.problem.incidents', 'danger'],
-      [tasks.failed, 'overview.problem.tasks_failed', 'danger'],
-      [tasks.overdue, 'overview.problem.tasks_overdue', 'warn'],
-      [fleets.stuck, 'overview.problem.fleets_stuck', 'danger'],
-      [fleets.overdue, 'overview.problem.fleets_overdue', 'warn'],
-      [mail.dead, 'overview.problem.mail_dead', 'danger'],
-      [orders.refundsOwed, 'overview.problem.refunds', 'danger'],
-      [orders.overdue, 'overview.problem.orders_overdue', 'warn'],
-      [figures.casesOpen, 'overview.problem.cases', 'warn']
+      ...own.map(([name, key, path, tone]) => [waiting[name], key, tone, path]),
+      ...(figures ? [
+        [figures.incidentsOpen, 'overview.problem.incidents', 'danger'],
+        [figures.tasks.failed, 'overview.problem.tasks_failed', 'danger'],
+        [figures.tasks.overdue, 'overview.problem.tasks_overdue', 'warn'],
+        [figures.fleets.overdue, 'overview.problem.fleets_overdue', 'warn'],
+        [figures.orders.overdue, 'overview.problem.orders_overdue', 'warn'],
+        // Counted above for those who can open the list.
+        ...(waiting.fleetsStuck === null ? [[figures.fleets.stuck, 'overview.problem.fleets_stuck', 'danger']] : []),
+        ...(waiting.refundsOwed === null ? [[figures.orders.refundsOwed, 'overview.waiting.refunds', 'danger']] : []),
+        ...(waiting.cases === null ? [[figures.casesOpen, 'overview.problem.cases', 'warn']] : [])
+      ] : [])
     ].filter(([count]) => count > 0);
+    const text = ([count, key, , path]) => {
+      const words = escapeHtml(t(key, { count }));
+      return path ? `<a href="${escapeHtml(`${apiPrefix}${path}`)}">${words}</a>` : `<span>${words}</span>`;
+    };
     const attention = problems.length
-      ? `<ul class="attention">${problems.map(([count, key, tone]) => `<li>${statusChip(formatNumber(count), tone)}<span>${escapeHtml(t(key, { count }))}</span></li>`).join('')}</ul>`
-      : `<p class="all-clear">${icon('check')}<span>${escapeHtml(t('overview.all_clear'))}</span></p>`;
+      ? `<ul class="attention">${problems.map((entry) => `<li>${statusChip(formatNumber(entry[0]), entry[2])}${text(entry)}</li>`).join('')}</ul>`
+      : own.length || figures ? `<p class="all-clear">${icon('check')}<span>${escapeHtml(t('overview.all_clear'))}</span></p>` : `<p>${escapeHtml(t('overview.no_figures'))}</p>`;
     const group = (title, entries) => `<section class="panel"><h2>${escapeHtml(t(title))}</h2><dl class="figures">${entries.map(([label, value]) => `<div><dt>${escapeHtml(t(label))}</dt><dd>${escapeHtml(formatNumber(value))}</dd></div>`).join('')}</dl></section>`;
-    root.innerHTML = `<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('overview.attention'))}</h2><button type="button" class="secondary compact-button" data-refresh>${icon('refresh')}${escapeHtml(t('overview.refresh'))}</button></div>${attention}<p class="field-hint">${escapeHtml(t('overview.as_of', { time: formatDateTime(Date.now()) }))}</p></section>
-      <div class="columns overview-figures">${[
+    const view = waiting.view;
+    root.innerHTML = `${view ? `<section class="callout"><p>${escapeHtml(t('overview.view', { time: formatDateTime(view.endsAtUnix * 1000) }))} <a href="${escapeHtml(`${apiPrefix}/players?id=${Number(view.playerId)}`)}"><span dir="auto">${escapeHtml(view.playerName)}</span></a></p></section>` : ''}<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('overview.attention'))}</h2><button type="button" class="secondary compact-button" data-refresh>${icon('refresh')}${escapeHtml(t('overview.refresh'))}</button></div>${attention}<p class="field-hint">${escapeHtml(t('overview.as_of', { time: formatDateTime(Date.now()) }))}</p></section>
+      ${figures ? `<div class="columns overview-figures">${[
         group('overview.players', [['overview.players.all', figures.players], ['overview.players.online', figures.online], ['overview.players.active', figures.activeToday], ['overview.players.new', figures.registeredToday], ['overview.players.banned', figures.banned]]),
-        group('overview.game', [['overview.game.planets', figures.planets], ['overview.game.fleets', fleets.inFlight]]),
-        group('overview.work', [['overview.work.tasks', tasks.waiting], ['overview.work.mail', mail.waiting], ['overview.work.orders', orders.open]])
-      ].join('')}</div>`;
+        group('overview.game', [['overview.game.planets', figures.planets], ['overview.game.fleets', figures.fleets.inFlight]]),
+        group('overview.work', [['overview.work.tasks', figures.tasks.waiting], ['overview.work.mail', figures.mail.waiting], ['overview.work.orders', figures.orders.open]])
+      ].join('')}</div>` : ''}`;
     $('[data-refresh]', root).addEventListener('click', (event) => withButtonLock(event.currentTarget, () => views.get('overview').load(root)));
     finish(root);
   });

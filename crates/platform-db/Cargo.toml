@@ -39,3 +39,4 @@ zeroize = "1.8"
 adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
 tokio = { workspace = true }
 platform-testkit = { path = "../platform-testkit" }
+tracing-subscriber = { workspace = true }

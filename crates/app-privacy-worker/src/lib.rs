@@ -14,7 +14,7 @@ use aes_gcm::{
 };
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, Response, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -24,10 +24,11 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use platform_db::{
     CommunicationActor, CommunicationEvidenceKey, Database, EncryptedPrivacyPayload,
     ExportDownload, PreparedExportArtifact, PrivacyCorrectionPatch, PrivacyError, PrivacyJob,
-    PrivacyRetentionAudit, COMMUNICATION_SCOPE_GLOBAL, COMMUNICATION_SCOPE_RETENTION,
+    PrivacyRetentionAudit, RetentionProgress, COMMUNICATION_SCOPE_GLOBAL,
+    COMMUNICATION_SCOPE_RETENTION,
 };
 use rand::{rngs::OsRng, RngCore};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -37,7 +38,7 @@ use std::{
         atomic::{AtomicBool, AtomicI64, Ordering},
         Arc,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
 use tokio::{sync::oneshot, task::JoinHandle, task::JoinSet, time::timeout};
@@ -526,6 +527,26 @@ impl ExportEncryptor {
         })
     }
 
+    /// The export as one file, or as several when it is larger than one may be.
+    /// Every file is complete JSON by itself; the first has the summary.
+    pub fn prepare_artifacts(
+        &self,
+        snapshot: &mut serde_json::Value,
+        expires_in_seconds: i64,
+    ) -> Result<Vec<PreparedExportArtifact>, ExportPreparationError> {
+        match self.prepare_artifact(snapshot, expires_in_seconds) {
+            Err(ExportPreparationError::TooLarge) => {}
+            other => return other.map(|artifact| vec![artifact]),
+        }
+        let mut parts = split_export(snapshot, self.max_plaintext_bytes)?;
+        let artifacts = parts
+            .iter()
+            .map(|part| self.prepare_artifact(part, expires_in_seconds))
+            .collect();
+        parts.iter_mut().for_each(scrub_snapshot_memory);
+        artifacts
+    }
+
     pub fn aad_for_key_id(key_id: &str) -> Vec<u8> {
         let mut aad = Vec::with_capacity(EXPORT_AAD_VERSION.len() + key_id.len());
         aad.extend_from_slice(EXPORT_AAD_VERSION);
@@ -718,6 +739,84 @@ fn correction_patch_from_value(
     .map_err(|_| ExportPreparationError::InvalidCorrection)
 }
 
+fn json_size(value: &serde_json::Value) -> Result<usize, ExportPreparationError> {
+    serde_json::to_vec(value)
+        .map(|bytes| Zeroizing::new(bytes).len())
+        .map_err(|_| ExportPreparationError::Serialization)
+}
+
+/// Moves the records of an export into files of at most `maximum` bytes.
+fn split_export(
+    snapshot: &mut serde_json::Value,
+    maximum: usize,
+) -> Result<Vec<serde_json::Value>, ExportPreparationError> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    // For the numbers of the file, which are known last.
+    const FRAME: usize = 200;
+    let fields = snapshot
+        .as_object_mut()
+        .ok_or(ExportPreparationError::Serialization)?;
+    let room = maximum
+        .checked_sub(FRAME)
+        .ok_or(ExportPreparationError::TooLarge)?;
+    let mut files: Vec<Fields> = vec![Fields::new()];
+    let mut used = 0;
+    // What explains the rest comes first.
+    let mut names: Vec<String> = fields.keys().cloned().collect();
+    names.sort_by_key(|name| {
+        !matches!(
+            name.as_str(),
+            "schemaVersion" | "generatedAtUnix" | "summary" | "notIncluded" | "profile"
+        )
+    });
+    for name in names {
+        let value = fields.remove(&name).unwrap_or_default();
+        // Quotes, colon, comma and the brackets of a list.
+        let heading = name.len() + 6;
+        let (rows, list) = match value {
+            serde_json::Value::Array(rows) if !rows.is_empty() => (rows, true),
+            other => (vec![other], false),
+        };
+        let mut begun = false;
+        for row in rows {
+            let mut size = json_size(&row)? + 1 + if begun { 0 } else { heading };
+            if used + size > room && used > 0 {
+                files.push(Fields::new());
+                used = 0;
+                size += if begun { heading } else { 0 };
+            }
+            if used + size > room {
+                return Err(ExportPreparationError::TooLarge);
+            }
+            used += size;
+            begun = true;
+            let file = files
+                .last_mut()
+                .ok_or(ExportPreparationError::Serialization)?;
+            if list {
+                if let serde_json::Value::Array(kept) = file
+                    .entry(name.clone())
+                    .or_insert_with(|| serde_json::json!([]))
+                {
+                    kept.push(row);
+                }
+            } else {
+                file.insert(name.clone(), row);
+            }
+        }
+    }
+    let count = files.len();
+    Ok(files
+        .into_iter()
+        .zip(1..)
+        .map(|(mut file, number)| {
+            file.insert("file".to_string(), serde_json::json!(number));
+            file.insert("files".to_string(), serde_json::json!(count));
+            serde_json::Value::Object(file)
+        })
+        .collect())
+}
+
 struct BoundedBuffer {
     bytes: Zeroizing<Vec<u8>>,
     maximum: usize,
@@ -872,7 +971,20 @@ pub struct PrivacyWorker {
     encryptor: Arc<ExportEncryptor>,
     evidence_key: CommunicationEvidenceKey,
     ops: OpsPublisher,
+    /// Where staff change the periods, if that is another shard.
+    settings_from: Option<Database>,
+    deletion: Arc<tokio::sync::Mutex<Deletion>>,
 }
+
+/// When this worker looks at the daily deletion of old records again.
+struct Deletion {
+    next: Instant,
+    last: Option<RetentionProgress>,
+}
+
+/// So long may old records be deleted before the next look at the jobs.
+const DELETION_SLICE: Duration = Duration::from_secs(2);
+const DELETION_PAUSE: Duration = Duration::from_secs(60);
 
 impl PrivacyWorker {
     pub fn new(
@@ -889,7 +1001,64 @@ impl PrivacyWorker {
             encryptor: Arc::new(encryptor),
             evidence_key,
             ops,
+            settings_from: None,
+            deletion: Arc::new(tokio::sync::Mutex::new(Deletion {
+                next: Instant::now(),
+                last: None,
+            })),
         })
+    }
+
+    /// Follows the periods and the approval of the first shard.
+    pub fn with_settings_from(mut self, first: Database) -> Self {
+        self.settings_from = Some(first);
+        self
+    }
+
+    /// A slice of the daily deletion of old records (RET-001). A fault here is
+    /// logged and tried again; requests of players do not wait for it.
+    pub async fn delete_old_records(&self) -> Option<RetentionProgress> {
+        let mut deletion = self.deletion.lock().await;
+        if Instant::now() < deletion.next {
+            return deletion.last;
+        }
+        let progress = async {
+            if let Some(first) = &self.settings_from {
+                self.database.follow_retention_settings(first).await?;
+            }
+            self.database
+                .run_retention_slice(&self.settings.worker_id, DELETION_SLICE)
+                .await
+        }
+        .await;
+        let progress = match progress {
+            Ok(progress) => progress,
+            Err(_) => {
+                tracing::error!(
+                    service = SERVICE_NAME,
+                    error_code = "retention_slice_failed",
+                    "old records could not be deleted"
+                );
+                deletion.next = Instant::now() + DELETION_PAUSE;
+                return None;
+            }
+        };
+        if !matches!(progress, RetentionProgress::Working { .. }) {
+            deletion.next = Instant::now() + DELETION_PAUSE;
+        }
+        if deletion.last != Some(progress) {
+            match progress {
+                RetentionProgress::WaitsForApproval => tracing::warn!(
+                    service = SERVICE_NAME,
+                    "old records stay until staff approve their deletion"
+                ),
+                progress => {
+                    tracing::info!(service = SERVICE_NAME, ?progress, "deletion of old records")
+                }
+            }
+        }
+        deletion.last = Some(progress);
+        Some(progress)
     }
 
     pub async fn run_cycle(&self) -> Result<CycleReport, WorkerError> {
@@ -925,6 +1094,7 @@ impl PrivacyWorker {
                 JobOutcome::FailureUnrecorded { .. } => report.failure_unrecorded += 1,
             }
         }
+        self.delete_old_records().await;
         Ok(report)
     }
 
@@ -1041,16 +1211,20 @@ impl PrivacyWorker {
                     .privacy_export_snapshot(job.universe_id, job.user_id)
                     .await
                     .map_err(|error| DispatchFailure::privacy(error, "export_snapshot_failed"))?;
-                let artifact = self
+                let artifacts = self
                     .encryptor
-                    .prepare_artifact(&snapshot, self.settings.export_expires_in_seconds);
+                    .prepare_artifacts(&mut snapshot, self.settings.export_expires_in_seconds);
                 scrub_snapshot_memory(&mut snapshot);
-                let artifact = artifact.map_err(|error| DispatchFailure {
+                let artifacts = artifacts.map_err(|error| DispatchFailure {
                     code: error.code(),
                     lease_lost: false,
                 })?;
                 self.database
-                    .complete_privacy_export_job(job.id, &self.settings.worker_id, artifact)
+                    .complete_privacy_export_job_in_parts(
+                        job.id,
+                        &self.settings.worker_id,
+                        artifacts,
+                    )
                     .await
                     .map(|_| ())
                     .map_err(|error| DispatchFailure::privacy(error, "export_persist_failed"))
@@ -1342,6 +1516,8 @@ async fn service_readiness_handler(State(state): State<PrivacyServiceState>) -> 
 struct DeliveryGrantPayload {
     token: String,
     expires_at_unix: i64,
+    /// Numbers of the files, to be named as `?part=` one after the other.
+    parts: Vec<i32>,
 }
 
 async fn issue_export_delivery_handler(
@@ -1370,6 +1546,7 @@ async fn issue_export_delivery_handler(
             &DeliveryGrantPayload {
                 token: grant.token,
                 expires_at_unix: grant.expires_at_unix,
+                parts: grant.parts,
             },
         ),
         Err(PrivacyError::DeliveryDenied | PrivacyError::NotFound) => {
@@ -1382,9 +1559,20 @@ async fn issue_export_delivery_handler(
     }
 }
 
+#[derive(Deserialize)]
+struct ExportPart {
+    #[serde(default = "first_part")]
+    part: i32,
+}
+
+const fn first_part() -> i32 {
+    1
+}
+
 async fn download_export_handler(
     State(state): State<PrivacyServiceState>,
     Path(request_id): Path<i32>,
+    Query(ExportPart { part }): Query<ExportPart>,
     headers: HeaderMap,
 ) -> Response<Body> {
     let (universe_id, user_id) =
@@ -1401,7 +1589,7 @@ async fn download_export_handler(
     let download = match state
         .delivery
         .database
-        .prepare_export_delivery(universe_id, user_id, request_id, token)
+        .prepare_export_part(universe_id, user_id, request_id, part, token)
         .await
     {
         Ok(download) => download,
@@ -1419,7 +1607,7 @@ async fn download_export_handler(
     if state
         .delivery
         .database
-        .finalize_export_delivery(universe_id, user_id, request_id, token)
+        .finalize_export_part(universe_id, user_id, request_id, part, token)
         .await
         .is_err()
     {
@@ -1434,9 +1622,10 @@ async fn download_export_handler(
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!(
-            "attachment; filename=\"universus-data-export-{request_id}.json\""
-        ))
+        HeaderValue::from_str(&match part {
+            1 => format!("attachment; filename=\"universus-data-export-{request_id}.json\""),
+            _ => format!("attachment; filename=\"universus-data-export-{request_id}-{part}.json\""),
+        })
         .expect("bounded numeric export filename is a valid header"),
     );
     apply_no_store(headers);

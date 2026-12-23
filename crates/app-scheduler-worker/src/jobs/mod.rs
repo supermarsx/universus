@@ -5,6 +5,7 @@
 //! change. A job without work is known but never started, so that nothing is
 //! recorded as done that was not.
 
+pub mod accounts;
 pub mod ads;
 pub mod alliances;
 pub mod anticheat;
@@ -62,7 +63,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 14] = [
+pub const JOBS: [Job; 15] = [
     queues::JOB,
     fleet::JOB,
     fleet::MOON_DESTROY_JOB,
@@ -77,7 +78,14 @@ pub const JOBS: [Job; 14] = [
     anticheat::JOB,
     staff::JOB,
     ads::JOB,
+    accounts::JOB,
 ];
+
+/// Whether a job has a lane of its own beside the game, which must not wait for
+/// it. All others run one after the other.
+pub fn runs_beside_the_game(task_type: &str) -> bool {
+    task_type == anticheat::JOB.task_type
+}
 
 /// The jobs that have work.
 pub fn active_jobs() -> impl Iterator<Item = Job> {

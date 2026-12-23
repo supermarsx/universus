@@ -68,6 +68,7 @@ permissions! {
     AdminManage => "admin:manage",
     SecurityManage => "security:manage",
     McpUse => "mcp:use",
+    McpApprove => "mcp:approve",
     ServerMigrations => "server:migrations",
     SmsRead => "notifications:sms:read",
     SmsWrite => "notifications:sms:write",

@@ -36,6 +36,10 @@ pub enum DeliveryContent {
     SecurityNotice {
         template: String,
     },
+    /// The time to verify the address runs out.
+    VerificationReminder {
+        due_at_unix: i64,
+    },
     Notice {
         notice_type: String,
         /// Facts of the notification. Names in it were chosen by players.
@@ -124,6 +128,8 @@ impl Database {
             .query_one(
                 "SELECT account.username, account.language, account.email, account.email_verified,
                         account.phone_number, account.phone_verified,
+                        EXTRACT(EPOCH FROM account.verification_due_at)::BIGINT
+                            AS verification_due_at,
                         account.privacy_restriction_active OR account.privacy_erasure_pending
                             AS restricted,
                         account.privacy_erased_at IS NOT NULL AS erased,
@@ -287,6 +293,17 @@ impl Database {
                     account_email()
                 };
                 (content, destination)
+            }
+            "verification_reminder" if !sms => {
+                if facts.get("email_verified") {
+                    return Ok(DeliveryDecision::Suppress("already_verified"));
+                }
+                (
+                    DeliveryContent::VerificationReminder {
+                        due_at_unix: facts.get("verification_due_at"),
+                    },
+                    account_email(),
+                )
             }
             template if !sms && job.category == CommunicationCategory::Security => (
                 DeliveryContent::SecurityNotice {

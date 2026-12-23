@@ -12,7 +12,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_auth::{AuthConfig, Claims};
+use platform_auth::{bot_staff_route, AuthConfig, Claims, LiveSession};
 use platform_db::STAFF_VIEW_PREFIX;
 use serde::Deserialize;
 use serde_json::json;
@@ -25,12 +25,18 @@ use crate::response::{bad_request, internal_error, service_unavailable, success,
 /// Set on every answer to a view, so that the page can never forget the banner.
 pub const VIEW_HEADER: &str = "x-universus-staff-view";
 pub const OPEN_PATH: &str = "/api/auth/staff-view/open";
+pub const END_PATH: &str = "/api/auth/staff-view/end";
 /// A service without a database asks here whether a change by staff may begin.
 pub const STAFF_ADMISSION_PATH: &str = "/api/staff-changes";
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/auth/staff-view", ActorPolicy::Player),
     rule!("POST", "/api/auth/staff-view/open", ActorPolicy::Public),
+    // Under /api/auth/, so that a restricted account cannot avoid the record.
+    rule!("POST", "/api/auth/staff-refusals", ActorPolicy::Player),
+    // Public, because a view as a session changes nothing: the signed token of
+    // the view in the body is the proof, as the code is for opening.
+    rule!("POST", "/api/auth/staff-view/end", ActorPolicy::Public),
     rule!("POST", "/api/staff-changes", ActorPolicy::SuperAdmin),
 ];
 
@@ -70,6 +76,7 @@ const READABLE: &[&str] = &[
     "/api/research/queue",
     "/api/research/tech-tree",
     "/api/fleet",
+    "/api/fleet/past",
     "/api/fleet/incoming",
     "/api/acs",
     "/api/fleet/:fleet_id",
@@ -100,6 +107,8 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/auth/staff-view", get(state_handler))
         .route("/api/auth/staff-view/open", post(open_handler))
+        .route("/api/auth/staff-refusals", post(refusal_handler))
+        .route("/api/auth/staff-view/end", post(end_handler))
         .route("/api/staff-changes", post(admission_handler))
 }
 
@@ -237,6 +246,53 @@ async fn state_handler(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EndBody {
+    token: String,
+}
+
+/// The button in the banner. The player is told, as when the admin site ends it.
+async fn end_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    payload: Result<Json<EndBody>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = payload else {
+        return bad_request("token is required");
+    };
+    let claims = platform_auth::validate_token(&AuthConfig::from_env(), &body.token);
+    let (view_id, universe_id) = match claims {
+        Ok(claims) if is_view(&claims) => (claims.sid, claims.universe_id),
+        // The token lasts as long as the view, so nothing is left to end.
+        _ => return unauthorized("Unauthorized"),
+    };
+    let (Some(view_id), Some(universe_id)) = (view_id, universe_id) else {
+        return unauthorized("Unauthorized");
+    };
+    let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
+    let ended = async {
+        let accounts = accounts
+            .for_universe(universe_id)
+            .await
+            .map_err(|cause| format!("{cause:?}"))?
+            .ok_or("the universe of the view has no shard")?;
+        accounts
+            .durable()
+            .map_err(|cause| format!("{cause:?}"))?
+            .end_staff_view(&view_id, address)
+            .await
+            .map_err(|cause| cause.to_string())
+    };
+    match ended.await {
+        Ok(_) => success(json!({"active": false})),
+        Err(cause) => {
+            tracing::error!(%cause, "ending a staff view failed");
+            service_unavailable("The view cannot be ended now")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AdmissionBody {
     /// Method and path of the change, with the name of the service in front.
     route: String,
@@ -255,10 +311,50 @@ async fn admission_handler(
         _ => return bad_request("route is required"),
     };
     let address = connect_info.map(|ConnectInfo(address)| address.ip().to_string());
-    match admit_staff_change(&accounts, &claims, address, &route).await {
+    // "bots: POST /api/admin/bots": the bot API is the only one that asks.
+    let template = route
+        .strip_prefix("bots: ")
+        .and_then(|request| request.split_once(' '))
+        .and_then(|(method, path)| Some((method, bot_staff_route(method, path)?)))
+        .map_or_else(
+            || "POST /api/staff-changes".to_string(),
+            |(method, template)| format!("bots: {method} {template}"),
+        );
+    match admit_staff_change(&accounts, &claims, address, &template, &route).await {
         Ok(()) => success(json!({"admitted": true})),
         Err(refused) => refused.into_response(),
     }
+}
+
+/// The bot API refused this caller. The record is kept here, so it says for
+/// which of its routes. Everybody can only report themselves, and the limits of
+/// the record hold here too.
+async fn refusal_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    Extension(claims): Extension<Claims>,
+    session: Option<Extension<LiveSession>>,
+    payload: Result<Json<AdmissionBody>, JsonRejection>,
+) -> Response {
+    let known = payload.ok().and_then(|Json(body)| {
+        let (method, path) = body.route.strip_prefix("bots: ")?.split_once(' ')?;
+        let template = bot_staff_route(method, path)?;
+        Some((format!("bots: {method} {template}"), body.route.clone()))
+    });
+    let Some((template, route)) = known else {
+        return bad_request("route is not one of the bot API");
+    };
+    let code = match session {
+        Some(Extension(session)) if session.restricted => "account_restricted",
+        _ => "permission_denied",
+    };
+    let database = match accounts.durable() {
+        Ok(database) => database,
+        Err(_) => return service_unavailable("Refusals cannot be recorded"),
+    };
+    database
+        .note_refused_caller(&claims, None, &template, &route, code)
+        .await;
+    success(json!({"received": true}))
 }
 
 #[cfg(test)]

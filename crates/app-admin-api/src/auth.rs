@@ -186,26 +186,41 @@ pub(crate) async fn authorize(
     state: &AppState,
     request: &mut Request<Body>,
 ) -> Result<Staff, Response> {
-    let policy = request
+    let matched = request
         .extensions()
         .get::<MatchedPath>()
-        .and_then(|path| policy_of(request.method(), path.as_str()));
-    let Some(policy) = policy else {
+        .and_then(|path| Some((policy_of(request.method(), path.as_str())?, path.clone())));
+    let Some((policy, matched)) = matched else {
         tracing::error!(method = %request.method(), "admin route without a policy");
         return Err(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "route_policy_missing",
         ));
     };
-    let unauthorized = || error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    let approved = request
+        .extensions()
+        .get::<StaffActor>()
+        .is_some_and(|actor| actor.approval().is_some());
+    // The person who approves can do nothing about the rights of the other.
+    let refused = |status, code| match approved {
+        true => error(StatusCode::CONFLICT, "requester_lost_access"),
+        false => error(status, code),
+    };
+    let unauthorized = || refused(StatusCode::UNAUTHORIZED, "Unauthorized");
     // The path only: a query may hold what somebody searched for.
     let route = format!("{} {}", request.method(), request.uri().path());
+    let template = format!("{} {}", request.method(), matched.as_str());
     let actor = match request.extensions().get::<StaffActor>().cloned() {
         // The MCP gateway runs this router inside itself and has checked the
-        // token. No request from outside can carry an extension.
-        Some(actor) if request.method() == Method::GET => actor,
+        // token; so does an approval of what its owner asked for. No request
+        // from outside can carry an extension.
+        Some(actor)
+            if request.method() == Method::GET || is_tool(request.method(), matched.as_str()) =>
+        {
+            actor
+        }
         Some(_) => return Err(error(StatusCode::FORBIDDEN, "permission_denied")),
-        None => actor_of_session(state, request).await?,
+        None => actor_of_session(state, request, &template, &route).await?,
     };
     let access = state
         .database
@@ -213,19 +228,23 @@ pub(crate) async fn authorize(
         .await
         .map_err(staff_error)?
         .ok_or_else(unauthorized)?;
-    if !access.is_staff() {
-        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
-    }
-    if let Some(refusal) = refusal(policy, &access) {
+    // Then the proof is that of the second person, and `StaffAction` asks for it.
+    let second_person = approved || actor.is_rehearsal();
+    let refusal = if access.is_staff() {
+        refusal(policy, &access, second_person)
+    } else {
+        Some("permission_denied")
+    };
+    if let Some(refusal) = refusal {
         // Refused either way, also when it cannot be recorded.
         if let Err(cause) = state
             .database
-            .record_staff_refusal(&actor, &access.roles, &route, refusal)
+            .record_staff_refusal(&actor, &template, &route, refusal)
             .await
         {
             tracing::error!(%cause, "a refused admin request was not recorded");
         }
-        return Err(error(StatusCode::FORBIDDEN, refusal));
+        return Err(refused(StatusCode::FORBIDDEN, refusal));
     }
     if matches!(policy, AdminPolicy::Permission { private: true, .. }) {
         state
@@ -237,10 +256,18 @@ pub(crate) async fn authorize(
     Ok(Staff { actor, access })
 }
 
+/// Whether a tool of the staff server changes something with this route.
+fn is_tool(method: &Method, path: &str) -> bool {
+    platform_mcp::tools_of(platform_policy::Server::Staff)
+        .any(|tool| tool.writes && tool.method == method.as_str() && tool.route == path)
+}
+
 /// Who the bearer token of a request stands for.
 async fn actor_of_session(
     state: &AppState,
     request: &Request<Body>,
+    template: &str,
+    route: &str,
 ) -> Result<StaffActor, Response> {
     let unauthorized = || error(StatusCode::UNAUTHORIZED, "Unauthorized");
     let token = request
@@ -260,29 +287,6 @@ async fn actor_of_session(
         .iter()
         .filter_map(|value| value.to_str().ok().map(str::to_string))
         .collect();
-    let accepted = platform_auth::authenticate_session(
-        &platform_auth::AuthConfig::from_env(),
-        &state.database,
-        &token,
-        SessionRequirement::default(),
-    )
-    .await
-    .map_err(|rejection| {
-        if let SessionRejection::Unavailable(cause) = &rejection {
-            tracing::error!(%cause, "session check failed");
-        }
-        error(
-            StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
-            rejection.message(),
-        )
-    })?;
-    let (Ok(user_id), Some(session_id)) = (
-        accepted.claims.sub.parse::<i32>(),
-        accepted.claims.sid.as_deref(),
-    ) else {
-        // A service token stands for no person.
-        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
-    };
     let address = match peer {
         Some(peer) => Some(
             state
@@ -293,6 +297,42 @@ async fn actor_of_session(
         ),
         None => None,
     };
+    let config = platform_auth::AuthConfig::from_env();
+    let accepted = platform_auth::authenticate_session(
+        &config,
+        &state.database,
+        &token,
+        SessionRequirement::default(),
+    )
+    .await;
+    let accepted = match accepted {
+        Ok(accepted) => accepted,
+        Err(rejection) => {
+            if let SessionRejection::Unavailable(cause) = &rejection {
+                tracing::error!(%cause, "session check failed");
+            }
+            // The session is live, but its account may not come here.
+            if rejection.status() == 403 {
+                if let Ok(claims) = platform_auth::validate_token(&config, &token) {
+                    state
+                        .database
+                        .note_refused_caller(&claims, address, template, route, rejection.code())
+                        .await;
+                }
+            }
+            return Err(error(
+                StatusCode::from_u16(rejection.status()).unwrap_or(StatusCode::UNAUTHORIZED),
+                rejection.message(),
+            ));
+        }
+    };
+    let (Ok(user_id), Some(session_id)) = (
+        accepted.claims.sub.parse::<i32>(),
+        accepted.claims.sid.as_deref(),
+    ) else {
+        // A service token stands for no person.
+        return Err(error(StatusCode::FORBIDDEN, "permission_denied"));
+    };
     let seen = request
         .headers()
         .get(platform_auth::SEEN_REVISION_HEADER)
@@ -301,7 +341,7 @@ async fn actor_of_session(
     Ok(StaffActor::session(user_id, session_id, address).having_seen(seen))
 }
 
-fn refusal(policy: AdminPolicy, access: &StaffAccess) -> Option<&'static str> {
+fn refusal(policy: AdminPolicy, access: &StaffAccess, second_person: bool) -> Option<&'static str> {
     if !access.address_allowed {
         return Some("address_not_allowed");
     }
@@ -319,11 +359,11 @@ fn refusal(policy: AdminPolicy, access: &StaffAccess) -> Option<&'static str> {
     if access.scope(permission).is_none() {
         return Some("permission_denied");
     }
-    (step_up && !access.recently_proved).then_some("step_up_required")
+    (step_up && !second_person && !access.recently_proved).then_some("step_up_required")
 }
 
 /// What still separates a staff account from an open admin session.
-fn missing_step(access: &StaffAccess) -> Option<&'static str> {
+pub(crate) fn missing_step(access: &StaffAccess) -> Option<&'static str> {
     match (access.factor, access.session) {
         (StaffFactor::NotEnrolled, _) => Some("second_factor_enrolment_required"),
         (StaffFactor::NotApproved, _) => Some("activation_code_required"),

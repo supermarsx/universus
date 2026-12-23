@@ -30,6 +30,7 @@
   "admin.enrol.text": "Staff need an authenticator app besides the password. Enter your password to start.",
   "admin.enrol.submit": "Start",
   "admin.enrol.add": "Add this key to your authenticator app as a time-based code.",
+  "admin.enrol.qr": "QR code with the key for your app",
   "admin.enrol.open_app": "Open an authenticator app on this device",
   "admin.enrol.code": "Code from the app",
   "admin.enrol.confirm": "Turn on",

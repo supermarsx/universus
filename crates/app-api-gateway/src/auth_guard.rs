@@ -16,9 +16,14 @@ use crate::accounts::{AccountRepository, SESSION_LOOKUP_TIMEOUT};
 use crate::response::{unauthorized, Rejection};
 use crate::routes::staff_view::{is_view, view_refusal};
 
-/// What a restricted account can still reach: its privacy requests, and its
-/// session, password, address and second factor.
-const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &["/api/privacy/", "/api/auth/"];
+/// What a restricted account can still reach: its privacy requests, its session,
+/// password, address and second factor, and the look of its pages.
+const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &[
+    "/api/privacy/",
+    "/api/auth/",
+    // Colours and contrast, for the pages that are left.
+    "/api/themes/current",
+];
 
 /// Whether a route stays open to somebody who has not verified their address or
 /// accepted the terms: to do that, to leave, and to use their privacy rights.
@@ -147,7 +152,7 @@ pub fn session_rejection_response(rejection: &SessionRejection) -> Response {
 
 /// A refusal with a code that pages can act on.
 pub fn refusal(status: StatusCode, code: &'static str, message: &str) -> Response {
-    (
+    let mut response = (
         status,
         Json(serde_json::json!({
             "success": false,
@@ -155,8 +160,14 @@ pub fn refusal(status: StatusCode, code: &'static str, message: &str) -> Respons
             "error": message,
         })),
     )
-        .into_response()
+        .into_response();
+    response.extensions_mut().insert(RefusalCode(code));
+    response
 }
+
+/// The code of a [`refusal`], for the record of refused staff requests.
+#[derive(Clone, Copy)]
+pub(crate) struct RefusalCode(pub(crate) &'static str);
 
 // ---------------------------------------------------------------------------
 // AuthUser extractor — pulls validated claims from extensions
@@ -288,7 +299,7 @@ impl SessionLookup for ShardSessions<'_> {
 
 /// `None` if the token is for no universe there is. With one shard there is
 /// nothing to choose.
-async fn shard_accounts(
+pub(crate) async fn shard_accounts(
     accounts: &AccountRepository,
     claims: &Claims,
 ) -> Result<Option<AccountRepository>, String> {

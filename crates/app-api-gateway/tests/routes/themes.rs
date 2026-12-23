@@ -1,3 +1,5 @@
+//! Behaviour without a database. `themes_postgres.rs` has the rest.
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
@@ -5,60 +7,46 @@ use tower::ServiceExt;
 
 use super::*;
 
+async fn get(uri: &str, token: Option<&str>) -> (StatusCode, serde_json::Value) {
+    let mut request = Request::get(uri);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let response = build_router(TEST_SERVICE_NAME)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    (status, response_json(response).await)
+}
+
 #[tokio::test]
-async fn themes_public_and_user_preference_routes_work() {
-    let app = build_router(TEST_SERVICE_NAME);
+async fn free_themes_are_public_and_others_do_not_exist() {
+    let (status, body) = get("/api/themes", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"].as_array().unwrap().len(), 4);
+    let (status, body) = get("/api/themes/polar", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["data"],
+        json!({"key": "polar", "style": "polar", "owned": false})
+    );
+    assert_eq!(
+        get("/api/themes/solstice", None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
 
-    let public_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/themes/current")
-                .method("GET")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(public_response.status(), StatusCode::OK);
-    let public_body = response_json(public_response).await;
-    assert_eq!(public_body["success"], true);
-    assert_eq!(public_body["data"]["theme"]["key"], "default");
-
-    let update_payload = json!({
-        "themeKey": "solstice",
-        "reduceMotion": true
-    });
-    let update_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/themes/user/preferences")
-                .method("PUT")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(update_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(update_response.status(), StatusCode::OK);
-    let update_body = response_json(update_response).await;
-    assert_eq!(update_body["data"]["themeKey"], "solstice");
-    assert_eq!(update_body["data"]["reduceMotion"], true);
-
-    let get_response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/themes/user/preferences")
-                .method("GET")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(get_response.status(), StatusCode::OK);
-    let get_body = response_json(get_response).await;
-    assert_eq!(get_body["data"]["themeKey"], "solstice");
+#[tokio::test]
+async fn nothing_is_invented_without_a_database() {
+    let token = dev_token();
+    for path in [
+        "/api/themes/current",
+        "/api/themes/user/preferences",
+        "/api/themes/user/custom-css",
+    ] {
+        assert_eq!(get(path, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        let (status, _) = get(path, Some(&token)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+    }
 }
