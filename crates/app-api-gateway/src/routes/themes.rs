@@ -8,11 +8,13 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, put};
 use axum::{Extension, Router};
+use platform_auth::Claims;
 use platform_db::{LookChange, PlayerLook, PremiumShopError, FREE_THEMES};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::messages::{body, caller, Body, Db, Handled};
+use super::staff_view::is_view;
 use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::custom_css::{self, CleanCss};
@@ -84,10 +86,16 @@ async fn theme_by_key_handler(Path(key): Path<String>) -> Response {
 
 /// What the site needs to draw a page. The CSS has passed the filter now, not
 /// only when it was saved.
-async fn current_theme_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+async fn current_theme_handler(
+    AuthUser(user): AuthUser,
+    Extension(claims): Extension<Claims>,
+    Extension(db): Db,
+) -> Handled {
     let (user_id, database) = caller(&user, db)?;
     let look = database.player_look(user_id).await.map_err(failed)?;
-    let css = if look.custom_css_enabled {
+    // Staff who look at the game see the theme, but a player's own CSS reaches
+    // nobody else: it could hide the banner of the view.
+    let css = if look.custom_css_enabled && !is_view(&claims) {
         custom_css::clean(&look.custom_css).css
     } else {
         String::new()

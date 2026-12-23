@@ -34,6 +34,7 @@ use crate::{
 };
 use image::RgbaImage;
 use land::Ground;
+pub(crate) use orbit::orbital_view_beside;
 pub use orbit::render_orbital_view;
 use paint::Paint;
 use scenes::Scene;
@@ -67,11 +68,22 @@ pub fn render_surface_view(
     scene: SurfaceScene,
     execution_mode: RenderExecutionMode,
 ) -> RgbaImage {
+    surface_view_beside(profile, None, size, scene, execution_mode)
+}
+
+/// With the archetype of the planet that a moon circles.
+pub(crate) fn surface_view_beside(
+    profile: &PlanetVisualProfile,
+    parent: Option<&str>,
+    size: RenderSize,
+    scene: SurfaceScene,
+    execution_mode: RenderExecutionMode,
+) -> RgbaImage {
     if size.width == 0 || size.height == 0 {
         return RgbaImage::new(size.width, size.height);
     }
     let threads = execution_mode.resolved_worker_threads();
-    Vista::new(profile, size, scene, threads).render()
+    Vista::new(profile, parent, size, scene, threads).render()
 }
 
 /// Draws one intermediate layer of the landscape, for finding faults.
@@ -86,7 +98,7 @@ pub fn render_surface_layer(
         return RgbaImage::new(size.width, size.height);
     }
     let threads = execution_mode.resolved_worker_threads();
-    let vista = Vista::new(profile, size, scene, threads);
+    let vista = Vista::new(profile, None, size, scene, threads);
     let cells = vista.light(&vista.heights());
     RgbaImage::from_fn(size.width, size.height, |x, y| {
         let cell = &cells[x as usize * vista.camera.height + y as usize];
@@ -254,6 +266,7 @@ const EMPTY: Cell = Cell {
 impl Vista {
     fn new(
         profile: &PlanetVisualProfile,
+        parent: Option<&str>,
         size: RenderSize,
         wanted: SurfaceScene,
         threads: usize,
@@ -277,7 +290,7 @@ impl Vista {
         let sun = Vec3::new(side_s * lift_c, lift_s, side_c * lift_c);
         let strength = if wanted.night { 0.030 } else { 1.0 };
         let seed = scene.shape.seed;
-        let bodies = bodies(profile, family, &camera, sun, threads);
+        let bodies = bodies(profile, parent, family, &camera, sun, threads);
         let arch = profile.ringed.then(|| {
             let mut rolls = Rolls::new(profile.seed, 0xA2C4);
             let tilt = rolls.range(0.20, 0.34);
@@ -1265,9 +1278,10 @@ fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera
     camera.eye = best.2;
 }
 
-/// Moons, or the giant that a moon circles.
+/// Moons, or the planet that a moon circles.
 fn bodies(
     profile: &PlanetVisualProfile,
+    parent: Option<&str>,
     family: GlobeFamily,
     camera: &Camera,
     sun: Vec3,
@@ -1284,7 +1298,8 @@ fn bodies(
             "ice-giant",
             "cold-jupiter",
         ];
-        wanted.push((parents[rolls.pick(5)], rolls.range(0.085, 0.15)));
+        let some = parents[rolls.pick(5)];
+        wanted.push((parent.unwrap_or(some), rolls.range(0.085, 0.15)));
     } else {
         let moons = [
             "captured-moon",

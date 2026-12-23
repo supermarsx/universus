@@ -109,6 +109,7 @@ const READABLE: &[&str] = &[
     "/api/marketplace/listings/:id",
     "/api/marketplace/my-history",
     "/api/marketplace/my-listings",
+    "/api/themes/current",
 ];
 
 pub fn router() -> Router {

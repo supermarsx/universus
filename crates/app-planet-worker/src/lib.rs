@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use game_planet_visuals::{
-    known_archetype, GlobePhase, PictureKind, PictureSpec, RenderExecutionMode,
+    known_archetype, known_body, GlobePhase, PictureKind, PictureSpec, RenderExecutionMode,
     GLOBE_RENDERER_VERSION,
 };
 use platform_db::{ClaimedPicture, Database, PictureKey, PICTURE_CLAIM_SECONDS};
@@ -74,9 +74,11 @@ fn setting(name: &str, default: usize, least: usize, most: usize) -> Result<usiz
 
 /// The picture an order stands for. `None` for one this renderer cannot draw.
 pub fn spec_of(key: &PictureKey) -> Option<PictureSpec> {
+    let (archetype, parent) = known_body(&key.archetype)?;
     Some(PictureSpec {
         kind: PictureKind::from_key(&key.image)?,
-        archetype: known_archetype(&key.archetype)?,
+        archetype,
+        parent,
         seed: u64::try_from(key.seed).ok()?,
         phase: PHASES.into_iter().find(|phase| phase.key() == key.phase)?,
         development: u8::try_from(key.development).ok()?,
@@ -276,6 +278,7 @@ pub fn write_base_set(directory: &Path) -> anyhow::Result<()> {
                 kind,
                 archetype: known_archetype(archetype)
                     .ok_or_else(|| anyhow::anyhow!("unknown archetype {archetype}"))?,
+                parent: None,
                 seed,
                 phase: GlobePhase::Day,
                 development: 0,

@@ -27,7 +27,9 @@ use noise::*;
 pub use options::*;
 pub use outputs::*;
 pub use physics::*;
-pub use pictures::{known_archetype, moon_archetype, PictureKind, PictureSpec};
+pub use pictures::{
+    known_archetype, known_body, moon_archetype, PictureKind, PictureSpec, MOON_ARCHETYPES,
+};
 use tiles::*;
 
 pub use globe::{

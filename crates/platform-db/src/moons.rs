@@ -40,6 +40,8 @@ pub struct MoonRow {
     pub fields: MoonFields,
     /// What the moon looks like.
     pub visual_seed: i64,
+    /// What its planet is, which can be seen from it.
+    pub planet_archetype: String,
     pub metal: i64,
     pub crystal: i64,
     pub deuterium: i64,
@@ -132,6 +134,7 @@ pub(crate) async fn read_moons<C: GenericClient + Sync>(
                         planet.galaxy, planet.system, planet.position, moon.diameter,
                         COALESCE(moon.visual_seed, moon_visual_seed(moon.id, moon.planet_id))
                             AS visual_seed,
+                        planet.visual_archetype AS planet_archetype,
                         moon.metal, moon.crystal, moon.deuterium,
                         FLOOR(EXTRACT(EPOCH FROM
                             clock_timestamp() AT TIME ZONE 'UTC' - moon.last_scan_time))::BIGINT
@@ -196,6 +199,7 @@ fn map_moon(row: &Row, rules: &MoonRules) -> MoonRow {
         diameter: row.get("diameter"),
         fields: moon_fields(level("lunar_base"), used, rules),
         visual_seed: row.get("visual_seed"),
+        planet_archetype: row.get("planet_archetype"),
         metal: row.get("metal"),
         crystal: row.get("crystal"),
         deuterium: row.get("deuterium"),

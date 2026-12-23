@@ -929,7 +929,7 @@ async fn moon_payloads(pictures: &Pictures, moons: Vec<MoonRow>) -> Vec<MoonPayl
         .iter()
         .map(|moon| {
             (
-                Subject::moon(moon.visual_seed),
+                Subject::moon_of(&moon.planet_archetype, moon.visual_seed),
                 moon_development(moon.fields.used),
             )
         })

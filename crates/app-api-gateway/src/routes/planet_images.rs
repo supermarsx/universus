@@ -8,6 +8,7 @@
 //! Nothing is drawn here. A picture that is not there yet is ordered from
 //! app-planet-worker, and a stand-in is sent that browsers do not keep.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use game_planet_visuals::{
     known_archetype, known_planet_archetype_keys, moon_archetype, GlobePhase, PictureKind,
-    PictureSpec, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT,
+    PictureSpec, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT, MOON_ARCHETYPES,
 };
 use hmac::{Hmac, Mac};
 use platform_db::{Database, PictureKey};
@@ -133,11 +134,29 @@ fn keyed_digest(key: &[u8], message: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
-/// Stands for an archetype in an address.
-fn archetype_code(archetype: &str) -> [u8; 4] {
-    let digest = Sha256::digest(archetype.as_bytes());
+/// Stands for [`PictureSpec::body`] in an address.
+fn body_code(body: &str) -> [u8; 4] {
+    let digest = Sha256::digest(body.as_bytes());
     [digest[0], digest[1], digest[2], digest[3]]
 }
+
+type Body = (&'static str, Option<&'static str>);
+
+/// Everything that pictures show, by its code: every archetype, and every kind of
+/// moon with every kind of planet.
+static BODIES: LazyLock<HashMap<[u8; 4], Body>> = LazyLock::new(|| {
+    let planets = known_planet_archetype_keys()
+        .filter_map(known_archetype)
+        .collect::<Vec<_>>();
+    let mut bodies = HashMap::new();
+    for planet in planets {
+        bodies.insert(body_code(planet), (planet, None));
+        for moon in MOON_ARCHETYPES {
+            bodies.insert(body_code(&format!("{moon}@{planet}")), (moon, Some(planet)));
+        }
+    }
+    bodies
+});
 
 fn pack(version: u16, spec: &PictureSpec) -> [u8; SPEC_BYTES] {
     let kind = PictureKind::ALL.iter().position(|kind| *kind == spec.kind);
@@ -148,19 +167,18 @@ fn pack(version: u16, spec: &PictureSpec) -> [u8; SPEC_BYTES] {
     packed[3] = phase.expect("every phase is listed") as u8;
     packed[4] = spec.development;
     packed[5..13].copy_from_slice(&spec.seed.to_be_bytes());
-    packed[13..].copy_from_slice(&archetype_code(spec.archetype));
+    packed[13..].copy_from_slice(&body_code(&spec.body()));
     packed
 }
 
 fn unpack(packed: &[u8; SPEC_BYTES]) -> Option<(u16, PictureSpec)> {
     let mut seed = [0; 8];
     seed.copy_from_slice(&packed[5..13]);
-    let archetype = known_planet_archetype_keys()
-        .filter_map(known_archetype)
-        .find(|key| archetype_code(key) == packed[13..])?;
+    let (archetype, parent) = *BODIES.get(&packed[13..])?;
     let spec = PictureSpec {
         kind: *PictureKind::ALL.get(usize::from(packed[2]))?,
         archetype,
+        parent,
         seed: u64::from_be_bytes(seed),
         phase: *PHASES.get(usize::from(packed[3]))?,
         development: packed[4],
@@ -181,7 +199,7 @@ fn key_of(version: u16, spec: &PictureSpec) -> PictureKey {
     PictureKey {
         renderer_version: i32::from(version),
         image: spec.kind.key().to_string(),
-        archetype: spec.archetype.to_string(),
+        archetype: spec.body(),
         seed: spec.seed as i64,
         phase: spec.phase.key().to_string(),
         development: i16::from(spec.development),
@@ -194,17 +212,22 @@ fn key_of(version: u16, spec: &PictureSpec) -> PictureKey {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Subject {
     archetype: &'static str,
+    parent: Option<&'static str>,
     seed: u64,
+}
+
+fn drawable(archetype: &str) -> &'static str {
+    known_archetype(archetype).unwrap_or_else(|| {
+        tracing::error!(archetype, "planet of a kind the renderer does not know");
+        "mercury-like"
+    })
 }
 
 impl Subject {
     pub(super) fn planet(archetype: &str, seed: i64) -> Self {
-        let known = known_archetype(archetype).unwrap_or_else(|| {
-            tracing::error!(archetype, "planet of a kind the renderer does not know");
-            "mercury-like"
-        });
         Self {
-            archetype: known,
+            archetype: drawable(archetype),
+            parent: None,
             seed: seed.unsigned_abs(),
         }
     }
@@ -213,7 +236,16 @@ impl Subject {
         let seed = seed.unsigned_abs();
         Self {
             archetype: moon_archetype(seed),
+            parent: None,
             seed,
+        }
+    }
+
+    /// For the wide views, which show the planet of the moon too.
+    pub(super) fn moon_of(planet: &str, seed: i64) -> Self {
+        Self {
+            parent: Some(drawable(planet)),
+            ..Self::moon(seed)
         }
     }
 
@@ -221,6 +253,8 @@ impl Subject {
         PictureSpec {
             kind,
             archetype: self.archetype,
+            // A globe is alone, and has one address for everybody.
+            parent: self.parent.filter(|_| !kind.is_globe()),
             seed: self.seed,
             phase,
             development,
@@ -653,6 +687,7 @@ mod tests {
         PictureSpec {
             kind: PictureKind::Orbit1280,
             archetype: "ocean",
+            parent: None,
             seed,
             phase: GlobePhase::Day,
             development,
@@ -719,11 +754,21 @@ mod tests {
         let keys = known_planet_archetype_keys()
             .filter_map(known_archetype)
             .collect::<BTreeSet<_>>();
-        let codes = keys
-            .iter()
-            .map(|key| archetype_code(key))
-            .collect::<BTreeSet<_>>();
-        assert_eq!(codes.len(), keys.len());
+        assert_eq!(BODIES.len(), keys.len() * (1 + MOON_ARCHETYPES.len()));
+    }
+
+    #[test]
+    fn a_moon_has_its_planet_beside_it_in_the_wide_views_only() {
+        let moon = Subject::moon_of("ocean", 77);
+        for kind in PictureKind::ALL {
+            let spec = moon.view(kind, GlobePhase::Day, 0);
+            assert_eq!(spec.parent, (!kind.is_globe()).then_some("ocean"));
+            let name = address(&spec);
+            let read = read_name(name.strip_prefix(PREFIX).unwrap());
+            assert_eq!(read, Some((GLOBE_RENDERER_VERSION as u16, spec.clone())));
+            let everybody = Subject::moon(77).view(kind, GlobePhase::Day, 0);
+            assert_eq!(everybody == spec, kind.is_globe());
+        }
     }
 
     #[test]

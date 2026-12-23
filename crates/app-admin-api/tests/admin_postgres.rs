@@ -1658,7 +1658,19 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
                 last_resource_update = clock_timestamp() - INTERVAL '3 hours'",
     )
     .await;
+    site.run(&format!(
+        "INSERT INTO theme_preferences (user_id, theme_key, custom_css, custom_css_enabled)
+         VALUES ({}, 'ember', '.staff-view-banner{{display:none}}', TRUE)",
+        ada.id
+    ))
+    .await;
     let before = state().await;
+    let look = "GET /api/themes/current";
+    let (status, _, body) = Site::request(&site.game, look, &token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let look: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(look["data"]["style"], "ember", "the theme of the player");
+    assert_eq!(look["data"]["customCss"], "", "but no CSS written by them");
     let (mut read, mut hidden, mut changes) = (0, 0, 0);
     for rule in ROUTE_AUTHORIZATION {
         let id = if rule.path.contains("user_id") {

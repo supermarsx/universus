@@ -250,7 +250,8 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | ACH-013 | The names and descriptions of achievements exist in English only |
 | I18-007 | Times are in the zone of the player; the time of the server is shown nowhere |
 | A11-008, A11-012 | An incoming attack is not announced to screen readers; no page warns before it signs out |
-| A11-015, A11-016, A11-018, A11-019, OPS-011 | CI does not check accessibility or compare pictures; there is no text for developers and no link to report a barrier. Work on it was under way |
+| A11-015, A11-016, A11-018, OPS-011 | CI has a job that checks accessibility and compares pictures, but it has not run yet, and the kept pictures were made on Windows |
+| A11-019 | There is no text for developers and no link to report a barrier |
 | SEC-014 | `scripts/check-dependencies.mjs` exists, but CI does not call it |
 | OPS-014, REL-003, REL-004, TST-007 | The load run and the final journey do not exist yet |
 | Rule for crates | `platform-db` depends on `adapter-provider-payments` and `adapter-provider-bot`, which the [rules for crates](spec-rust-crate-partition.md#rules) do not allow |

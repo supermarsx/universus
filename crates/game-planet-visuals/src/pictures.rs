@@ -6,10 +6,11 @@
 
 use image::RgbaImage;
 
+use crate::vista::{orbital_view_beside, surface_view_beside};
 use crate::{
-    known_planet_archetype_keys, render_globe, render_orbital_view, render_surface_view,
-    GlobeFamily, GlobePhase, GlobeScene, PlanetVisualProfile, ProfileSeedInput,
-    RenderExecutionMode, RenderOptions, RenderSize, SurfaceScene, MAX_DEVELOPMENT,
+    known_planet_archetype_keys, render_globe, GlobeFamily, GlobePhase, GlobeScene,
+    PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderOptions, RenderSize,
+    SurfaceScene, MAX_DEVELOPMENT,
 };
 
 const CATALOG_PREFIX: &str = "catalog.archetype.";
@@ -72,6 +73,9 @@ pub struct PictureSpec {
     pub kind: PictureKind,
     /// Key without the prefix `catalog.archetype.`.
     pub archetype: &'static str,
+    /// Of a moon: the archetype of its planet, which the wide views show beside
+    /// it. Without it some planet is there.
+    pub parent: Option<&'static str>,
     pub seed: u64,
     pub phase: GlobePhase,
     /// 0 to [`MAX_DEVELOPMENT`].
@@ -86,13 +90,31 @@ pub fn known_archetype(key: &str) -> Option<&'static str> {
         .find(|known| *known == key)
 }
 
+/// Reads what [`PictureSpec::body`] wrote: the archetype and that of the planet.
+pub fn known_body(body: &str) -> Option<(&'static str, Option<&'static str>)> {
+    match body.split_once('@') {
+        None => Some((known_archetype(body)?, None)),
+        Some((moon, planet)) => Some((known_archetype(moon)?, Some(known_archetype(planet)?))),
+    }
+}
+
+pub const MOON_ARCHETYPES: [&str; 3] = ["captured-moon", "exomoon", "dwarf-asteroid-like"];
+
 /// The kind of moon a seed stands for.
 pub fn moon_archetype(seed: u64) -> &'static str {
     // The low bits also place its craters; these are not used elsewhere.
-    ["captured-moon", "exomoon", "dwarf-asteroid-like"][((seed >> 40) % 8 / 3) as usize]
+    MOON_ARCHETYPES[((seed >> 40) % 8 / 3) as usize]
 }
 
 impl PictureSpec {
+    /// The archetype, with a moon that of its planet too: `exomoon@ocean`.
+    pub fn body(&self) -> String {
+        match self.parent {
+            None => self.archetype.to_string(),
+            Some(planet) => format!("{}@{planet}", self.archetype),
+        }
+    }
+
     pub fn profile(&self) -> PlanetVisualProfile {
         PlanetVisualProfile::from_seed_input(
             ProfileSeedInput::new(self.seed)
@@ -120,10 +142,11 @@ impl PictureSpec {
                 mode,
             ),
             PictureKind::Orbit1280 | PictureKind::Orbit1920 => {
-                render_orbital_view(&profile, size, development, mode)
+                orbital_view_beside(&profile, self.parent, size, development, mode)
             }
-            PictureKind::Surface1280 | PictureKind::Surface1920 => render_surface_view(
+            PictureKind::Surface1280 | PictureKind::Surface1920 => surface_view_beside(
                 &profile,
+                self.parent,
                 size,
                 SurfaceScene {
                     night: self.phase == GlobePhase::Night,
@@ -163,6 +186,7 @@ mod tests {
             let spec = PictureSpec {
                 kind: PictureKind::Globe128,
                 archetype: known_archetype(moon_archetype(seed)).unwrap(),
+                parent: None,
                 seed,
                 phase: GlobePhase::Day,
                 development: 0,
@@ -171,5 +195,35 @@ mod tests {
             seen.insert(spec.archetype);
         }
         assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn the_planet_beside_a_moon_is_its_own() {
+        let spec = |kind, parent| PictureSpec {
+            kind,
+            archetype: "exomoon",
+            parent,
+            seed: 77,
+            phase: GlobePhase::Day,
+            development: 0,
+        };
+        for kind in [PictureKind::Orbit1280, PictureKind::Surface1280] {
+            let [ocean, lava, again] = ["ocean", "lava-magma", "ocean"]
+                .map(|planet| spec(kind, Some(planet)).draw(RenderExecutionMode::Automatic));
+            assert!(ocean == again && ocean != lava, "{}", kind.key());
+            // The moon itself stays: only a small part of the picture differs.
+            let same = ocean.pixels().zip(lava.pixels()).filter(|(a, b)| a == b);
+            assert!(same.count() * 10 > ocean.pixels().count() * 8);
+        }
+        for parent in [None, Some("ocean")] {
+            let body = spec(PictureKind::Orbit1280, parent).body();
+            assert_eq!(known_body(&body), Some(("exomoon", parent)));
+        }
+        assert_eq!(known_body("exomoon@cheese"), None);
+        // `planet_images.archetype` has room for this.
+        let longest = |keys: &mut dyn Iterator<Item = &'static str>| keys.map(str::len).max();
+        let planets = longest(&mut known_planet_archetype_keys().filter_map(known_archetype));
+        let moons = longest(&mut MOON_ARCHETYPES.into_iter());
+        assert!(planets.unwrap() + moons.unwrap() < 64);
     }
 }

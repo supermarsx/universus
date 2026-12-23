@@ -499,24 +499,24 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | I18-016 | `crates/app-api-gateway/tests/refusal_codes.rs::every_refusal_has_a_code_and_an_english_text`, `crates/app-web-frontend/tests/client/refusals.test.mjs` |
 | I18-017 | By hand: `crates/app-web-frontend/locales/GLOSSARY.md` and `REVIEW.md` beside it |
 | I18-018 | By hand: a rule for checking translations |
-| A11-001 | Open: the pages were not judged against the standard yet |
-| A11-002 | `pages/pages::game_pages_open_after_signing_in` (part: the skip link and labels) |
-| A11-003 | Open: no test follows the focus |
-| A11-004 | Open: not checked page by page |
-| A11-005 | `site/look::every_theme_can_be_read` (part: not on pictures) |
-| A11-006 | `pages/pages::public_pages_open_for_everyone` (part) |
-| A11-007 | By hand: the dialogs are those of the browser; read only |
+| A11-001 | `tests/a11y/walk.mjs` (part: what axe and the measurements find; no person has judged the pages) |
+| A11-002 | `pages/pages::game_pages_open_after_signing_in` (part: the skip link and labels), `tests/a11y/walk.mjs` (part: Tab reaches the controls, and the focus is seen) |
+| A11-003 | `tests/a11y/keyboard.mjs` (part: a report is not read) |
+| A11-004 | `tests/a11y/walk.mjs` (part: what axe finds) |
+| A11-005 | `site/look::every_theme_can_be_read`, `tests/a11y/walk.mjs` (part: not on pictures) |
+| A11-006 | `pages/pages::public_pages_open_for_everyone`, `tests/a11y/walk.mjs` (part: labels) |
+| A11-007 | `tests/a11y/keyboard.mjs` |
 | A11-008 | Open: an incoming attack is not announced |
-| A11-009 | Open: not tried at 320 pixels or at 200% |
+| A11-009 | `tests/a11y/walk.mjs`, `tests/a11y/keyboard.mjs` |
 | A11-010 | Open: no test looks at it |
 | A11-011 | Open: no test looks at it |
 | A11-012 | Open: no page warns before it signs out |
 | A11-013 | `site/look::only_pages_of_the_game_show_own_css`, `site/look::own_css_is_only_in_the_sheet_for_the_game` |
-| A11-014 | Open: no test looks at it |
-| A11-015 | Open: CI has no such check |
-| A11-016 | Open: CI has no such check |
+| A11-014 | `tests/a11y/walk.mjs` |
+| A11-015 | `tests/a11y/walk.mjs` (part: the job `accessibility` has not run in CI yet) |
+| A11-016 | `tests/a11y/walk.mjs` (part: the job `accessibility` has not run in CI yet) |
 | A11-017 | Open: no person has tried it with a screen reader |
-| A11-018 | Open: the text is missing |
+| A11-018 | `tests/a11y/pictures.mjs` (part: the kept pictures were made on Windows only) |
 | A11-019 | Open: the link is missing |
 
 ## Accounts and sign-in
@@ -645,7 +645,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | MCP-008 | `mcp/writes::every_write_tool_does_what_its_route_does`, `mcp/writes::without_the_scope_or_the_rule_nothing_changes` |
 | MCP-009 | `mcp/writes::an_assistant_builds_and_flies_through_mcp_alone` |
 | MCP-010 | `mcp/access::every_staff_tool_asks_for_the_right_of_its_route` |
-| MCP-011 | `mcp/approvals::a_ban_waits_for_a_second_person_and_happens_once`, `mcp/approvals::no_policy_lets_a_destructive_tool_act_alone` |
+| MCP-011 | `mcp/approvals::a_ban_waits_for_a_second_person_and_happens_once`, `mcp/approvals::no_policy_lets_a_destructive_tool_act_alone`, `mcp/changes_across_shards::a_change_on_another_shard_waits_and_happens_once`, `mcp/changes_across_shards::after_a_crash_a_change_is_finished_and_never_done_twice` |
 | MCP-012 | `crates/platform-mcp/src/tools/mod.rs::nothing_reaches_money_or_credentials`, `mcp/approvals::an_assistant_cannot_loosen_its_own_limits` |
 | MCP-013 | `mcp/writes::the_policy_limits_what_an_assistant_may_do` |
 | MCP-014 | `crates/platform-policy/src/evaluate.rs::deny_beats_approval_beats_allow_and_silence_denies` |
@@ -786,7 +786,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-008 | By hand: `scripts/deploy/staging.ps1` returns to the former images |
 | OPS-009 | `scripts/check-documents.mjs` |
 | OPS-010 | By hand: read in `crates/app-web-frontend/src/static_files.rs` |
-| OPS-011 | `site/i18n::translations_match_the_english_texts` (part: accessibility is not checked) |
+| OPS-011 | `site/i18n::translations_match_the_english_texts` (part), `tests/a11y/walk.mjs` (part: its job has not run in CI yet) |
 | OPS-012 | By hand: the scripts were read; those below `scripts/test` have tests |
 | OPS-013 | `crates/platform-tls/tests/checks.rs::postgres_talks_only_to_the_right_server`, `scripts/test/tls-stack.sh` |
 | OPS-014 | Open: the load run does not exist yet |

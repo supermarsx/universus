@@ -18,6 +18,17 @@ pub fn render_orbital_view(
     development: u8,
     execution_mode: RenderExecutionMode,
 ) -> RgbaImage {
+    orbital_view_beside(profile, None, size, development, execution_mode)
+}
+
+/// With the archetype of the planet that a moon circles.
+pub(crate) fn orbital_view_beside(
+    profile: &PlanetVisualProfile,
+    parent: Option<&str>,
+    size: RenderSize,
+    development: u8,
+    execution_mode: RenderExecutionMode,
+) -> RgbaImage {
     if size.width == 0 || size.height == 0 {
         return RgbaImage::new(size.width, size.height);
     }
@@ -67,8 +78,9 @@ pub fn render_orbital_view(
             "ice-giant",
             "earth-like",
         ];
+        let some = parents[rolls.pick(5)];
         wanted.push((
-            parents[rolls.pick(5)],
+            parent.unwrap_or(some),
             unit * rolls.range(0.20, 0.34),
             (
                 width * rolls.range(0.20, 0.36),
