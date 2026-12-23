@@ -32,14 +32,14 @@ const OPEN_ORDERS: &str = "
                          ELSE GREATEST(0, EXTRACT(EPOCH FROM
                                   q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP)))
                     END) OVER (PARTITION BY q.planet_id
-                               ORDER BY q.status = 'waiting', q.id))::BIGINT
+                               ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id))::BIGINT
              AS finishes_in_seconds,
            CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
     FROM shipyard_queue q
     JOIN planets p ON p.id = q.planet_id
     WHERE p.user_id = $1 AND q.location_type = 'planet'
       AND q.status IN ('queued', 'processing', 'waiting')
-    ORDER BY q.planet_id, q.status = 'waiting', q.id";
+    ORDER BY q.planet_id, q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
 const OPEN_MOON_ORDERS: &str = "
     SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
            q.unit_type AS item_type, NULL::INTEGER AS target_level,
@@ -48,14 +48,14 @@ const OPEN_MOON_ORDERS: &str = "
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
                          ELSE GREATEST(0, EXTRACT(EPOCH FROM
                                   q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP)))
-                    END) OVER (ORDER BY q.status = 'waiting', q.id))::BIGINT
+                    END) OVER (ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id))::BIGINT
              AS finishes_in_seconds,
            CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
     FROM shipyard_queue q
     JOIN moons m ON m.id = q.moon_id AND m.destroyed_at IS NULL
     WHERE m.user_id = $1 AND m.id = $2 AND q.location_type = 'moon'
       AND q.status IN ('queued', 'processing', 'waiting')
-    ORDER BY q.status = 'waiting', q.id";
+    ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
 
 impl Database {
     pub async fn gameplay_shipyard_queue_for_user(

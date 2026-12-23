@@ -3,6 +3,7 @@
 use deadpool_postgres::Transaction;
 use platform_auth::{Permission, EVERY_PERMISSION};
 use serde_json::{json, Value};
+use tokio_postgres::GenericClient;
 
 use super::action::{StaffAction, StaffActionSpec, StaffActor, StaffTarget};
 use super::StaffError;
@@ -244,9 +245,23 @@ impl Database {
         actor: &StaffActor,
         input: &StaffGrantInput,
     ) -> Result<i64, StaffError> {
+        self.grant_staff_role_for(actor, input, false).await
+    }
+
+    /// The same. `elsewhere`: the caller knows from the directory that the
+    /// universe is on another shard. The right is kept with the account.
+    pub async fn grant_staff_role_for(
+        &self,
+        actor: &StaffActor,
+        input: &StaffGrantInput,
+        elsewhere: bool,
+    ) -> Result<i64, StaffError> {
         let mut client = self.pool.get().await?;
         let mut target = staff_target(input.universe_id, input.user_id);
         target.player_id = Some(input.user_id);
+        if elsewhere {
+            target.recorded_in = universe_of(&**client, input.user_id).await?;
+        }
         let action = StaffAction::begin_exclusive(
             &mut client,
             actor,
@@ -273,7 +288,7 @@ impl Database {
             if !valid.get::<_, bool>("in_future") {
                 return Err(StaffError::Invalid("expires_at"));
             }
-            if !valid.get::<_, bool>("universe_exists") {
+            if !elsewhere && !valid.get::<_, bool>("universe_exists") {
                 return Err(StaffError::Invalid("universe_id"));
             }
             let limited = input.expires_at_unix.is_some() || input.universe_id.is_some();
@@ -340,13 +355,19 @@ impl Database {
         let mut client = self.pool.get().await?;
         // Read first, because the permission has to cover this universe. The
         // grant never changes, and it is locked again below.
-        let universe_id: Option<i64> = client
+        let found = client
             .query_opt(
-                "SELECT universe_id FROM staff_role_grants WHERE id = $1 AND user_id = $2",
+                "SELECT universe_id, universe_id IS NOT NULL AND NOT EXISTS (
+                            SELECT 1 FROM universes WHERE id = universe_id) AS elsewhere
+                 FROM staff_role_grants WHERE id = $1 AND user_id = $2",
                 &[&grant_id, &user_id],
             )
-            .await?
-            .and_then(|row| row.get("universe_id"));
+            .await?;
+        let universe_id: Option<i64> = found.as_ref().and_then(|row| row.get("universe_id"));
+        let mut target = staff_target(universe_id, user_id);
+        if found.is_some_and(|row| row.get("elsewhere")) {
+            target.recorded_in = universe_of(&**client, user_id).await?;
+        }
         let action = StaffAction::begin_exclusive(
             &mut client,
             actor,
@@ -354,7 +375,7 @@ impl Database {
                 name: "staff.role_revoked",
                 permission: Permission::AdminManage,
                 destructive: true,
-                target: staff_target(universe_id, user_id),
+                target,
                 reason: Some(reason.to_string()),
             },
         )
@@ -488,6 +509,14 @@ fn role_change(name: &'static str, id: impl ToString, reason: &str) -> StaffActi
     }
 }
 
+/// The universe of an account, which is on this shard for certain.
+async fn universe_of(client: &impl GenericClient, user_id: i32) -> Result<Option<i64>, StaffError> {
+    Ok(client
+        .query_opt("SELECT universe_id FROM users WHERE id = $1", &[&user_id])
+        .await?
+        .and_then(|row| row.get(0)))
+}
+
 fn staff_target(universe_id: Option<i64>, user_id: i32) -> StaffTarget {
     StaffTarget {
         kind: super::action::STAFF_KIND,
@@ -591,11 +620,24 @@ async fn require_covered(
     let Some(user_id) = actor.user_id() else {
         return Ok(());
     };
+    // Somebody whose account is on another shard has no grants here. What they
+    // hold there came along when the action began.
     let missing: bool = transaction
         .query_one(
-            "SELECT EXISTS (
+            "WITH visitor AS (
+                SELECT NULLIF(current_setting('app.visiting_staff', TRUE), '')::JSONB AS staff
+             )
+             SELECT EXISTS (
                 SELECT 1 FROM unnest($2::TEXT[]) AS wanted (name)
                 WHERE NOT EXISTS (
+                    SELECT 1 FROM visitor, jsonb_array_elements(visitor.staff->'rights') AS held
+                    WHERE (visitor.staff->>'userId')::INTEGER = $1
+                      AND held.value->'permissions' ?| ARRAY['*', wanted.name]
+                      AND (held.value->>'universeId' IS NULL
+                           OR (held.value->>'universeId')::BIGINT = $3)
+                      AND (held.value->>'expiresAtUnix' IS NULL
+                           OR (held.value->>'expiresAtUnix')::BIGINT >= $4)
+                ) AND NOT EXISTS (
                     SELECT 1 FROM staff_role_grants AS held
                     JOIN role_permissions ON role_permissions.role_id = held.role_id
                     JOIN permissions ON permissions.id = role_permissions.permission_id

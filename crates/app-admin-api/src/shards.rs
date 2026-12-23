@@ -168,6 +168,7 @@ async fn plan(State(state): State<AppState>, Query(query): Query<MoveBody>) -> R
                 "code": blocker.code,
                 "message": blocker.message,
                 "count": blocker.count,
+                "tables": blocker.tables,
             })).collect::<Vec<_>>(),
         })),
         Err(cause) => move_error(cause),

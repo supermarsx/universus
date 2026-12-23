@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use tokio_postgres::{Row, Transaction};
 
 use crate::fleet::map_fleet_db_error;
-use crate::{notify, Database, DbResult, FleetWriteError, NotificationInput, NotifyError};
+use crate::{
+    notify, older_than, Database, DbResult, FleetWriteError, NotificationInput, NotifyError,
+};
 
 pub use impact::MissileProcessResult;
 
@@ -142,8 +144,9 @@ impl Database {
         client
             .query(
                 &format!(
-                    "{REPORT_SELECT} AND ($3::INTEGER IS NULL OR attack.id < $3)
-                     ORDER BY attack.id DESC LIMIT $4"
+                    "{REPORT_SELECT} AND {}
+                     ORDER BY attack.resolved_at DESC, attack.id DESC LIMIT $4",
+                    older_than("missile_attacks", "attack.", "resolved_at", "$3::INTEGER")
                 ),
                 &[&universe_id, &user_id, &before, &limit.clamp(1, MAX_PAGE)],
             )

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use adapter_provider_payments::{environment_setting, Gateways, Provider};
+use adapter_provider_payments::{environment_setting, Gateways, Provider, Update};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -12,8 +12,9 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_auth::Permission;
 use platform_db::{
-    payment_gateway_states, PaymentChange, PaymentLimit, PaymentOrderFilter, PaymentOrderRow,
-    PaymentPack, PaymentSettings, PurchaseError, StaffChange, StaffError, StaffScope,
+    payment_gateway_states, Numbered, PaymentChange, PaymentLimit, PaymentOrderFilter,
+    PaymentOrderRow, PaymentPack, PaymentReport, PaymentSettings, PurchaseError, StaffChange,
+    StaffError, StaffScope,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -371,6 +372,75 @@ struct ReportBody {
     name: String,
 }
 
+/// Gives every shard the lines of its own orders. Those that nobody knows go to
+/// the first, so that they are counted once.
+async fn import_on_all_shards(
+    state: &AppState,
+    lines: Vec<Update>,
+    provider: Provider,
+    name: &str,
+    staff: &Staff,
+) -> Result<PaymentReport, PurchaseError> {
+    let shards = state.router.shards();
+    if state.router.only_shard().is_some() {
+        return state
+            .database
+            .import_payment_report(lines, provider, name, staff.actor.user_id())
+            .await;
+    }
+    for shard in shards {
+        // None is left out: its orders would count as unknown.
+        state
+            .router
+            .usable(shard)
+            .await
+            .map_err(|cause| PurchaseError::Database(cause.to_string()))?;
+    }
+    let mut parts: Vec<Vec<Update>> = shards.iter().map(|_| Vec::new()).collect();
+    for line in lines {
+        let mut place = 0;
+        for (index, shard) in shards.iter().enumerate() {
+            let known = shard
+                .database()
+                .find_payment_order(provider, line.lookup())
+                .await?;
+            if known.is_some() {
+                place = index;
+                break;
+            }
+        }
+        parts[place].push(line);
+    }
+    let mut sum = PaymentReport {
+        lines: 0,
+        changed: 0,
+        unknown: 0,
+    };
+    for (index, (shard, part)) in shards.iter().zip(parts).enumerate() {
+        if part.is_empty() && index > 0 {
+            continue;
+        }
+        // The record names an account of its own shard.
+        let mut person = staff.actor.user_id();
+        if let Some(id) = person {
+            let here = shard
+                .database()
+                .has_number(Numbered::Account, i64::from(id))
+                .await
+                .map_err(|cause| PurchaseError::Database(cause.to_string()))?;
+            person = here.then_some(id);
+        }
+        let report = shard
+            .database()
+            .import_payment_report(part, provider, name, person)
+            .await?;
+        sum.lines += report.lines;
+        sum.changed += report.changed;
+        sum.unknown += report.unknown;
+    }
+    Ok(sum)
+}
+
 /// Fetches a report of the gateway again, for one whose notice was lost. It
 /// only tells what the gateway knows, so repeating it changes nothing.
 async fn import_report(
@@ -393,11 +463,7 @@ async fn import_report(
         Ok(lines) => lines,
         Err(cause) => return failed(cause.into()),
     };
-    let imported = state
-        .database
-        .import_payment_report(lines, provider, &body.name, staff.actor.user_id())
-        .await;
-    match imported {
+    match import_on_all_shards(&state, lines, provider, &body.name, &staff).await {
         Ok(report) => ok(json!({
             "lines": report.lines, "changed": report.changed, "unknown": report.unknown,
         })),

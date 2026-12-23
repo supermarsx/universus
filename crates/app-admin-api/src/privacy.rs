@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::{MatchedPath, Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, Request, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -12,13 +12,13 @@ use platform_db::{
     Category, LegalHoldSource, PrivacyAdminDecision, PrivacyAdminDecisionInput,
     PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyDueDate, PrivacyError,
     PrivacyExecutionEventRow, PrivacyRequestEventRow, PrivacyRequestRow, PrivacyRequestStatus,
-    PrivacyRequestType, PrivacyRestrictionReleaseActor, PrivacyRestrictionState,
-    PrivacyRetentionAudit, PrivacyRetentionSettings, StaffActor, StaffError,
-    LAST_SUPERADMIN_PRIVACY_CONFLICT,
+    PrivacyRequestType, PrivacyRestrictionState, PrivacyRetentionAudit, PrivacyRetentionSettings,
+    PrivacyStaff, StaffActor, StaffError, StaffScope, LAST_SUPERADMIN_PRIVACY_CONFLICT,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{authorize, policy_of, AdminPolicy, RoutePolicy};
+use crate::auth::{authorize, home_of, policy_of, AdminPolicy, RoutePolicy};
+use crate::routing::{row_in, UNIVERSE_HEADER};
 use crate::state::AppState;
 
 pub const POLICIES: &[RoutePolicy] = &[
@@ -108,8 +108,13 @@ pub const POLICIES: &[RoutePolicy] = &[
 struct PrivacyAdminPrincipal {
     /// For changes that go through the audited staff action.
     actor: StaffActor,
-    user_id: i32,
+    /// The same person for the others.
+    admin: PrivacyStaff,
+    /// The universe that the request is about: the one the page names, or that
+    /// of the account.
     universe_id: i64,
+    /// For lists: every universe that the right covers, or only the named one.
+    universes: Option<Vec<i64>>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -175,16 +180,57 @@ async fn require_live_tenant_admin(
         Ok(staff) => staff,
         Err(refusal) => return without_caching(refusal),
     };
-    // An administrator handles the requests of their own universe, and the
-    // permission has to cover that one.
-    let universe_id = staff.access.universe_id;
-    let policy = request
+    // The permission has to cover the universe of the request. Nobody needs an
+    // account there.
+    let named = match request.headers().get(UNIVERSE_HEADER) {
+        None => None,
+        Some(value) => match value.to_str().ok().and_then(|id| id.trim().parse().ok()) {
+            Some(id) => Some(id),
+            None => return error(StatusCode::NOT_FOUND, "privacy_request_not_found"),
+        },
+    };
+    // The number of a request or an account says it as well.
+    let found = match (named, row_in(request.uri().path())) {
+        (None, Some((what, number))) => {
+            match state.database.universe_of_number(what, number).await {
+                Ok(Some(universe_id)) => Some(universe_id),
+                Ok(None) => return error(StatusCode::NOT_FOUND, "privacy_request_not_found"),
+                Err(cause) => return staff_refusal(StaffError::Database(cause.to_string())),
+            }
+        }
+        _ => None,
+    };
+    let named = named.or(found);
+    let own_universe = staff.access.universe_id;
+    let universe_id: i64 = named.unwrap_or(own_universe);
+    let route = request
         .extensions()
         .get::<MatchedPath>()
-        .and_then(|path| policy_of(request.method(), path.as_str()));
-    let covered = matches!(policy, Some(AdminPolicy::Permission { permission, .. })
-        if staff.access.allows_in(permission, universe_id));
-    if !covered {
+        .map(|path| path.as_str().to_string())
+        .unwrap_or_default();
+    let scope = match policy_of(request.method(), &route) {
+        Some(AdminPolicy::Permission { permission, .. }) => staff.access.scope(permission),
+        _ => None,
+    };
+    let universes = match (&scope, named) {
+        (None, _) => return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden"),
+        (Some(_), Some(id)) => Some(vec![id]),
+        (Some(StaffScope::Universes(ids)), None) => Some(ids.clone()),
+        (Some(StaffScope::Everywhere), None) => None,
+    };
+    let covered = match &scope {
+        Some(StaffScope::Everywhere) => true,
+        Some(StaffScope::Universes(ids)) => ids.contains(&universe_id),
+        None => false,
+    };
+    // Lists show what the right covers, and the periods are those of a database.
+    let about_one =
+        !(is_list(request.method(), &route) || route == "/api/admin/privacy/retention/categories");
+    if !covered && found.is_some_and(|id| id != own_universe) {
+        // Whether the number exists elsewhere is not theirs to know.
+        return error(StatusCode::NOT_FOUND, "privacy_request_not_found");
+    }
+    if !covered && (about_one || named.is_some()) {
         return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden");
     }
     let token = request
@@ -201,9 +247,10 @@ async fn require_live_tenant_admin(
     let Some(session_id) = claims.sid.as_deref() else {
         return error(StatusCode::UNAUTHORIZED, "privacy_admin_session_required");
     };
-    match state
-        .database
-        .validate_privacy_admin_session(&claims.sub, session_id, claims.auth_epoch, universe_id)
+    // The session is where the account is.
+    match home_of(&state, &request)
+        .1
+        .validate_privacy_admin_session(&claims.sub, session_id, claims.auth_epoch, own_universe)
         .await
     {
         Ok(true) => {}
@@ -215,12 +262,25 @@ async fn require_live_tenant_admin(
             )
         }
     }
+    let Some(admin) = PrivacyStaff::of(&staff.actor) else {
+        return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden");
+    };
     request.extensions_mut().insert(PrivacyAdminPrincipal {
-        user_id: staff.access.user_id,
+        admin,
         actor: staff.actor,
         universe_id,
+        universes,
     });
     next.run(request).await
+}
+
+/// Routes that answer for every universe the right covers.
+fn is_list(method: &Method, route: &str) -> bool {
+    *method == Method::GET
+        && matches!(
+            route,
+            "/api/admin/privacy/requests" | "/api/admin/privacy/holds"
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,7 +311,7 @@ async fn list_requests(
     match state
         .database
         .list_privacy_requests_for_admin(PrivacyAdminRequestFilter {
-            universe_id: admin.universe_id,
+            universes: admin.universes,
             request_type,
             status,
             user_id: query.user_id,
@@ -304,15 +364,16 @@ async fn record_decision(
     };
     match state
         .database
-        .record_privacy_admin_decision_if_version(
+        .record_privacy_decision_of(
+            &admin.admin,
             PrivacyAdminDecisionInput {
                 universe_id: admin.universe_id,
                 request_id,
-                admin_user_id: admin.user_id,
+                admin_user_id: admin.admin.user_id(),
                 decision,
                 reason_code: body.reason_code,
             },
-            body.expected_version,
+            Some(body.expected_version),
         )
         .await
     {
@@ -334,14 +395,15 @@ async fn run_retention(
 ) -> Response {
     let result = match state
         .database
-        .run_privacy_retention(
+        .run_privacy_retention_by(
             body.outbox_retention_days,
             PrivacyRetentionAudit {
                 universe_id: Some(admin.universe_id),
-                admin_user_id: Some(admin.user_id),
+                admin_user_id: Some(admin.admin.user_id()),
                 communication_evidence_redacted: 0,
                 communication_events_deleted: 0,
             },
+            Some(admin.admin),
         )
         .await
     {
@@ -387,7 +449,7 @@ async fn update_retention_settings(
         .database
         .set_privacy_evidence_retention(
             admin.universe_id,
-            admin.user_id,
+            admin.admin,
             body.evidence_retention_months,
             body.request_due_months,
             &body.reason_code,
@@ -468,7 +530,7 @@ async fn holds(
     State(state): State<AppState>,
     Extension(admin): Extension<PrivacyAdminPrincipal>,
 ) -> Response {
-    match state.database.legal_holds(admin.universe_id).await {
+    match state.database.legal_holds(admin.universes.as_deref()).await {
         Ok(holds) => success(&serde_json::json!({ "holds": holds })),
         Err(error_value) => repository_error(error_value),
     }
@@ -570,7 +632,7 @@ async fn approve_bot_removals(
 ) -> Response {
     match state
         .database
-        .approve_bot_removals(admin.universe_id, admin.user_id, &body.reason_code)
+        .approve_bot_removals(admin.universe_id, admin.admin, &body.reason_code)
         .await
     {
         Ok(approved) => success(&serde_json::json!({ "approved": approved })),
@@ -607,12 +669,10 @@ async fn release_restriction(
 ) -> Response {
     match state
         .database
-        .release_privacy_restriction(
+        .release_privacy_restriction_by(
             admin.universe_id,
             user_id,
-            PrivacyRestrictionReleaseActor::Admin {
-                user_id: admin.user_id,
-            },
+            Some(admin.admin),
             &body.reason_code,
         )
         .await
@@ -652,6 +712,7 @@ fn restriction_payload(user_id: i32, state: &PrivacyRestrictionState) -> serde_j
 fn request_payload(request: &PrivacyRequestRow) -> serde_json::Value {
     serde_json::json!({
         "id": request.id,
+        "universeId": request.universe_id,
         "userId": request.user_id,
         "requestType": request.request_type.as_str(),
         "status": request.status.as_str(),

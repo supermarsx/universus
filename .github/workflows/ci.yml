@@ -146,6 +146,13 @@ jobs:
           CHROME: /usr/bin/google-chrome
         run: AXE="$RUNNER_TEMP/package/axe.min.js" cargo run --locked -p app-admin-web --example admin-configuration
 
+      - name: Every page for staff with two databases
+        env:
+          SCRIPT: admin-configuration/two-shards.mjs
+          TWO_SHARDS: 1
+          CHROME: /usr/bin/google-chrome
+        run: AXE="$RUNNER_TEMP/package/axe.min.js" cargo run --locked -p app-admin-web --example admin-configuration
+
   migrations:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

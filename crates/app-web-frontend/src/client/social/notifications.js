@@ -266,9 +266,10 @@
     async function tell() {
       const [list, wanted] = await Promise.all([newest(), load()]);
       if (!list) return;
+      // By time: a universe that moves to another database gets numbers from another range there.
       const from = last;
-      last = Math.max(from ?? 0, ...list.map((notice) => numeric(notice.id)));
-      const recent = list.filter((notice) => (from === null ? serverNow() / 1000 - unixOf(notice.createdAt) < 30 : numeric(notice.id) > from));
+      last = { at: Math.max(from?.at ?? 0, ...list.map((notice) => unixOf(notice.createdAt))), told: new Set([...from?.told ?? [], ...list.map((notice) => notice.id)]) };
+      const recent = list.filter((notice) => (from ? unixOf(notice.createdAt) >= from.at && !from.told.has(notice.id) : serverNow() / 1000 - unixOf(notice.createdAt) < 30));
       recent.filter((notice) => ['incoming_attack', 'incoming_missiles'].includes(notice.metadata?.event)).forEach(announceAttack);
       if (!wanted) return;
       const fresh = recent.filter((notice) => notice.priority >= numeric(wanted.get(notice.type)?.minPriority));

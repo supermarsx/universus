@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::enforcement::ban_outlook;
 use super::rules::current_rules;
-use crate::{Database, StaffError, StaffScope};
+use crate::{older_than, Database, StaffError, StaffScope};
 
 /// `None` for every universe.
 pub(super) fn universes_of(scope: &StaffScope) -> Option<Vec<i64>> {
@@ -75,7 +75,8 @@ impl Database {
         page.check(&["open", "closed"])?;
         let mut cases = self
             .review_rows(
-                "SELECT jsonb_build_object(
+                &format!(
+                    "SELECT jsonb_build_object(
                 'id', item.id, 'universeId', item.universe_id, 'accusedId', item.accused_id,
                 'accusedName', accused.username, 'status', item.status,
                 'assignedTo', item.assigned_to, 'decision', item.decision,
@@ -97,8 +98,10 @@ impl Database {
              WHERE item.subject_kind = 'anticheat'
                AND ($1::BIGINT[] IS NULL OR item.universe_id = ANY ($1))
                AND ($2::TEXT IS NULL OR item.status = $2)
-               AND ($3::BIGINT IS NULL OR item.id < $3)
-             ORDER BY item.id DESC LIMIT $4",
+               AND {}
+             ORDER BY item.opened_at DESC, item.id DESC LIMIT $4",
+                    older_than("moderation_cases", "item.", "opened_at", "$3::BIGINT")
+                ),
                 scope,
                 page,
             )
@@ -144,8 +147,9 @@ impl Database {
                      WHERE finding.case_id IS NULL AND NOT finding.is_trial
                        AND ($1::BIGINT[] IS NULL OR finding.universe_id = ANY ($1))
                        AND ($2::INTEGER IS NULL OR finding.user_id = $2)
-                       AND ($3::BIGINT IS NULL OR finding.id < $3)
-                     ORDER BY finding.id DESC LIMIT $4"
+                       AND {}
+                     ORDER BY finding.found_at DESC, finding.id DESC LIMIT $4",
+                    older_than("antiabuse_findings", "finding.", "found_at", "$3::BIGINT")
                 ),
                 &[
                     &universes_of(scope),
@@ -175,8 +179,9 @@ impl Database {
                  JOIN users AS player ON player.id = finding.user_id
                  WHERE finding.is_trial AND $2::TEXT IS NULL
                    AND ($1::BIGINT[] IS NULL OR finding.universe_id = ANY ($1))
-                   AND ($3::BIGINT IS NULL OR finding.id < $3)
-                 ORDER BY finding.id DESC LIMIT $4"
+                   AND {}
+                 ORDER BY finding.found_at DESC, finding.id DESC LIMIT $4",
+                older_than("antiabuse_findings", "finding.", "found_at", "$3::BIGINT")
             ),
             scope,
             page,
@@ -195,8 +200,9 @@ impl Database {
                 "SELECT {APPEAL} AS item FROM ban_appeals AS appeal
                  WHERE ($1::BIGINT[] IS NULL OR appeal.universe_id = ANY ($1))
                    AND ($2::TEXT IS NULL OR appeal.status = $2)
-                   AND ($3::BIGINT IS NULL OR appeal.id < $3)
-                 ORDER BY appeal.id DESC LIMIT $4"
+                   AND {}
+                 ORDER BY appeal.filed_at DESC, appeal.id DESC LIMIT $4",
+                older_than("ban_appeals", "appeal.", "filed_at", "$3::BIGINT")
             ),
             scope,
             page,
@@ -247,9 +253,11 @@ impl Database {
             .query_one(
                 &format!(
                     "SELECT
-                        (SELECT COALESCE(jsonb_agg({FINDING} ORDER BY finding.id), '[]')
+                        (SELECT COALESCE(jsonb_agg({FINDING}
+                                ORDER BY finding.found_at, finding.id), '[]')
                          FROM antiabuse_findings AS finding WHERE finding.case_id = $1) AS findings,
-                        (SELECT COALESCE(jsonb_agg({FINDING} ORDER BY finding.id DESC), '[]')
+                        (SELECT COALESCE(jsonb_agg({FINDING}
+                                ORDER BY finding.found_at DESC, finding.id DESC), '[]')
                          FROM antiabuse_findings AS finding
                          WHERE finding.user_id = $2 AND finding.case_id IS NULL
                            AND NOT finding.is_trial) AS player_notes,
@@ -269,7 +277,7 @@ impl Database {
                                 'id', id, 'subjectKind', subject_kind, 'status', status,
                                 'decision', decision, 'decisionReason', decision_reason,
                                 'openedAtUnix', EXTRACT(EPOCH FROM opened_at)::BIGINT)
-                                ORDER BY id DESC), '[]')
+                                ORDER BY opened_at DESC, id DESC), '[]')
                          FROM moderation_cases WHERE accused_id = $2 AND id <> $1) AS earlier,
                         (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                                 'id', id, 'reason', reason, 'rule', rule_key,
@@ -279,9 +287,10 @@ impl Database {
                                 'startedAtUnix', EXTRACT(EPOCH FROM suspended_at)::BIGINT,
                                 'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT,
                                 'liftedAtUnix', EXTRACT(EPOCH FROM lifted_at)::BIGINT)
-                                ORDER BY id DESC), '[]')
+                                ORDER BY suspended_at DESC, id DESC), '[]')
                          FROM account_suspensions WHERE user_id = $2) AS bans,
-                        (SELECT COALESCE(jsonb_agg({APPEAL} ORDER BY appeal.id DESC), '[]')
+                        (SELECT COALESCE(jsonb_agg({APPEAL}
+                                ORDER BY appeal.filed_at DESC, appeal.id DESC), '[]')
                          FROM ban_appeals AS appeal WHERE appeal.user_id = $2) AS appeals"
                 ),
                 &[&case_id, &case.accused_id],

@@ -10,6 +10,12 @@
   const readRevision = async (headers = {}) => (await staffApi('/api/admin/revision', { headers })).revision;
   /** Rows from several shards name theirs. A change goes to the same one. */
   const shardOf = (row) => row?.shardId === undefined || row.shardId === null ? {} : { 'X-Universus-Shard': String(row.shardId) };
+  /** Something about one universe goes to the shard that holds it now. */
+  const universeOf = (row) => row?.universeId ? { 'X-Universus-Universe': String(row.universeId) } : {};
+  /** All shards and their universes, for a form that has to ask which one. */
+  const readPlaces = () => staffApi('/api/admin/places');
+  /** The shard for something new: the one that still takes universes and has the fewest players. */
+  const suggestedShard = (shards) => shards.filter((shard) => shard.takesUniverses).sort((a, b) => a.players - b.players)[0]?.shardId;
 
   // Amounts are whole numbers of the smallest unit. Text is turned into them
   // digit by digit, because 0.29 * 100 is not 29.
@@ -356,11 +362,13 @@
         if (!validateForm(review)) return;
         submitForm(review, t('admin.saving'), async () => {
           commandId ||= crypto.randomUUID();
-          const { path, method = 'POST', body = {}, on = shard } = request(chosen);
+          // Something new may go to a shard that was chosen in the form. The page
+          // knows no revision of that one, and there is nothing to overwrite.
+          const { path, method = 'POST', body = {}, on = null } = request(chosen);
           try {
             result = await staffApi(path, {
               method,
-              headers: { ...on, ...(revision ? { 'X-Universus-Seen-Revision': revision } : {}) },
+              headers: on || { ...shard, ...(revision ? { 'X-Universus-Seen-Revision': revision } : {}) },
               body: jsonBody({ ...body, [reasonCodes ? 'reasonCode' : 'reason']: review.elements.reason.value.trim(), ...(command ? { commandId } : {}) })
             }) ?? {};
           } catch (error) {
@@ -491,6 +499,9 @@
     show(data, seen, again);
     finish(target);
   }
+
+  /** Below a page of `shardPages`: back to the first one and on to the next. */
+  const pageButtons = (number, more) => number || more ? `<div class="dialog-actions">${number ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${more ? `<button type="button" class="secondary" data-act="next">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : '';
 
   /** Buttons with `data-act="name"` and `data-id` inside a panel. */
   function wireActions(target, actions) {

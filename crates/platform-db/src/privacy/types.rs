@@ -289,7 +289,8 @@ pub struct PrivacyAdminDecisionInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivacyAdminRequestFilter {
-    pub universe_id: i64,
+    /// `None` is every universe of this database.
+    pub universes: Option<Vec<i64>>,
     pub request_type: Option<PrivacyRequestType>,
     pub status: Option<PrivacyRequestStatus>,
     pub user_id: Option<i32>,

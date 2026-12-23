@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use anyhow::{bail, Context, Result};
 use app_admin_api::state::{AppState, Review};
 use app_admin_api::{build_router, figures, SERVICE_NAME};
-use platform_db::Database;
+use platform_db::{Database, ShardRouter};
 
 const DEFAULT_PORT: u16 = 3001;
 
@@ -23,7 +23,11 @@ usage: app-admin-api staff <command>
   rotate-address                   replace that address; the old one stops
                                    working at once and everybody is signed out
 
-Needs DATABASE_URL. Every command is written to the audit log.";
+With several databases the account is looked for in all of them. Two accounts
+can have the same name; then give the number of one as id:<number>.
+
+Needs DATABASE_URL, and the settings of the other databases if there are any.
+Every command is written to the audit log.";
 
 fn listen_port(default_port: u16) -> u16 {
     std::env::var("PORT")
@@ -55,21 +59,42 @@ async fn database() -> Result<Database> {
     Ok(database)
 }
 
+/// Every database of the game.
+fn shards() -> Result<ShardRouter> {
+    ShardRouter::from_environment()
+        .map_err(anyhow::Error::msg)
+        .context("reading the settings of the databases")
+}
+
+/// The one with the account.
+async fn database_of(username: &str) -> Result<Database> {
+    shards()?
+        .host_database_of(username)
+        .await
+        .with_context(|| format!("looking for {username} on all shards"))
+}
+
 /// Local commands for whoever has a shell on the server.
 async fn staff(command: &[&str]) -> Result<()> {
     match command {
-        ["superadmin", username] => {
-            print_code(database().await?.host_make_superadmin(username).await?)
-        }
+        ["superadmin", username] => print_code(
+            database_of(username)
+                .await?
+                .host_make_superadmin(username)
+                .await?,
+        ),
         ["code", username] => print_code(
-            database()
+            database_of(username)
                 .await?
                 .host_issue_activation_code(username)
                 .await?,
         ),
-        ["reset-second-factor", username] => {
-            print_code(database().await?.host_reset_second_factor(username).await?)
-        }
+        ["reset-second-factor", username] => print_code(
+            database_of(username)
+                .await?
+                .host_reset_second_factor(username)
+                .await?,
+        ),
         ["allow-all-addresses"] => {
             database().await?.host_clear_allowed_networks().await?;
             println!("Every address can reach the admin site again.");
@@ -77,26 +102,36 @@ async fn staff(command: &[&str]) -> Result<()> {
         ["address"] => print_address(&database().await?.host_admin_site_address().await?),
         ["rotate-address"] => {
             print_address(&database().await?.host_rotate_admin_site_address().await?);
+            app_admin_api::site_address::sign_out_elsewhere(&shards()?)
+                .await
+                .context("the address is new, but not everybody is signed out; repeat this")?;
             println!("The old address no longer works. Everybody has to sign in again.");
         }
         ["list"] => {
-            for grant in database().await?.list_staff_grants().await? {
-                println!(
-                    "{} (account {}): {}{}{}{}",
-                    grant.username,
-                    grant.user_id,
-                    grant.role,
-                    grant
-                        .universe_id
-                        .map(|id| format!(", universe {id} only"))
-                        .unwrap_or_default(),
-                    if grant.expired { ", expired" } else { "" },
-                    if grant.factor_approved {
-                        ""
-                    } else {
-                        ", no approved second factor"
-                    },
-                );
+            let router = shards()?;
+            for shard in router.shards() {
+                let place = match router.shards() {
+                    [_] => String::new(),
+                    _ => format!(", {}", shard.shard_id()),
+                };
+                for grant in shard.database().list_staff_grants().await? {
+                    println!(
+                        "{} (account {}{place}): {}{}{}{}",
+                        grant.username,
+                        grant.user_id,
+                        grant.role,
+                        grant
+                            .universe_id
+                            .map(|id| format!(", universe {id} only"))
+                            .unwrap_or_default(),
+                        if grant.expired { ", expired" } else { "" },
+                        if grant.factor_approved {
+                            ""
+                        } else {
+                            ", no approved second factor"
+                        },
+                    );
+                }
             }
         }
         _ => bail!("{STAFF_USAGE}"),
@@ -137,9 +172,7 @@ async fn serve() -> Result<()> {
     let proxies = platform_auth::TrustedProxies::from_env().map_err(anyhow::Error::msg)?;
 
     let database = database().await?;
-    let shards = platform_db::ShardRouter::from_environment()
-        .map_err(anyhow::Error::msg)
-        .context("reading the settings of the databases")?;
+    let shards = shards()?;
     database
         .privacy_repository_ready()
         .await

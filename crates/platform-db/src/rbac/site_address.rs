@@ -67,6 +67,16 @@ impl Database {
         self.replace_admin_site_address(actor, reason).await
     }
 
+    /// Signs out everybody on the admin site whose account is in this database.
+    /// A change of the address does so where the address is kept; the caller
+    /// does it on every other shard.
+    pub async fn end_admin_site_sessions(&self) -> Result<(), StaffError> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        end_staff_sites(&*transaction).await?;
+        Ok(transaction.commit().await?)
+    }
+
     /// Whether an account holds a staff role that has not ended.
     pub async fn account_is_staff(&self, account_id: &str) -> Result<bool, StaffError> {
         let Ok(user_id) = account_id.parse::<i32>() else {

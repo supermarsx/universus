@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tokio_postgres::GenericClient;
 
 use crate::rbac::write_mcp_token_entry;
-use crate::{Database, StaffAccess, StaffActor, StaffError, StaffScope};
+use crate::{older_than, Database, StaffAccess, StaffActor, StaffError, StaffScope};
 
 const USABLE_MCP_TOKENS: &str = "mcp_tokens AS token
     JOIN users ON users.id = token.user_id AND users.universe_id = token.universe_id
@@ -365,7 +365,7 @@ impl Database {
                      WHERE token.user_id = $1 AND token.universe_id = $2
                        AND ($3::TEXT IS NULL OR token.server = $3)
                        AND (connection.token_id IS NULL OR connection.code_used_at IS NOT NULL)
-                     ORDER BY token.id DESC LIMIT 100"
+                     ORDER BY token.created_at DESC, token.id DESC LIMIT 100"
                 ),
                 &[&user_id, &universe_id, &server.map(McpServerKind::as_str)],
             )
@@ -605,7 +605,8 @@ impl Database {
             .get()
             .await?
             .query(
-                "SELECT call.id, EXTRACT(EPOCH FROM call.occurred_at)::BIGINT AS occurred_at,
+                &format!(
+                    "SELECT call.id, EXTRACT(EPOCH FROM call.occurred_at)::BIGINT AS occurred_at,
                         call.server, call.universe_id, call.user_id,
                         users.username::TEXT AS username, call.token_id, call.client, call.tool,
                         call.arguments, call.decision, call.reason, call.rule_id,
@@ -620,8 +621,10 @@ impl Database {
                    AND ($6::TEXT IS NULL OR call.decision = $6)
                    AND ($7::BIGINT IS NULL OR call.occurred_at >= to_timestamp($7::BIGINT))
                    AND ($8::BIGINT IS NULL OR call.occurred_at < to_timestamp($8::BIGINT))
-                   AND ($9::BIGINT IS NULL OR call.id < $9)
-                 ORDER BY call.id DESC LIMIT $10",
+                   AND {}
+                 ORDER BY call.occurred_at DESC, call.id DESC LIMIT $10",
+                    older_than("mcp_calls", "call.", "occurred_at", "$9::BIGINT")
+                ),
                 &[
                     &universes,
                     &filter.server,

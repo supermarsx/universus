@@ -586,7 +586,7 @@ impl Database {
                  LEFT JOIN player_scores AS score ON score.user_id = account.id
                  LEFT JOIN LATERAL (
                      SELECT id, galaxy, system FROM planets WHERE user_id = $1
-                     ORDER BY id LIMIT 1
+                     ORDER BY created_at, id LIMIT 1
                  ) AS home ON TRUE
                  CROSS JOIN LATERAL (
                      SELECT COUNT(*) AS total,

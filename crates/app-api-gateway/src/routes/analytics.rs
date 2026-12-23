@@ -5,12 +5,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{AnalyticsEvent, Database, ANALYTICS_USAGE_MAX_DAYS};
+use platform_db::{AnalyticsEvent, AnalyticsUsage, Database, ANALYTICS_USAGE_MAX_DAYS};
 use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{numeric_subject, rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, service_unavailable, success};
+use crate::shard_route::Places;
 use crate::state::AppState;
 
 const UNAVAILABLE: &str = "Analytics are unavailable";
@@ -94,20 +95,20 @@ async fn track_event_handler(
     }
 }
 
-async fn usage_handler(
-    Extension(db): Extension<Option<Database>>,
-    Query(query): Query<UsageQuery>,
-) -> Response {
+async fn usage_handler(places: Places, Query(query): Query<UsageQuery>) -> Response {
     let days = query.days.unwrap_or(7);
     if !(1..=ANALYTICS_USAGE_MAX_DAYS).contains(&days) {
         return bad_request(&format!("days must be 1 to {ANALYTICS_USAGE_MAX_DAYS}"));
     }
-    let Some(database) = db else {
+    let mut parts = Vec::new();
+    for database in places.all() {
+        match database.analytics_usage(days).await {
+            Ok(usage) => parts.push(usage),
+            Err(error) => return unavailable("reading analytics usage failed", &error),
+        }
+    }
+    let Some(usage) = parts.into_iter().reduce(together) else {
         return service_unavailable(UNAVAILABLE);
-    };
-    let usage = match database.analytics_usage(days).await {
-        Ok(usage) => usage,
-        Err(error) => return unavailable("reading analytics usage failed", &error),
     };
     success(serde_json::json!({
         "days": days,
@@ -126,6 +127,36 @@ async fn usage_handler(
             }))
             .collect::<Vec<_>>()
     }))
+}
+
+/// The figures of two shards as one. No player is on both.
+fn together(mut sum: AnalyticsUsage, more: AnalyticsUsage) -> AnalyticsUsage {
+    sum.total_events += more.total_events;
+    sum.active_users += more.active_users;
+    for row in more.by_type {
+        match sum
+            .by_type
+            .iter_mut()
+            .find(|known| known.event_type == row.event_type)
+        {
+            Some(known) => known.count += row.count,
+            None => sum.by_type.push(row),
+        }
+    }
+    sum.by_type.sort_by(|left, right| {
+        (right.count, &left.event_type).cmp(&(left.count, &right.event_type))
+    });
+    for row in more.by_day {
+        match sum.by_day.iter_mut().find(|known| known.day == row.day) {
+            Some(known) => {
+                known.events += row.events;
+                known.active_users += row.active_users;
+            }
+            None => sum.by_day.push(row),
+        }
+    }
+    sum.by_day.sort_by(|left, right| left.day.cmp(&right.day));
+    sum
 }
 
 fn outcome(code: StatusCode, status: &str, recorded: bool) -> Response {

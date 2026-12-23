@@ -15,6 +15,7 @@ mod jobs;
 mod requests;
 mod restriction;
 mod retention;
+mod staff;
 mod types;
 
 pub use export::*;
@@ -22,6 +23,7 @@ pub use holds::*;
 pub use inventory::*;
 pub use jobs::*;
 pub use retention::*;
+pub use staff::*;
 pub use types::*;
 
 // Nothing public in these yet beyond `Database` methods; types added later are

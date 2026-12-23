@@ -35,6 +35,8 @@ async function control(name, body) {
 }
 /** Rows of a query, each value as text or null. */
 export const sql = (query) => control('sql', query);
+/** The same at one shard: 1 or 2. */
+export const sqlOn = (shard, query) => control(`sql/${shard}`, query);
 export const one = async (query) => (await sql(query))[0]?.[0];
 export const staffCommand = (...words) => control('staff', JSON.stringify(words));
 /** Pays a checkout at the stand-in for Stripe. */
@@ -75,9 +77,11 @@ export async function call(method, address, { token, body, headers = {} } = {}) 
   return { status: response.status, body: data, text };
 }
 
-export async function register(name, universeId) {
+/** `on` asks the database that has the universe. */
+export async function register(name, universeId, on = sql) {
   // Few accounts may come from one address in an hour.
   await sql('DELETE FROM auth_login_throttles');
+  if (on !== sql) await on('DELETE FROM auth_login_throttles');
   const body = { username: name, email: emailOf(name), password: PASSWORD, acceptTerms: true, confirmAge: true, ...(universeId ? { universeId } : {}) };
   for (;;) {
     const answer = await call('POST', '/api/auth/register', { body });
@@ -89,8 +93,8 @@ export async function register(name, universeId) {
       if (Math.clz32(digest.readUInt32BE(0)) >= difficulty) { body.challenge = { token, nonce: String(nonce) }; break; }
     }
   }
-  await sql(`UPDATE users SET email_verified = TRUE WHERE username = '${name}'`);
-  return Number(await one(`SELECT id FROM users WHERE username = '${name}'`));
+  await on(`UPDATE users SET email_verified = TRUE WHERE username = '${name}'`);
+  return Number((await on(`SELECT id FROM users WHERE username = '${name}'`))[0]?.[0]);
 }
 
 /** A player's token for the game API. */
@@ -180,8 +184,19 @@ async function connect(address) {
     return false;
   };
   page.click = async (selector) => {
-    const at = await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    // What a person would hit there. Right after a change of size the page may
+    // still move below the pointer.
+    let at = [];
+    for (const end = Date.now() + 3000; ; await sleep(50)) {
+      const before = at;
+      at = await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw Error('no '+${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return [x,y,!!hit&&(n.contains(hit)||hit.contains(n)||n.labels&&[...n.labels].some(l=>l.contains(hit))),hit?hit.outerHTML.slice(0,160):'nothing']})()`);
+      if (at[2] && at[0] === before[0] && at[1] === before[1]) break;
+      if (Date.now() > end) throw Error(at[2] ? `${selector} does not stand still` : `${selector} is covered by ${at[3]}`);
+    }
+    await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});window.clickSeen=false;addEventListener('click',(e)=>{window.clickSeen=true;if(!n.contains(e.target)&&!e.target.contains(n))console.log('elsewhere')},{capture:true,once:true});return 1})()`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
+    // A page that moves between press and release swallows the click.
+    if (await js('window.clickSeen').catch(() => true) === false) console.log(`     the click on ${selector} was lost`);
   };
   page.fill = async (values) => {
     for (const [selector, value] of Object.entries(values)) {

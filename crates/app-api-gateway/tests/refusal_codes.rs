@@ -156,6 +156,14 @@ const NOT_FOR_PLAYERS: &[(&str, &str)] = &[
         "A fault of the battle, met by the worker alone",
     ),
     (
+        "shard_required",
+        "Only for staff and services, who name other players and make universes",
+    ),
+    (
+        "shard_unknown",
+        "Only for staff who make a universe on a database they name",
+    ),
+    (
         "fleet event key already exists: {event_key}",
         "A fault of the server, met by the worker alone",
     ),

@@ -105,7 +105,7 @@ impl Database {
                  JOIN users AS blocked ON blocked.id = block.blocked_user_id
                  WHERE block.user_id = $1
                    AND (block.expires_at IS NULL OR block.expires_at > LOCALTIMESTAMP)
-                 ORDER BY block.id DESC",
+                 ORDER BY block.created_at DESC, block.id DESC",
                 &[&user_id],
             )
             .await?

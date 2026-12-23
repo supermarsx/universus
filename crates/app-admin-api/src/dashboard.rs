@@ -170,13 +170,30 @@ async fn waiting(
 }
 
 async fn monitoring(State(state): State<AppState>) -> Response {
-    match state.database.task_figures().await {
-        Ok(tasks) => {
-            let shards = figures::for_staff(&state.shards()).await;
-            ok(json!({"tasks": tasks, "shards": shards}))
-        }
-        Err(refused) => staff_error(refused),
+    let shards = figures::for_staff(&state.shards()).await;
+    if state.router.only_shard().is_some() {
+        return match state.database.task_figures().await {
+            Ok(tasks) => ok(json!({"tasks": tasks, "shards": shards})),
+            Err(refused) => staff_error(refused),
+        };
     }
+    // Every shard has tasks of its own.
+    let (mut tasks, mut missing) = (Vec::new(), Vec::new());
+    for shard in state.router.shards() {
+        let found = match state.router.usable(shard).await {
+            Ok(()) => shard.database().task_figures().await.ok(),
+            Err(_) => None,
+        };
+        let Some(found) = found else {
+            missing.push(shard.shard_id());
+            continue;
+        };
+        tasks.extend(found.into_iter().map(|mut task| {
+            task["shardId"] = json!(shard.shard_id());
+            task
+        }));
+    }
+    ok(json!({"tasks": tasks, "shards": shards, "unavailableShards": missing}))
 }
 
 #[derive(Deserialize)]

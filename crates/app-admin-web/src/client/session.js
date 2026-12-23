@@ -106,6 +106,59 @@
     }
   }
 
+  /** The answer to a list in pages: its rows, and the shards that did not answer. */
+  const listed = (answer, name) => ({ rows: answer[name], missing: answer.unavailableShards });
+
+  /**
+   * The pages of a list. `load({ from, limit, headers })` resolves to rows or to
+   * `listed(answer, name)`. `from` is the `cursor` of the last row before.
+   *
+   * With several shards the API joins the first page of all, but a cursor
+   * belongs to one. So each shard has its own rows and cursor here, and `at`
+   * says which row comes first, the highest. One shard is the same without a
+   * name. `names`: ask these shards one by one from the start, for a list whose
+   * answer says itself where its next page begins (`next`).
+   */
+  function shardPages({ load, size, cursor = (row) => row.id, at = null, names = null }) {
+    const pages = [];
+    let shards = names?.map((name) => ({ name, rows: [], from: undefined, more: true }));
+    let missing = [];
+    const headersOf = (name) => name === undefined ? {} : { 'X-Universus-Shard': name };
+    const read = async (from, headers) => {
+      const found = await load({ from, limit: size + 1, headers });
+      return Array.isArray(found) ? { rows: found } : found;
+    };
+    const take = (shard, { rows, next }) => {
+      shard.rows.push(...rows.map((row) => shard.name === undefined ? row : { ...row, shardId: shard.name }));
+      shard.from = next !== undefined ? next : rows.length ? cursor(rows.at(-1)) : shard.from;
+      shard.more = next !== undefined ? next !== null : rows.length > size;
+    };
+    const nextShard = () => shards.filter(({ rows }) => rows.length)
+      .reduce((best, shard) => !best || (at && at(shard.rows[0]) > at(best.rows[0])) ? shard : best, null);
+    async function fetchPage() {
+      if (!shards) {
+        const first = await read(undefined, {});
+        missing = first.missing || [];
+        shards = [...Map.groupBy(first.rows, (row) => row.shardId)].map(([name, rows]) => {
+          const shard = { name, rows: [] };
+          take(shard, { rows });
+          return shard;
+        });
+      }
+      await Promise.all(shards.map(async (shard) => {
+        while (shard.more && shard.rows.length <= size) take(shard, await read(shard.from, headersOf(shard.name)));
+      }));
+      const page = [];
+      for (let shard = nextShard(); shard && page.length < size; shard = nextShard()) page.push(shard.rows.shift());
+      pages.push(page);
+    }
+    /** Pages are read in order, and kept for the way back. */
+    return async (number) => {
+      while (pages.length <= number) await fetchPage();
+      return { rows: pages[number], more: number + 1 < pages.length || Boolean(nextShard()), missing };
+    };
+  }
+
   const typedCode = (value) => value.replaceAll(' ', '');
 
   /** Asks for password and code in a dialog. Resolves to true once they are accepted. */

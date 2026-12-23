@@ -334,7 +334,7 @@ impl Database {
                    AND ($1::INTEGER IS NULL OR application.alliance_id = $1)
                    AND ($2::INTEGER IS NULL OR application.user_id = $2)
                    AND NOT account_is_gone_for_good(account.id)
-                 ORDER BY application.id LIMIT 200",
+                 ORDER BY application.created_at, application.id LIMIT 200",
                 &[&alliance_id, &user_id],
             )
             .await?
@@ -391,7 +391,7 @@ impl Database {
                  WHERE invitation.status = 'pending' AND invitation.expires_at > now()
                    AND ($1::INTEGER IS NULL OR invitation.alliance_id = $1)
                    AND ($2::INTEGER IS NULL OR invitation.user_id = $2)
-                 ORDER BY invitation.id LIMIT 200",
+                 ORDER BY invitation.created_at, invitation.id LIMIT 200",
                 &[&alliance_id, &user_id],
             )
             .await?
@@ -459,7 +459,8 @@ impl Database {
                    ON other.id IN (war.attacker_alliance_id, war.defender_alliance_id)
                   AND other.id <> $1
                  WHERE $1 IN (war.attacker_alliance_id, war.defender_alliance_id)
-                 ORDER BY war.status = 'ended', war.id DESC LIMIT 100",
+                 ORDER BY war.status = 'ended', war.declared_at DESC NULLS LAST, war.id DESC
+                 LIMIT 100",
                 &[&alliance_id],
             )
             .await?
@@ -498,7 +499,7 @@ impl Database {
                      WHERE $1 IN (proposal.from_alliance_id, proposal.to_alliance_id)
                        AND proposal.status = 'pending'
                        AND proposal.expires_at > CURRENT_TIMESTAMP
-                     ORDER BY proposal.id",
+                     ORDER BY proposal.created_at, proposal.id",
                     &[&alliance_id],
                 )
                 .await?

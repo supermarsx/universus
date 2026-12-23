@@ -1924,10 +1924,14 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .people(&["user_id"])
         .staff(&["staff_id"])
         .personal(&["reason"])
-        .rows("staffViews", MINE, &["staff_id", "staff_session_id", "code_digest", "view_id"])
+        .rows(
+            "staffViews",
+            MINE,
+            &["staff_id", "staff_session_id", "staff_home_shard_id", "code_digest", "view_id"],
+        )
         .erase(&[Erase::Change("reason = '(erased account)'", MINE), Erase::Kept(STAFF_ONLY)])
         .months(Category::StaffAudit, "started_at")
-        .codes(&["view_id", "staff_session_id", "code_digest"]),
+        .codes(&["view_id", "staff_session_id", "staff_home_shard_id", "code_digest"]),
     table("staff_security_settings", "Rules for staff sessions.")
         .codes(&["allowed_networks"]),
     table("admin_audit_logs", "Actions of staff in older versions.")
@@ -2160,7 +2164,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .months(Category::StaffAudit, "changed_at")
         .codes(&["action", "actor_universe_id", "before_value", "after_value"]),
     table("universe_merges", "Merges of universes.").staff(&["actor_user_id"])
-        .codes(&["actor_universe_id", "plan", "moved_rows", "totals", "phase", "cancel_reason", "last_error", "notices", "resume_states"]),
+        .codes(&["source_id", "target_id", "actor_universe_id", "plan", "moved_rows", "totals", "phase", "cancel_reason", "last_error", "notices", "resume_states"]),
     table("universe_seeds", NOT_IN_USE).staff(&["created_by"])
         .codes(&["universe_name", "universe_type", "max_players", "current_players", "difficulty_curve", "configuration", "registration_status", "closure_reason", "speed_progression_type", "speed_schedule", "building_speed_schedule", "research_speed_schedule", "base_storage_ration", "base_production_ration", "end_of_universe_type", "end_of_universe_announcement", "announcement", "announcement_type"]),
     table("universe_analytics", NOT_IN_USE).months(Category::System, "created_at")

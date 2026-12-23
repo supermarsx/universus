@@ -100,6 +100,8 @@ on(home, `UPDATE planets SET metal = ${metal}, metal_storage = 40 WHERE id = ${p
 async function move(from, to) {
   await show('shards');
   await act('move');
+  // It asks for the universes there are now before it opens.
+  await page.until("!!document.querySelector('dialog[open] #ask-universeId')");
   await page.set('#ask-universeId', universe);
   await page.set('#ask-targetShardId', to);
   await page.click('dialog button[type=submit]');

@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::accounts::AccountRepository;
 use crate::auth_guard::{require_recent_proof, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{
@@ -639,8 +640,49 @@ async fn lifecycle_handler(
     .await
 }
 
+/// A merge changes both universes in one transaction, so they must be in one
+/// database. This says where they are if they are not.
+async fn require_one_shard(
+    accounts: Option<Extension<AccountRepository>>,
+    source: i64,
+    target: i64,
+) -> Result<(), Rejection> {
+    let Some(Extension(accounts)) = accounts else {
+        return Ok(());
+    };
+    if accounts.several_shards().is_none() {
+        return Ok(());
+    }
+    let mut places = Vec::new();
+    for universe_id in [source, target] {
+        let place = accounts
+            .for_universe(universe_id)
+            .await
+            .map_err(|error| fault(format!("{error:?}")))?
+            .and_then(|accounts| Some(accounts.shard()?.shard_id().to_string()))
+            .ok_or_else(|| not_found("Universe not found"))?;
+        places.push(place);
+    }
+    if places[0] == places[1] {
+        return Ok(());
+    }
+    Err((
+        StatusCode::CONFLICT,
+        Json(json!({
+            "success": false,
+            "code": "merge_across_shards",
+            "error": "The universes are in different databases. Move one of them first",
+            "sourceShardId": places[0],
+            "targetShardId": places[1],
+        })),
+    )
+        .into_response()
+        .into())
+}
+
 async fn merge_handler(
     Extension(database): Extension<Option<Database>>,
+    accounts: Option<Extension<AccountRepository>>,
     AuthUser(user): AuthUser,
     session: Option<Extension<LiveSession>>,
     Path(id): Path<i64>,
@@ -651,6 +693,7 @@ async fn merge_handler(
             let database = database.ok_or_else(unavailable)?;
             let request = body(payload)?;
             let target = request.target_universe_id;
+            require_one_shard(accounts, id, target).await?;
             if request.dry_run {
                 let plan = database
                     .plan_universe_merge(id, target)
@@ -680,6 +723,7 @@ async fn merge_handler(
 /// This stops new launches and lets everything land first.
 async fn merge_announcement_handler(
     Extension(database): Extension<Option<Database>>,
+    accounts: Option<Extension<AccountRepository>>,
     AuthUser(user): AuthUser,
     session: Option<Extension<LiveSession>>,
     Path(id): Path<i64>,
@@ -690,6 +734,7 @@ async fn merge_announcement_handler(
             let database = database.ok_or_else(unavailable)?;
             let request = body(payload)?;
             let target = request.target_universe_id;
+            require_one_shard(accounts, id, target).await?;
             if request.dry_run {
                 let (plan, landing) = database
                     .plan_universe_landing(id, target)

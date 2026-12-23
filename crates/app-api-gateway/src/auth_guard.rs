@@ -297,6 +297,7 @@ impl SessionLookup for ShardSessions<'_> {
                     &claims.sub,
                     claims.universe_id,
                     claims.sid.as_deref().unwrap_or_default(),
+                    accounts.several_shards(),
                 )
                 .await
                 .map_err(|error| error.to_string())?;

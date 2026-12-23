@@ -53,7 +53,7 @@ pub(super) async fn opinions_of(
 ) -> Result<Vec<Value>, StaffError> {
     Ok(client
         .query(
-            &format!("{OPINIONS} WHERE case_id = $1 ORDER BY id DESC"),
+            &format!("{OPINIONS} WHERE case_id = $1 ORDER BY requested_at DESC, id DESC"),
             &[&case_id],
         )
         .await?
@@ -86,7 +86,8 @@ async fn facts_about(
         .query(
             "SELECT rule_key, severity, user_id, other_id, evidence,
                     (EXTRACT(EPOCH FROM now() - found_at) / 3600)::BIGINT AS hours_ago
-             FROM antiabuse_findings WHERE case_id = $1 ORDER BY id DESC LIMIT 50",
+             FROM antiabuse_findings WHERE case_id = $1
+             ORDER BY found_at DESC, id DESC LIMIT 50",
             &[&case_id],
         )
         .await?;
@@ -111,7 +112,7 @@ async fn facts_about(
                      WHERE user_id = $1 AND ended_by = 'staff') AS lifted,
                     (SELECT appeal_text FROM ban_appeals
                      WHERE user_id = $1 AND appeal_text IS NOT NULL
-                     ORDER BY id DESC LIMIT 1) AS appeal
+                     ORDER BY filed_at DESC, id DESC LIMIT 1) AS appeal
              FROM users AS player WHERE player.id = $1",
             &[&accused_id, &case_id],
         )

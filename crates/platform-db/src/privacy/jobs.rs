@@ -7,6 +7,7 @@ use super::types::{
     PrivacyCorrectionPatch, PrivacyError, PrivacyJob, PrivacyRetentionAudit,
     PrivacyRetentionResult,
 };
+use super::PrivacyStaff;
 use crate::{CommunicationEvidenceKey, Database};
 
 impl Database {
@@ -342,6 +343,22 @@ impl Database {
         delivered_outbox_retention_days: i32,
         audit: PrivacyRetentionAudit,
     ) -> Result<(PrivacyRetentionResult, i64), PrivacyError> {
+        let admin = audit.admin_user_id.map(PrivacyStaff::from);
+        self.run_privacy_retention_by(delivered_outbox_retention_days, audit, admin)
+            .await
+    }
+
+    /// The same for staff whose account may be on another shard.
+    pub async fn run_privacy_retention_by(
+        &self,
+        delivered_outbox_retention_days: i32,
+        audit: PrivacyRetentionAudit,
+        admin: Option<PrivacyStaff>,
+    ) -> Result<(PrivacyRetentionResult, i64), PrivacyError> {
+        let audit = PrivacyRetentionAudit {
+            admin_user_id: admin.as_ref().map(PrivacyStaff::user_id),
+            ..audit
+        };
         if !(1..=3650).contains(&delivered_outbox_retention_days) {
             return Err(PrivacyError::InvalidInput("outbox retention is invalid"));
         }
@@ -356,6 +373,10 @@ impl Database {
         let universe_id = audit.universe_id;
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
+        let _held = match &admin {
+            Some(admin) => admin.enter(&*transaction).await?,
+            None => None,
+        };
         set_actor(
             &transaction,
             if audit.admin_user_id.is_some() {

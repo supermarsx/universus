@@ -10,6 +10,7 @@ use super::types::{
     database_error, validate_reason_code, PrivacyAuthGuard, PrivacyError,
     PrivacyRestrictionEventRow, PrivacyRestrictionReleaseActor, PrivacyRestrictionState,
 };
+use super::PrivacyStaff;
 use crate::rbac::staff_account_error;
 use crate::Database;
 
@@ -96,7 +97,7 @@ impl Database {
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
                  FROM privacy_restriction_events
                  WHERE universe_id = $1 AND user_id = $2
-                 ORDER BY id DESC LIMIT 50",
+                 ORDER BY created_at DESC, id DESC LIMIT 50",
                 &[&universe_id, &user_id],
             )
             .await
@@ -131,20 +132,39 @@ impl Database {
         actor: PrivacyRestrictionReleaseActor,
         reason_code: &str,
     ) -> Result<PrivacyRestrictionState, PrivacyError> {
+        let admin = match actor {
+            PrivacyRestrictionReleaseActor::Subject => None,
+            PrivacyRestrictionReleaseActor::Admin { user_id } => Some(user_id.into()),
+        };
+        self.release_privacy_restriction_by(universe_id, user_id, admin, reason_code)
+            .await
+    }
+
+    /// The same. Without `admin` the player does it.
+    pub async fn release_privacy_restriction_by(
+        &self,
+        universe_id: i64,
+        user_id: i32,
+        admin: Option<PrivacyStaff>,
+        reason_code: &str,
+    ) -> Result<PrivacyRestrictionState, PrivacyError> {
         validate_reason_code(reason_code)?;
-        let (actor_type, actor_user_id) = match actor {
-            PrivacyRestrictionReleaseActor::Subject => ("user", user_id),
-            PrivacyRestrictionReleaseActor::Admin { user_id } => ("admin", user_id),
+        let (actor_type, actor_user_id) = match &admin {
+            None => ("user", user_id),
+            Some(admin) => ("admin", admin.user_id()),
         };
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
+        let _held = match &admin {
+            Some(admin) => admin.enter(&*transaction).await?,
+            None => None,
+        };
         if actor_type == "admin" {
             let allowed: bool = transaction
                 .query_one(
                     "SELECT $2::INTEGER <> $3::INTEGER AND EXISTS (
                         SELECT 1 FROM users
-                        WHERE universe_id = $1 AND id = $2
-                          AND staff_can(id, universe_id, 'privacy:manage')
+                        WHERE id = $2 AND staff_can(id, $1, 'privacy:manage')
                      )",
                     &[&universe_id, &actor_user_id, &user_id],
                 )
@@ -185,9 +205,10 @@ impl Database {
             .map_err(database_error)?;
         let request_id: Option<i32> = transaction
             .query_one(
-                "SELECT MAX(id) FROM gdpr_requests
-                 WHERE universe_id = $1 AND user_id = $2
-                   AND request_type = 'restriction' AND status = 'completed'",
+                "SELECT (SELECT id FROM gdpr_requests
+                         WHERE universe_id = $1 AND user_id = $2
+                           AND request_type = 'restriction' AND status = 'completed'
+                         ORDER BY requested_at DESC, id DESC LIMIT 1)",
                 &[&universe_id, &user_id],
             )
             .await

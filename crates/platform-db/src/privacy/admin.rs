@@ -10,13 +10,15 @@ use super::types::{
     PrivacyError, PrivacyExecutionEventRow, PrivacyRequestRow, PrivacyRequestStatus,
     PrivacyRequestType, PrivacyRetentionSettings, PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS,
 };
+use super::PrivacyStaff;
 use crate::rbac::refuse_last_superadmin;
 use crate::Database;
 
 impl Database {
     /// Validate a human administrator against the durable session and current
-    /// tenant role in one database statement. JWT role claims alone are never
-    /// sufficient for GDPR administration.
+    /// role in one database statement, on the shard of the account. JWT role
+    /// claims alone are never sufficient for GDPR administration. For which
+    /// universes the right is, the caller has to look at.
     pub async fn validate_privacy_admin_session(
         &self,
         account_id: &str,
@@ -50,8 +52,11 @@ impl Database {
                    AND users.id = session.user_id
                    AND users.universe_id = session.universe_id
                    AND users.auth_epoch = $4
-                   AND staff_permissions(users.id, users.universe_id)
-                       && ARRAY['*', 'privacy:read', 'privacy:manage', 'privacy:retention']
+                   AND EXISTS (
+                       SELECT 1 FROM staff_role_grants AS held
+                       WHERE held.user_id = users.id
+                         AND staff_permissions(users.id, held.universe_id)
+                             && ARRAY['*', 'privacy:read', 'privacy:manage', 'privacy:retention'])
                    AND users.is_banned = FALSE
                    AND users.privacy_restriction_active = FALSE
                    AND users.privacy_erasure_pending = FALSE
@@ -84,15 +89,17 @@ impl Database {
                     version, unix_seconds(due_at) AS due_at_unix,
                     privacy_request_is_overdue(due_at, status, legal_hold_active) AS overdue
                  FROM gdpr_requests
-                 WHERE universe_id = $1
+                 WHERE ($1::BIGINT[] IS NULL OR universe_id = ANY ($1))
                    AND ($2::TEXT IS NULL OR request_type = $2)
                    AND ($3::TEXT IS NULL OR status = $3)
                    AND ($4::INTEGER IS NULL OR user_id = $4)
-                   AND ($5::INTEGER IS NULL OR id < $5)
-                 ORDER BY id DESC
+                   AND ($5::INTEGER IS NULL OR (requested_at, id) <
+                        (SELECT last.requested_at, last.id FROM gdpr_requests AS last
+                         WHERE last.id = $5))
+                 ORDER BY requested_at DESC, id DESC
                  LIMIT $6",
                 &[
-                    &filter.universe_id,
+                    &filter.universes,
                     &request_type,
                     &status,
                     &filter.user_id,
@@ -144,7 +151,7 @@ impl Database {
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
                  FROM privacy_request_events
                  WHERE universe_id = $1 AND request_id = $2
-                 ORDER BY id",
+                 ORDER BY created_at, id",
                 &[&universe_id, &request_id],
             )
             .await
@@ -155,7 +162,7 @@ impl Database {
                     EXTRACT(EPOCH FROM decided_at)::BIGINT AS decided_at_unix
                  FROM privacy_admin_decisions
                  WHERE universe_id = $1 AND request_id = $2
-                 ORDER BY id",
+                 ORDER BY decided_at, id",
                 &[&universe_id, &request_id],
             )
             .await
@@ -166,7 +173,7 @@ impl Database {
                     field_names, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
                  FROM privacy_execution_events
                  WHERE universe_id = $1 AND request_id = $2
-                 ORDER BY id",
+                 ORDER BY created_at, id",
                 &[&universe_id, &request_id],
             )
             .await
@@ -219,7 +226,7 @@ impl Database {
                  LEFT JOIN LATERAL (
                     SELECT changed_by_admin_id, created_at
                     FROM privacy_retention_settings
-                    WHERE universe_id = $1 ORDER BY id DESC LIMIT 1
+                    WHERE universe_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1
                  ) AS latest ON TRUE",
                 &[&universe_id],
             )
@@ -242,11 +249,12 @@ impl Database {
     pub async fn set_privacy_evidence_retention(
         &self,
         universe_id: i64,
-        admin_user_id: i32,
+        admin: impl Into<PrivacyStaff>,
         months: i32,
         due_months: Option<i32>,
         reason_code: &str,
     ) -> Result<PrivacyRetentionSettings, PrivacyError> {
+        let admin = admin.into();
         validate_reason_code(reason_code)?;
         if !(1..=PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS).contains(&months) {
             return Err(PrivacyError::InvalidInput(
@@ -258,28 +266,30 @@ impl Database {
                 "a request must be answered within one to three months",
             ));
         }
-        let client = self.pool.get().await.map_err(database_error)?;
-        let inserted = client
+        let mut client = self.pool.get().await.map_err(database_error)?;
+        let transaction = client.transaction().await.map_err(database_error)?;
+        let _held = admin.enter(&*transaction).await?;
+        let inserted = transaction
             .execute(
                 "INSERT INTO privacy_retention_settings (
                     universe_id, evidence_retention_months, changed_by_admin_id, reason_code,
                     request_due_months
                  )
                  SELECT $1, $2, id, $4, COALESCE($5, privacy_request_due_months($1)) FROM users
-                 WHERE universe_id = $1 AND id = $3
-                   AND staff_can(id, universe_id, 'privacy:retention')
+                 WHERE id = $3 AND staff_can(id, $1, 'privacy:retention')
                    AND (privacy_evidence_retention_months($1) <> $2
                         OR privacy_request_due_months($1) <> $5)",
                 &[
                     &universe_id,
                     &months,
-                    &admin_user_id,
+                    &admin.user_id(),
                     &reason_code.trim(),
                     &due_months,
                 ],
             )
             .await
             .map_err(database_error)?;
+        transaction.commit().await.map_err(database_error)?;
         drop(client);
         let settings = self.privacy_retention_settings(universe_id).await?;
         if inserted == 1 {
@@ -297,7 +307,29 @@ impl Database {
         &self,
         input: PrivacyAdminDecisionInput,
     ) -> Result<PrivacyRequestRow, PrivacyError> {
-        self.record_privacy_admin_decision_internal(input, None)
+        let admin = input.admin_user_id.into();
+        self.record_privacy_admin_decision_internal(input, &admin, None)
+            .await
+    }
+
+    /// The same for somebody whose account may be on another shard.
+    /// `admin_user_id` of the input does not count.
+    pub async fn record_privacy_decision_of(
+        &self,
+        admin: &PrivacyStaff,
+        input: PrivacyAdminDecisionInput,
+        expected_version: Option<i64>,
+    ) -> Result<PrivacyRequestRow, PrivacyError> {
+        if expected_version.is_some_and(|version| version <= 0) {
+            return Err(PrivacyError::InvalidInput(
+                "expected request version is invalid",
+            ));
+        }
+        let input = PrivacyAdminDecisionInput {
+            admin_user_id: admin.user_id(),
+            ..input
+        };
+        self.record_privacy_admin_decision_internal(input, admin, expected_version)
             .await
     }
 
@@ -306,23 +338,21 @@ impl Database {
         input: PrivacyAdminDecisionInput,
         expected_version: i64,
     ) -> Result<PrivacyRequestRow, PrivacyError> {
-        if expected_version <= 0 {
-            return Err(PrivacyError::InvalidInput(
-                "expected request version is invalid",
-            ));
-        }
-        self.record_privacy_admin_decision_internal(input, Some(expected_version))
+        let admin = input.admin_user_id.into();
+        self.record_privacy_decision_of(&admin, input, Some(expected_version))
             .await
     }
 
     async fn record_privacy_admin_decision_internal(
         &self,
         input: PrivacyAdminDecisionInput,
+        admin: &PrivacyStaff,
         expected_version: Option<i64>,
     ) -> Result<PrivacyRequestRow, PrivacyError> {
         validate_reason_code(&input.reason_code)?;
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
+        let _held = admin.enter(&*transaction).await?;
         set_actor(
             &transaction,
             "admin",
@@ -354,6 +384,10 @@ impl Database {
         let status: String = request.get("status");
         let legal_hold: bool = request.get("legal_hold_active");
 
+        // A trigger refuses this as well. Here it gets an answer of its own.
+        if user_id == input.admin_user_id {
+            return Err(PrivacyError::Forbidden);
+        }
         if legal_hold && input.decision != PrivacyAdminDecision::ReleaseLegalHold {
             return Err(PrivacyError::LegalHold);
         }
@@ -735,7 +769,11 @@ fn map_due_date(row: &tokio_postgres::Row) -> PrivacyDueDate {
 }
 
 fn validate_admin_filter(filter: &PrivacyAdminRequestFilter) -> Result<(), PrivacyError> {
-    if filter.universe_id <= 0
+    if filter
+        .universes
+        .iter()
+        .flatten()
+        .any(|universe_id| *universe_id <= 0)
         || !(1..=200).contains(&filter.limit)
         || filter.user_id.is_some_and(|value| value <= 0)
         || filter.before_request_id.is_some_and(|value| value <= 0)

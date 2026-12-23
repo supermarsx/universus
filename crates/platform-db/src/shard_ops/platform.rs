@@ -283,7 +283,8 @@ async fn remove(
     }
 }
 
-/// Staff of the first shard, whom rows name as their author.
+/// Staff whom rows name as their author. Their account may be on any shard, also
+/// on the one that gets the rows: there is nothing to enter then.
 async fn people_of(
     original: &impl GenericClient,
     target: &impl GenericClient,
@@ -307,10 +308,22 @@ async fn people_of(
     if people.is_empty() {
         return Ok(());
     }
+    let at_home: Vec<i32> = target
+        .query(
+            "SELECT id FROM users WHERE id = ANY ($1) AND universe_id <> 0",
+            &[&people],
+        )
+        .await?
+        .iter()
+        .map(|row| row.get("id"))
+        .collect();
+    // Universe 0: the first shard, too, only has an entry for the person. An
+    // account of both shards with one number is still refused.
     let names: HashMap<i32, String> = original
         .query(
-            "SELECT id, username::TEXT AS username FROM users WHERE id = ANY ($1)",
-            &[&people],
+            "SELECT id, username::TEXT AS username FROM users
+             WHERE id = ANY ($1) AND NOT (universe_id = 0 AND id = ANY ($2))",
+            &[&people, &at_home],
         )
         .await?
         .iter()

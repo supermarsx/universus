@@ -105,6 +105,7 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
              VALUES
                 ('PrivacyAdminOne', 'privacy-admin-one@example.test', '!test!', 1, FALSE),
                 ('PrivacyAdminTwo', 'privacy-admin-two@example.test', '!test!', 1, FALSE),
+                ('PrivacyBoss', 'privacy-boss@example.test', '!test!', 1, FALSE),
                 ('PrivacyPlayer', 'privacy-player@example.test', '!test!', 1, FALSE),
                 ('PrivacySubject', 'privacy-subject@example.test', '!test!', 1, FALSE),
                 ('PrivacyOtherTenant', 'privacy-other@example.test', '!test!', 2, FALSE)
@@ -133,12 +134,23 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         .create_privacy_request(privacy_request(2, other, "admin-erasure-other"))
         .await
         .unwrap();
+    // These two look after the first universe, and somebody else after all.
     for admin in [admin_one, admin_two] {
-        db.grant_staff_role(admin, "superadmin").await;
+        client
+            .execute(
+                "INSERT INTO staff_role_grants (user_id, role_id, universe_id, reason)
+                 SELECT $1, id, 1, 'test' FROM roles WHERE name = 'privacy_officer'",
+                &[&admin],
+            )
+            .await
+            .unwrap();
     }
+    let boss = id("PrivacyBoss");
+    db.grant_staff_role(boss, "superadmin").await;
     let admin_one_token = token(&database, admin_one, 1).await;
     let admin_two_token = token(&database, admin_two, 2).await;
-    for fixture in [1, 2] {
+    let boss_token = token(&database, boss, 4).await;
+    for fixture in [1, 2, 4] {
         db.open_staff_session(&session_id(fixture)).await;
     }
     let player_token = token(&database, player, 3).await;
@@ -198,6 +210,16 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         .0,
         StatusCode::NOT_FOUND
     );
+    // A right for all universes shows the requests of all.
+    let (_, list) = call(
+        app.clone(),
+        Method::GET,
+        "/api/admin/privacy/requests?requestType=erasure&limit=10",
+        Some(&boss_token),
+        None,
+    )
+    .await;
+    assert_eq!(list["data"]["requests"].as_array().unwrap().len(), 2);
 
     let approve = |version| {
         json!({
@@ -249,25 +271,33 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
         .get(0);
     assert_eq!(decision_count, 2);
 
-    client
-        .execute(
-            "DELETE FROM staff_role_grants WHERE user_id = $1",
-            &[&admin_one],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        call(
-            app,
-            Method::GET,
-            "/api/admin/privacy/requests",
-            Some(&admin_one_token),
-            None,
-        )
-        .await
-        .0,
-        StatusCode::UNAUTHORIZED
-    );
+    // The last superadmin could not lose the role.
+    db.grant_staff_role(other, "superadmin").await;
+    for (admin, token, refused) in [
+        (admin_one, &admin_one_token, StatusCode::FORBIDDEN),
+        // This one is signed out as well.
+        (boss, &boss_token, StatusCode::UNAUTHORIZED),
+    ] {
+        client
+            .execute(
+                "DELETE FROM staff_role_grants WHERE user_id = $1",
+                &[&admin],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            call(
+                app.clone(),
+                Method::GET,
+                "/api/admin/privacy/requests",
+                Some(token),
+                None,
+            )
+            .await
+            .0,
+            refused
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -883,7 +883,8 @@ impl Database {
             .get()
             .await?
             .query(
-                "SELECT bought.id, bought.item_code, bought.item->>'category' AS category,
+                &format!(
+                    "SELECT bought.id, bought.item_code, bought.item->>'category' AS category,
                         bought.price, bought.regular_price, bought.recipient_id IS NOT NULL AS gift,
                         EXTRACT(EPOCH FROM bought.created_at)::BIGINT AS created,
                         EXTRACT(EPOCH FROM bought.refunded_at)::BIGINT AS refunded,
@@ -891,8 +892,10 @@ impl Database {
                          JOIN promotion_codes AS promotion ON promotion.id = taken.code_id
                          WHERE taken.purchase_id = bought.id LIMIT 1) AS promo_code
                  FROM premium_purchases AS bought
-                 WHERE bought.user_id = $1 AND ($2::BIGINT IS NULL OR bought.id < $2)
-                 ORDER BY bought.id DESC LIMIT 100",
+                 WHERE bought.user_id = $1 AND {}
+                 ORDER BY bought.created_at DESC, bought.id DESC LIMIT 100",
+                    crate::older_than("premium_purchases", "bought.", "created_at", "$2::BIGINT")
+                ),
                 &[&user_id, &before],
             )
             .await?;

@@ -20,7 +20,7 @@ use game_universe::{LocalizedText, UniverseState};
 use platform_auth::{ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER};
 use platform_db::{
     AccountCreateInput, Database, DirectoryError, Shard, ShardConnection, ShardRouter,
-    UniverseActor, UniverseChange,
+    UniverseActor, UniverseChange, UniverseMover,
 };
 use platform_testkit::{TestDatabase, TestServer};
 use serde_json::{json, Value};
@@ -188,6 +188,28 @@ impl Shards {
             json!({"email": email, "password": password}),
         )
         .await
+    }
+
+    /// Makes a player staff. Returns the token of an open staff session.
+    async fn promote(&self, shard: usize, name: &str, user_id: i32) -> String {
+        self.dbs[shard]
+            .grant_staff_role(user_id, "superadmin")
+            .await;
+        // The new role has ended the first session.
+        let login = self.login(&format!("{name}@example.test"), PASSWORD).await;
+        let session: String = self.dbs[shard]
+            .client()
+            .await
+            .query_one(
+                "SELECT session_id FROM auth_sessions
+                 WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+                &[&user_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        self.dbs[shard].open_staff_session(&session).await;
+        login.access()
     }
 
     async fn count(&self, shard: usize, query: &str) -> i64 {
@@ -462,24 +484,7 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
             .await
             .unwrap()
             .get(0);
-        shards.dbs[shard]
-            .grant_staff_role(user_id, "superadmin")
-            .await;
-        // The new role has ended the first session.
-        let login = shards
-            .login(&format!("{name}@example.test"), PASSWORD)
-            .await;
-        let session: String = sql
-            .query_one(
-                "SELECT session_id FROM auth_sessions
-                 WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
-                &[&user_id],
-            )
-            .await
-            .unwrap()
-            .get(0);
-        shards.dbs[shard].open_staff_session(&session).await;
-        tokens.push(login.access());
+        tokens.push(shards.promote(shard, name, user_id).await);
         numbers.push((user_id, planet));
     }
     assert_eq!(numbers[0], numbers[1]);
@@ -526,6 +531,8 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
                     ":user_id" => user_id.to_string(),
                     ":planet_id" => planet.to_string(),
                     ":key" => "universe.speed".to_string(),
+                    // Staff change universes of every shard, but not by a hint.
+                    ":id" if rule.path.starts_with("/api/universe/") => UNIVERSES[own].to_string(),
                     segment if segment.starts_with(':') => "1".to_string(),
                     segment => segment.to_string(),
                 })
@@ -577,8 +584,10 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
                     )
                     .await;
                 succeeded |= answer.status.is_success();
+                // The history of the common settings names who changed them.
                 assert!(
-                    !answer.body.to_string().contains(foreign_name),
+                    rule.path == "/api/config/history"
+                        || !answer.body.to_string().contains(foreign_name),
                     "{} {} shows the other shard: {}",
                     rule.method,
                     rule.path,
@@ -611,6 +620,192 @@ async fn the_same_number_on_two_shards_never_crosses_over_on_any_route() {
             );
         }
     }
+}
+
+/// Whether a route for staff or services finds the right shard is decided in
+/// `shard_route.rs`. A new one fails here until somebody has done so.
+#[test]
+fn every_route_for_staff_has_a_shard() {
+    const DECIDED: &[&str] = &[
+        // The player in the path or the body, wherever they are.
+        "/api/achievements/user/",
+        "/api/notifications",
+        // All shards.
+        "/api/analytics/usage",
+        // The first shard, from which settings are copied.
+        "/api/config/",
+        // The registry of servers, in the directory.
+        "/api/shards/",
+        // The record of whoever asks, on their own shard.
+        "/api/staff-changes",
+        // The universe in the path. A new one goes to the shard that is named.
+        "/api/universe/",
+    ];
+    let open: Vec<_> = ROUTE_AUTHORIZATION
+        .iter()
+        .filter(|rule| !matches!(rule.policy, ActorPolicy::Public | ActorPolicy::Player))
+        .filter(|rule| !DECIDED.iter().any(|prefix| rule.path.starts_with(prefix)))
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
+    assert_eq!(open, Vec::<String>::new());
+}
+
+/// Staff act on players and universes of every shard, as at the admin API.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_reach_players_and_universes_of_the_other_shard() {
+    let shards = Shards::open().await;
+    let alice = shards.register("Alice", UNIVERSES[0]).await.user_id();
+    let alice = shards.promote(0, "Alice", alice).await;
+    shards.register("Bruno", UNIVERSES[1]).await.access();
+    let carla = shards.register("Carla", UNIVERSES[1]).await.user_id();
+    let staff_of_two = shards.promote(1, "Carla", carla).await;
+    maintain(&shards.router).await;
+    let ask = |method: &'static str, path: String, body: Value| {
+        let (shards, alice) = (&shards, &alice);
+        async move { shards.send(method, &path, Some(alice), body).await }
+    };
+
+    // A player.
+    let service = platform_auth::generate_service_token(
+        &platform_auth::AuthConfig::from_env(),
+        "notifier",
+        "universus",
+        &["notifications.write"],
+        60,
+    )
+    .unwrap();
+    for token in [&alice, &service] {
+        let note = json!({"userId": carla, "type": "universe_merged", "title": "Hello",
+                          "message": "From staff"});
+        let sent = shards
+            .send("POST", "/api/notifications", Some(token), note)
+            .await;
+        assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+    }
+    let noted =
+        format!("SELECT COUNT(*) FROM notifications WHERE user_id = {carla} AND title = 'Hello'");
+    assert_eq!(shards.count(1, &noted).await, 2);
+    let list = ask(
+        "GET",
+        format!("/api/notifications?userId={carla}"),
+        json!({}),
+    )
+    .await;
+    assert!(list.body.to_string().contains("Hello"), "{}", list.body);
+    let badge = shards.count(1, "SELECT MIN(id)::BIGINT FROM badges").await;
+    let path = format!("/api/achievements/user/{carla}/badges");
+    let given = ask("POST", format!("{path}/{badge}"), json!({})).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    let shown = ask("GET", path, json!({})).await;
+    assert_eq!(
+        shown.body["data"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        shown.body
+    );
+    let nobody = ask(
+        "POST",
+        format!("/api/achievements/user/99999/badges/{badge}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::NOT_FOUND, "{}", nobody.body);
+
+    // A universe.
+    let stats = ask(
+        "GET",
+        format!("/api/universe/{}/stats", UNIVERSES[1]),
+        json!({}),
+    )
+    .await;
+    assert_eq!(stats.status, StatusCode::OK, "{}", stats.body);
+    let new = json!({"name": "Chosen"});
+    let unnamed = ask("POST", "/api/universe/create".to_string(), new.clone()).await;
+    assert_eq!(
+        (unnamed.status, &unnamed.body["code"]),
+        (StatusCode::CONFLICT, &json!("shard_required"))
+    );
+    let created = shards
+        .send_from(
+            [198, 51, 100, 1],
+            "POST",
+            "/api/universe/create",
+            Some(&alice),
+            &[("x-universus-shard", "shard-2")],
+            new,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let chosen = "SELECT COALESCE(MAX(id), 0) FROM universes WHERE name = 'Chosen'";
+    assert_eq!(shards.count(0, chosen).await, 0);
+    let chosen = shards.count(1, chosen).await;
+    maintain(&shards.router).await;
+
+    // Two universes of the second shard merge. Two of different shards cannot,
+    // and the answer says which is where.
+    let merge = |source: i64, target: i64| {
+        ask(
+            "PATCH",
+            format!("/api/universe/{source}/merge"),
+            json!({"targetUniverseId": target}),
+        )
+    };
+    let plan = merge(chosen, UNIVERSES[1]).await;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    let apart = merge(chosen, UNIVERSES[0]).await;
+    assert_eq!(apart.status, StatusCode::CONFLICT, "{}", apart.body);
+    assert_eq!(apart.body["code"], json!("merge_across_shards"));
+    assert_eq!(apart.body["sourceShardId"], json!("shard-2"));
+    assert_eq!(apart.body["targetShardId"], json!("shard-1"));
+    let unknown = merge(chosen, 77).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.body);
+
+    // Settings are changed on the first shard, whoever does it: the others are
+    // overwritten from there.
+    let changed = shards
+        .send(
+            "PUT",
+            "/api/config/parameters/messages.per_minute",
+            Some(&staff_of_two),
+            json!({"value": 3, "reason": "test"}),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let recorded = format!("SELECT COUNT(*) FROM config_change_history WHERE changed_by = {carla}");
+    assert_eq!(shards.count(0, &recorded).await, 1);
+    // As the sharding worker does it.
+    let owner = |index: usize| ShardConnection {
+        shard_id: format!("shard-{}", index + 1),
+        database_url: shards.dbs[index].owner_url(),
+    };
+    UniverseMover::new(shards.router.clone(), &[owner(0), owner(1)])
+        .unwrap()
+        .copy_common_tables("shard-2")
+        .await
+        .unwrap();
+    let speed = "SELECT current_value::BIGINT FROM config_parameters
+                 WHERE parameter_key = 'messages.per_minute'";
+    assert_eq!(shards.count(1, speed).await, 3);
+
+    // Figures are of all shards.
+    for db in &shards.dbs {
+        db.client()
+            .await
+            .batch_execute(
+                "INSERT INTO analytics_events (event_type, user_id)
+                 SELECT 'sign_in', MIN(id) FROM users",
+            )
+            .await
+            .unwrap();
+    }
+    let usage = ask("GET", "/api/analytics/usage".to_string(), json!({})).await;
+    assert_eq!(
+        usage.body["data"]["totalEvents"],
+        json!(2),
+        "{}",
+        usage.body
+    );
+    assert_eq!(usage.body["data"]["eventsByType"][0]["count"], json!(2));
 }
 
 /// The two players have the same user id and the same planet id.

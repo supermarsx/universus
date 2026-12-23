@@ -1396,11 +1396,13 @@ async fn plan_alliances(
              FROM alliances AS alliance
              JOIN users AS founder ON founder.id = alliance.founder_id
              WHERE to_jsonb(alliance)->>'disbanded_at' IS NULL
+               AND founder.universe_id IN ($1, $2)
              ORDER BY alliance.id",
-            &[],
+            &[&source_id, &target_id],
         )
         .await?;
-    // Names are unique on the whole shard, so new ones must be as well.
+    // Names are unique in a universe. A new one must be free in both: it is
+    // given before the alliance changes over.
     let mut names = HashSet::new();
     let mut tags = HashSet::new();
     let (mut target_names, mut target_tags) = (HashSet::new(), HashSet::new());

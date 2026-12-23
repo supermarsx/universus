@@ -293,13 +293,13 @@ fn bytes_wanted(column: &str, checks: &[String]) -> usize {
         .unwrap_or(32)
 }
 
-fn value(table: &DataTable, column: &Column, number: i64) -> String {
+fn value(table: &DataTable, column: &Column, number: i64, universe: i64) -> String {
     let personal = table.personal.contains(&column.name.as_str());
     if let Some(value) = special(table.name, &column.name) {
         return value.replace("{n}", &number.to_string());
     }
     if column.name == "universe_id" {
-        return "1".to_string();
+        return universe.to_string();
     }
     if let Some((parent, key)) = &column.parent {
         // The row written last is one of the same person.
@@ -372,7 +372,20 @@ pub async fn fill_with(
 ) -> Vec<String> {
     let marks = if somebody_else { exchanged } else { |sql| sql };
     let owned = |table: &DataTable| !(table.people.is_empty() && table.held.is_empty());
-    fill_tables(client, person, other, first, marks, owned).await
+    fill_tables(client, 1, person, other, first, marks, owned).await
+}
+
+/// A row in each of these tables, for a person of another universe.
+pub async fn fill_in_universe(
+    client: &Client,
+    universe: i64,
+    person: i32,
+    other: i32,
+    first: i64,
+    tables: &[String],
+) -> Vec<String> {
+    let chosen = |table: &DataTable| tables.iter().any(|name| name == table.name);
+    fill_tables(client, universe, person, other, first, |sql| sql, chosen).await
 }
 
 /// A row in every table with an end that belongs to nobody.
@@ -387,11 +400,12 @@ pub async fn fill_the_operators(client: &Client) -> Vec<String> {
         )
         .await
         .unwrap();
-    fill_tables(client, 1, 2, 600_000, |sql| sql, of_the_operator).await
+    fill_tables(client, 1, 1, 2, 600_000, |sql| sql, of_the_operator).await
 }
 
 async fn fill_tables(
     client: &Client,
+    universe: i64,
     person: i32,
     other: i32,
     first: i64,
@@ -449,11 +463,13 @@ async fn fill_tables(
                         _ => who.to_string(),
                     }
                 } else if column.required
+                    // The default is the first universe.
+                    || (table.name == "planets" && name == "universe_id")
                     || (table.people.is_empty() && column.parent.is_some())
                     || table.personal.contains(&name)
                     || special(table.name, name).is_some()
                 {
-                    value(table, column, number)
+                    value(table, column, number, universe)
                 } else {
                     continue;
                 };

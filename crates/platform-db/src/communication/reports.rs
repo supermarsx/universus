@@ -10,7 +10,8 @@ use super::{
     database_error, CommunicationChannel, CommunicationError, CommunicationEvidenceKey, SmsSettings,
 };
 use crate::{
-    Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffScope, StaffTarget,
+    older_than, Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffScope,
+    StaffTarget,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -216,17 +217,21 @@ impl Database {
         let client = self.staff_connection().await?;
         let rows = client
             .query(
-                "SELECT id, universe_id, user_id, channel, category, template_key, attempts,
-                        last_reason_code, requeued_at IS NOT NULL AS requeued,
-                        EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
-                        EXTRACT(EPOCH FROM terminal_at)::BIGINT AS failed_at_unix,
-                        COALESCE(expires_at, created_at + interval '72 hours') <= now() AS expired
-                 FROM communication_outbox
-                 WHERE state = 'dead'
-                   AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
-                   AND ($2::TEXT IS NULL OR channel = $2)
-                   AND ($3::BIGINT IS NULL OR id < $3)
-                 ORDER BY id DESC LIMIT $4",
+                &format!(
+                    "SELECT id, universe_id, user_id, channel, category, template_key, attempts,
+                            last_reason_code, requeued_at IS NOT NULL AS requeued,
+                            EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
+                            EXTRACT(EPOCH FROM terminal_at)::BIGINT AS failed_at_unix,
+                            COALESCE(expires_at, created_at + interval '72 hours') <= now()
+                                AS expired
+                     FROM communication_outbox
+                     WHERE state = 'dead'
+                       AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
+                       AND ($2::TEXT IS NULL OR channel = $2)
+                       AND {}
+                     ORDER BY created_at DESC, id DESC LIMIT $4",
+                    older_than("communication_outbox", "", "created_at", "$3::BIGINT")
+                ),
                 &[
                     &universes,
                     &filter.channel.map(CommunicationChannel::as_str),

@@ -4,7 +4,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 
 ## 1. Alliances
 
-- **ALL-001** [OLD, CODE] A player without an alliance can found one with a unique name (3 to 50 characters) and tag (2 to 8 letters or digits), for the crystal cost in the settings (default 50,000). (The name length is `NEW`.)
+- **ALL-001** [OLD, CODE] A player without an alliance can found one with a unique name (3 to 50 characters) and tag (2 to 8 letters or digits), for the crystal cost in the settings (default 50,000). Both are unique within the universe. (The name length is `NEW`.)
 - **ALL-002** [PLAN] Two simultaneous foundations with one tag give one alliance. The other is refused and pays nothing.
 - **ALL-003** [OLD] Players apply with a message. Members with the right accept or refuse. An alliance can also invite, or close applications. An application has up to 1,000 characters. A player has at most 5 open ones, an alliance at most 100 open invitations, which end after 7 days. After a refusal the same pair waits 24 hours. A new member starts as recruit. (The numbers are `NEW`.)
 - **ALL-004** [CODE] An alliance has at most the number of members in the settings (default 100), checked when a member is accepted.

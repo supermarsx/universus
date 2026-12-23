@@ -119,7 +119,10 @@ impl Database {
         }
         let rows = transaction
             .query(
-                &format!("{} WHERE user_id = $1 ORDER BY id", planet_select_sql()),
+                &format!(
+                    "{} WHERE user_id = $1 ORDER BY planets.created_at, planets.id",
+                    planet_select_sql()
+                ),
                 &[&user_id],
             )
             .await

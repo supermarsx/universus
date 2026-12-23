@@ -2597,7 +2597,7 @@ async fn requests_have_a_due_date_and_say_when_it_is_past() {
     let queue = || async {
         database
             .list_privacy_requests_for_admin(platform_db::PrivacyAdminRequestFilter {
-                universe_id: 1,
+                universes: Some(vec![1]),
                 request_type: None,
                 status: None,
                 user_id: None,

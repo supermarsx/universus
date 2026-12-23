@@ -7,7 +7,7 @@
 //! `combat_reports_shared_with`. Two things stay in the database: the battle seed (CMB-013), and the counter-espionage chance of a spy report,
 //! from which the spy could work out the target's espionage level.
 
-use crate::{Database, DbResult};
+use crate::{older_than, Database, DbResult};
 
 const MAX_REPORT_PAGE: i64 = 100;
 
@@ -174,8 +174,9 @@ impl Database {
                         FROM combat_reports_readable_by($2) AS own (id)
                      )
                      SELECT {COMBAT_SUMMARY} {COMBAT_SOURCE}
-                       AND ($3::INTEGER IS NULL OR report.id < $3)
-                     ORDER BY report.id DESC LIMIT $4"
+                       AND {}
+                     ORDER BY report.fought_at DESC, report.id DESC LIMIT $4",
+                    older_than("combat_reports", "report.", "fought_at", "$3::INTEGER")
                 ),
                 &[
                     &universe_id,
@@ -211,8 +212,9 @@ impl Database {
                      SELECT {COMBAT_SUMMARY},
                             (SELECT username FROM users WHERE id = seen.viewer) AS shared_by
                      {COMBAT_SOURCE}
-                       AND ($3::INTEGER IS NULL OR report.id < $3)
-                     ORDER BY report.id DESC LIMIT $4"
+                       AND {}
+                     ORDER BY report.fought_at DESC, report.id DESC LIMIT $4",
+                    older_than("combat_reports", "report.", "fought_at", "$3::INTEGER")
                 ),
                 &[
                     &universe_id,
@@ -406,8 +408,9 @@ impl Database {
         client
             .query(
                 &format!(
-                    "{ESPIONAGE_SELECT} AND ($3::INTEGER IS NULL OR report.id < $3)
-                     ORDER BY report.id DESC LIMIT $4"
+                    "{ESPIONAGE_SELECT} AND {}
+                     ORDER BY report.created_at DESC, report.id DESC LIMIT $4",
+                    older_than("espionage_reports", "report.", "created_at", "$3::INTEGER")
                 ),
                 &[
                     &universe_id,

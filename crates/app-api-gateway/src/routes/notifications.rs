@@ -1,7 +1,7 @@
 use axum::extract::{rejection::JsonRejection, Path, Query};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use game_notifications::{Notification, NotificationGroup};
 use platform_db::{
     Database, MarkReadOutcome, NotificationCreateError, NotificationInput,
@@ -15,6 +15,7 @@ use crate::authorization::{
     effective_numeric_user_id, numeric_subject, rule, ActorPolicy, RouteAuthorization,
 };
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
+use crate::shard_route::Places;
 
 const UNAVAILABLE: &str = "Notifications are unavailable";
 
@@ -114,14 +115,14 @@ pub fn router() -> Router {
 }
 
 /// The account a player request is about, and the database.
-fn target(
+async fn target(
     user: &platform_auth::AuthUser,
     requested: Option<i64>,
-    db: Option<Database>,
+    places: &Places,
 ) -> Result<(i32, Database), Rejection> {
     let user_id = effective_numeric_user_id(user, requested)?;
     let user_id = account_id(user_id)?;
-    let database = db.ok_or_else(|| Rejection::from(service_unavailable(UNAVAILABLE)))?;
+    let database = places.of_account(&user.user_id, user_id).await?;
     Ok((user_id, database))
 }
 
@@ -139,10 +140,10 @@ fn unavailable(error: &dyn std::fmt::Display) -> Response {
 
 async fn list_notifications_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let (user_id, database) = match target(&user, query.user_id, db) {
+    let (user_id, database) = match target(&user, query.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
@@ -161,10 +162,10 @@ async fn list_notifications_handler(
 
 async fn unread_count_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let (user_id, database) = match target(&user, query.user_id, db) {
+    let (user_id, database) = match target(&user, query.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
@@ -177,7 +178,7 @@ async fn unread_count_handler(
 /// `delivered: false` is a normal answer: the player switched the type off.
 async fn create_notification_handler(
     BearerToken(subject): BearerToken,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     payload: Result<Json<CreateNotificationRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(input)) = payload else {
@@ -188,8 +189,9 @@ async fn create_notification_handler(
         Ok(user_id) => user_id,
         Err(rejection) => return rejection.into_response(),
     };
-    let Some(database) = db else {
-        return service_unavailable(UNAVAILABLE);
+    let database = match places.of_account(&subject, user_id).await {
+        Ok(database) => database,
+        Err(rejection) => return rejection.into_response(),
     };
     let created = database
         .create_notification(&NotificationInput {
@@ -225,11 +227,11 @@ async fn create_notification_handler(
 
 async fn mark_read_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Query(query): Query<ListQuery>,
     Path(notification_id): Path<i32>,
 ) -> Response {
-    let (user_id, database) = match target(&user, query.user_id, db) {
+    let (user_id, database) = match target(&user, query.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
@@ -247,10 +249,10 @@ async fn mark_read_handler(
 
 async fn mark_all_read_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let (user_id, database) = match target(&user, query.user_id, db) {
+    let (user_id, database) = match target(&user, query.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
@@ -263,10 +265,10 @@ async fn mark_all_read_handler(
 
 async fn list_preferences_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let (user_id, database) = match target(&user, query.user_id, db) {
+    let (user_id, database) = match target(&user, query.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
@@ -278,14 +280,14 @@ async fn list_preferences_handler(
 
 async fn update_preference_handler(
     AuthUser(user): AuthUser,
-    Extension(db): Extension<Option<Database>>,
+    places: Places,
     Path(type_name): Path<String>,
     payload: Result<Json<PreferenceUpdateRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(input)) = payload else {
         return bad_request("Invalid notification preference");
     };
-    let (user_id, database) = match target(&user, input.user_id, db) {
+    let (user_id, database) = match target(&user, input.user_id, &places).await {
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };

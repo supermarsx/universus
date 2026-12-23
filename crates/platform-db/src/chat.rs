@@ -2,7 +2,7 @@
 //!
 //! Who may use a channel is asked for every action and every delivery, by the SQL
 //! function `chat_channel_is_open_to`. Lines of one channel are committed in the
-//! order of their ids, so "everything after line n" is never incomplete.
+//! order of their times, so "everything after line n" is never incomplete.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -18,8 +18,8 @@ use tokio_postgres::{GenericClient, Row, Transaction};
 pub use game_chat::{ChatChannelKind, ChatLine};
 
 use crate::{
-    email_is_verified, file_player_report, Database, DbResult, MessagingError, PlayerReport,
-    ReportedKind,
+    email_is_verified, file_player_report, newer_than, older_than, Database, DbResult,
+    MessagingError, PlayerReport, ReportedKind,
 };
 
 /// First key of the advisory lock on a channel; the second is its id.
@@ -270,7 +270,7 @@ impl Database {
             FilterAction::Hide if blocked => filter.hide(&text),
             _ => text,
         };
-        // Held until the commit: ids follow the order in which lines appear.
+        // Held until the commit: times follow the order in which lines appear.
         transaction
             .execute(
                 "SELECT pg_advisory_xact_lock($1, $2)",
@@ -336,28 +336,33 @@ impl Database {
              FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
              WHERE line.channel_id = $1 AND NOT line.is_deleted
                AND NOT player_has_blocked($2, line.user_id, 'chat')
-               AND line.id < $3::BIGINT
-             ORDER BY line.id DESC LIMIT $4"
+               AND {}
+             ORDER BY line.sent_at DESC, line.id DESC LIMIT $4",
+            older_than("chat_messages", "line.", "sent_at", "$3::BIGINT")
         );
         let forward = format!(
             "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT}
              FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
              WHERE line.channel_id = $1 AND NOT line.is_deleted
                AND NOT player_has_blocked($2, line.user_id, 'chat')
-               AND line.id > $3::BIGINT
-             ORDER BY line.id ASC LIMIT $4"
+               AND {}
+             ORDER BY line.sent_at, line.id LIMIT $4",
+            newer_than("chat_messages", "line.", "sent_at", "$3::BIGINT")
         );
+        let oldest_first = matches!(page, ChatPage::After(_));
         let (statement, bound) = match page {
-            ChatPage::Latest => (back, i64::MAX),
-            ChatPage::Before(id) => (back, id),
-            ChatPage::After(id) => (forward, id),
+            ChatPage::Latest => (back, None),
+            ChatPage::Before(id) => (back, Some(id)),
+            ChatPage::After(id) => (forward, Some(id)),
         };
         let rows = client
             .query(&statement, &[&channel_id, &user_id, &bound, &(limit + 1)])
             .await?;
         let wanted = usize::try_from(limit).unwrap_or_default();
         let mut lines = rows.iter().take(wanted).map(chat_line).collect::<Vec<_>>();
-        lines.sort_unstable_by_key(|line| line.id);
+        if !oldest_first {
+            lines.reverse();
+        }
         Ok(ChatHistory {
             lines,
             has_more: rows.len() > wanted,
@@ -596,8 +601,9 @@ where
                    AND ($2::TEXT IS NULL OR channel.channel_type = $2)
                    AND ($3::INTEGER IS NULL OR line.user_id = $3)
                    AND ($4::TEXT IS NULL OR strpos(lower(line.message), lower($4)) > 0)
-                   AND ($5::BIGINT IS NULL OR line.id < $5)
-                 ORDER BY line.id DESC LIMIT $6",
+                   AND {}
+                 ORDER BY line.sent_at DESC, line.id DESC LIMIT $6",
+                older_than("chat_messages", "line.", "sent_at", "$5::BIGINT"),
                 LOG_COLUMNS = log_columns()
             ),
             &[
@@ -645,10 +651,11 @@ pub async fn open_reported_chat_line(
                 "SELECT {}
                  FROM chat_messages AS reported
                  JOIN chat_messages AS line
-                   ON line.channel_id = reported.channel_id AND line.id <= reported.id
+                   ON line.channel_id = reported.channel_id
+                  AND (line.sent_at, line.id) <= (reported.sent_at, reported.id)
                  JOIN users AS author ON author.id = line.user_id
                  WHERE reported.id = $1::BIGINT
-                 ORDER BY line.id DESC LIMIT $2",
+                 ORDER BY line.sent_at DESC, line.id DESC LIMIT $2",
                 log_columns()
             ),
             &[
@@ -680,7 +687,7 @@ async fn ensure_pause(
         .query_opt(
             "SELECT seconds_left(sent_at, $3::INTEGER) AS wait
              FROM chat_messages WHERE user_id = $1 AND channel_id = $2
-             ORDER BY id DESC LIMIT 1",
+             ORDER BY sent_at DESC, id DESC LIMIT 1",
             &[&user_id, &channel_id, &seconds],
         )
         .await?

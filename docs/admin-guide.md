@@ -65,7 +65,11 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Change a value.** Game settings. The page shows the bounds and what other settings forbid. It counts within seconds, for new orders and flights only. "Use default" goes back.
 
-**Merge two universes.** Announce it, put both into maintenance, and read the dry run, which lists every planet that moves and every name that changes. It cannot be undone once it has begun to switch.
+**Merge two universes.** Announce it, put both into maintenance, and read the dry run, which lists every planet that moves and every name that changes. It cannot be undone once it has begun to switch. Two universes on different database servers cannot merge: the page says so and offers to move one first.
+
+**Move a universe to another server.** Servers, "Move a universe". The check comes first and names everything that is in the way; while there is something, nothing starts and no player notices anything. You can cancel until the universe is being handed over. After that the page says that it is too late.
+
+**Several servers.** The lists show the players, cases and requests of all of them. If one does not answer, the page names it, because its entries are missing. Your rights count for the universes they were given for, wherever those are; you need no account there.
 
 **Answer a privacy request.** Privacy, take the oldest first; the page shows no due date yet, so note it yourself. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
 

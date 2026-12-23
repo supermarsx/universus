@@ -1013,7 +1013,7 @@ impl Database {
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
                  FROM communication_outbox_events
                  WHERE universe_id = $1
-                 ORDER BY id DESC LIMIT $2",
+                 ORDER BY created_at DESC, id DESC LIMIT $2",
                 &[&universe_id, &limit],
             )
             .await
@@ -1040,7 +1040,7 @@ impl Database {
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix
                  FROM communication_control_events
                  WHERE universe_id = $1
-                 ORDER BY id DESC LIMIT $2",
+                 ORDER BY created_at DESC, id DESC LIMIT $2",
                 &[&universe_id, &limit],
             )
             .await

@@ -22,10 +22,11 @@ use std::time::Duration;
 
 use deadpool_postgres::{ClientWrapper, Object};
 use serde_json::{json, Value};
-use tokio_postgres::{GenericClient, Row, Transaction};
+use tokio_postgres::{GenericClient, IsolationLevel, Row, Transaction};
 
 use super::copy::{moved_tables, MovedTable, Sum, SAME_TEXT};
 use super::migrations::client_environment;
+use super::obstacles::obstacles;
 use super::MoveError;
 use crate::directory::{CLOSED_NOTICE, MOVE_NOTICE};
 use crate::{
@@ -146,6 +147,8 @@ pub struct ShardMoveBlocker {
     pub code: &'static str,
     pub message: String,
     pub count: i64,
+    /// Where the rows are, if that helps to find them.
+    pub tables: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +190,7 @@ impl ShardRouter {
                     code,
                     message: message.to_string(),
                     count,
+                    tables: Vec::new(),
                 });
             }
         };
@@ -213,7 +217,7 @@ impl ShardRouter {
         block("target_draining", "The shard takes no universes", draining);
         self.usable(&source).await?;
         self.usable(&target).await?;
-        let (here, there) = (
+        let (mut here, mut there) = (
             source.database().pool.get().await?,
             target.database().pool.get().await?,
         );
@@ -291,59 +295,44 @@ impl ShardRouter {
                 .await?
                 .get(0),
         );
-        let mut overlap = 0;
-        for table in ["users", "planets"] {
-            let ids: Vec<i32> = here
-                .query(
-                    &format!("SELECT id FROM {table} WHERE universe_id = ANY ($1)"),
-                    &[&family],
-                )
-                .await?
-                .iter()
-                .map(|row| row.get(0))
-                .collect();
-            if table == "users" {
-                plan.players = ids.len() as i64;
-            }
-            overlap += there
-                .query_one(
-                    &format!(
-                        "SELECT COUNT(*) FROM {table} WHERE id = ANY ($1) AND universe_id <> 0"
-                    ),
-                    &[&ids],
-                )
-                .await?
-                .get::<_, i64>(0);
-        }
-        block(
-            "numbers_taken",
-            "Rows of the shard have the same numbers, from before it was part of this directory",
-            overlap,
-        );
-        block(
-            "rights_across",
-            "Staff hold rights in a universe that would be on another shard than their account",
-            here.query_one(
-                "SELECT COUNT(*) FROM staff_role_grants AS granted
-                 JOIN users ON users.id = granted.user_id
-                 WHERE granted.universe_id IS NOT NULL
-                   AND (granted.universe_id = ANY ($1)) <> (users.universe_id = ANY ($1))",
+        plan.players = here
+            .query_one(
+                "SELECT COUNT(*) FROM users WHERE universe_id = ANY ($1)",
                 &[&family],
             )
             .await?
-            .get(0),
-        );
-        if differences == 0 {
-            for table in moved_tables(&**here, &family).await? {
-                if !table.shared {
-                    plan.rows += here
-                        .query_one(&format!("SELECT COUNT(*) FROM {}", table.here()), &[])
-                        .await?
-                        .get::<_, i64>(0);
-                }
-            }
-        }
+            .get(0);
         plan.blockers = blockers;
+        // Tables that are not the same cannot be compared.
+        if differences > 0 {
+            return Ok(plan);
+        }
+        let (here, there) = (
+            here.build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await?,
+            there
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await?,
+        );
+        let same_text = SAME_TEXT.replace("SET ", "SET LOCAL ");
+        here.batch_execute(&same_text).await?;
+        there.batch_execute(&same_text).await?;
+        let tables = moved_tables(&*here, &family).await?;
+        for table in tables.iter().filter(|table| !table.shared) {
+            plan.rows += here
+                .query_one(&format!("SELECT COUNT(*) FROM {}", table.here()), &[])
+                .await?
+                .get::<_, i64>(0);
+        }
+        let links = references(&*here).await?;
+        plan.blockers
+            .extend(obstacles(&*here, &*there, &family, &tables, &links).await?);
         Ok(plan)
     }
 
@@ -670,10 +659,39 @@ pub(super) struct Reference {
     /// The column of the child, if it is only one.
     pub field: Option<String>,
     /// `child.a = parent.x AND ...`
-    joined: String,
-    present: String,
+    pub joined: String,
+    pub present: String,
     /// The columns of the child.
-    columns: String,
+    pub columns: String,
+    /// Those of the parent, in the same order.
+    pub targets: String,
+}
+
+impl Reference {
+    /// A person who is not there gets an entry that says so.
+    pub(super) fn names_a_person(&self) -> bool {
+        self.parent == "users" && self.field.is_some()
+    }
+
+    /// Whether rows of the child move because, and only if, the row that they
+    /// refer to does.
+    pub(super) fn is_the_rule_of(&self, child: &MovedTable, parent: &MovedTable) -> bool {
+        let follows = format!(
+            "{} IN (SELECT {} FROM public.{} WHERE {})",
+            self.columns.trim_start_matches("child."),
+            self.targets.trim_start_matches("parent."),
+            self.parent,
+            parent.condition
+        );
+        let same_universe = child.condition == parent.condition
+            && child.condition.starts_with("universe_id = ANY (")
+            && !child.condition.contains(" OR ")
+            && self
+                .joined
+                .split(" AND ")
+                .any(|pair| pair == "child.universe_id = parent.universe_id");
+        child.condition == follows || same_universe
+    }
 }
 
 pub(super) async fn references(client: &impl GenericClient) -> Result<Vec<Reference>, MoveError> {
@@ -685,7 +703,8 @@ pub(super) async fn references(client: &impl GenericClient) -> Result<Vec<Refere
                                ' AND ' ORDER BY place) AS joined,
                     string_agg(format('child.%I IS NOT NULL', field.attname),
                                ' AND ' ORDER BY place) AS present,
-                    string_agg(format('child.%I', field.attname), ', ' ORDER BY place) AS columns
+                    string_agg(format('child.%I', field.attname), ', ' ORDER BY place) AS columns,
+                    string_agg(format('parent.%I', target.attname), ', ' ORDER BY place) AS targets
              FROM pg_constraint AS key
              CROSS JOIN LATERAL unnest(key.conkey, key.confkey) WITH ORDINALITY
                   AS pair (field, target, place)
@@ -710,6 +729,7 @@ pub(super) async fn references(client: &impl GenericClient) -> Result<Vec<Refere
             joined: row.get("joined"),
             present: row.get("present"),
             columns: row.get("columns"),
+            targets: row.get("targets"),
         })
         .collect())
 }
@@ -741,19 +761,21 @@ impl Work<'_> {
     }
 
     /// Changes the move and the place of its universes, unless somebody else
-    /// does this by now. `$1` is the move.
+    /// does this by now. `$1` is the move. Returns how many rows the last
+    /// statement changed.
     async fn note(
         &self,
         statements: &[(&str, &[&(dyn tokio_postgres::types::ToSql + Sync)])],
-    ) -> Result<(), MoveError> {
+    ) -> Result<u64, MoveError> {
         let mut client = self.mover.router.directory().pool.get().await?;
         let transaction = client.transaction().await?;
         require_lease(&*transaction, self.lease).await?;
+        let mut changed = 0;
         for (sql, parameters) in statements {
-            transaction.execute(*sql, parameters).await?;
+            changed = transaction.execute(*sql, parameters).await?;
         }
         transaction.commit().await?;
-        Ok(())
+        Ok(changed)
     }
 
     async fn enter(&self, phase: ShardMovePhase) -> Result<(), MoveError> {
@@ -763,6 +785,7 @@ impl Work<'_> {
             &[&self.job.id, &phase.as_str()],
         )])
         .await
+        .map(|_| ())
     }
 
     /// Waits until the directory has shown the current phase for this long.
@@ -783,22 +806,35 @@ impl Work<'_> {
             &[&self.job.id, &error.to_string()],
         )])
         .await
+        .map(|_| ())
+    }
+
+    /// Refuses the move while something is in its way.
+    async fn unobstructed(&self) -> Result<ShardMovePlan, MoveError> {
+        let plan = self
+            .mover
+            .router
+            .plan_universe_move(self.job.universe_id, &self.job.target_shard_id)
+            .await?;
+        match plan.blockers.first() {
+            Some(blocker) if blocker.tables.is_empty() => Err(MoveError::Refused(format!(
+                "{}: {}",
+                blocker.code, blocker.message
+            ))),
+            Some(blocker) => Err(MoveError::Refused(format!(
+                "{}: {} ({})",
+                blocker.code,
+                blocker.message,
+                blocker.tables.join(", ")
+            ))),
+            None => Ok(plan),
+        }
     }
 
     /// The first copy, and rounds that catch up while the game goes on.
     async fn copy(&self) -> Result<(), MoveError> {
         let job = self.job;
-        let plan = self
-            .mover
-            .router
-            .plan_universe_move(job.universe_id, &job.target_shard_id)
-            .await?;
-        if let Some(blocker) = plan.blockers.first() {
-            return Err(MoveError::Refused(format!(
-                "{}: {}",
-                blocker.code, blocker.message
-            )));
-        }
+        let plan = self.unobstructed().await?;
         let source = self.mover.session(&job.source_shard_id).await?;
         let mut target = self.mover.session(&job.target_shard_id).await?;
         let family = family(&*source, job.universe_id).await?;
@@ -858,6 +894,8 @@ impl Work<'_> {
         for table in &tables {
             table.follow(&*source, &mut target, &schema).await?;
         }
+        // The copy may have taken hours, and both shards were in use.
+        self.unobstructed().await?;
         self.enter(ShardMovePhase::Freezing).await
     }
 
@@ -968,22 +1006,26 @@ impl Work<'_> {
                 json!({"table": table.name, "rows": sum.rows, "checksum": sum.checksum})
             })
             .collect();
-        self.note(&[(
-            "UPDATE shard_moves SET phase = 'handing_over', phase_since = now(),
-                    updated_at = now(), tables = $2, rows_copied = $3, rows_total = $3
-             WHERE id = $1",
-            &[
-                &job.id,
-                &Value::Array(recorded),
-                &tables
-                    .iter()
-                    .zip(&sums)
-                    .filter(|(table, _)| !table.shared)
-                    .map(|(_, sum)| sum.rows)
-                    .sum::<i64>(),
-            ],
-        )])
-        .await?;
+        let rows: i64 = tables
+            .iter()
+            .zip(&sums)
+            .filter(|(table, _)| !table.shared)
+            .map(|(_, sum)| sum.rows)
+            .sum();
+        // Here the move and a wish to cancel it meet, on the row of the move:
+        // staff who were first get the universe back, and from now on they are
+        // told that it is too late.
+        let decided = self
+            .note(&[(
+                "UPDATE shard_moves SET phase = 'handing_over', phase_since = now(),
+                        updated_at = now(), tables = $2, rows_copied = $3, rows_total = $3
+                 WHERE id = $1 AND NOT cancel_requested",
+                &[&job.id, &Value::Array(recorded), &rows],
+            )])
+            .await?;
+        if decided == 0 {
+            return Ok(());
+        }
         self.stops("arrived but not committed")?;
         self.leave(&leaving, &tables, &links, &sums).await?;
         self.stops("left but not committed")?;
@@ -1015,6 +1057,19 @@ impl Work<'_> {
                 &[],
             )
             .await?;
+        // And those for others, if one of these people has the name.
+        target
+            .execute(
+                &format!(
+                    "UPDATE public.users AS entry
+                     SET username = 'account ' || entry.id, is_bot = FALSE
+                     FROM {schema}.users AS arriving
+                     WHERE entry.universe_id = 0
+                       AND lower(btrim(entry.username)) = lower(btrim(arriving.username))"
+                ),
+                &[],
+            )
+            .await?;
         for (table, sum) in tables.iter().zip(sums) {
             let inserted = table.insert_from_copy(target, &schema).await?;
             if !table.shared && inserted as i64 != sum.rows {
@@ -1027,7 +1082,7 @@ impl Work<'_> {
         for table in tables.iter().filter(|table| !table.shared) {
             let position = tables.iter().position(|other| other.name == table.name);
             let expected = position.map(|at| &sums[at]);
-            let arrived = table.sum(target, &table.here()).await?;
+            let arrived = table.sum(target, &table.arrived(&schema)).await?;
             if expected != Some(&arrived) {
                 return Err(MoveError::Database(format!(
                     "{} is not the same on the target",
@@ -1077,7 +1132,7 @@ impl Work<'_> {
         link: &Reference,
         missing: &str,
     ) -> Result<(), MoveError> {
-        if link.parent == "users" && link.field.is_some() {
+        if link.names_a_person() {
             let people: Vec<i32> = client
                 .query(&format!("SELECT DISTINCT {} {missing}", link.columns), &[])
                 .await?
@@ -1159,7 +1214,7 @@ impl Work<'_> {
                    AND NOT EXISTS (SELECT 1 FROM public.{} AS parent WHERE {})",
                 link.child, link.present, link.parent, link.joined
             );
-            if link.parent == "users" && link.field.is_some() {
+            if link.names_a_person() {
                 for row in source
                     .query(&format!("SELECT DISTINCT {} {missing}", link.columns), &[])
                     .await?

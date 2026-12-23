@@ -184,8 +184,7 @@
   ]));
 
   function showUniverses(target) {
-    return loadPanel(target, () => staffApi('/api/admin/universes'), ({ universes, servers }, seen, reload) => {
-      const takers = servers.filter(({ takesNew }) => takesNew);
+    return loadPanel(target, readUniverses, (universes, seen, reload) => {
       target.innerHTML = `${section(t('configuration.universes.title'), '', {
         text: t('configuration.universes.text'),
         action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
@@ -227,18 +226,24 @@
         });
       };
       wireActions(target, {
-        create: () => changeSomething({
+        create: async () => {
+          let shards;
+          try { ({ shards } = await readPlaces()); }
+          catch (error) { return notify({ tone: 'danger', text: error.message }); }
+          const several = shards.length > 1;
+          return changeSomething({
           title: t('configuration.universes.create'), text: t('configuration.universes.create_text'), isNew: true, command: true, reload,
           fields: [
+            ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice', hint: t('configuration.universes.database_hint'), options: shards.filter((shard) => shard.takesUniverses).map((shard) => [shard.shardId, t('configuration.universes.database_option', { name: shard.shardId, count: shard.players })]) }] : []),
             { name: 'name', label: t('configuration.name'), max: 100 },
             { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
             { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
-            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') },
-            ...(takers.length > 1 ? [{ name: 'shardId', label: t('configuration.shards.shard'), type: 'choice', options: takers.map(({ shardId }) => [shardId, shardId]) }] : [])
+            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
           ],
-          values: { speed: 1, registrationOpen: false },
-          request: ({ seed, shardId = takers[0]?.shardId, ...values }) => ({ path: '/api/admin/universes', on: shardOf({ shardId }), body: seed === null ? values : { ...values, seed } })
-        }),
+          values: { speed: 1, registrationOpen: false, ...(several ? { shardId: suggestedShard(shards) } : {}) },
+          request: ({ seed, shardId, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed }, ...(several ? { on: shardOf({ shardId }) } : {}) })
+          });
+        },
         'state-online': toState('online'),
         'state-maintenance': toState('maintenance'),
         'state-closed': toState('closed'),
@@ -300,7 +305,8 @@
       const nameOf = (id) => universes.find((universe) => universe.id === id)?.name || `#${id}`;
       const possible = universes.filter((universe) => universe.state !== 'closed' && !universe.mergedInto);
       const running = merges.filter(({ progress }) => mergeRunning(progress));
-      const options = (hint) => `<option value="">${escapeHtml(hint)}</option>${possible.map((universe) => `<option value="${universe.id}">${escapeHtml(universe.name)}</option>`).join('')}`;
+      const several = new Set(universes.map(({ shardId }) => shardId)).size > 1;
+      const options = (hint) => `<option value="">${escapeHtml(hint)}</option>${possible.map((universe) => `<option value="${universe.id}">${escapeHtml(several ? `${universe.name} (${universe.shardId})` : universe.name)}</option>`).join('')}`;
       target.innerHTML = `${merges.map(({ progress }) => mergeProgress(progress, nameOf)).join('')}
         ${running.length ? '' : section(t('configuration.merge.plan'), possible.length < 2 ? emptyState(t('configuration.merge.one_universe')) : `<form class="stacked-form" method="post" novalidate data-plan>
           <div class="field-grid"><div class="field"><label for="merge-source">${escapeHtml(t('configuration.merge.source'))}</label><select id="merge-source" name="source" required aria-describedby="merge-source-error">${options(t('configuration.merge.choose'))}</select><p class="field-error" id="merge-source-error" hidden></p></div>
@@ -312,6 +318,11 @@
         if (!validateForm(form)) return;
         const { source, target: into } = form.elements;
         if (source.value === into.value) return fieldError(into, t('configuration.merge.same'));
+        const [from, to] = [source, into].map(({ value }) => possible.find(({ id }) => String(id) === value));
+        if (from.shardId !== to.shardId) {
+          $('[data-planned]', target).innerHTML = `<div class="callout"><p>${escapeHtml(t('configuration.merge.apart', { source: from.name, sourceShard: from.shardId, target: to.name, targetShard: to.shardId }))}</p><p><a href="${escapeHtml(`${apiPrefix}/shards?${new URLSearchParams({ move: from.id, to: to.shardId })}`)}">${escapeHtml(t('configuration.merge.move_first', { source: from.name }))}</a></p></div>`;
+          return;
+        }
         submitForm(form, t('configuration.merge.checking'), () => showMergePlan($('[data-planned]', target), Number(source.value), Number(into.value), reload));
       });
       const progressOf = (id) => merges.find(({ progress }) => String(progress.mergeId) === id).progress;
@@ -480,7 +491,7 @@
 
   registerView('bots', (root) => {
     root.innerHTML = '<div data-overview></div><div data-list></div>';
-    const filter = { universeId: '', state: '', after: null };
+    const filter = { universeId: '', state: '' };
     const list = $('[data-list]', root);
     const both = () => Promise.all([overview(), bots()]);
     const overview = () => loadPanel($('[data-overview]', root), () => staffApi('/api/admin/bots/overview'), ({ enabled, universes }, seen) => {
@@ -505,14 +516,15 @@
           ) }
         ]
       })}`, { text: t('configuration.bots.text') });
+      const place = (id) => universeOf({ universeId: id });
       const pause = (paused) => (id) => changeSomething({
-        title: t(paused ? 'configuration.bots.pause' : 'configuration.bots.resume'), command: true, reload: both, seen,
+        shard: place(id), title: t(paused ? 'configuration.bots.pause' : 'configuration.bots.resume'), command: true, reload: both, seen,
         rows: [[nameOf(id), t(paused ? 'configuration.bots.state.active' : 'configuration.bots.state.paused'), t(paused ? 'configuration.bots.state.paused' : 'configuration.bots.state.active')]],
         request: () => ({ path: '/api/admin/bots/pause', body: { universeId: Number(id), paused } })
       });
       wireActions(target, {
         create: (id) => changeSomething({
-          title: `${t('configuration.bots.create')}: ${nameOf(id)}`, isNew: true, command: true, reload: both, confirm: t('configuration.bots.create'),
+          shard: place(id), title: `${t('configuration.bots.create')}: ${nameOf(id)}`, isNew: true, command: true, reload: both, confirm: t('configuration.bots.create'),
           fields: [
             { name: 'count', label: t('configuration.bots.count'), type: 'whole', min: 1, max: 50 },
             { name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions(), optional: true, none: t('configuration.bots.mixed') },
@@ -524,18 +536,36 @@
         pause: pause(true),
         resume: pause(false),
         remove: (id) => changeSomething({
-          title: `${t('configuration.bots.remove_all')}: ${nameOf(id)}`, text: t('configuration.bots.remove_text'), command: true, reload: both, danger: true, confirm: t('configuration.bots.remove_all'),
+          shard: place(id), title: `${t('configuration.bots.remove_all')}: ${nameOf(id)}`, text: t('configuration.bots.remove_text'), command: true, reload: both, danger: true, confirm: t('configuration.bots.remove_all'),
           rows: [[nameOf(id), t('configuration.bots.playing'), t('configuration.bots.state.removing')]],
           request: () => ({ path: '/api/admin/bots/remove', body: { universeId: Number(id) } })
         }, t('configuration.bots.removing'))
       });
     });
     const bots = () => {
-      const query = new URLSearchParams({ limit: '50' });
+      const query = new URLSearchParams();
       if (filter.universeId) query.set('universeId', filter.universeId);
       if (filter.state) query.set('state', filter.state);
-      if (filter.after) query.set('after', filter.after);
-      return loadPanel(list, async () => ({ ...await staffApi(`/api/admin/bots?${query}`), universes: (await staffApi('/api/admin/bots/overview')).universes }), ({ bots: found, nextAfter, universes }, seen, reload) => {
+      let number = 0;
+      let page = null;
+      const read = async () => {
+        const [{ shards }, { universes }] = await Promise.all([readPlaces(), staffApi('/api/admin/bots/overview')]);
+        // Bots of universes that somebody may not see are left out of a page,
+        // so only the answer of each shard says whether there are more.
+        page ||= shardPages({
+          size: 50,
+          names: shards.length > 1 ? shards.map(({ shardId }) => shardId) : [undefined],
+          load: async ({ from, limit, headers }) => {
+            query.set('limit', limit);
+            if (from) query.set('after', from); else query.delete('after');
+            const answer = await staffApi(`/api/admin/bots?${query}`, { headers });
+            return { rows: answer.bots, next: answer.nextAfter ?? null };
+          }
+        });
+        return { ...await page(number), universes };
+      };
+      const show = () => loadPanel(list, read, ({ rows: found, more, universes }, seen) => {
+        const reload = bots;
         const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
         list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${dataTable({
           caption: t('configuration.bots.list_caption'),
@@ -557,8 +587,8 @@
               ['active', 'paused'].includes(bot.state) && actButton('remove', bot.id, t('configuration.bots.remove'), bot.username, 'danger')
             ) }
           ]
-        })}${nextAfter || filter.after ? `<div class="dialog-actions">${filter.after ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${nextAfter ? `<button type="button" class="secondary" data-act="next">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`);
-        $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; filter.after = null; bots(); }));
+        })}${pageButtons(number, more)}`);
+        $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
         const find = (id) => found.find((bot) => String(bot.id) === id);
         const pick = (bot) => ({ personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
         const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
@@ -567,8 +597,8 @@
           request: () => ({ path: `/api/admin/bots/${id}/${action}` }), ...extra
         });
         wireActions(list, {
-          first: () => { filter.after = null; return bots(); },
-          next: () => { filter.after = nextAfter; return bots(); },
+          first: () => bots(),
+          next: () => { number += 1; return show(); },
           turns: (id) => showBotTurns(find(id)),
           edit: (id) => changeSomething({
             title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
@@ -576,7 +606,7 @@
             values: pick(find(id)),
             request: (values) => ({ path: `/api/admin/bots/${id}`, method: 'PATCH', body: values }),
             current: async () => {
-              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${Number(id) - 1}`);
+              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${Number(id) - 1}`, { headers: shardOf(find(id)) });
               return pick(now[0]);
             }
           }),
@@ -585,6 +615,7 @@
           remove: stateChange('remove', t('configuration.bots.remove'), 'removing', { danger: true, text: t('configuration.bots.remove_text') })
         });
       });
+      return show();
     };
     finish(root);
     return both();

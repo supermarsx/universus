@@ -410,7 +410,7 @@ impl Database {
                    AND ($2::BOOLEAN = FALSE OR entries.is_read IS NOT TRUE)
                    AND entries.is_archived IS NOT TRUE
                    AND (entries.expires_at IS NULL OR entries.expires_at > now())
-                 ORDER BY entries.id DESC
+                 ORDER BY entries.created_at DESC, entries.id DESC
                  LIMIT $3",
                 &[&user_id, &unread_only, &limit.clamp(1, 500)],
             )

@@ -63,7 +63,7 @@
       try {
         const messages = await api(listAddress());
         if (box !== state.box || kind !== state.kind) return;
-        newest = Math.max(0, ...messages.map((message) => numeric(message.id)));
+        newest = numeric(messages[0]?.id);
         list.innerHTML = messages.length ? `<ul class="report-list">${messages.map((message) => messageRow(message, box)).join('')}</ul>${olderButton(messages, MESSAGE_PAGE)}` : emptyState(t(box === 'outbox' ? 'social.messages.outbox_empty' : 'social.messages.inbox_empty'));
         wireRows();
         wireOlder(list, '[data-older]', () => $('.report-list', list), (before) => api(listAddress(before)), (message) => messageRow(message, box), MESSAGE_PAGE, wireRows);

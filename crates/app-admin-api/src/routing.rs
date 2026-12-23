@@ -14,7 +14,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use platform_db::{Database, DirectoryError, Shard, ShardRouter};
+use platform_db::{Database, DirectoryError, NumberError, Numbered, Shard, ShardRouter};
 use serde_json::{json, Map, Value};
 use tower::ServiceExt;
 
@@ -48,6 +48,61 @@ enum Reach {
     List,
     /// Rows of one shard.
     One,
+    /// About a row that the address names. Only one shard has its number.
+    Row(Numbered, i64),
+    /// About a universe that the address names.
+    Universe(i64),
+    /// Figures that are added up.
+    Figures,
+}
+
+/// What the number after these prefixes is of.
+const NUMBERED: &[(&str, Numbered)] = &[
+    ("/api/admin/anticheat/appeals/", Numbered::BanAppeal),
+    ("/api/admin/anticheat/cases/", Numbered::Case),
+    ("/api/admin/anticheat/findings/", Numbered::Finding),
+    ("/api/admin/bots/", Numbered::Account),
+    ("/api/admin/cases/", Numbered::Case),
+    ("/api/admin/chat/lines/", Numbered::ChatLine),
+    ("/api/admin/deliveries/dead/", Numbered::Message),
+    ("/api/admin/fleets/", Numbered::Fleet),
+    ("/api/admin/mcp/users/", Numbered::Account),
+    (
+        "/api/admin/orders/construction_queue/",
+        Numbered::ConstructionOrder,
+    ),
+    ("/api/admin/orders/research_queue/", Numbered::ResearchOrder),
+    ("/api/admin/orders/shipyard_queue/", Numbered::ShipyardOrder),
+    (
+        "/api/admin/payments/differences/",
+        Numbered::PaymentDifference,
+    ),
+    ("/api/admin/payments/orders/", Numbered::PaymentOrder),
+    ("/api/admin/planets/", Numbered::Planet),
+    ("/api/admin/privacy/requests/", Numbered::PrivacyRequest),
+    ("/api/admin/privacy/restrictions/", Numbered::Account),
+    ("/api/admin/shop/purchases/", Numbered::Purchase),
+    ("/api/admin/staff/", Numbered::Account),
+    ("/api/admin/users/", Numbered::Account),
+    ("/api/admin/views/", Numbered::StaffView),
+];
+
+/// The number after these is a universe.
+const OF_UNIVERSES: &[&str] = &[
+    "/api/admin/score-checks/",
+    "/api/admin/seasons/",
+    "/api/admin/universes/",
+];
+
+fn number_after(path: &str, prefix: &str) -> Option<i64> {
+    path.strip_prefix(prefix)?.split('/').next()?.parse().ok()
+}
+
+/// The row that an address names.
+pub fn row_in(path: &str) -> Option<(Numbered, i64)> {
+    NUMBERED
+        .iter()
+        .find_map(|(prefix, what)| Some((*what, number_after(path, prefix)?)))
 }
 
 const HOME: &[&str] = &[
@@ -70,6 +125,8 @@ const PLATFORM: &[&str] = &[
     "/api/admin/mcp/servers",
     "/api/admin/payments/limits",
     "/api/admin/payments/packs",
+    // Its lines are of orders on all shards; the route gives each its own.
+    "/api/admin/payments/reports",
     "/api/admin/payments/settings",
     "/api/admin/permissions",
     "/api/admin/promotions",
@@ -84,19 +141,63 @@ const PLATFORM: &[&str] = &[
 const LISTS: &[&str] = &[
     "/api/admin/anticheat/appeals",
     "/api/admin/anticheat/cases",
+    "/api/admin/anticheat/notes",
+    "/api/admin/anticheat/trials",
     "/api/admin/audit",
     "/api/admin/bots",
+    "/api/admin/bots/overview",
     "/api/admin/cases",
+    "/api/admin/chat",
+    "/api/admin/deliveries/dead",
     "/api/admin/fleets/stuck",
     "/api/admin/maintenance",
     "/api/admin/mcp/approvals",
     "/api/admin/mcp/calls",
     "/api/admin/orders/failed",
     "/api/admin/payments/orders",
+    "/api/admin/payments/reconciliation",
+    "/api/admin/places",
+    "/api/admin/privacy/holds",
+    "/api/admin/privacy/requests",
     "/api/admin/shop/purchases",
     "/api/admin/staff",
     "/api/admin/universes",
     "/api/admin/users",
+];
+
+const FIGURES: &[&str] = &[
+    "/api/admin/ads/consent",
+    "/api/admin/ads/counts",
+    "/api/admin/analytics",
+    "/api/admin/dashboard",
+    "/api/admin/waiting",
+];
+
+/// Numbers in these answers that are not a part of a sum: who asks, what is the
+/// same on every shard, and what the route has counted on all of them itself.
+const NOT_ADDED: &[&str] = &[
+    "adultAge",
+    "askedSinceUnix",
+    "incidentsOpen",
+    "mcpApprovals",
+    "otherApprovers",
+    "userId",
+    "version",
+    "view",
+];
+
+/// What a row of figures is about.
+const FIGURE_KEYS: &[&str] = &["day", "month", "feature", "days", "campaignId", "placement"];
+
+/// Routes about one shard that answer from the first if none is named. What they
+/// say is the same everywhere, or names its shard itself. Any other question
+/// about one shard has to name it: the first may have another person or thing
+/// with the same number.
+const FROM_THE_FIRST: &[&str] = &[
+    "/api/admin/events",
+    "/api/admin/monitoring",
+    "/api/admin/revision",
+    "/api/admin/status",
 ];
 
 /// Whether a query asks for a later page. Its place in one shard's list means
@@ -118,15 +219,21 @@ fn reach(method: &Method, path: &str) -> Reach {
     } else if HOME.iter().any(|route| match route.strip_suffix("/:id") {
         Some(parent) => under(parent),
         None => *route == path,
-    }) || under("/api/admin/privacy")
-    {
+    }) {
         Reach::Home
-    } else if path == "/api/admin/ads/counts" {
-        Reach::One
+    } else if *method == Method::GET && FIGURES.contains(&path) {
+        Reach::Figures
     } else if PLATFORM.iter().any(|prefix| under(prefix)) {
         Reach::Platform
     } else if *method == Method::GET && LISTS.contains(&path) {
         Reach::List
+    } else if let Some((what, number)) = row_in(path) {
+        Reach::Row(what, number)
+    } else if let Some(universe_id) = OF_UNIVERSES
+        .iter()
+        .find_map(|prefix| number_after(path, prefix))
+    {
+        Reach::Universe(universe_id)
     } else {
         Reach::One
     }
@@ -241,7 +348,7 @@ impl Site {
         })
     }
 
-    async fn all(&self, request: Request<Body>) -> Response {
+    async fn all(&self, request: Request<Body>, figures: bool) -> Response {
         let (parts, _) = request.into_parts();
         let mut sources: Vec<Option<Arc<Shard>>> =
             self.router.shards().iter().cloned().map(Some).collect();
@@ -277,7 +384,14 @@ impl Site {
                         if status.is_server_error() {
                             return None;
                         }
-                        Some((status, body_of(response).await?))
+                        match body_of(response).await {
+                            Some(body) => Some((status, body)),
+                            // The framework refuses a wrong query with a text.
+                            None if status.is_client_error() => {
+                                Some((status, json!({"status": "error", "error": "invalid_body"})))
+                            }
+                            None => None,
+                        }
                     })
                     .await
                     .ok()
@@ -285,21 +399,22 @@ impl Site {
                 }),
             ));
         }
-        let mut data: Option<Map<String, Value>> = None;
+        let mut data: Option<Value> = None;
         let mut missing = Vec::new();
         for (shard_id, answer) in answers {
             match answer.await.ok().flatten() {
                 Some((StatusCode::OK, mut body)) => {
-                    let Value::Object(mut part) = body["data"].take() else {
-                        missing.push(shard_id);
-                        continue;
-                    };
-                    for value in part.values_mut() {
-                        name_rows(value, &shard_id);
+                    let mut part = body["data"].take();
+                    if let (Value::Object(part), false) = (&mut part, figures) {
+                        for value in part.values_mut() {
+                            name_rows(value, &shard_id);
+                        }
                     }
-                    match &mut data {
-                        Some(data) => join(data, part),
-                        None => data = Some(part),
+                    match (&mut data, part) {
+                        (Some(data), part) if figures => add_value(data, part),
+                        (Some(Value::Object(data)), Value::Object(part)) => join(data, part),
+                        (Some(_), _) => missing.push(shard_id),
+                        (None, part) => data = Some(part),
                     }
                 }
                 // Refused, by one shard as by all: the rights are the same.
@@ -307,11 +422,15 @@ impl Site {
                 None => missing.push(shard_id),
             }
         }
-        let Some(mut data) = data else {
-            return unavailable();
-        };
-        data.insert("unavailableShards".to_string(), json!(missing));
-        crate::response::ok(Value::Object(data))
+        match data {
+            Some(Value::Object(mut data)) => {
+                data.insert("unavailableShards".to_string(), json!(missing));
+                crate::response::ok(Value::Object(data))
+            }
+            // There is no place to say that something is missing.
+            Some(data) if missing.is_empty() => crate::response::ok(data),
+            _ => unavailable(),
+        }
     }
 }
 
@@ -368,6 +487,49 @@ fn join(data: &mut Map<String, Value>, part: Map<String, Value>) {
     }
 }
 
+/// Adds the figures of another shard. `null` is a figure that the person may not
+/// see, or that one shard does not have.
+fn add(sum: &mut Map<String, Value>, part: Map<String, Value>) {
+    for (key, value) in part {
+        match sum.get_mut(&key) {
+            None => {
+                sum.insert(key, value);
+            }
+            Some(known) if known.is_null() => *known = value,
+            Some(_) if NOT_ADDED.contains(&key.as_str()) => {}
+            Some(known) => add_value(known, value),
+        }
+    }
+}
+
+fn add_value(sum: &mut Value, part: Value) {
+    match (sum, part) {
+        (Value::Object(sum), Value::Object(part)) => add(sum, part),
+        (Value::Array(rows), Value::Array(more)) => {
+            for mut row in more {
+                let has_key = FIGURE_KEYS.iter().any(|key| row.get(key).is_some());
+                let same = rows.iter().position(|known| {
+                    has_key && FIGURE_KEYS.iter().all(|key| known.get(key) == row.get(key))
+                });
+                if let Some(index) = same {
+                    if let Some(figures) = row.as_object_mut() {
+                        figures.retain(|key, _| !FIGURE_KEYS.contains(&key.as_str()));
+                    }
+                    add_value(&mut rows[index], row);
+                } else if has_key || !rows.contains(&row) {
+                    rows.push(row);
+                }
+            }
+        }
+        (Value::Number(count), Value::Number(more)) => {
+            if let (Some(a), Some(b)) = (count.as_i64(), more.as_i64()) {
+                *count = (a + b).into();
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Response {
     let first = site.router.first_shard().shard_id().to_string();
     let path = request.uri().path().to_string();
@@ -375,9 +537,23 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
     if !path.starts_with("/api/admin/") || path == crate::site_address::DIGEST_PATH {
         return site.ask(&first, request).await;
     }
-    let named = match site.named(request.headers()).await {
-        Ok(named) => named,
-        Err(refusal) => return refusal,
+    let to_directory = !site.router.directory_is_embedded()
+        && *request.method() == Method::GET
+        && matches!(
+            path.as_str(),
+            "/api/admin/audit" | "/api/admin/audit/export"
+        )
+        && request
+            .headers()
+            .get(SHARD_HEADER)
+            .is_some_and(|name| name.as_bytes() == DIRECTORY.as_bytes());
+    let named = if to_directory {
+        None
+    } else {
+        match site.named(request.headers()).await {
+            Ok(named) => named,
+            Err(refusal) => return refusal,
+        }
     };
     let home = match site.home(&request).await {
         Ok(home) => home,
@@ -385,8 +561,31 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
     };
     let home_shard = home.shard_id.clone();
     request.extensions_mut().insert(home);
+    // What was done to the shards is a list of its own, with its own pages.
+    if to_directory {
+        return site.ask(DIRECTORY, request).await;
+    }
     match reach(request.method(), &path) {
         Reach::Home => site.ask(&home_shard, request).await,
+        // Not even one that is read is taken from the first shard: another
+        // person may have the number there.
+        Reach::Row(what, number) if named.is_none() => {
+            match site.router.shard_with(what, number).await {
+                Ok(Some(shard)) => site.ask(shard.shard_id(), request).await,
+                Ok(None) => error(StatusCode::NOT_FOUND, "not_found"),
+                Err(NumberError::Ambiguous) => error(StatusCode::CONFLICT, "shard_required"),
+                Err(NumberError::Unavailable(cause)) => {
+                    tracing::warn!(%cause, "a shard did not say whether it has a row");
+                    unavailable()
+                }
+            }
+        }
+        Reach::Universe(universe_id) => match site.router.shard_of_universe(universe_id).await {
+            Ok(Some(shard)) => site.ask(shard.shard_id(), request).await,
+            Ok(None) => error(StatusCode::NOT_FOUND, "not_found"),
+            Err(cause) => directory_error(cause),
+        },
+        Reach::Figures if named.is_none() => site.all(request, true).await,
         Reach::Directory if site.router.directory_is_embedded() => site.ask(&first, request).await,
         Reach::Directory => site.ask(DIRECTORY, request).await,
         Reach::Platform => {
@@ -399,18 +598,17 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
             if request.uri().query().is_some_and(asks_for_a_page) {
                 return error(StatusCode::CONFLICT, "shard_required");
             }
-            site.all(request).await
+            site.all(request, false).await
         }
-        // A number without its shard: never guess what is to be changed.
-        // Somebody approves what they read here, so that is no guess either.
+        // A question or a change without its shard: never guess what is meant.
         Reach::One
             if named.is_none()
-                && (request.method() != Method::GET
-                    || path.starts_with("/api/admin/mcp/approvals/")) =>
+                && !(request.method() == Method::GET
+                    && FROM_THE_FIRST.contains(&path.as_str())) =>
         {
             error(StatusCode::CONFLICT, "shard_required")
         }
-        Reach::List | Reach::One => {
+        Reach::List | Reach::One | Reach::Row(..) | Reach::Figures => {
             let shard = named.map_or(first, |shard| shard.shard_id().to_string());
             site.ask(&shard, request).await
         }
@@ -429,16 +627,43 @@ mod tests {
             (Method::GET, "/api/admin/mcp/requests/5", Reach::Home),
             (Method::GET, "/api/admin/mcp/approvals", Reach::List),
             (Method::GET, "/api/admin/mcp/approvals/5", Reach::One),
-            (Method::GET, "/api/admin/privacy/requests", Reach::Home),
+            (Method::GET, "/api/admin/privacy/requests", Reach::List),
+            (Method::GET, "/api/admin/privacy/holds", Reach::List),
+            (Method::POST, "/api/admin/privacy/holds", Reach::One),
+            (Method::POST, "/api/admin/privacy/retention/run", Reach::One),
+            (
+                Method::GET,
+                "/api/admin/privacy/requests/5",
+                Reach::Row(Numbered::PrivacyRequest, 5),
+            ),
+            (Method::GET, "/api/admin/staff", Reach::List),
+            (
+                Method::POST,
+                "/api/admin/staff/7/roles",
+                Reach::Row(Numbered::Account, 7),
+            ),
+            (
+                Method::DELETE,
+                "/api/admin/staff/7/roles/3",
+                Reach::Row(Numbered::Account, 7),
+            ),
+            (Method::GET, "/api/admin/score-checks/3", Reach::Universe(3)),
+            (Method::GET, "/api/admin/dashboard", Reach::Figures),
+            (Method::GET, "/api/admin/bots/overview", Reach::List),
+            (Method::POST, "/api/admin/bots/pause", Reach::One),
             (
                 Method::PUT,
                 "/api/admin/ads/placements/top",
                 Reach::Platform,
             ),
-            (Method::GET, "/api/admin/ads/counts", Reach::One),
+            (Method::GET, "/api/admin/ads/counts", Reach::Figures),
             (Method::GET, "/api/admin/shards", Reach::Directory),
             (Method::GET, "/api/admin/users", Reach::List),
-            (Method::GET, "/api/admin/users/7", Reach::One),
+            (
+                Method::GET,
+                "/api/admin/users/7",
+                Reach::Row(Numbered::Account, 7),
+            ),
             (Method::POST, "/api/admin/universes", Reach::One),
             (Method::GET, "/api/admin/settingsx", Reach::One),
             (
@@ -454,6 +679,35 @@ mod tests {
         ] {
             assert_eq!(reach(&method, path), expected, "{method} {path}");
         }
+    }
+
+    #[test]
+    fn figures_are_added_up() {
+        let object = |value: Value| match value {
+            Value::Object(object) => object,
+            other => panic!("{other}"),
+        };
+        let mut sum = object(json!({
+            "userId": 7, "players": 3, "fleets": {"stuck": 1}, "cases": null, "incidentsOpen": 1,
+            "days": [{"day": "2026-12-22", "active": 1}],
+            "retention": [{"days": 7, "returned": 2}],
+        }));
+        add(
+            &mut sum,
+            object(json!({
+                "userId": 7, "players": 4, "fleets": {"stuck": 2}, "cases": 5, "incidentsOpen": 1,
+                "days": [{"day": "2026-12-22", "active": 2}, {"day": "2026-12-23", "active": 9}],
+                "retention": [{"days": 7, "returned": 1}],
+            })),
+        );
+        assert_eq!(
+            Value::Object(sum),
+            json!({
+                "userId": 7, "players": 7, "fleets": {"stuck": 3}, "cases": 5, "incidentsOpen": 1,
+                "days": [{"day": "2026-12-22", "active": 3}, {"day": "2026-12-23", "active": 9}],
+                "retention": [{"days": 7, "returned": 3}],
+            })
+        );
     }
 
     #[test]
