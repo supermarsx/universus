@@ -63,31 +63,34 @@
     }[type] || '';
   }
 
-  /** The title in the language of the player, or that of the server for an event not known here. */
+  /** The title in the language of the player. Only words of a person, such as an announcement, come from the server. */
   function noticeTitle(notice) {
-    const { event = notice.type, code } = notice.metadata || {};
-    if (event === 'achievement_unlocked' && code) return t('social.notice.achievement_unlocked', { name: achievementName({ code, name: notice.title }) });
-    return texts[`social.notice.${event}`] ? t(`social.notice.${event}`) : notice.title;
+    const { event = notice.type, code, name } = notice.metadata || {};
+    if (event === 'achievement_unlocked') return code ? t('social.notice.achievement_unlocked', { name: achievementName({ code, name: name || notice.title || '' }) }) : notice.title || noticeType(event);
+    return texts[`social.notice.${event}`] ? t(`social.notice.${event}`) : notice.title || noticeType(notice.type);
   }
   /** The variant of the text: a notice may tell of a success or a failure. */
   const NOTICE_VARIANTS = {
     war_ended: ({ result }) => result,
     order_changed: ({ status }) => status,
     order_reviewed: ({ decision }) => decision,
-    report_decided: ({ actionTaken }) => actionTaken
+    report_decided: ({ actionTaken }) => actionTaken,
+    mission_turned_back: ({ reason }) => reason,
+    colony_refused: ({ reason }) => reason,
+    missiles_lost: ({ outcome }) => outcome
   };
   /** What happened, in the language of the player, or null if the notice says too little for it. */
   function noticeAbout(event, metadata) {
     const facts = { ...metadata, ...metadata.facts };
     if (event === 'order_changed' && facts.status !== 'paid') return texts[`commerce.order_about.${facts.status}`] ? t(`commerce.order_about.${facts.status}`) : null;
-    if (event === 'expedition_result') return { nothing: () => t('gameplay.result.empty'), resources: () => t('gameplay.result.resources', { amount: numeric(facts.metal) }), dark_matter: () => t('gameplay.result.dark_matter', { amount: numeric(facts.amount) }), damage: () => t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) }) }[facts.outcome]?.() ?? null;
+    if (event === 'expedition_result') return { empty: () => t('gameplay.result.empty'), resources: () => t('gameplay.result.resources', { amount: numeric(facts.metal) }), dark_matter: () => t('gameplay.result.dark_matter', { amount: numeric(facts.amount) }), damage: () => t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) }) }[facts.outcome]?.() ?? null;
     const variant = NOTICE_VARIANTS[event];
     const text = texts[`social.notice_about.${event}${variant ? `_${variant(facts)}` : ''}`];
     if (!text) return null;
     const where = (at) => typeof at === 'object' && at ? place(at) : at;
     const goods = TRADE_GOODS.filter((name) => numeric(facts[name])).map((name) => [name, facts[name]]);
     const values = {
-      ...facts, from: where(facts.from), to: where(facts.to), place: facts.rank, universe: facts.universe?.name,
+      ...facts, from: where(facts.from), to: where(facts.to), target: where(facts.target), place: facts.rank, universe: facts.universe?.name,
       rank: event === 'rank_changed' && facts.rank ? rankName(facts.rank) : facts.rank,
       building: facts.building && buildingName(facts.building),
       amounts: goods.length ? amountsText(Object.fromEntries(goods)) : '',
@@ -114,10 +117,13 @@
       return where;
     }
     if (['gift_received', 'gift_accepted', 'gift_declined', 'gift_expired', 'shop_refund'].includes(event) && item) return premiumName({ code: item });
+    if (event === 'circular') return notice.metadata?.facts?.subject || notice.message || '';
     const about = noticeAbout(event, notice.metadata || {});
     if (about) return about;
     if (texts[`social.notice.${event}`] && target?.galaxy) return origin?.galaxy ? t('social.notice_way', { from: place(origin), to: place(target) }) : place(target);
-    return notice.message === notice.title ? '' : notice.message;
+    if (event === 'fleet_returned' && origin?.galaxy) return place(origin);
+    // Words of a person, and a notice from before its facts were recorded.
+    return notice.message === notice.title ? '' : notice.message || '';
   }
 
   const NOTICE_SYMBOLS = {

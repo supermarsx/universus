@@ -108,12 +108,8 @@ pub(crate) async fn resolve_expedition(
         mission.cargo_crystal,
         mission.cargo_deuterium,
     ];
-    let (message, facts, fleet_lost) = match outcome {
-        Outcome::Nothing => (
-            "The expedition found nothing.",
-            serde_json::json!({"outcome": "empty"}),
-            false,
-        ),
+    let (facts, fleet_lost) = match outcome {
+        Outcome::Nothing => (serde_json::json!({"outcome": "empty"}), false),
         Outcome::Metal => {
             let largest = u64::try_from(rules.expedition_max_metal).unwrap_or(0);
             let size = roll(mission, b"expedition-size", largest) + 1;
@@ -128,7 +124,6 @@ pub(crate) async fn resolve_expedition(
             )
             .await?;
             (
-                "The expedition found metal.",
                 serde_json::json!({"outcome": "resources", "metal": found}),
                 false,
             )
@@ -148,7 +143,6 @@ pub(crate) async fn resolve_expedition(
                 return Err("the expedition found Dark Matter before".to_string());
             }
             (
-                "The expedition found Dark Matter.",
                 serde_json::json!({"outcome": "dark_matter", "amount": amount}),
                 false,
             )
@@ -174,7 +168,6 @@ pub(crate) async fn resolve_expedition(
             )
             .await?;
             (
-                "The expedition lost ships.",
                 serde_json::json!({
                     "outcome": "damage", "shipType": ship_type, "lost": lost
                 }),
@@ -182,15 +175,7 @@ pub(crate) async fn resolve_expedition(
             )
         }
     };
-    notify_fleet_owner(
-        transaction,
-        mission,
-        "Expedition result",
-        message,
-        "expedition_result",
-        facts.clone(),
-    )
-    .await?;
+    notify_fleet_owner(transaction, mission, "expedition_result", facts.clone()).await?;
     let mut result = facts;
     result["mission"] = serde_json::json!("expedition");
     Ok(if fleet_lost {

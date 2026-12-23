@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use tokio_postgres::types::Json;
 use tokio_postgres::GenericClient;
 
+use super::grants::set_price;
 use super::{Done, Work};
 use crate::payments::refund_room;
 use crate::premium::tell;
@@ -65,7 +66,9 @@ impl PaymentChange {
             Self::Refund { .. } | Self::Review { .. } => Permission::PaymentsRefund,
             Self::ResolveDifference { .. } => Permission::PaymentsReconcile,
             Self::Settings(_) => Permission::PaymentsRetention,
-            Self::Pack(_) | Self::Limit(_) | Self::PremiumItem { .. } => Permission::GameConfig,
+            // Real money is a matter of finance, not of the game.
+            Self::Pack(_) | Self::Limit(_) => Permission::PaymentsPrices,
+            Self::PremiumItem { .. } => Permission::GameConfig,
         }
     }
 
@@ -195,11 +198,6 @@ async fn review(work: &Work<'_>, order_id: i64, approve: bool) -> Result<Done, S
     tell(
         work.transaction,
         row.get("user_id"),
-        if approve {
-            "Your order can be paid now"
-        } else {
-            "Your order was not accepted"
-        },
         json!({ "event": "order_reviewed", "orderId": order_id, "decision": decision }),
     )
     .await
@@ -377,6 +375,17 @@ async fn save_pack(work: &Work<'_>, pack: &PaymentPack) -> Result<Done, StaffErr
             )
             .await?;
     }
+    let is_better = before.is_null()
+        || i64::from(pack.dark_matter) > before["darkMatter"].as_i64().unwrap_or(0)
+        || (pack.active && before["active"] == false)
+        || pack.prices.iter().any(|(currency, amount)| {
+            before["prices"][currency]
+                .as_i64()
+                .is_none_or(|old| *amount < old)
+        });
+    if is_better {
+        set_price(work, "pack", &pack.code).await?;
+    }
     Ok(Done::new(
         before,
         json!({ "darkMatter": pack.dark_matter, "active": pack.active, "prices": prices }),
@@ -510,5 +519,14 @@ async fn save_item(
             &[&code, &price, &duration_hours, &Json(effects), &active],
         )
         .await?;
+    let is_better = price.is_some_and(|price| price < row.get("price"))
+        || duration_hours.is_some_and(|hours| old_hours.is_none_or(|old| hours > old))
+        || effects
+            .iter()
+            .any(|(name, value)| old_effects.get(name).is_none_or(|old| value > old))
+        || (active == Some(true) && !row.get::<_, bool>("active"));
+    if is_better {
+        set_price(work, "item", code).await?;
+    }
     Ok(Done::new(before, after))
 }

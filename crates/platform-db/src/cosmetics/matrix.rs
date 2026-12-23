@@ -5,7 +5,7 @@ use tokio_postgres::{GenericClient, Transaction};
 
 use super::{give_cosmetic, lock_player};
 use crate::premium::start_effect;
-use crate::promotions::{effect_item, lock_buyer};
+use crate::promotions::{effect_item, lock_buyer, refuse_own_price};
 use crate::{Database, PremiumShopError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,6 +294,7 @@ impl Database {
         if total_points(&*transaction, user_id).await? < step.points {
             return Err(PremiumShopError::Conflict("level_not_reached"));
         }
+        refuse_own_price(&transaction, user_id, "matrix", "").await?;
         let reward = match (&step.cosmetic, &step.booster) {
             (Some(code), _) => {
                 let is_new =

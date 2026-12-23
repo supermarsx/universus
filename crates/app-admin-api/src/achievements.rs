@@ -7,22 +7,26 @@ use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
 use game_leaderboard::{ScoreCategory, SeasonBasis, SeasonReward};
 use platform_auth::Permission;
-use platform_db::{AchievementChange, AchievementReward, SeasonInput, StaffError};
+use platform_db::{
+    AchievementChange, AchievementReward, GameRewardChange, RewardChange, SeasonInput, StaffChange,
+    StaffError,
+};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
 use crate::auth::{AdminPolicy, RoutePolicy, Staff};
-use crate::commands::{read_command, Nothing};
+use crate::commands::{change, Nothing};
 use crate::response::{ok, staff_error};
 use crate::state::AppState;
 
-const MANAGE: AdminPolicy = AdminPolicy::requires(Permission::GameEvents);
+const READ: AdminPolicy = AdminPolicy::requires(Permission::GameEvents);
+const MANAGE: AdminPolicy = AdminPolicy::destructive(Permission::GameEvents);
 const MONITOR: AdminPolicy = AdminPolicy::requires(Permission::MonitoringRead);
 
 pub const POLICIES: &[RoutePolicy] = &[
-    RoutePolicy::new("GET", "/api/admin/achievements", MANAGE),
+    RoutePolicy::new("GET", "/api/admin/achievements", READ),
     RoutePolicy::new("PATCH", "/api/admin/achievements/:id", MANAGE),
-    RoutePolicy::new("GET", "/api/admin/seasons/:universe_id", MANAGE),
+    RoutePolicy::new("GET", "/api/admin/seasons/:universe_id", READ),
     RoutePolicy::new("POST", "/api/admin/seasons/:universe_id", MANAGE),
     RoutePolicy::new("POST", "/api/admin/seasons/:universe_id/:id/cancel", MANAGE),
     RoutePolicy::new("GET", "/api/admin/score-checks/:universe_id", MONITOR),
@@ -131,35 +135,32 @@ async fn change_achievement(
 ) -> Response {
     answer(
         async {
-            let command = read_command::<ChangeBody>(body)?;
-            let change = AchievementChange {
-                is_active: command.body.active,
-                points: command.body.points,
-                reward: command.body.reward.map(|reward| {
-                    reward.map(|reward| match reward {
-                        RewardBody::DarkMatter { amount } => AchievementReward::DarkMatter(amount),
-                        RewardBody::Booster {
-                            effect,
-                            percent,
-                            hours,
-                        } => AchievementReward::Booster {
-                            effect,
-                            percent,
-                            hours,
-                        },
-                    })
-                }),
-            };
-            state
-                .database
-                .change_achievement(
-                    &staff.actor,
+            change(&state.database, &staff.actor, body, |body: ChangeBody| {
+                Ok(StaffChange::Reward(GameRewardChange::Achievement {
                     id,
-                    &change,
-                    command.reason.as_deref().unwrap_or_default(),
-                )
-                .await?;
-            Ok(json!({"id": id}))
+                    change: AchievementChange {
+                        is_active: body.active,
+                        points: body.points,
+                        reward: match body.reward {
+                            None => RewardChange::Keep,
+                            Some(None) => RewardChange::TakeAway,
+                            Some(Some(RewardBody::DarkMatter { amount })) => {
+                                RewardChange::Set(AchievementReward::DarkMatter(amount))
+                            }
+                            Some(Some(RewardBody::Booster {
+                                effect,
+                                percent,
+                                hours,
+                            })) => RewardChange::Set(AchievementReward::Booster {
+                                effect,
+                                percent,
+                                hours,
+                            }),
+                        },
+                    },
+                }))
+            })
+            .await
         }
         .await,
     )
@@ -232,27 +233,21 @@ async fn create_season(
 ) -> Response {
     answer(
         async {
-            let command = read_command::<SeasonBody>(body)?;
-            let input = SeasonInput {
-                command_id: command.command_id,
-                universe_id,
-                name: command.body.name,
-                description: command.body.description,
-                category: command.body.category,
-                basis: command.body.basis,
-                rewards: command.body.rewards,
-                starts_at_unix: command.body.starts_at_unix,
-                ends_at_unix: command.body.ends_at_unix,
-            };
-            let id = state
-                .database
-                .create_season(
-                    &staff.actor,
-                    &input,
-                    command.reason.as_deref().unwrap_or_default(),
-                )
-                .await?;
-            Ok(json!({"id": id}))
+            change(&state.database, &staff.actor, body, |body: SeasonBody| {
+                Ok(StaffChange::Reward(GameRewardChange::CreateSeason(
+                    SeasonInput {
+                        universe_id,
+                        name: body.name,
+                        description: body.description,
+                        category: body.category,
+                        basis: body.basis,
+                        rewards: body.rewards,
+                        starts_at_unix: body.starts_at_unix,
+                        ends_at_unix: body.ends_at_unix,
+                    },
+                )))
+            })
+            .await
         }
         .await,
     )
@@ -266,17 +261,13 @@ async fn cancel_season(
 ) -> Response {
     answer(
         async {
-            let command = read_command::<Nothing>(body)?;
-            state
-                .database
-                .cancel_season(
-                    &staff.actor,
+            change(&state.database, &staff.actor, body, |_: Nothing| {
+                Ok(StaffChange::Reward(GameRewardChange::CancelSeason {
                     universe_id,
-                    id,
-                    command.reason.as_deref().unwrap_or_default(),
-                )
-                .await?;
-            Ok(json!({"id": id}))
+                    season_id: id,
+                }))
+            })
+            .await
         }
         .await,
     )

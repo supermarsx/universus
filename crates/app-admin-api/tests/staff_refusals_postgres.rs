@@ -244,7 +244,9 @@ async fn every_refused_staff_route_leaves_one_entry_with_the_account() {
     let moderator = site.staff("Moderator", "mod").await;
     let (gateway, admin, bots) = (gateway_staff_routes(), admin_routes(), bot_routes());
     let known = (gateway.len(), admin.len());
-    assert!(known.0 >= 44 && known.1 >= 93, "{known:?}");
+    // Achievements are given on the admin site only (ACT-021), so the gateway has
+    // one route less and the admin service more.
+    assert!(known.0 >= 43 && known.1 >= 195, "{known:?}");
     assert_eq!(bots.len(), 3);
     let live = [
         "GET /api/realtime/events/recent".to_string(),

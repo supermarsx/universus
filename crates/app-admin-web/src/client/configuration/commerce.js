@@ -18,6 +18,7 @@
     { name: 'orders', title: t('configuration.payments.orders'), needs: ['payments:read'], load: showOrders },
     { name: 'reconciliation', title: t('configuration.payments.reconciliation'), needs: ['payments:reconcile'], load: showReconciliation },
     { name: 'packs', title: t('configuration.payments.packs'), needs: ['payments:read'], load: showPacks },
+    { name: 'given', title: t('configuration.given'), needs: ['payments:read'], load: showGiven },
     { name: 'seller', title: t('configuration.payments.seller'), needs: ['payments:read'], load: showSeller }
   ]));
 
@@ -203,12 +204,52 @@
     });
   }
 
+  // --- Dark Matter from staff ------------------------------------------------------
+
+  const GRANT_TONES = { waiting: 'warn', refused: 'danger', done: 'good', approved: 'good' };
+
+  /** Who gets it, or what everybody can earn it with. */
+  function grantFor({ player, change, action }) {
+    if (player) return player.name || `#${player.id}`;
+    const { Code: code, Reward: reward } = change || {};
+    const season = reward?.CreateSeason;
+    return code ? `${t('configuration.code')}: ${code.code}`
+      : season ? `${t('configuration.given.season')}: ${season.name}`
+        : reward?.Achievement ? `${t('configuration.given.achievement')}: #${reward.Achievement.id}` : wordFor('configuration.given.action', action);
+  }
+
+  function showGiven(target) {
+    return loadPanel(target, () => staffApi('/api/admin/grants'), ({ grants, unavailableShards = [] }, seen, reload) => {
+      const person = (one) => one ? `<bdi>${escapeHtml(one.name || `#${one.id}`)}</bdi>` : '–';
+      const id = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
+      const decidable = (grant) => grant.state === 'waiting' && !grant.own && can('payments:refund');
+      target.innerHTML = `${missingShards(unavailableShards)}${section(t('configuration.given'), dataTable({ caption: t('configuration.given.caption'), rows: grants, empty: t('configuration.given.none'), columns: [
+        { label: t('configuration.given.what'), html: (grant) => `${escapeHtml(darkMatter(grant.darkMatter))}<span class="row-note">${escapeHtml(wordFor('configuration.given.action', grant.action))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
+        { label: t('configuration.given.for'), html: (grant) => `<bdi>${escapeHtml(grantFor(grant))}</bdi>` },
+        { label: t('configuration.given.by'), html: (grant) => `${person(grant.requestedBy)}<span class="row-note">${escapeHtml(when(grant.createdAtUnix))}</span>` },
+        { label: t('admin.field.reason'), html: (grant) => `<span class="long-text">${escapeHtml(grant.reason)}</span>` },
+        { label: t('configuration.payments.state'), html: (grant) => `${statusChip(wordFor('configuration.given.state', grant.state), GRANT_TONES[grant.state] || '')}${grant.decidedBy ? `<span class="row-note">${person(grant.decidedBy)}, ${escapeHtml(when(grant.decidedAtUnix))}: ${escapeHtml(grant.decisionReason)}</span>` : ''}${grant.state === 'waiting' && grant.own ? `<span class="row-note">${escapeHtml(t('configuration.given.own'))}</span>` : ''}` },
+        { label: t('configuration.actions'), html: (grant) => decidable(grant) ? actions(actButton('approve', id(grant), t('configuration.given.approve'), grantFor(grant)), actButton('refuse', id(grant), t('configuration.given.refuse'), grantFor(grant), 'danger')) : '–' }
+      ] }), { text: t('configuration.given.text') })}`;
+      const decide = (approve) => (wanted) => {
+        const grant = grants.find((one) => id(one) === wanted);
+        const verdict = t(approve ? 'configuration.given.approve' : 'configuration.given.refuse');
+        return changeSomething({
+          title: `${verdict}: ${darkMatter(grant.darkMatter)}`, text: `${grantFor(grant)}. ${grant.reason}`, shard: shardOf(grant), seen, command: true, reload, confirm: verdict, danger: !approve,
+          rows: [[wordFor('configuration.given.action', grant.action), t('configuration.given.state.waiting'), t(approve ? 'configuration.given.state.approved' : 'configuration.given.state.refused')]],
+          request: () => ({ path: `/api/admin/grants/${grant.id}/decision`, body: { approve } })
+        });
+      };
+      wireActions(target, { approve: decide(true), refuse: decide(false) });
+    });
+  }
+
   const readShop = () => staffApi('/api/admin/payments/settings');
 
   function showPacks(target) {
     return loadPanel(target, readShop, ({ packs, limits }, seen, reload) => {
       const currencies = limits.map(({ currency }) => currency);
-      const allowed = can('game:config');
+      const allowed = can('payments:prices');
       target.innerHTML = `${section(t('configuration.payments.packs'), dataTable({ caption: t('configuration.payments.packs_caption'), rows: packs, empty: t('configuration.payments.no_packs'), columns: [
         { label: t('configuration.payments.pack'), html: (pack) => `<code>${escapeHtml(pack.code)}</code>` },
         { label: t('configuration.payments.content'), number: true, value: (pack) => darkMatter(pack.darkMatter) },
@@ -408,6 +449,7 @@
   function showCodes(target) {
     return loadPanel(target, async () => ({ ...await readPromotions(), shop: can('payments:read') ? await readShop() : { items: [], packs: [], limits: [] } }), ({ codes, cosmetics, attemptsPerHour, shop }, seen, reload) => {
       const allowed = can('shop:config');
+      const prices = can('payments:prices');
       const gives = (code) => code.kind === 'percent' ? t(code.area === 'payment' ? 'configuration.shop.percent_payment' : 'configuration.shop.percent_shop', { percent: code.percent })
         : code.kind === 'fixed' ? t('configuration.shop.amount_off', { amount: code.currency ? formatMoney(code.amount, code.currency) : darkMatter(code.amount) })
           : code.kind === 'dark_matter' ? darkMatter(code.amount) : code.reward;
@@ -417,8 +459,8 @@
         { label: t('configuration.shop.period'), value: (code) => `${when(code.startsAt)} – ${when(code.endsAt)}` },
         { label: t('configuration.shop.uses'), number: true, value: (code) => `${formatNumber(code.uses)}${code.maxUses ? ` / ${formatNumber(code.maxUses)}` : ''}${code.reserved ? ` (${t('configuration.shop.reserved', { count: code.reserved })})` : ''}` },
         { label: t('configuration.payments.state'), html: (code) => activeNow(code) },
-        ...(allowed ? [{ label: t('configuration.actions'), html: (code) => actButton('edit', code.code, t('configuration.change'), code.code) }] : [])
-      ] })}`, { text: t('configuration.shop.codes_text'), action: newButton(allowed, 'create', t('configuration.shop.new_code')) });
+        ...(allowed || prices ? [{ label: t('configuration.actions'), html: (code) => (code.area === 'payment' ? prices : allowed) ? actButton('edit', code.code, t('configuration.change'), code.code) : '–' }] : [])
+      ] })}`, { text: t('configuration.shop.codes_text'), action: newButton(allowed || prices, 'create', t('configuration.shop.new_code')) });
       const fields = (variant, isNew) => {
         const [kind, area] = variant.split(':');
         const isMoney = kind === 'fixed' && area !== 'shop';
@@ -449,16 +491,16 @@
         const [kind, area] = variant.split(':');
         const isMoney = kind === 'fixed' && area !== 'shop';
         return {
-          path: `/api/admin/promotions/codes/${encodeURIComponent(known || code)}`, method: 'PUT',
+          path: `/api/admin/${isMoney || area === 'payment' ? 'payments' : 'promotions'}/codes/${encodeURIComponent(known || code)}`, method: 'PUT',
           body: { ...values, kind, area: area ? (isMoney || area === 'payment' ? 'payment' : 'shop') : null, currency: isMoney ? area : null, items: values.items?.length ? values.items : null, description: values.description || '' }
         };
       };
       wireActions(target, {
         create: async () => {
           const variant = await choose(t('configuration.shop.new_code'), t('configuration.shop.gives'), [
-            ['percent:shop', t('configuration.shop.variant.percent_shop')], ['fixed:shop', t('configuration.shop.variant.fixed_shop')], ['percent:payment', t('configuration.shop.variant.percent_payment')],
-            ...shop.limits.map(({ currency }) => [`fixed:${currency}`, t('configuration.shop.variant.fixed_payment', { currency })]),
-            ['dark_matter', t('configuration.shop.variant.dark_matter')], ['cosmetic', t('configuration.shop.variant.cosmetic')], ['booster', t('configuration.shop.variant.booster')]
+            ...(allowed ? [['percent:shop', t('configuration.shop.variant.percent_shop')], ['fixed:shop', t('configuration.shop.variant.fixed_shop')]] : []),
+            ...(prices ? [['percent:payment', t('configuration.shop.variant.percent_payment')], ...shop.limits.map(({ currency }) => [`fixed:${currency}`, t('configuration.shop.variant.fixed_payment', { currency })])] : []),
+            ...(allowed ? [['dark_matter', t('configuration.shop.variant.dark_matter')], ['cosmetic', t('configuration.shop.variant.cosmetic')], ['booster', t('configuration.shop.variant.booster')]] : [])
           ]);
           if (!variant) return;
           const now = Math.floor(Date.now() / 60000) * 60;
@@ -493,6 +535,7 @@
   function showSales(target) {
     return loadPanel(target, async () => ({ ...await readPromotions(), shop: can('payments:read') ? await readShop() : { items: [], packs: [] } }), ({ sales, cosmetics, shop }, seen, reload) => {
       const allowed = can('shop:config');
+      const prices = can('payments:prices');
       const price = (sale, amount) => sale.currency ? formatMoney(amount, sale.currency) : darkMatter(amount);
       target.innerHTML = section(t('configuration.shop.sales'), dataTable({ caption: t('configuration.shop.sales_caption'), rows: sales, empty: t('configuration.shop.no_sales'), columns: [
         { label: t('configuration.shop.item'), html: (sale) => `<code>${escapeHtml(sale.code)}</code><span class="row-note">${escapeHtml(t(`configuration.shop.sale_of.${sale.type}`))}</span>` },
@@ -500,8 +543,8 @@
         { label: t('configuration.shop.period'), value: (sale) => `${when(sale.startsAt)} – ${when(sale.endsAt)}` },
         { label: t('configuration.shop.sold'), number: true, value: (sale) => `${formatNumber(sale.sold)}${sale.stock ? ` / ${formatNumber(sale.stock)}` : ''}` },
         { label: t('configuration.payments.state'), html: (sale) => activeNow(sale) },
-        ...(allowed ? [{ label: t('configuration.actions'), html: (sale) => actButton('edit', sale.saleId, t('configuration.change'), sale.code) }] : [])
-      ] }), { text: t('configuration.shop.sales_text'), action: newButton(allowed, 'create', t('configuration.shop.new_sale')) });
+        ...(allowed || prices ? [{ label: t('configuration.actions'), html: (sale) => (sale.type === 'pack' ? prices : allowed) ? actButton('edit', sale.saleId, t('configuration.change'), sale.code) : '–' }] : [])
+      ] }), { text: t('configuration.shop.sales_text'), action: newButton(allowed || prices,'create', t('configuration.shop.new_sale')) });
       const fields = (currency) => [
         currency ? { name: 'price', label: t('configuration.payments.price_in', { currency }), type: 'units', digits: currencyDigits(currency), currency, min: 1, max: 99999999 } : { name: 'price', label: t('configuration.shop.price_dm'), type: 'whole', min: 1, max: 1000000 },
         { name: 'startsAt', label: t('configuration.starts'), type: 'time' },
@@ -511,9 +554,9 @@
       ];
       const pick = ({ price: amount, startsAt, endsAt, stock, active }) => ({ price: amount, startsAt, endsAt, stock: stock ?? null, active });
       const things = [
-        ...shop.items.map((item) => [`item:${item.code}:`, `${item.code} (${darkMatter(item.price)})`]),
-        ...cosmetics.filter((one) => one.price).map((one) => [`cosmetic:${one.code}:`, `${one.name} (${darkMatter(one.price)})`]),
-        ...shop.packs.flatMap((pack) => Object.entries(pack.prices).map(([currency, amount]) => [`pack:${pack.code}:${currency}`, `${pack.code} (${formatMoney(amount, currency)})`]))
+        ...(allowed ? shop.items : []).map((item) => [`item:${item.code}:`, `${item.code} (${darkMatter(item.price)})`]),
+        ...(allowed ? cosmetics : []).filter((one) => one.price).map((one) => [`cosmetic:${one.code}:`, `${one.name} (${darkMatter(one.price)})`]),
+        ...(prices ? shop.packs : []).flatMap((pack) => Object.entries(pack.prices).map(([currency, amount]) => [`pack:${pack.code}:${currency}`, `${pack.code} (${formatMoney(amount, currency)})`]))
       ];
       wireActions(target, {
         create: async () => {
@@ -523,14 +566,14 @@
           const now = Math.floor(Date.now() / 60000) * 60;
           return changeSomething({
             title: `${t('configuration.shop.new_sale')}: ${code}`, text: t('configuration.shop.regular', { price: things.find(([key]) => key === thing)[1] }), seen, command: true, reload, isNew: true, fields: fields(currency), values: { startsAt: now, endsAt: now + 7 * 86400, active: false },
-            request: (values) => ({ path: '/api/admin/promotions/sales', body: { type, code, currency: currency || null, ...values } })
+            request: (values) => ({ path: `/api/admin/${type === 'pack' ? 'payments' : 'promotions'}/sales`, body: { type, code, currency: currency || null, ...values } })
           });
         },
         edit: (id) => {
           const sale = sales.find((one) => String(one.saleId) === id);
           return changeSomething({
             title: `${t('configuration.shop.sale')}: ${sale.code}`, seen, command: true, reload, fields: fields(sale.currency), values: pick(sale),
-            request: (values) => ({ path: `/api/admin/promotions/sales/${id}`, method: 'PUT', body: { type: sale.type, code: sale.code, currency: sale.currency ?? null, ...values } }),
+            request: (values) => ({ path: `/api/admin/${sale.type === 'pack' ? 'payments' : 'promotions'}/sales/${id}`, method: 'PUT', body: { type: sale.type, code: sale.code, currency: sale.currency ?? null, ...values } }),
             current: async () => pick((await readPromotions()).sales.find((one) => String(one.saleId) === id))
           });
         }

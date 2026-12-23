@@ -67,6 +67,7 @@ const ABOUT_THE_APPROVER: &[&str] = &[
     "approval_done",
     "approval_expired",
     "own_account",
+    "own_household",
     "own_request",
     "permission_denied",
     "step_up_required",

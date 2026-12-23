@@ -174,6 +174,119 @@ const STAYS: &[(&str, &str)] = &[
     ),
 ];
 
+/// PRV-010: a name the person had before is found nowhere after the erasure,
+/// not even where others were told something.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_erasure_nothing_has_a_former_name() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    people(&client).await;
+    for admin in ADMINS {
+        db.grant_staff_role(admin, "superadmin").await;
+    }
+    client
+        .batch_execute(
+            "INSERT INTO household_declarations (user_id, universe_id, declared_name)
+             VALUES (701, 1, 'quillfeather'), (801, 1, 'quillfeather'), (801, 1, 'ravenscroft');
+             -- Told by the programs before step 293, with and without the event.
+             INSERT INTO notifications (user_id, notification_type_id, title, message, metadata)
+             SELECT 701, types.id, old.title, old.message, old.metadata::JSONB
+             FROM notification_types AS types, (VALUES
+                 ('New application', 'Quillfeather wants to join your alliance.', NULL),
+                 ('New member', 'Quillfeather joined your alliance.', '{}'),
+                 ('New application', 'Quillfeather wants to join your alliance.',
+                  '{\"event\": \"application_received\", \"tag\": \"RVN\"}'),
+                 ('Rank changed', 'Your rank is now officer.', NULL)
+             ) AS old (title, message, metadata)
+             WHERE types.type_name = 'alliance_membership'",
+        )
+        .await
+        .unwrap();
+    client
+        .batch_execute(include_str!(
+            "../../../database/sql/steps/293_notices_without_sentences.sql"
+        ))
+        .await
+        .unwrap();
+    let old: Vec<(Option<String>, Option<String>)> = client
+        .query(
+            "SELECT message, metadata->>'event' FROM notifications ORDER BY id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    let event = |name: &str| (None, Some(name.to_string()));
+    assert_eq!(
+        old,
+        [
+            event("application_received"),
+            event("invitation_accepted"),
+            event("application_received"),
+            // An old notice that names nobody stays readable.
+            (Some("Your rank is now officer.".to_string()), None),
+        ]
+    );
+
+    // The same is told today, and then the name changes twice.
+    client
+        .batch_execute(
+            "INSERT INTO alliances (id, name, tag, founder_id) VALUES (71, 'Heron', 'HRN', 701);
+             INSERT INTO alliance_members (alliance_id, user_id, rank) VALUES (71, 701, 'founder')
+             ON CONFLICT DO NOTHING;
+             UPDATE users SET alliance_id = 71 WHERE id = 701",
+        )
+        .await
+        .unwrap();
+    database
+        .apply_to_alliance(PERSON, 71, "Let me in")
+        .await
+        .unwrap();
+    let told: Vec<String> = client
+        .query(
+            "SELECT concat_ws(' ', user_id, title IS NULL, metadata) FROM notifications
+             WHERE metadata->>'allianceId' = '71'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(told.len(), 1, "the founder was told: {told:?}");
+    for name in ["Marrowgate", "Thistlewick"] {
+        client
+            .execute(
+                "UPDATE users SET username = $1 WHERE id = $2",
+                &[&name, &PERSON],
+            )
+            .await
+            .unwrap();
+    }
+    let declared: Vec<String> = client
+        .query(
+            "SELECT user_id || ' ' || declared_name FROM household_declarations ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        declared,
+        ["701 thistlewick", "801 ravenscroft", "801 thistlewick"],
+        "a declaration follows the name"
+    );
+
+    erase(&database, &client, PERSON).await;
+    let left = search(&client, &["Quillfeather", "Marrowgate", "Thistlewick"]).await;
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn after_an_erasure_nothing_names_the_person() {
     let site = filled().await;

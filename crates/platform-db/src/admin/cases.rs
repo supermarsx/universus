@@ -121,8 +121,6 @@ pub(super) async fn warn(
         work.transaction,
         user_id,
         "warning",
-        "You received a warning",
-        work.reason,
         json!({"reason": work.reason}),
     )
     .await?;
@@ -291,12 +289,6 @@ pub(super) async fn decide(
             work.transaction,
             reporter.get("reporter_id"),
             "report_decided",
-            "Your report was reviewed",
-            if acted {
-                "Thank you. We took action."
-            } else {
-                "Thank you. We found no breach of the rules."
-            },
             json!({"caseId": case_id, "actionTaken": acted}),
         )
         .await?;

@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{authorize, policy_of, AdminPolicy, RoutePolicy};
 use crate::state::AppState;
 
+const DECISIONS: &str = "/api/admin/privacy/requests/:request_id/decisions";
+const OWN_REQUEST: &str = "privacy_own_request";
+
 pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new(
         "GET",
@@ -34,7 +37,7 @@ pub const POLICIES: &[RoutePolicy] = &[
     ),
     RoutePolicy::new(
         "POST",
-        "/api/admin/privacy/requests/:request_id/decisions",
+        DECISIONS,
         AdminPolicy::destructive(Permission::PrivacyManage),
     ),
     RoutePolicy::new(
@@ -317,7 +320,20 @@ async fn record_decision(
         .await
     {
         Ok(request) => success(&request_payload(&request)),
-        Err(error_value) => repository_error(error_value),
+        Err(error_value) => {
+            if error_value == PrivacyError::OwnRequest {
+                // Refused either way, also when it cannot be recorded.
+                let path = DECISIONS.replace(":request_id", &request_id.to_string());
+                if let Err(cause) = state
+                    .database
+                    .record_staff_refusal(&admin.actor, DECISIONS, &path, OWN_REQUEST)
+                    .await
+                {
+                    tracing::error!(%cause, request_id, "a refused privacy decision was not recorded");
+                }
+            }
+            repository_error(error_value)
+        }
     }
 }
 
@@ -765,6 +781,7 @@ fn repository_error(error_value: PrivacyError) -> Response {
         PrivacyError::InvalidInput(_) => error(StatusCode::BAD_REQUEST, "privacy_input_invalid"),
         PrivacyError::NotFound => error(StatusCode::NOT_FOUND, "privacy_request_not_found"),
         PrivacyError::Forbidden => error(StatusCode::FORBIDDEN, "privacy_admin_forbidden"),
+        PrivacyError::OwnRequest => error(StatusCode::FORBIDDEN, OWN_REQUEST),
         PrivacyError::Conflict(LAST_SUPERADMIN_PRIVACY_CONFLICT) => {
             error(StatusCode::CONFLICT, "last_superadmin")
         }

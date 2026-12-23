@@ -101,7 +101,9 @@ async function open(page, { path: address, cookie }, scripts) {
   page.held.length = 0;
   page.scripts = scripts;
   await page.cdp('Page.navigate', { url: BASE + address });
-  const ready = scripts === 'hold' ? "document.readyState==='interactive'" : "document.readyState==='complete'";
+  // Nothing is drawn before the style sheet is there, and the first request for
+  // one on the admin site waits until all files are packed.
+  const ready = scripts === 'hold' ? "document.readyState==='interactive'&&document.styleSheets.length>0" : "document.readyState==='complete'";
   return page.until(`location.href!=='about:blank'&&${ready}`);
 }
 

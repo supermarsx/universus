@@ -361,7 +361,11 @@ async fn erase_account(
         .await
         .map_err(database_error)?;
     transaction
-        .query_one("SELECT set_config('app.staff_audited', 'yes', TRUE)", &[])
+        .query_one(
+            "SELECT set_config('app.staff_audited', 'yes', TRUE),
+                    set_config('app.privacy_erasing', $1::INTEGER::TEXT, TRUE)",
+            &[&user_id],
+        )
         .await
         .map_err(database_error)?;
 
@@ -371,8 +375,6 @@ async fn erase_account(
         .await
         .map_err(database_error)?
         .get::<_, i64>(0) as u64;
-    result.personal_content_deleted +=
-        forget_name_in_notices(transaction, user_id, &username).await?;
     // Before the account itself, because some conditions compare with its name.
     for table in DATA_INVENTORY {
         for statement in table.erase_sql() {
@@ -588,26 +590,6 @@ async fn end_other_requests(
         cancel_active_jobs(transaction, id, universe_id, user_id, "account_erased").await?;
     }
     Ok(())
-}
-
-/// Notices of the alliance begin with the name of who applied or joined.
-async fn forget_name_in_notices(
-    transaction: &Transaction<'_>,
-    user_id: i32,
-    username: &str,
-) -> Result<u64, PrivacyError> {
-    transaction
-        .execute(
-            "UPDATE notifications
-             SET message = 'Deleted player' || substr(message, char_length($2::TEXT) + 1)
-             WHERE user_id <> $1
-               AND notification_type_id IN (
-                    SELECT id FROM notification_types WHERE type_name LIKE 'alliance%')
-               AND starts_with(message, $2::TEXT || ' ')",
-            &[&user_id, &username],
-        )
-        .await
-        .map_err(database_error)
 }
 
 /// Deletes the confirmed addresses and ends what waits to be sent.

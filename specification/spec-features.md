@@ -53,6 +53,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **NOT-005** [D12, OLD] Browser alerts and sound start off and are requested only when the player switches them on.
 - **NOT-006** [PLAN] Email and SMS follow DLV-001 to DLV-010.
 - **NOT-007** [NEW] Ten or more notifications of one type within a minute are shown as one summary.
+- **NOT-008** [NEW] A notification is stored as an event and its values, never as a sentence. The page, the email and the SMS write the text when it is read, in the language of the reader; a live message says only that there is something new. Only what a person has written, such as an announcement, is stored as text. Notifications from before keep their text.
 
 ## 5. Email and SMS delivery
 
@@ -92,7 +93,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons, each for one universe and one score category. The rule is the score won since the start (the default) or the score at the end; rewards are Dark Matter by rank, in up to 10 steps down to rank 1,000 with at most 50,000 each. A season lasts at most 366 days and can be cancelled. (The rules are `NEW`.) A season whose dates have passed is closed and is not shown as running.
 - **ACH-009** [NEW] When a season ends, its ranking is frozen and rewards are paid once. An erased player keeps the place without a name. After a universe merge a season goes on in the target universe.
 - **ACH-010** [CODE] Initial catalogue: the table below. Every entry must have a test that earns it.
-- **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned.
+- **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned. An achievement, a badge or a reward given by staff follows ACT-020 and ACT-021. (The last sentence is `NEW`.)
 - **ACH-012** [NEW] "Secret expedition" had no trigger. It is earned by completing an expedition with a hold time of 48 hours, the longest there is.
 - **ACH-013** [PLAN] Names and descriptions are translated.
 - **ACH-014** [NEW] When an entry is added, past stored events within the retention period count towards it.
@@ -174,7 +175,7 @@ Tax, invoices, consumer refund rights, permitted countries and minimum age need 
 - **PAY-016** [OLD, NEW] Purchase limits per day and month are settings, and an order above a set amount waits for staff review. Defaults: 100 US dollars in 24 hours, 500 in 30 days, review above 100. An order counts as long as it can still be paid. A checkout page is valid for 2 hours. If a late payment arrives after its code or sale piece was given back, it is credited at the regular price and marked for staff.
 - **PAY-017** [PLAN] No secret, card number or full gateway response appears in logs, errors or audit.
 - **PAY-018** [PLAN] For each gateway, pay, fail, cancel, refund and dispute must pass against a local fake. Live checks need the user's sandbox accounts and are reported as not done until then.
-- **PAY-019** [CODE] Initial packs in US dollars: 500 for 2.99, 2,500 for 9.99, 6,500 for 19.99, 15,000 for 39.99. Prices are editable per currency.
+- **PAY-019** [CODE] Initial packs in US dollars: 500 for 2.99, 2,500 for 9.99, 6,500 for 19.99, 15,000 for 39.99. Prices are editable per currency, by finance and superadmin only (ACT-022).
 - **PAY-020** [OPEN-D, NEW] The buyer sees the seller, the full price with tax, the terms and the consent to immediate delivery before paying, and gets a receipt by email. The wording needs legal advice.
 
 ## 10. Premium effects

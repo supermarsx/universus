@@ -158,6 +158,7 @@ async fn waiting(
             "deadMessages": waiting.dead_messages,
             "mcpApprovals": waiting.mcp_approvals,
             "otherApprovers": waiting.other_approvers,
+            "grants": waiting.grants,
             "view": waiting.view.map(|view| json!({
                 "viewId": view.id,
                 "playerId": view.player_id,

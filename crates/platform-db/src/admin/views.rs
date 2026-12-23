@@ -116,8 +116,6 @@ async fn tell(
         transaction,
         row.get("user_id"),
         "account_viewed",
-        "The staff looked at your account",
-        &format!("Nothing could be changed, and your messages stayed hidden. Reason: {reason}"),
         json!({"reason": reason, "startedAtUnix": row.get::<_, i64>("started_at"),
                "endedAtUnix": row.get::<_, i64>("ended_at")}),
     )

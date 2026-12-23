@@ -323,6 +323,19 @@ impl Database {
         validate_reason_code(&input.reason_code)?;
         let mut client = self.pool.get().await.map_err(database_error)?;
         let transaction = client.transaction().await.map_err(database_error)?;
+        // Before anything else, so that the answer is the same in every state.
+        if transaction
+            .query_opt(
+                "SELECT 1 FROM gdpr_requests
+                 WHERE id = $1 AND universe_id = $2 AND user_id = $3",
+                &[&input.request_id, &input.universe_id, &input.admin_user_id],
+            )
+            .await
+            .map_err(database_error)?
+            .is_some()
+        {
+            return Err(PrivacyError::OwnRequest);
+        }
         set_actor(
             &transaction,
             "admin",

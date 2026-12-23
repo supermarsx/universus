@@ -330,8 +330,6 @@ impl Database {
             Notice {
                 user_id: invited,
                 kind: "joint_attack_invitation",
-                title: "Invitation to a joint attack",
-                message: "An ally asks you to join an attack.",
                 priority: 3,
                 subject: NoticeSubject::JointAttack(group_id),
                 metadata: serde_json::json!({

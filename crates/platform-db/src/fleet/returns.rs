@@ -249,8 +249,6 @@ pub(crate) async fn restore_returning_fleet(
         Notice {
             user_id: mission.user_id,
             kind: "fleet_returned",
-            title: "Fleet returned",
-            message: "Your fleet has returned.",
             priority: 2,
             subject: NoticeSubject::Fleet(mission.id),
             metadata: serde_json::json!({

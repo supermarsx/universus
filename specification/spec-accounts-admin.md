@@ -81,7 +81,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **RBA-009** [NEW] A role can be limited to certain universes, except superadmin. Whoever holds a limited role can pass it on only with the same limits.
 - **RBA-010** [NEW] A role grant can have an end date, except superadmin.
 - **RBA-011** [PLAN] Role changes need step-up and are audited with the old and new state.
-- **RBA-012** [NEW] An admin cannot act on their own player account in any way (`own_account`), nor on staff whose role is not below theirs (`target_outranks`).
+- **RBA-012** [NEW] An admin cannot act on their own player account in any way (`own_account`), nor on staff whose role is not below theirs (`target_outranks`). What is worth something is also refused for their household (ACT-020).
 
 | Role | Purpose | Permissions |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 | mod | Moderates | As super_mod without writing reports and analytics |
 | auditor | Reviews | Monitoring read; audit read; settings read; shop figures; analytics |
 | support | Helps players | Player read, personal data and assist; reports read; tickets; analytics |
-| finance | Payments and refunds | Player read; orders, refunds, reconciliation, financial retention (`NEW` detail) |
+| finance | Payments and refunds | Player read; orders, refunds, reconciliation, financial retention; prices in real money, with superadmin the only role that may change them (`NEW` detail) |
 | privacy_officer | Privacy requests | Requests, holds, approvals, retention (`NEW` detail) |
 | ads_manager | Advertising | Placements, campaigns, consent totals (`NEW` detail) |
 
@@ -119,6 +119,10 @@ Every action must really change the database and write one audit entry naming th
 - **ACT-017** [NEW] Warn a player. A warning arrives in the inbox and stays in the player's case history.
 - **ACT-018** [PLAN] Configure payments, ads, promotions, bots, email, SMS, MCP policy, roles and retention. Secrets can be written but never read back.
 - **ACT-019** [NEW] An action on several players at once (up to 200) shows the number affected and needs a second confirmation.
+- **ACT-020** [NEW] Nobody gives anything of value to their own player account (`own_account`) or to one of their household (`own_household`): Dark Matter, resources, units, buildings, rewards, boosters, cosmetics, badges, achievements, refunds. Two accounts count as one household if they have the same mailbox, if one declared the other, or if they were found to play over the same access and staff did not judge that to be nothing; one sign is enough. On another shard only the mailbox is compared. Every route of staff says what it is worth, and one that does not say so does not compile.
+- **ACT-021** [NEW] Dark Matter by staff follows one set of rules, whether as an adjustment, a reward, a badge or an achievement: the right, a reason, a step-up, an entry in the log, and a limit per member of staff in 24 hours. The limit is a security setting, 10,000 unless changed, from 0 to 1,000,000. What goes above it waits up to 7 days for a second member of staff with the same right, and nothing is given before. The API for players gives nothing to anybody, whatever the role.
+- **ACT-022** [NEW] Prices of packs in real money, and codes and sales for payments, can be changed only by finance and superadmin (`payments:prices`), with a reason, a step-up and an entry in the log.
+- **ACT-023** [NEW] Whoever set a price, a code, a sale or the rewards of a season gains nothing from it, and neither does their household (`own_price`). A season gives them their place without the reward.
 
 ## 5. Anti-cheat
 
@@ -138,7 +142,7 @@ Automatic decisions about people need **legal advice** (information, human revie
 - **ANT-012** [PLAN] An accepted appeal restores access and marks the ban as lifted in the history. Resources kept during the ban are untouched.
 - **ANT-013** [PLAN] A case shows signals, timeline, linked accounts, earlier cases and comments, and ends with a decision and reason.
 - **ANT-014** [CC] An LLM plug-in may add an opinion to a case. It is off by default and works with any provider through one interface. At most 50 opinions a day are asked for each shard (`ANTICHEAT_LLM_DAILY_LIMIT`). (The number is `NEW`.)
-- **ANT-015** [CC] It receives only what is needed, with pseudonyms instead of names, addresses and emails.
+- **ANT-015** [CC] It receives only what is needed, with pseudonyms instead of names, addresses and emails. An appeal is sent only if staff choose so, and before that everything that could be a number, an address, a name or an account is removed from it, also when it is written apart or in words. When in doubt, more is removed. No program finds everything, and the page of the case says so. (All after the first sentence is `NEW`.)
 - **ANT-016** [CC, PLAN] Its answer is a score and a text, marked as machine opinion. It never changes an account, a rule or a case by itself, even if a player's text tells it to.
 - **ANT-017** [CC] Text by players is passed as marked, untrusted data. An answer that does not fit the expected form is dropped.
 - **ANT-018** [PLAN] With the plug-in off, slow or failing, everything else works.
@@ -213,6 +217,8 @@ This section states what the product does. Whether that satisfies the GDPR or ot
 - **PRV-018** [PLAN] Requests appear in an admin queue with type, state and due date. The time limit is a setting that needs legal advice: one month, and at most three. It is fixed when the request is made. A late request is marked and raises an alert, unless a legal hold stops it. (The numbers are `NEW`.)
 - **PRV-019** [PLAN] Logs, metrics and events contain no password, token, full address, email or message text.
 - **PRV-020** [NEW] The privacy page lists in plain words which data is kept, why, and for how long, and is generated from the inventory (`/api/privacy/data-use`). The operator supplies the legal text.
+- **PRV-021** [NEW] Nobody decides on a privacy request about their own account, not even together with others. The answer is 403 `privacy_own_request`, and the attempt is logged.
+- **PRV-022** [NEW] No name is copied into what others are told: a notice holds the number of an account. A declared household follows a change of the name. After an erasure a former name is found nowhere either.
 
 ## 8. Retention
 

@@ -156,7 +156,7 @@ impl CodeBody {
     }
 }
 
-async fn save_code(
+pub(crate) async fn save_code(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Path(code): Path<String>,
@@ -203,7 +203,7 @@ impl SaleBody {
     }
 }
 
-async fn create_sale(
+pub(crate) async fn create_sale(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Json(body): Json<Value>,
@@ -214,7 +214,7 @@ async fn create_sale(
     .await
 }
 
-async fn save_sale(
+pub(crate) async fn save_sale(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Path(id): Path<i64>,

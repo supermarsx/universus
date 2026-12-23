@@ -34,8 +34,6 @@ pub(crate) async fn resolve_espionage(
         Notice {
             user_id: target.owner_id,
             kind: "espionage_detected",
-            title: "Foreign espionage detected",
-            message: "Another player's espionage probes were near your position.",
             priority: 3,
             subject: NoticeSubject::Fleet(mission.id),
             metadata: serde_json::json!({
@@ -57,8 +55,6 @@ pub(crate) async fn resolve_espionage(
             Notice {
                 user_id: mission.user_id,
                 kind: "espionage_report",
-                title: "Espionage probes lost",
-                message: "Your probes were destroyed before they could report.",
                 priority: 3,
                 subject: NoticeSubject::Fleet(mission.id),
                 metadata: serde_json::json!({
@@ -91,8 +87,6 @@ pub(crate) async fn resolve_espionage(
         Notice {
             user_id: mission.user_id,
             kind: "espionage_report",
-            title: "Espionage report",
-            message: "Your probes have sent a report.",
             priority: 2,
             subject: NoticeSubject::EspionageReport(report_id),
             metadata: serde_json::json!({

@@ -319,13 +319,10 @@ impl Database {
         // No name in it: it would outlive the erasure of the sender's account.
         let notice = NotificationInput {
             reference: Some(("message", row.get("id"))),
-            metadata: Some(serde_json::json!({ "fromUserId": sender_id })),
-            ..NotificationInput::new(
-                recipient_id,
-                "private_message",
-                "New message",
-                "A player wrote to you.",
-            )
+            metadata: Some(
+                serde_json::json!({ "event": "private_message", "fromUserId": sender_id }),
+            ),
+            ..NotificationInput::of(recipient_id, "private_message")
         };
         notify(&transaction, &notice).await?;
         transaction.commit().await?;

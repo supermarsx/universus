@@ -61,6 +61,7 @@ const ERASED: &[&str] = &[
     "premium_purchases",
     "promotion_attempts",
     "score_check_differences",
+    "staff_prices",
 ];
 
 /// Stays under the number of the emptied account: financial records, and what
@@ -75,6 +76,7 @@ const KEPT: &[&str] = &[
     "payment_orders",
     "payment_refunds",
     "shop_discount_uses",
+    "staff_grants",
 ];
 
 /// Belongs to nobody in particular.
@@ -199,6 +201,10 @@ fn offers_and_ads(universe: i64, own: i32) -> String {
     format!(
         "INSERT INTO gameplay_commands (user_id, command_id, universe_id, fingerprint, answer)
          VALUES ({own}, 'build-{own}', {universe}, sha256('x'), '{{}}');
+         INSERT INTO staff_grants (requested_by, universe_id, player_id, action, permission,
+                                   dark_matter, reason, status)
+         VALUES (900000, {universe}, {own}, 'player.dark_matter', 'payments:refund', 5, 'x', 'done');
+         INSERT INTO staff_prices (kind, thing, staff_id) VALUES ('pack', 'dm-500', {own});
          INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, worn)
          VALUES ({own}, 'comet-avatar', 'avatar', 'purchase', TRUE);
          INSERT INTO matrix_progress (user_id, source, points) VALUES ({own}, 'visit', 10);

@@ -51,6 +51,8 @@ pub struct StaffWaiting {
     pub mcp_approvals: Option<i64>,
     /// How many others may approve those. With none, own requests only expire.
     pub other_approvers: Option<i64>,
+    /// Dark Matter that others want to give and this person may decide on.
+    pub grants: Option<i64>,
     /// Their own look at the game of a player that is still open.
     pub view: Option<RunningStaffView>,
 }
@@ -239,6 +241,7 @@ impl Database {
         let refunds = scope(Permission::GameResources);
         let mail = access.scope(Permission::MonitoringRead).is_some();
         let approvals = scope(Permission::McpApprove);
+        let grants = scope(super::grants::DECIDE);
         let client = self.pool.get().await?;
         let row = client
             .query_one(
@@ -292,7 +295,11 @@ impl Database {
                           AND ($12::BIGINT[] IS NULL OR universe_id = ANY($12))) END AS approvals,
                     CASE WHEN $11 THEN (SELECT COUNT(DISTINCT user_id) FROM staff_role_grants
                         WHERE user_id <> $13 AND staff_can(user_id, $4, 'mcp:approve')
-                        ) END AS other_approvers",
+                        ) END AS other_approvers,
+                    CASE WHEN $14 THEN (SELECT COUNT(*) FROM staff_grants
+                        WHERE status = 'waiting' AND requested_by <> $13
+                          AND created_at > now() - make_interval(days => $16)
+                          AND ($15::BIGINT[] IS NULL OR universe_id = ANY($15))) END AS grants",
                 &[
                     &reports.0,
                     &reports.1,
@@ -307,6 +314,9 @@ impl Database {
                     &approvals.0,
                     &approvals.1,
                     &access.user_id,
+                    &grants.0,
+                    &grants.1,
+                    &super::grants::WAITING_DAYS,
                 ],
             )
             .await?;
@@ -333,6 +343,7 @@ impl Database {
             dead_messages: row.get("dead"),
             mcp_approvals: row.get("approvals"),
             other_approvers: row.get("other_approvers"),
+            grants: row.get("grants"),
             view: view.map(|row| RunningStaffView {
                 id: row.get("id"),
                 player_id: row.get("user_id"),

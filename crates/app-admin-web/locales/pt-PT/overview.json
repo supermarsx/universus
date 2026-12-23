@@ -20,6 +20,11 @@
     "many": "de pedidos de privacidade para decidir",
     "other": "pedidos de privacidade para decidir"
   },
+  "overview.waiting.grants": {
+    "one": "oferta de Matéria Negra para aprovar",
+    "many": "de ofertas de Matéria Negra para aprovar",
+    "other": "ofertas de Matéria Negra para aprovar"
+  },
   "overview.waiting.approvals": {
     "one": "alteração para aprovar",
     "many": "de alterações para aprovar",

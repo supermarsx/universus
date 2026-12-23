@@ -37,22 +37,10 @@ pub(crate) async fn resolve_colonization(
         .await
         .map_err(db_error_text)?;
     if !row.get::<_, bool>("on_map") {
-        return refuse(
-            transaction,
-            mission,
-            "outside_map",
-            "The position is outside the known universe. Your fleet is returning.",
-        )
-        .await;
+        return refuse(transaction, mission, "outside_map").await;
     }
     if row.get::<_, i64>("planets") >= planet_limit(row.get("astrophysics")) {
-        return refuse(
-            transaction,
-            mission,
-            "planet_limit",
-            "You cannot own more planets yet. Your fleet is returning.",
-        )
-        .await;
+        return refuse(transaction, mission, "planet_limit").await;
     }
     let created = transaction
         .query_opt(
@@ -80,13 +68,7 @@ pub(crate) async fn resolve_colonization(
         .await
         .map_err(db_error_text)?;
     let Some(created) = created else {
-        return refuse(
-            transaction,
-            mission,
-            "position_taken",
-            "The position is already settled. Your fleet is returning.",
-        )
-        .await;
+        return refuse(transaction, mission, "position_taken").await;
     };
     let planet_id = created.get::<_, i32>("id");
     transaction
@@ -101,8 +83,6 @@ pub(crate) async fn resolve_colonization(
     notify_fleet_owner(
         transaction,
         mission,
-        "Colony founded",
-        "Your colony ship has founded a new colony.",
         "colony_founded",
         serde_json::json!({"planetId": planet_id}),
     )
@@ -124,13 +104,10 @@ async fn refuse(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
     reason: &str,
-    message: &str,
 ) -> DbResult<ArrivalDisposition> {
     notify_fleet_owner(
         transaction,
         mission,
-        "Colony not founded",
-        message,
         "colony_refused",
         serde_json::json!({"reason": reason}),
     )

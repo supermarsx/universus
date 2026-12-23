@@ -54,6 +54,8 @@ async function fill(values, on = page) {
 }
 /** Gives the reason and saves. Resolves to the text of the dialog if it stays. */
 async function save(on = page) {
+  // Another dialog may still be open while this one is being made.
+  await on.until("!!document.querySelector('#edit-reason')");
   const isCode = await on.js("document.querySelector('#edit-reason').tagName==='SELECT'");
   if (isCode) check('no reason is chosen beforehand', await on.js("document.querySelector('#edit-reason').value") === '');
   await on.set('#edit-reason', isCode ? 'policy_change' : REASON);
@@ -451,7 +453,17 @@ await part('shop', async () => {
   await page.look('shop-code-new');
   const code = `GIFT-${RUN.toUpperCase()}`;
   check('shop: a new code is off until somebody says so', await page.js("!document.querySelector('#edit-active').checked"));
-  await fill({ code, amount: '77', active: true });
+  // Without an end to its uses it could give any amount (ACT-021).
+  await fill({ code: `ANY-${RUN.toUpperCase()}`, amount: '77', active: true });
+  await save();
+  check('shop: a code for any number of players waits for a second person', await page.has('It happens once somebody else approves it') && await one(`SELECT COUNT(*) FROM promotion_codes WHERE code = 'ANY-${RUN.toUpperCase()}'`) === '0', await page.text());
+  await show('shop', 'codes');
+  await act('create');
+  await page.until("!!document.querySelector('#choose-key')");
+  await page.set('#choose-key', 'dark_matter');
+  await page.click('dialog button[type=submit]');
+  await page.until("!!document.querySelector('#edit-code')");
+  await fill({ code, amount: '77', maxUses: '10', active: true });
   check('shop: code created', await save() === '');
   const balance = (await shop()).balance;
   const redeem = () => game('POST', '/api/shop-enhanced/promotions/redeem', { commandId: randomUUID(), promoCode: code });

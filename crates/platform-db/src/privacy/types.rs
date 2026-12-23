@@ -479,6 +479,8 @@ pub enum PrivacyError {
     InvalidInput(&'static str),
     NotFound,
     Forbidden,
+    /// Staff decide on requests of others only.
+    OwnRequest,
     Conflict(&'static str),
     CoolingOff,
     LegalHold,
@@ -493,6 +495,7 @@ impl fmt::Display for PrivacyError {
             Self::InvalidInput(message) => write!(formatter, "invalid privacy input: {message}"),
             Self::NotFound => formatter.write_str("privacy record was not found"),
             Self::Forbidden => formatter.write_str("privacy operation is forbidden"),
+            Self::OwnRequest => formatter.write_str("staff cannot decide their own request"),
             Self::Conflict(message) => write!(formatter, "privacy conflict: {message}"),
             Self::CoolingOff => formatter.write_str("privacy cooling-off period has not elapsed"),
             Self::LegalHold => formatter.write_str("privacy request is under legal hold"),

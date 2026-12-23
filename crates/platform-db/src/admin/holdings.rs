@@ -93,11 +93,6 @@ pub(super) async fn adjust_resources(
         work.transaction,
         owner,
         "resources_adjusted",
-        "Your resources were adjusted",
-        &format!(
-            "Metal {:+}, crystal {:+}, deuterium {:+}. Reason: {}",
-            change[0], change[1], change[2], work.reason
-        ),
         json!({"place": describe(place), "metal": change[0], "crystal": change[1],
                "deuterium": change[2], "reason": work.reason}),
     )
@@ -202,8 +197,6 @@ pub(super) async fn adjust_units(
         work.transaction,
         owner,
         "units_adjusted",
-        "Your units were adjusted",
-        &format!("Reason: {}", work.reason),
         json!({"place": describe(place), "units": facts, "reason": work.reason}),
     )
     .await?;
@@ -328,8 +321,6 @@ pub(super) async fn set_building(
         work.transaction,
         owner,
         "building_adjusted",
-        "A building was changed",
-        &format!("Reason: {}", work.reason),
         json!({"place": describe(place), "building": known.key(), "from": old, "to": level,
                "reason": work.reason}),
     )
@@ -380,8 +371,6 @@ pub(super) async fn adjust_dark_matter(
         work.transaction,
         user_id,
         "dark_matter_adjusted",
-        "Your Dark Matter was adjusted",
-        &format!("{amount:+}. Reason: {}", work.reason),
         json!({"amount": amount, "balance": after, "reason": work.reason}),
     )
     .await?;

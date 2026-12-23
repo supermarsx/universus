@@ -322,6 +322,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | NOT-005 | `db/notifications::preferences_decide_what_is_stored` (part) |
 | NOT-006 | `mail/delivery::notices_need_consent_and_one_click_ends_them_but_not_security_mail`, `mail/delivery::sms_needs_a_verified_number_and_stays_within_its_limits` |
 | NOT-007 | `mail/delivery::a_flood_of_notices_becomes_one_message`, `crates/app-web-frontend/tests/client/social.test.mjs` |
+| NOT-008 | `dbsrc/notifications::every_event_has_a_title_in_every_language`, `dbsrc/notifications::only_words_of_a_person_are_stored_as_text`, `db/privacy_coverage::after_an_erasure_nothing_has_a_former_name`, `crates/app-web-frontend/tests/client/social.test.mjs` |
 | DLV-001 | `mail/delivery::trouble_with_the_outbox_never_costs_the_notification`, `db/notifications::notify_belongs_to_the_transaction_of_its_caller` |
 | DLV-002 | `mail/delivery::two_services_and_a_crash_do_not_send_twice` |
 | DLV-003 | `mail/delivery::a_slow_provider_holds_up_nobody_else` |
@@ -610,6 +611,10 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACT-017 | `adm/admin::act_010_two_moderators_cannot_decide_the_same_case` (part) |
 | ACT-018 | `adm/platform::a_change_never_overwrites_a_later_one_unseen` (part) |
 | ACT-019 | `adm/admin::act_019_several_players_need_a_second_confirmation` |
+| ACT-020 | `adm/value::nobody_gives_anything_to_themselves_or_their_household`, `adm/value::every_route_that_changes_something_says_what_it_is_worth` |
+| ACT-021 | `adm/value::dark_matter_above_the_limit_waits_for_somebody_else`, `adm/value::the_limit_holds_for_requests_at_the_same_moment`, `crates/app-api-gateway/tests/authorization_matrix.rs::staff_give_nothing_through_the_player_api` |
+| ACT-022 | `adm/value::prices_in_real_money_are_for_finance_and_superadmins` |
+| ACT-023 | `adm/value::nobody_gains_from_a_price_they_set` |
 
 ## Anti-cheat, assistants
 
@@ -629,7 +634,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ANT-012 | `sch/anticheat::gifts_day_after_day_end_in_one_ban_and_an_appeal_ends_that` |
 | ANT-013 | `adm/anticheat::a_case_shows_everything_and_an_appeal_gives_access_back` |
 | ANT-014 | `adm/anticheat::without_the_model_everything_else_works`, `crates/adapter-provider-llm/tests/providers.rs::both_formats_send_the_facts_and_read_the_opinion` |
-| ANT-015 | `adm/anticheat::whatever_the_model_says_no_account_changes` |
+| ANT-015 | `adm/anticheat::whatever_the_model_says_no_account_changes`, `crates/game-antiabuse/src/facts.rs::numbers_are_removed_however_they_are_written`, `crates/game-antiabuse/src/facts.rs::addresses_are_removed_however_they_are_written`, `crates/game-antiabuse/src/facts.rs::names_are_removed_however_they_are_written` |
 | ANT-016 | `adm/anticheat::whatever_the_model_says_no_account_changes` |
 | ANT-017 | `adm/anticheat::whatever_the_model_says_no_account_changes` |
 | ANT-018 | `adm/anticheat::without_the_model_everything_else_works` |
@@ -682,6 +687,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PRV-018 | `db/privacy::requests_have_a_due_date_and_say_when_it_is_past` |
 | PRV-019 | `crates/platform-observability/src/redact.rs::secrets_and_addresses_are_hidden_and_the_rest_stays`, `scripts/test/logs-without-secrets.mjs` |
 | PRV-020 | `site/lib::the_privacy_page_knows_the_period_of_the_backups` (part) |
+| PRV-021 | `adm/privacy_admin::privacy_admin_requires_live_tenant_admin_and_preserves_dual_control` |
+| PRV-022 | `db/privacy_coverage::after_an_erasure_nothing_has_a_former_name` |
 | RET-001 | `db/retention::records_go_after_six_months_and_held_ones_stay` |
 | RET-002 | `db/retention::records_go_after_six_months_and_held_ones_stay` |
 | RET-003 | `db/privacy::evidence_of_new_requests_is_kept_for_the_configured_months`, `db/privacy::an_existing_database_keeps_its_evidence_and_can_hold_again` |
@@ -769,6 +776,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SEC-012 | `crates/platform-testkit/tests/loopback.rs::no_source_listens_on_all_addresses`, `pages/listens::nobody_else_reaches_a_service_outside_of_a_container` (part: the published ports were read in `docker-compose.yml`) |
 | SEC-013 | `crates/platform-auth/tests/deployment_contract.rs::services_run_without_root_and_without_privileges` |
 | SEC-014 | `scripts/test/check-dependencies.test.mjs`; CI calls it and the check |
+| SEC-015 | `tests/player-text/run.mjs`, `crates/platform-messages/src/email.rs::no_mail_has_markup_of_a_player` |
 | WRK-001 | `sch/two_shards::a_stale_worker_records_nothing` |
 | WRK-002 | `adm/deliveries::staff_see_dead_messages_and_queue_each_again_once` (part) |
 | WRK-003 | `sch/two_shards::fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan` |

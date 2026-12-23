@@ -73,4 +73,8 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Refund a purchase.** Payments, the order, "Refund". The Dark Matter goes back; if it was spent, the account owes it. Change a balance by hand only when the payment page shows no order for it.
 
+**Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for a colleague with the same right: Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
+
+**Change a price in real money.** Only finance and superadmin can. Whoever set a price cannot buy for it, and neither can their household.
+
 **Try a cheating rule.** Put it on trial, wait some days, and read what it would have done. Rules about gifts, trades and arranged battles can never ban by themselves.

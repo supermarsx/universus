@@ -38,6 +38,8 @@ pub enum StaffError {
     AddressNotAllowed,
     /// Staff do not act on their own player account or their own rights.
     OwnAccount,
+    /// Nor do they give anything to somebody who lives with them.
+    OwnHousehold,
     /// The target is staff of the same or a higher rank.
     Outranked,
     /// The role contains something the person granting it does not hold.
@@ -62,6 +64,7 @@ impl StaffError {
             | Self::StepUpRequired
             | Self::AddressNotAllowed
             | Self::OwnAccount
+            | Self::OwnHousehold
             | Self::Outranked
             | Self::Escalation => 403,
             Self::NotFound => 404,
@@ -78,6 +81,7 @@ impl StaffError {
             Self::StepUpRequired => "step_up_required",
             Self::AddressNotAllowed => "address_not_allowed",
             Self::OwnAccount => "own_account",
+            Self::OwnHousehold => "own_household",
             Self::Outranked => "target_outranks",
             Self::Escalation => "permission_not_held",
             Self::LastSuperadmin => "last_superadmin",

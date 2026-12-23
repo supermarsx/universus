@@ -11,6 +11,7 @@
     ['appeals', 'overview.waiting.appeals', '/appeals', 'warn'],
     ['privacyRequests', 'overview.waiting.privacy', '/privacy', 'warn'],
     ['mcpApprovals', 'overview.waiting.approvals', '/approvals', 'warn'],
+    ['grants', 'overview.waiting.grants', '/payments?tab=given', 'warn'],
     ['fleetsStuck', 'overview.problem.fleets_stuck', '/repairs', 'danger'],
     ['refundsOwed', 'overview.waiting.refunds', '/repairs', 'danger'],
     ['ordersDelayed', 'overview.waiting.delayed', '/repairs', 'warn'],

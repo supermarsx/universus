@@ -299,6 +299,18 @@ async fn freeze(client: &mut deadpool_postgres::Client, season_id: i32) -> DbRes
         )
         .await
         .map_err(text)?;
+    // Staff who made the season, and their household, keep their place in it but
+    // get nothing (ACT-023).
+    transaction
+        .execute(
+            "UPDATE ladder_entries AS entry SET reward_dark_matter = NULL FROM ladders
+             WHERE ladders.id = $1 AND entry.ladder_id = $1 AND entry.reward_dark_matter > 0
+               AND (same_household(ladders.created_by, entry.user_id)
+                    OR same_household(ladders.approved_by, entry.user_id))",
+            &[&season_id],
+        )
+        .await
+        .map_err(text)?;
     transaction
         .execute(
             "INSERT INTO player_events (user_id, stat, source, amount)
@@ -362,12 +374,7 @@ async fn pay(
                 "event": "season_reward", "seasonId": season_id, "season": name,
                 "rank": rank, "darkMatter": amount
             })),
-            ..NotificationInput::new(
-                user_id,
-                "achievement_unlocked",
-                "Season reward",
-                &format!("You finished \"{name}\" in place {rank} and got {amount} Dark Matter."),
-            )
+            ..NotificationInput::of(user_id, "achievement_unlocked")
         },
     )
     .await

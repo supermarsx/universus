@@ -466,24 +466,6 @@ async fn tell_both(
             "target": position_json("planet", &flight.target)
         })
     };
-    let (title, message) = match impact.outcome {
-        "target_gone" => (
-            "Missiles lost",
-            "The target no longer exists. Your missiles are lost.",
-        ),
-        "target_changed_hands" => (
-            "Missiles lost",
-            "The target has a new owner. Your missiles are lost.",
-        ),
-        "target_protected" => (
-            "Missiles lost",
-            "The target is protected. Your missiles are lost.",
-        ),
-        _ => (
-            "Missile report",
-            "Your missiles have reached their target. The report is ready.",
-        ),
-    };
     tell_player(
         transaction,
         MissileNotice {
@@ -491,27 +473,22 @@ async fn tell_both(
             attack_id: flight.id,
             kind: "combat_report",
             priority: 3,
-            title,
-            message,
-            metadata: metadata("missile_report", "attacker"),
+            metadata: metadata(
+                if met {
+                    "missile_report"
+                } else {
+                    "missiles_lost"
+                },
+                "attacker",
+            ),
         },
     )
     .await?;
-    let (kind, event, title, message) = if met {
-        (
-            "combat_report",
-            "missile_report",
-            "Missile report",
-            "Your planet was attacked with missiles. The report is ready.",
-        )
+    let (kind, event) = if met {
+        ("combat_report", "missile_report")
     } else if impact.outcome == "target_protected" {
         // Whoever was warned learns that it is over.
-        (
-            "fleet_arrived",
-            "missiles_without_effect",
-            "Missile attack ended",
-            "Your planet was protected. The missiles had no effect.",
-        )
+        ("fleet_arrived", "missiles_without_effect")
     } else {
         return Ok(());
     };
@@ -522,8 +499,6 @@ async fn tell_both(
             attack_id: flight.id,
             kind,
             priority: 3,
-            title,
-            message,
             metadata: metadata(event, "defender"),
         },
     )

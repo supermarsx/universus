@@ -388,16 +388,80 @@ async fn grants_and_internal_writes_accept_only_admin_superadmin_or_service() {
         );
     }
 
-    for actor in [TestActor::Admin, TestActor::SuperAdmin, TestActor::Service] {
-        let status = direct_request(
-            "POST",
-            "/api/achievements/user/101/achievements/1",
-            actor,
-            "{}",
-        )
-        .await;
-        assert_ne!(status, StatusCode::UNAUTHORIZED);
-        assert_ne!(status, StatusCode::FORBIDDEN);
+    let status = direct_request(
+        "POST",
+        "/api/achievements/user/101/achievements/1",
+        TestActor::Service,
+        "{}",
+    )
+    .await;
+    assert_ne!(status, StatusCode::UNAUTHORIZED);
+    assert_ne!(status, StatusCode::FORBIDDEN);
+}
+
+/// Staff give achievements, badges and rewards only on the admin site, where the
+/// reason, the second person and the own household are checked (ACT-020). Whoever
+/// adds a route for staff here has to say that it gives no player anything.
+#[tokio::test]
+async fn staff_give_nothing_through_the_player_api() {
+    const GIVES_NO_PLAYER_ANYTHING: &[&str] = &[
+        "DELETE /api/universe/:id/merge",
+        "PATCH /api/universe/:id/announcement",
+        "PATCH /api/universe/:id/lifecycle",
+        "PATCH /api/universe/:id/merge",
+        "PATCH /api/universe/:id/registration",
+        "PATCH /api/universe/:id/speed",
+        "POST /api/config/categories/:category/reset",
+        "POST /api/config/game-config/refresh",
+        "POST /api/config/parameters/:key/reset",
+        "POST /api/notifications",
+        "POST /api/shards/messages/broadcast",
+        "POST /api/shards/messages/enqueue",
+        "POST /api/shards/messages/requeue-failed",
+        "POST /api/shards/routing/calculate",
+        "POST /api/shards/routing/migrate",
+        "POST /api/shards/servers/register",
+        // Only asks the shard of the account whether a change is allowed.
+        "POST /api/staff-changes",
+        "POST /api/staff-changes/outcome",
+        "POST /api/universe/:id/maintenance/start",
+        "POST /api/universe/:id/maintenance/stop",
+        "POST /api/universe/:id/merge/announcement",
+        "POST /api/universe/:id/seed",
+        "POST /api/universe/create",
+        "PUT /api/config/parameters/:key",
+    ];
+    let mut served: Vec<String> = ROUTE_AUTHORIZATION
+        .iter()
+        .filter(|rule| {
+            rule.method != "GET"
+                && matches!(
+                    rule.policy,
+                    ActorPolicy::Admin
+                        | ActorPolicy::SuperAdmin
+                        | ActorPolicy::AdminOrService { .. }
+                        | ActorPolicy::SelfOrAdminPath { .. }
+                )
+        })
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
+    served.sort();
+    assert_eq!(served, GIVES_NO_PLAYER_ANYTHING);
+
+    for path in ["achievements", "badges", "rewards"] {
+        for actor in [TestActor::Admin, TestActor::SuperAdmin] {
+            assert_eq!(
+                direct_request(
+                    "POST",
+                    &format!("/api/achievements/user/101/{path}/1"),
+                    actor,
+                    "{}",
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+        }
     }
 }
 

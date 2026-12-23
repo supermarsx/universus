@@ -2,10 +2,12 @@
 //! the refund of a cosmetic (ACT-018, COS-004 to COS-011).
 
 use platform_auth::Permission;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;
 use tokio_postgres::GenericClient;
 
+use super::grants::set_price;
 use super::{Done, Work};
 use crate::cosmetics::{read_levels, read_sources, COSMETIC_COLUMNS};
 use crate::premium::{post_entry, tell, NewEntry};
@@ -25,7 +27,7 @@ const LONGEST_MATRIX_BOOSTER_HOURS: i32 = 72;
 /// The last level can be reached by visits alone within this many days.
 const LONGEST_MATRIX_DAYS: i64 = 1_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PromotionGives {
     /// Percent off.
     Percent(i32),
@@ -39,7 +41,7 @@ pub enum PromotionGives {
     DarkMatter(i32),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromotionCodeInput {
     pub code: String,
     pub gives: PromotionGives,
@@ -136,7 +138,24 @@ impl PromotionChange {
         match self {
             // Dark Matter that goes back is a matter of finance (ACT-007).
             Self::RefundCosmetic { .. } => Permission::PaymentsRefund,
-            _ => Permission::ShopConfig,
+            // They lower prices in real money.
+            Self::Code(PromotionCodeInput {
+                is_for_payments: true,
+                ..
+            })
+            | Self::Sale {
+                sale:
+                    SaleInput {
+                        target: SaleTarget::Pack,
+                        ..
+                    },
+                ..
+            } => Permission::PaymentsPrices,
+            Self::Code(_)
+            | Self::Sale { .. }
+            | Self::Cosmetic(_)
+            | Self::Matrix { .. }
+            | Self::AttemptLimit { .. } => Permission::ShopConfig,
         }
     }
 
@@ -365,6 +384,11 @@ async fn save_code(work: &Work<'_>, input: &PromotionCodeInput) -> Result<Done, 
         "SELECT {CODE_JSON} FROM promotion_codes AS promotion WHERE code = $1 FOR NO KEY UPDATE"
     );
     let old = before(work, &query, &code).await?;
+    // Turning a code for payments into another one also changes what is paid.
+    if old["area"] == "payment" && !input.is_for_payments {
+        return Err(StaffError::Conflict("code_for_payments"));
+    }
+    set_price(work, "code", &code).await?;
     let row = work
         .transaction
         .query_one(
@@ -478,8 +502,11 @@ async fn save_sale(work: &Work<'_>, id: Option<i64>, sale: &SaleInput) -> Result
                 ],
             )
             .await?;
-        return Ok(Done::new(Value::Null, row.get(0)));
+        let created: Value = row.get(0);
+        set_price(work, "sale", &created["saleId"].to_string()).await?;
+        return Ok(Done::new(Value::Null, created));
     };
+    set_price(work, "sale", &id.to_string()).await?;
     let query =
         format!("SELECT {SALE_JSON} FROM shop_sales AS sale WHERE id = $1 FOR NO KEY UPDATE");
     let old = before(work, &query, &id).await?;
@@ -612,6 +639,15 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
             ],
         )
         .await?;
+    let is_better = old.as_ref().is_none_or(|old| {
+        new.price
+            .is_some_and(|price| old.price.is_none_or(|old| price < old))
+            || new.matrix_level < old.matrix_level
+            || (new.active && !old.active)
+    });
+    if is_better {
+        set_price(work, "cosmetic", &new.code).await?;
+    }
     Ok(Done::new(
         old.as_ref().map_or(Value::Null, staff_json),
         staff_json(new),
@@ -721,6 +757,7 @@ async fn save_matrix(
             )
             .await?;
     }
+    set_price(work, "matrix", "").await?;
     Ok(Done::new(old, matrix_json(sources, levels)))
 }
 
@@ -804,7 +841,6 @@ async fn refund(work: &Work<'_>, purchase_id: i64) -> Result<Done, StaffError> {
     tell(
         work.transaction,
         user_id,
-        "A purchase was refunded",
         json!({ "event": "shop_refund", "item": item, "darkMatter": paid }),
     )
     .await

@@ -536,9 +536,9 @@ async fn send_receipt(
     let item = format!("{dark_matter} Dark Matter");
     let amount = decimal_amount(record.expected());
     let currency = record.currency();
-    let message = format!("{item} for {amount} {}", currency.code());
     let input = NotificationInput {
         metadata: Some(json!({
+            "event": "purchase_receipt",
             "order": record.order().as_str(),
             "item": item,
             "darkMatter": dark_matter,
@@ -546,7 +546,7 @@ async fn send_receipt(
             "currency": currency.code(),
             "paidAt": row.get::<_, i64>("now"),
         })),
-        ..NotificationInput::new(row.get("user_id"), "purchase_receipt", "Receipt", &message)
+        ..NotificationInput::of(row.get("user_id"), "purchase_receipt")
     };
     notify(transaction, &input).await?;
     Ok(())
@@ -559,21 +559,24 @@ async fn tell_buyer(
     status: PaymentStatus,
     credit: i32,
 ) -> Result<(), PurchaseError> {
-    let title = match status {
-        PaymentStatus::Failed => "A payment failed",
-        PaymentStatus::PartlyRefunded => "Part of a purchase was refunded",
-        PaymentStatus::Refunded => "A purchase was refunded",
-        PaymentStatus::Disputed => "A payment is disputed",
-        PaymentStatus::ChargebackWon => "A disputed payment was confirmed",
-        PaymentStatus::ChargebackLost => "A disputed payment was taken back",
-        PaymentStatus::Paid if credit != 0 => "A purchase was corrected",
-        _ => return Ok(()),
+    let is_news = match status {
+        PaymentStatus::Failed
+        | PaymentStatus::PartlyRefunded
+        | PaymentStatus::Refunded
+        | PaymentStatus::Disputed
+        | PaymentStatus::ChargebackWon
+        | PaymentStatus::ChargebackLost => true,
+        PaymentStatus::Paid => credit != 0,
+        _ => false,
     };
+    if !is_news {
+        return Ok(());
+    }
     let metadata = json!({
         "event": "order_changed",
         "orderId": order_id,
         "status": status.as_str(),
         "darkMatter": credit,
     });
-    Ok(tell(transaction, user_id, title, metadata).await?)
+    Ok(tell(transaction, user_id, metadata).await?)
 }

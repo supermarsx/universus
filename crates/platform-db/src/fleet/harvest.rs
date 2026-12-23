@@ -75,24 +75,14 @@ pub(crate) async fn resolve_harvest(
     let collected = serde_json::json!({
         "metal": metal, "crystal": crystal, "deuterium": deuterium
     });
-    let (title, message, event) = if taken == [0; 3] {
-        (
-            "No debris found",
-            "Your recyclers found nothing to collect and are returning.",
-            "harvest_empty",
-        )
+    let event = if taken == [0; 3] {
+        "harvest_empty"
     } else {
-        (
-            "Debris collected",
-            "Your recyclers have collected debris and are returning.",
-            "harvest_collected",
-        )
+        "harvest_collected"
     };
     notify_fleet_owner(
         transaction,
         mission,
-        title,
-        message,
         event,
         serde_json::json!({"collected": collected}),
     )

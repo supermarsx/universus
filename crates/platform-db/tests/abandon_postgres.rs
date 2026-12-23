@@ -996,12 +996,14 @@ async fn an_existing_database_keeps_its_history() {
             .unwrap();
     }
     // Reading a planet asks for these of steps 227 and 251 and a notice for that
-    // of 266. The steps add what is missing.
+    // of 266, which has no sentence since 293. The steps add what is missing.
     client
         .batch_execute(
             "ALTER TABLE planets ADD COLUMN merge_id BIGINT;
              ALTER TABLE notification_types
                  ADD COLUMN email_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+             ALTER TABLE notifications ALTER COLUMN title DROP NOT NULL,
+                 ALTER COLUMN message DROP NOT NULL;
              ALTER TABLE universe_merges ADD COLUMN switched_at TIMESTAMPTZ,
                  ADD COLUMN source_speed INTEGER, ADD COLUMN target_speed INTEGER;
              ALTER TABLE universes ADD COLUMN landing_until TIMESTAMPTZ,

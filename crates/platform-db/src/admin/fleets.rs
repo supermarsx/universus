@@ -74,8 +74,6 @@ pub(super) async fn recall(work: &Work<'_>, fleet_id: i32) -> Result<Done, Staff
         work.transaction,
         fleet.user_id,
         "fleet_recalled",
-        "Your fleet was recalled",
-        &format!("Reason: {}", work.reason),
         json!({"fleetId": fleet_id, "mission": fleet.mission, "returnsAtUnix": returns_at,
                "reason": work.reason}),
     )
@@ -181,8 +179,6 @@ pub(super) async fn refund_order(
         work.transaction,
         owner,
         "order_refunded",
-        "A failed order was refunded",
-        &format!("Metal {metal}, crystal {crystal}, deuterium {deuterium}."),
         json!({"metal": metal, "crystal": crystal, "deuterium": deuterium}),
     )
     .await?;
@@ -278,11 +274,6 @@ pub(super) async fn move_planet(
         transaction,
         owner,
         "planet_moved",
-        "Your planet was moved",
-        &format!(
-            "From {}:{}:{} to {galaxy}:{system}:{position}. Reason: {}",
-            from.0, from.1, from.2, work.reason
-        ),
         json!({"from": place(from), "to": place((galaxy, system, position)),
                "reason": work.reason}),
     )

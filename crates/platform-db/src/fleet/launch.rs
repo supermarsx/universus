@@ -231,8 +231,6 @@ impl Database {
                     Notice {
                         user_id: target.owner_id,
                         kind: "under_attack",
-                        title: "Incoming hostile fleet",
-                        message: "A hostile fleet is approaching your position.",
                         priority: 5,
                         subject: NoticeSubject::Fleet(fleet_id),
                         metadata: serde_json::json!({

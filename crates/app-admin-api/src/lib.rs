@@ -17,6 +17,7 @@ pub mod config;
 pub mod dashboard;
 pub mod deliveries;
 pub mod figures;
+pub mod grants;
 pub mod mcp_approvals;
 pub mod mcp_changes;
 pub mod mcp_places;
@@ -64,6 +65,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         dashboard::POLICIES,
         dashboard::UNBUILT_POLICIES,
         deliveries::POLICIES,
+        grants::POLICIES,
         mcp_approvals::POLICIES,
         mcp_policy::POLICIES,
         moderation::POLICIES,
@@ -102,6 +104,7 @@ fn shard_router(state: AppState) -> Router {
         .merge(config::router())
         .merge(dashboard::router())
         .merge(deliveries::router())
+        .merge(grants::router())
         .merge(mcp_approvals::router())
         .merge(mcp_policy::router())
         .merge(moderation::router())
