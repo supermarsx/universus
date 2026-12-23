@@ -94,6 +94,14 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel-heading:last-child { margin-block-end: 0; }
 .eyebrow { display: block; color: var(--muted); font-size: .8125rem; }
 .callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: var(--tint); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
+.incidents { display: grid; gap: var(--gap); }
+.incidents > .panel { margin: 0; }
+.incidents h3 { overflow-wrap: anywhere; min-width: 0; }
+.incident > * + * { margin-block-start: .5rem; }
+.incident-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.incident-times { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; }
+.incident-times > div { display: flex; gap: .5rem; }
+.incident-times dt { color: var(--muted); }
 /* Told only if the script is late or does not come: it takes this away. */
 .still-loading { visibility: hidden; position: absolute; animation: appear .01ms 4s forwards; }
 @keyframes appear { to { visibility: visible; position: static; } }

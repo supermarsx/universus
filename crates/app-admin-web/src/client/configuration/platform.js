@@ -748,11 +748,13 @@
         { label: t('configuration.name'), value: (one) => one.name },
         { label: t('configuration.when'), value: (one) => shardTime(one.appliedAt) }
       ] });
-      target.innerHTML = section(t('configuration.shards.steps_of', { shard: shardId }), `${pending.length ? `<div class="button-row"><button type="button" data-act="run">${escapeHtml(t('configuration.shards.run'))}</button></div>${step(pending, t('configuration.shards.pending_caption'), '')}` : `<p class="all-clear">${icon('check')}<span>${escapeHtml(t('configuration.shards.up_to_date'))}</span></p>`}
+      // A server that has never answered: not the same as one with nothing to do.
+      const known = applied !== null && pending !== null;
+      target.innerHTML = section(t('configuration.shards.steps_of', { shard: shardId }), `${!known ? `<p class="callout">${escapeHtml(t('configuration.shards.steps_unknown'))}</p>` : pending.length ?`<div class="button-row"><button type="button" data-act="run">${escapeHtml(t('configuration.shards.run'))}</button></div>${step(pending, t('configuration.shards.pending_caption'), '')}` : `<p class="all-clear">${icon('check')}<span>${escapeHtml(t('configuration.shards.up_to_date'))}</span></p>`}
         ${runs.length ? dataTable({ caption: t('configuration.shards.runs'), rows: runs, empty: '', columns: [
           { label: t('configuration.shards.requested'), value: (run) => shardTime(run.requestedAt) },
           { label: t('configuration.payments.state'), html: (run) => `${statusChip(t(`configuration.shards.run.${run.state}`), { done: 'good', failed: 'danger' }[run.state] || 'warn')}${run.error ? `<span class="row-note">${escapeHtml(run.error)}</span>` : ''}` }
-        ] }) : ''}<details><summary>${escapeHtml(t('configuration.shards.applied', { count: applied.length }))}</summary>${step(applied, t('configuration.shards.applied_caption'), '')}</details>`, { text: t('configuration.shards.steps_text') });
+        ] }) : ''}${known ? `<details><summary>${escapeHtml(t('configuration.shards.applied', { count: applied.length }))}</summary>${step(applied, t('configuration.shards.applied_caption'), '')}</details>` : ''}`, { text: t('configuration.shards.steps_text') });
       const heading = $('h2', target);
       heading.tabIndex = -1;
       heading.focus();

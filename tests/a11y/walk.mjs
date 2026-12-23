@@ -13,7 +13,7 @@ import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 const { PAGES, WHO, QUICK } = process.env;
 const who = (name) => !WHO || WHO.split(',').includes(name);
 
-const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/appeal', '/nothing-here'];
+const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/status', '/appeal','/nothing-here'];
 /** Pages that the navigation does not name. */
 const MORE = ['/messages?to=OdoKray', '/account/2fa', '/account/password', '/account/email', '/account/phone'];
 /** What the gateway keeps from staff: texts of others, purchases, and what has no route for them. */

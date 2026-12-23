@@ -74,6 +74,8 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     // The holder of an appeal token has no session.
     (&Method::POST, "/api/appeals", "appeals", 5, 3_600),
     (&Method::POST, "/api/appeals/status", "appeal-status", 30, 60),
+    // Every page of the game asks once.
+    (&Method::GET, "/api/status", "status", 120, 60),
     (&Method::POST, "/api/account/household", "household", 10, 3_600),
     (&Method::DELETE, "/api/account/household", "household", 10, 3_600),
     (&Method::GET, "/api/leaderboard", "rankings", 60, 60),
@@ -117,7 +119,6 @@ const NO_CHANGES: &[(&Method, &str)] = &[
     (&Method::POST, "/api/planets/:planet_id/build-quote"),
     (&Method::POST, "/api/privacy/requests/:request_id/download"),
     (&Method::POST, "/api/research/:tech_id/cost"),
-    (&Method::POST, "/api/shards/routing/calculate"),
     (&Method::POST, "/api/shipyard/:planet_id/build-preview"),
     (&Method::POST, "/api/shop-enhanced/promotions/validate"),
     // Sent by a page that is only looked at.

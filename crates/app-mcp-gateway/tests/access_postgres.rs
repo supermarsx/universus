@@ -159,8 +159,11 @@ async fn seed(
     ok(app, "POST", &accept, anna, Some(json!({}))).await;
     ok(app, "POST", &apply, cyn, Some(json!({}))).await;
 
+    // Slow, so that Ben can still join after all tools were tried as Anna: a
+    // fleet may delay the others only by a share of the time that is left.
     let attack = json!({
         "commandId": "a", "mission": "attack", "originPlanetId": planet.to_string(),
+        "speedPercent": 10,
         "targetKind": "planet", "targetGalaxy": 3, "targetSystem": 77, "targetPosition": position,
         "ships": [{"shipType": "cruiser", "count": 5}]
     });

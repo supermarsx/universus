@@ -41,7 +41,8 @@ async function show(path, tab, on = page) {
 const act = async (name, id, on = page) => {
   const button = `[data-act="${name}"]${id === undefined ? '' : `[data-id="${id}"]`}`;
   const inside = await on.js(`!!document.querySelector(${JSON.stringify(`dialog[open] ${button}`)})`) ? 'dialog[open]' : await on.js("!!document.querySelector('[role=tabpanel]')") ? OPEN : 'main';
-  if (!await on.until(`!!document.querySelector(${JSON.stringify(`${inside} ${button}`)})`, 8000)) throw Error(`no button ${button}: ${(await on.text()).slice(0, 900)}`);
+  // A button is locked until what it did last has ended, reading anew included.
+  if (!await on.until(`!!document.querySelector(${JSON.stringify(`${inside} ${button}:not([aria-disabled=true])`)})`, 8000)) throw Error(`no button ${button}: ${(await on.text()).slice(0, 900)}`);
   await on.click(`${inside} ${button}`);
 };
 const dialogOpen = (on = page) => on.until("!!document.querySelector('dialog[open]')");
@@ -55,7 +56,7 @@ async function fill(values, on = page) {
 /** Gives the reason and saves. Resolves to the text of the dialog if it stays. */
 async function save(on = page) {
   // Another dialog may still be open while this one is being made.
-  await on.until("!!document.querySelector('#edit-reason')");
+  if (!await on.until("!!document.querySelector('#edit-reason')")) throw Error(`no dialog opened: ${await on.js("JSON.stringify([document.activeElement?.outerHTML.slice(0,200),document.querySelector('.notices')?.innerText,scrollY])")} ${JSON.stringify(on.statuses.slice(-6))}`);
   const isCode = await on.js("document.querySelector('#edit-reason').tagName==='SELECT'");
   if (isCode) check('no reason is chosen beforehand', await on.js("document.querySelector('#edit-reason').value") === '');
   await on.set('#edit-reason', isCode ? 'policy_change' : REASON);

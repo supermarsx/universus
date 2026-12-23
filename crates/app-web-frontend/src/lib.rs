@@ -241,6 +241,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/terms", get(pages::public::draft_page))
         .route("/privacy-policy", get(pages::public::draft_page))
         .route("/appeal", get(pages::public::appeal_page))
+        .route("/status", get(pages::public::status_page))
         .route(look::ROUTE, get(look::style_sheet))
         .route(look::OWN_OFF, post(look::turn_own_off))
         .route("/language", post(language::choose_language));

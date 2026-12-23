@@ -702,6 +702,7 @@
   "shell.error.privacy_admin_forbidden": "Tus roles no lo permiten en este universo.",
   "shell.error.privacy_request_conflict": "Esto no es posible ahora: la solicitud ha cambiado o ya la has aprobado antes. Recarga la página.",
   "shell.error.privacy_cooling_off_active": "El plazo de espera de esta solicitud no ha terminado.",
+  "shell.error.privacy_request_elsewhere": "Esta lista es de otro servidor de base de datos. No se ha aprobado nada. Recarga la página.",
   "shell.error.privacy_own_request": "Esta solicitud es tuya. Tiene que decidir otra persona.",
   "shell.error.privacy_legal_hold_active": "Una retención legal detiene esta solicitud.",
   "shell.error.privacy_repository_unavailable": "Ahora mismo no se puede acceder a la base de datos. Inténtalo de nuevo en un momento.",

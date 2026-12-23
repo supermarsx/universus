@@ -390,10 +390,7 @@ async fn rba_007_every_route_against_every_role() {
                     !answer.starts_with("401") && !answer.starts_with("403"),
                     "{role} is refused {route}: {answer}"
                 );
-                assert!(
-                    !answer.starts_with("50") || answer.starts_with("501"),
-                    "{role} {route}: {answer}"
-                );
+                assert!(!answer.starts_with("50"), "{role} {route}: {answer}");
             } else {
                 assert_eq!(answer, "403 permission_denied", "{role} {route}");
             }

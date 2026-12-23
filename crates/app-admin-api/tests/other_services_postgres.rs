@@ -190,7 +190,7 @@ impl Services {
                 .status()
                 .as_u16();
             assert!(
-                [200, 401, 403, 501].contains(&status),
+                [200, 401, 403].contains(&status),
                 "{service} answered {status}"
             );
             answers.push((*service, ![401, 403].contains(&status)));

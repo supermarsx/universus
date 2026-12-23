@@ -1,4 +1,4 @@
-//! Analytics events and usage totals.
+//! Analytics events. `admin/figures.rs` counts them for staff.
 //!
 //! An event is stored only while the player consents to analytics: a granted,
 //! unexpired `privacy_consents` row with purpose `analytics` and channel `all`.
@@ -16,8 +16,6 @@ use crate::{Database, DbResult};
 pub const ANALYTICS_CONSENT_PURPOSE: &str = "analytics";
 pub const ANALYTICS_QUEUE_NAME: &str = "analytics_events";
 pub const ANALYTICS_EVENT_TYPES: &[&str] = &["session_start", "page_view", "feature_used"];
-/// Longest period of [`Database::analytics_usage`]: six months.
-pub const ANALYTICS_USAGE_MAX_DAYS: i32 = 184;
 
 const MAX_DURATION_MS: u64 = 86_400_000;
 
@@ -229,30 +227,6 @@ pub struct AnalyticsStoreResult {
     pub refused: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AnalyticsUsageRow {
-    pub event_type: String,
-    pub count: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AnalyticsDayRow {
-    /// `YYYY-MM-DD`, UTC.
-    pub day: String,
-    pub events: i64,
-    pub active_users: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AnalyticsUsage {
-    pub total_events: i64,
-    /// Players who consent. Events that were detached from their player count
-    /// as events only.
-    pub active_users: i64,
-    pub by_type: Vec<AnalyticsUsageRow>,
-    pub by_day: Vec<AnalyticsDayRow>,
-}
-
 impl Database {
     /// The player's universe if analytics may be collected, otherwise `None`.
     pub async fn analytics_consent(&self, user_id: i32) -> DbResult<Option<i64>> {
@@ -353,65 +327,6 @@ impl Database {
             stored,
             duplicates: allowed - stored,
             refused: events.len() as u64 - allowed,
-        })
-    }
-
-    pub async fn analytics_usage(&self, days: i32) -> DbResult<AnalyticsUsage> {
-        if !(1..=ANALYTICS_USAGE_MAX_DAYS).contains(&days) {
-            return Err(format!("days must be 1 to {ANALYTICS_USAGE_MAX_DAYS}"));
-        }
-        let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let total = client
-            .query_one(
-                "SELECT COUNT(*) AS total_events, COUNT(DISTINCT pseudonym) AS active_users
-                 FROM analytics_events
-                 WHERE created_at >= now() - make_interval(days => $1)",
-                &[&days],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        let by_type = client
-            .query(
-                "SELECT event_type, COUNT(*) AS count
-                 FROM analytics_events
-                 WHERE created_at >= now() - make_interval(days => $1)
-                 GROUP BY event_type
-                 ORDER BY count DESC, event_type ASC",
-                &[&days],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        let by_day = client
-            .query(
-                "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-                        COUNT(*) AS events, COUNT(DISTINCT pseudonym) AS active_users
-                 FROM analytics_events
-                 WHERE created_at >= now() - make_interval(days => $1)
-                 GROUP BY day
-                 ORDER BY day ASC",
-                &[&days],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-
-        Ok(AnalyticsUsage {
-            total_events: total.get("total_events"),
-            active_users: total.get("active_users"),
-            by_type: by_type
-                .iter()
-                .map(|row| AnalyticsUsageRow {
-                    event_type: row.get("event_type"),
-                    count: row.get("count"),
-                })
-                .collect(),
-            by_day: by_day
-                .iter()
-                .map(|row| AnalyticsDayRow {
-                    day: row.get("day"),
-                    events: row.get("events"),
-                    active_users: row.get("active_users"),
-                })
-                .collect(),
         })
     }
 }

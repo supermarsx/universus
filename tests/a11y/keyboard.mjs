@@ -192,7 +192,8 @@ export async function keyboard(world) {
   await sql(`INSERT INTO mcp_tokens (universe_id, user_id, server, name, secret_digest, scopes, auth_epoch_at_issue, factor_confirmed_at, expires_at)
     SELECT 1, id, 'staff', 'Test', decode(md5(username) || md5(email), 'hex'), ARRAY['players:write'], auth_epoch, (SELECT confirmed_at FROM auth_second_factors WHERE user_id = users.id), now() + interval '1 day' FROM users WHERE username = '${asker}'`);
   await page.cdp('Network.clearBrowserCookies');
-  const { base, secret } = await makeStaff(page, STAFF);
+  // The walk makes STAFF itself, and both run in one run of all parts.
+  const { base, secret } = await makeStaff(page, `${STAFF}k`);
   for (const size of ['narrow', 'zoom-200']) {
     let problem = '';
     try {

@@ -91,6 +91,12 @@ pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Res
         use_database(&mut request, Some(router.directory().clone()));
         return next.run(request).await;
     }
+    if path == crate::routes::status::PATH {
+        // Incidents are the same for everybody, and are in the first shard.
+        let first = router.shards().first();
+        use_database(&mut request, first.map(|shard| shard.database().clone()));
+        return next.run(request).await;
+    }
     if path == OPEN_PATH || path == END_PATH {
         // Its body names the universe, and the handler finds the shard.
         use_database(&mut request, None);
@@ -270,7 +276,7 @@ async fn watched(
         response = work => response,
         () = watch => return service_unavailable("This universe is unavailable, try again later"),
     };
-    if response.status().is_server_error() && response.status() != StatusCode::NOT_IMPLEMENTED {
+    if response.status().is_server_error() {
         if let Some(shard) = chosen.get() {
             shard.suspect().await;
         }
@@ -338,23 +344,6 @@ impl Places {
             }
             (_, Some(database)) => Ok(database.clone()),
             (_, None) => Err(service_unavailable("Accounts are unavailable").into()),
-        }
-    }
-
-    /// The databases of all shards. One that does not answer fails the request:
-    /// figures without it would be wrong.
-    pub(crate) fn all(&self) -> Vec<Database> {
-        match self
-            .accounts
-            .as_ref()
-            .and_then(AccountRepository::several_shards)
-        {
-            Some(router) => router
-                .shards()
-                .iter()
-                .map(|shard| shard.database().clone())
-                .collect(),
-            None => self.database.iter().cloned().collect(),
         }
     }
 }

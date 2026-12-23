@@ -702,6 +702,7 @@
   "shell.error.privacy_admin_forbidden": "As tuas funções não permitem isto neste universo.",
   "shell.error.privacy_request_conflict": "Isto não é possível agora: o pedido mudou, ou já o aprovaste antes. Recarrega a página.",
   "shell.error.privacy_cooling_off_active": "O prazo de espera deste pedido ainda não terminou.",
+  "shell.error.privacy_request_elsewhere": "Esta lista é de outro servidor de base de dados. Nada foi aprovado. Recarrega a página.",
   "shell.error.privacy_own_request": "Este pedido é teu. Tem de ser outra pessoa a decidir.",
   "shell.error.privacy_legal_hold_active": "Uma conservação legal trava este pedido.",
   "shell.error.privacy_repository_unavailable": "Não é possível aceder agora à base de dados. Tenta novamente dentro de momentos.",

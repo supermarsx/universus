@@ -46,6 +46,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/staff-view", "Staff View"),
     public("/terms", "Terms"),
     public("/privacy-policy", "Privacy Policy"),
+    public("/status", "Status"),
 ];
 
 /// Public pages have their own handlers.
@@ -345,6 +346,16 @@ pub(crate) fn appeal_html(
     render_public_page(state, locale, "/appeal", &body)
 }
 
+/// Incidents as the staff describe them (ACT-026). The script reads them, so
+/// the page comes even if the API does not answer.
+pub(crate) async fn status_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+) -> Html<String> {
+    let body = r#"<p class="lead">{{public.status.lead}}</p><div data-view="status" aria-busy="true"></div>"#;
+    Html(render_public_page(&state, locale, "/status", body))
+}
+
 /// Stands where the operator's own terms and privacy policy belong.
 pub(crate) async fn draft_page(
     Extension(state): Extension<Arc<AppState>>,
@@ -592,6 +603,7 @@ mod tests {
             ("/conditions", r#"data-auth-form="conditions""#),
             ("/terms", "Placeholder"),
             ("/privacy-policy", "Placeholder"),
+            ("/status", r#"data-view="status""#),
         ] {
             let (status, html) = page(Request::get(path)).await;
             assert_eq!(status, StatusCode::OK, "{path}");

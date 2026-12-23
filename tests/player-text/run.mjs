@@ -21,8 +21,8 @@ const quote = (text) => `'${text.replaceAll("'", "''")}'`;
 
 /** What has to be seen as text, and on which site. */
 const EXPECTED = {
-  game: ['player', 'planet', 'moon', 'alliance', 'description', 'subject', 'message', 'circular', 'chat', 'application'],
-  admin: ['player', 'planet', 'chat', 'message', 'report', 'appeal', 'casenote', 'reason']
+  game: ['player', 'planet', 'moon', 'alliance', 'description', 'subject', 'message', 'circular', 'chat', 'application', 'incident'],
+  admin: ['player', 'planet', 'chat', 'message', 'report', 'appeal', 'casenote', 'reason', 'incident', 'assistant']
 };
 const seen = { game: new Set(), admin: new Set() };
 
@@ -65,6 +65,8 @@ for (const [table, column, where, what] of [
 await sql(`INSERT INTO moderation_case_notes (case_id, note) SELECT id, ${quote(attack('casenote'))} FROM moderation_cases`);
 await sql(`INSERT INTO account_suspensions (user_id, reason, suspended_at, is_active, lifted_at, ended_by) VALUES (${rival}, ${quote(attack('reason'))}, now(), FALSE, now(), 'time')`);
 await sql(`INSERT INTO ban_appeals (ban_id, user_id, universe_id, appeal_text) SELECT id, ${rival}, 1, ${quote(attack('appeal'))} FROM account_suspensions WHERE user_id = ${rival}`);
+await sql(`INSERT INTO status_incidents (title, description) VALUES (${quote(mark('incident'))}, ${quote(attack('incident'))})`);
+await must(token.rich, 'POST', '/api/mcp/tokens', { name: mark('assistant'), scopes: ['empire:read'], days: 5 });
 
 // A battle, a report of spies and flights that carry the names of now.
 const target = (await sql(`SELECT galaxy, system, position FROM planets WHERE user_id = ${rival} ORDER BY id LIMIT 1`))[0].map(Number);
@@ -128,7 +130,7 @@ try {
   const spy = await one('SELECT MAX(id) FROM espionage_reports');
   const [mine] = await sql(`SELECT id FROM messages WHERE to_user_id = ${rich} ORDER BY id DESC LIMIT 1`);
   for (const path of [...pages, `/reports?battle=${battle}`, `/reports?spy=${spy}`, `/messages?message=${message}`, `/messages?message=${mine[0]}`,
-    '/messages?kind=alliance', `/players?id=${rival}`, `/players?id=${friend}`, `/alliance/directory?id=${allianceId}`, '/alliance/manage?tab=applications']) {
+    '/messages?kind=alliance', `/players?id=${rival}`, `/players?id=${friend}`, `/alliance/directory?id=${allianceId}`, '/alliance/manage?tab=applications', '/status']) {
     await look(game, 'game', GAME + path);
   }
 

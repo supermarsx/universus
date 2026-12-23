@@ -184,7 +184,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
     <ul>@choices</ul>
   </form>
   <p>{{shell.server_time}} <time data-server-clock>@clock UTC</time></p>
-  @more@barrier
+  @more<a href="/status">{{public.status.link}}</a>@barrier
   <p>Universus &copy; 2026</p>
 </footer>"#;
     let minutes = now().as_secs() / 60;

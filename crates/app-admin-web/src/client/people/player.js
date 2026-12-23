@@ -259,7 +259,8 @@
           ['research', t('people.research'), levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none'))],
           ['history', t('people.history'), `<div class="history">${historyOf(row)}</div>`],
           ['personal', t('people.personal'), personalOf(row)],
-          row.darkMatterLedger && ['ledger', t('people.ledger'), ledgerOf(row)]
+          row.darkMatterLedger && ['ledger', t('people.ledger'), ledgerOf(row)],
+          can('security:manage') && ['tokens', t('watch.tokens.title'), '<div data-tokens></div>']
         ], tab)}</section>`;
       wireTabs($('[role="tablist"]', root), (chosen) => { tab = chosen.dataset.tab; });
       const site = (pressed) => (pressed.dataset.value === 'moon' ? row.moons : row.planets).find((item) => String(item.id) === pressed.dataset.id);
@@ -289,6 +290,7 @@
         recall: async (pressed) => after(await recallFleet(pressed.dataset.id, player(row.id, row.username)), t('people.recall.done'))
       });
       finish(root);
+      showTokens($('[data-tokens]', root), row);
       showRunningView().catch((error) => notify({ tone: 'danger', text: error.message }));
     }
     await load();

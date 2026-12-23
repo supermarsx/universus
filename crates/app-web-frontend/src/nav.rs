@@ -397,6 +397,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   <nav class="rail" aria-label="{{shell.nav.main}}"><div class="rail-links">@nav</div></nav>
   <main id="main">
     <div id="notices" class="notices" aria-live="polite"></div>
+    <p id="incident-notice" class="callout" role="status" hidden></p>
     <noscript><p class="callout">{{public.needs_script}}</p></noscript>
     <h1>@title</h1>
     <div id="content" data-route="@route" tabindex="-1">
@@ -493,6 +494,8 @@ mod tests {
             r#"id="resource-bar""#,
             r#"id="colony-switcher""#,
             r#"id="notices""#,
+            r#"id="incident-notice""#,
+            r#"href="/status""#,
             "player1",
             r#"data-view="messages""#,
             r#"href="/messages" class="nav-link active" aria-current="page""#,

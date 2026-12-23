@@ -21,7 +21,7 @@
       { name: 'type', label: t('privacy.type'), options: [['', t('people.search.all')], ...PRIVACY_TYPES.map((type) => [type, named('privacy.type', type)])] },
       { name: 'user', label: t('privacy.user'), attributes: 'inputmode="numeric" pattern="[0-9]*"' }
     ]);
-    root.innerHTML = `<p class="field-hint">${say('privacy.text')}</p>${bar.html}<section class="panel"><div data-list></div></section><div data-restriction></div>`;
+    root.innerHTML = `<p class="field-hint">${say('privacy.text')}</p>${bar.html}<section class="panel"><div data-list></div></section><div data-restriction></div><div data-removals></div>`;
     const form = $('form', root);
     const show = () => {
       const { status, type, user } = bar.read(form);
@@ -43,7 +43,7 @@
     };
     bar.wire(form, show);
     root.setAttribute('aria-busy', 'false');
-    await show();
+    await Promise.all([show(), showBotRemovals($('[data-removals]', root))]);
   }
 
   const codeEntries = (rows) => rows.length ? `<ul class="entries">${rows.join('')}</ul>` : `<p class="muted">${say('people.history.none')}</p>`;

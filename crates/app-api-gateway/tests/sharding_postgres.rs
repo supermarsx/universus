@@ -630,8 +630,6 @@ fn every_route_for_staff_has_a_shard() {
         // The player in the path or the body, wherever they are.
         "/api/achievements/user/",
         "/api/notifications",
-        // All shards.
-        "/api/analytics/usage",
         // The first shard, from which settings are copied.
         "/api/config/",
         // The registry of servers, in the directory.
@@ -788,26 +786,63 @@ async fn staff_reach_players_and_universes_of_the_other_shard() {
     let speed = "SELECT current_value::BIGINT FROM config_parameters
                  WHERE parameter_key = 'messages.per_minute'";
     assert_eq!(shards.count(1, speed).await, 3);
+}
 
-    // Figures are of all shards.
-    for db in &shards.dbs {
-        db.client()
-            .await
-            .batch_execute(
-                "INSERT INTO analytics_events (event_type, user_id)
-                 SELECT 'sign_in', MIN(id) FROM users",
-            )
-            .await
-            .unwrap();
+/// UNI-004: staff of one shard announce something in a universe of each. The
+/// players of that universe get it with their universe, and nobody with another.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_announcement_reaches_the_universe_it_is_for() {
+    let shards = Shards::open().await;
+    let alice = shards.register("Alice", UNIVERSES[0]).await.user_id();
+    let alice = shards.promote(0, "Alice", alice).await;
+    let players = [
+        shards.register("Bruno", UNIVERSES[0]).await.access(),
+        shards.register("Carla", UNIVERSES[1]).await.access(),
+    ];
+    maintain(&shards.router).await;
+    let announce = |token: &str, universe: i64, text: Value| {
+        let (shards, token) = (&shards, token.to_string());
+        let path = format!("/api/universe/{universe}/announcement");
+        async move { shards.send("PATCH", &path, Some(&token), text).await }
+    };
+    // What each player reads of their own universe, and in the list of all.
+    let read = || async {
+        let mut own = Vec::new();
+        for (token, universe) in players.iter().zip(UNIVERSES) {
+            let path = format!("/api/universe/{universe}");
+            let answer = shards.send("GET", &path, Some(token), json!({})).await;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            let text = answer.body["data"]["announcement"].clone();
+            let list = shards
+                .send("GET", "/api/universe", Some(token), json!({}))
+                .await;
+            let listed = list.body["data"].as_array().unwrap().iter();
+            let listed: Vec<_> = listed.filter(|row| row["id"] == json!(universe)).collect();
+            assert_eq!(listed.len(), 1, "{}", list.body);
+            assert_eq!(listed[0]["announcement"], text);
+            own.push(text);
+        }
+        own
+    };
+    let before = read().await;
+    let texts = [
+        json!({"en-US": "Storm over the first", "de-DE": "Sturm im ersten"}),
+        json!({"en-US": "Storm over the second"}),
+    ];
+    let first = announce(&alice, UNIVERSES[0], json!({"text": texts[0]})).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(read().await, [texts[0].clone(), before[1].clone()]);
+    let second = announce(&alice, UNIVERSES[1], json!({"text": texts[1]})).await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+    assert_eq!(read().await, texts);
+    for universe in UNIVERSES {
+        let refused = announce(&players[1], universe, json!({"text": {"en-US": "Mine"}})).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     }
-    let usage = ask("GET", "/api/analytics/usage".to_string(), json!({})).await;
-    assert_eq!(
-        usage.body["data"]["totalEvents"],
-        json!(2),
-        "{}",
-        usage.body
-    );
-    assert_eq!(usage.body["data"]["eventsByType"][0]["count"], json!(2));
+    // Taken away in one, it stays in the other.
+    let gone = announce(&alice, UNIVERSES[1], json!({"text": {}})).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    assert_eq!(read().await, [texts[0].clone(), Value::Null]);
 }
 
 /// The two players have the same user id and the same planet id.
@@ -1333,6 +1368,35 @@ async fn maintenance_and_closed_registration_are_those_of_the_players_shard() {
     elena.access();
     let there = "SELECT COUNT(*) FROM users WHERE username = 'Elena'";
     assert_eq!(shards.count(1, there).await, 1);
+}
+
+/// Incidents are those of the first shard, for everybody (ACT-026).
+#[tokio::test(flavor = "multi_thread")]
+async fn act_026_players_of_all_shards_and_strangers_read_the_same_incidents() {
+    let shards = Shards::open().await;
+    for (shard, title) in ["For everybody", "Of nobody"].into_iter().enumerate() {
+        shards.dbs[shard]
+            .client()
+            .await
+            .execute(
+                "INSERT INTO status_incidents (title) VALUES ($1)",
+                &[&title],
+            )
+            .await
+            .unwrap();
+    }
+    let alice = shards.register("Alice", UNIVERSES[0]).await.access();
+    let bruno = shards.register("Bruno", UNIVERSES[1]).await.access();
+    for token in [None, Some(alice.as_str()), Some(bruno.as_str())] {
+        // Another gateway each time, so that nothing is kept from the last one.
+        let app = gateway(&shards.router, &shards.dbs[0]);
+        let ip = [198, 51, 100, 1];
+        let answer = send_to(app, ip, "GET", "/api/status", token, &[], json!({})).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let incidents = answer.body["data"]["incidents"].as_array().unwrap();
+        assert_eq!(incidents.len(), 1, "{}", answer.body);
+        assert_eq!(incidents[0]["title"], "For everybody");
+    }
 }
 
 /// A merge moves accounts to another universe of the same shard.

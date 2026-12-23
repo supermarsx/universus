@@ -98,13 +98,19 @@ impl Site {
             .unwrap()
             .get(0);
         db.grant_staff_role(user_id, role).await;
+        (user_id, self.open_session(shard, user_id, name).await)
+    }
+
+    /// Once more after a new role, which ends older sessions.
+    async fn open_session(&self, shard: usize, user_id: i32, secret: &str) -> String {
+        let db = &self.dbs[shard];
         let issue = db
             .database()
             .create_auth_session(AuthSessionCreateInput {
                 account_id: user_id.to_string(),
                 session_id: platform_auth::generate_secure_id(),
                 family_id: platform_auth::generate_secure_id(),
-                refresh_token_digest: platform_auth::refresh_token_digest(name).to_vec(),
+                refresh_token_digest: platform_auth::refresh_token_digest(secret).to_vec(),
                 refresh_expiry_seconds: 86_400,
                 max_active_sessions: 5,
                 device_label: None,
@@ -115,7 +121,7 @@ impl Site {
             .await
             .unwrap();
         db.open_staff_session(&issue.session_id).await;
-        let token = platform_auth::generate_session_token_with_email(
+        platform_auth::generate_session_token_with_email(
             &platform_auth::AuthConfig::from_env(),
             &issue.principal.user_id,
             &issue.principal.username,
@@ -125,8 +131,7 @@ impl Site {
             &issue.session_id,
             issue.principal.auth_epoch,
         )
-        .unwrap();
-        (user_id, token)
+        .unwrap()
     }
 
     async fn call(
@@ -460,6 +465,23 @@ async fn staff_drain_a_shard_and_move_a_universe() {
         )
         .await;
     assert_eq!(body["error"], json!("nothing_pending"));
+
+    // Of a server that has never answered nobody knows the steps. Empty lists
+    // would say that it has none, and that nothing is left to do.
+    let steps = "/api/admin/shards/shard-2/migrations";
+    let read = || site.call(&token, "GET", steps, None, None);
+    let (_, body) = read().await;
+    assert!(!body["data"]["applied"].as_array().unwrap().is_empty());
+    assert_eq!(body["data"]["pending"], json!([]));
+    site.dbs[0]
+        .client()
+        .await
+        .batch_execute("UPDATE shard_status SET report = '{}' WHERE shard_id = 'shard-2'")
+        .await
+        .unwrap();
+    let (_, body) = read().await;
+    assert_eq!(body["data"]["applied"], Value::Null, "{body}");
+    assert_eq!(body["data"]["pending"], Value::Null, "{body}");
 }
 
 /// Whatever the answer to "cancel" says is what happens, at every moment of a
@@ -467,7 +489,7 @@ async fn staff_drain_a_shard_and_move_a_universe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancelled_move_does_not_happen_and_a_late_cancel_is_refused() {
     let site = Site::open(false).await;
-    let (_, token) = site.sign_in(0, "Boss", "superadmin").await;
+    let (boss, _) = site.sign_in(0, "Boss", "superadmin").await;
     let first = site.dbs[0].client().await;
     let universe: i64 = first
         .query_one(
@@ -520,6 +542,8 @@ async fn a_cancelled_move_does_not_happen_and_a_late_cancel_is_refused() {
     .into_iter()
     .enumerate()
     {
+        // A sign-in is fresh for five minutes, and all moves take longer.
+        let token = site.open_session(0, boss, &format!("Boss {n}")).await;
         let here: String = first
             .query_one(
                 "SELECT shard_id FROM directory_universes WHERE universe_id = $1",
@@ -783,6 +807,7 @@ const NEEDS_A_NAME: &[&str] = &[
     "POST /api/admin/privacy/holds",
     "POST /api/admin/privacy/holds/:id/release",
     "POST /api/admin/privacy/holds/:id/review",
+    "GET /api/admin/privacy/bot-removals",
     "POST /api/admin/privacy/bot-removals/approval",
     "POST /api/admin/universes",
 ];
@@ -1026,6 +1051,217 @@ async fn the_command_on_the_server_finds_an_account_on_any_shard() {
     // The same number twice names nobody.
     let twin = format!("id:{SAME_NUMBER}");
     assert!(site.router.host_database_of(&twin).await.is_err());
+}
+
+/// Bots are removed on the server they live on. A number of another server is
+/// refused, although a bot has the same one here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bot_removals_are_approved_on_the_server_of_the_bots() {
+    let site = Site::open(false).await;
+    let (_, officer) = site.sign_in(0, "Paula", "privacy_officer").await;
+    let (limited, _) = site.sign_in(0, "Pedro", "mod").await;
+    let (_, moderator) = site.sign_in(0, "Mod", "super_mod").await;
+    let mut requests = Vec::new();
+    for (db, universe_id) in site.dbs.iter().zip(UNIVERSES) {
+        db.client()
+            .await
+            .batch_execute(&format!(
+                "INSERT INTO users (id, username, email, password_hash, universe_id, is_bot)
+                 VALUES (5100, 'Bot{universe_id} [BOT]', 'bot{universe_id}@example.test', '!test!',
+                         {universe_id}, TRUE);
+                 SELECT setval(pg_get_serial_sequence('gdpr_requests', 'id'), 7000)"
+            ))
+            .await
+            .unwrap();
+        requests.push(
+            db.database()
+                .create_privacy_request(PrivacyRequestCreateInput {
+                    universe_id,
+                    user_id: 5100,
+                    request_type: PrivacyRequestType::Erasure,
+                    idempotency_key: "removal".to_string(),
+                    request_source: "bot_removal".to_string(),
+                    requester_ip_digest: None,
+                    encrypted_payload: None,
+                    erasure_cooling_off_seconds: Some(0),
+                })
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(requests[0].id, requests[1].id, "the same number on both");
+    // Somebody with the right for the first universe alone.
+    site.dbs[0]
+        .client()
+        .await
+        .execute(
+            "INSERT INTO staff_role_grants (user_id, role_id, universe_id, reason)
+             SELECT $1, id, 1, 'test' FROM roles WHERE name = 'privacy_officer'",
+            &[&limited],
+        )
+        .await
+        .unwrap();
+    let elsewhere = site.open_session(0, limited, "Pedro again").await;
+
+    let list = "/api/admin/privacy/bot-removals";
+    let approve = "/api/admin/privacy/bot-removals/approval";
+    let first: Option<(&str, &str)> = Some(("X-Universus-Shard", "shard-1"));
+    let decided = || async {
+        let count = "SELECT COUNT(*) FROM privacy_admin_decisions";
+        (site.number(0, count).await, site.number(1, count).await)
+    };
+    let body = |shard: &str| {
+        Some(json!({"reasonCode": "bots_not_needed", "requests": [
+            {"shardId": shard, "id": requests[1].id, "version": requests[1].version}]}))
+    };
+    let (status, answer) = site.call(&officer, "GET", list, None, None).await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::CONFLICT, &json!("shard_required"))
+    );
+    let (status, _) = site.call(&moderator, "GET", list, SECOND, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (header, shard, name) in [
+        (first, "shard-1", "Bot1 [BOT]"),
+        (SECOND, "shard-2", "Bot1000001 [BOT]"),
+    ] {
+        let (status, answer) = site.call(&officer, "GET", list, header, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["data"]["total"], 1, "{answer}");
+        let row = &answer["data"]["removals"][0];
+        assert_eq!(
+            (&row["shardId"], &row["username"]),
+            (&json!(shard), &json!(name))
+        );
+    }
+
+    // Shown on one server, sent to another one: refused, and nothing happened.
+    for (header, shown_on) in [(SECOND, "shard-1"), (first, "shard-2")] {
+        let (status, answer) = site
+            .call(&officer, "POST", approve, header, body(shown_on))
+            .await;
+        assert_eq!(
+            (status, &answer["code"]),
+            (StatusCode::CONFLICT, &json!("privacy_request_elsewhere")),
+            "{answer}"
+        );
+    }
+    // A right for the first universe says nothing about the second one.
+    let (status, answer) = site.call(&elsewhere, "GET", list, SECOND, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["total"], 0, "{answer}");
+    let (status, answer) = site
+        .call(&elsewhere, "POST", approve, SECOND, body("shard-2"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["approved"], json!([]), "{answer}");
+    assert_eq!(decided().await, (0, 0));
+
+    let (status, answer) = site
+        .call(&officer, "POST", approve, SECOND, body("shard-2"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["approved"], json!([requests[1].id]));
+    assert_eq!(decided().await, (0, 1), "only on the second server");
+    let (_, answer) = site.call(&officer, "GET", list, SECOND, None).await;
+    assert_eq!(answer["data"]["total"], 0, "{answer}");
+    let (_, answer) = site.call(&officer, "GET", list, first, None).await;
+    assert_eq!(answer["data"]["total"], 1, "{answer}");
+}
+
+/// ANA-003 over several servers: a withheld part withholds the sum, and a
+/// server that does not answer is named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn statistics_are_those_of_one_server_or_of_all() {
+    let site = Site::open(true).await;
+    let (_, boss) = site.sign_in(0, "Boss", "superadmin").await;
+    let (_, moderator) = site.sign_in(0, "Mod", "mod").await;
+    for (db, (universe, people)) in site.dbs.iter().zip([(UNIVERSES[0], 6), (UNIVERSES[1], 5)]) {
+        db.client()
+            .await
+            .batch_execute(&format!(
+                "INSERT INTO users (username, email, password_hash, universe_id)
+                 SELECT 'guest' || n || 'of{universe}', 'guest' || n || 'of{universe}@example.test',
+                        '!test!', {universe} FROM generate_series(1, {people}) AS n;
+                 INSERT INTO analytics_events
+                     (event_id, user_id, event_type, event_properties, created_at)
+                 SELECT gen_random_uuid(), id, 'feature_used',
+                        '{{\"feature\": \"galaxy\"}}'::JSONB, now()
+                 FROM users WHERE username LIKE 'guest%'"
+            ))
+            .await
+            .unwrap();
+    }
+    let path = "/api/admin/analytics?days=1";
+    let first: Option<(&str, &str)> = Some(("X-Universus-Shard", "shard-1"));
+    let (status, _) = site.call(&moderator, "GET", path, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Active today, uses of the galaxy, new accounts, and who is missing.
+    let read = |header: Option<(&'static str, &'static str)>| {
+        let (site, boss) = (&site, &boss);
+        async move {
+            let (status, answer) = site.call(boss, "GET", path, header, None).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let data = &answer["data"];
+            assert_eq!(data["smallestGroup"], 5, "no sum");
+            assert_eq!(data["featureDays"], 30, "no sum");
+            json!([
+                data["days"][0]["active"],
+                data["months"][5]["active"],
+                data["features"][0]["uses"],
+                data["days"][0]["registrations"],
+                data["unavailableShards"],
+            ])
+        }
+    };
+    // Not the entry that a visit of the staff leaves on the second server.
+    let players = "SELECT COUNT(*) FROM users WHERE universe_id > 0";
+    let new = [site.number(0, players).await, site.number(1, players).await];
+    assert_eq!(read(first).await, json!([6, 6, 6, new[0], null]));
+    assert_eq!(read(SECOND).await, json!([5, 5, 5, new[1], null]));
+    let all = new[0] + new[1];
+    assert_eq!(read(None).await, json!([11, 11, 11, all, ["shard-3"]]));
+    // Nor is it in the list of the players, or somebody who can be given to.
+    let visitors = "SELECT COUNT(*) FROM users WHERE universe_id = 0";
+    assert!(site.number(1, visitors).await > 0);
+    let boss_id = site
+        .number(0, "SELECT id::BIGINT FROM users WHERE username = 'Boss'")
+        .await;
+    let (status, answer) = site
+        .call(&boss, "GET", "/api/admin/users?search=Boss", None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let rows = answer["data"]["players"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{answer}");
+    assert_eq!(rows[0]["id"], boss_id);
+    let there = site.dbs[1].database();
+    let boss_id = i32::try_from(boss_id).unwrap();
+    assert!(there.player_universe(boss_id).await.is_err());
+
+    // One less, and the second server withholds its part. The sum may be
+    // neither 6 nor 10: the one is not all, and the other gives the 4 away.
+    site.dbs[1]
+        .client()
+        .await
+        .batch_execute(
+            "DELETE FROM analytics_events WHERE pseudonym = (
+                SELECT pseudonym FROM analytics_pseudonyms ORDER BY user_id DESC LIMIT 1)",
+        )
+        .await
+        .unwrap();
+    assert_eq!(read(first).await, json!([6, 6, 6, new[0], null]));
+    assert_eq!(read(SECOND).await, json!([null, null, null, new[1], null]));
+    assert_eq!(
+        read(None).await,
+        json!([null, null, null, all, ["shard-3"]])
+    );
+    // That server cannot be chosen alone.
+    let third = Some(("X-Universus-Shard", "shard-3"));
+    let (status, answer) = site.call(&boss, "GET", path, third, None).await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::SERVICE_UNAVAILABLE, &json!("shard_unavailable"))
+    );
 }
 
 /// Whoever has the right decides on requests of every universe, without an

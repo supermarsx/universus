@@ -71,7 +71,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UNI-001 | `db/setting_bounds::a_map_does_not_shrink_past_a_planet_or_a_debris_field`, `db/setting_bounds::the_map_cannot_be_larger_than_the_planets_table`, `db/setting_bounds::a_colony_fleet_to_a_place_outside_the_map_comes_home` |
 | UNI-002 | `gw/universe_maintenance::a_player_chooses_the_universe_and_a_closed_one_refuses` |
 | UNI-003 | `db/galaxy::uni_003_players_see_only_their_own_universe`, `gw/galaxy_routes::two_players_see_each_other_and_nobody_from_another_universe` |
-| UNI-004 | `db/galaxy::uni_004_settings_are_checked_saved_and_recorded` |
+| UNI-004 | `db/galaxy::uni_004_settings_are_checked_saved_and_recorded`, `gw/sharding::an_announcement_reaches_the_universe_it_is_for` |
 | UNI-005 | `db/galaxy::uni_005_registration_reads_the_switch_and_the_state`, `db/universe_checks::uni_005_a_closed_universe_refuses_a_sign_up` |
 | UNI-006 | `db/universe_checks::uni_006_due_events_wait_for_the_end_of_maintenance`, `gw/universe_maintenance::every_state_that_stops_play_has_its_code` |
 | UNI-007 | `db/galaxy::uni_007_statistics_are_the_counts_in_the_database` |
@@ -445,7 +445,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | BOT-007 | `db/bots::raids_between_people_and_bots_have_limits`, `db/bots::a_bot_respects_the_protection_of_new_players` |
 | BOT-008 | `db/bots::a_bot_is_marked_and_can_do_nothing_but_play` |
 | BOT-009 | `db/bots::rules_leave_bots_alone_but_see_people_who_live_on_them` |
-| BOT-010 | `db/bots::staff_make_change_and_remove_bots` |
+| BOT-010 | `db/bots::staff_make_change_and_remove_bots`, `adm/privacy_admin::staff_approve_only_the_bot_removals_they_were_shown`, `adm/two_shards::bot_removals_are_approved_on_the_server_of_the_bots`, `tests/admin-pages/browser.mjs`, `tests/admin-configuration/two-shards.mjs` |
 | BOT-011 | `db/bot_rewards::a_bot_earns_nothing_and_a_person_everything`, `db/bot_rewards::an_upgrade_takes_back_what_bots_have` |
 
 ## Pictures, site, languages, accessibility
@@ -617,7 +617,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACT-022 | `adm/value::prices_in_real_money_are_for_finance_and_superadmins` |
 | ACT-023 | `adm/value::nobody_gains_from_a_price_they_set` |
 | ACT-024 | `adm/value::staff_choose_an_achievement_a_badge_or_a_reward_for_a_player`, `tests/admin-pages/browser.mjs` |
-| ACT-025 | `crates/app-admin-api/tests/site_routes.rs::every_route_has_a_page_or_a_reason` (part: the pages it lists as missing are not built) |
+| ACT-025 | `crates/app-admin-api/tests/site_routes.rs::every_route_has_a_page_or_a_reason` |
+| ACT-026 | `gw/status::act_026_everybody_reads_title_text_state_and_times_and_nothing_else`, `gw/status::act_026_a_database_error_is_no_empty_list`, `gw/sharding::act_026_players_of_all_shards_and_strangers_read_the_same_incidents`, `crates/app-web-frontend/tests/client/status.test.mjs`, `tests/admin-pages/browser.mjs` |
 
 ## Anti-cheat, assistants
 
@@ -758,8 +759,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | RTM-010 | `db/live_events::rows_hold_no_text_and_chat_goes_to_the_members_of_the_moment` |
 | ANA-001 | `gw/analytics::events_reach_the_usage_numbers_with_and_without_the_broker`, `crates/app-analytics-worker/tests/broker_postgres.rs::queued_events_survive_faults_and_are_stored_once` |
 | ANA-002 | `db/analytics::an_unreachable_database_is_an_error` |
-| ANA-003 | `db/analytics::nothing_is_stored_without_current_consent`, `db/analytics::withdrawal_detaches_what_was_collected` |
-| ANA-004 | `adm/admin::ana_004_players_are_counted_from_stored_events` |
+| ANA-003 | `db/analytics::nothing_is_stored_without_current_consent`, `db/analytics::withdrawal_detaches_what_was_collected`, `adm/admin::ana_003_a_withheld_day_is_not_the_month_minus_the_other_days`, `adm/two_shards::statistics_are_those_of_one_server_or_of_all`, `crates/platform-db/src/admin/small_groups.rs` (its tests go through all small cases) |
+| ANA-004 | `adm/admin::ana_004_players_are_counted_from_stored_events`, `adm/admin::ana_004_the_figures_are_for_staff_with_the_right_and_for_real_periods` |
 
 ## Security, operation, tests
 

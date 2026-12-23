@@ -88,7 +88,8 @@ async function launch() {
     async close() {
       chrome.kill();
       await sleep(700);
-      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
+      // Parts of Chrome end later. `rmSync` of Node.js 24 does not try again.
+      try { await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
     }
   };
 }
@@ -1133,12 +1134,166 @@ scene('game pages', async () => {
   }
 });
 
+// ACT-020, ACT-025
+scene('removal of bots', async () => {
+  await sql(`INSERT INTO users (username, email, password_hash, universe_id, is_bot)
+    SELECT 'Zeta' || n || ' [BOT]', 'zeta' || n || '@example.test', '!none!', 1, TRUE FROM generate_series(1, 4) AS n`);
+  const ask = (name) => sql(`INSERT INTO gdpr_requests (user_id, universe_id, request_type, status, idempotency_key, request_source, cooling_off_until)
+    SELECT id, 1, 'erasure', 'cooling_off', 'browser-' || id, 'bot_removal', now() - INTERVAL '1 minute' FROM users WHERE username = '${name} [BOT]' RETURNING id`);
+  const made = {};
+  for (const name of ['Zeta1', 'Zeta2', 'Zeta3']) made[name] = await ask(name);
+  const state = (name) => sql(`SELECT status FROM gdpr_requests WHERE id = ${made[name]}`);
+  const petra = await as('Petra');
+  await petra.open('/privacy');
+  check('the page says how many wait', await petra.says('3 bots are waiting for their removal'), await petra.text());
+  check('and which', await petra.says('Zeta1 [BOT]') && await petra.says('Zeta3 [BOT]'), await petra.text());
+  await petra.look('bot removals');
+  // After the page was read one more arrives, and another is put on hold.
+  made.Zeta4 = await ask('Zeta4');
+  await sql(`UPDATE gdpr_requests SET version = version + 1 WHERE id = ${made.Zeta2}`);
+  await petra.act('approve-removals');
+  const shown = await petra.dialog();
+  check('the dialog lists what is approved', ['Zeta1', 'Zeta2', 'Zeta3'].every((name) => shown.includes(name)) && !shown.includes('Zeta4') && shown.includes('erased for good'), shown);
+  await petra.look('approve bot removals');
+  await petra.click('dialog[open] [type="submit"]');
+  check('a reason is needed', await petra.until("!!document.querySelector('dialog[open] [aria-invalid=true]')"), await petra.dialog());
+  await petra.choose('code', 'bots_not_needed');
+  await petra.send();
+  check('the page says how many were approved', await petra.says('2 removals approved.'), await petra.dialog() || await petra.text());
+  const outcome = await petra.js("document.querySelector('[data-outcome]')?.innerText||''");
+  check('and names the one that was not, with the reason', outcome.includes('1 was not approved') && outcome.includes('Zeta2') && outcome.includes('the request has changed'), outcome);
+  await petra.look('bot removals refused');
+  const waits = ['cooling_off', 'in_review'];
+  check('the two are approved', !waits.includes(await state('Zeta1')) && !waits.includes(await state('Zeta3')), [await state('Zeta1'), await state('Zeta3')]);
+  check('what changed or came later still waits', await state('Zeta2') === 'cooling_off' && await state('Zeta4') === 'cooling_off', [await state('Zeta2'), await state('Zeta4')]);
+  check('both are in the new list', await petra.says('2 bots are waiting for their removal'), await petra.text());
+});
+
+// ACT-025
+scene('access of assistants', async () => {
+  const hostile = '<img src=x onerror=document.title="owned">';
+  // He signed up before the first scene. Only a fresh sign-in gives a token.
+  await sql(`UPDATE auth_sessions SET authenticated_at = now() WHERE user_id = ${id.Hugo}`);
+  const issued = await play('Hugo', 'POST /api/mcp/tokens', { name: hostile, scopes: ['empire:read'], days: 5 });
+  check('Hugo allows an assistant', issued.status < 300, issued);
+  const secret = JSON.stringify(issued.answer).match(/"secret":"([^"]+)"/)?.[1] ?? '';
+  check('and gets its token once', secret.length > 20, issued.status);
+  if (!secret) return;
+  const gm = await as('Gamma');
+  await gm.open(`/players?id=${id.Hugo}`);
+  check('without the right there is no such part', await gm.until("!!document.querySelector('.player-head')") && !await gm.has('#tab-tokens'));
+  const boss = await as('Boss');
+  await boss.open(`/players?id=${id.Hugo}`);
+  await boss.click('#tab-tokens');
+  check('the part names the assistant, its rights and when', await boss.says('empire:read') && await boss.says('Never') && await boss.says(hostile), await boss.text());
+  check('its name is text', await boss.js("document.title!=='owned'&&!document.querySelector('[data-tokens] img')"));
+  check('the token is nowhere in the page', !(await boss.js('document.documentElement.outerHTML')).includes(secret));
+  const answer = await boss.js(`fetch('/${SLUG}/api/admin/mcp/users/${id.Hugo}/tokens').then(r=>r.text())`);
+  check('nor in the answer of the service, nor its digest', answer.includes('empire:read') && !answer.includes(secret) && !/digest|hash|secret/i.test(answer), answer);
+  await boss.look('player assistants');
+  await boss.act('revoke-tokens');
+  await boss.look('end access of assistants');
+  await boss.click('dialog[open] [type="submit"]');
+  check('a reason is needed', await boss.until("!document.querySelector('#act-reason-error').hidden"));
+  await boss.write('reason', 'The player lost the device');
+  await boss.send();
+  check('the access ends', await boss.says('Access of 1 assistant ended.') && await boss.says('No assistant has access.'), await boss.dialog() || await boss.text());
+  check('in the database too', await sql(`SELECT count(*) FROM mcp_tokens WHERE user_id = ${id.Hugo} AND revoked_at IS NULL`) === '0');
+  check('and the log has the reason', await sql(`SELECT count(*) FROM staff_audit_log WHERE action = 'mcp.credentials_revoked' AND reason = 'The player lost the device'`) === '1');
+});
+
+// ACT-025
+scene('state of the services', async () => {
+  const auditor = await as('Audrey');
+  await auditor.open('/monitoring');
+  check('it shows the work of the server', await auditor.says('Payment notices') && await auditor.says('Database connections') && await auditor.says('Scheduled tasks'), await auditor.text());
+  check('nothing on it changes anything', await auditor.js("[...document.querySelectorAll('main button')].every(b=>b.dataset.act==='refresh')"));
+  check('the keyboard reaches the refresh', await auditor.tabTo('[data-act="refresh"]', 120));
+  await auditor.key('Enter');
+  await auditor.ready();
+  check('and it reads again', await auditor.says('Database connections'), await auditor.text());
+  await auditor.look('monitoring');
+});
+
+// ANA-003, ANA-004
+scene('statistics', async () => {
+  const everybody = Object.values(id).filter((one) => one);
+  const people = everybody.slice(0, 6);
+  // Six look at the galaxy, four of them use the market.
+  await sql(`INSERT INTO analytics_events (event_id, user_id, event_type, event_properties, created_at)
+    SELECT gen_random_uuid(), one, 'feature_used', '{"feature": "galaxy"}'::JSONB, now() FROM unnest(ARRAY[${people}]) AS one
+    UNION ALL SELECT gen_random_uuid(), one, 'feature_used', '{"feature": "market"}', now() FROM unnest(ARRAY[${people.slice(0, 4)}]) AS one`);
+  const support = await as('Selma');
+  await support.open('/statistics');
+  check('it says whom it counts', await support.says('only from players who have allowed statistics') && await support.says('fewer than 5 people'), await support.text());
+  const uses = await support.js("[...document.querySelectorAll('main table')].find(t=>t.caption.textContent.startsWith('Uses'))?.innerText||''");
+  check('six are a figure, four are not', /galaxy\s+6/i.test(uses) && /market\s+too few people/i.test(uses), uses);
+  check('nor does the answer of the service hold it', (await support.js(`fetch('/${SLUG}/api/admin/analytics?days=7').then(r=>r.text())`)).includes('"uses":null'));
+  await support.look('statistics');
+  check('the keyboard reaches the period', await support.tabTo('#statistics-days', 120));
+  await support.js("(()=>{const n=document.querySelector('#statistics-days');n.value='7';n.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
+  check('a period can be chosen', await support.until("[...document.querySelectorAll('main table')].at(-1)?.tBodies[0].rows.length===7") && await support.js("location.search==='?days=7'"), await support.text());
+  check('one server is no choice', !await support.has('#statistics-server') && !await support.says('the sum of all servers'), await support.text());
+  // Several servers are tested in admin-configuration/two-shards.mjs. There all of them answer.
+  await support.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);const path=String(a[0]);if(!/admin\\/(places|analytics)/.test(path))return r;const b=await r.json();
+    b.data.unavailableShards=['shard-3'];return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
+  await support.js("(()=>{const n=document.querySelector('#statistics-days');n.value='30';n.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
+  check('a server that did not answer makes the figures incomplete', await support.says('These figures are incomplete') && await support.says('did not answer: shard-3'), await support.text());
+});
+
+// ACT-026
+scene('incidents', async () => {
+  const hostile = '<img src=x onerror=document.title="owned">';
+  const boss = await as('Boss');
+  await boss.open('/incidents');
+  check('no incident yet', await boss.says('No incidents.'), await boss.text());
+  await boss.act('create');
+  check('the form says that it is public and not translated', (await boss.dialog()).includes('are public') && (await boss.dialog()).includes('not translated'), await boss.dialog());
+  await boss.look('incident form');
+  await boss.write('title', `Fleets are late ${hostile}`);
+  await boss.write('description', `We look into it. ${hostile}`);
+  await boss.write('components', 'secret-part');
+  await boss.click('dialog[open] form:not([hidden]) [type="submit"]');
+  check('the severity has to be chosen', await boss.until("!!document.querySelector('dialog[open] [name=severity][aria-invalid=true]')"), await boss.dialog());
+  await boss.choose('severity', 'high');
+  await boss.click('dialog[open] form:not([hidden]) [type="submit"]');
+  check('a preview comes before it is public', await boss.until("!!document.querySelector('dialog[open] .preview')"), await boss.dialog());
+  const preview = await boss.js("document.querySelector('dialog[open] .preview').innerText");
+  check('with the words of the title and text, and no inner detail', preview.includes(hostile) && preview.includes('We look into it.') && !preview.includes('secret-part') && !preview.includes('High'), preview);
+  check('as text', await boss.js("document.title!=='owned'&&!document.querySelector('dialog[open] img')"));
+  check('nothing is public yet', await sql('SELECT count(*) FROM status_incidents') === '0');
+  await boss.look('incident preview');
+  await boss.write('reason', 'Fleets arrive late');
+  await boss.send();
+  check('it is published', await boss.says('Published on the status page.'), await boss.dialog() || await boss.text());
+  await boss.look('incidents');
+
+  // What everybody reads, without a session
+  const told = await play('', 'GET /api/status');
+  const said = JSON.stringify(told.answer);
+  check('a stranger reads title, text, state and times', told.status === 200 && Object.keys(told.answer.data.incidents[0]).sort().join() === 'endedAtUnix,startedAtUnix,state,text,title', said);
+  check('and neither the part nor the reason nor a name', !/secret-part|arrive late|Boss|high/.test(said), said);
+
+  const incident = await sql('SELECT max(id) FROM status_incidents');
+  await boss.act('change', incident);
+  await boss.choose('status', 'resolved');
+  await boss.click('dialog[open] form:not([hidden]) [type="submit"]');
+  await boss.until("!!document.querySelector('dialog[open] .preview')");
+  await boss.write('reason', 'Works again');
+  await boss.send();
+  check('it can be ended', await sql(`SELECT status || (end_time IS NOT NULL) FROM status_incidents WHERE id = ${incident}`) === 'resolvedtrue', await boss.dialog() || await boss.text());
+
+  const auditor = await as('Audrey');
+  await auditor.open('/incidents');
+  check('who may only read has no button', await auditor.says('Fleets are late') && !await auditor.has('[data-act="create"], [data-act="change"]'), await auditor.text());
+});
+
 scene('no rights', async () => {
   const page = await as('Adele');
   await page.open('');
   check('the overview is honest', await page.says('Your roles do not include the figures'), await page.text());
   await page.look('overview without rights');
-  for (const address of ['/players', '/reports', '/anticheat', '/appeals', '/chat-log', '/privacy', '/audit', '/repairs', '/deliveries']) {
+  for (const address of ['/players', '/reports', '/anticheat', '/appeals', '/chat-log', '/privacy', '/audit', '/repairs', '/deliveries', '/monitoring', '/incidents', '/statistics']) {
     await page.open(address);
     check(`${address} is refused`, page.statuses.some(([status, where]) => status === 403 && where === `/${SLUG}${address}`) && !await page.has('[data-view]') && !await page.has(`.rail a[href="/${SLUG}${address}"]`));
   }
@@ -1293,7 +1448,7 @@ scene('languages', async () => {
         await page.size(width, height, width < 500);
         const seen = await faults();
         check(`${name}, ${device}: every text has its place`, seen.length === 0, seen);
-        const raw = await page.js(String.raw`(document.body.innerText.match(/\{\w+\}|\b(?:admin|overview|security|people|configuration|shell)\.[a-z_]+\.[a-z_.]+/g)||[]).slice(0,5)`);
+        const raw = await page.js(String.raw`(document.body.innerText.match(/\{\w+\}|\b(?:admin|overview|security|people|configuration|shell|watch|privacy)\.[a-z_]+\.[a-z_.]+/g)||[]).slice(0,5)`);
         check(`${name}, ${device}: no key instead of a text`, raw.length === 0, raw);
         if (SHOTS && ['de-DE', 'pt-PT'].includes(tag)) {
           await page.size(width, Math.max(height, await page.js('Math.min(5000,document.documentElement.scrollHeight)')), width < 500);

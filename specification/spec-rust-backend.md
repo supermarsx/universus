@@ -64,7 +64,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **RTM-010** [NEW] An event contains only what its receiver may see in the matching page.
 - **ANA-001** [OLD, PLAN] Usage events go to RabbitMQ and are stored in batches. If the broker is down they are written directly.
 - **ANA-002** [PLAN] A failed write is never reported as recorded.
-- **ANA-003** [NEW] Analytics use pseudonymous ids and contain no message text, email or address. Optional analytics need consent (PRV-016). The pseudonym is a random number for each person, deleted when the consent ends.
+- **ANA-003** [NEW] Analytics use pseudonymous ids and contain no message text, email or address. Optional analytics need consent (PRV-016). The pseudonym is a random number for each person, deleted when the consent ends. A figure about activity, retention or the use of features that concerns fewer than 5 people is withheld by the server: the answer holds nothing in its place, and the page says "too few people". This is also true for assistants and for every other answer with the same figures, and for a figure from which a withheld one could be worked out, such as a month beside its days or a group beside the rest. The number is fixed. Registrations are not withheld. With several database servers the figures are those of one of them or the sum of all. If one server withholds its part, the sum is withheld as well, never 0 and never the sum of the others. A server that does not answer is named, and the page says that the sum is incomplete. (All from "A figure about activity" on is `NEW`.)
 - **ANA-004** [OLD] Admin shows registrations, active players per day and month, retention and feature use from stored events.
 
 ## 5. Security

@@ -298,6 +298,59 @@ await part('privacy', async () => {
   check('privacy: two approve it', ['approved', 'queued', 'processing', 'completed'].includes(await state()), [await state(), await second.dialog(), await second.text()]);
 });
 
+await part('bot removals', async () => {
+  // A bot on each, with a request of the same number.
+  const number = 1 + Math.max(...await Promise.all([sql, there].map(async (on) => Number((await on('SELECT COALESCE(MAX(id), 0) FROM gdpr_requests'))[0][0]))));
+  for (const [on, universe, name] of [[sql, 1, 'Heretic'], [there, far.id, 'Farabot']]) {
+    await on(`INSERT INTO users (username, email, password_hash, universe_id, is_bot) VALUES ('${name}${RUN}', '${name}${RUN}@example.test', '!none!', ${universe}, TRUE);
+      SELECT setval(pg_get_serial_sequence('gdpr_requests', 'id'), ${number - 1});
+      INSERT INTO gdpr_requests (user_id, universe_id, request_type, status, idempotency_key, request_source, cooling_off_until)
+      SELECT id, universe_id, 'erasure', 'cooling_off', 'browser-' || id, 'bot_removal', now() - INTERVAL '1 minute' FROM users WHERE username = '${name}${RUN}'`);
+  }
+  const state = async (on) => (await on(`SELECT status FROM gdpr_requests WHERE id = ${number}`))[0]?.[0];
+  check('bot removals: both have one number', await state(sql) === 'cooling_off' && await state(there) === 'cooling_off');
+  const shown = (name) => boss.until(`document.querySelector('[data-removals] table')?.innerText.includes('${name}${RUN}')`);
+  await boss.show('privacy');
+  check('bot removals: the first server is shown first', await shown('Heretic') && !(await boss.text()).includes(`Farabot${RUN} `), await boss.text());
+  check('bot removals: and says that there are two', await boss.js("[...document.querySelector('#removals-server').options].map(o=>o.value).join()") === 'shard-1,shard-2');
+  await boss.set('#removals-server', 'shard-2');
+  check('bot removals: the other one has its own list', await shown('Farabot') && !await boss.js(`document.querySelector('[data-removals]').innerText.includes('Heretic${RUN}')`), await boss.text());
+  await boss.look('bot-removals-on-shard-2');
+  await boss.act('approve-removals');
+  const dialog = await boss.dialog();
+  check('bot removals: the dialog names the server and the bot', dialog.includes('shard-2') && dialog.includes(`Farabot${RUN}`) && !dialog.includes(`Heretic${RUN}`), dialog);
+  await boss.send({ code: 'bots_not_needed' });
+  check('bot removals: approved there', await boss.until("!!document.querySelector('[data-outcome]')") && !['cooling_off', 'in_review'].includes(await state(there)), [await state(there), await boss.text()]);
+  check('bot removals: and nothing on the first server', await state(sql) === 'cooling_off' && await one(`SELECT COUNT(*) FROM privacy_admin_decisions WHERE request_id = ${number}`) === '0', await state(sql));
+});
+
+await part('statistics', async () => {
+  for (const [on, universe, people] of [[sql, 1, 6], [there, far.id, 5]]) {
+    await on(`INSERT INTO users (username, email, password_hash, universe_id) SELECT 'Stat' || n || 'u${universe}', 'stat' || n || 'u${universe}@example.test', '!none!', ${universe} FROM generate_series(1, ${people}) AS n;
+      INSERT INTO analytics_events (event_id, user_id, event_type, event_properties, created_at)
+      SELECT gen_random_uuid(), id, 'feature_used', '{"feature": "galaxy"}'::JSONB, now() FROM users WHERE username LIKE 'Stat%u${universe}'`);
+  }
+  const uses = async () => (await boss.js("[...document.querySelectorAll('main table')].find(t=>t.caption.textContent.startsWith('Uses'))?.innerText||''")).replace(/\s+/g, ' ');
+  const shows = async (name, wanted) => {
+    for (let i = 0; i < 100 && !wanted.test(await uses()); i += 1) await sleep(80);
+    check(`statistics: ${name}`, wanted.test(await uses()), await uses());
+  };
+  await boss.show('statistics');
+  await shows('all servers together come first', /galaxy 11/i);
+  await boss.set('#statistics-server', 'shard-2');
+  await shows('one of them alone', /galaxy 5/i);
+  check('statistics: the address keeps the choice', (await boss.js('location.search')).includes('shard=shard-2'));
+  await boss.set('#statistics-server', 'shard-1');
+  await shows('and the other one', /galaxy 6/i);
+  // One less there: its part is withheld, and so is the sum.
+  await there("DELETE FROM analytics_events WHERE id = (SELECT MAX(id) FROM analytics_events)");
+  await boss.set('#statistics-server', '');
+  await shows('a withheld part withholds the sum', /galaxy too few people/i);
+  check('statistics: and the page says why', await boss.has('the sum of all servers is withheld as well'), await boss.text());
+  check('statistics: nobody is missing', !await boss.has('These figures are incomplete'));
+  await boss.look('statistics-of-two');
+});
+
 await part('repairs', async () => {
   const planet = await home('Hugo');
   await there(`INSERT INTO research (user_id) VALUES (${id.Hugo}) ON CONFLICT DO NOTHING; UPDATE research SET computer_technology = 10 WHERE user_id = ${id.Hugo}; UPDATE planets SET small_cargo = 50, deuterium = 1000000, metal = 5000 WHERE id = ${planet}`);

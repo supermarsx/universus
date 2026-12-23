@@ -169,10 +169,13 @@ const LISTS: &[&str] = &[
     "/api/admin/users",
 ];
 
+/// Figures of which one shard may withhold its part (ANA-003).
+const STATISTICS: &str = "/api/admin/analytics";
+
 const FIGURES: &[&str] = &[
     "/api/admin/ads/consent",
     "/api/admin/ads/counts",
-    "/api/admin/analytics",
+    STATISTICS,
     "/api/admin/dashboard",
     "/api/admin/waiting",
 ];
@@ -415,6 +418,9 @@ impl Site {
                         }
                     }
                     match (&mut data, part) {
+                        (Some(data), part) if parts.uri.path() == STATISTICS => {
+                            add_statistics(data, &part);
+                        }
                         (Some(data), part) if figures => add_value(data, part),
                         (Some(Value::Object(data)), Value::Object(part)) => join(data, part),
                         (Some(_), _) => missing.push(shard_id),
@@ -534,6 +540,46 @@ fn add_value(sum: &mut Value, part: Value) {
     }
 }
 
+/// The tables of the statistics, and what a row of each is about.
+const STATISTICS_TABLES: &[(&str, &str)] = &[
+    ("days", "day"),
+    ("months", "month"),
+    ("retention", "days"),
+    ("features", "feature"),
+];
+
+/// Adds the statistics of another shard. `null` is a figure that a shard
+/// withholds, because it is about too few people. Then the sum is withheld as
+/// well: a number would look like that of all shards, and `null` is not 0.
+fn add_statistics(sum: &mut Value, part: &Value) {
+    for (table, key) in STATISTICS_TABLES {
+        let (Some(rows), Some(more)) = (sum[*table].as_array_mut(), part[*table].as_array()) else {
+            continue;
+        };
+        // Every shard lists the same days, unless midnight came between two
+        // answers. A feature is only listed where it was used.
+        if *table != "features" {
+            rows.retain(|row| more.iter().any(|other| other[*key] == row[*key]));
+        }
+        for other in more {
+            let Some(row) = rows.iter_mut().find(|row| row[*key] == other[*key]) else {
+                if *table == "features" {
+                    rows.push(other.clone());
+                }
+                continue;
+            };
+            for (name, figure) in row.as_object_mut().into_iter().flatten() {
+                if name != key {
+                    *figure = match (figure.as_i64(), other[name].as_i64()) {
+                        (Some(known), Some(more)) => json!(known + more),
+                        _ => Value::Null,
+                    };
+                }
+            }
+        }
+    }
+}
+
 async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Response {
     let first = site.router.first_shard().shard_id().to_string();
     let path = request.uri().path().to_string();
@@ -634,6 +680,12 @@ mod tests {
             (Method::GET, "/api/admin/privacy/requests", Reach::List),
             (Method::GET, "/api/admin/privacy/holds", Reach::List),
             (Method::POST, "/api/admin/privacy/holds", Reach::One),
+            (Method::GET, "/api/admin/privacy/bot-removals", Reach::One),
+            (
+                Method::POST,
+                "/api/admin/privacy/bot-removals/approval",
+                Reach::One,
+            ),
             (Method::POST, "/api/admin/privacy/retention/run", Reach::One),
             (
                 Method::GET,
@@ -722,6 +774,67 @@ mod tests {
                 "days": [{"day": "2026-12-22", "active": 3}, {"day": "2026-12-23", "active": 9}],
                 "retention": [{"days": 7, "returned": 3}],
             })
+        );
+    }
+
+    /// ANA-003: in either order, and for the third shard as for the second.
+    #[test]
+    fn a_withheld_part_withholds_the_sum_of_the_statistics() {
+        let of = |active: Value, returned: Value, features: Value| {
+            json!({
+                "days": [{"day": "2026-12-22", "registrations": 2, "active": active}],
+                "months": [{"month": "2026-12", "registrations": 0, "active": 9}],
+                "retention": [{"days": 7, "registered": 20, "returned": returned}],
+                "features": features,
+                "featureDays": 30, "smallestGroup": 5, "onlyWithConsent": ["active"],
+            })
+        };
+        let parts = [
+            of(
+                json!(6),
+                json!(null),
+                json!([{"feature": "galaxy", "uses": 8}]),
+            ),
+            of(
+                json!(null),
+                json!(7),
+                json!([{"feature": "galaxy", "uses": 9}, {"feature": "market", "uses": null}]),
+            ),
+            of(
+                json!(8),
+                json!(9),
+                json!([{"feature": "chat", "uses": 5}, {"feature": "market", "uses": 5}]),
+            ),
+        ];
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            let mut sum = parts[order[0]].clone();
+            add_statistics(&mut sum, &parts[order[1]]);
+            add_statistics(&mut sum, &parts[order[2]]);
+            let features = sum["features"].as_array_mut().unwrap();
+            features.sort_by_key(|row| row["feature"].to_string());
+            assert_eq!(
+                sum,
+                json!({
+                    "days": [{"day": "2026-12-22", "registrations": 6, "active": null}],
+                    "months": [{"month": "2026-12", "registrations": 0, "active": 27}],
+                    "retention": [{"days": 7, "registered": 60, "returned": null}],
+                    "features": [{"feature": "chat", "uses": 5}, {"feature": "galaxy", "uses": 17},
+                                 {"feature": "market", "uses": null}],
+                    "featureDays": 30, "smallestGroup": 5, "onlyWithConsent": ["active"],
+                }),
+                "{order:?}"
+            );
+        }
+        // Midnight came between the two answers: a day of one shard is no sum.
+        let (mut before, mut after) = (parts[0].clone(), parts[2].clone());
+        before["days"] = json!([{"day": "2026-12-21", "registrations": 1, "active": 6},
+                                {"day": "2026-12-22", "registrations": 1, "active": 6}]);
+        after["days"] = json!([{"day": "2026-12-22", "registrations": 1, "active": 6},
+                               {"day": "2026-12-23", "registrations": 1, "active": 6}]);
+        add_statistics(&mut before, &after);
+        assert_eq!(
+            before["days"],
+            json!([{"day": "2026-12-22", "registrations": 2, "active": 12}])
         );
     }
 

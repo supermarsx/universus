@@ -691,12 +691,26 @@ async fn staff_make_change_and_remove_bots() {
     );
     // From here it is the deletion of an account. No person is behind a bot, so
     // one admin approves all of them at once, and none twice.
+    let waiting = || {
+        yard.database
+            .waiting_bot_removals(Some(&[1]), yard.staff_id)
+    };
+    let (shown, total) = waiting().await.unwrap();
+    assert_eq!((shown.len(), total), (12, 12));
+    let shown: Vec<_> = shown
+        .iter()
+        .map(|removal| (removal.request_id, removal.version))
+        .collect();
     let approve = || {
         yard.database
-            .approve_bot_removals(1, yard.staff_id, "bot_removed")
+            .approve_bot_removals(Some(&[1]), yard.staff_id, "bot_removed", &shown)
     };
-    assert_eq!(approve().await.unwrap(), 12);
-    assert_eq!(approve().await.unwrap(), 0);
+    let approved = |answers: Vec<(i32, Result<(), _>)>| {
+        answers.iter().filter(|(_, answer)| answer.is_ok()).count()
+    };
+    assert_eq!(approved(approve().await.unwrap()), 12);
+    assert_eq!(approved(approve().await.unwrap()), 0);
+    assert_eq!(waiting().await.unwrap().1, 0);
     let jobs = yard
         .database
         .claim_privacy_jobs("remover", None, 100, 60)

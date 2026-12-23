@@ -230,7 +230,9 @@ pub const TOOLS: &[Tool] = &[
             Kind::Number { min: 1, max: 184 },
             "How many days back, 30 if left out",
         )],
-        "Registrations, activity and returning players by day.",
+        "Registrations, activity, returning players and use of features. Null means withheld, \
+         because the figure is about too few people; do not estimate it. The figures are the sum \
+         of all database servers; if unavailableShards names some, their part is missing.",
     ),
     tool(
         "list_incidents",

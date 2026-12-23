@@ -690,6 +690,7 @@
   "shell.error.privacy_admin_forbidden": "Your roles do not allow this in this universe.",
   "shell.error.privacy_request_conflict": "This is not possible now: the request has changed, or you have approved it before. Reload the page.",
   "shell.error.privacy_cooling_off_active": "The waiting time of this request is not over.",
+  "shell.error.privacy_request_elsewhere": "This list belongs to another database server. Nothing was approved. Reload the page.",
   "shell.error.privacy_own_request": "This is your own request. Somebody else has to decide on it.",
   "shell.error.privacy_legal_hold_active": "A legal hold stops this request.",
   "shell.error.privacy_repository_unavailable": "The database cannot be reached right now. Try again in a moment.",

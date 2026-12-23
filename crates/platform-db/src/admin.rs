@@ -22,6 +22,7 @@ mod promotions;
 mod rewards;
 mod settings;
 mod shards;
+mod small_groups;
 mod views;
 
 use std::collections::BTreeMap;
@@ -48,6 +49,7 @@ pub use promotions::*;
 pub use rewards::*;
 pub use settings::*;
 pub use shards::*;
+pub use small_groups::SMALLEST_GROUP;
 pub use views::*;
 
 use crate::rbac::without_secrets;
@@ -508,7 +510,7 @@ impl StaffChange {
             | Self::StartView { user_id } => client
                 .query_opt(
                     "SELECT universe_id FROM users
-                     WHERE id = $1 AND universe_id IS NOT NULL AND privacy_erased_at IS NULL",
+                     WHERE id = $1 AND universe_id > 0 AND privacy_erased_at IS NULL",
                     &[user_id],
                 )
                 .await?

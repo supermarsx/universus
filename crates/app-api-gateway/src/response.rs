@@ -13,12 +13,6 @@ pub struct SuccessResponse<T> {
     data: T,
 }
 
-#[derive(Serialize)]
-struct ErrorResponse {
-    success: bool,
-    error: String,
-}
-
 /// A refusal in the `Err` position. Boxed, because a `Response` would make
 /// every such `Result` large.
 pub struct Rejection(Box<Response>);
@@ -68,18 +62,6 @@ pub fn conflict(message: &str) -> Response {
 
 pub fn service_unavailable(message: &str) -> Response {
     app_error_response(AppError::ServiceUnavailable(message.to_string()))
-}
-
-/// For features that are not built. Never report success for them.
-pub fn not_implemented(message: &str) -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(ErrorResponse {
-            success: false,
-            error: message.to_string(),
-        }),
-    )
-        .into_response()
 }
 
 fn app_error_response(error: AppError) -> Response {

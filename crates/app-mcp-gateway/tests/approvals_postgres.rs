@@ -790,6 +790,13 @@ async fn every_staff_write_tool_does_what_its_route_does() {
     let mut seen = Vec::new();
     for (number, (name, mut given)) in steps.into_iter().enumerate() {
         for office in [&tools, &routes] {
+            // A sign-in is fresh for five minutes, and all steps may take longer.
+            office
+                .run(
+                    "UPDATE auth_sessions SET authenticated_at = now(), second_factor_at = now()
+                     WHERE second_factor_at IS NOT NULL",
+                )
+                .await;
             prepare(office, name, &ids).await;
         }
         let latest = match name {

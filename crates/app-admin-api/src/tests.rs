@@ -30,7 +30,6 @@ const ROUTES: &[&str] = &[
     "POST /api/admin/maintenance/start",
     "POST /api/admin/maintenance/stop",
     "GET /api/admin/maintenance",
-    "GET /api/admin/events",
     "POST /api/admin/status/incidents",
     "PATCH /api/admin/status/incidents/:id",
     "GET /api/admin/shards/:shard_id/migrations",
@@ -166,24 +165,6 @@ async fn every_listed_route_is_mounted_and_enforces_its_policy() {
         assert_eq!(anonymous, StatusCode::UNAUTHORIZED, "{label}");
         let (player, _) = call(app, route.method, &path, Some(&player_token)).await;
         assert_eq!(player, StatusCode::FORBIDDEN, "{label}");
-    }
-}
-
-/// Called from each module that still has unbuilt routes, so that whoever
-/// builds one replaces the assertion in the same file.
-pub(crate) async fn assert_not_implemented(policies: &[RoutePolicy]) {
-    let site = Site::open().await;
-    let token = site.sign_in("RouteAdmin", Some("superadmin")).await;
-    assert!(!policies.is_empty());
-    for route in policies {
-        let (status, body) =
-            call(&site.app, route.method, &concrete(route.path), Some(&token)).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route:?}");
-        assert_eq!(
-            body,
-            json!({"status": "error", "error": "not_implemented"}),
-            "{route:?}"
-        );
     }
 }
 

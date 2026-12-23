@@ -1,10 +1,38 @@
-//! Messages, assistants and the rules against cheating.
+//! The state of the services, statistics, messages, assistants and the rules
+//! against cheating.
 
 use platform_auth::Permission;
 
 use super::{AdminPage, Group};
 
 pub(crate) const PAGES: &[AdminPage] = &[
+    AdminPage {
+        path: "/monitoring",
+        title: "watch.monitoring.title",
+        group: Group::System,
+        icon: "matrix",
+        needs: &[Permission::MonitoringRead],
+        in_tab_bar: false,
+        body: r#"<div data-view="monitoring" aria-busy="true"></div>"#,
+    },
+    AdminPage {
+        path: "/incidents",
+        title: "watch.incidents.title",
+        group: Group::System,
+        icon: "warning",
+        needs: &[Permission::MonitoringRead],
+        in_tab_bar: false,
+        body: r#"<div data-view="incidents" aria-busy="true"></div>"#,
+    },
+    AdminPage {
+        path: "/statistics",
+        title: "watch.statistics.title",
+        group: Group::System,
+        icon: "trophy",
+        needs: &[Permission::AnalyticsView],
+        in_tab_bar: false,
+        body: r#"<div data-view="statistics" aria-busy="true"></div>"#,
+    },
     AdminPage {
         path: "/delivery",
         title: "configuration.delivery.title",

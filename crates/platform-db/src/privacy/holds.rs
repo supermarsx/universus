@@ -1,10 +1,15 @@
 //! Legal holds on accounts, with or without a request (PRV-014), the dates on
-//! which staff look at them again, and the one decision for all waiting removals
-//! of bots.
+//! which staff look at them again, and the one decision for many removals of
+//! bots.
+
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use super::types::{database_error, PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyError};
+use super::types::{
+    database_error, validate_reason_code, PrivacyAdminDecision, PrivacyAdminDecisionInput,
+    PrivacyError,
+};
 use super::PrivacyStaff;
 use crate::{Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffTarget};
 use platform_auth::Permission;
@@ -13,6 +18,18 @@ use platform_auth::Permission;
 pub const LEGAL_HOLD_REVIEW_DAYS: i32 = 90;
 /// A review cannot be put off further than this.
 const LATEST_REVIEW_DAYS: i32 = 366;
+/// So many removals of bots are shown and approved with one decision.
+pub const BOT_REMOVALS_AT_ONCE: usize = 500;
+
+/// The removal of a bot that waits for an admin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingBotRemoval {
+    pub request_id: i32,
+    pub version: i64,
+    pub user_id: i32,
+    pub username: String,
+    pub requested_at_unix: i64,
+}
 
 /// Where a hold is written down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,54 +308,113 @@ impl Database {
             .await
     }
 
-    /// Approves every waiting removal of a bot in the universe at once. No person
-    /// is behind a bot, so one admin is enough; the database checks both.
+    /// The removals of bots that an admin can approve now, the oldest first, and
+    /// how many there are in all. `None` is every universe of this database.
+    pub async fn waiting_bot_removals(
+        &self,
+        universes: Option<&[i64]>,
+        admin_user_id: i32,
+    ) -> Result<(Vec<WaitingBotRemoval>, i64), PrivacyError> {
+        let client = self.pool.get().await.map_err(database_error)?;
+        let rows = client
+            .query(
+                "SELECT requests.id, requests.version, requests.user_id, users.username,
+                        EXTRACT(EPOCH FROM requests.requested_at)::BIGINT AS requested_unix,
+                        COUNT(*) OVER () AS total
+                 FROM gdpr_requests AS requests
+                 JOIN users ON users.id = requests.user_id AND users.is_bot
+                 WHERE ($1::BIGINT[] IS NULL OR requests.universe_id = ANY ($1))
+                   AND requests.request_type = 'erasure'
+                   AND requests.request_source = 'bot_removal'
+                   AND requests.status IN ('cooling_off', 'in_review')
+                   AND requests.cooling_off_until <= now() AND NOT requests.legal_hold_active
+                   AND requests.user_id <> $2
+                 ORDER BY requests.id LIMIT $3",
+                &[&universes, &admin_user_id, &(BOT_REMOVALS_AT_ONCE as i64)],
+            )
+            .await
+            .map_err(database_error)?;
+        let total = rows.first().map_or(0, |row| row.get("total"));
+        let removals = rows
+            .iter()
+            .map(|row| WaitingBotRemoval {
+                request_id: row.get("id"),
+                version: row.get("version"),
+                user_id: row.get("user_id"),
+                username: row.get("username"),
+                requested_at_unix: row.get("requested_unix"),
+            })
+            .collect();
+        Ok((removals, total))
+    }
+
+    /// Approves these removals of bots, each in the version that the admin saw,
+    /// and says of each what came of it. No person is behind a bot, so one admin
+    /// is enough; the database checks both. What is not the removal of a bot is
+    /// refused, or this would be a first approval for the erasure of a person.
     pub async fn approve_bot_removals(
         &self,
-        universe_id: i64,
+        universes: Option<&[i64]>,
         admin: impl Into<PrivacyStaff>,
         reason_code: &str,
-    ) -> Result<u64, PrivacyError> {
+        requests: &[(i32, i64)],
+    ) -> Result<Vec<(i32, Result<(), PrivacyError>)>, PrivacyError> {
         let admin = admin.into();
-        let waiting = {
+        validate_reason_code(reason_code)?;
+        let ids: Vec<i32> = requests.iter().map(|(id, _)| *id).collect();
+        if ids.is_empty()
+            || ids.len() > BOT_REMOVALS_AT_ONCE
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        {
+            return Err(PrivacyError::InvalidInput("the requests are invalid"));
+        }
+        // Each with its universe. If a merge moves it now, the decision is refused.
+        let of_bots: HashMap<i32, i64> = {
             let client = self.pool.get().await.map_err(database_error)?;
             client
                 .query(
-                    "SELECT requests.id FROM gdpr_requests AS requests
-                     JOIN users ON users.id = requests.user_id AND users.is_bot
-                     WHERE requests.universe_id = $1 AND requests.request_type = 'erasure'
-                       AND requests.request_source = 'bot_removal'
-                       AND requests.status IN ('cooling_off', 'in_review')
-                       AND requests.cooling_off_until <= now() AND NOT requests.legal_hold_active
-                     ORDER BY requests.id",
-                    &[&universe_id],
+                    "SELECT requests.id, requests.universe_id FROM gdpr_requests AS requests
+                     JOIN users ON users.id = requests.user_id
+                     WHERE requests.id = ANY($1)
+                       AND ($2::BIGINT[] IS NULL OR requests.universe_id = ANY ($2))
+                       AND (users.id = $3 OR (users.is_bot AND requests.request_type = 'erasure'
+                                              AND requests.request_source = 'bot_removal'))",
+                    &[&ids, &universes, &admin.user_id()],
                 )
                 .await
                 .map_err(database_error)?
+                .iter()
+                .map(|row| (row.get(0), row.get(1)))
+                .collect()
         };
-        let mut approved = 0;
-        for request in &waiting {
-            let decided = self
-                .record_privacy_decision_of(
+        let mut answers: Vec<(i32, Result<(), PrivacyError>)> = Vec::with_capacity(ids.len());
+        for (request_id, version) in requests {
+            let decided = if let Some(&universe_id) = of_bots.get(request_id) {
+                self.record_privacy_decision_of(
                     &admin,
                     PrivacyAdminDecisionInput {
                         universe_id,
-                        request_id: request.get(0),
+                        request_id: *request_id,
                         admin_user_id: admin.user_id(),
                         decision: PrivacyAdminDecision::Approve,
                         reason_code: reason_code.to_string(),
                     },
-                    None,
+                    Some(*version),
                 )
-                .await;
-            match decided {
-                Ok(_) => approved += 1,
-                // Decided or held by someone else since the list was read.
-                Err(PrivacyError::Conflict(_) | PrivacyError::LegalHold) => {}
-                Err(error) => return Err(error),
+                .await
+                .map(|_| ())
+            } else {
+                Err(PrivacyError::NotFound)
+            };
+            // What was approved before stays approved, so the answer must say so.
+            if matches!(decided, Err(PrivacyError::Database(_)))
+                && !answers.iter().any(|(_, answer)| answer.is_ok())
+            {
+                return Err(decided.unwrap_err());
             }
+            answers.push((*request_id, decided));
         }
-        Ok(approved)
+        Ok(answers)
     }
 }
 

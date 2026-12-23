@@ -43,6 +43,9 @@ You see only the pages that your roles allow.
 | Shop | Items, prices, sales, codes, cosmetics and the Matrix |
 | Ads | Places, campaigns, networks, consent in numbers |
 | **System** | |
+| Operation | What waits, what is late and what failed on every server; read only |
+| Incidents | What the public status page says; report, change and end an incident |
+| Statistics | Registrations, active players, who comes back, use of the game; figures about fewer than 5 people are not shown. With several database servers: one of them or all together; servers that do not answer are named |
 | Email and SMS | State of both channels, and what may be sent |
 | Assistants | The MCP servers, their rules, and tokens of staff |
 | Cheating rules | Thresholds and actions of the rules; trial mode |
@@ -74,7 +77,13 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Several servers.** The lists show the players, cases and requests of all of them. If one does not answer, the page names it, because its entries are missing. Your rights count for the universes they were given for, wherever those are; you need no account there.
 
-**Answer a privacy request.** Privacy, take the oldest first; the page shows no due date yet, so note it yourself. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
+**Answer a privacy request.** Privacy, take the oldest first; the list says by when each needs an answer. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
+
+**Approve the removal of bots.** Privacy, "Removal of bots", at the end of the page. With several database servers, choose one first; each has a list of its own. Read the list, then approve all of it with one reason; one person is enough. What arrived after you opened the page is not included, and what could not be approved is named with the cause.
+
+**Tell players about an incident.** Incidents, "Report an incident". Title and description are public and appear in your words, so write them in a language most players read, without names and without anything about the servers. You see a preview before you confirm. Set the state to "Resolved" when it is over; it stays on the status page for 30 days.
+
+**End the access of a player's assistants.** On the page of the player, "Assistants", with a reason, for example after a lost device. The player can allow them again. Needs the right to manage security.
 
 **Allow the deletion of old records.** Retention shows how many there are of each kind. Nothing is deleted before somebody approves it, and that approval is for every following day as well. Set the time for payment records only after advice.
 

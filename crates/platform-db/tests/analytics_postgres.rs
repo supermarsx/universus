@@ -2,7 +2,7 @@
 
 use platform_db::{
     AccountCreateInput, AnalyticsEvent, AnalyticsStoreResult, ConsentStatus, ConsentUpdate,
-    Database, ANALYTICS_CONSENT_PURPOSE,
+    Database, StaffError, StaffScope, ANALYTICS_CONSENT_PURPOSE,
 };
 use platform_testkit::TestDatabase;
 use serde_json::json;
@@ -58,6 +58,15 @@ fn result(stored: u64, duplicates: u64, refused: u64) -> AnalyticsStoreResult {
     }
 }
 
+async fn stored(db: &TestDatabase) -> i64 {
+    db.client()
+        .await
+        .query_one("SELECT COUNT(*) FROM analytics_events", &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
 #[tokio::test]
 async fn events_are_stored_once_and_counted() {
     let db = TestDatabase::create().await;
@@ -99,11 +108,54 @@ async fn events_are_stored_once_and_counted() {
         result(1, 1, 0)
     );
 
-    let usage = db.database().analytics_usage(7).await.unwrap();
-    assert_eq!((usage.total_events, usage.active_users), (5, 2));
-    assert_eq!(usage.by_type[0].event_type, "page_view");
-    assert_eq!(usage.by_type[0].count, 4);
-    assert_eq!(usage.by_day.iter().map(|day| day.events).sum::<i64>(), 5);
+    assert_eq!(stored(&db).await, 5);
+    // Two people are too few for any figure (ANA-003).
+    // The figure of a day, from the most recent one.
+    let active = |days: i32| {
+        let database = database.clone();
+        async move {
+            let everywhere = StaffScope::Everywhere;
+            let figures = database.player_analytics(&everywhere, days).await.unwrap();
+            assert_eq!(figures.days.len(), days as usize);
+            let days = figures.days.iter().rev();
+            days.map(|day| day.active).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(active(2).await, [None, None]);
+
+    for name in ["Three", "Four", "Five"] {
+        let more = player(&database, name).await;
+        consent(
+            &database,
+            more,
+            ANALYTICS_CONSENT_PURPOSE,
+            ConsentStatus::Granted,
+        )
+        .await;
+        database
+            .store_analytics_events(&[page_view(more)])
+            .await
+            .unwrap();
+    }
+    // Five people with eight events.
+    assert_eq!(active(2).await, [Some(5), None]);
+
+    // A visit of the day before by one person is in no figure, however many
+    // days are asked for.
+    db.client()
+        .await
+        .batch_execute(&format!(
+            "INSERT INTO analytics_events (event_id, user_id, event_type, created_at)
+             VALUES (gen_random_uuid(), {one}, 'page_view', now() - INTERVAL '1 day')"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(stored(&db).await, 9);
+    for days in [1, 2, 7] {
+        let days = active(days).await;
+        assert_eq!(days[0], Some(5));
+        assert!(days[1..].iter().all(Option::is_none), "{days:?}");
+    }
 
     let row = db
         .client()
@@ -124,7 +176,8 @@ async fn events_are_stored_once_and_counted() {
     }
 
     for days in [0, -1, 185] {
-        assert!(database.analytics_usage(days).await.is_err());
+        let refused = database.player_analytics(&StaffScope::Everywhere, days);
+        assert!(matches!(refused.await, Err(StaffError::Invalid(_))));
     }
 }
 
@@ -254,8 +307,6 @@ async fn withdrawal_detaches_what_was_collected() {
     assert_eq!(rows[0].get::<_, Option<i32>>(0), None);
     assert_eq!(rows[0].get::<_, &str>(1), "{}");
     assert_eq!(rows[1].get::<_, Option<i32>>(0), Some(other));
-    let usage = database.analytics_usage(1).await.unwrap();
-    assert_eq!((usage.total_events, usage.active_users), (2, 1));
 }
 
 /// PRV-014: a hold keeps the records of the account, whatever the player does.
@@ -296,7 +347,18 @@ async fn withdrawal_leaves_the_records_of_a_held_account() {
         ConsentStatus::Withdrawn,
     )
     .await;
-    assert_eq!(database.analytics_usage(1).await.unwrap().active_users, 1);
+    let kept: i64 = db
+        .client()
+        .await
+        .query_one(
+            "SELECT COUNT(*) FROM analytics_events
+             JOIN analytics_pseudonyms AS people USING (pseudonym) WHERE people.user_id = $1",
+            &[&user_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(kept, 1);
     assert_eq!(
         database
             .store_analytics_events(&[page_view(user_id)])
@@ -345,7 +407,11 @@ async fn an_insert_waits_for_a_withdrawal_in_progress() {
 async fn an_unreachable_database_is_an_error() {
     let database = Database::from_database_url("postgres://nobody:none@127.0.0.1:1/none").unwrap();
     assert!(database.analytics_consent(1).await.is_err());
-    assert!(database.analytics_usage(7).await.is_err());
+    let figures = database.player_analytics(&StaffScope::Everywhere, 7).await;
+    assert!(matches!(
+        figures,
+        Err(StaffError::Busy(_) | StaffError::Database(_))
+    ));
     assert!(database
         .store_analytics_events(&[page_view(1)])
         .await

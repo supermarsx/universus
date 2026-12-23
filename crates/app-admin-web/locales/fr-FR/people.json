@@ -702,6 +702,7 @@
   "shell.error.privacy_admin_forbidden": "Vos rôles ne le permettent pas dans cet univers.",
   "shell.error.privacy_request_conflict": "Impossible pour le moment\u00a0: la demande a changé, ou vous l’avez déjà approuvée. Rechargez la page.",
   "shell.error.privacy_cooling_off_active": "Le délai d’attente de cette demande n’est pas écoulé.",
+  "shell.error.privacy_request_elsewhere": "Cette liste est celle d’un autre serveur de base de données. Rien n’a été approuvé. Rechargez la page.",
   "shell.error.privacy_own_request": "Cette demande est la vôtre. Une autre personne doit en décider.",
   "shell.error.privacy_legal_hold_active": "Une conservation légale bloque cette demande.",
   "shell.error.privacy_repository_unavailable": "La base de données est injoignable pour le moment. Réessayez dans un instant.",

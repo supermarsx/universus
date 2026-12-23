@@ -1,8 +1,10 @@
 //! Figures for the admin pages, counted when asked for (ADM-018, ANA-004).
 
 use serde_json::Value;
+use tokio_postgres::{IsolationLevel, Row};
 
 use super::cases::universes_of;
+use super::small_groups;
 use platform_auth::Permission;
 
 use crate::{Database, StaffAccess, StaffError, StaffScope};
@@ -69,14 +71,14 @@ pub struct RunningStaffView {
 pub struct DayFigures {
     pub day: String,
     pub registrations: i64,
-    pub active: i64,
+    pub active: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonthFigures {
     pub month: String,
     pub registrations: i64,
-    pub active: i64,
+    pub active: Option<i64>,
 }
 
 /// Of the players who registered at least `days` ago, how many came back that
@@ -84,20 +86,30 @@ pub struct MonthFigures {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Retention {
     pub days: i32,
-    pub registered: i64,
-    pub returned: i64,
+    pub registered: Option<i64>,
+    pub returned: Option<i64>,
 }
 
 /// Registrations are counted from the accounts. Everything else comes from the
-/// stored events, so it covers players who agreed to analytics.
+/// stored events, so it covers players who agreed to analytics, and `None`
+/// where it is about too few of them (ANA-003).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerAnalytics {
     pub days: Vec<DayFigures>,
     pub months: Vec<MonthFigures>,
     pub retention: Vec<Retention>,
-    pub features: Vec<(String, i64)>,
+    /// How often each feature was used in the last [`FEATURE_DAYS`].
+    pub features: Vec<(String, Option<i64>)>,
 }
 
+/// Always the same period: with a choice, the difference of two answers would
+/// be the figure of a few days, and of a few people.
+pub const FEATURE_DAYS: i32 = 30;
+/// Days that the figures reach back: the longest six months.
+const ANALYTICS_DAYS: i32 = 184;
+
+/// Counts players only. Universe 0 holds an entry for people whose account is
+/// on another shard, such as visiting staff.
 impl Database {
     pub async fn dashboard_figures(
         &self,
@@ -109,7 +121,7 @@ impl Database {
             .query_one(
                 "WITH members AS (
                     SELECT id, is_banned, created_at FROM users
-                    WHERE privacy_erased_at IS NULL AND universe_id IS NOT NULL
+                    WHERE privacy_erased_at IS NULL AND universe_id > 0
                       AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
                  ), orders AS (
                     SELECT planet_id, moon_id, status, end_time, paused_at, refund_state
@@ -359,30 +371,48 @@ impl Database {
         scope: &StaffScope,
         days: i32,
     ) -> Result<PlayerAnalytics, StaffError> {
-        if !(1..=184).contains(&days) {
+        if !(1..=ANALYTICS_DAYS).contains(&days) {
             return Err(StaffError::Invalid("days"));
         }
         let universes = universes_of(scope);
-        let client = self.pool.get().await?;
+        let mut client = self.pool.get().await?;
+        // One view of the data and one moment: what is withheld is decided from
+        // figures that belong together.
+        let client = client
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
+        // All days, also if fewer are asked for: the months are judged by them.
         let by_day = client
             .query(
                 "WITH days AS (
                     SELECT generate_series((now() AT TIME ZONE 'UTC')::DATE - ($2 - 1),
                                            (now() AT TIME ZONE 'UTC')::DATE,
                                            INTERVAL '1 day')::DATE AS day
+                 ), registered AS (
+                    SELECT created_at::DATE AS day, COUNT(*) AS players FROM users
+                    WHERE created_at >= (SELECT MIN(day) FROM days) AND universe_id > 0
+                      AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
+                    GROUP BY 1
+                 ), active AS (
+                    SELECT (events.created_at AT TIME ZONE 'UTC')::DATE AS day,
+                           COUNT(DISTINCT events.pseudonym) AS players
+                    FROM analytics_events AS events
+                    JOIN analytics_pseudonyms AS people USING (pseudonym)
+                    JOIN users ON users.id = people.user_id
+                    WHERE events.created_at
+                              >= (SELECT MIN(day) FROM days)::TIMESTAMP AT TIME ZONE 'UTC'
+                      AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))
+                    GROUP BY 1
                  )
-                 SELECT to_char(day, 'YYYY-MM-DD') AS day,
-                        (SELECT COUNT(*) FROM users
-                         WHERE created_at::DATE = day AND universe_id IS NOT NULL
-                           AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))) AS registrations,
-                        (SELECT COUNT(DISTINCT events.pseudonym) FROM analytics_events AS events
-                         JOIN analytics_pseudonyms AS people USING (pseudonym)
-                         JOIN users ON users.id = people.user_id
-                         WHERE events.created_at >= day::TIMESTAMP AT TIME ZONE 'UTC'
-                           AND events.created_at < (day + 1)::TIMESTAMP AT TIME ZONE 'UTC'
-                           AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))) AS active
-                 FROM days ORDER BY days.day",
-                &[&universes, &days],
+                 SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
+                        COALESCE(registered.players, 0) AS registrations,
+                        COALESCE(active.players, 0) AS active
+                 FROM days LEFT JOIN registered USING (day) LEFT JOIN active USING (day)
+                 ORDER BY days.day",
+                &[&universes, &ANALYTICS_DAYS],
             )
             .await?;
         let by_month = client
@@ -396,7 +426,7 @@ impl Database {
                  SELECT to_char(month, 'YYYY-MM') AS month,
                         (SELECT COUNT(*) FROM users
                          WHERE created_at >= month AND created_at < month + INTERVAL '1 month'
-                           AND universe_id IS NOT NULL
+                           AND universe_id > 0
                            AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))) AS registrations,
                         (SELECT COUNT(DISTINCT events.pseudonym) FROM analytics_events AS events
                          JOIN analytics_pseudonyms AS people USING (pseudonym)
@@ -412,7 +442,7 @@ impl Database {
             .query(
                 "WITH members AS (
                     SELECT id, created_at AT TIME ZONE 'UTC' AS registered_at FROM users
-                    WHERE universe_id IS NOT NULL
+                    WHERE universe_id > 0
                       AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
                       AND EXISTS (SELECT 1 FROM analytics_events
                                   JOIN analytics_pseudonyms AS people USING (pseudonym)
@@ -435,7 +465,8 @@ impl Database {
             .await?;
         let features = client
             .query(
-                "SELECT events.event_properties->>'feature' AS feature, COUNT(*) AS uses
+                "SELECT events.event_properties->>'feature' AS feature, COUNT(*) AS uses,
+                        COUNT(DISTINCT events.pseudonym) AS players
                  FROM analytics_events AS events
                  JOIN analytics_pseudonyms AS people USING (pseudonym)
                  JOIN users ON users.id = people.user_id
@@ -444,38 +475,63 @@ impl Database {
                    AND events.created_at >= now() - make_interval(days => $2)
                    AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))
                  GROUP BY 1 ORDER BY uses DESC, feature LIMIT 100",
-                &[&universes, &days],
+                &[&universes, &FEATURE_DAYS],
             )
             .await?;
+        // The order must not say which of two withheld features was used more.
+        let mut features: Vec<(String, Option<i64>)> = features
+            .iter()
+            .map(|row| {
+                let shown = small_groups::large_enough(row.get("players"));
+                (row.get("feature"), shown.map(|_| row.get("uses")))
+            })
+            .collect();
+        features.sort_by(|left, right| (right.1, &left.0).cmp(&(left.1, &right.0)));
+        let day_of = |row: &Row| row.get::<_, String>("day");
+        let active_on = |month: &str| -> Vec<i64> {
+            by_day
+                .iter()
+                .filter(|row| day_of(row).starts_with(month))
+                .map(|row| row.get("active"))
+                .collect()
+        };
+        let spans: Vec<(i64, i64)> = retention
+            .iter()
+            .map(|row| (row.get("registered"), row.get("returned")))
+            .collect();
         Ok(PlayerAnalytics {
-            days: by_day
+            days: by_day[by_day.len() - days as usize..]
                 .iter()
                 .map(|row| DayFigures {
-                    day: row.get("day"),
+                    day: day_of(row),
                     registrations: row.get("registrations"),
-                    active: row.get("active"),
+                    active: small_groups::large_enough(row.get("active")),
                 })
                 .collect(),
             months: by_month
                 .iter()
-                .map(|row| MonthFigures {
-                    month: row.get("month"),
-                    registrations: row.get("registrations"),
-                    active: row.get("active"),
+                .map(|row| {
+                    let month: String = row.get("month");
+                    MonthFigures {
+                        registrations: row.get("registrations"),
+                        active: small_groups::month_beside_days(
+                            row.get("active"),
+                            &active_on(&month),
+                        ),
+                        month,
+                    }
                 })
                 .collect(),
             retention: retention
                 .iter()
-                .map(|row| Retention {
+                .zip(small_groups::retention(&spans))
+                .map(|(row, (registered, returned))| Retention {
                     days: row.get("days"),
-                    registered: row.get("registered"),
-                    returned: row.get("returned"),
+                    registered,
+                    returned,
                 })
                 .collect(),
-            features: features
-                .iter()
-                .map(|row| (row.get("feature"), row.get("uses")))
-                .collect(),
+            features,
         })
     }
 

@@ -29,6 +29,7 @@ fn browser_script_tests_pass() {
             "forms.test.mjs",
             "clock.test.mjs",
             "warnings.test.mjs",
+            "status.test.mjs",
         ])
         .current_dir(folder)
         .output()

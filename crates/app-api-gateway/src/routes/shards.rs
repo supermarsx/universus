@@ -1,7 +1,7 @@
 //! Registry of the servers behind the shards, for administrators.
 //!
 //! The registry is in the directory database. Without it every route answers
-//! 503; what is not built answers 501.
+//! 503.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query};
@@ -16,10 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::AccountRepository;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_found, not_implemented, service_unavailable, success};
+use crate::response::{bad_request, not_found, service_unavailable, success};
 
 const UNAVAILABLE: &str = "The shard registry is unavailable";
-const MOVING: &str = "A player cannot move alone; staff move whole universes at the admin site";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,14 +100,8 @@ struct HealthPayload {
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/shards/health/overview", ActorPolicy::Admin),
-    rule!(
-        "GET",
-        "/api/shards/leaderboards/:category",
-        ActorPolicy::Admin
-    ),
     rule!("GET", "/api/shards/messages/failed", ActorPolicy::Admin),
     rule!("GET", "/api/shards/messages/status", ActorPolicy::Admin),
-    rule!("POST", "/api/shards/routing/calculate", ActorPolicy::Admin),
     rule!("GET", "/api/shards/routing/player/:id", ActorPolicy::Admin),
     rule!(
         "GET",
@@ -119,18 +112,6 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/shards/servers", ActorPolicy::Admin),
     rule!("GET", "/api/shards/servers/:id/health", ActorPolicy::Admin),
     rule!("GET", "/api/shards/servers/stats", ActorPolicy::Admin),
-    rule!(
-        "POST",
-        "/api/shards/routing/migrate",
-        ActorPolicy::SuperAdmin
-    ),
-    rule!(
-        "POST",
-        "/api/shards/messages/broadcast",
-        ActorPolicy::AdminOrService {
-            scope: "shards.messages.write"
-        }
-    ),
     rule!(
         "POST",
         "/api/shards/messages/enqueue",
@@ -174,23 +155,10 @@ pub fn router() -> Router {
             "/api/shards/routing/servers/available",
             get(routing_available_servers_handler),
         )
-        .route(
-            "/api/shards/routing/calculate",
-            post(routing_calculate_handler),
-        )
-        .route("/api/shards/routing/migrate", post(routing_migrate_handler))
         .route("/api/shards/routing/stats", get(routing_stats_handler))
         .route("/api/shards/servers/stats", get(servers_stats_handler))
         .route("/api/shards/health/overview", get(health_overview_handler))
-        .route(
-            "/api/shards/leaderboards/:category",
-            get(leaderboard_by_category_handler),
-        )
         .route("/api/shards/messages/status", get(messages_status_handler))
-        .route(
-            "/api/shards/messages/broadcast",
-            post(messages_broadcast_handler),
-        )
         .route(
             "/api/shards/messages/failed",
             get(list_failed_messages_handler),
@@ -342,22 +310,6 @@ async fn routing_available_servers_handler(Extension(db): Registry) -> Response 
         ),
         Err(error) => unavailable(&error),
     }
-}
-
-async fn routing_calculate_handler() -> Response {
-    not_implemented("Placing players by region is not available: a universe has one shard")
-}
-
-async fn routing_migrate_handler() -> Response {
-    not_implemented(MOVING)
-}
-
-async fn leaderboard_by_category_handler() -> Response {
-    not_implemented("Leaderboards across shards are not available yet")
-}
-
-async fn messages_broadcast_handler() -> Response {
-    not_implemented("Broadcasting to all shards is not available yet")
 }
 
 async fn routing_stats_handler(Extension(db): Registry) -> Response {

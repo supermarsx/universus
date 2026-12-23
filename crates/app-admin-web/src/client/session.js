@@ -159,6 +159,19 @@
     };
   }
 
+  /** The names of all database servers, those that do not answer now last. */
+  async function serverNames() {
+    const { shards, unavailableShards = [] } = await staffApi('/api/admin/places');
+    return [...shards.map(({ shardId }) => shardId), ...unavailableShards];
+  }
+
+  /** A field to choose one of several servers, or with `all` all of them. One server is no choice. */
+  function serverChoice(id, names, chosen, all = '') {
+    if (names.length < 2) return '';
+    const options = [...(all ? [['', all]] : []), ...names.map((name) => [name, name])];
+    return `<label for="${id}">${escapeHtml(t('configuration.universes.database'))}<select id="${id}">${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${value === chosen ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
+  }
+
   const typedCode = (value) => value.replaceAll(' ', '');
 
   /** Asks for password and code in a dialog. Resolves to true once they are accepted. */

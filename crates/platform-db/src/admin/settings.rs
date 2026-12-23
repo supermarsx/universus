@@ -348,6 +348,16 @@ pub struct IncidentRow {
     pub ended_at_unix: Option<i64>,
 }
 
+/// What everybody may read about an incident (ACT-026), and nothing more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicIncident {
+    pub title: String,
+    pub text: String,
+    pub state: String,
+    pub started_at_unix: i64,
+    pub ended_at_unix: Option<i64>,
+}
+
 impl Database {
     /// A category with protective settings in it needs the right for those.
     pub(super) async fn setting_permission(
@@ -413,6 +423,31 @@ impl Database {
             )
             .await?
             .get("found"))
+    }
+
+    /// Open incidents, then those that ended in the last 30 days.
+    pub async fn public_incidents(&self) -> Result<Vec<PublicIncident>, StaffError> {
+        let client = self.pool.get().await?;
+        Ok(client
+            .query(
+                "SELECT title, COALESCE(description, '') AS text, status,
+                        EXTRACT(EPOCH FROM start_time)::BIGINT AS started_at,
+                        EXTRACT(EPOCH FROM end_time)::BIGINT AS ended_at
+                 FROM status_incidents
+                 WHERE status <> 'resolved' OR end_time >= now() - INTERVAL '30 days'
+                 ORDER BY status = 'resolved', start_time DESC, id DESC LIMIT 100",
+                &[],
+            )
+            .await?
+            .iter()
+            .map(|row| PublicIncident {
+                title: row.get("title"),
+                text: row.get("text"),
+                state: row.get("status"),
+                started_at_unix: row.get("started_at"),
+                ended_at_unix: row.get("ended_at"),
+            })
+            .collect())
     }
 
     /// Open incidents first, then the latest resolved ones.

@@ -690,6 +690,7 @@
   "shell.error.privacy_admin_forbidden": "Deine Rollen erlauben das in diesem Universum nicht.",
   "shell.error.privacy_request_conflict": "Das ist jetzt nicht möglich: Der Antrag hat sich geändert, oder du hast ihn schon freigegeben. Lade die Seite neu.",
   "shell.error.privacy_cooling_off_active": "Die Wartezeit dieses Antrags ist noch nicht vorbei.",
+  "shell.error.privacy_request_elsewhere": "Diese Liste gehört zu einem anderen Datenbankserver. Es wurde nichts freigegeben. Lade die Seite neu.",
   "shell.error.privacy_own_request": "Das ist dein eigener Antrag. Darüber muss jemand anderes entscheiden.",
   "shell.error.privacy_legal_hold_active": "Eine gesetzliche Aufbewahrung hält diesen Antrag an.",
   "shell.error.privacy_repository_unavailable": "Die Datenbank ist gerade nicht erreichbar. Versuche es gleich noch einmal.",

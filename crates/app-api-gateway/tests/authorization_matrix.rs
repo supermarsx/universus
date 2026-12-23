@@ -415,11 +415,8 @@ async fn staff_give_nothing_through_the_player_api() {
         "POST /api/config/game-config/refresh",
         "POST /api/config/parameters/:key/reset",
         "POST /api/notifications",
-        "POST /api/shards/messages/broadcast",
         "POST /api/shards/messages/enqueue",
         "POST /api/shards/messages/requeue-failed",
-        "POST /api/shards/routing/calculate",
-        "POST /api/shards/routing/migrate",
         "POST /api/shards/servers/register",
         // Only asks the shard of the account whether a change is allowed.
         "POST /api/staff-changes",

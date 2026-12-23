@@ -42,9 +42,3 @@ pub fn staff_error(refused: StaffError) -> Response {
         refused.code(),
     )
 }
-
-/// Handler for a route whose real implementation does not exist yet. It says
-/// so instead of reporting success for work that was not done.
-pub async fn not_implemented() -> Response {
-    error(StatusCode::NOT_IMPLEMENTED, "not_implemented")
-}

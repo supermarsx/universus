@@ -259,13 +259,10 @@ async fn migrations(State(state): State<AppState>, Path(shard_id): Path<String>)
             .find(|shard| shard.shard_id == shard_id)
             .ok_or_else(|| MoveError::Refused("shard_unknown".to_string()))?;
         let runs = state.router.shard_migration_runs(&shard_id).await?;
-        let steps = |name: &str| match &shard.report[name] {
-            Value::Array(steps) => json!(steps),
-            _ => json!([]),
-        };
+        // Null for a server that has never answered: nobody knows its steps.
         Ok(json!({
-            "applied": steps("applied"),
-            "pending": steps("pending"),
+            "applied": shard.report["applied"],
+            "pending": shard.report["pending"],
             "runs": runs.iter().map(run_json).collect::<Vec<_>>(),
         }))
     };

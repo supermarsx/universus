@@ -658,6 +658,7 @@
   "shell.error.privacy_admin_forbidden": "I tuoi ruoli non lo permettono in questo universo.",
   "shell.error.privacy_request_conflict": "Ora non è possibile: la richiesta è cambiata, oppure l’hai già approvata. Ricarica la pagina.",
   "shell.error.privacy_cooling_off_active": "Il periodo di attesa di questa richiesta non è finito.",
+  "shell.error.privacy_request_elsewhere": "Questo elenco è di un altro server di database. Non è stato approvato nulla. Ricarica la pagina.",
   "shell.error.privacy_own_request": "Questa richiesta è tua. Deve decidere un’altra persona.",
   "shell.error.privacy_legal_hold_active": "Una conservazione legale blocca questa richiesta.",
   "shell.error.privacy_repository_unavailable": "Al momento il database non è raggiungibile. Riprova tra poco.",

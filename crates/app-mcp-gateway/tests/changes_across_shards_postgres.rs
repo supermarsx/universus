@@ -709,13 +709,20 @@ async fn an_approval_that_is_cut_off_at_any_moment_has_one_end() {
     assert_eq!(expected, 1);
     let mut left = std::collections::BTreeMap::new();
     for step in 0..40_u32 {
+        // A sign-in is fresh for five minutes, and all steps may take longer.
+        pair.run(
+            0,
+            "UPDATE auth_sessions SET authenticated_at = now(), second_factor_at = now()
+             WHERE second_factor_at IS NOT NULL",
+        )
+        .await;
         let id = pair.ask(&client, "warn_player", warn()).await;
         let cut = whole.mul_f64(f64::from(step) / 36.0);
         let approval = pair.approve(&pair.bosses[0], 0, id);
         let answered = tokio::time::timeout(cut, approval).await;
         let before = pair.end(0, id).await.0;
-        if let Ok((status, _)) = answered {
-            assert_eq!((status, before.as_str()), (200, "done"));
+        if let Ok((status, answer)) = answered {
+            assert_eq!((status, before.as_str()), (200, "done"), "{step}: {answer}");
         }
         pair.recover().await;
         let after = pair.end(0, id).await;

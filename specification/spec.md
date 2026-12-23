@@ -144,7 +144,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | UD11 Anti-cheat | ANT-001 to ANT-020 | AC1, W5a |
 | UD12 MCP | MCP-001 to MCP-022 | X1, X2, W5b |
 | UD13 GDPR | PRV-001 to PRV-022 | R5, PR2, W6, W5a |
-| UD14 Admin actions | ACT-001 to ACT-025 | A2, W5a |
+| UD14 Admin actions | ACT-001 to ACT-026 | A2, W5a |
 | UD15 Specification in Rust | GEN-001, ARC-001 to ARC-012, DAT-001 to DAT-008 | D0, O2 |
 | UD16 Identity | IDN-001 to IDN-033 | R4, I2, W6 |
 | UD17 Six-month retention | RET-001 to RET-010 | PR2 |

@@ -125,6 +125,7 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .pick { width: 1.25rem; height: 1.25rem; min-height: 0; vertical-align: middle; margin-inline-end: .5rem; }
 .written { margin: .35rem 0; padding: .4rem .75rem; border-inline-start: 3px solid var(--line-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-target { margin-block: .5rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
+.name-list { max-height: 12rem; overflow-y: auto; }
 .facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); column-gap: 2rem; }
 .facts > div + div { border-top: 0; }
 .facts > div { border-bottom: 1px solid var(--line); }

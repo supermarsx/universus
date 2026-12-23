@@ -23,6 +23,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "super_game_master",
         &[
+            "analytics:view",
             "user:read",
             "game:events",
             "game:resources",
@@ -34,6 +35,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "game_master",
         &[
+            "analytics:view",
             "user:read",
             "game:events",
             "game:resources",
@@ -45,6 +47,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "super_mod",
         &[
+            "analytics:view",
             "user:read",
             "content:moderate",
             "reports:read",
@@ -60,8 +63,11 @@ const ROLES: &[(&str, &[&str])] = &[
             "monitoring:read",
         ],
     ),
-    ("auditor", &["monitoring:read", "audit:read"]),
-    ("support", &["user:read", "reports:read"]),
+    (
+        "auditor",
+        &["monitoring:read", "audit:read", "analytics:view"],
+    ),
+    ("support", &["user:read", "reports:read", "analytics:view"]),
     ("finance", &["user:read"]),
     ("privacy_officer", &["privacy:read"]),
     ("ads_manager", &[]),
@@ -81,6 +87,9 @@ const PAGES: &[(&str, &[&str], &str)] = &[
     ("/achievements", &["game:events"], "achievements"),
     ("/seasons", &["game:events"], "seasons/1"),
     ("/score-checks", &["monitoring:read"], "score-checks/1"),
+    ("/monitoring", &["monitoring:read"], "monitoring"),
+    ("/incidents", &["monitoring:read"], "status"),
+    ("/statistics", &["analytics:view"], "analytics"),
 ];
 
 #[tokio::test(flavor = "multi_thread")]
@@ -363,6 +372,15 @@ async fn in_a_browser(site_of: fn(&Stack) -> &Site) {
     // Neither the pages nor the services wrote the address down.
     let logs = cast.stack.logs();
     assert!(!logs.contains(&slug), "the address is in a log");
+    if !status.success() {
+        // The pages only show the number 503. This is what lies behind it.
+        for line in logs
+            .lines()
+            .filter(|line| ["ERROR", "WARN"].iter().any(|level| line.contains(level)))
+        {
+            println!("{}: {line}", cast.site.mode);
+        }
+    }
     assert!(
         status.success(),
         "{}: see the lines with FAIL above",

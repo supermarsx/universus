@@ -10,7 +10,7 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 12] = [
+const PUBLIC: [(&str, &str); 13] = [
     ("/", "Space strategy in your browser"),
     ("/index.html", "Space strategy in your browser"),
     ("/login", "Log in"),
@@ -23,6 +23,7 @@ const PUBLIC: [(&str, &str); 12] = [
     ("/appeal", "Appeal against a ban"),
     ("/terms", "Terms of use"),
     ("/privacy-policy", "Privacy policy"),
+    ("/status", "Status of the game"),
 ];
 
 const SIGNED_IN: [(&str, &str); 51] = [
@@ -167,6 +168,7 @@ fn check_document(path: &str, title: &str, language: &str, html: &str) {
         assert!(tag.contains("aria-label=\""), "{path}: <nav{tag}>");
     }
     assert!(!html.contains("{{"), "{path}: text not filled in");
+    assert!(!html.contains("contract-gap"), "{path}: no contents");
 
     let ids = values(html, "id");
     let unique: BTreeSet<_> = ids.iter().copied().collect();

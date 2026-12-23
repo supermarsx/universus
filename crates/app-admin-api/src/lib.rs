@@ -63,7 +63,6 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         bots::POLICIES,
         config::POLICIES,
         dashboard::POLICIES,
-        dashboard::UNBUILT_POLICIES,
         deliveries::POLICIES,
         grants::POLICIES,
         mcp_approvals::POLICIES,

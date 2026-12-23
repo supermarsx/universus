@@ -119,6 +119,7 @@
       watchSession(sessionEnd, { label: t('shell.session.again'), run: logInAgain });
     }
     if ($('#resource-bar')) noticeAlerts.start();
+    incidentNotice.start();
     languageSync.watch();
     // Staff look at the game in their own language.
     if ($('#resource-bar') && !meta('staff-view')) languageSync.start();

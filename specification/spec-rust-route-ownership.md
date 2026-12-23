@@ -31,7 +31,8 @@ Part of the [specification](spec.md): which crate serves each route family, and 
 | `/api/mcp` | `app-api-gateway`: `mcp`, `mcp_oauth` (tokens and permission); `app-mcp-gateway` (servers) | MCP-001 to MCP-022 |
 | `/api/realtime` and the WebSocket `/ws` | `app-realtime-gateway` | RTM-001 to RTM-010 |
 | `/api/shards` | `app-admin-api`; `app-api-gateway`: `shards`, for staff and services only | SHD-015 to SHD-018 |
-| `/api/admin` | `app-admin-api` | ADM-001 to ADM-018, RBA-001 to RBA-012, ACT-001 to ACT-025 |
+| `/api/admin` | `app-admin-api` | ADM-001 to ADM-018, RBA-001 to RBA-012, ACT-001 to ACT-026 |
+| `/api/status` | `app-api-gateway`: `status`, public | ACT-026 |
 | `/api/admin/bots` | `app-admin-api`; `app-bot-api` on its own port only, for status and playing now | BOT-001 to BOT-011 |
 | `/api/planet-images`, `/assets/planets` | `app-api-gateway`: `planet_images`; the player site passes them on | IMG-010 to IMG-013 |
 | Player pages | `app-web-frontend` | UIX-001 to UIX-016 |

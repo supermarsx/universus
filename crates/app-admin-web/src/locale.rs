@@ -16,7 +16,7 @@ use axum::http::HeaderMap;
 use platform_auth::{browser_language, cookie_value, LANGUAGE_COOKIE};
 use serde_json::Value;
 
-const AREAS: usize = 6;
+const AREAS: usize = 7;
 
 struct Source {
     tag: &'static str,
@@ -72,6 +72,7 @@ macro_rules! source {
                 include_str!(concat!("../locales/", $tag, "/security.json")),
                 include_str!(concat!("../locales/", $tag, "/people.json")),
                 include_str!(concat!("../locales/", $tag, "/configuration.json")),
+                include_str!(concat!("../locales/", $tag, "/watch.json")),
             ],
         }
     };

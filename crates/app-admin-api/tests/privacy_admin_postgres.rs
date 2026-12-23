@@ -508,8 +508,11 @@ async fn staff_allow_the_deletion_change_periods_and_place_holds() {
         (
             Method::POST,
             "bot-removals/approval",
-            Some(json!({"reasonCode": "clean_up"})),
+            Some(
+                json!({"reasonCode": "clean_up", "requests": [{"shardId": "shard-1", "id": 1, "version": 1}]}),
+            ),
         ),
+        (Method::GET, "bot-removals", None),
     ] {
         let uri = format!("/api/admin/privacy/{path}");
         let (status, _) = call(app.clone(), method, &uri, Some(&nobody), body).await;
@@ -635,13 +638,6 @@ async fn staff_allow_the_deletion_change_periods_and_place_holds() {
     let (_, holds) = send(Method::GET, "holds", None).await;
     assert_eq!(holds["data"]["holds"], json!([]));
 
-    let (status, bots) = send(
-        Method::POST,
-        "bot-removals/approval",
-        Some(json!({"reasonCode": "clean_up"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{bots}");
     let recorded: i64 = client
         .query_one(
             "SELECT count(DISTINCT action) FROM staff_audit_log
@@ -653,4 +649,148 @@ async fn staff_allow_the_deletion_change_periods_and_place_holds() {
         .unwrap()
         .get(0);
     assert_eq!(recorded, 5);
+}
+
+/// One decision for many removals covers what the person saw, and nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staff_approve_only_the_bot_removals_they_were_shown() {
+    std::env::set_var("JWT_SECRET", "privacy-admin-integration-secret");
+    std::env::set_var("AUTH_ALLOW_LEGACY_HS256", "true");
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    client
+        .batch_execute(
+            "INSERT INTO users (id, username, email, password_hash, universe_id, is_bot) VALUES
+                (920, 'RemovalAdmin', 'removal-admin@example.test', '!test!', 1, FALSE),
+                (921, 'One [BOT]', 'bot-one@example.test', '!test!', 1, TRUE),
+                (922, 'Two [BOT]', 'bot-two@example.test', '!test!', 1, TRUE),
+                (923, 'Three [BOT]', 'bot-three@example.test', '!test!', 1, TRUE),
+                (924, 'Late [BOT]', 'bot-late@example.test', '!test!', 1, TRUE),
+                (925, 'Person', 'person@example.test', '!test!', 1, FALSE),
+                (926, 'OtherAdmin', 'other-admin@example.test', '!test!', 1, FALSE)",
+        )
+        .await
+        .unwrap();
+    let database = db.database();
+    let removal = |user_id: i32| PrivacyRequestCreateInput {
+        request_source: "bot_removal".to_string(),
+        ..privacy_request(1, user_id, &format!("bot-removal-{user_id}"))
+    };
+    let mut made = std::collections::HashMap::new();
+    for bot in [920, 921, 922, 923] {
+        let request = database.create_privacy_request(removal(bot)).await.unwrap();
+        made.insert(bot, request);
+    }
+    // People who are to be deleted, called the removal of a bot: 920 is the admin,
+    // since no bot can be staff.
+    let person = database.create_privacy_request(removal(925)).await.unwrap();
+    db.grant_staff_role(920, "superadmin").await;
+    db.grant_staff_role(926, "superadmin").await;
+    let staff = token(&database, 920, 8).await;
+    db.open_staff_session(&session_id(8)).await;
+    let app = privacy::router(AppState::new(database.clone()));
+    let send = |method: Method, path: &str, body: Option<Value>| {
+        let (app, staff) = (app.clone(), staff.clone());
+        let uri = format!("/api/admin/privacy/{path}");
+        async move { call(app, method, &uri, Some(&staff), body).await }
+    };
+
+    let (status, shown) = send(Method::GET, "bot-removals", None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    let shown = &shown["data"];
+    assert_eq!(shown["total"], 3, "{shown}");
+    let listed = shown["removals"].as_array().unwrap();
+    let names: Vec<_> = listed.iter().map(|one| &one["username"]).collect();
+    assert_eq!(names, ["One [BOT]", "Two [BOT]", "Three [BOT]"]);
+    let mut chosen: Vec<Value> = listed
+        .iter()
+        .map(|one| json!({"shardId": one["shardId"], "id": one["id"], "version": one["version"]}))
+        .collect();
+
+    // After the list was read: one more arrives, and one is put on hold.
+    let late = database.create_privacy_request(removal(924)).await.unwrap();
+    let held = &made[&922];
+    let (status, _) = send(
+        Method::POST,
+        &format!("requests/{}/decisions", held.id),
+        Some(
+            json!({"decision": "apply_legal_hold", "reasonCode": "legal_claim",
+                    "expectedVersion": held.version}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let own = &made[&920];
+    for one in [own, &person] {
+        chosen.push(json!({"shardId": "shard-1", "id": one.id, "version": one.version}));
+    }
+    let approval = json!({"reasonCode": "clean_up", "requests": chosen});
+    let (status, answer) = send(
+        Method::POST,
+        "bot-removals/approval",
+        Some(approval.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["data"],
+        json!({
+            "approved": [made[&921].id, made[&923].id],
+            "refused": [
+                {"id": held.id, "code": "privacy_request_conflict"},
+                {"id": own.id, "code": "privacy_own_request"},
+                {"id": person.id, "code": "privacy_request_not_found"},
+            ],
+        })
+    );
+    let decided = |user_id: i32| {
+        let client = &client;
+        async move {
+            client
+                .query_one(
+                    "SELECT COUNT(*) FROM privacy_admin_decisions
+                     WHERE user_id = $1 AND decision = 'approve'",
+                    &[&user_id],
+                )
+                .await
+                .unwrap()
+                .get::<_, i64>(0)
+        }
+    };
+    for (user_id, times) in [(920, 0), (921, 1), (922, 0), (923, 1), (924, 0), (925, 0)] {
+        assert_eq!(decided(user_id).await, times, "{user_id}");
+    }
+    let logged: i64 = client
+        .query_one(
+            "SELECT COUNT(*) FROM staff_audit_log WHERE actor_user_id = 920
+               AND result = 'refused' AND refusal = 'privacy_own_request'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(logged, 1);
+
+    // Again, as after a lost answer: nothing twice, and each says so.
+    let (status, again) = send(Method::POST, "bot-removals/approval", Some(approval)).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["data"]["approved"], json!([]));
+    assert_eq!(again["data"]["refused"].as_array().unwrap().len(), 5);
+
+    let (_, left) = send(Method::GET, "bot-removals", None).await;
+    assert_eq!(left["data"]["total"], 1, "{left}");
+    assert_eq!(left["data"]["removals"][0]["id"], late.id);
+
+    let one = json!({"shardId": "shard-1", "id": late.id, "version": late.version});
+    for wrong in [
+        json!({"reasonCode": "clean_up", "requests": []}),
+        json!({"reasonCode": "clean_up", "requests": [one, one]}),
+        json!({"reasonCode": "clean_up", "requests": vec![one.clone(); 501]}),
+        json!({"reasonCode": "", "requests": [one]}),
+    ] {
+        let (status, answer) = send(Method::POST, "bot-removals/approval", Some(wrong)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+    assert_eq!(decided(924).await, 0);
 }

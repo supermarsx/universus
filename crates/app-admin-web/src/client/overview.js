@@ -30,9 +30,9 @@
     const problems = [
       ...own.map(([name, key, path, tone]) => [waiting[name], key, tone, path]),
       ...(figures ? [
-        [figures.incidentsOpen, 'overview.problem.incidents', 'danger'],
-        [figures.tasks.failed, 'overview.problem.tasks_failed', 'danger'],
-        [figures.tasks.overdue, 'overview.problem.tasks_overdue', 'warn'],
+        [figures.incidentsOpen, 'overview.problem.incidents', 'danger', '/incidents'],
+        [figures.tasks.failed, 'overview.problem.tasks_failed', 'danger', '/monitoring'],
+        [figures.tasks.overdue, 'overview.problem.tasks_overdue', 'warn', '/monitoring'],
         [figures.fleets.overdue, 'overview.problem.fleets_overdue', 'warn'],
         [figures.orders.overdue, 'overview.problem.orders_overdue', 'warn'],
         // Counted above for those who can open the list.

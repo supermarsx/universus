@@ -43,20 +43,6 @@ const WITHOUT_A_PAGE: &[(&str, &str)] = &[
     ),
 ];
 
-/// Work that is not done: these need a page and have none. Nothing is added
-/// here without a decision of the owner; whoever builds the page removes it.
-const PAGE_IS_MISSING: &[&str] = &[
-    "GET /api/admin/status",
-    "POST /api/admin/status/incidents",
-    "PATCH /api/admin/status/incidents/:id",
-    "GET /api/admin/monitoring",
-    "GET /api/admin/analytics",
-    "GET /api/admin/mcp/users/:id/tokens",
-    "POST /api/admin/mcp/users/:id/tokens/revoke",
-    "POST /api/admin/privacy/bot-removals/approval",
-    "GET /api/admin/events",
-];
-
 const START: &str = "/api/admin/";
 
 /// A request as a script writes it.
@@ -251,15 +237,9 @@ fn every_route_has_a_page_or_a_reason() {
         .collect();
     let excused: BTreeSet<String> = WITHOUT_A_PAGE
         .iter()
-        .map(|(route, _)| route)
-        .chain(PAGE_IS_MISSING)
-        .map(|route| route.to_string())
+        .map(|(route, _)| route.to_string())
         .collect();
-    assert_eq!(
-        excused.len(),
-        WITHOUT_A_PAGE.len() + PAGE_IS_MISSING.len(),
-        "a route stands in both lists or twice"
-    );
+    assert_eq!(excused.len(), WITHOUT_A_PAGE.len(), "a route stands twice");
     let new: Vec<_> = unused.difference(&excused).collect();
     assert!(
         new.is_empty(),

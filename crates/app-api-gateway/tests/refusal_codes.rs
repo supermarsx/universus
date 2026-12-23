@@ -241,10 +241,6 @@ const NOT_FOR_PLAYERS: &[(&str, &str)] = &[
         "Said to the provider that delivers emails",
     ),
     (
-        "days must be 1 to {ANALYTICS_USAGE_MAX_DAYS}",
-        "Said to the staff",
-    ),
-    (
         "not_staff",
         "Said to the staff, with a text on the admin site",
     ),

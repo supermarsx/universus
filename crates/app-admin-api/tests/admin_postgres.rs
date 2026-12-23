@@ -1416,43 +1416,170 @@ async fn adm_018_the_dashboard_counts_what_is_there() {
 async fn ana_004_players_are_counted_from_stored_events() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
-    let ada = site.player("Ada").await;
-    let bob = site.player("Bob").await;
+    let mut ids = Vec::new();
+    for number in 0..11 {
+        ids.push(site.player(&format!("Player{number}")).await.id);
+    }
+    let list = |ids: &[i32]| format!("ARRAY{ids:?}");
+    // All look at the galaxy 10 days ago, soon after they registered; six come
+    // back today, one of them twice, and four of those use the market.
     site.run(&format!(
-        "UPDATE users SET created_at = now() - INTERVAL '10 days' WHERE id IN ({ada}, {bob});
+        "UPDATE users SET created_at = now() - INTERVAL '10 days' WHERE id = ANY({all});
          INSERT INTO analytics_events (event_id, user_id, event_type, event_properties, created_at)
-         VALUES
-            (gen_random_uuid(), {ada}, 'feature_used', '{{\"feature\": \"galaxy\"}}', now()),
-            (gen_random_uuid(), {ada}, 'feature_used', '{{\"feature\": \"galaxy\"}}', now()),
-            (gen_random_uuid(), {bob}, 'feature_used', '{{\"feature\": \"market\"}}',
-             now() - INTERVAL '10 days' + INTERVAL '1 hour');",
-        ada = ada.id,
-        bob = bob.id
+         SELECT gen_random_uuid(), id, 'feature_used', '{{\"feature\": \"galaxy\"}}'::JSONB,
+                now() - INTERVAL '10 days' + INTERVAL '1 minute' FROM unnest({all}) AS id
+         UNION ALL
+         SELECT gen_random_uuid(), id, 'feature_used', '{{\"feature\": \"galaxy\"}}', now()
+         FROM unnest({back} || {again}) AS id
+         UNION ALL
+         SELECT gen_random_uuid(), id, 'feature_used', '{{\"feature\": \"market\"}}', now()
+         FROM unnest({few}) AS id;",
+        all = list(&ids),
+        back = list(&ids[..6]),
+        again = list(&ids[..1]),
+        few = list(&ids[..4]),
     ))
     .await;
-    let figures = site.read("/api/admin/analytics?days=15", &boss).await;
+    let read = || site.read("/api/admin/analytics?days=15", &boss);
+    let figures = read().await;
     let days = figures["days"].as_array().unwrap();
     assert_eq!(days.len(), 15);
-    assert_eq!(days[14]["active"], 1);
+    assert_eq!(days[14]["active"], 6);
+    assert_eq!(days[13]["active"], Value::Null, "nobody is too few as well");
     assert_eq!(days[14]["registrations"], 1, "the staff member");
     let total: i64 = days
         .iter()
         .map(|day| day["registrations"].as_i64().unwrap())
         .sum();
-    assert_eq!(total, 3);
+    assert_eq!(total, 12);
     assert_eq!(
         figures["features"],
-        json!([{"feature": "galaxy", "uses": 2}, {"feature": "market", "uses": 1}])
+        json!([{"feature": "galaxy", "uses": 18}, {"feature": "market", "uses": null}])
     );
     assert_eq!(
         figures["retention"],
         json!([
-            {"days": 1, "registered": 2, "returned": 1},
-            {"days": 7, "registered": 2, "returned": 1},
-            {"days": 30, "registered": 0, "returned": 0},
+            {"days": 1, "registered": 11, "returned": 6},
+            {"days": 7, "registered": 11, "returned": 6},
+            {"days": 30, "registered": null, "returned": null},
         ])
     );
-    assert_eq!(figures["months"].as_array().unwrap().len(), 6);
+    let months = figures["months"].as_array().unwrap();
+    assert_eq!(months.len(), 6);
+    assert_eq!(figures["smallestGroup"], 5);
+
+    // ANA-003: four people come back, which is withheld. The seven others may
+    // not be told either, or the four would be known.
+    site.run(&format!(
+        "DELETE FROM analytics_events WHERE created_at > now() - INTERVAL '1 day'
+           AND pseudonym IN (SELECT pseudonym FROM analytics_pseudonyms
+                             WHERE user_id = ANY({}))",
+        list(&ids[4..6])
+    ))
+    .await;
+    let figures = read().await;
+    assert_eq!(figures["days"][14]["active"], Value::Null);
+    assert_eq!(figures["retention"][0]["registered"], 11);
+    assert_eq!(figures["retention"][0]["returned"], Value::Null);
+    // The registrations are those of accounts and stay.
+    assert_eq!(figures["days"][14]["registrations"], 1);
+
+    // No period changes what is said of the features.
+    let short = site.read("/api/admin/analytics?days=1", &boss).await;
+    assert_eq!(short["features"], figures["features"]);
+    assert_eq!(short["months"], figures["months"]);
+}
+
+/// The only route with these figures: who may ask, for how many days, and what
+/// happens without the data.
+#[tokio::test(flavor = "multi_thread")]
+async fn ana_004_the_figures_are_for_staff_with_the_right_and_for_real_periods() {
+    let site = Site::open().await;
+    let player = site.player("Curious").await;
+    let moderator = site.staff("Moderator", "mod").await;
+    let auditor = site.staff("Auditor", "auditor").await;
+    let route = "GET /api/admin/analytics";
+    for (token, expected) in [
+        ("", StatusCode::UNAUTHORIZED),
+        ("no-token", StatusCode::UNAUTHORIZED),
+        (player.token.as_str(), StatusCode::FORBIDDEN),
+        (moderator.token.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let (status, _, body) = Site::request(&site.admin, route, token, None).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, expected, "{body}");
+        assert!(!body.contains("months"), "{body}");
+    }
+    for days in ["0", "-3", "185", "many"] {
+        let (status, answer) = site
+            .call(&format!("{route}?days={days}"), &auditor, None)
+            .await;
+        assert_eq!(status, 400, "{days}: {answer}");
+    }
+    for (query, days) in [("", 30), ("?days=1", 1), ("?days=184", 184)] {
+        let figures = site
+            .read(&format!("/api/admin/analytics{query}"), &auditor)
+            .await;
+        assert_eq!(figures["days"].as_array().unwrap().len(), days);
+    }
+    // Not the figures of a quiet day.
+    site.run("ALTER TABLE analytics_events RENAME TO analytics_events_away")
+        .await;
+    let (status, answer) = site.call(route, &auditor, None).await;
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer["data"], Value::Null, "{answer}");
+}
+
+/// ANA-003: a month beside its days must not give away a withheld day.
+#[tokio::test(flavor = "multi_thread")]
+async fn ana_003_a_withheld_day_is_not_the_month_minus_the_other_days() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    // On every day of the last month five people who come on no other day.
+    site.run(
+        "INSERT INTO users (username, email, password_hash, universe_id)
+         SELECT 'Day' || day || 'Guest' || guest,
+                'day' || day || 'guest' || guest || '@example.test', '!test!', 1
+         FROM generate_series(1, 31) AS day, generate_series(1, 5) AS guest;
+         INSERT INTO analytics_events (event_id, user_id, event_type, created_at)
+         SELECT gen_random_uuid(), users.id, 'session_start',
+                (day + INTERVAL '12 hours') AT TIME ZONE 'UTC'
+         FROM generate_series(date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '1 month',
+                              date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '1 day',
+                              INTERVAL '1 day') AS day
+         JOIN users ON users.username LIKE 'Day' || EXTRACT(DAY FROM day) || 'Guest%'",
+    )
+    .await;
+    // The last month and its days.
+    let read = || async {
+        let figures = site.read("/api/admin/analytics?days=184", &boss).await;
+        let month = figures["months"][4].clone();
+        let name = month["month"].as_str().unwrap().to_string();
+        let days: Vec<Value> = figures["days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|day| day["day"].as_str().unwrap().starts_with(&name))
+            .map(|day| day["active"].clone())
+            .collect();
+        (month["active"].clone(), days)
+    };
+    let (month, days) = read().await;
+    assert!(days.len() >= 28);
+    assert!(days.iter().all(|day| *day == 5), "{days:?}");
+    assert_eq!(month, 5 * days.len());
+
+    // One stays away on the second. The month minus the other days would be 4.
+    site.run(
+        "DELETE FROM analytics_events WHERE pseudonym IN (
+            SELECT pseudonym FROM analytics_pseudonyms JOIN users ON users.id = user_id
+            WHERE username = 'Day2Guest1')",
+    )
+    .await;
+    let (month, days) = read().await;
+    assert_eq!(days[1], Value::Null);
+    assert_eq!(days.iter().filter(|day| **day == 5).count(), days.len() - 1);
+    assert_eq!(month, Value::Null, "the withheld day would be known");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -194,7 +194,16 @@ async function connect(address) {
       if (Date.now() > end) throw Error(at[2] ? `${selector} does not stand still` : `${selector} is covered by ${at[3]}`);
     }
     await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});window.clickSeen=false;addEventListener('click',(e)=>{window.clickSeen=true;if(!n.contains(e.target)&&!e.target.contains(n))console.log('elsewhere')},{capture:true,once:true});return 1})()`);
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
+    const mouse = (type) => cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
+    // Right after the page changed its size, the mouse still meets the old one.
+    // Where the pointer rests on the element, the click will land on it too.
+    for (let i = 0; i < 20; i += 1) {
+      await mouse('mouseMoved');
+      if (await js(`document.querySelector(${JSON.stringify(selector)})?.matches(':hover')!==false`)) break;
+      await sleep(50);
+    }
+    await mouse('mousePressed');
+    await mouse('mouseReleased');
     // A page that moves between press and release swallows the click.
     if (await js('window.clickSeen').catch(() => true) === false) console.log(`     the click on ${selector} was lost`);
   };

@@ -267,10 +267,11 @@
    * - `reasonLength(values)`: how many characters the route wants at least.
    * - `current()`: reads the values anew, to show them after a conflict.
    * - `wrong(error)`: the name of the field that an error code belongs to.
+   * - `preview(values)`: HTML beside the comparison, for what others will see.
    *
    * Resolves to the answer of the API, or `null` if nothing was changed.
    */
-  function openEditor({ title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, reasonLength = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null }) {
+  function openEditor({ title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, reasonLength = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null, preview = () => '' }) {
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.className = 'editor';
@@ -304,7 +305,7 @@
         const headings = isNew && !rows
           ? [t('configuration.compare.what'), t('configuration.compare.value')]
           : [t('configuration.compare.what'), t('configuration.compare.old'), t('configuration.compare.new')];
-        $('[data-comparison]', review).innerHTML = comparison(t(isNew ? 'configuration.compare.create' : 'configuration.compare.caption'), headings, changes);
+        $('[data-comparison]', review).innerHTML = comparison(t(isNew ? 'configuration.compare.create' : 'configuration.compare.caption'), headings, changes) + preview(chosen);
         return true;
       };
 
@@ -450,7 +451,14 @@
     const answer = await openEditor(options);
     if (!answer) return null;
     notify(answer.waiting === true ? { tone: 'warn', text: t('shell.grant_waiting') } : { tone: 'good', text: saved });
-    if (options.reload) await options.reload(answer);
+    if (options.reload) {
+      // Until the page is read anew it holds the state before this change. A
+      // second one from there would look like the change of somebody else.
+      const { root } = page;
+      root.setAttribute('aria-busy', 'true');
+      try { await options.reload(answer); }
+      finally { root.setAttribute('aria-busy', 'false'); }
+    }
     return answer;
   }
 
@@ -507,7 +515,7 @@
   function wireActions(target, actions) {
     target.onclick = (event) => {
       const button = event.target.closest('[data-act]');
-      if (button && actions[button.dataset.act]) withButtonLock(button, () => actions[button.dataset.act](button.dataset.id, button));
+      if (button && actions[button.dataset.act] && page.root.getAttribute('aria-busy') !== 'true') withButtonLock(button, () => actions[button.dataset.act](button.dataset.id, button));
     };
   }
 

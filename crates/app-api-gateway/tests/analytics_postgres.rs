@@ -45,10 +45,21 @@ async fn track(app: &axum::Router, player: &Actor) -> (StatusCode, Value) {
     (status, body["data"].clone())
 }
 
-async fn total(app: &axum::Router, admin: &Actor) -> u64 {
-    let (status, body) = call(app, "GET", "/api/analytics/usage?days=1", admin, None).await;
-    assert_eq!(status, StatusCode::OK);
-    body["data"]["totalEvents"].as_u64().unwrap()
+/// Others who looked at one page each: staff see no figure about fewer than
+/// five people (ANA-003).
+const OTHERS: u64 = 4;
+
+/// The stored events of the player, also those without a pseudonym. How staff
+/// see them is tested where the statistics are, in the admin API.
+async fn total(db: &TestDatabase) -> u64 {
+    let events: i64 = db
+        .client()
+        .await
+        .query_one("SELECT COUNT(*) FROM analytics_events", &[])
+        .await
+        .unwrap()
+        .get(0);
+    events as u64 - OTHERS
 }
 
 /// One test, because it sets `RABBITMQ_URL` for the process.
@@ -69,15 +80,19 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
 
     let db = TestDatabase::create().await;
     let player = sign_in(&db, "Player", "player").await;
-    let admin = sign_in(&db, "Admin", "superadmin").await;
 
     // No broker configured: straight to the database.
     let app = router(&db);
+    for number in 0..OTHERS {
+        let other = sign_in(&db, &format!("Other{number}"), "player").await;
+        consent(&db, other.id, ConsentStatus::Granted).await;
+        assert_eq!(track(&app, &other).await, stored);
+    }
     assert_eq!(track(&app, &player).await, refused);
-    assert_eq!(total(&app, &admin).await, 0);
+    assert_eq!(total(&db).await, 0);
     consent(&db, player.id, ConsentStatus::Granted).await;
     assert_eq!(track(&app, &player).await, stored);
-    assert_eq!(total(&app, &admin).await, 1);
+    assert_eq!(total(&db).await, 1);
 
     let broker = RabbitMq::start().await;
     std::env::set_var("RABBITMQ_URL", broker.url());
@@ -88,14 +103,14 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
         assert_eq!(track(&app, &player).await, queued);
     }
     assert_eq!(broker.waiting(ANALYTICS_QUEUE_NAME).await, 3);
-    assert_eq!(total(&app, &admin).await, 1);
+    assert_eq!(total(&db).await, 1);
 
     // Broker down: every event is stored at once.
     broker.go_down().await;
     for _ in 0..3 {
         assert_eq!(track(&app, &player).await, stored);
     }
-    assert_eq!(total(&app, &admin).await, 4);
+    assert_eq!(total(&db).await, 4);
 
     // Broker and database down: an error, not a success.
     let client = db.client().await;
@@ -107,8 +122,6 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
         track(&app, &player).await,
         (StatusCode::SERVICE_UNAVAILABLE, Value::Null)
     );
-    let (status, _) = call(&app, "GET", "/api/analytics/usage", &admin, None).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     client
         .batch_execute("ALTER TABLE analytics_events_away RENAME TO analytics_events")
         .await
@@ -139,7 +152,7 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     assert!(first < Duration::from_secs(4), "{first:?}");
     assert!(second < Duration::from_secs(1), "{second:?}");
     let stored_directly = 1 + 3 + direct + 2;
-    assert_eq!(total(&app, &admin).await, stored_directly);
+    assert_eq!(total(&db).await, stored_directly);
 
     // The worker adds what was queued, each event once.
     let config = ConsumerConfig {
@@ -159,7 +172,7 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
         metrics.to_string()
     });
     let deadline = Instant::now() + Duration::from_secs(30);
-    while total(&app, &admin).await < stored_directly + 4 {
+    while total(&db).await < stored_directly + 4 {
         assert!(Instant::now() < deadline, "the worker stored too little");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -171,7 +184,7 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
         metrics,
         "stored=4 duplicates=1 refused=0 invalid=0 store_failures=0"
     );
-    assert_eq!(total(&app, &admin).await, stored_directly + 4);
+    assert_eq!(total(&db).await, stored_directly + 4);
     assert_eq!(broker.waiting(ANALYTICS_QUEUE_NAME).await, 0);
 
     // The queue disappears while the connection stays: the broker would confirm
@@ -189,7 +202,7 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
 
     // Withdrawn: neither queued nor stored.
     consent(&db, player.id, ConsentStatus::Withdrawn).await;
-    let before = total(&app, &admin).await;
+    let before = total(&db).await;
     assert_eq!(track(&app, &player).await, refused);
-    assert_eq!(total(&app, &admin).await, before);
+    assert_eq!(total(&db).await, before);
 }

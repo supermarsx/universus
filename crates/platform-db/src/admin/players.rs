@@ -73,7 +73,7 @@ const SUMMARY: &str = "SELECT users.id, users.username, users.universe_id,
      FROM users
      LEFT JOIN alliances ON alliances.id = users.alliance_id
      LEFT JOIN player_scores ON player_scores.user_id = users.id
-     WHERE users.universe_id IS NOT NULL AND users.privacy_erased_at IS NULL
+     WHERE users.universe_id > 0 AND users.privacy_erased_at IS NULL
        AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))
        AND ($2::INTEGER IS NULL OR users.id = $2)
        AND ($3::TEXT IS NULL OR users.id::TEXT = $3
@@ -135,7 +135,7 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT universe_id FROM users
-                 WHERE id = $1 AND universe_id IS NOT NULL AND privacy_erased_at IS NULL",
+                 WHERE id = $1 AND universe_id > 0 AND privacy_erased_at IS NULL",
                 &[&user_id],
             )
             .await?

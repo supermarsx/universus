@@ -6,14 +6,16 @@ use axum::response::Response;
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
 use platform_auth::Permission;
-use platform_db::{IncidentInput, IncidentRow, StaffChange, StaffError};
+use platform_db::{
+    IncidentInput, IncidentRow, StaffChange, StaffError, FEATURE_DAYS, SMALLEST_GROUP,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
 use crate::commands::run;
 use crate::figures;
-use crate::response::{error, not_implemented, ok, staff_error};
+use crate::response::{error, ok, staff_error};
 use crate::routing::HomeShard;
 use crate::state::AppState;
 
@@ -36,20 +38,12 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("PATCH", "/api/admin/status/incidents/:id", WRITE),
 ];
 
-/// Events and festivals do not exist in the game yet.
-pub const UNBUILT_POLICIES: &[RoutePolicy] = &[RoutePolicy::new(
-    "GET",
-    "/api/admin/events",
-    AdminPolicy::requires(Permission::GameEvents),
-)];
-
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/dashboard", get(dashboard))
         .route("/api/admin/waiting", get(waiting))
         .route("/api/admin/monitoring", get(monitoring))
         .route("/api/admin/analytics", get(analytics))
-        .route("/api/admin/events", get(not_implemented))
         .route("/api/admin/status", get(incidents))
         .route("/api/admin/status/incidents", post(open_incident))
         .route("/api/admin/status/incidents/:id", patch(update_incident))
@@ -230,7 +224,11 @@ async fn analytics(
             "features": figures.features.iter().map(|(feature, uses)| json!({
                 "feature": feature, "uses": uses,
             })).collect::<Vec<_>>(),
+            "featureDays": FEATURE_DAYS,
             "onlyWithConsent": ["active", "retention", "features"],
+            // Null: withheld, because it is about fewer people than this, or
+            // because a figure about fewer could be worked out from it (ANA-003).
+            "smallestGroup": SMALLEST_GROUP,
         })),
         Err(refused) => staff_error(refused),
     }
@@ -306,12 +304,4 @@ async fn update_incident(
         })
     })
     .await
-}
-
-#[cfg(test)]
-mod tests {
-    #[tokio::test]
-    async fn unbuilt_routes_answer_not_implemented() {
-        crate::tests::assert_not_implemented(super::UNBUILT_POLICIES).await;
-    }
 }

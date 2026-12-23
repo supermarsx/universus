@@ -20,13 +20,6 @@ const REGISTRY_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/shards/routing/player/42"),
 ];
 
-const NOT_BUILT: &[(&str, &str)] = &[
-    ("GET", "/api/shards/leaderboards/fleet_power"),
-    ("POST", "/api/shards/routing/calculate"),
-    ("POST", "/api/shards/routing/migrate"),
-    ("POST", "/api/shards/messages/broadcast"),
-];
-
 async fn call(token: Option<String>, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .uri(uri)
@@ -53,7 +46,7 @@ fn complete_body() -> Value {
 #[tokio::test]
 async fn shards_routes_require_an_administrator() {
     let player = role_token("101", "Player", "player");
-    for (method, uri) in REGISTRY_ROUTES.iter().chain(NOT_BUILT) {
+    for (method, uri) in REGISTRY_ROUTES {
         let (status, _) = call(None, method, uri, complete_body()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
         let (status, _) = call(Some(player.clone()), method, uri, complete_body()).await;
@@ -66,16 +59,6 @@ async fn shards_routes_without_a_database_are_unavailable_and_invent_nothing() {
     for (method, uri) in REGISTRY_ROUTES {
         let (status, body) = call(Some(dev_token()), method, uri, complete_body()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
-        assert_eq!(body["success"], false);
-        assert!(body.get("data").is_none(), "{uri}: {body}");
-    }
-}
-
-#[tokio::test]
-async fn shards_functions_that_are_not_built_say_so() {
-    for (method, uri) in NOT_BUILT {
-        let (status, body) = call(Some(dev_token()), method, uri, complete_body()).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{method} {uri}");
         assert_eq!(body["success"], false);
         assert!(body.get("data").is_none(), "{uri}: {body}");
     }

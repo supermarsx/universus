@@ -22,6 +22,7 @@ use crate::routing::{row_in, UNIVERSE_HEADER};
 use crate::state::AppState;
 
 const DECISIONS: &str = "/api/admin/privacy/requests/:request_id/decisions";
+const BOT_REMOVALS: &str = "/api/admin/privacy/bot-removals/approval";
 const OWN_REQUEST: &str = "privacy_own_request";
 
 pub const POLICIES: &[RoutePolicy] = &[
@@ -90,6 +91,12 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/privacy/holds/:id/review",
         AdminPolicy::destructive(Permission::PrivacyManage),
     ),
+    // Bots only: nothing about a person is in it.
+    RoutePolicy::new(
+        "GET",
+        "/api/admin/privacy/bot-removals",
+        AdminPolicy::requires(Permission::PrivacyRead),
+    ),
     RoutePolicy::new(
         "POST",
         "/api/admin/privacy/bot-removals/approval",
@@ -155,6 +162,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/privacy/holds", get(holds).post(place_hold))
         .route("/api/admin/privacy/holds/:id/release", post(release_hold))
         .route("/api/admin/privacy/holds/:id/review", post(review_hold))
+        .route("/api/admin/privacy/bot-removals", get(bot_removals))
         .route(
             "/api/admin/privacy/bot-removals/approval",
             post(approve_bot_removals),
@@ -258,11 +266,12 @@ async fn require_live_tenant_admin(
     {
         Ok(true) => {}
         Ok(false) => return error(StatusCode::UNAUTHORIZED, "privacy_admin_session_invalid"),
-        Err(_) => {
+        Err(cause) => {
+            tracing::error!(?cause, "the session of a privacy officer cannot be checked");
             return error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "privacy_admin_authentication_unavailable",
-            )
+            );
         }
     }
     let Some(admin) = PrivacyStaff::of(&staff.actor) else {
@@ -279,11 +288,14 @@ async fn require_live_tenant_admin(
 
 /// Routes that answer for every universe the right covers.
 fn is_list(method: &Method, route: &str) -> bool {
-    *method == Method::GET
-        && matches!(
-            route,
-            "/api/admin/privacy/requests" | "/api/admin/privacy/holds"
-        )
+    match route {
+        "/api/admin/privacy/requests"
+        | "/api/admin/privacy/holds"
+        | "/api/admin/privacy/bot-removals" => *method == Method::GET,
+        // Approves what the list has shown.
+        BOT_REMOVALS => true,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -383,18 +395,27 @@ async fn record_decision(
         Ok(request) => success(&request_payload(&request)),
         Err(error_value) => {
             if error_value == PrivacyError::OwnRequest {
-                // Refused either way, also when it cannot be recorded.
-                let path = DECISIONS.replace(":request_id", &request_id.to_string());
-                if let Err(cause) = state
-                    .database
-                    .record_staff_refusal(&admin.actor, DECISIONS, &path, OWN_REQUEST)
-                    .await
-                {
-                    tracing::error!(%cause, request_id, "a refused privacy decision was not recorded");
-                }
+                log_own_request(&state, &admin, DECISIONS, request_id).await;
             }
             repository_error(error_value)
         }
+    }
+}
+
+/// Refused either way, also when it cannot be recorded.
+async fn log_own_request(
+    state: &AppState,
+    admin: &PrivacyAdminPrincipal,
+    route: &str,
+    request_id: i32,
+) {
+    let path = DECISIONS.replace(":request_id", &request_id.to_string());
+    if let Err(cause) = state
+        .database
+        .record_staff_refusal(&admin.actor, route, &path, OWN_REQUEST)
+        .await
+    {
+        tracing::error!(%cause, request_id, "a refused privacy decision was not recorded");
     }
 }
 
@@ -639,6 +660,41 @@ async fn review_hold(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BotRemovalBody {
     reason_code: String,
+    /// What the person was shown: a request that changed since is refused.
+    requests: Vec<ShownRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShownRequest {
+    /// Where it was shown. Another shard may have a request with this number.
+    shard_id: String,
+    id: i32,
+    version: i64,
+}
+
+async fn bot_removals(
+    State(state): State<AppState>,
+    Extension(admin): Extension<PrivacyAdminPrincipal>,
+) -> Response {
+    match state
+        .database
+        .waiting_bot_removals(admin.universes.as_deref(), admin.admin.user_id())
+        .await
+    {
+        Ok((removals, total)) => success(&serde_json::json!({
+            "total": total,
+            "removals": removals.iter().map(|removal| serde_json::json!({
+                "shardId": state.shard_id,
+                "id": removal.request_id,
+                "version": removal.version,
+                "userId": removal.user_id,
+                "username": removal.username,
+                "requestedAtUnix": removal.requested_at_unix,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(error_value) => repository_error(error_value),
+    }
 }
 
 async fn approve_bot_removals(
@@ -646,14 +702,44 @@ async fn approve_bot_removals(
     Extension(admin): Extension<PrivacyAdminPrincipal>,
     Json(body): Json<BotRemovalBody>,
 ) -> Response {
-    match state
+    if body
+        .requests
+        .iter()
+        .any(|one| one.shard_id != state.shard_id)
+    {
+        return error(StatusCode::CONFLICT, "privacy_request_elsewhere");
+    }
+    let requests: Vec<_> = body
+        .requests
+        .iter()
+        .map(|one| (one.id, one.version))
+        .collect();
+    let answers = match state
         .database
-        .approve_bot_removals(admin.universe_id, admin.admin, &body.reason_code)
+        .approve_bot_removals(
+            admin.universes.as_deref(),
+            admin.admin.clone(),
+            &body.reason_code,
+            &requests,
+        )
         .await
     {
-        Ok(approved) => success(&serde_json::json!({ "approved": approved })),
-        Err(error_value) => repository_error(error_value),
+        Ok(answers) => answers,
+        Err(error_value) => return repository_error(error_value),
+    };
+    let (mut approved, mut refused) = (Vec::new(), Vec::new());
+    for (id, answer) in answers {
+        let Err(error_value) = answer else {
+            approved.push(id);
+            continue;
+        };
+        if error_value == PrivacyError::OwnRequest {
+            log_own_request(&state, &admin, BOT_REMOVALS, id).await;
+        }
+        let (_, code) = refusal(&error_value);
+        refused.push(serde_json::json!({"id": id, "code": code}));
     }
+    success(&serde_json::json!({ "approved": approved, "refused": refused }))
 }
 
 async fn restriction_state(
@@ -838,24 +924,32 @@ fn staff_refusal(refused: StaffError) -> Response {
 }
 
 fn repository_error(error_value: PrivacyError) -> Response {
+    let (status, code) = refusal(&error_value);
+    error(status, code)
+}
+
+fn refusal(error_value: &PrivacyError) -> (StatusCode, &'static str) {
     match error_value {
-        PrivacyError::InvalidInput(_) => error(StatusCode::BAD_REQUEST, "privacy_input_invalid"),
-        PrivacyError::NotFound => error(StatusCode::NOT_FOUND, "privacy_request_not_found"),
-        PrivacyError::Forbidden => error(StatusCode::FORBIDDEN, "privacy_admin_forbidden"),
-        PrivacyError::OwnRequest => error(StatusCode::FORBIDDEN, OWN_REQUEST),
+        PrivacyError::InvalidInput(_) => (StatusCode::BAD_REQUEST, "privacy_input_invalid"),
+        PrivacyError::NotFound => (StatusCode::NOT_FOUND, "privacy_request_not_found"),
+        PrivacyError::Forbidden => (StatusCode::FORBIDDEN, "privacy_admin_forbidden"),
+        PrivacyError::OwnRequest => (StatusCode::FORBIDDEN, OWN_REQUEST),
         PrivacyError::Conflict(LAST_SUPERADMIN_PRIVACY_CONFLICT) => {
-            error(StatusCode::CONFLICT, "last_superadmin")
+            (StatusCode::CONFLICT, "last_superadmin")
         }
-        PrivacyError::Conflict(_) => error(StatusCode::CONFLICT, "privacy_request_conflict"),
-        PrivacyError::CoolingOff => error(StatusCode::CONFLICT, "privacy_cooling_off_active"),
-        PrivacyError::LegalHold => error(StatusCode::CONFLICT, "privacy_legal_hold_active"),
+        PrivacyError::Conflict(_) => (StatusCode::CONFLICT, "privacy_request_conflict"),
+        PrivacyError::CoolingOff => (StatusCode::CONFLICT, "privacy_cooling_off_active"),
+        PrivacyError::LegalHold => (StatusCode::CONFLICT, "privacy_legal_hold_active"),
         PrivacyError::LeaseLost | PrivacyError::DeliveryDenied => {
-            error(StatusCode::CONFLICT, "privacy_request_conflict")
+            (StatusCode::CONFLICT, "privacy_request_conflict")
         }
-        PrivacyError::Database(_) => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "privacy_repository_unavailable",
-        ),
+        PrivacyError::Database(cause) => {
+            tracing::error!(%cause, "the privacy records cannot be read or written");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "privacy_repository_unavailable",
+            )
+        }
     }
 }
 
