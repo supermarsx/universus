@@ -441,7 +441,7 @@
   }
 
   function showCalls(target) {
-    const filter = { server: '', decision: '', tool: '', userId: '', beforeId: null };
+    const filter = { server: '', decision: '', tool: '', userId: '' };
     target.innerHTML = section(t('configuration.mcp.calls'), `<form class="toolbar" method="post" novalidate>
       <label for="calls-server">${escapeHtml(t('configuration.mcp.servers'))}<select id="calls-server" name="server"><option value="">${escapeHtml(t('configuration.all'))}</option>${['player', 'staff'].map((server) => `<option value="${server}">${escapeHtml(t(`configuration.mcp.server.${server}`))}</option>`).join('')}</select></label>
       <label for="calls-decision">${escapeHtml(t('configuration.mcp.decision'))}<select id="calls-decision" name="decision"><option value="">${escapeHtml(t('configuration.all'))}</option>${['allow', 'deny', 'needs_approval'].map((name) => `<option value="${name}">${escapeHtml(t(`configuration.mcp.decision.${name}`))}</option>`).join('')}</select></label>
@@ -449,28 +449,34 @@
       <label for="calls-user">${escapeHtml(t('configuration.player_number'))}<input id="calls-user" name="userId" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="off"></label>
       <button type="submit" class="secondary">${escapeHtml(t('configuration.search'))}</button></form><div data-calls></div>`, { text: t('configuration.mcp.calls_text') });
     const list = $('[data-calls]', target);
-    let from = null;
     const load = () => {
-      const query = new URLSearchParams({ limit: '50' });
-      Object.entries(filter).forEach(([name, value]) => { if (value) query.set(name, value); });
-      return loadPanel(list, () => staffApi(`/api/admin/mcp/calls?${query}`, { headers: shardOf(from) }), ({ calls, unavailableShards }) => {
-        list.innerHTML = `${missingShards(unavailableShards)}${dataTable({ caption: t('configuration.mcp.calls_caption'), rows: calls, empty: t('configuration.mcp.no_calls'), columns: [
+      let number = 0;
+      const page = shardPages({
+        size: 50,
+        at: (call) => call.occurredAtUnix,
+        load: async ({ from, limit, headers }) => {
+          const query = new URLSearchParams({ limit });
+          Object.entries({ ...filter, beforeId: from }).forEach(([name, value]) => { if (value) query.set(name, value); });
+          return listed(await staffApi(`/api/admin/mcp/calls?${query}`, { headers }), 'calls');
+        }
+      });
+      const show = () => loadPanel(list, () => page(number), ({ rows: calls, more, missing }) => {
+        list.innerHTML = `${missingShards(missing)}${dataTable({ caption: t('configuration.mcp.calls_caption'), rows: calls, empty: t('configuration.mcp.no_calls'), columns: [
           { label: t('configuration.when'), value: (call) => when(call.occurredAtUnix) },
           { label: t('configuration.who'), value: (call) => call.username || (call.userId ? `#${call.userId}` : '–') },
           { label: t('configuration.mcp.tool'), html: (call) => `<code class="tool-name">${escapeHtml(call.tool || '–').replaceAll('_', '_<wbr>')}</code><span class="row-note">${escapeHtml(call.client || '')}</span>` },
           { label: t('configuration.mcp.decision'), html: (call) => `${statusChip(wordFor('configuration.mcp.decision', call.decision), { allow: 'good', deny: 'danger' }[call.decision] || 'warn')}<span class="row-note">${escapeHtml([wordFor('configuration.mcp.reason', call.reason || ''), call.rule].filter(Boolean).join(', '))}</span>` },
           { label: t('configuration.mcp.result'), html: (call) => `${escapeHtml(call.result === 'waiting' ? t('configuration.mcp.result.waiting') : call.result ? pretty(call.result) : '–')}${call.approvalId ? `<span class="row-note">${escapeHtml(t('configuration.mcp.request_number', { id: call.approvalId }))}</span>` : ''}` },
           { label: t('configuration.mcp.version'), number: true, value: (call) => call.policyVersion ? String(call.policyVersion) : '–' }
-        ] })}${from || calls.length === 50 ? `<div class="dialog-actions">${from ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${calls.length === 50 ? `<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`;
-        const go = (row) => { from = row; filter.beforeId = row?.id ?? null; return load(); };
-        wireActions(list, { first: () => go(null), older: () => go(calls.at(-1)) });
+        ] })}${pageButtons(number, more)}`;
+        wireActions(list, { first: () => load(), next: () => { number += 1; return show(); } });
       });
+      return show();
     };
     $('form', target).addEventListener('submit', (event) => {
       event.preventDefault();
       if (!validateForm(event.target)) return;
-      Object.assign(filter, Object.fromEntries(new FormData(event.target)), { beforeId: null });
-      from = null;
+      Object.assign(filter, Object.fromEntries(new FormData(event.target)));
       load();
     });
     return load();
@@ -622,24 +628,34 @@
   }
 
   function showTrials(target) {
-    let from = null;
-    const load = () => loadPanel(target, () => staffApi(`/api/admin/anticheat/trials?limit=50${from ? `&beforeId=${from.id}` : ''}`, { headers: shardOf(from) }), ({ trials, unavailableShards }) => {
-      target.innerHTML = section(t('configuration.anticheat.trials'), `${missingShards(unavailableShards)}${dataTable({ caption: t('configuration.anticheat.trials_caption'), rows: trials, empty: t('configuration.anticheat.no_trials'), columns: [
+    const load = () => {
+      let number = 0;
+      const page = shardPages({
+        size: 50,
+        at: (one) => one.foundAtUnix,
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/anticheat/trials?limit=${limit}${from ? `&beforeId=${from}` : ''}`, { headers }), 'trials')
+      });
+      const show = () => loadPanel(target, () => page(number), ({ rows: trials, more, missing }) => {
+      target.innerHTML = section(t('configuration.anticheat.trials'), `${missingShards(missing)}${dataTable({ caption: t('configuration.anticheat.trials_caption'), rows: trials, empty: t('configuration.anticheat.no_trials'), columns: [
         { label: t('configuration.when'), value: (one) => when(one.foundAtUnix) },
         { label: t('configuration.anticheat.rule'), html: (one) => `${escapeHtml(ruleName(one.ruleKey))}<span class="row-note">${escapeHtml(t('configuration.anticheat.version', { version: one.ruleVersion }))}</span>` },
         { label: t('configuration.anticheat.player'), value: (one) => `${one.username}${one.otherName ? ` – ${one.otherName}` : ''}` },
         { label: t('configuration.anticheat.would'), value: (one) => wordFor('configuration.anticheat.action', one.action) },
         { label: t('configuration.anticheat.severity'), number: true, value: (one) => formatNumber(one.severity) },
         { label: t('configuration.anticheat.evidence'), html: (one) => `<span class="long-text">${escapeHtml(detailText(one.evidence))}</span>` }
-      ] })}${from || trials.length === 50 ? `<div class="dialog-actions">${from ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${trials.length === 50 ? `<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`, { text: t('configuration.anticheat.trials_text') });
-      wireActions(target, { first: () => { from = null; return load(); }, older: () => { from = trials.at(-1); return load(); } });
-    });
+      ] })}${pageButtons(number, more)}`, { text: t('configuration.anticheat.trials_text') });
+      wireActions(target, { first: () => load(), next: () => { number += 1; return show(); } });
+      });
+      return show();
+    };
     return load();
   }
 
   // --- Shards -------------------------------------------------------------------------------------
 
   const MOVE_TONES = { done: 'good', cancelled: '' };
+  /** The move in the address of the page is offered once, not after each reload. */
+  let moveOffered = false;
   const readShards = () => staffApi('/api/admin/shards');
   const bytes = (count) => count === null || count === undefined ? '–' : new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 }).format(count / 1048576);
   const orDash = (value, show = formatNumber) => value === null || value === undefined ? '–' : show(value);
@@ -683,24 +699,7 @@
           });
         },
         schema: (id) => showSteps($('[data-steps]', root), id, reload),
-        move: async () => {
-          const universes = shards.flatMap((shard) => (shard.universes || []).map((universe) => [String(universe.id), `${universe.name} (${shard.shardId})`]));
-          const values = await askFields({
-            title: t('configuration.shards.move'), text: t('configuration.shards.move_text'), confirm: t('configuration.next'), values: {},
-            fields: [{ name: 'universeId', label: t('configuration.shards.universe'), type: 'choice', options: universes }, { name: 'targetShardId', label: t('configuration.shards.to'), type: 'choice', options: shards.filter(({ state }) => state === 'active').map(({ shardId }) => [shardId, shardId]) }]
-          });
-          if (!values) return;
-          let plan;
-          try { plan = await staffApi(`/api/admin/shards/move-plan?${new URLSearchParams(values)}`); }
-          catch (error) { return notify({ tone: 'danger', text: error.message }); }
-          if (plan.blockers.length) return showDetails(t('configuration.shards.blocked'), `<ul class="attention">${plan.blockers.map((blocker) => `<li>${statusChip(blocker.count ? formatNumber(blocker.count) : '!', 'danger')}<span>${escapeHtml(blocker.message)}</span></li>`).join('')}</ul>`);
-          const name = universes.find(([key]) => key === values.universeId)[1];
-          return changeSomething({
-            title: t('configuration.shards.move'), text: t('configuration.shards.plan', { players: plan.players, rows: plan.rows }), seen, command: true, reload, confirm: t('configuration.shards.move'), danger: true,
-            rows: [[name, plan.sourceShardId, plan.targetShardId]],
-            request: () => ({ path: '/api/admin/shards/moves', body: { universeId: Number(values.universeId), targetShardId: values.targetShardId } })
-          }, t('configuration.shards.move_started'));
-        },
+        move: () => askMove({}),
         cancel: (id) => {
           const move = moves.find((one) => String(one.moveId) === id);
           return changeSomething({
@@ -709,6 +708,33 @@
           });
         }
       });
+      async function askMove(wanted) {
+          // Not from the reports above: those do not know the newest universe yet.
+          let universes;
+          try { universes = (await readPlaces()).universes.filter(({ mergedInto }) => !mergedInto).map(({ id, name, shardId }) => [String(id), `${name} (${shardId})`]); }
+          catch (error) { return notify({ tone: 'danger', text: error.message }); }
+          const values = await askFields({
+            title: t('configuration.shards.move'), text: t('configuration.shards.move_text'), confirm: t('configuration.next'), values: wanted,
+            fields: [{ name: 'universeId', label: t('configuration.shards.universe'), type: 'choice', options: universes }, { name: 'targetShardId', label: t('configuration.shards.to'), type: 'choice', options: shards.filter(({ state }) => state === 'active').map(({ shardId }) => [shardId, shardId]) }]
+          });
+          if (!values) return;
+          let plan;
+          try { plan = await staffApi(`/api/admin/shards/move-plan?${new URLSearchParams(values)}`); }
+          catch (error) { return notify({ tone: 'danger', text: error.message }); }
+          if (plan.blockers.length) return showDetails(t('configuration.shards.blocked'), `<ul class="attention">${plan.blockers.map((blocker) => `<li>${statusChip(blocker.count ? formatNumber(blocker.count) : '!', 'danger')}<span>${escapeHtml(wordFor('configuration.shards.blocker', blocker.code))}${blocker.tables?.length ? ` <small>${escapeHtml(blocker.tables.join(', '))}</small>` : ''}</span></li>`).join('')}</ul>`);
+          const name = universes.find(([key]) => key === values.universeId)[1];
+          return changeSomething({
+            title: t('configuration.shards.move'), text: t('configuration.shards.plan', { players: plan.players, rows: plan.rows }), seen, command: true, reload, confirm: t('configuration.shards.move'), danger: true,
+            rows: [[name, plan.sourceShardId, plan.targetShardId]],
+            request: () => ({ path: '/api/admin/shards/moves', body: { universeId: Number(values.universeId), targetShardId: values.targetShardId } })
+          }, t('configuration.shards.move_started'));
+      }
+      // The page for merges sends staff here to move a universe first.
+      const wanted = new URLSearchParams(location.search);
+      if (wanted.has('move') && !moveOffered) {
+        moveOffered = true;
+        askMove({ universeId: wanted.get('move'), targetShardId: wanted.get('to') });
+      }
     });
     return load();
   });

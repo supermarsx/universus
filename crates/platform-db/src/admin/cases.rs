@@ -7,7 +7,7 @@ use tokio_postgres::Transaction;
 
 use super::{tell_player, CaseDecision, Done, Work};
 use crate::{
-    open_reported_message, Database, MessagingError, ReportedConversation, StaffAction,
+    older_than, open_reported_message, Database, MessagingError, ReportedConversation, StaffAction,
     StaffActionSpec, StaffActor, StaffError, StaffScope, StaffTarget,
 };
 
@@ -312,7 +312,9 @@ async fn is_muted(transaction: &Transaction<'_>, user_id: i32) -> Result<bool, S
         .get("muted"))
 }
 
-const CASES: &str = "SELECT moderation_case.id, moderation_case.universe_id, subject_kind,
+fn cases_sql() -> String {
+    format!(
+        "SELECT moderation_case.id, moderation_case.universe_id, subject_kind,
         subject_id, accused_id, accused.username AS accused_name, status, assigned_to, decision,
         decision_reason, decided_by,
         (SELECT COUNT(*) FROM moderation_reports WHERE case_id = moderation_case.id) AS reports,
@@ -326,8 +328,16 @@ const CASES: &str = "SELECT moderation_case.id, moderation_case.universe_id, sub
        AND ($3::TEXT IS NULL OR status = $3)
        AND ($4::INTEGER IS NULL OR accused_id = $4)
        AND ($5::INTEGER IS NULL OR assigned_to = $5)
-       AND ($6::BIGINT IS NULL OR moderation_case.id < $6)
-     ORDER BY moderation_case.id DESC LIMIT $7";
+       AND {}
+     ORDER BY moderation_case.opened_at DESC, moderation_case.id DESC LIMIT $7",
+        older_than(
+            "moderation_cases",
+            "moderation_case.",
+            "opened_at",
+            "$6::BIGINT"
+        )
+    )
+}
 
 fn case_row(row: &tokio_postgres::Row) -> CaseRow {
     CaseRow {
@@ -372,7 +382,7 @@ impl Database {
         let client = self.pool.get().await?;
         Ok(client
             .query(
-                CASES,
+                &cases_sql(),
                 &[
                     &universes_of(scope),
                     &None::<i64>,
@@ -450,7 +460,7 @@ impl Database {
         let none_int = None::<i32>;
         let case = client
             .query_opt(
-                CASES,
+                &cases_sql(),
                 &[
                     &universes_of(scope),
                     &Some(case_id),
@@ -475,7 +485,8 @@ impl Database {
         let notes = client
             .query(
                 "SELECT author_id, note, EXTRACT(EPOCH FROM written_at)::BIGINT AS written_at
-                 FROM moderation_case_notes WHERE case_id = $1 ORDER BY id",
+                 FROM moderation_case_notes WHERE case_id = $1
+                 ORDER BY moderation_case_notes.written_at, id",
                 &[&case_id],
             )
             .await?;

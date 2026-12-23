@@ -202,8 +202,35 @@ impl StaffActor {
         }
     }
 
-    pub(crate) fn is_visitor(&self) -> bool {
-        self.home().is_some()
+    /// For changes that check the rights in the database by themselves, as those
+    /// of privacy do: lets them know what a visitor holds, and keeps it so until
+    /// the returned hold is dropped. Drop it after the commit.
+    pub(crate) async fn vouched_in(
+        &self,
+        transaction: &impl GenericClient,
+    ) -> Result<Option<Vouched>, StaffError> {
+        let Some(home) = self.home() else {
+            return Ok(None);
+        };
+        let visit = visit(self, home).await?;
+        transaction
+            .execute(
+                "SELECT set_config('app.visiting_staff', $1, TRUE)",
+                &[&visit.grants.to_string()],
+            )
+            .await?;
+        Ok(Some(Vouched { _hold: visit.hold }))
+    }
+
+    /// The shard of the account of a visitor.
+    pub(crate) fn home_shard_id(&self) -> Option<&str> {
+        match &self.identity {
+            Identity::Visitor { home, .. } => Some(&home.shard_id),
+            Identity::Mcp { home, .. } | Identity::Approver { home, .. } => {
+                home.as_ref().map(|home| home.shard_id.as_str())
+            }
+            _ => None,
+        }
     }
 
     /// Enters the person on this shard, which records may then name.
@@ -599,6 +626,11 @@ struct Standing {
     proof_at: Option<String>,
 }
 
+/// The rights of a visitor stay as they are while this exists.
+pub(crate) struct Vouched {
+    _hold: ClientWrapper,
+}
+
 /// What a visitor may do, and the hold on it.
 struct Visit {
     hold: ClientWrapper,
@@ -699,11 +731,27 @@ async fn visit(actor: &StaffActor, home: &Database) -> Result<Visit, StaffError>
             json!({"universeId": universe_id, "permissions": permissions})
         })
         .collect();
+    // Also until when, for those who give roles: see `require_covered`.
+    let rights: Value = hold
+        .query_one(
+            "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                        'universeId', held.universe_id,
+                        'expiresAtUnix', EXTRACT(EPOCH FROM held.expires_at)::BIGINT,
+                        'permissions', ARRAY(
+                            SELECT permissions.name::TEXT FROM role_permissions
+                            JOIN permissions ON permissions.id = role_permissions.permission_id
+                            WHERE role_permissions.role_id = held.role_id))), '[]')
+             FROM staff_role_grants AS held
+             WHERE held.user_id = $1 AND (held.expires_at IS NULL OR held.expires_at > now())",
+            &[&user_id],
+        )
+        .await?
+        .get(0);
     Ok(Visit {
         roles: held_roles(&*hold, user_id).await?,
         hold,
         proof,
-        grants: json!({"userId": user_id, "grants": grants}),
+        grants: json!({"userId": user_id, "grants": grants, "rights": rights}),
     })
 }
 

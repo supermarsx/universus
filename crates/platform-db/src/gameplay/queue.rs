@@ -771,11 +771,11 @@ async fn drop_later_levels(
         .query(
             &format!(
                 "SELECT id FROM construction_queue
-                 WHERE {here} AND building_type = $2 AND status = 'waiting' AND id > $3
-                 ORDER BY id",
+                 WHERE {here} AND building_type = $2 AND status = 'waiting' AND level > $3
+                 ORDER BY level",
                 here = order.site.orders()
             ),
-            &[&order.site.id(), &order.item, &order.id],
+            &[&order.site.id(), &order.item, &order.level],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -1149,7 +1149,7 @@ async fn pay_and_start_building(
                      WHERE q.id = (
                          SELECT id FROM construction_queue
                          WHERE {here} AND status = 'waiting' AND paused_at IS NULL
-                         ORDER BY id LIMIT 1
+                         ORDER BY ordered_at NULLS FIRST, id LIMIT 1
                        )
                        AND NOT EXISTS (
                          SELECT 1 FROM construction_queue
@@ -1277,7 +1277,7 @@ async fn start_next_units(
                  WHERE q.id = (
                          SELECT id FROM shipyard_queue
                          WHERE {here} AND status = 'waiting'
-                         ORDER BY id LIMIT 1
+                         ORDER BY ordered_at NULLS FIRST, id LIMIT 1
                        )
                    AND NOT EXISTS (
                          SELECT 1 FROM shipyard_queue

@@ -404,7 +404,8 @@ async fn find_blockers(
     let mut blockers = Vec::new();
     let row = transaction
         .query_one(
-            "SELECT (SELECT MIN(id) FROM planets WHERE user_id = $1) = $2 AS is_home,
+            "SELECT (SELECT id FROM planets WHERE user_id = $1
+                     ORDER BY created_at, id LIMIT 1) = $2 AS is_home,
                     universe_is_held($3) AS held,
                     EXISTS (SELECT 1 FROM research_queue
                             WHERE user_id = $1 AND status IN ('queued', 'processing')

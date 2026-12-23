@@ -1084,6 +1084,20 @@ impl ShardRouter {
         Ok(())
     }
 
+    /// Enters a universe that was created just now, so that everybody finds it at
+    /// once. Its number is from the range of its shard, so nobody else has it.
+    pub async fn enter_new_universe(
+        &self,
+        universe_id: i64,
+        shard_id: &str,
+    ) -> DirectoryResult<()> {
+        if self.only_shard().is_some() {
+            return Ok(());
+        }
+        within(DIRECTORY_TIMEOUT, self.place(universe_id, shard_id)).await?;
+        self.reload_placements().await
+    }
+
     /// Returns the shard that has the universe, or nothing while it is moving.
     async fn place(&self, universe_id: i64, shard_id: &str) -> DirectoryResult<Option<String>> {
         let client = self.inner.directory.pool.get().await.map_err(fault)?;

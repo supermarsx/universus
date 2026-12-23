@@ -606,7 +606,9 @@ Universes can be spread over several PostgreSQL servers (shards). The variables 
 2. Set `SHARD_DATABASES`, `DIRECTORY_DATABASE_URL` and `SHARD_OWNER_DATABASES`, and restart the services. All of them read the same variables.
 3. The new shard appears at the admin site. New universes can be created there, and existing ones moved.
 
-A move copies the universe while people play. Then the universe is in maintenance while the last changes follow and row counts and checksums of every table are compared; only then does the directory point to the new shard. In two test runs, 10,000 players (128,005 rows) took 33 and 62 seconds, 16 and 25 of them in maintenance; players of other universes waited 0.2 seconds at most. A process that stops goes on where it was. Staff can cancel until the universe has been handed over.
+A move copies the universe while people play. Then the universe is in maintenance while the last changes follow and row counts and checksums of every table are compared; only then does the directory point to the new shard. In two test runs, 10,000 players (128,005 rows) took 33 and 62 seconds, 16 and 25 of them in maintenance; players of other universes waited 0.2 seconds at most. A process that stops goes on where it was. Staff can cancel until the universe is being handed over; later they are told that it is too late. The plan compares every unique number and name, every rule and every reference of the rows with the target before anybody is locked out. What it finds is named at the admin site, and the move does not start.
+
+`service staff superadmin` finds the account on whichever shard it is. If a number belongs to accounts on two shards, give the name instead.
 
 To empty a shard, set it to draining at the admin site, move its universes away, and then take it out of the variables. The first shard holds the settings that the others copy and cannot be removed.
 

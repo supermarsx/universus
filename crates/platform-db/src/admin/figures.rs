@@ -328,7 +328,7 @@ impl Database {
                  JOIN users ON users.id = staff_view.user_id
                  WHERE staff_view.staff_id = $1 AND staff_view.ended_at IS NULL
                    AND staff_view.ends_at > now()
-                 ORDER BY staff_view.id DESC LIMIT 1",
+                 ORDER BY staff_view.started_at DESC, staff_view.id DESC LIMIT 1",
                 &[&access.user_id],
             )
             .await?;

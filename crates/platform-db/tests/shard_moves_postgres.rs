@@ -219,6 +219,15 @@ async fn a_universe_moves_whole_and_leaves_nothing() {
         ))
         .await
         .unwrap();
+    // A merge that was called off is no tie between the two.
+    pair.clients[0]
+        .batch_execute(&format!(
+            "INSERT INTO universe_merges (source_id, target_id, plan, phase, cancelled_at)
+             VALUES ({}, {}, '{{}}', 'cancelled', now())",
+            pair.moved, pair.other
+        ))
+        .await
+        .unwrap();
     // What an assistant asked for goes with the person who asked, also when it is
     // about a universe that stays, or was decided by somebody who stays. So does
     // what the anti-cheat rules have noted.
@@ -460,7 +469,8 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
         ))
         .await
         .unwrap();
-    // Somebody of the other universe looks after this one.
+    // Somebody of the other universe looks after this one, which is in nobody's
+    // way: rights stay with the account.
     pair.clients[0]
         .batch_execute(&format!(
             "UPDATE directory_shards SET state = 'draining' WHERE shard_id = 'shard-2';
@@ -480,12 +490,7 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
     let codes: Vec<_> = plan.blockers.iter().map(|blocker| blocker.code).collect();
     assert_eq!(
         codes,
-        [
-            "target_draining",
-            "schema_differs",
-            "accounts_taken",
-            "rights_across"
-        ]
+        ["target_draining", "schema_differs", "accounts_taken"]
     );
     let before = pair.held(0, pair.moved).await;
     let move_id = pair.ask().await;
@@ -494,6 +499,89 @@ async fn what_is_in_the_way_is_named_and_changes_nothing() {
     assert_eq!(ended.phase, ShardMovePhase::Cancelled);
     assert!(ended.last_error.unwrap().starts_with("target_draining"));
     assert_eq!(pair.held(0, pair.moved).await, before);
+}
+
+/// Rows that would make the move fail are found by the plan. Before, players were
+/// locked out first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_plan_names_every_row_that_would_make_the_move_fail() {
+    let pair = Pair::open(3).await;
+    let (moved, other) = (pair.moved, pair.other);
+    let order = |universe: i64| {
+        format!(
+            "INSERT INTO payment_orders
+                 (universe_id, shard_id, user_id, command_id, reference, provider, mode,
+                  pack_code, dark_matter, amount_minor, currency, country, status, record)
+             SELECT {universe}, 's', MIN(id), 'command-1', 'the-same-reference', 'stripe', 'test',
+                    'dm-500', 500, 299, 'USD', 'PT', 'paid', '{{}}'
+             FROM users WHERE universe_id = {moved} OR NOT EXISTS (
+                 SELECT 1 FROM users WHERE universe_id = {moved})
+             HAVING MIN(id) IS NOT NULL;"
+        )
+    };
+    // Without triggers: such rows are older than the rules of today.
+    pair.clients[0]
+        .batch_execute(&format!(
+            "SET session_replication_role = replica;
+             {}
+             UPDATE moons SET planet_id = (SELECT MIN(id) FROM planets WHERE universe_id = {other})
+             WHERE id = (SELECT MIN(id) FROM moons WHERE universe_id = {moved});
+             INSERT INTO notification_types (id, type_name, category)
+             VALUES (987654, 'only_here', 'fleet');
+             INSERT INTO notifications (user_id, notification_type_id, title, message)
+             SELECT MIN(id), 987654, 'a', 'b' FROM users WHERE universe_id = {moved};
+             ALTER TABLE player_blocks DROP CONSTRAINT player_blocks_not_self_check;
+             INSERT INTO player_blocks (user_id, blocked_user_id)
+             SELECT MIN(id), MIN(id) FROM users WHERE universe_id = {moved};
+             ALTER TABLE player_blocks ADD CONSTRAINT player_blocks_not_self_check
+                 CHECK (user_id <> blocked_user_id) NOT VALID;",
+            order(moved)
+        ))
+        .await
+        .unwrap();
+    let number = pair
+        .number(
+            0,
+            &format!(
+                "SELECT MIN(notifications.id)::BIGINT FROM notifications
+                 JOIN users ON users.id = user_id WHERE universe_id = {moved}"
+            ),
+        )
+        .await;
+    pair.clients[1]
+        .batch_execute(&format!(
+            "SET session_replication_role = replica;
+             INSERT INTO users (username, email, password_hash, universe_id)
+             VALUES ('present', 'present@example.test', 'x', 1000001);
+             {}
+             INSERT INTO notifications (id, user_id, notification_type_id, title, message)
+             SELECT {number}, MIN(users.id), MIN(notification_types.id), 'a', 'b'
+             FROM users, notification_types;",
+            order(1_000_001)
+        ))
+        .await
+        .unwrap();
+    let plan = pair
+        .router
+        .plan_universe_move(moved, "shard-2")
+        .await
+        .unwrap();
+    let found: Vec<_> = plan
+        .blockers
+        .iter()
+        .map(|blocker| (blocker.code, blocker.tables.join(","), blocker.count))
+        .collect();
+    let expected = [
+        ("numbers_taken", "notifications"),
+        ("entries_taken", "payment_orders"),
+        ("rows_apart", "moons"),
+        ("common_missing", "notification_types"),
+        ("rows_refused", "player_blocks"),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(code, table)| (code, table.to_string(), 1))
+    );
 }
 
 /// Common settings follow the first shard, also what refers to its staff.
@@ -561,6 +649,65 @@ async fn common_tables_follow_the_first_shard() {
     assert_eq!(mover.copy_common_tables("shard-2").await, Ok(1));
 }
 
+/// Settings are written on the first shard, also by staff of another one. Their
+/// own shard has their account and still gets the row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_setting_reaches_the_shard_of_whoever_changed_it() {
+    let pair = Pair::open(1).await;
+    let mover = pair.mover("one");
+    mover.copy_common_tables("shard-2").await.unwrap();
+    let second = universe(&pair.dbs[1].database(), "Second").await;
+    let account = |id: i32, name: &str, universe: i64| {
+        format!(
+            "INSERT INTO users (id, username, email, password_hash, universe_id)
+             VALUES ({id}, '{name}', '{name}@example.test', 'x', {universe});"
+        )
+    };
+    let author = |id: i32| {
+        format!(
+            "SET app.staff_audited = 'yes';
+             UPDATE payment_settings SET updated_by = {id};"
+        )
+    };
+    let shown = "SELECT updated_by::BIGINT FROM payment_settings";
+
+    pair.clients[1]
+        .batch_execute(&account(900_001, "zoe", second))
+        .await
+        .unwrap();
+    pair.clients[0]
+        .batch_execute(&format!(
+            "SELECT person_elsewhere(900001, 'zoe'); {}",
+            author(900_001)
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mover.copy_common_tables("shard-2").await, Ok(1));
+    assert_eq!(pair.number(1, shown).await, 900_001);
+    let home = "SELECT universe_id FROM users WHERE id = 900001";
+    assert_eq!(pair.number(1, home).await, second);
+
+    // Two accounts with one number are two people.
+    pair.clients[1]
+        .batch_execute(&account(900_002, "yan", second))
+        .await
+        .unwrap();
+    pair.clients[0]
+        .batch_execute(&format!(
+            "{} {}",
+            account(900_002, "xaver", pair.moved),
+            author(900_002)
+        ))
+        .await
+        .unwrap();
+    let refused = mover.copy_common_tables("shard-2").await;
+    assert!(
+        matches!(&refused, Err(MoveError::Refused(why)) if why.contains("900002")),
+        "{refused:?}"
+    );
+    assert_eq!(pair.number(1, shown).await, 900_001);
+}
+
 /// 10,000 players move from one server to another. Measures how long it takes
 /// and how long a player of another universe waits at most.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -571,12 +718,14 @@ async fn ten_thousand_players_move_while_others_play() {
         println!("on {}", db.server().container_name());
     }
     let before = pair.held(0, pair.moved).await;
+    let start = Instant::now();
     let rows = pair
         .router
         .plan_universe_move(pair.moved, "shard-2")
         .await
         .unwrap()
         .rows;
+    println!("planned in {:?}", start.elapsed());
     let stop = Arc::new(AtomicBool::new(false));
     let play = |universe: i64| {
         let (router, stop) = (pair.router.clone(), stop.clone());

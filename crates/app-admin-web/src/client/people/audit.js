@@ -4,12 +4,25 @@
 
   /** Fetches the search as CSV and hands it to the browser. More than 10,000 entries come in several files. */
   async function exportAudit(values) {
+    const { shards } = await staffApi('/api/admin/places');
+    if (shards.length < 2) return exportAuditOf(values);
+    // Every shard has a log of its own, and the directory has that of the shards.
+    for (const shardId of [...shards.map((shard) => shard.shardId), 'directory']) {
+      if (!await exportAuditOf(values, shardId)) return;
+    }
+  }
+
+  /** Resolves to whether everything was fetched. */
+  async function exportAuditOf(values, shardId) {
     let from;
     let part = 1;
+    const name = shardId ? `audit-${shardId}` : 'audit';
     do {
-      const response = await fetch(`${apiPrefix}/api/admin/audit/export${search({ ...values, beforeId: from })}`, { credentials: 'same-origin' });
+      const response = await fetch(`${apiPrefix}/api/admin/audit/export${search({ ...values, beforeId: from })}`, { credentials: 'same-origin', headers: shardOf({ shardId }) });
       if (!response.ok) {
         const refused = await response.json().catch(() => ({}));
+        // A directory inside the first shard has no log of its own.
+        if (shardId === 'directory' && refused.code === 'shard_unknown') return true;
         const error = requestError(response.status, refused.code, refused.error, 0, refused);
         if (STEP_CODES.has(error.code)) sessionEnded();
         throw error;
@@ -17,15 +30,16 @@
       const address = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = address;
-      link.download = part > 1 ? `audit-${part}.csv` : 'audit.csv';
+      link.download = part > 1 ? `${name}-${part}.csv` : `${name}.csv`;
       document.body.append(link);
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(address), 10000);
       from = response.headers.get('x-next-before-id');
       part += 1;
-      if (from && !await confirmAction({ title: t('audit.more.title'), text: t('audit.more.text', { count: 10000 * (part - 1) }), confirm: t('audit.more.confirm') })) return;
+      if (from && !await confirmAction({ title: t('audit.more.title'), text: t('audit.more.text', { count: 10000 * (part - 1) }), confirm: t('audit.more.confirm') })) return false;
     } while (from);
+    return true;
   }
 
   /** How something ended, with the tone of its mark. */
@@ -62,7 +76,8 @@
     };
     const show = () => pagedList($('[data-list]', root), {
       label: t('audit.entries'),
-      load: async ({ from, limit }) => (await staffApi(`/api/admin/audit${search({ ...filter(), beforeId: from, limit })}`)).entries,
+      at: (row) => row.occurredAtUnix,
+      load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/audit${search({ ...filter(), beforeId: from, limit })}`, { headers }), 'entries'),
       draw: (rows) => dataTable({
         caption: t('audit.entries'), rows, empty: t('audit.none'), columns: [
           { label: t('people.when'), html: (row) => time(row.occurredAtUnix) },
@@ -90,13 +105,14 @@
     let rows = [];
     const show = () => pagedList(list, {
       label: t('deliveries.title'),
-      load: async ({ from, limit }) => (await staffApi(`/api/admin/deliveries/dead${search({ channel: bar.read(form).channel, beforeId: from, limit })}`)).messages,
+      at: (row) => row.failedAtUnix,
+      load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/deliveries/dead${search({ channel: bar.read(form).channel, beforeId: from, limit })}`, { headers }), 'messages'),
       draw: (found) => {
         rows = found;
         return dataTable({
           caption: t('deliveries.title'), rows, empty: t('deliveries.none'), columns: [
             { label: t('deliveries.message'), html: (row) => `${escapeHtml(pretty(row.template || row.category))} <small>${escapeHtml(String(row.id))}</small>` },
-            { label: t('people.name'), html: (row) => player(row.userId) },
+            { label: t('people.name'), html: (row) => player(row.userId, '', row.shardId) },
             { label: t('deliveries.channel'), value: (row) => named('deliveries.channel', row.channel) },
             { label: t('deliveries.attempts'), value: (row) => formatNumber(row.attempts), number: true },
             { label: t('people.failure'), html: (row) => row.failure ? written(pretty(row.failure)) : nothing },
@@ -110,8 +126,8 @@
       requeue: async (pressed) => {
         const row = rows.find((item) => String(item.id) === pressed.dataset.id);
         if (!await act({
-          title: t('deliveries.requeue_title'), target: `${escapeHtml(pretty(row.template || row.category))} &middot; ${player(row.userId)}`, effect: t('deliveries.requeue_effect'), confirm: t('deliveries.requeue'), tone: '',
-          send: ({ reason }) => staffApi(`/api/admin/deliveries/dead/${encodeURIComponent(row.id)}/requeue`, { method: 'POST', body: jsonBody({ universeId: row.universeId, reason }) })
+          title: t('deliveries.requeue_title'), target: `${escapeHtml(pretty(row.template || row.category))} &middot; ${player(row.userId, '', row.shardId)}`, effect: t('deliveries.requeue_effect'), confirm: t('deliveries.requeue'), tone: '',
+          send: ({ reason }) => staffApi(`/api/admin/deliveries/dead/${encodeURIComponent(row.id)}/requeue`, { method: 'POST', headers: shardOf(row), body: jsonBody({ universeId: row.universeId, reason }) })
         })) return;
         done(t('deliveries.requeued'));
         await show();

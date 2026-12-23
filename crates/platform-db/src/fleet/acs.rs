@@ -322,7 +322,7 @@ pub(crate) async fn find_party(
                 "SELECT fleet.id FROM acs_group_members AS member
                  JOIN fleets AS fleet ON fleet.id = member.fleet_id
                  WHERE member.group_id = $1 AND fleet.status = 'outbound'
-                 ORDER BY member.id",
+                 ORDER BY member.joined_at, member.id",
                 &[&party.group_id],
             )
             .await

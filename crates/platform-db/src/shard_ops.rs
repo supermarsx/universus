@@ -9,11 +9,14 @@
 mod copy;
 mod migrations;
 mod moves;
+mod numbers;
+mod obstacles;
 mod platform;
 mod status;
 
 pub use migrations::*;
 pub use moves::*;
+pub use numbers::*;
 pub use status::*;
 
 use tokio_postgres::error::SqlState;

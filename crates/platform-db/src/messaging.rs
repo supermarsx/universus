@@ -17,8 +17,8 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{GenericClient, Row, Transaction};
 
 use crate::{
-    email_is_verified, notify, player_has_blocked, BlockArea, Database, NotificationInput,
-    NotifyError,
+    email_is_verified, notify, older_than, player_has_blocked, BlockArea, Database,
+    NotificationInput, NotifyError,
 };
 
 pub const MAX_MESSAGE_PAGE: i64 = 100;
@@ -354,8 +354,9 @@ impl Database {
                             "SELECT {MESSAGE_COLUMNS} {MESSAGE_SOURCE}
                              WHERE message.to_user_id = $1 AND message.recipient_deleted_at IS NULL
                                AND ($2::TEXT[] IS NULL OR message.message_type = ANY ($2))
-                               AND ($3::INTEGER IS NULL OR message.id < $3)
-                             ORDER BY message.id DESC LIMIT $4"
+                               AND {}
+                             ORDER BY message.sent_at DESC, message.id DESC LIMIT $4",
+                            older_than("messages", "message.", "sent_at", "$3::INTEGER")
                         ),
                         &[&user_id, &types, &before, &limit],
                     )
@@ -372,8 +373,9 @@ impl Database {
                              WHERE message.from_user_id = $1
                                AND message.message_type = 'player_message'
                                AND message.sender_deleted_at IS NULL
-                               AND ($2::INTEGER IS NULL OR message.id < $2)
-                             ORDER BY message.id DESC LIMIT $3"
+                               AND {}
+                             ORDER BY message.sent_at DESC, message.id DESC LIMIT $3",
+                            older_than("messages", "message.", "sent_at", "$2::INTEGER")
                         ),
                         &[&user_id, &before, &limit],
                     )
@@ -462,9 +464,13 @@ impl Database {
         let client = self.pool.get().await?;
         Ok(client
             .execute(
-                "UPDATE messages SET is_read = TRUE
-                 WHERE to_user_id = $1 AND recipient_deleted_at IS NULL AND NOT is_read
-                   AND id <= $2 AND ($3::TEXT[] IS NULL OR message_type = ANY ($3))",
+                &format!(
+                    "UPDATE messages SET is_read = TRUE
+                     WHERE to_user_id = $1 AND recipient_deleted_at IS NULL AND NOT is_read
+                       AND (id = $2 OR {})
+                       AND ($3::TEXT[] IS NULL OR message_type = ANY ($3))",
+                    older_than("messages", "", "sent_at", "$2::INTEGER")
+                ),
                 &[&user_id, &up_to, &types],
             )
             .await?)
@@ -561,12 +567,14 @@ impl Database {
                     "INSERT INTO moderation_case_messages (case_id, message_id, is_context)
                      SELECT $1, earlier.id, TRUE
                      FROM messages AS earlier
-                     WHERE earlier.id < $2 AND earlier.message_type = 'player_message'
+                     JOIN messages AS reported ON reported.id = $2
+                     WHERE (earlier.sent_at, earlier.id) < (reported.sent_at, reported.id)
+                       AND earlier.message_type = 'player_message'
                        AND ((earlier.from_user_id = $3 AND earlier.to_user_id = $4)
                          OR (earlier.from_user_id = $4 AND earlier.to_user_id = $3))
                        AND NOT EXISTS (SELECT 1 FROM moderation_case_messages
                                        WHERE case_id = $1 AND is_context)
-                     ORDER BY earlier.id DESC LIMIT $5
+                     ORDER BY earlier.sent_at DESC, earlier.id DESC LIMIT $5
                      ON CONFLICT DO NOTHING",
                     &[
                         &case_id,
@@ -845,7 +853,7 @@ pub async fn open_reported_message(
                AND (item.is_context OR item.message_id = (
                    SELECT MIN(message_id) FROM moderation_case_messages
                    WHERE case_id = $1 AND NOT is_context))
-             ORDER BY message.id",
+             ORDER BY message.sent_at, message.id",
             &[&case_id],
         )
         .await?

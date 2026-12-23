@@ -149,7 +149,15 @@ async function connect(address, isRoot = false) {
   };
   page.click = async (selector) => {
     if (!await page.until(`!!document.querySelector(${JSON.stringify(selector)})`)) throw Error(`nothing to click: ${selector} in ${await js('document.body.innerText')}`);
-    const at = await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    // What a person would hit there. Right after a change of size the page may
+    // still move below the pointer.
+    let at = [];
+    for (const end = Date.now() + 3000; ; await sleep(50)) {
+      const before = at;
+      at = await js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw Error('no '+${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return [x,y,!!hit&&(n.contains(hit)||hit.contains(n)||n.labels&&[...n.labels].some(l=>l.contains(hit))),hit?hit.outerHTML.slice(0,160):'nothing']})()`);
+      if (at[2] && at[0] === before[0] && at[1] === before[1]) break;
+      if (Date.now() > end) throw Error(at[2] ? `${selector} does not stand still` : `${selector} is covered by ${at[3]}`);
+    }
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   };
   page.fill = async (values) => {

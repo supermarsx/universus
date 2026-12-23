@@ -43,7 +43,7 @@ pub(super) struct MovedTable {
     columns: String,
     key: String,
     /// Which rows belong to the universe.
-    condition: String,
+    pub condition: String,
     /// Rows stay behind as well, and those that the target has already are kept.
     pub shared: bool,
 }
@@ -115,6 +115,29 @@ impl MovedTable {
 
     pub fn copied(&self, schema: &str) -> String {
         format!("{schema}.{} WHERE TRUE", self.name)
+    }
+
+    /// The rows in the game tables that came from the copy. The shard may have
+    /// had others that belong to the universe, for example what its staff did
+    /// here as visitors.
+    pub fn arrived(&self, schema: &str) -> String {
+        format!(
+            "public.{name} WHERE ({key}) IN (SELECT {key} FROM {schema}.{name})",
+            name = self.name,
+            key = self.key
+        )
+    }
+
+    pub fn rows(&self) -> String {
+        format!("SELECT * FROM {}", self.here())
+    }
+
+    /// Those that belong to no universe or to another one.
+    pub fn other_rows(&self) -> String {
+        format!(
+            "SELECT * FROM public.{} WHERE ({}) IS NOT TRUE",
+            self.name, self.condition
+        )
     }
 
     fn part_of_row(&self) -> String {

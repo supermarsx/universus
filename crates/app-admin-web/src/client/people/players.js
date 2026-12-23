@@ -11,7 +11,7 @@
   }
 
   /** Bans or warns up to 200 players, after the server has counted them. */
-  async function actOnSeveral(kind, chosen) {
+  async function actOnSeveral(kind, chosen, shardOfPlayer) {
     const ban = kind === 'block';
     const names = [...chosen.values()];
     const listed = names.slice(0, 8).join(', ') + (names.length > 8 ? ` ${t('people.several.more', { count: names.length - 8 })}` : '');
@@ -24,13 +24,20 @@
       effect: ban ? (form) => span.text(form, { open: 'people.ban.effect', until: 'people.ban.until', good: 'people.ban.good' }) : t('people.warn.effect'),
       confirm: t(ban ? 'people.several.ban_confirm' : 'people.several.warn_confirm', { count: chosen.size }),
       send: async ({ form, commandId, reason }) => {
-        const body = { commandId, reason, userIds: [...chosen.keys()] };
+        const body = { commandId, reason };
         if (ban) body.endsAtUnix = span.take(form);
-        const path = `/api/admin/bulk/${kind}`;
-        const counted = await staffApi(path, { method: 'POST', body: jsonBody(body) });
+        // Each shard counts and changes its own players.
+        const parts = [...Map.groupBy(chosen.keys(), (id) => shardOfPlayer.get(id))].map(([shardId, userIds]) => ({ userIds, headers: shardOf({ shardId }) }));
+        const send = ({ userIds, headers }, more = {}) => staffApi(`/api/admin/bulk/${kind}`, { method: 'POST', headers, body: jsonBody({ ...body, userIds, ...more }) });
+        const counts = [];
+        for (const part of parts) counts.push((await send(part)).count);
+        const counted = { count: counts.reduce((sum, count) => sum + count, 0) };
         const sure = await confirmAction({ title: t(ban ? 'people.several.ban' : 'people.several.warn', { count: counted.count }), text: t('people.several.sure', { count: counted.count }), confirm: t(ban ? 'people.several.ban_confirm' : 'people.several.warn_confirm', { count: counted.count }), danger: true });
         if (!sure) throw new Error(t('people.not_done'));
-        return staffApi(path, { method: 'POST', body: jsonBody({ ...body, confirmedCount: counted.count }) });
+        const results = [];
+        // One after the other: a repeated try skips what is done already.
+        for (const [index, part] of parts.entries()) results.push(...(await send(part, { confirmedCount: counts[index] })).results);
+        return { results };
       }
     });
     if (!answer) return false;
@@ -56,6 +63,7 @@
     const list = $('[data-list]', root);
     const bar = $('[data-several]', root);
     const chosen = new Map();
+    const shardOfPlayer = new Map();
     const drawBar = () => {
       bar.hidden = !chosen.size;
       bar.innerHTML = chosen.size ? `<strong role="status">${say('people.several.chosen', { count: chosen.size })}</strong>${can('user:warn') ? button('warn', t('people.warn')) : ''}${can('user:ban') ? button('block', t('people.ban'), { tone: 'danger' }) : ''}${button('none', t('people.several.none'))}` : '';
@@ -65,13 +73,13 @@
       window.history.replaceState({ players: filter }, '');
       return pagedList(list, {
         label: t('people.list'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/users${search({ ...filter, afterId: from, limit })}`)).players,
-        draw: (rows) => dataTable({
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/users${search({ ...filter, afterId: from, limit })}`, { headers }), 'players'),
+        draw: (rows) => rows.forEach((row) => shardOfPlayer.set(row.id, row.shardId)) || dataTable({
           caption: t('people.list'),
           rows,
           empty: t('people.none'),
           columns: [
-            { label: t('people.name'), html: (row) => `${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}"${chosen.has(row.id) ? ' checked' : ''}> ` : ''}${player(row.id, row.username)}` },
+            { label: t('people.name'), html: (row) => `${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}"${chosen.has(row.id) ? ' checked' : ''}> ` : ''}${player(row.id, row.username, row.shardId)}` },
             { label: t('people.id'), value: (row) => String(row.id), number: true },
             { label: t('people.universe'), value: (row) => String(row.universeId), number: true },
             { label: t('people.alliance'), html: (row) => row.allianceTag ? written(row.allianceTag) : nothing },
@@ -97,7 +105,7 @@
       drawBar();
     });
     const run = (kind) => async () => {
-      if (!await actOnSeveral(kind, chosen)) return;
+      if (!await actOnSeveral(kind, chosen, shardOfPlayer)) return;
       chosen.clear();
       drawBar();
       await show();

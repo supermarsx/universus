@@ -5,7 +5,7 @@ use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use platform_auth::Permission;
-use platform_db::{StaffGrantInput, StaffRoleInput};
+use platform_db::{StaffError, StaffGrantInput, StaffRoleInput};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -193,7 +193,19 @@ async fn grant_role(
         expires_at_unix: body.expires_at_unix,
         reason: body.reason,
     };
-    match state.database.grant_staff_role(&staff.actor, &grant).await {
+    // The universe may be on another shard than the account.
+    let elsewhere = match body.universe_id {
+        Some(id) => match state.router.shard_of_universe(id).await {
+            Ok(place) => place.is_some_and(|shard| shard.shard_id() != state.shard_id),
+            Err(cause) => return staff_error(StaffError::Database(cause.to_string())),
+        },
+        None => false,
+    };
+    match state
+        .database
+        .grant_staff_role_for(&staff.actor, &grant, elsewhere)
+        .await
+    {
         Ok(id) => ok(json!({ "id": id })),
         Err(error) => staff_error(error),
     }

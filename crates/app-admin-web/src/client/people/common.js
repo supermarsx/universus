@@ -18,11 +18,19 @@
   const named = (prefix, code) => texts[`${prefix}.${code}`] ? t(`${prefix}.${code}`) : pretty(code);
 
   /** A player: their name, or the number where the API gives no name. */
-  function player(id, name = '') {
+  function player(id, name = '', shardId = pageShard()) {
     if (!id) return name ? written(name) : nothing;
     const shown = name ? written(name) : say('people.number', { id: String(id) });
-    return can('user:read') ? pageLink(`/players?id=${Number(id)}`, shown) : shown;
+    return can('user:read') ? pageLink(`/players${search({ id: Number(id), shard: shardId })}`, shown) : shown;
   }
+
+  /** The shard of what this page shows. Links of lists carry it. */
+  const pageShard = () => query().get('shard') || undefined;
+  /**
+   * A request about what this page shows, or about a row with `shardId`. If an
+   * old link names no shard, the API finds it by the number.
+   */
+  const rowApi = (path, options = {}, shardId = pageShard()) => staffApi(path, { ...options, headers: { ...shardOf({ shardId }), ...options.headers } });
 
   let ownId = 0;
   const knowMyself = async () => { ownId = (await whatWaits()).userId; };
@@ -55,30 +63,25 @@
     return `<dl class="details">${entries.map(([name, item]) => `<div><dt>${escapeHtml(pretty(name.replace(/AtUnix$|Unix$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()))}</dt><dd>${forGood(name, item) ? say('people.lasts.for_good') : /Unix$/.test(name) && Number.isInteger(item) ? time(item) : /(Id|Ids|^id)$/.test(name) && typeof item === 'number' ? escapeHtml(String(item)) : details(item, depth + 1)}</dd></div>`).join('')}</dl>`;
   }
 
-  /**
-   * A list in pages. `load({ from, limit })` gets one row more than is shown,
-   * which tells whether there is another page. `from` is the `cursor` of the
-   * last row before it.
-   */
-  function pagedList(target, { label, load, draw, cursor = (row) => row.id }) {
-    const starts = [undefined];
+  /** A list in pages. `load`, `cursor` and `at` are those of `shardPages`. */
+  function pagedList(target, { label, load, draw, cursor, at }) {
+    const page = shardPages({ load, cursor, at, size: PAGE_SIZE });
+    let number = 0;
     async function show() {
       const turn = target._turn = (target._turn || 0) + 1;
       loading(target, label);
-      let rows;
-      try { rows = await load({ from: starts[starts.length - 1], limit: PAGE_SIZE + 1 }); }
+      let found;
+      try { found = await page(number); }
       catch (error) { if (turn === target._turn) failure(target, error, show); return; }
       // A slow answer of an earlier search must not replace a later one.
       if (turn !== target._turn) return;
-      const more = rows.length > PAGE_SIZE;
-      const shown = rows.slice(0, PAGE_SIZE);
-      const pages = starts.length > 1 || more
-        ? `<nav class="pages" aria-label="${escapeHtml(label)}"><button type="button" class="secondary compact-button" data-page="back"${starts.length > 1 ? '' : ' disabled'}>${say('people.page.back')}</button><span>${say('people.page', { number: String(starts.length) })}</span><button type="button" class="secondary compact-button" data-page="next"${more ? '' : ' disabled'}>${say('people.page.next')}</button></nav>`
+      const { rows, more, missing } = found;
+      const controls = number || more
+        ? `<nav class="pages" aria-label="${escapeHtml(label)}"><button type="button" class="secondary compact-button" data-page="back"${number ? '' : ' disabled'}>${say('people.page.back')}</button><span>${say('people.page', { number: String(number + 1) })}</span><button type="button" class="secondary compact-button" data-page="next"${more ? '' : ' disabled'}>${say('people.page.next')}</button></nav>`
         : '';
-      target.innerHTML = draw(shown) + pages;
+      target.innerHTML = `${missingShards(missing)}${draw(rows)}${controls}`;
       $$('[data-page]', target).forEach((control) => control.addEventListener('click', () => withButtonLock(control, () => {
-        if (control.dataset.page === 'back') starts.pop();
-        else starts.push(cursor(shown[shown.length - 1]));
+        number += control.dataset.page === 'back' ? -1 : 1;
         return show();
       })));
       finish(target);
@@ -156,10 +159,10 @@
     });
   }
 
-  /** `act` for one POST of the admin API, with `commandId` and `reason`. */
+  /** `act` for one POST of the admin API, with `commandId` and `reason`. `shardId`: that of a row in a list. */
   const change = (path, options) => act({
     ...options,
-    send: async (sent) => staffApi(path, { method: 'POST', body: jsonBody({ commandId: sent.commandId, reason: sent.reason, ...(options.body ? options.body(sent) : {}) }) })
+    send: async (sent) => rowApi(path, { method: 'POST', body: jsonBody({ commandId: sent.commandId, reason: sent.reason, ...(options.body ? options.body(sent) : {}) }) }, options.shardId)
   });
 
   const done = (text) => notify({ tone: 'good', text });

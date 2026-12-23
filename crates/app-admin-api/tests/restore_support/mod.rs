@@ -1,7 +1,6 @@
 //! A directory and two shards that are backed up and restored inside of one test
 //! server, and the real recovery program for them.
 
-use std::io::Write;
 use std::ops::Deref;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -96,41 +95,40 @@ impl Databases {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../database/scripts/backup/mark-restored.sql");
         let container = db.server().container_name();
-        docker(
-            &[
-                "cp",
-                script.to_str().unwrap(),
-                &format!("{container}:/tmp/mark-{name}.sql"),
-            ],
-            "",
-        );
+        docker(&[
+            "cp",
+            script.to_str().unwrap(),
+            &format!("{container}:/tmp/mark-{name}.sql"),
+        ]);
         let until = "now() AT TIME ZONE 'UTC'";
         let until: String = server
             .query_one(&format!("SELECT ({until})::TEXT || 'Z'"), &[])
             .await
             .unwrap()
             .get(0);
-        docker(
-            &[
-                "exec",
-                "-i",
-                container,
-                "psql",
-                "-X",
-                "-q",
-                "-U",
-                "postgres",
-                "-d",
-                name,
-                "-v",
-                &format!("to={to}"),
-                "-v",
-                &format!("until={until}"),
-                "-f",
-                &format!("/tmp/mark-{name}.sql"),
-            ],
+        // The list is an argument: with `exec -i` Docker on Windows sometimes loses
+        // the end of the input, and psql waits for it forever.
+        docker(&[
+            "exec",
+            container,
+            "sh",
+            "-c",
+            r#"list=$1; shift; printf %s "$list" | psql "$@""#,
+            "sh",
             erased,
-        );
+            "-X",
+            "-q",
+            "-U",
+            "postgres",
+            "-d",
+            name,
+            "-v",
+            &format!("to={to}"),
+            "-v",
+            &format!("until={until}"),
+            "-f",
+            &format!("/tmp/mark-{name}.sql"),
+        ]);
     }
 
     pub async fn clean(&self) {
@@ -176,21 +174,15 @@ impl Databases {
     }
 }
 
-fn docker(arguments: &[&str], input: &str) {
-    let mut program = Command::new("docker")
+fn docker(arguments: &[&str]) {
+    let output = Command::new("docker")
         .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdin(Stdio::null())
+        .output()
         .unwrap();
-    // Dropped at the end of the statement, which is the end of the input.
-    let written = program.stdin.take().unwrap().write_all(input.as_bytes());
-    let output = program.wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "docker {arguments:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    written.unwrap();
 }

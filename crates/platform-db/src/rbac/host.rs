@@ -8,7 +8,7 @@ use super::access::{read_settings, settings_json};
 use super::action::{StaffAction, StaffActionSpec, StaffActor, StaffTarget};
 use super::roles::{require_eligible, store_activation_code};
 use super::StaffError;
-use crate::Database;
+use crate::{Database, ShardRouter};
 
 impl Database {
     /// Makes an existing account superadmin and returns the one-time code that
@@ -119,18 +119,53 @@ impl Database {
     }
 
     async fn staff_account_id(&self, username: &str) -> Result<i32, StaffError> {
-        let rows = self
+        match self.staff_accounts_named(username).await?.as_slice() {
+            [id] => Ok(*id),
+            [] => Err(StaffError::NotFound),
+            _ => Err(StaffError::Conflict("username_is_not_unique")),
+        }
+    }
+
+    /// The accounts of this database that a command may mean: by name, or by
+    /// number as `id:7`. An entry that only stands for an account on another
+    /// shard is none.
+    async fn staff_accounts_named(&self, username: &str) -> Result<Vec<i32>, StaffError> {
+        let username = username.trim();
+        let number = username
+            .strip_prefix("id:")
+            .and_then(|id| id.parse::<i32>().ok());
+        Ok(self
             .pool
             .get()
             .await?
             .query(
-                "SELECT id FROM users WHERE lower(username) = lower($1::TEXT) LIMIT 2",
-                &[&username.trim()],
+                "SELECT id FROM users
+                 WHERE CASE WHEN $2::INTEGER IS NULL THEN lower(username) = lower($1::TEXT)
+                            ELSE id = $2 END
+                   AND universe_id <> 0
+                 ORDER BY id LIMIT 2",
+                &[&username, &number],
             )
-            .await?;
-        match rows.as_slice() {
-            [row] => Ok(row.get("id")),
-            [] => Err(StaffError::NotFound),
+            .await?
+            .iter()
+            .map(|row| row.get(0))
+            .collect())
+    }
+}
+
+impl ShardRouter {
+    /// The database with the account that a local command names. All shards must
+    /// answer, because another one could have an account of that name as well.
+    pub async fn host_database_of(&self, username: &str) -> Result<Database, StaffError> {
+        let mut found = Vec::new();
+        for shard in self.shards() {
+            for _ in shard.database().staff_accounts_named(username).await? {
+                found.push(shard.database().clone());
+            }
+        }
+        match found.len() {
+            0 => Err(StaffError::NotFound),
+            1 => Ok(found.remove(0)),
             _ => Err(StaffError::Conflict("username_is_not_unique")),
         }
     }

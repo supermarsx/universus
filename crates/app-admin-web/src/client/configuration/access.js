@@ -10,8 +10,12 @@
   ]));
 
   function showGrants(target) {
-    return loadPanel(target, async () => ({ grants: (await staffApi('/api/admin/staff')).grants, roles: await readRoles() }), ({ grants, roles }, seen, reload) => {
-      const people = [...new Map(grants.map((grant) => [grant.userId, grant])).values()];
+    return loadPanel(target, async () => ({ grants: (await staffApi('/api/admin/staff')).grants, roles: await readRoles(), shards: (await readPlaces()).shards }), ({ grants, roles, shards }, seen, reload) => {
+      const several = shards.length > 1;
+      // Two servers can have the same numbers.
+      const key = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
+      const personKey = (grant) => `${grant.shardId ?? ''}/${grant.userId}`;
+      const people = [...new Map(grants.map((grant) => [personKey(grant), grant])).values()];
       const place = (grant) => grant.universeId ? t('configuration.staff.universe', { id: grant.universeId }) : t('configuration.staff.everywhere');
       target.innerHTML = section(t('configuration.staff.grants'), `<div data-code aria-live="polite"></div>${dataTable({ caption: t('configuration.staff.grants_caption'), rows: grants, empty: t('configuration.staff.no_grants'), columns: [
         { label: t('configuration.staff.person'), html: (grant) => `<span class="row-title">${escapeHtml(grant.username)}</span><span class="row-note">#${escapeHtml(grant.userId)}</span>` },
@@ -21,8 +25,8 @@
         { label: t('configuration.staff.given'), html: (grant) => `${escapeHtml(when(grant.grantedAtUnix))}<span class="row-note">${escapeHtml(grant.reason || '')}</span>` },
         { label: t('configuration.staff.factor'), html: (grant) => grant.secondFactorApproved ? statusChip(t('configuration.staff.factor_ok'), 'good') : statusChip(t('configuration.staff.factor_missing'), 'warn') },
         { label: t('configuration.actions'), html: (grant) => actions(
-          !grant.secondFactorApproved && people.includes(grant) && actButton('code', grant.userId, t('configuration.staff.code'), grant.username),
-          actButton('revoke', grant.id, t('configuration.staff.revoke'), `${roleName(grant.role)}, ${grant.username}`, 'danger')
+          !grant.secondFactorApproved && people.includes(grant) && actButton('code', personKey(grant), t('configuration.staff.code'), grant.username),
+          actButton('revoke', key(grant),t('configuration.staff.revoke'), `${roleName(grant.role)}, ${grant.username}`, 'danger')
         ) }
       ] })}`, { text: t('configuration.staff.grants_text'), action: newButton(true, 'grant', t('configuration.staff.give')) });
       wireActions(target, {
@@ -30,6 +34,7 @@
           title: t('configuration.staff.give'), text: t('configuration.staff.give_text'), seen, reload, isNew: true, confirm: t('configuration.staff.give'), values: {},
           fields: [
             { name: 'userId', label: t('configuration.player_number'), type: 'whole', min: 1, max: 2147483647, hint: t('configuration.staff.user_hint') },
+            ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice', optional: true, none: t('configuration.staff.any_database'), hint: t('configuration.staff.database_hint'), options: shards.map(({ shardId }) => [shardId, shardId]) }] : []),
             { name: 'roleId', label: t('configuration.staff.role'), type: 'choice', options: roles.map((role) => [role.id, roleName(role.name)]) },
             // The widest answers, everywhere and for ever, are given and not assumed.
             { name: 'where', label: t('configuration.staff.where'), type: 'choice', options: [['one', t('configuration.staff.one_universe')], ['everywhere', t('configuration.staff.everywhere')]] },
@@ -37,22 +42,22 @@
             { name: 'length', label: t('configuration.staff.length'), type: 'choice', options: [['limited', t('configuration.staff.limited')], ['no_end', t('configuration.staff.no_end')]] },
             { name: 'expiresAtUnix', label: t('configuration.staff.until'), type: 'time', onlyIf: ['length', 'limited'] }
           ],
-          request: ({ userId, roleId, universeId, expiresAtUnix }) => ({ path: `/api/admin/staff/${userId}/roles`, body: { roleId, universeId, expiresAtUnix } }),
-          wrong: (error) => ({ superadmin_cannot_be_limited: 'universeId', expires_at: 'expiresAtUnix', universe_id: 'universeId', role_already_held: 'roleId', permission_not_held: 'roleId', not_found: 'userId', account_disabled: 'userId', account_is_a_bot: 'userId', own_account: 'userId' }[error.code])
+          request: ({ userId, shardId, roleId, universeId, expiresAtUnix }) => ({ path: `/api/admin/staff/${userId}/roles`, body: { roleId, universeId, expiresAtUnix }, ...(several ? { on: shardOf({ shardId }) } : {}) }),
+          wrong: (error) => ({ shard_required: 'shardId',superadmin_cannot_be_limited: 'universeId', expires_at: 'expiresAtUnix', universe_id: 'universeId', role_already_held: 'roleId', permission_not_held: 'roleId', not_found: 'userId', account_disabled: 'userId', account_is_a_bot: 'userId', own_account: 'userId' }[error.code])
         }),
         revoke: (id) => {
-          const grant = grants.find((one) => String(one.id) === id);
+          const grant = grants.find((one) => key(one) === id);
           return changeSomething({
-            title: t('configuration.staff.revoke'), text: grant.username, seen, reload, danger: true, confirm: t('configuration.staff.revoke'),
+            shard: shardOf(grant), title: t('configuration.staff.revoke'), text: grant.username, seen, reload, danger: true, confirm: t('configuration.staff.revoke'),
             rows: [[`${roleName(grant.role)} (${place(grant)})`, t('configuration.staff.held'), t('configuration.staff.removed')]],
             request: () => ({ path: `/api/admin/staff/${grant.userId}/roles/${grant.id}`, method: 'DELETE' })
           });
         },
         code: async (id) => {
-          const person = people.find((one) => String(one.userId) === id);
+          const person = people.find((one) => personKey(one) === id);
           const answer = await changeSomething({
-            title: t('configuration.staff.code'), text: t('configuration.staff.code_text', { name: person.username }), confirm: t('configuration.staff.code'),
-            rows: [[person.username, t('configuration.staff.factor_missing'), t('configuration.staff.code_new')]], request: () => ({ path: `/api/admin/staff/${id}/activation-code` })
+            shard: shardOf(person), title: t('configuration.staff.code'), text: t('configuration.staff.code_text', { name: person.username }), confirm: t('configuration.staff.code'),
+            rows: [[person.username, t('configuration.staff.factor_missing'), t('configuration.staff.code_new')]], request: () => ({ path: `/api/admin/staff/${person.userId}/activation-code` })
           }, t('configuration.staff.code_done'));
           if (!answer) return;
           $('[data-code]', target).innerHTML = `<div class="callout" role="status"><strong>${escapeHtml(t('configuration.staff.code_for', { name: person.username }))}</strong><p>${escapeHtml(t('configuration.staff.code_once'))}</p><p><code class="secret" tabindex="0">${escapeHtml(answer.code)}</code></p></div>`;
@@ -141,13 +146,24 @@
   const RETENTION_REASONS = ['policy_change', 'legal_requirement', 'data_protection_request', 'correction'];
 
   registerView('retention', (root) => {
-    root.innerHTML = '<div data-deletion></div><div data-holds></div><div data-evidence></div><div data-payments></div>';
-    const evidence = $('[data-evidence]', root);
+    root.innerHTML = '<div data-place></div><div data-deletion></div><div data-evidence></div><div data-holds></div><div data-payments></div>';
     const payments = $('[data-payments]', root);
     if (can('privacy:read')) {
-      showDeletion($('[data-deletion]', root));
-      showHolds($('[data-holds]', root));
-      showEvidenceRetention(evidence);
+      const place = $('[data-place]', root);
+      loadPanel(place, readPlaces, ({ shards, universes }) => {
+        // The periods for requests belong to a universe; the deletion, with its
+        // approval and daily runs, to the server that the universe is on.
+        const show = (place) => {
+          showDeletion($('[data-deletion]', root), place);
+          showEvidenceRetention($('[data-evidence]', root), place);
+        };
+        const open = universes.filter(({ mergedInto }) => !mergedInto);
+        const several = shards.length > 1 && open.length > 1;
+        place.innerHTML = several ? `<div class="field"><label for="retention-universe">${escapeHtml(t('configuration.shards.universe'))}</label><select id="retention-universe" aria-describedby="retention-universe-hint">${open.map(({ id, name, shardId }) => `<option value="${id}">${escapeHtml(`${name} (${shardId})`)}</option>`).join('')}</select><p class="field-hint" id="retention-universe-hint">${escapeHtml(t('configuration.retention.per_database'))}</p></div>` : '';
+        $('select', place)?.addEventListener('change', (event) => show(universeOf({ universeId: event.target.value })));
+        show(shards.length > 1 ? universeOf({ universeId: open[0]?.id }) : {});
+        showHolds($('[data-holds]', root), shards.length > 1 ? universes : []);
+      });
     }
     if (can('payments:read')) {
       loadPanel(payments, readShop, (found, seen, reload) => {
@@ -160,10 +176,10 @@
   });
 
   /** The daily deletion: its approval, the period of every category, what it did. */
-  function showDeletion(target) {
+  function showDeletion(target, shard) {
     // Counting can last some seconds, so it is asked for.
     let count = false;
-    const readPeriods = () => staffApi(`/api/admin/privacy/retention/categories${count ? '?count=true' : ''}`);
+    const readPeriods = () => staffApi(`/api/admin/privacy/retention/categories${count ? '?count=true' : ''}`, { headers: shard });
     const nameOf = (code) => wordFor('configuration.retention.category', code);
     const total = (counts) => Object.values(counts).reduce((sum, one) => sum + one, 0);
     const records = (number) => t('configuration.retention.records', { count: number });
@@ -199,7 +215,7 @@
       wireActions(target, {
         count: () => { count = true; return reload(); },
         approve: () => changeSomething({
-          title: t('configuration.retention.approve'), text: t('configuration.retention.approve_text'), confirm: t('configuration.retention.approve'), danger: true, seen, reload,
+          shard, title: t('configuration.retention.approve'), text: t('configuration.retention.approve_text'), confirm: t('configuration.retention.approve'), danger: true, seen, reload,
           rows: [
             [t('configuration.retention.deletion'), t('configuration.retention.waits'), t('configuration.retention.every_day')],
             ...categories.filter((one) => one.due).map((one) => [nameOf(one.category), records(one.due), t('configuration.retention.gone')])
@@ -209,7 +225,7 @@
         change: (code) => {
           const one = categories.find(({ category }) => category === code);
           return changeSomething({
-            title: nameOf(code), text: t('configuration.retention.counts_from', { event: wordFor('configuration.retention.from', code) }), seen, reload, values: { months: one.months },
+            shard, title: nameOf(code), text: t('configuration.retention.counts_from', { event: wordFor('configuration.retention.from', code) }), seen, reload, values: { months: one.months },
             fields: [{ name: 'months', label: t('configuration.retention.months'), type: 'whole', min: minimumMonths, max: maximumMonths, hint: t('configuration.retention.months_hint', { usual: defaultMonths }) }],
             reasonLength: ({ months }) => months > defaultMonths ? 20 : 3,
             request: ({ months }) => ({ path: `/api/admin/privacy/retention/categories/${code}`, method: 'PUT', body: { months } }),
@@ -221,12 +237,12 @@
   }
 
   /** Accounts of which nothing may be deleted. */
-  function showHolds(target) {
+  function showHolds(target, universes) {
     return loadPanel(target, () => staffApi('/api/admin/privacy/holds'), ({ holds }, seen, reload) => {
       const allowed = can('privacy:manage');
       const dayFrom = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
       const reviewField = { name: 'reviewOn', label: t('configuration.holds.review_on'), type: 'day', min: dayFrom(1), max: dayFrom(366), hint: t('configuration.holds.review_hint') };
-      const key = (hold) => `${hold.source}-${hold.id}`;
+      const key = (hold) => `${hold.shardId ?? ''}/${hold.source}-${hold.id}`;
       const find = (id) => holds.find((hold) => key(hold) === id);
       const wrong = (error) => ({ reviewOn: 'reviewOn', not_found: 'userId', own_account: 'userId', already_held: 'userId', erased: 'userId' }[error.code] || error.code);
       target.innerHTML = section(t('configuration.holds.title'), dataTable({ caption: t('configuration.holds.caption'), rows: holds, empty: t('configuration.holds.none'), columns: [
@@ -242,13 +258,16 @@
       wireActions(target, {
         place: () => changeSomething({
           title: t('configuration.holds.place'), text: t('configuration.holds.text'), seen, reload, isNew: true, confirm: t('configuration.holds.place'), values: {}, reasonLength: () => 10, wrong,
-          fields: [{ name: 'userId', label: t('configuration.player_number'), type: 'whole', min: 1, max: 2147483647, hint: t('configuration.staff.user_hint') }, reviewField],
-          request: (body) => ({ path: '/api/admin/privacy/holds', body })
+          fields: [
+            ...(universes.length ? [{ name: 'universeId', label: t('configuration.shards.universe'), type: 'choice', options: universes.filter(({ mergedInto }) => !mergedInto).map(({ id, name }) => [id, name]) }] : []),
+            { name: 'userId', label: t('configuration.player_number'), type: 'whole', min: 1, max: 2147483647, hint: t('configuration.staff.user_hint') }, reviewField
+          ],
+          request: ({ universeId, ...body }) => ({ path: '/api/admin/privacy/holds', body, ...(universes.length ? { on: universeOf({ universeId }) } : {}) })
         }),
         review: (id) => {
           const hold = find(id);
           return changeSomething({
-            title: `${t('configuration.holds.review')}: ${hold.username}`, text: t('configuration.holds.review_text'), seen, reload, reasonLength: () => 10, wrong,
+            shard: universeOf(hold), title: `${t('configuration.holds.review')}: ${hold.username}`, text: t('configuration.holds.review_text'), seen, reload, reasonLength: () => 10, wrong,
             values: { reviewOn: hold.reviewOn }, fields: [reviewField],
             request: ({ reviewOn }) => ({ path: `/api/admin/privacy/holds/${hold.id}/review`, body: { source: hold.source, reviewOn } })
           });
@@ -256,7 +275,7 @@
         release: (id) => {
           const hold = find(id);
           return changeSomething({
-            title: t('configuration.holds.release'), text: t('configuration.holds.release_text'), confirm: t('configuration.holds.release'), danger: true, seen, reload, reasonLength: () => 10,
+            shard: universeOf(hold), title: t('configuration.holds.release'), text: t('configuration.holds.release_text'), confirm: t('configuration.holds.release'), danger: true, seen, reload, reasonLength: () => 10,
             rows: [[`${hold.username} (#${hold.userId})`, t('configuration.holds.held'), t('configuration.holds.free')]],
             request: () => ({ path: `/api/admin/privacy/holds/${hold.id}/release` })
           });
@@ -265,8 +284,8 @@
     });
   }
 
-  function showEvidenceRetention(target) {
-    const read = () => staffApi('/api/admin/privacy/retention/settings');
+  function showEvidenceRetention(target, shard) {
+    const read = () => staffApi('/api/admin/privacy/retention/settings', { headers: shard });
     return loadPanel(target, read, (settings, seen, reload) => {
       const allowed = can('privacy:retention');
       const reasonCodes = RETENTION_REASONS.map((code) => [code, t(`configuration.retention.reason.${code}`)]);
@@ -277,7 +296,7 @@
       ])}${allowed ? `<div class="button-row"><button type="button" class="secondary" data-act="edit">${escapeHtml(t('configuration.change'))}</button><button type="button" class="danger" data-act="run">${escapeHtml(t('configuration.retention.run'))}</button></div>` : ''}`, { text: t('configuration.retention.evidence_text') });
       wireActions(target, {
         edit: () => changeSomething({
-          title: t('configuration.retention.evidence'), text: t('configuration.retention.evidence_text'), seen, reload, reasonCodes, values: { requestDueMonths: settings.requestDueMonths, evidenceRetentionMonths: settings.evidenceRetentionMonths },
+          shard, title: t('configuration.retention.evidence'), text: t('configuration.retention.evidence_text'), seen, reload, reasonCodes, values: { requestDueMonths: settings.requestDueMonths, evidenceRetentionMonths: settings.evidenceRetentionMonths },
           fields: [{ name: 'requestDueMonths', label: t('configuration.retention.answer_months'), type: 'whole', min: 1, max: 3, hint: t('configuration.retention.answer_hint') },{ name: 'evidenceRetentionMonths', label: t('configuration.retention.months'), type: 'whole', min: 1, max: 6 }],
           request: (body) => ({ path: '/api/admin/privacy/retention/settings', method: 'PUT', body }), current: read
         }),
@@ -288,7 +307,7 @@
           });
           if (!values) return;
           try {
-            const done = await staffApi('/api/admin/privacy/retention/run', { method: 'POST', body: jsonBody(values) });
+            const done = await staffApi('/api/admin/privacy/retention/run', { method: 'POST', headers: shard, body: jsonBody(values) });
             notify({ tone: 'good', text: t('configuration.retention.done', { files: done.artifactsPurged, requests: done.requestPayloadsRedacted, messages: done.outboxRowsDeleted }) });
           } catch (error) { notify({ tone: 'danger', text: error.message }); }
         }

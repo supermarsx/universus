@@ -440,11 +440,14 @@ impl Database {
             .premium_client()
             .await?
             .query(
-                "SELECT id, amount, balance_after, kind, reference,
-                        EXTRACT(EPOCH FROM created_at)::BIGINT AS created
-                 FROM dark_matter_ledger
-                 WHERE user_id = $1 AND ($2::BIGINT IS NULL OR id < $2)
-                 ORDER BY id DESC LIMIT $3",
+                &format!(
+                    "SELECT id, amount, balance_after, kind, reference,
+                            EXTRACT(EPOCH FROM created_at)::BIGINT AS created
+                     FROM dark_matter_ledger
+                     WHERE user_id = $1 AND {}
+                     ORDER BY created_at DESC, id DESC LIMIT $3",
+                    crate::older_than("dark_matter_ledger", "", "created_at", "$2::BIGINT")
+                ),
                 &[&user_id, &before, &limit.clamp(1, 100)],
             )
             .await?;
@@ -716,7 +719,7 @@ impl Database {
                  JOIN users AS sender ON sender.id = gift.sender_id
                  JOIN users AS recipient ON recipient.id = gift.recipient_id
                  WHERE gift.sender_id = $1 OR gift.recipient_id = $1
-                 ORDER BY gift.id DESC LIMIT 100",
+                 ORDER BY gift.created_at DESC, gift.id DESC LIMIT 100",
                 &[&user_id],
             )
             .await?;

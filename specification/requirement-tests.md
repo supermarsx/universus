@@ -738,8 +738,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SHD-012 | `sch/two_shards::fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan` |
 | SHD-013 | `sch/two_shards::a_stale_worker_records_nothing` |
 | SHD-014 | `sch/two_shards::another_program_finishes_the_task_of_a_killed_one` |
-| SHD-015 | `adm/two_shards::staff_drain_a_shard_and_move_a_universe` |
-| SHD-016 | `db/shard_moves::a_universe_moves_whole_and_leaves_nothing` |
+| SHD-015 | `adm/two_shards::staff_drain_a_shard_and_move_a_universe`, `adm/two_shards::every_route_finds_what_is_on_the_second_shard`, `tests/admin-configuration/two-shards.mjs` |
+| SHD-016 | `db/shard_moves::a_universe_moves_whole_and_leaves_nothing`, `db/shard_moves_everything::a_universe_with_a_row_in_every_table_moves_there_and_back` |
 | SHD-017 | `db/shard_moves::a_kill_at_any_step_loses_nothing` |
 | SHD-018 | `shard/operations::a_failed_migration_on_one_shard_leaves_the_other_serving` |
 | SHD-019 | `shard/moved_during_play::everything_a_player_holds_follows_the_universe` |

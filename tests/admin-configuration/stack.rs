@@ -9,6 +9,8 @@
 //! sign-in provider and an SMS provider, and a control address for the script,
 //! runs the script and removes everything.
 //! `SCRIPT=a11y/run.mjs` runs another script of `tests/` instead.
+//! `TWO_SHARDS=1` gives the services two databases, for
+//! `SCRIPT=admin-configuration/two-shards.mjs`.
 //! With `STACK_ONLY=<file>` it writes the addresses there and runs until the
 //! file is removed, so the script can be started by hand.
 
@@ -20,11 +22,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adapter_provider_oidc::fake::{FakeProvider, CLIENT_ID, CLIENT_SECRET};
 use adapter_provider_payments::fake::{FakeAdyen, FakeStripe, SignedWebhook};
-use axum::extract::State;
+use axum::extract::{Path as Segment, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use platform_testkit::TestDatabase;
+use platform_testkit::{TestDatabase, TestServer};
 use serde_json::{json, Value};
 use tokio_postgres::SimpleQueryMessage;
 
@@ -40,7 +42,8 @@ impl Drop for Service {
 }
 
 struct Control {
-    database: tokio_postgres::Client,
+    /// One of each shard, the first shard first.
+    databases: Vec<tokio_postgres::Client>,
     stripe: FakeStripe,
     adyen: FakeAdyen,
     provider: FakeProvider,
@@ -70,6 +73,12 @@ async fn main() {
     let this = std::env::current_exe().unwrap();
     let programs = this.parent().unwrap().parent().unwrap().to_path_buf();
     let database = TestDatabase::create().await;
+    let second = if std::env::var("TWO_SHARDS").is_ok_and(|value| value == "1") {
+        // On a server of its own, like another machine.
+        Some(TestServer::start().await.create_database().await)
+    } else {
+        None
+    };
     let stripe = FakeStripe::run().await;
     let adyen = FakeAdyen::run().await;
     let provider = FakeProvider::start().await;
@@ -91,6 +100,8 @@ async fn main() {
     let local = |port: u16| format!("http://127.0.0.1:{port}");
     for (name, value) in [
         ("UNIVERSUS_ENV", "test".to_string()),
+        // Only this computer: Windows asks about every program that listens to more.
+        ("LISTEN_ADDRESS", "127.0.0.1".to_string()),
         ("AUTH_ALLOW_LEGACY_HS256", "false".to_string()),
         ("AUTH_JWT_ISSUER", "https://auth.test".to_string()),
         ("DATABASE_URL", database.connection_url()),
@@ -122,6 +133,24 @@ async fn main() {
         ),
     ] {
         environment.push((name.to_string(), value));
+    }
+    let mut owners = String::new();
+    if let Some(second) = &second {
+        owners = format!(
+            "shard-1={};shard-2={}",
+            database.owner_url(),
+            second.owner_url()
+        );
+        for (name, value) in [
+            ("SHARD_ID", "shard-1".to_string()),
+            ("DIRECTORY_DATABASE_URL", database.connection_url()),
+            (
+                "SHARD_DATABASES",
+                format!("shard-2={}", second.connection_url()),
+            ),
+        ] {
+            environment.push((name.to_string(), value));
+        }
     }
     environment.extend(stripe.settings());
     environment.extend(adyen.settings());
@@ -176,8 +205,25 @@ async fn main() {
         "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
     );
     let (mcp_port, staff_port) = (mcp.to_string(), mcp_staff.to_string());
-    let mut services = vec![
-        start("app-admin-api", admin_api, &[]),
+    let mut services = Vec::new();
+    if second.is_some() {
+        // It keeps what the shards share the same, and moves universes.
+        services.push(start(
+            "app-sharding-worker",
+            free_port(),
+            &[
+                ("SHARD_OWNER_DATABASES", &owners),
+                (
+                    "MIGRATION_SQL_DIR",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../../database/sql/steps"),
+                ),
+                ("SHARDING_WORKER_HEALTH_PORT", &free_port().to_string()),
+                ("SERVER_ENDPOINT", &local(gateway)),
+            ],
+        ));
+    }
+    services.extend([
+        start("app-admin-api", admin_api, &[evidence_key]),
         start(
             "app-api-gateway",
             gateway,
@@ -248,7 +294,7 @@ async fn main() {
                 evidence_key,
             ],
         ),
-    ];
+    ]);
 
     let http = reqwest::Client::new();
     for port in [gateway, admin_api, site, game] {
@@ -269,8 +315,12 @@ async fn main() {
         }
     }
 
+    let mut databases = vec![database.client().await];
+    if let Some(second) = &second {
+        databases.push(second.client().await);
+    }
     let control = Arc::new(Control {
-        database: database.client().await,
+        databases,
         stripe,
         adyen,
         provider,
@@ -281,6 +331,7 @@ async fn main() {
     });
     let app = Router::new()
         .route("/sql", post(sql))
+        .route("/sql/:shard", post(sql_on))
         .route("/staff", post(staff))
         .route("/pay", post(pay))
         .route("/refunded", post(refunded))
@@ -333,6 +384,7 @@ async fn main() {
     }
     drop(services);
     drop(database);
+    drop(second);
     std::process::exit(code);
 }
 
@@ -342,9 +394,25 @@ fn failed(error: impl std::fmt::Display) -> Answer {
     (StatusCode::BAD_REQUEST, Json(json!(error.to_string())))
 }
 
-/// The rows of a query, each value as text.
 async fn sql(State(control): State<Arc<Control>>, query: String) -> Answer {
-    match control.database.simple_query(&query).await {
+    rows(&control.databases[0], &query).await
+}
+
+/// `/sql/2` asks the second shard.
+async fn sql_on(
+    State(control): State<Arc<Control>>,
+    Segment(shard): Segment<usize>,
+    query: String,
+) -> Answer {
+    match control.databases.get(shard.wrapping_sub(1)) {
+        Some(database) => rows(database, &query).await,
+        None => failed(format!("there is no shard {shard}")),
+    }
+}
+
+/// The rows of a query, each value as text.
+async fn rows(database: &tokio_postgres::Client, query: &str) -> Answer {
+    match database.simple_query(query).await {
         Err(error) => failed(format!("{error}: {:?}", error.as_db_error())),
         Ok(messages) => {
             let rows: Vec<Vec<Option<&str>>> = messages

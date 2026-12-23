@@ -13,6 +13,7 @@ mod roles;
 mod site_address;
 
 pub use access::*;
+pub(crate) use action::Vouched;
 pub use action::*;
 pub use audit_log::*;
 pub(crate) use audit_log::{without_secrets, write_mcp_token_entry};

@@ -45,7 +45,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **SHD-013** [PLAN] Work that must run once uses a lease row in PostgreSQL with a rising fencing number. A write by a former holder is refused.
 - **SHD-014** [PLAN] Two schedulers over two shards run each task once. If one is killed, the other finishes within the lease time.
 - **SHD-015** [PLAN] Admins see each shard's state, load, universes and migration step, and can drain a shard so that it gets no new universes.
-- **SHD-016** [PLAN] An admin can move a universe to another shard. The move compares row counts and checksums before switching.
+- **SHD-016** [PLAN] An admin can move a universe to another shard. The move compares row counts and checksums before switching. Everything that would stop it is named before the players see any maintenance. (The last sentence is `NEW`.)
 - **SHD-017** [PLAN] A move during play loses nothing. A kill at any step leads to continuation or a complete return, never to two active copies. The universe may be in maintenance for the final switch; its players then get 503 `universe_moving`. (The code is `NEW`.)
 - **SHD-018** [PLAN] Migrations run and are shown per shard. A failure on shard 2 leaves shard 1 serving.
 - **SHD-019** [PLAN] After a move, sessions, payment notices, images and MCP tokens reach the new place without a new login.

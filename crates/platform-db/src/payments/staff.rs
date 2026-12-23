@@ -10,7 +10,7 @@ use super::{
     PurchaseError, ORDER_COLUMNS,
 };
 use crate::premium::{PremiumItem, ITEM_COLUMNS};
-use crate::Database;
+use crate::{older_than, Database};
 
 /// Which orders to list. `None` does not restrict.
 #[derive(Debug, Clone, Default)]
@@ -88,9 +88,10 @@ impl Database {
                        AND ($4::TEXT IS NULL OR provider = $4)
                        AND ($5::TEXT IS NULL OR $5 IN (reference, checkout_id, payment_id))
                        AND (NOT $6 OR attention <> '[]')
-                       AND ($7::BIGINT IS NULL OR id < $7)
+                       AND {}
                        AND ($9::BIGINT[] IS NULL OR universe_id = ANY($9))
-                     ORDER BY id DESC LIMIT $8"
+                     ORDER BY payment_orders.created_at DESC, id DESC LIMIT $8",
+                    older_than("payment_orders", "", "created_at", "$7::BIGINT")
                 ),
                 &[
                     &filter.user_id,
@@ -136,26 +137,26 @@ impl Database {
                     'notices', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'key', event_key, 'arrivals', arrivals, 'outcome', outcome,
                             'receivedAt', EXTRACT(EPOCH FROM received_at)::BIGINT,
-                            'error', last_error) ORDER BY id), '[]')
+                            'error', last_error) ORDER BY received_at, id), '[]')
                         FROM payment_events WHERE order_id = $1),
                     'refunds', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'id', id, 'amount', amount_minor, 'reason', reason, 'state', state,
                             'staffId', staff_id, 'error', last_error,
                             'createdAt', EXTRACT(EPOCH FROM created_at)::BIGINT)
-                            ORDER BY id), '[]')
+                            ORDER BY created_at, id), '[]')
                         FROM payment_refunds WHERE order_id = $1),
                     'ledger', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'id', entry.id, 'amount', entry.amount, 'kind', entry.kind,
                             'balanceAfter', entry.balance_after,
                             'createdAt', EXTRACT(EPOCH FROM entry.created_at)::BIGINT)
-                            ORDER BY entry.id), '[]')
+                            ORDER BY entry.created_at, entry.id), '[]')
                         FROM dark_matter_ledger AS entry
                         JOIN payment_orders AS ordered ON ordered.id = $1
                         WHERE entry.user_id = ordered.user_id
                           AND entry.reference LIKE ordered.reference || ':%'),
                     'differences', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'id', id, 'kind', kind, 'detail', detail,
-                            'open', resolved_at IS NULL) ORDER BY id), '[]')
+                            'open', resolved_at IS NULL) ORDER BY found_at, id), '[]')
                         FROM payment_differences WHERE order_id = $1)
                  ) AS history",
                 &[&order_id],
@@ -186,8 +187,9 @@ impl Database {
                             'finished', finished_at IS NOT NULL) AS run
                         FROM payment_reconciliations
                         WHERE day > (now() AT TIME ZONE 'UTC')::DATE - 31) AS runs),
-                    'differences', (SELECT COALESCE(jsonb_agg(item ORDER BY id DESC), '[]') FROM (
-                        SELECT id, jsonb_build_object(
+                    'differences', (SELECT COALESCE(
+                            jsonb_agg(item ORDER BY found_at DESC, id DESC), '[]') FROM (
+                        SELECT id, found_at, jsonb_build_object(
                             'id', id, 'provider', provider, 'orderId', order_id,
                             'subject', subject, 'kind', kind, 'detail', detail,
                             'foundAt', EXTRACT(EPOCH FROM found_at)::BIGINT,
@@ -196,7 +198,7 @@ impl Database {
                             'resolution', resolution) AS item
                         FROM payment_differences
                         WHERE resolved_at IS NULL OR resolved_at > now() - INTERVAL '31 days'
-                        ORDER BY resolved_at IS NOT NULL, id DESC LIMIT 200) AS items),
+                        ORDER BY resolved_at IS NOT NULL, found_at DESC, id DESC LIMIT 200) AS items),
                     'reports', (SELECT COALESCE(jsonb_agg(item ORDER BY imported DESC), '[]') FROM (
                         SELECT imported_at AS imported, jsonb_build_object(
                             'provider', provider, 'name', name, 'lines', lines,

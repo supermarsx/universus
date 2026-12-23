@@ -180,7 +180,8 @@ async fn open_handler(
         Ok(database) => database,
         Err(cause) => return unavailable(format!("{cause:?}")),
     };
-    let view = match database.open_staff_view(&body.code).await {
+    let shards = accounts.several_shards();
+    let view = match database.open_staff_view(&body.code, shards).await {
         Ok(Some(view)) if view.universe_id == body.universe_id => view,
         Ok(_) => return expired(),
         Err(cause) => return unavailable(cause.to_string()),
@@ -233,6 +234,7 @@ async fn state_handler(
                 &claims.sub,
                 claims.universe_id,
                 claims.sid.as_deref().unwrap_or_default(),
+                accounts.several_shards(),
             )
             .await
             .map_err(|cause| cause.to_string()),
@@ -288,7 +290,7 @@ async fn end_handler(
         accounts
             .durable()
             .map_err(|cause| format!("{cause:?}"))?
-            .end_staff_view(&view_id, address)
+            .end_staff_view(&view_id, address, accounts.several_shards())
             .await
             .map_err(|cause| cause.to_string())
     };

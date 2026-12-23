@@ -11,6 +11,7 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use platform_auth::Permission;
+use platform_db::{ShardRouter, StaffError};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -54,12 +55,25 @@ async fn rotate(
     Extension(staff): Extension<Staff>,
     Json(body): Json<RotationBody>,
 ) -> Response {
-    match state
+    if let Err(refused) = state
         .database
         .rotate_admin_site_address(&staff.actor, &body.reason)
         .await
     {
+        return staff_error(refused);
+    }
+    match sign_out_elsewhere(&state.router).await {
         Ok(()) => ok(json!({ "rotated": true })),
+        // The address is new, but somebody may still be signed in with the old
+        // one. Doing it once more is right.
         Err(refused) => staff_error(refused),
     }
+}
+
+/// Ends the sessions on the admin site of accounts on the other shards.
+pub async fn sign_out_elsewhere(router: &ShardRouter) -> Result<(), StaffError> {
+    for shard in &router.shards()[1..] {
+        shard.database().end_admin_site_sessions().await?;
+    }
+    Ok(())
 }

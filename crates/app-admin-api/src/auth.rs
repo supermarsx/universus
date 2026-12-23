@@ -225,11 +225,18 @@ pub(crate) async fn authorize(
         None => actor_of_session(state, request, &template, &route).await?,
     };
     let (home_shard, home) = home_of(state, request);
-    let access = home
+    let mut access = home
         .staff_access(&actor)
         .await
         .map_err(staff_error)?
         .ok_or_else(unauthorized)?;
+    if home_shard != state.shard_id {
+        state
+            .database
+            .follow_merges(&mut access)
+            .await
+            .map_err(staff_error)?;
+    }
     // Then the proof is that of the second person, and `StaffAction` asks for it.
     let second_person = approved || actor.is_rehearsal();
     let refusal = if access.is_staff() {
@@ -278,7 +285,7 @@ fn is_tool(method: &Method, path: &str) -> bool {
 }
 
 /// The shard of the account, whose rights and session count everywhere.
-fn home_of(state: &AppState, request: &Request<Body>) -> (String, Database) {
+pub(crate) fn home_of(state: &AppState, request: &Request<Body>) -> (String, Database) {
     match request.extensions().get::<HomeShard>() {
         Some(home) => (home.shard_id.clone(), home.database.clone()),
         None => (state.shard_id.clone(), state.database.clone()),

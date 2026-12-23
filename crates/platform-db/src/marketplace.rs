@@ -747,7 +747,7 @@ impl Database {
                 &format!(
                     "{LISTING_SELECT}
                      WHERE listing.id IN (SELECT market_open_listings($1, $2, $3, $4, $5))
-                     ORDER BY listing.id DESC LIMIT $6 OFFSET $7"
+                     ORDER BY listing.created_at DESC, listing.id DESC LIMIT $6 OFFSET $7"
                 ),
                 &[
                     &user_id,
@@ -794,7 +794,7 @@ impl Database {
                 &format!(
                     "{LISTING_SELECT}
                      WHERE listing.seller_id = $1 AND listing.status = 'open'
-                     ORDER BY listing.id DESC"
+                     ORDER BY listing.created_at DESC, listing.id DESC"
                 ),
                 &[&user_id],
             )
@@ -817,8 +817,9 @@ impl Database {
                     "{LISTING_SELECT}
                      WHERE (listing.seller_id = $1 OR listing.buyer_id = $1)
                        AND listing.status <> 'open'
-                       AND ($2::BIGINT IS NULL OR listing.id < $2)
-                     ORDER BY listing.id DESC LIMIT $3"
+                       AND {}
+                     ORDER BY listing.created_at DESC, listing.id DESC LIMIT $3",
+                    crate::older_than("market_listings", "listing.", "created_at", "$2::BIGINT")
                 ),
                 &[&user_id, &before, &limit.clamp(1, MARKET_PAGE_MAX)],
             )
@@ -1093,7 +1094,7 @@ async fn landing_planet(
     Ok(transaction
         .query_opt(
             "SELECT id FROM planets WHERE user_id = $1
-             ORDER BY COALESCE(id = $2, FALSE) DESC, id LIMIT 1",
+             ORDER BY COALESCE(id = $2, FALSE) DESC, created_at, id LIMIT 1",
             &[&user_id, &preferred],
         )
         .await?

@@ -271,6 +271,9 @@ fn only_known_routes_need_no_permission() {
             "GET /api/admin/revision",
             // Counts only what the roles allow.
             "GET /api/admin/waiting",
+            // Names of servers and universes, for pages that ask which one. An
+            // open staff session is needed; see `places`.
+            "GET /api/admin/places",
         ]
     );
 }

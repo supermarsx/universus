@@ -209,7 +209,8 @@ impl Database {
                 "SELECT target_galaxy, target_system, target_position, movements,
                         deuterium_cost,
                         FLOOR(EXTRACT(EPOCH FROM scanned_at))::BIGINT AS scanned_at
-                 FROM phalanx_scans WHERE moon_id = $1 ORDER BY id DESC LIMIT $2",
+                 FROM phalanx_scans WHERE moon_id = $1
+                 ORDER BY phalanx_scans.scanned_at DESC, id DESC LIMIT $2",
                 &[&moon_id, &LISTED_SCANS],
             )
             .await

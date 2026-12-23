@@ -266,6 +266,39 @@ impl Database {
         }))
     }
 
+    /// A right for a universe that was merged into another one here counts there.
+    /// The merge changed the rights in this database; those of `access` are kept
+    /// on another shard.
+    pub async fn follow_merges(&self, access: &mut StaffAccess) -> Result<(), StaffError> {
+        let limited: Vec<i64> = access.grants.iter().filter_map(|(id, _)| *id).collect();
+        if limited.is_empty() {
+            return Ok(());
+        }
+        let merged = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "SELECT held.id, joined.id FROM unnest($1::BIGINT[]) AS held (id)
+                 JOIN universes AS joined
+                   ON joined.merged_into IS NULL AND joined.id <> held.id
+                      AND held.id = ANY (universe_with_merged(joined.id))",
+                &[&limited],
+            )
+            .await?;
+        for row in &merged {
+            let (old, new): (i64, i64) = (row.get(0), row.get(1));
+            let held: Vec<_> = access
+                .grants
+                .iter()
+                .filter(|(id, _)| *id == Some(old))
+                .map(|(_, permissions)| (Some(new), permissions.clone()))
+                .collect();
+            access.grants.extend(held);
+        }
+        Ok(())
+    }
+
     /// What an account could do with a staff MCP token, for the policy test.
     pub async fn staff_rights(&self, user_id: i32) -> Result<Option<StaffAccess>, StaffError> {
         let mut client = self.pool.get().await?;

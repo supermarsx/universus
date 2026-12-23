@@ -14,7 +14,8 @@ use platform_auth::Permission;
 use serde_json::{json, Value};
 
 use crate::{
-    Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffScope, StaffTarget,
+    older_than, Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffScope,
+    StaffTarget,
 };
 
 /// One person cannot fill the list for everybody else.
@@ -303,8 +304,9 @@ impl Database {
                             WHEN approval.status = 'waiting' AND approval.expires_at <= now()
                             THEN 'expired' ELSE approval.status END)
                        AND ($3::INTEGER IS NULL OR approval.user_id = $3)
-                       AND ($4::BIGINT IS NULL OR approval.id < $4)
-                     ORDER BY approval.id DESC LIMIT $5"
+                       AND {}
+                     ORDER BY approval.created_at DESC, approval.id DESC LIMIT $5",
+                    older_than("mcp_approvals", "approval.", "created_at", "$4::BIGINT")
                 ),
                 &[
                     &universes,

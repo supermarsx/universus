@@ -15,7 +15,7 @@ use super::{
     PurchaseError, ORDER_COLUMNS, SETTINGS,
 };
 use crate::promotions::{quote, record_use, running_sales, Priced, SaleTarget, UsedFor};
-use crate::{email_is_verified, Database, RunningSale};
+use crate::{email_is_verified, older_than, Database, RunningSale};
 
 /// How long an unpaid page at the gateway is valid, where it can be set.
 const CHECKOUT_SECONDS: i64 = 2 * 3600;
@@ -463,8 +463,9 @@ impl Database {
             .query(
                 &format!(
                     "SELECT {ORDER_COLUMNS} FROM payment_orders
-                     WHERE user_id = $1 AND ($2::BIGINT IS NULL OR id < $2)
-                     ORDER BY id DESC LIMIT $3"
+                     WHERE user_id = $1 AND {}
+                     ORDER BY payment_orders.created_at DESC, id DESC LIMIT $3",
+                    older_than("payment_orders", "", "created_at", "$2::BIGINT")
                 ),
                 &[&user_id, &before, &limit.clamp(1, 100)],
             )

@@ -45,7 +45,7 @@
       list('people.history.bans', row.bans, banHistory),
       list('people.history.warnings', row.warningList, (item) => `${quote(item.reason)}<p class="field-hint">${time(item.atUnix)} &middot; ${say('people.by')} ${staff(item.by)}</p>`),
       list('people.history.mutes', row.mutes, (item) => `${quote(item.reason)}<p class="field-hint">${item.channelId ? say('people.mute.channel', { id: String(item.channelId) }) : say('people.mute.everywhere')} &middot; ${say('people.by')} ${staff(item.by)} &middot; ${item.endsAtUnix ? `${say('people.until')} ${time(item.endsAtUnix)}` : say('people.lasts.for_good')}</p>${can('user:mute') ? button('unmute', t('people.unmute'), { id: item.channelId ?? '', about: item.channelId ? '' : t('people.mute.everywhere') }) : ''}`),
-      list('people.history.cases', row.cases, (item) => `${can('reports:read') ? pageLink(item.subjectKind === 'anticheat' ? `/anticheat?case=${Number(item.caseId)}` : `/reports?case=${Number(item.caseId)}`, say('people.case', { id: String(item.caseId) })) : say('people.case', { id: String(item.caseId) })} ${escapeHtml(named('safety.kind', item.subjectKind))} ${statusChip(item.decision ? named('safety.decision', item.decision) : named('safety.status', item.status), item.status === 'open' ? 'warn' : '')} <span class="field-hint">${time(item.openedAtUnix)}</span>`)
+      list('people.history.cases', row.cases, (item) => `${can('reports:read') ? pageLink(`${item.subjectKind === 'anticheat' ? '/anticheat' : '/reports'}${search({ case: Number(item.caseId), shard: pageShard() })}`, say('people.case', { id: String(item.caseId) })) : say('people.case', { id: String(item.caseId) })} ${escapeHtml(named('safety.kind', item.subjectKind))} ${statusChip(item.decision ? named('safety.decision', item.decision) : named('safety.status', item.status), item.status === 'open' ? 'warn' : '')} <span class="field-hint">${time(item.openedAtUnix)}</span>`)
     ].join('');
   }
 
@@ -221,7 +221,7 @@
     async function load() {
       loading(root, t('people.loading'));
       let row;
-      try { [row] = await Promise.all([staffApi(`/api/admin/users/${id}`), knowMyself()]); }
+      try { [row] = await Promise.all([rowApi(`/api/admin/users/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const own = row.id === ownId;
       const tools = own ? '' : [

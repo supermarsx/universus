@@ -896,18 +896,20 @@ async fn an_existing_database_gets_its_reports_into_the_inbox() {
     let database = db.database();
     let kinds = |rows: Vec<MessageRow>| rows.iter().map(|row| row.kind).collect::<Vec<_>>();
     let list = |player| database.list_player_messages(player, MessageBox::Inbox, None, None, 10);
-    assert_eq!(
-        kinds(list(101).await.unwrap()),
-        [MessageKind::Espionage, MessageKind::Battle]
-    );
+    // The message about the battle was written after the espionage. That the step
+    // gave the espionage the higher number says nothing about the time.
+    let rows = list(101).await.unwrap();
+    assert!(rows[0].sent_at >= rows[1].sent_at);
+    assert_eq!(kinds(rows), [MessageKind::Battle, MessageKind::Espionage]);
     let rows = list(102).await.unwrap();
     assert_eq!(rows[2].sent_at, "2026-03-01T12:00:00Z");
-    assert!(rows[2].unread && !rows[0].unread);
+    // The notice had no time, so it got that of the step, after the battle.
+    assert!(rows[2].unread && !rows[1].unread);
     assert_eq!(
         kinds(rows),
         [
-            MessageKind::Battle,
             MessageKind::System,
+            MessageKind::Battle,
             MessageKind::Player
         ]
     );

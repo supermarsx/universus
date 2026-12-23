@@ -5,6 +5,7 @@
 use serde_json::{json, Value};
 
 use super::types::{database_error, PrivacyAdminDecision, PrivacyAdminDecisionInput, PrivacyError};
+use super::PrivacyStaff;
 use crate::{Database, StaffAction, StaffActionSpec, StaffActor, StaffError, StaffTarget};
 use platform_auth::Permission;
 
@@ -71,8 +72,9 @@ fn is_day(text: &str) -> bool {
 }
 
 impl Database {
-    /// All active holds of a universe, the most urgent review first.
-    pub async fn legal_holds(&self, universe_id: i64) -> Result<Value, PrivacyError> {
+    /// All active holds of these universes, the most urgent review first. `None`
+    /// is every universe of this database.
+    pub async fn legal_holds(&self, universes: Option<&[i64]>) -> Result<Value, PrivacyError> {
         let client = self.pool.get().await.map_err(database_error)?;
         let rows = client
             .query(
@@ -80,15 +82,17 @@ impl Database {
                         COALESCE(holds.review_on <= CURRENT_DATE, TRUE) AS review_due,
                         EXTRACT(EPOCH FROM holds.placed_at)::BIGINT AS placed_unix
                  FROM (
-                    SELECT 'account' AS source, id, user_id, reason, review_on, placed_by, placed_at
-                    FROM privacy_legal_holds WHERE universe_id = $1 AND released_at IS NULL
+                    SELECT 'account' AS source, id, universe_id, user_id, reason, review_on,
+                           placed_by, placed_at
+                    FROM privacy_legal_holds WHERE released_at IS NULL
                     UNION ALL
-                    SELECT 'request', id, user_id, legal_hold_reason_code, legal_hold_review_on,
-                           legal_hold_by_admin_id, legal_hold_at
-                    FROM gdpr_requests WHERE universe_id = $1 AND legal_hold_active
+                    SELECT 'request', id, universe_id, user_id, legal_hold_reason_code,
+                           legal_hold_review_on, legal_hold_by_admin_id, legal_hold_at
+                    FROM gdpr_requests WHERE legal_hold_active
                  ) AS holds JOIN users ON users.id = holds.user_id
+                 WHERE $1::BIGINT[] IS NULL OR holds.universe_id = ANY ($1)
                  ORDER BY holds.review_on NULLS FIRST, holds.source, holds.id LIMIT 500",
-                &[&universe_id],
+                &[&universes],
             )
             .await
             .map_err(database_error)?;
@@ -98,6 +102,7 @@ impl Database {
                 json!({
                     "source": row.get::<_, String>("source"),
                     "id": row.get::<_, i64>("id"),
+                    "universeId": row.get::<_, i64>("universe_id"),
                     "userId": row.get::<_, i32>("user_id"),
                     "username": row.get::<_, String>("username"),
                     "reason": row.get::<_, Option<String>>("reason"),
@@ -291,9 +296,10 @@ impl Database {
     pub async fn approve_bot_removals(
         &self,
         universe_id: i64,
-        admin_user_id: i32,
+        admin: impl Into<PrivacyStaff>,
         reason_code: &str,
     ) -> Result<u64, PrivacyError> {
+        let admin = admin.into();
         let waiting = {
             let client = self.pool.get().await.map_err(database_error)?;
             client
@@ -313,13 +319,17 @@ impl Database {
         let mut approved = 0;
         for request in &waiting {
             let decided = self
-                .record_privacy_admin_decision(PrivacyAdminDecisionInput {
-                    universe_id,
-                    request_id: request.get(0),
-                    admin_user_id,
-                    decision: PrivacyAdminDecision::Approve,
-                    reason_code: reason_code.to_string(),
-                })
+                .record_privacy_decision_of(
+                    &admin,
+                    PrivacyAdminDecisionInput {
+                        universe_id,
+                        request_id: request.get(0),
+                        admin_user_id: admin.user_id(),
+                        decision: PrivacyAdminDecision::Approve,
+                        reason_code: reason_code.to_string(),
+                    },
+                    None,
+                )
                 .await;
             match decided {
                 Ok(_) => approved += 1,

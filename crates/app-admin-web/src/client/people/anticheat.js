@@ -16,12 +16,13 @@
     const list = $('[data-list]', root);
     const ofFindings = (path, name) => pagedList(list, {
       label: lists[current],
-      load: async ({ from, limit }) => (await staffApi(`/api/admin/anticheat/${path}${search({ beforeId: from, limit })}`))[name],
+      at: (row) => row.foundAtUnix,
+      load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/anticheat/${path}${search({ beforeId: from, limit })}`, { headers }), name),
       draw: (rows) => dataTable({
         caption: lists[current], rows, empty: t('safety.ac.none'), columns: [
           { label: t('safety.rule'), html: (row) => `${escapeHtml(ruleName(row.ruleKey))} ${severity(row.severity)}` },
-          { label: t('people.name'), html: (row) => player(row.userId, row.username) },
-          { label: t('safety.other'), html: (row) => player(row.otherId, row.otherName) },
+          { label: t('people.name'), html: (row) => player(row.userId, row.username, row.shardId) },
+          { label: t('safety.other'), html: (row) => player(row.otherId, row.otherName, row.shardId) },
           { label: t('safety.would'), value: (row) => named('safety.action', row.action) },
           { label: t('safety.found'), html: (row) => time(row.foundAtUnix) },
           { label: t('people.evidence'), html: (row) => `<details><summary>${say('people.show')}</summary>${details(row.evidence)}</details>` }
@@ -35,11 +36,12 @@
       const { status } = bar.read($('form', root));
       return pagedList(list, {
         label: lists.cases,
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/anticheat/cases${search({ status: status === 'all' ? '' : status, beforeId: from, limit })}`)).cases,
+        at: (row) => row.lastFoundAtUnix,
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/anticheat/cases${search({ status: status === 'all' ? '' : status, beforeId: from, limit })}`, { headers }), 'cases'),
         draw: (rows) => dataTable({
           caption: lists.cases, rows, empty: t('safety.ac.cases_none'), columns: [
             { label: t('safety.case'), html: (row) => caseLink({ ...row, subjectKind: 'anticheat' }) },
-            { label: t('safety.accused'), html: (row) => `${player(row.accusedId, row.accusedName)}${row.isBanned ? ` ${statusChip(t('people.banned'), 'danger')}` : ''}` },
+            { label: t('safety.accused'), html: (row) => `${player(row.accusedId, row.accusedName, row.shardId)}${row.isBanned ? ` ${statusChip(t('people.banned'), 'danger')}` : ''}` },
             { label: t('safety.findings'), value: (row) => formatNumber(row.findings), number: true },
             { label: t('safety.highest'), html: (row) => row.highestSeverity ? severity(row.highestSeverity) : nothing },
             { label: t('safety.rules'), value: (row) => row.rules.map(ruleName).join(', ') },
@@ -122,7 +124,7 @@
       send: async ({ values, commandId, reason }) => {
         const andBan = Boolean(mayBan && values.ban.checked);
         if (andBan && (await staffApi('/api/admin/session')).stepUpNeeded && !await stepUp()) throw new Error(t('admin.step_up.cancelled'));
-        return staffApi(`/api/admin/anticheat/findings/${Number(item.id)}/judgement`, { method: 'POST', body: jsonBody({ commandId, reason, confirmed, ...(andBan ? { andBan } : {}) }) });
+        return rowApi(`/api/admin/anticheat/findings/${Number(item.id)}/judgement`, { method: 'POST', body: jsonBody({ commandId, reason, confirmed, ...(andBan ? { andBan } : {}) }) });
       }
     });
     if (!answer) return false;
@@ -141,7 +143,7 @@
     async function load() {
       loading(root, t('safety.case.loading'));
       let row;
-      try { [row] = await Promise.all([staffApi(`/api/admin/anticheat/cases/${id}`), knowMyself()]); }
+      try { [row] = await Promise.all([rowApi(`/api/admin/anticheat/cases/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const list = (items, draw, none) => items?.length ? `<ul class="entries">${items.map(draw).join('')}</ul>` : `<p class="muted">${say(none)}</p>`;
       const release = row.banWaiting && can('user:ban') && row.accusedId !== ownId;
@@ -176,7 +178,7 @@
             fields: [{ name: 'appeal', label: t('safety.opinions.with_appeal'), type: 'checkbox' }],
             // The model may take longer than the site waits. The server goes on.
             send: async ({ values }) => {
-              try { return await staffApi(`/api/admin/anticheat/cases/${id}/opinion`, { method: 'POST', body: jsonBody({ includeAppeal: values.appeal.checked }) }); }
+              try { return await rowApi(`/api/admin/anticheat/cases/${id}/opinion`, { method: 'POST', body: jsonBody({ includeAppeal: values.appeal.checked }) }); }
               catch (error) { if (error.code === 'timeout_change') return { late: true }; throw error; }
             }
           });
@@ -206,7 +208,7 @@
       // Whoever banned does not decide about it. The server refuses that too.
       const own = ban.issuedBy === ownId;
       const decide = row.status === 'open' && can('user:ban') && row.userId !== ownId;
-      return `<article class="panel appeal"><div class="panel-heading"><h2>${player(row.userId, row.username)} ${statusChip(named('safety.appeal', row.status), row.status === 'open' ? 'warn' : row.status === 'accepted' ? 'good' : '')}</h2><span class="field-hint">${time(row.filedAtUnix)}</span></div>
+      return `<article class="panel appeal"><div class="panel-heading"><h2>${player(row.userId, row.username, row.shardId)} ${statusChip(named('safety.appeal', row.status), row.status === 'open' ? 'warn' : row.status === 'accepted' ? 'good' : '')}</h2><span class="field-hint">${time(row.filedAtUnix)}</span></div>
         <div class="columns"><div><h3>${say('safety.appeal.says')}</h3>${row.text ? quote(row.text) : `<p class="muted">${say('safety.appeal.erased')}</p>`}</div>
         <div><h3>${say('safety.appeal.ban')}</h3>${quote(ban.reason)}<p class="field-hint">${ban.rule ? say('people.by_rule', { rule: ruleName(ban.rule), version: String(ban.ruleVersion ?? '') }) : `${say('people.by')} ${staff(ban.issuedBy)}`} &middot; ${time(ban.startedAtUnix)} &middot; ${ban.endsAtUnix ? `${say('people.until')} ${time(ban.endsAtUnix)}` : say('people.lasts.for_good')} ${ban.isActive ? '' : statusChip(t('people.ban.ended'))}</p></div></div>
         ${row.decisionReason ? `<h3>${say('safety.decision')}</h3>${quote(row.decisionReason)}<p class="field-hint">${staff(row.decidedBy)} &middot; ${time(row.decidedAtUnix)}</p>` : ''}
@@ -216,14 +218,15 @@
       const { status } = bar.read(form);
       return pagedList(list, {
         label: t('safety.appeals'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/anticheat/appeals${search({ status: status === 'all' ? '' : status, beforeId: from, limit })}`)).appeals,
+        at: (row) => row.filedAtUnix,
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/anticheat/appeals${search({ status: status === 'all' ? '' : status, beforeId: from, limit })}`, { headers }), 'appeals'),
         draw: (found) => { rows = found; return rows.length ? rows.map(card).join('') : `<section class="panel">${emptyState(t('safety.appeals.none'))}</section>`; }
       });
     };
     const decide = (accept) => async (pressed) => {
       const row = rows.find((item) => String(item.id) === pressed.dataset.id);
       const answer = await change(`/api/admin/anticheat/appeals/${Number(row.id)}/decision`, {
-        title: t(accept ? 'safety.appeal.accept_title' : 'safety.appeal.reject_title'), target: player(row.userId, row.username),
+        shardId: row.shardId, title: t(accept ? 'safety.appeal.accept_title' : 'safety.appeal.reject_title'), target: player(row.userId, row.username, row.shardId),
         effect: t(accept ? 'safety.appeal.accept_effect' : 'safety.appeal.reject_effect'), reasonHint: t('people.reason.player_reads'),
         confirm: t(accept ? 'safety.appeal.accept' : 'safety.appeal.reject'), tone: accept ? '' : 'danger', body: () => ({ accept })
       });

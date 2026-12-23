@@ -14,7 +14,7 @@ use crate::{Database, DbResult};
 pub const SCHEMA_VERSION: i32 = 293;
 /// How many steps there are. A step with a lower number may arrive after a higher
 /// one, so a database can have the newest step and still lack another.
-pub const SCHEMA_STEPS: i64 = 189;
+pub const SCHEMA_STEPS: i64 = 191;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]

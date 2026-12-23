@@ -16,20 +16,23 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::extract::{FromRequest, MatchedPath};
-use axum::http::{header, Method, Request, StatusCode};
+use axum::extract::{FromRequest, FromRequestParts, MatchedPath};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::RequestExt;
 use platform_auth::Claims;
 use platform_db::{
-    normalize_account_email, AuthActionPurpose, AuthSessionError, Database, Shard, ShardRouter,
+    normalize_account_email, AuthActionPurpose, AuthSessionError, Database, NumberError, Numbered,
+    Shard, ShardRouter, StaffActor, StaffError,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::accounts::{AccountRepository, ChosenShard};
 use crate::auth_guard::{refusal, universe_is_moving, BearerToken};
+use crate::authorization::subject_matches_numeric;
 use crate::response::{not_found, service_unavailable, success, unauthorized, Rejection};
 use crate::routes::staff_view::{END_PATH, OPEN_PATH};
 use crate::routes::universe::check_universe_is_playable;
@@ -56,6 +59,9 @@ const STATIC_ROUTES: &[&str] = &[
     "/api/webhooks/payments/:provider",
     "/assets/planets/:image",
 ];
+
+/// The database that staff chose for a new universe, as at the admin API.
+const SHARD_HEADER: &str = "x-universus-shard";
 
 /// An `<img>` sends no token, so its address names the universe.
 const LOGO_PATH: &str = "/api/alliances/:alliance_id/logo";
@@ -126,6 +132,51 @@ pub async fn route_to_shard(mut request: Request<Body>, next: Next<Body>) -> Res
         .get::<AccountRepository>()
         .cloned()
         .unwrap_or(accounts);
+    if guarded && path.starts_with("/api/config/") {
+        let claims = request.extensions().get::<Claims>();
+        let changes = !matches!(*request.method(), Method::GET | Method::HEAD);
+        return match on_first_shard(&router, &accounts, claims, changes).await {
+            Ok(accounts) => run_on_shard(accounts, request, next, false).await,
+            Err(refusal) => refusal.into_response(),
+        };
+    }
+    if guarded && path.starts_with("/api/achievements/user/") {
+        // Staff and services name any player here. The policy of the route
+        // keeps a player to their own.
+        let own = request
+            .extensions()
+            .get::<Claims>()
+            .map(|claims| &claims.sub);
+        let id = request.uri().path().split('/').nth(4);
+        let id = id.and_then(|id| id.parse::<i64>().ok());
+        if let (Some(own), Some(id)) = (own, id) {
+            if !subject_matches_numeric(own, id) {
+                return match shard_of_account(&router, id).await {
+                    Ok(shard) => run_on_shard(accounts.on_shard(shard), request, next, false).await,
+                    Err(refusal) => refusal.into_response(),
+                };
+            }
+        }
+    }
+    if guarded && path == "/api/notifications" && accounts.shard().is_none() {
+        // A service is on no shard. The body names the player.
+        use_database(&mut request, None);
+        return next.run(request).await;
+    }
+    if accounts.shard().is_some() && path.starts_with("/api/universe/") {
+        // Staff change any universe, wherever their own account is. The guard
+        // has checked their session and role there.
+        let place = if path == "/api/universe/create" {
+            named_shard(&router, &accounts, request.headers())
+        } else {
+            let id = request.uri().path().split('/').nth(3);
+            on_shard_of(&accounts, id.and_then(|id| id.parse().ok())).await
+        };
+        return match place {
+            Ok(accounts) => run_on_shard(accounts, request, next, guarded).await,
+            Err(refusal) => refusal.into_response(),
+        };
+    }
     if accounts.shard().is_some() {
         return run_on_shard(accounts, request, next, guarded).await;
     }
@@ -227,6 +278,140 @@ async fn watched(
     response
 }
 
+/// For routes where staff and services may name another player, who may be on
+/// another shard than they are.
+pub(crate) struct Places {
+    database: Option<Database>,
+    accounts: Option<AccountRepository>,
+}
+
+#[axum::async_trait]
+impl<S: Send + Sync> FromRequestParts<S> for Places {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self {
+            database: parts
+                .extensions
+                .get::<Option<Database>>()
+                .cloned()
+                .flatten(),
+            accounts: parts.extensions.get::<AccountRepository>().cloned(),
+        })
+    }
+}
+
+impl Places {
+    /// The database with this account. `subject` is who asks.
+    pub(crate) async fn of_account(
+        &self,
+        subject: &str,
+        user_id: i32,
+    ) -> Result<Database, Rejection> {
+        let several = self
+            .accounts
+            .as_ref()
+            .and_then(AccountRepository::several_shards);
+        let is_service = subject.parse::<i64>().is_err();
+        match (several, &self.database) {
+            // The universe in its token says which one it means.
+            (_, Some(database)) if is_service => Ok(database.clone()),
+            (Some(router), None)
+                if is_service
+                    && matches!(
+                        router.shard_with(Numbered::Account, user_id.into()).await,
+                        Err(NumberError::Ambiguous)
+                    ) =>
+            {
+                Err(refusal(
+                    StatusCode::BAD_REQUEST,
+                    "universe_required",
+                    "The token must name the universe it is for",
+                )
+                .into())
+            }
+            (Some(router), _) if !subject_matches_numeric(subject, user_id.into()) => {
+                Ok(shard_of_account(router, user_id.into())
+                    .await?
+                    .database()
+                    .clone())
+            }
+            (_, Some(database)) => Ok(database.clone()),
+            (_, None) => Err(service_unavailable("Accounts are unavailable").into()),
+        }
+    }
+
+    /// The databases of all shards. One that does not answer fails the request:
+    /// figures without it would be wrong.
+    pub(crate) fn all(&self) -> Vec<Database> {
+        match self
+            .accounts
+            .as_ref()
+            .and_then(AccountRepository::several_shards)
+        {
+            Some(router) => router
+                .shards()
+                .iter()
+                .map(|shard| shard.database().clone())
+                .collect(),
+            None => self.database.iter().cloned().collect(),
+        }
+    }
+}
+
+async fn shard_of_account(router: &ShardRouter, user_id: i64) -> Result<Arc<Shard>, Rejection> {
+    match router.shard_with(Numbered::Account, user_id).await {
+        Ok(Some(shard)) => Ok(shard),
+        Ok(None) => Err(not_found("Player not found").into()),
+        Err(NumberError::Ambiguous) => Err(refusal(
+            StatusCode::CONFLICT,
+            "shard_required",
+            "Several databases have a player with this number",
+        )
+        .into()),
+        Err(NumberError::Unavailable(cause)) => {
+            tracing::warn!(%cause, "the shard of a player could not be found");
+            Err(service_unavailable("A database does not answer, try again later").into())
+        }
+    }
+}
+
+/// Settings are common to all shards, and are copied from the first one. The
+/// history there names who changed them.
+async fn on_first_shard(
+    router: &ShardRouter,
+    accounts: &AccountRepository,
+    claims: Option<&Claims>,
+    changes: bool,
+) -> Result<AccountRepository, Rejection> {
+    let failed = |cause: &dyn std::fmt::Display| {
+        tracing::warn!(%cause, "the settings of the first shard are unavailable");
+        Rejection::from(service_unavailable("Settings are unavailable"))
+    };
+    let first = router.first_shard();
+    if let (true, false, Some(home), Some(user_id)) = (
+        changes,
+        accounts.is_first_shard(),
+        accounts.shard(),
+        claims.and_then(|claims| claims.sub.parse::<i32>().ok()),
+    ) {
+        router.usable(first).await.map_err(|cause| failed(&cause))?;
+        StaffActor::session(user_id, "", None)
+            .introduce(home.database(), first.database())
+            .await
+            .map_err(|cause| match cause {
+                StaffError::Conflict(code) => refusal(
+                    StatusCode::CONFLICT,
+                    code,
+                    "Another person has your number on the first database",
+                )
+                .into(),
+                cause => failed(&cause),
+            })?;
+    }
+    Ok(accounts.on_shard(first.clone()))
+}
+
 fn use_database(request: &mut Request<Body>, database: Option<Database>) {
     request
         .extensions_mut()
@@ -304,6 +489,33 @@ async fn whole_body(response: Response) -> Option<Vec<u8>> {
         bytes.extend_from_slice(&chunk.ok()?);
     }
     Some(bytes)
+}
+
+/// Where a new universe goes. Nobody guesses that.
+fn named_shard(
+    router: &ShardRouter,
+    accounts: &AccountRepository,
+    headers: &HeaderMap,
+) -> Result<AccountRepository, Rejection> {
+    let Some(name) = headers.get(SHARD_HEADER) else {
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            "shard_required",
+            "There are several databases; name one in X-Universus-Shard",
+        )
+        .into());
+    };
+    router
+        .shard(name.to_str().unwrap_or_default().trim())
+        .map(|shard| accounts.on_shard(shard.clone()))
+        .ok_or_else(|| {
+            refusal(
+                StatusCode::NOT_FOUND,
+                "shard_unknown",
+                "There is no database of this name",
+            )
+            .into()
+        })
 }
 
 /// Everybody may see a universe, so its id may come from the path.

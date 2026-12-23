@@ -136,7 +136,7 @@ async fn lock_group(
 /// ACS-007: the earliest member whose fleet is still on its way.
 const LEADER: &str = "SELECT member.user_id FROM acs_group_members AS member
     JOIN fleets AS fleet ON fleet.id = member.fleet_id AND fleet.status = 'outbound'
-    WHERE member.group_id = $1 ORDER BY member.id LIMIT 1";
+    WHERE member.group_id = $1 ORDER BY member.joined_at, member.id LIMIT 1";
 
 /// Groups a player belongs to or has an open invitation for, and nobody else's.
 const VISIBLE_GROUPS: &str = "SELECT acs.id, acs.status, acs.target_kind, acs.target_galaxy,
@@ -562,7 +562,7 @@ async fn view_group(
              FROM acs_group_members AS member
              JOIN users AS player ON player.id = member.user_id
              LEFT JOIN fleets AS fleet ON fleet.id = member.fleet_id
-             WHERE member.group_id = $1 ORDER BY member.id",
+             WHERE member.group_id = $1 ORDER BY member.joined_at, member.id",
             &[&id],
         )
         .await
@@ -589,7 +589,8 @@ async fn view_group(
                         player.privacy_erased_at IS NOT NULL AS erased
                  FROM acs_invitations AS invitation
                  JOIN users AS player ON player.id = invitation.user_id
-                 WHERE invitation.group_id = $1 ORDER BY invitation.id",
+                 WHERE invitation.group_id = $1
+                 ORDER BY invitation.created_at, invitation.id",
                 &[&id],
             )
             .await

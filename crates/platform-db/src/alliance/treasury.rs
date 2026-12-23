@@ -302,16 +302,24 @@ impl Database {
         let [metal, crystal, deuterium] = read_stock(&transaction, actor.alliance_id).await?;
         let entries = transaction
             .query(
-                "SELECT entry.id, entry.kind, entry.user_id,
-                        CASE WHEN account.privacy_erased_at IS NULL THEN account.username END
-                            AS username,
-                        entry.metal, entry.crystal, entry.deuterium,
-                        entry.metal_after, entry.crystal_after, entry.deuterium_after,
-                        EXTRACT(EPOCH FROM entry.created_at)::BIGINT AS created_at_unix
-                 FROM alliance_treasury_entries AS entry
-                 LEFT JOIN users AS account ON account.id = entry.user_id
-                 WHERE entry.alliance_id = $1 AND ($2::BIGINT IS NULL OR entry.id < $2)
-                 ORDER BY entry.id DESC LIMIT $3",
+                &format!(
+                    "SELECT entry.id, entry.kind, entry.user_id,
+                            CASE WHEN account.privacy_erased_at IS NULL THEN account.username END
+                                AS username,
+                            entry.metal, entry.crystal, entry.deuterium,
+                            entry.metal_after, entry.crystal_after, entry.deuterium_after,
+                            EXTRACT(EPOCH FROM entry.created_at)::BIGINT AS created_at_unix
+                     FROM alliance_treasury_entries AS entry
+                     LEFT JOIN users AS account ON account.id = entry.user_id
+                     WHERE entry.alliance_id = $1 AND {}
+                     ORDER BY entry.created_at DESC, entry.id DESC LIMIT $3",
+                    crate::older_than(
+                        "alliance_treasury_entries",
+                        "entry.",
+                        "created_at",
+                        "$2::BIGINT"
+                    )
+                ),
                 &[&actor.alliance_id, &before, &limit.clamp(1, ENTRIES_MAX)],
             )
             .await?
@@ -370,8 +378,10 @@ pub(super) async fn pay_out(
     // In the order of the planets, which is the order everyone locks them in.
     let planets = transaction
         .query(
-            "SELECT MIN(id) AS planet_id, user_id FROM planets
-             WHERE user_id = ANY($1) GROUP BY user_id ORDER BY MIN(id)",
+            "SELECT planet_id, user_id FROM (
+                SELECT DISTINCT ON (user_id) id AS planet_id, user_id FROM planets
+                WHERE user_id = ANY($1) ORDER BY user_id, created_at, id) AS homes
+             ORDER BY planet_id",
             &[&members],
         )
         .await?;
@@ -603,7 +613,8 @@ async fn treasury_system(
                    FROM alliance_members AS member
                    JOIN planets AS planet ON planet.user_id = member.user_id
                    WHERE member.alliance_id = $1
-                   ORDER BY member.rank, member.joined_at, member.user_id, planet.id
+                   ORDER BY member.rank, member.joined_at, member.user_id,
+                            planet.created_at, planet.id
                    LIMIT 1) AS home
              WHERE alliance.id = $1
              RETURNING alliance.treasury_galaxy, alliance.treasury_system",

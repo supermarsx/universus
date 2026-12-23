@@ -11,7 +11,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::{tell_player, Done, Work};
-use crate::{Database, StaffActor, StaffChange, StaffError, StaffRequest};
+use crate::{Database, ShardRouter, StaffActor, StaffChange, StaffError, StaffRequest};
 
 /// Every session id of a view begins with this, and no other does.
 pub const STAFF_VIEW_PREFIX: &str = "view.";
@@ -35,11 +35,7 @@ fn digest(code: &str) -> Vec<u8> {
 
 pub(super) async fn start(work: &Work<'_>, user_id: i32) -> Result<Done, StaffError> {
     let session_id = work.actor.session_id().ok_or(StaffError::SessionRequired)?;
-    // Whether a view is open depends on the admin session, which is there.
-    if work.actor.is_visitor() {
-        return Err(StaffError::Conflict("account_on_another_shard"));
-    }
-    // One at a time, so that the banner is never about somebody else.
+    // One at a time on a shard, so that the banner is not about somebody else.
     let running = work
         .transaction
         .query(
@@ -56,8 +52,9 @@ pub(super) async fn start(work: &Work<'_>, user_id: i32) -> Result<Done, StaffEr
         .transaction
         .query_opt(
             "INSERT INTO staff_views
-                (view_id, universe_id, user_id, staff_id, staff_session_id, reason, ends_at)
-             SELECT $1, universe_id, id, $3, $4, $5, now() + make_interval(secs => $6)
+                (view_id, universe_id, user_id, staff_id, staff_session_id, reason, ends_at,
+                 staff_home_shard_id)
+             SELECT $1, universe_id, id, $3, $4, $5, now() + make_interval(secs => $6), $7
              FROM users WHERE id = $2 AND universe_id IS NOT NULL
              RETURNING id, EXTRACT(EPOCH FROM ends_at)::BIGINT AS ends_at",
             &[
@@ -67,6 +64,7 @@ pub(super) async fn start(work: &Work<'_>, user_id: i32) -> Result<Done, StaffEr
                 &session_id,
                 &work.reason,
                 &(STAFF_VIEW_SECONDS as f64),
+                &work.actor.home_shard_id(),
             ],
         )
         .await?
@@ -122,18 +120,66 @@ async fn tell(
     .await
 }
 
-const LIVE: &str =
+const RUNNING: &str =
     "SELECT staff_view.view_id, users.id AS user_id, users.username, users.universe_id,
-        users.auth_epoch, EXTRACT(EPOCH FROM staff_view.ends_at)::BIGINT AS ends_at
+        users.auth_epoch, EXTRACT(EPOCH FROM staff_view.ends_at)::BIGINT AS ends_at,
+        staff_view.staff_id, staff_view.staff_session_id, staff_view.staff_home_shard_id
      FROM staff_views AS staff_view
      JOIN users ON users.id = staff_view.user_id
-     JOIN auth_sessions AS session ON session.session_id = staff_view.staff_session_id
      WHERE staff_view.ended_at IS NULL AND staff_view.ends_at > now()
        AND users.privacy_erased_at IS NULL
-       AND session.revoked_at IS NULL AND session.expires_at > now()
-       AND staff_session_is_open(session.session_id)
-       AND staff_can(staff_view.staff_id, staff_view.universe_id, 'user:impersonate')
        AND staff_view.view_id = $1";
+
+/// Asked on the shard of the staff account.
+const MAY_LOOK: &str = "SELECT EXISTS (
+        SELECT 1 FROM auth_sessions AS session
+        WHERE session.session_id = $1 AND session.user_id = $2
+          AND session.revoked_at IS NULL AND session.expires_at > now()
+          AND staff_session_is_open(session.session_id)
+    ) AND staff_can($2, $3, 'user:impersonate')";
+
+/// The view, if whoever looks still may. `shards` are given if there are
+/// several. A shard that does not answer is an error and never a yes.
+async fn live(
+    client: &impl tokio_postgres::GenericClient,
+    shards: Option<&ShardRouter>,
+    view_id: &str,
+) -> Result<Option<OpenedStaffView>, StaffError> {
+    let Some(row) = client.query_opt(RUNNING, &[&view_id]).await? else {
+        return Ok(None);
+    };
+    let session: String = row.get("staff_session_id");
+    let staff_id: i32 = row.get("staff_id");
+    let universe_id: i64 = row.get("universe_id");
+    let question: [&(dyn tokio_postgres::types::ToSql + Sync); 3] =
+        [&session, &staff_id, &universe_id];
+    let may = match home_of(&row, shards)? {
+        None => client.query_one(MAY_LOOK, &question).await?,
+        Some((_, home)) => {
+            let home = home.pool.get().await?;
+            home.query_one(MAY_LOOK, &question).await?
+        }
+    };
+    Ok(may
+        .get::<_, Option<bool>>(0)
+        .unwrap_or(false)
+        .then(|| opened(&row)))
+}
+
+/// The other shard that has the account of the staff member, if it is one.
+fn home_of(
+    view: &tokio_postgres::Row,
+    shards: Option<&ShardRouter>,
+) -> Result<Option<(String, Database)>, StaffError> {
+    let Some(shard_id) = view.get::<_, Option<String>>("staff_home_shard_id") else {
+        return Ok(None);
+    };
+    let home = shards
+        .and_then(|shards| shards.shard(&shard_id))
+        .map(|shard| shard.database().clone())
+        .ok_or_else(|| StaffError::Database(format!("shard {shard_id} is not configured here")))?;
+    Ok(Some((shard_id, home)))
+}
 
 fn opened(row: &tokio_postgres::Row) -> OpenedStaffView {
     OpenedStaffView {
@@ -181,7 +227,11 @@ impl Database {
     }
 
     /// Takes a code. `None` if it is unknown, used or too old.
-    pub async fn open_staff_view(&self, code: &str) -> Result<Option<OpenedStaffView>, StaffError> {
+    pub async fn open_staff_view(
+        &self,
+        code: &str,
+        shards: Option<&ShardRouter>,
+    ) -> Result<Option<OpenedStaffView>, StaffError> {
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
         let Some(taken) = transaction
@@ -196,10 +246,7 @@ impl Database {
         else {
             return Ok(None);
         };
-        let view = transaction
-            .query_opt(LIVE, &[&taken.get::<_, String>("view_id")])
-            .await?
-            .map(|row| opened(&row));
+        let view = live(&*transaction, shards, taken.get("view_id")).await?;
         transaction.commit().await?;
         Ok(view)
     }
@@ -211,11 +258,11 @@ impl Database {
         user_id: &str,
         universe_id: Option<i64>,
         view_id: &str,
+        shards: Option<&ShardRouter>,
     ) -> Result<Option<(OpenedStaffView, LiveSession)>, StaffError> {
         let client = self.pool.get().await?;
-        let row = client.query_opt(LIVE, &[&view_id]).await?;
-        Ok(row
-            .map(|row| opened(&row))
+        Ok(live(&**client, shards, view_id)
+            .await?
             .filter(|view| {
                 view.user_id.to_string() == user_id && Some(view.universe_id) == universe_id
             })
@@ -235,13 +282,14 @@ impl Database {
         &self,
         view_id: &str,
         address: Option<String>,
+        shards: Option<&ShardRouter>,
     ) -> Result<bool, StaffError> {
         let row = self
             .pool
             .get()
             .await?
             .query_opt(
-                "SELECT id, staff_id, staff_session_id FROM staff_views
+                "SELECT id, staff_id, staff_session_id, staff_home_shard_id FROM staff_views
                  WHERE view_id = $1 AND ended_at IS NULL AND ends_at > now()",
                 &[&view_id],
             )
@@ -251,7 +299,10 @@ impl Database {
         };
         let number: i64 = row.get("id");
         let session: String = row.get("staff_session_id");
-        let actor = StaffActor::session(row.get("staff_id"), &session, address);
+        let mut actor = StaffActor::session(row.get("staff_id"), &session, address);
+        if let Some((shard_id, home)) = home_of(&row, shards)? {
+            actor = actor.visiting(&shard_id, &home);
+        }
         let request = StaffRequest {
             command_id: format!("view-end-{number}"),
             reason: None,

@@ -207,7 +207,7 @@ pub(super) async fn admit(
     let mut preview = Value::Null;
     if !fits {
         // Whether they still have the right is only known where their account is.
-        if work.actor.is_visitor() {
+        if work.actor.home_shard_id().is_some() {
             return Err(StaffError::Conflict("grant_limit_elsewhere"));
         }
         // Done and undone, so that nothing waits that could never happen.
@@ -309,7 +309,8 @@ impl Database {
                      LEFT JOIN users AS second ON second.id = given.decided_by
                      LEFT JOIN users AS player ON player.id = given.player_id
                      WHERE given.created_at > now() - INTERVAL '30 days'
-                     ORDER BY given.status = 'waiting' DESC, given.id DESC LIMIT 200",
+                     ORDER BY given.status = 'waiting' DESC, given.created_at DESC, given.id DESC
+                     LIMIT 200",
                 &[&WAITING_DAYS],
             )
             .await?;

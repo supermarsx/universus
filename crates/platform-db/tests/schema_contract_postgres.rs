@@ -1,7 +1,10 @@
 //! The migrated schema is the only schema (DAT-004, DAT-006, ARC-006).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+#[path = "../src/paging.rs"]
+mod paging;
 
 use game_economy::{Building, Technology, Unit, UnitClass};
 use platform_db::{
@@ -136,9 +139,15 @@ fn is_statement(text: &str) -> bool {
 /// `shard_moves_postgres.rs` run these statements with every table there is.
 fn is_about_any_table(file: &str, sql: &str) -> bool {
     file.starts_with("shard_ops/")
-        && ["public.{", "{schema}.", "FROM {"]
-            .iter()
-            .any(|table| sql.contains(table))
+        && [
+            "public.{",
+            "{schema}.",
+            "FROM {",
+            "FROM ({}) AS child",
+            "(ROW({columns})",
+        ]
+        .iter()
+        .any(|table| sql.contains(table))
 }
 
 fn is_ddl(text: &str) -> bool {
@@ -230,6 +239,29 @@ fn substitution_groups() -> Vec<Vec<String>> {
             "SUM(score.{key}_score)::BIGINT AS {key}_score, MAX(score.{key}_reached_at) AS {key}_reached_at"
         )).join(", ")],
     ]
+}
+
+/// The conditions for pages that a file puts into its lists, one group for each
+/// call of `older_than` and `newer_than`.
+fn page_conditions(source: &str) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    for (name, build) in [
+        (
+            "older_than(",
+            paging::older_than as fn(&str, &str, &str, &str) -> String,
+        ),
+        ("newer_than(", paging::newer_than),
+    ] {
+        for (at, _) in source.match_indices(name) {
+            let call = source[at + name.len()..].split(')').next().unwrap();
+            let words: Vec<_> = call.split('"').skip(1).step_by(2).collect();
+            let [table, row, time, cursor] = words[..] else {
+                panic!("{name} is not called with four texts: {call}");
+            };
+            found.push(vec![one_line(&build(table, row, time, cursor))]);
+        }
+    }
+    found
 }
 
 const QUEUE_FILE: &str = "gameplay/queue.rs";
@@ -484,6 +516,7 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
     let db = TestDatabase::create().await;
     let client = db.client().await;
     let groups = substitution_groups();
+    let mut pages = BTreeMap::new();
     let sources = rust_files(&source_dir())
         .into_iter()
         .map(|path| {
@@ -495,6 +528,9 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             let source = std::fs::read_to_string(&path)
                 .unwrap()
                 .replace("\r\n", "\n");
+            if name != "paging.rs" {
+                pages.insert(name.clone(), page_conditions(&source));
+            }
             (name, string_literals(&source))
         })
         .collect::<Vec<_>>();
@@ -519,6 +555,8 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
         if INVENTORY_FILES.contains(&file.as_str()) {
             continue;
         }
+        let mut groups = groups.clone();
+        groups.extend(pages.get(file).cloned().unwrap_or_default());
         for literal in literals {
             let mut sql = one_line(&literal.text);
             if literal.is_template {

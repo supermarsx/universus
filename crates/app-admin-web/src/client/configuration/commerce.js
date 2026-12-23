@@ -24,7 +24,7 @@
 
   function showOrders(target) {
     const wanted = new URLSearchParams(window.location.search).get('order');
-    const filter = { userId: '', reference: '', which: '', status: '', before: null };
+    const filter = { userId: '', reference: '', which: '', status: '' };
     target.innerHTML = `${section(t('configuration.payments.orders'), `<form class="toolbar" method="post" data-find novalidate>
       <label for="orders-reference">${escapeHtml(t('configuration.payments.reference'))}<input id="orders-reference" name="reference" maxlength="100" autocomplete="off"></label>
       <label for="orders-user">${escapeHtml(t('configuration.player_number'))}<input id="orders-user" name="userId" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="off"></label>
@@ -33,16 +33,24 @@
       <button type="submit" class="secondary">${escapeHtml(t('configuration.search'))}</button></form><div data-orders></div>`, { text: t('configuration.payments.orders_text') })}<div data-order></div>`;
     const list = $('[data-orders]', target);
     const load = () => {
-      const query = new URLSearchParams({ limit: '50' });
+      const query = new URLSearchParams();
       if (filter.reference) query.set('reference', filter.reference);
       if (filter.status) query.set('status', filter.status);
       if (filter.userId) query.set('userId', filter.userId);
       if (filter.which === 'attention') query.set('attention', 'true');
       if (filter.which === 'review') query.set('review', 'waiting');
-      if (filter.before) query.set('before', filter.before.id);
-      return loadPanel(list, () => staffApi(`/api/admin/payments/orders?${query}`, { headers: shardOf(filter.before) }), ({ orders, unavailableShards = [] }) => {
-        const several = orders.some((order) => order.shardId !== undefined && order.shardId !== orders[0].shardId);
-        list.innerHTML = `${missingShards(unavailableShards)}${dataTable({
+      let number = 0;
+      const page = shardPages({
+        size: 50,
+        at: (order) => order.createdAt,
+        load: async ({ from, limit, headers }) => {
+          query.set('limit', limit);
+          if (from) query.set('before', from); else query.delete('before');
+          return listed(await staffApi(`/api/admin/payments/orders?${query}`, { headers }), 'orders');
+        }
+      });
+      const show = () => loadPanel(list, () => page(number), ({ rows: orders, more, missing }) => {
+        list.innerHTML = `${missingShards(missing)}${dataTable({
           caption: t('configuration.payments.orders_caption'),
           rows: orders,
           empty: t('configuration.payments.no_orders'),
@@ -55,18 +63,19 @@
             { label: t('configuration.when'), value: (order) => when(order.createdAt) },
             { label: t('configuration.actions'), html: (order) => actButton('open', order.id, t('configuration.open'), order.reference) }
           ]
-        })}${filter.before || (orders.length === 50 && !several) ? `<div class="dialog-actions">${filter.before ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${orders.length === 50 && !several ? `<button type="button" class="secondary" data-act="next">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`;
+        })}${pageButtons(number, more)}`;
         wireActions(list, {
           open: (id) => showOrder($('[data-order]', target), orders.find((order) => String(order.id) === id), load),
-          first: () => { filter.before = null; return load(); },
-          next: () => { filter.before = orders.at(-1); return load(); }
+          first: () => load(),
+          next: () => { number += 1; return show(); }
         });
       });
+      return show();
     };
     $('[data-find]', target).addEventListener('submit', (event) => {
       event.preventDefault();
       if (!validateForm(event.target)) return;
-      Object.assign(filter, Object.fromEntries(new FormData(event.target)), { before: null });
+      Object.assign(filter, Object.fromEntries(new FormData(event.target)));
       load();
     });
     const loaded = load();
@@ -622,7 +631,7 @@
       if (!validateForm(form)) return;
       const userId = form.elements.userId.value;
       let before = null;
-      const load = () => loadPanel(found, () => staffApi(`/api/admin/shop/purchases?userId=${userId}${before ? `&before=${before}` : ''}`), ({ purchases }, seen, reload) => {
+      const load = () => loadPanel(found, () => staffApi(`/api/admin/shop/purchases?userId=${userId}${before ? `&before=${before.id}` : ''}`, { headers: shardOf(before) }), ({ purchases }, seen, reload) => {
         found.innerHTML = `${dataTable({ caption: t('configuration.shop.purchases_caption', { id: userId }), rows: purchases, empty: t('configuration.shop.no_purchases'), columns: [
           { label: t('configuration.when'), value: (one) => when(one.createdAt) },
           { label: t('configuration.shop.item'), html: (one) => `<code>${escapeHtml(one.item)}</code>${one.isGift ? ` ${statusChip(t('configuration.shop.gift'), 'info')}` : ''}` },
@@ -633,11 +642,12 @@
         ] })}${before || purchases.length === 100 ? `<div class="dialog-actions">${before ? `<button type="button" class="secondary" data-act="first">${escapeHtml(t('configuration.first_page'))}</button>` : ''}${purchases.length === 100 ? `<button type="button" class="secondary" data-act="older">${escapeHtml(t('configuration.next_page'))}</button>` : ''}</div>` : ''}`;
         wireActions(found, {
           first: () => { before = null; return load(); },
-          older: () => { before = purchases.at(-1).id; return load(); },
+          // One player's purchases are on one shard. Later pages do not name it.
+          older: () => { before = { ...purchases.at(-1), shardId: purchases.at(-1).shardId ?? before?.shardId }; return load(); },
           refund: (id) => {
             const one = purchases.find((purchase) => String(purchase.id) === id);
             return changeSomething({
-              title: t('configuration.shop.take_back'), text: t('configuration.shop.take_back_text', { amount: darkMatter(one.paid) }), seen, command: true, reload, danger: true, confirm: t('configuration.shop.take_back'),
+              shard: shardOf({ shardId: one.shardId ?? before?.shardId }), title: t('configuration.shop.take_back'), text: t('configuration.shop.take_back_text', { amount: darkMatter(one.paid) }), seen, command: true, reload, danger: true, confirm: t('configuration.shop.take_back'),
               rows: [[one.item, t('configuration.shop.owned'), t('configuration.shop.refunded')]], request: () => ({ path: `/api/admin/shop/purchases/${id}/refund` })
             });
           }

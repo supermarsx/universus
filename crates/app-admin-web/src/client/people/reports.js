@@ -1,6 +1,6 @@
   // --- Reports and the case queue -------------------------------------------------
 
-  const caseLink = (row) => pageLink(row.subjectKind === 'anticheat' ? `/anticheat?case=${Number(row.id)}` : `/reports?case=${Number(row.id)}`, `${say('people.case', { id: String(row.id) })}`);
+  const caseLink = (row) => pageLink(`${row.subjectKind === 'anticheat' ? '/anticheat' : '/reports'}${search({ case: Number(row.id), shard: row.shardId ?? pageShard() })}`, `${say('people.case', { id: String(row.id) })}`);
   const caseState = (row) => statusChip(row.decision ? named('safety.decision', row.decision) : named('safety.status', row.status), row.status === 'open' ? 'warn' : '');
 
   /** Choices above a list. They stay in the address, for links and the way back. */
@@ -33,12 +33,13 @@
       const { status, mine, accused } = bar.read(form);
       return pagedList($('[data-list]', root), {
         label: t('safety.queue'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/cases${search({ status: status === 'all' ? '' : status, accusedId: accused, assignedTo: mine ? ownId : '', beforeId: from, limit })}`)).cases,
+        at: (row) => row.lastReportedAtUnix,
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/cases${search({ status: status === 'all' ? '' : status, accusedId: accused, assignedTo: mine ? ownId : '', beforeId: from, limit })}`, { headers }), 'cases'),
         draw: (rows) => dataTable({
           caption: t('safety.queue'), rows, empty: t('safety.queue.none'), columns: [
             { label: t('safety.case'), html: caseLink },
             { label: t('safety.about'), value: (row) => named('safety.kind', row.subjectKind) },
-            { label: t('safety.accused'), html: (row) => player(row.accusedId, row.accusedName) },
+            { label: t('safety.accused'), html: (row) => player(row.accusedId, row.accusedName, row.shardId) },
             { label: t('safety.reports'), value: (row) => formatNumber(row.reports), number: true },
             { label: t('safety.last_report'), html: (row) => time(row.lastReportedAtUnix) },
             { label: t('safety.assigned'), html: (row) => row.assignedTo ? staff(row.assignedTo) : say('safety.nobody') },
@@ -73,7 +74,7 @@
   function caseActions(row, load) {
     const about = `${say('people.case', { id: String(row.id) })} &middot; ${player(row.accusedId, row.accusedName)}`;
     const assign = async (staffId, text) => {
-      await staffApi(`/api/admin/cases/${row.id}/assign`, { method: 'POST', body: jsonBody({ commandId: crypto.randomUUID(), staffId }) });
+      await rowApi(`/api/admin/cases/${row.id}/assign`, { method: 'POST', body: jsonBody({ commandId: crypto.randomUUID(), staffId }) });
       done(text);
       await load();
     };
@@ -123,7 +124,7 @@
     async function load() {
       loading(root, t('safety.case.loading'));
       let row;
-      try { [row] = await Promise.all([staffApi(`/api/admin/cases/${id}`), knowMyself()]); }
+      try { [row] = await Promise.all([rowApi(`/api/admin/cases/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       if (row.subjectKind === 'anticheat') return window.location.replace(`${apiPrefix}/anticheat?case=${id}`);
       const isMessage = ['private_message', 'alliance_circular'].includes(row.subjectKind);
@@ -143,7 +144,7 @@
         'open-talk': async () => {
           const answer = await act({
             title: t(isMessage ? 'safety.messages.open' : 'safety.chat.open'), target: `${say('people.case', { id: String(row.id) })} &middot; ${player(row.accusedId, row.accusedName)}`, effect: t('safety.messages.recorded'), confirm: t('safety.open'), tone: '',
-            send: ({ reason }) => staffApi(`/api/admin/cases/${id}/${isMessage ? 'messages' : 'chat'}`, { method: 'POST', body: jsonBody({ reason }) })
+            send: ({ reason }) => rowApi(`/api/admin/cases/${id}/${isMessage ? 'messages' : 'chat'}`, { method: 'POST', body: jsonBody({ reason }) })
           });
           if (!answer) return;
           if (isChat) { opened = answer.lines; return showLines(opened); }
@@ -179,7 +180,7 @@
       const { universe, channel, author } = bar.read(form);
       return pagedList(list, {
         label: t('safety.chat.log'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/chat${search({ universeId: universe, channel, authorId: author, text: form.elements.text.value.trim(), beforeId: from, limit })}`)).lines,
+        load: async ({ from, limit }) => (await staffApi(`/api/admin/chat${search({ universeId: universe, channel, authorId: author, text: form.elements.text.value.trim(), beforeId: from, limit })}`, { headers: { 'X-Universus-Universe': universe } })).lines,
         draw: (rows) => rows.length ? chatLines(rows) : emptyState(t('safety.chat.none'))
       });
     };

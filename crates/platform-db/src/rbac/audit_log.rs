@@ -8,7 +8,7 @@ use tokio_postgres::GenericClient;
 
 use super::action::StaffActor;
 use super::{StaffError, StaffScope};
-use crate::{Database, StaffSessionState, STAFF_VIEW_PREFIX};
+use crate::{older_than, Database, StaffSessionState, STAFF_VIEW_PREFIX};
 
 /// How long a refused caller may wait for the entry.
 const NOTE_LIMIT: Duration = Duration::from_secs(5);
@@ -479,6 +479,7 @@ impl Database {
         let client = self.pool.get().await?;
         let rows = client
             .query(
+                &format!(
                 "SELECT log.id, unix_seconds(log.occurred_at) AS occurred_at_unix,
                         log.source, log.actor_user_id, users.username::TEXT AS actor_name,
                         users.universe_id AS actor_universe_id,
@@ -502,10 +503,12 @@ impl Database {
                    AND ($5::TEXT IS NULL OR log.target_id = $5)
                    AND ($6::BIGINT IS NULL OR log.occurred_at >= to_timestamp($6::BIGINT))
                    AND ($7::BIGINT IS NULL OR log.occurred_at < to_timestamp($7::BIGINT))
-                   AND ($8::BIGINT IS NULL OR log.id < $8)
+                   AND {}
                    AND ($10::TEXT IS NULL OR shown.result = $10)
-                 ORDER BY log.id DESC
+                 ORDER BY log.occurred_at DESC, log.id DESC
                  LIMIT $9",
+                older_than("staff_audit_log", "log.", "occurred_at", "$8::BIGINT")
+                ),
                 &[
                     &universes,
                     &filter.actor_user_id,

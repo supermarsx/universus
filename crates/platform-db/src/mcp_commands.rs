@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use crate::{Database, StaffError};
+use crate::{older_than, Database, StaffError};
 
 /// A command that still runs after this long was cut off.
 const CUT_OFF_SECONDS: i32 = 60;
@@ -201,11 +201,14 @@ impl Database {
             .get()
             .await?
             .query(
-                "SELECT id, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at, client, tool,
-                        arguments, state
-                 FROM mcp_commands
-                 WHERE user_id = $1 AND ($2::BIGINT IS NULL OR id < $2)
-                 ORDER BY id DESC LIMIT $3",
+                &format!(
+                    "SELECT id, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at, client, tool,
+                            arguments, state
+                     FROM mcp_commands
+                     WHERE user_id = $1 AND {}
+                     ORDER BY mcp_commands.created_at DESC, id DESC LIMIT $3",
+                    older_than("mcp_commands", "", "created_at", "$2::BIGINT")
+                ),
                 &[&user_id, &before_id, &limit],
             )
             .await?

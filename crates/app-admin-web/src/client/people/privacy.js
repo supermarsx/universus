@@ -27,11 +27,12 @@
       const { status, type, user } = bar.read(form);
       return Promise.all([pagedList($('[data-list]', root), {
         label: t('privacy.requests'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/privacy/requests${search({ status, requestType: type, userId: user, beforeRequestId: from, limit })}`)).requests,
+        at: (row) => row.requestedAtUnix,
+        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/privacy/requests${search({ status, requestType: type, userId: user, beforeRequestId: from, limit })}`, { headers }), 'requests'),
         draw: (rows) => dataTable({
           caption: t('privacy.requests'), rows, empty: t('privacy.none'), columns: [
-            { label: t('privacy.request'), html: (row) => pageLink(`/privacy?request=${Number(row.id)}`, `${escapeHtml(named('privacy.type', row.requestType))} ${escapeHtml(String(row.id))}`) },
-            { label: t('people.name'), html: (row) => player(row.userId) },
+            { label: t('privacy.request'), html: (row) => pageLink(`/privacy${search({ request: Number(row.id), shard: row.shardId })}`, `${escapeHtml(named('privacy.type', row.requestType))} ${escapeHtml(String(row.id))}`) },
+            { label: t('people.name'), html: (row) => player(row.userId, '', row.shardId) },
             { label: t('privacy.asked'), html: (row) => time(row.requestedAtUnix) },
             { label: t('privacy.due'), html: dueDate },
             { label: t('privacy.cooling_until'), html: (row) => time(row.coolingOffUntilUnix) },
@@ -51,7 +52,7 @@
     const again = () => showRestriction(target, userId);
     loading(target, t('privacy.restriction'));
     let row;
-    try { row = await staffApi(`/api/admin/privacy/restrictions/${userId}`); }
+    try { row = await rowApi(`/api/admin/privacy/restrictions/${userId}`); }
     catch (error) { return failure(target, error, again); }
     target.innerHTML = section(t('privacy.restriction'), `<p>${player(userId)} ${statusChip(t(row.active ? 'privacy.restriction.on' : 'privacy.restriction.off'), row.active ? 'warn' : '')} ${row.active ? time(row.restrictedAtUnix) : ''}</p>${row.active && !row.releaseAllowed ? `<p class="callout">${say('privacy.restriction.kept')}</p>` : ''}
       ${codeEntries(row.events.map((item) => `<li>${escapeHtml(named('privacy.event', item.action))} &middot; ${escapeHtml(named('privacy.reason', item.reasonCode))}<p class="field-hint">${item.actorType === 'admin' ? staff(item.actorUserId) : escapeHtml(pretty(item.actorType))} &middot; ${time(item.createdAtUnix)}</p></li>`))}`,
@@ -60,7 +61,7 @@
       'release-restriction': async () => {
         if (!await act({
           title: t('privacy.restriction.release'), target: player(userId), effect: t('privacy.restriction.effect'), confirm: t('privacy.restriction.release'), reason: false, fields: [reasonList('release_restriction')],
-          send: ({ values }) => staffApi(`/api/admin/privacy/restrictions/${userId}/release`, { method: 'POST', body: jsonBody({ reasonCode: values.code.value }) })
+          send: ({ values }) => rowApi(`/api/admin/privacy/restrictions/${userId}/release`, { method: 'POST', body: jsonBody({ reasonCode: values.code.value }) })
         })) return;
         done(t('privacy.restriction.released'));
         await again();
@@ -88,7 +89,7 @@
     async function load() {
       loading(root, t('privacy.loading'));
       let answer;
-      try { [answer] = await Promise.all([staffApi(`/api/admin/privacy/requests/${id}`), knowMyself()]); }
+      try { [answer] = await Promise.all([rowApi(`/api/admin/privacy/requests/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const { request, timeline, decisions, executions } = answer;
       const approval = approvalState(request, decisions);
@@ -114,7 +115,7 @@
           title: t(`privacy.${decision}.title`), target: `${escapeHtml(named('privacy.type', request.requestType))} ${escapeHtml(String(request.id))} &middot; ${player(request.userId)}`,
           effect: decision === 'approve' ? approval.text : t(`privacy.${decision}.effect`), confirm: t(`privacy.${decision}.confirm`), tone: erases || decision === 'reject' ? 'danger' : '', reason: false, fields: [reasonList(decision)],
           // The version makes a second click, or a decision of somebody else, a conflict.
-          send: ({ values }) => staffApi(`/api/admin/privacy/requests/${id}/decisions`, { method: 'POST', body: jsonBody({ decision, reasonCode: values.code.value, expectedVersion: request.version }) })
+          send: ({ values }) => rowApi(`/api/admin/privacy/requests/${id}/decisions`, { method: 'POST', body: jsonBody({ decision, reasonCode: values.code.value, expectedVersion: request.version }) })
         })) return;
         done(t('privacy.decided'));
         await load();

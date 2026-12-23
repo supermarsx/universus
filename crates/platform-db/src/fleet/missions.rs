@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::types::{parse_optional_i32, FleetMissionEventRow, FleetMissionRow};
-use crate::{Database, DbResult};
+use crate::{older_than, Database, DbResult};
 
 impl Database {
     pub async fn fleet_repository_ready(&self) -> DbResult<()> {
@@ -76,9 +76,10 @@ impl Database {
                 &format!(
                     "{} WHERE universe_id = $1 AND user_id = $2
                        AND status IN ('completed', 'destroyed')
-                       AND ($3::INTEGER IS NULL OR id < $3)
-                     ORDER BY fleets.id DESC LIMIT $4",
-                    fleet_select_sql()
+                       AND {older}
+                     ORDER BY fleets.departed_at DESC, fleets.id DESC LIMIT $4",
+                    fleet_select_sql(),
+                    older = older_than("fleets", "fleets.", "departed_at", "$3::INTEGER")
                 ),
                 &[&universe_id, &user_id, &before, &limit],
             )

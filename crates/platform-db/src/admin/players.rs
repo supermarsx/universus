@@ -174,9 +174,9 @@ impl Database {
         let mut lists = Vec::new();
         for sql in [
             "SELECT to_jsonb(planets) - ARRAY['user_id', 'visual_seed'] AS entry
-             FROM planets WHERE user_id = $1 ORDER BY id",
+             FROM planets WHERE user_id = $1 ORDER BY created_at, id",
             "SELECT to_jsonb(moons) - 'user_id' AS entry
-             FROM moons WHERE user_id = $1 AND destroyed_at IS NULL ORDER BY id",
+             FROM moons WHERE user_id = $1 AND destroyed_at IS NULL ORDER BY created_at, id",
             "SELECT jsonb_build_object(
                 'banId', id, 'reason', reason, 'by', suspended_by, 'rule', rule_key,
                 'ruleVersion', rule_version, 'evidence', evidence, 'caseId', case_id,
@@ -185,17 +185,19 @@ impl Database {
                 'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT,
                 'endedAtUnix', EXTRACT(EPOCH FROM lifted_at)::BIGINT,
                 'endedBy', ended_by, 'liftedBy', lifted_by, 'liftReason', lift_reason) AS entry
-             FROM account_suspensions WHERE user_id = $1 ORDER BY id DESC",
+             FROM account_suspensions WHERE user_id = $1 ORDER BY suspended_at DESC, id DESC",
             "SELECT jsonb_build_object(
                 'warningId', id, 'reason', reason, 'by', blocked_by, 'caseId', case_id,
                 'atUnix', EXTRACT(EPOCH FROM start_time)::BIGINT) AS entry
-             FROM user_blocks WHERE user_id = $1 AND block_type = 'warning' ORDER BY id DESC",
+             FROM user_blocks WHERE user_id = $1 AND block_type = 'warning'
+             ORDER BY start_time DESC NULLS LAST, id DESC",
             "SELECT jsonb_build_object(
                 'channelId', channel_id, 'reason', reason, 'by', restricted_by,
                 'endsAtUnix', EXTRACT(EPOCH FROM expires_at)::BIGINT) AS entry
              FROM chat_restrictions
              WHERE user_id = $1 AND restriction_type = 'mute'
-               AND (expires_at IS NULL OR expires_at > now()) ORDER BY id DESC",
+               AND (expires_at IS NULL OR expires_at > now())
+             ORDER BY created_at DESC NULLS LAST, id DESC",
             "SELECT jsonb_build_object(
                 'kind', orders.kind, 'orderId', orders.id, 'planetId', orders.planet_id,
                 'item', orders.item, 'status', orders.status,
@@ -233,7 +235,7 @@ impl Database {
                 'caseId', id, 'subjectKind', subject_kind, 'status', status,
                 'decision', decision,
                 'openedAtUnix', EXTRACT(EPOCH FROM opened_at)::BIGINT) AS entry
-             FROM moderation_cases WHERE accused_id = $1 ORDER BY id DESC",
+             FROM moderation_cases WHERE accused_id = $1 ORDER BY opened_at DESC, id DESC",
         ] {
             let rows = transaction.query(sql, &[&user_id]).await?;
             lists.push(
@@ -297,7 +299,8 @@ impl Database {
                         'entryId', id, 'amount', amount, 'balanceAfter', balance_after,
                         'kind', kind, 'reason', reason, 'by', staff_id,
                         'atUnix', EXTRACT(EPOCH FROM created_at)::BIGINT) AS entry
-                     FROM dark_matter_ledger WHERE user_id = $1 ORDER BY id DESC LIMIT 100",
+                     FROM dark_matter_ledger WHERE user_id = $1
+                     ORDER BY created_at DESC, id DESC LIMIT 100",
                     &[&user_id],
                 )
                 .await?;
