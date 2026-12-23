@@ -180,6 +180,7 @@
   "account.notify.type.system_announcement": "Novità dai gestori",
   "account.notify.type.security_notice": "Sicurezza del tuo account",
   "account.notify.type.privacy_notice": "Le tue richieste sulla privacy",
+  "account.notify.type.verification_reminder": "Promemoria per confermare il tuo indirizzo",
   "account.notify.type.universe_merged": "Una fusione di universi",
   "account.notify.type.staff_action": "Lo staff è intervenuto sul tuo account",
   "account.notify.type.private_message": "Messaggi di altri giocatori",

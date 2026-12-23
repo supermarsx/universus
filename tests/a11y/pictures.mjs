@@ -68,7 +68,15 @@ export async function pictures() {
     const [width, height, mobile] = SIZES[size];
     await page.size(width, height, mobile);
     await page.cdp('Network.setCookie', { name: 'universus_lang', value: language, url: GAME });
+    // Signed in, the site would go back to the language of the account.
+    await page.js(`(()=>{try{sessionStorage.setItem('universus.language-synced',${JSON.stringify(language)})}catch{}return 1})()`);
     await page.go(GAME + address);
+    // The gateway limits requests, and this walk is faster than any player.
+    for (let turn = 0; await page.js("!!document.querySelector('.error-page,.error-state')"); turn += 1) {
+      if (turn === 5) throw Error(`the page does not open: ${await page.text()}`);
+      await sleep(15000);
+      await page.go(GAME + address);
+    }
     if (await page.js('document.documentElement.lang') !== language) throw Error(`the page is not in ${language}`);
     await page.js(`(()=>{const s=new CSSStyleSheet();s.replaceSync(${JSON.stringify(STILL)});document.adoptedStyleSheets=[s];document.activeElement?.blur();return 1})()`);
     await page.js('document.fonts.ready.then(()=>1)');

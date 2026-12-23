@@ -179,6 +179,7 @@
   "account.notify.type.system_announcement": "Neuigkeiten von den Betreibern",
   "account.notify.type.security_notice": "Sicherheit deines Kontos",
   "account.notify.type.privacy_notice": "Deine Datenschutzanträge",
+  "account.notify.type.verification_reminder": "Erinnerung, deine Adresse zu bestätigen",
   "account.notify.type.universe_merged": "Eine Zusammenlegung von Universen",
   "account.notify.type.staff_action": "Das Team hat etwas an deinem Konto getan",
   "account.notify.type.private_message": "Nachrichten von Spielern",

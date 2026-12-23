@@ -180,6 +180,7 @@
   "account.notify.type.system_announcement": "Novidades dos operadores",
   "account.notify.type.security_notice": "Segurança da tua conta",
   "account.notify.type.privacy_notice": "Os teus pedidos de privacidade",
+  "account.notify.type.verification_reminder": "Lembrete para confirmares o teu endereço",
   "account.notify.type.universe_merged": "Uma fusão de universos",
   "account.notify.type.staff_action": "A equipa fez algo com a tua conta",
   "account.notify.type.private_message": "Mensagens de jogadores",

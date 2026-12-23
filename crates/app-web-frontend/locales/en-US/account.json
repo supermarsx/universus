@@ -179,6 +179,7 @@
   "account.notify.type.system_announcement": "News from the operators",
   "account.notify.type.security_notice": "Security of your account",
   "account.notify.type.privacy_notice": "Your privacy requests",
+  "account.notify.type.verification_reminder": "Reminder to confirm your address",
   "account.notify.type.universe_merged": "A merge of universes",
   "account.notify.type.staff_action": "The staff did something with your account",
   "account.notify.type.private_message": "Messages from players",

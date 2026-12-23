@@ -180,6 +180,7 @@
   "account.notify.type.system_announcement": "Annonces des exploitants",
   "account.notify.type.security_notice": "Sécurité de votre compte",
   "account.notify.type.privacy_notice": "Vos demandes de confidentialité",
+  "account.notify.type.verification_reminder": "Rappel\u00a0: confirmez votre adresse",
   "account.notify.type.universe_merged": "Une fusion d’univers",
   "account.notify.type.staff_action": "L’équipe est intervenue sur votre compte",
   "account.notify.type.private_message": "Messages de joueurs",
