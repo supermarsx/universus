@@ -229,12 +229,12 @@
   // --- States of a view -----------------------------------------------------
 
   /** Enough to find the focused control again after its view was rewritten. */
-  function describeFocus(target) {
-    const node = document.activeElement;
+  function describeFocus(target, node = document.activeElement) {
     if (!node || node === target || !target.contains(node)) return null;
     if (node.id) return { selector: `#${CSS.escape(node.id)}`, index: 0 };
     let selector = node.tagName.toLowerCase();
     if (node.name) selector += `[name="${CSS.escape(node.name)}"]`;
+    if (node.type === 'radio') selector += `[value="${CSS.escape(node.value)}"]`;
     Object.entries(node.dataset).filter(([name]) => name !== 'pending').forEach(([name, value]) => {
       const attribute = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
       selector += `[data-${attribute}="${CSS.escape(value)}"]`;
@@ -256,12 +256,64 @@
   }
 
   /**
+   * The old form stays usable while its view is loaded again, so what is typed
+   * or chosen in the meantime has to go on in the new one. Fields without a
+   * button to send them save at once, and are left alone.
+   */
+  function keepTyping(target) {
+    const kept = target._typing ||= { loads: 0, fields: new Map() };
+    kept.loads += 1;
+    if (kept.loads > 1) return;
+    kept.note = ({ target: field }) => {
+      if (field.name === 'planetId' || field.type === 'file' || !field.form || !$('[type="submit"]', field.form)) return;
+      const { selector, index } = describeFocus(target, field);
+      const key = field.type === 'radio' ? `radio ${field.name}` : `${selector} ${index}`;
+      kept.fields.delete(key);
+      kept.fields.set(key, { selector, index, field });
+    };
+    kept.sent = () => { kept.last = [...kept.fields]; kept.fields.clear(); };
+    kept.back = () => { (kept.last || []).forEach(([key, value]) => kept.fields.set(key, value)); };
+    kept.moved = () => { target._focus = describeFocus(target); };
+    target.addEventListener('input', kept.note);
+    target.addEventListener('submit', kept.sent, { capture: true });
+    target.addEventListener('universus:refused', kept.back);
+    target.addEventListener('focusin', kept.moved);
+  }
+
+  function stopTyping(target) {
+    const kept = target._typing;
+    if (!kept) return;
+    kept.loads -= 1;
+    const typed = [...kept.fields.values()];
+    if (kept.loads < 1) {
+      target.removeEventListener('input', kept.note);
+      target.removeEventListener('submit', kept.sent, { capture: true });
+      target.removeEventListener('universus:refused', kept.back);
+      target.removeEventListener('focusin', kept.moved);
+      delete target._typing;
+    }
+    // After the view has wired its new form.
+    if (typed.length) queueMicrotask(() => typed.forEach(({ selector, index, field: old }) => {
+      const field = $$(selector, target)[index];
+      if (!field || field === old || field.disabled) return;
+      if (['checkbox', 'radio'].includes(old.type)) field.checked = old.checked;
+      else if (field.tagName !== 'SELECT' || [...field.options].some((option) => option.value === old.value)) field.value = old.value;
+      else return;
+      ['input', 'change'].forEach((type) => field.dispatchEvent(new Event(type, { bubbles: true })));
+    }));
+  }
+
+  /** Tells the page that a form still waits for the player. */
+  const formRefused = (node) => node.dispatchEvent?.(new Event('universus:refused', { bubbles: true }));
+
+  /**
    * Starts loading a view. The first time it shows `label`; after that the old
    * contents stay until the new ones are there, so nothing jumps.
    */
   function loading(target, label) {
     if (!target) return;
     target._focus ||= describeFocus(target);
+    keepTyping(target);
     target.setAttribute('aria-busy', 'true');
     // A message about a finished order would vanish with its form.
     $$('.form-feedback[role="status"], .inline-result[role="status"]', target).forEach((node) => {
@@ -278,12 +330,14 @@
     target.dataset.loaded = 'true';
     target.setAttribute('aria-busy', 'false');
     restoreFocus(target);
+    stopTyping(target);
   }
 
   function failure(target, error, retry) {
     if (!target) return;
     target.setAttribute('aria-busy', 'false');
     delete target.dataset.loaded;
+    stopTyping(target);
     if (error?.status === 501) {
       target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(t('shell.error.not_built'))}</div>`;
       return restoreFocus(target);
@@ -305,6 +359,7 @@
     if (!node) return;
     node.textContent = message;
     node.classList.toggle('is-error', isError);
+    if (isError) formRefused(form);
   }
 
   /** Runs `task` once however often the button is pressed meanwhile. */

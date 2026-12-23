@@ -191,7 +191,10 @@
   function fieldError(input, message) {
     const node = document.getElementById(`${input.id}-error`);
     input.toggleAttribute('aria-invalid', false);
-    if (message) input.setAttribute('aria-invalid', 'true');
+    if (message) {
+      input.setAttribute('aria-invalid', 'true');
+      formRefused(input);
+    }
     if (node) { node.textContent = message || ''; node.hidden = !message; }
   }
 

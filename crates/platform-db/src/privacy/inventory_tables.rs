@@ -354,10 +354,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .staff(&["placed_by", "released_by"])
         .personal(&["reason", "release_reason"])
         .rows("legalHolds", MINE, &["placed_by", "released_by", "reason", "release_reason"])
-        .erase(&[Erase::Change(
-            "reason = '(erased account)',
-             release_reason = CASE WHEN release_reason IS NOT NULL THEN '(erased account)' END",
-            MINE,
+        .erase(&[Erase::BuiltIn(
+            "The database takes the texts out when the account is emptied (step 279).",
         )])
         .months_if(Category::PrivacyEvidence, "released_at", "released_at IS NOT NULL"),
     table("privacy_restriction_events", "That the use of the data was restricted.")

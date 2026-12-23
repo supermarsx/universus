@@ -480,7 +480,10 @@ impl Database {
         let transaction = action.transaction();
         // Two changes at once follow each other.
         transaction
-            .batch_execute("LOCK TABLE retention_settings IN SHARE ROW EXCLUSIVE MODE")
+            .query_one(
+                "SELECT pg_advisory_xact_lock(hashtext('retention_settings'))",
+                &[],
+            )
             .await?;
         let before: Option<i32> = transaction
             .query_one("SELECT retention_months($1)", &[&category.code()])
@@ -537,7 +540,10 @@ impl Database {
         .await?;
         let transaction = action.transaction();
         transaction
-            .batch_execute("LOCK TABLE retention_approvals IN SHARE ROW EXCLUSIVE MODE")
+            .query_one(
+                "SELECT pg_advisory_xact_lock(hashtext('retention_approvals'))",
+                &[],
+            )
             .await?;
         let inserted = transaction
             .execute(
@@ -654,6 +660,13 @@ async fn remove_rows(
             )
             .await?
             .get::<_, i64>(0) as u64),
+        "mcp_approvals" | "privacy_legal_holds" => Ok(transaction
+            .query_one(
+                "SELECT retention_forget_evidence($1, $2)",
+                &[&rule.table, &(size as i32)],
+            )
+            .await?
+            .get::<_, i64>(0) as u64),
         "gdpr_requests" => remove_requests(transaction, rule, size).await,
         _ => transaction.execute(&rule.remove_sql(), &[&size]).await,
     }
@@ -696,9 +709,11 @@ async fn remove_requests(
             )
             .await?;
     }
-    transaction
-        .execute("DELETE FROM gdpr_requests WHERE id = ANY ($1)", &[&ids])
-        .await
+    let removed: i64 = transaction
+        .query_one("SELECT retention_forget_requests($1)", &[&ids])
+        .await?
+        .get(0);
+    Ok(removed as u64)
 }
 
 fn setting_of(category: Category) -> &'static str {

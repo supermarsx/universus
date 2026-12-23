@@ -19,6 +19,8 @@ ad_settings SIUD
 ad_views SIUD
 ad_views_today SIUD
 admin_audit_log SI
+# This, admin_audit_log and security_audit_logs: D only through
+# retention_forget_records. An erasure changes them by a trigger, or by U.
 admin_audit_logs SI
 admin_notifications SIUD
 admin_player_tags SIUD
@@ -139,7 +141,9 @@ galaxy_seeds SIUD
 game_events SIUD
 game_settings SIUD
 gameplay_modifiers SIUD
-gdpr_requests SIUD
+# U: its state, and a trigger allows only the next one. D: only through
+# retention_forget_requests, when closed, past its date and not held.
+gdpr_requests SIU
 generated_bots SIUD
 hall_of_fame SIUD
 household_declarations SIUD
@@ -154,7 +158,9 @@ matrix_levels SIUD
 matrix_progress SIUD
 matrix_sources SIUD
 matrix_theme_progress SIUD
-mcp_approvals SIUD
+# What staff decided for an assistant. U: decided once, a trigger refuses all else.
+# D: only through retention_forget_evidence.
+mcp_approvals SIU
 mcp_calls SIUD
 mcp_clients SIUD
 mcp_commands SIUD
@@ -207,6 +213,8 @@ premium_feature_usage SIUD
 premium_gifts SIUD
 premium_items SIUD
 premium_purchases SIUD
+# This and the other events of privacy requests, restrictions and consents: a
+# trigger refuses every U, and every D before the period is over.
 privacy_admin_decisions SIUD
 privacy_communication_preference_events SIUD
 privacy_communication_preferences SIUD
@@ -216,7 +224,9 @@ privacy_correction_executions SIUD
 privacy_erasure_executions SIUD
 privacy_execution_events SIUD
 privacy_export_artifacts SIUD
-privacy_legal_holds SIUD
+# Why the data of an account stays. U: reviewed, and released once, by a trigger.
+# D: only through retention_forget_evidence.
+privacy_legal_holds SIU
 privacy_outbox SIUD
 privacy_request_events SIUD
 privacy_restriction_events SIUD
@@ -233,10 +243,13 @@ ranking_changes SIUD
 research SIUD
 research_queue SIUD
 resource_distribution_patterns SIUD
-retention_approvals SIUD
+# Who allowed the daily deletion. The one row stays as long as the deletion runs.
+retention_approvals SI
 retention_run_counts SIUD
+# Work in progress of the deletion, not evidence. Old runs go like other records.
 retention_runs SIUD
-retention_settings SIUD
+# Who changed a period, and why. The latest row of a category applies.
+retention_settings SI
 rewards SIUD
 rip_attack SIUD
 rip_destroy_requests SIUD

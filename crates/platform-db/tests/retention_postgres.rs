@@ -404,3 +404,48 @@ async fn a_million_old_rows_do_not_hold_up_a_fleet() {
     assert!(flights >= 20, "{flights}");
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
 }
+
+/// A service can say that it is the deletion job, so the guards of the evidence
+/// look at every row themselves.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_service_rewrites_or_removes_new_evidence() {
+    let (_db, database, client) = site().await;
+    drop(database);
+    let faults = fill_with(&client, FRESH, FRESH + 1, 900_000, false).await;
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    client
+        .batch_execute(
+            "SET session_replication_role = DEFAULT; SET app.retention = 'on';
+             SET app.communication_retention_cleanup = 'enabled'; SET ROLE universus_app",
+        )
+        .await
+        .unwrap();
+    for (table, column) in [
+        ("privacy_admin_decisions", "decision"),
+        ("privacy_request_events", "event_type"),
+        ("privacy_execution_events", "action"),
+        ("privacy_correction_executions", "user_id"),
+        ("privacy_erasure_executions", "user_id"),
+        ("privacy_restriction_events", "action"),
+        ("privacy_consent_events", "user_id"),
+        ("privacy_communication_preference_events", "user_id"),
+        ("communication_outbox_events", "event_type"),
+        ("communication_control_events", "action"),
+        ("staff_audit_log", "action"),
+        ("dark_matter_ledger", "amount"),
+    ] {
+        assert!(
+            number(&client, &format!("SELECT count(*) FROM {table}")).await > 0,
+            "{table} is empty"
+        );
+        for statement in [
+            format!("UPDATE {table} SET {column} = {column}"),
+            format!("DELETE FROM {table}"),
+        ] {
+            client
+                .batch_execute(&statement)
+                .await
+                .expect_err(&statement);
+        }
+    }
+}

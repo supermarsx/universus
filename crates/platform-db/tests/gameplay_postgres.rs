@@ -2494,6 +2494,12 @@ async fn modifiers_feed_the_displayed_rate_and_the_credited_amount() {
     assert!((after as f64 - (30.0 + mine / 10.0)).abs() <= 1.0);
 }
 
+/// What can be left of `seconds` of which up to `passed` are over by the clock of
+/// the machine, however slow it is.
+fn left_of(seconds: i64, passed: std::time::Duration) -> std::ops::RangeInclusive<i64> {
+    seconds - passed.as_secs() as i64 - 1..=seconds
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn buildings_wait_for_each_other_up_to_the_saved_limit() {
     let db = TestDatabase::create().await;
@@ -2501,14 +2507,14 @@ async fn buildings_wait_for_each_other_up_to_the_saved_limit() {
     let database = db.database();
     let player = rich_player(&db, &client, "Planner").await;
     set_setting(&client, "buildings.max_queue_size", "3").await;
+    let ordered = std::time::Instant::now();
     let first = player.build(&database, "metal_mine", 1, 100).await.unwrap();
     let second = player.build(&database, "metal_mine", 2, 200).await.unwrap();
+    let possible = left_of(300, ordered.elapsed());
     player.build(&database, "shipyard", 1, 50).await.unwrap();
     assert_eq!(first.status, "queued");
-    assert_eq!(
-        (second.status.as_str(), second.finishes_in_seconds),
-        ("waiting", 300)
-    );
+    assert_eq!(second.status, "waiting");
+    assert!(possible.contains(&second.finishes_in_seconds), "{second:?}");
     assert_conflict(
         player.build(&database, "crystal_mine", 1, 1).await,
         "at most 3 orders",
@@ -2521,6 +2527,7 @@ async fn buildings_wait_for_each_other_up_to_the_saved_limit() {
     // Without level 1 there is no level 2, which was not paid yet. The shipyard
     // starts and is paid now.
     assert_eq!(player.planet(&database).await.metal, RICH - 60);
+    let shipyard_starts = std::time::Instant::now();
     let cancelled = database
         .gameplay_cancel_order(
             GameplayCompletionKind::Building,
@@ -2554,7 +2561,8 @@ async fn buildings_wait_for_each_other_up_to_the_saved_limit() {
     assert_eq!((result.buildings, result.failed), (2, 0));
     let queue = player.building_queue(&database).await;
     assert_eq!(queue[0].1, 2);
-    assert!((185..=190).contains(&queue[0].3), "{queue:?}");
+    let possible = left_of(190, shipyard_starts.elapsed());
+    assert!(possible.contains(&queue[0].3), "{queue:?}");
 }
 
 /// A waiting level whose predecessor fails for good is refunded with it.
@@ -2674,6 +2682,7 @@ async fn in_vacation_everything_stands_still() {
         )
         .await
         .unwrap();
+    let ordered = std::time::Instant::now();
     player
         .build(&database, "robotics_factory", 1, 100)
         .await
@@ -2690,6 +2699,7 @@ async fn in_vacation_everything_stands_still() {
     let_time_pass(&client, 40.0).await;
 
     start_vacation(&database, &player).await;
+    let worked = ordered.elapsed();
     assert_eq!(
         database.gameplay_start_vacation(&player.user).await,
         Err(GameplayVacationError::AlreadyActive)
@@ -2712,7 +2722,7 @@ async fn in_vacation_everything_stands_still() {
     let queue = player.building_queue(&database).await;
     assert!(queue.iter().all(|order| order.2 == "paused"), "{queue:?}");
     assert!(
-        (58..=60).contains(&queue[0].3) && (358..=360).contains(&queue[1].3),
+        left_of(60, worked).contains(&queue[0].3) && left_of(360, worked).contains(&queue[1].3),
         "{queue:?}"
     );
 
@@ -2748,6 +2758,7 @@ async fn in_vacation_everything_stands_still() {
         );
     }
     let_time_pass(&client, 61.0).await;
+    let goes_on = std::time::Instant::now();
     let ended = database.gameplay_end_vacation(&player.user).await.unwrap();
     assert!(!ended.active);
     assert_eq!(ended.started_at, None);
@@ -2758,8 +2769,9 @@ async fn in_vacation_everything_stands_still() {
         (queue[0].2.as_str(), queue[1].2.as_str()),
         ("queued", "waiting")
     );
+    let worked = worked + goes_on.elapsed();
     assert!(
-        (57..=60).contains(&queue[0].3) && (357..=360).contains(&queue[1].3),
+        left_of(60, worked).contains(&queue[0].3) && left_of(360, worked).contains(&queue[1].3),
         "{queue:?}"
     );
     // Two of the four launchers were due 160 seconds after the vacation.

@@ -190,3 +190,144 @@ async fn a_service_can_only_have_old_records_deleted() {
         );
     }
 }
+
+/// ADM-016: what staff saw is what they approve, and a decision or a release
+/// is made once. The functions for old records do not reach new ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn decisions_and_holds_only_go_one_step_forward() {
+    let db = TestDatabase::create().await;
+    let owner = db.client().await;
+    owner
+        .batch_execute(
+            "INSERT INTO users (id, universe_id, username, email, password_hash)
+             SELECT id, 1, 'Person' || id, id || '@example.test', '!test!'
+             FROM generate_series(601, 604) AS id",
+        )
+        .await
+        .unwrap();
+    let service = db.client().await;
+    service
+        .batch_execute(
+            "SET ROLE universus_app;
+             INSERT INTO mcp_approvals (universe_id, user_id, tool, permission, command_id, arguments)
+             VALUES (1, 601, 'ban_player', 'users:ban', 'command-1', '{\"id\": 604}');
+             INSERT INTO privacy_legal_holds (universe_id, user_id, reason, review_on, placed_by)
+             VALUES (1, 604, 'A court asked for it', CURRENT_DATE + 30, 601)",
+        )
+        .await
+        .unwrap();
+    let refused = |statement: String| {
+        let service = &service;
+        async move {
+            let error = service
+                .batch_execute(&statement)
+                .await
+                .expect_err(&statement);
+            assert_eq!(
+                error.code(),
+                Some(&SqlState::INSUFFICIENT_PRIVILEGE),
+                "{statement}: {error:?}"
+            );
+        }
+    };
+    const ASKED: [&str; 8] = [
+        "user_id = 603",
+        "tool = 'pardon'",
+        "arguments = '{}'",
+        "permission = 'users:read'",
+        "command_id = 'command-2'",
+        "client = 'another'",
+        "expires_at = created_at + INTERVAL '14 minutes'",
+        "created_at = now() + INTERVAL '1 hour', expires_at = now() + INTERVAL '1 hour'",
+    ];
+    const HELD: [&str; 5] = [
+        "user_id = 603",
+        "reason = 'Nothing much at all'",
+        "placed_by = 602",
+        "placed_by = NULL",
+        "placed_at = now() - INTERVAL '1 year'",
+    ];
+    const DECIDE: &str =
+        "status = 'refused', decided_by = 602, decided_at = now(), decision_reason = 'No'";
+    const RELEASE: &str =
+        "released_at = now(), released_by = 602, release_reason = 'The case is closed'";
+
+    // Neither before the step, nor together with it.
+    for change in ASKED {
+        refused(format!("UPDATE mcp_approvals SET {change}")).await;
+        refused(format!("UPDATE mcp_approvals SET {DECIDE}, {change}")).await;
+    }
+    refused("UPDATE mcp_approvals SET decision_reason = 'Yes'".into()).await;
+    for change in HELD {
+        refused(format!("UPDATE privacy_legal_holds SET {change}")).await;
+        refused(format!(
+            "UPDATE privacy_legal_holds SET {RELEASE}, {change}"
+        ))
+        .await;
+    }
+    service
+        .batch_execute(&format!(
+            "UPDATE mcp_approvals SET {DECIDE};
+             UPDATE privacy_legal_holds SET review_on = CURRENT_DATE + 60;
+             UPDATE privacy_legal_holds SET {RELEASE}"
+        ))
+        .await
+        .unwrap();
+    // Nor after it, back or on to another end.
+    for change in ASKED.iter().chain(&[
+        "status = 'done'",
+        "status = 'waiting', decided_at = NULL",
+        "decided_by = 603",
+        "decided_by = NULL",
+        "decided_at = now() - INTERVAL '1 day'",
+        "decision_reason = 'Yes'",
+        "outcome = 'other'",
+        "answer = '{}'",
+    ]) {
+        refused(format!("UPDATE mcp_approvals SET {change}")).await;
+    }
+    for change in HELD.iter().chain(&[
+        "released_at = NULL, released_by = NULL, release_reason = NULL",
+        "released_at = now() - INTERVAL '2 years'",
+        "released_by = 603",
+        "release_reason = 'Another reason'",
+        "review_on = CURRENT_DATE + 90",
+        "reason = '(erased account)', release_reason = '(erased account)'",
+    ]) {
+        refused(format!("UPDATE privacy_legal_holds SET {change}")).await;
+    }
+    for statement in [
+        "DELETE FROM mcp_approvals",
+        "DELETE FROM privacy_legal_holds",
+        "DELETE FROM gdpr_requests",
+        "UPDATE retention_approvals SET reason = 'other'",
+        "DELETE FROM retention_approvals",
+        "UPDATE retention_settings SET months = 1",
+        "DELETE FROM retention_settings",
+    ] {
+        refused(statement.into()).await;
+    }
+    for table in ["mcp_approvals", "privacy_legal_holds"] {
+        let removed: i64 = service
+            .query_one("SELECT retention_forget_evidence($1, 100)", &[&table])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(removed, 0, "{table}");
+    }
+    // Staff whose account is deleted are let go of, by the key of the table.
+    owner
+        .batch_execute("DELETE FROM users WHERE id = 602")
+        .await
+        .unwrap();
+    let row = owner
+        .query_one(
+            "SELECT (SELECT status = 'refused' AND decided_by IS NULL FROM mcp_approvals),
+                    (SELECT released_at IS NOT NULL AND released_by IS NULL AND placed_by = 601
+                     FROM privacy_legal_holds)",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(row.get::<_, bool>(0) && row.get::<_, bool>(1));
+}

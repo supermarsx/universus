@@ -58,31 +58,7 @@
       notify({ id: 'stale', text: t('shell.view.changed'), action: { label: t('shell.view.refresh'), run: () => { page.edited = false; reloadView(); } } });
       return;
     }
-    reloadAround(page.root);
-  }
-
-  /**
-   * The old form stays usable until the new answers are there. What the player
-   * types in the meantime goes on in the new one.
-   */
-  async function reloadAround(root) {
-    const typed = new Map();
-    const note = ({ target }) => { if (target.id && target.name !== 'planetId') typed.set(target.id, target); };
-    const sent = () => typed.clear();
-    root.addEventListener('input', note);
-    root.addEventListener('submit', sent);
-    try { await page.view.load(root); } finally {
-      root.removeEventListener('input', note);
-      root.removeEventListener('submit', sent);
-    }
-    typed.forEach((old, fieldId) => {
-      const field = document.getElementById(fieldId);
-      if (!field || field === old || !root.contains(field)) return;
-      if (['checkbox', 'radio'].includes(old.type)) field.checked = old.checked;
-      else field.value = old.value;
-      ['input', 'change'].forEach((type) => field.dispatchEvent(new Event(type, { bubbles: true })));
-      field.focus({ preventScroll: true });
-    });
+    page.view.load(page.root);
   }
 
   /** After an event or an order: what the view itself updates, or all of it. */
@@ -106,7 +82,10 @@
     if (!view) return;
     page = { root, view, original: root.cloneNode(true), edited: false };
     root.addEventListener('input', (event) => { if (event.target.name !== 'planetId') page.edited = true; });
-    root.addEventListener('submit', () => { page.edited = false; });
+    // A form that is not accepted keeps what is in it.
+    let sent = false;
+    root.addEventListener('submit', () => { sent = page.edited; page.edited = false; }, { capture: true });
+    root.addEventListener('universus:refused', () => { page.edited ||= sent; });
     if (view.live) {
       const chosen = colony.remembered();
       if (chosen) root.dataset.selectedPlanet = chosen;
