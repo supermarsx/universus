@@ -14,6 +14,7 @@ use tokio_postgres::Client;
 /// Gone with the account, whoever the row belonged to.
 const ERASED: &[&str] = &[
     "acs_invitations",
+    "ad_views",
     "ad_views_today",
     "alliance_depot_supplies",
     "antiabuse_access",
@@ -182,7 +183,9 @@ fn offers_and_ads(universe: i64, own: i32) -> String {
          FROM promotion_codes AS code, premium_purchases AS purchase
          WHERE code.code = 'CODE-{universe}' AND purchase.command_id = 'own-{own}-xxx';
          INSERT INTO ad_views_today (user_id, campaign_id, day, shown)
-         SELECT {own}, id, current_date, 1 FROM ad_campaigns WHERE name = 'Network {universe}';"
+         SELECT {own}, id, current_date, 1 FROM ad_campaigns WHERE name = 'Network {universe}';
+         INSERT INTO ad_views (user_id, campaign_id, placement)
+         SELECT {own}, id, 'footer' FROM ad_campaigns WHERE name = 'Network {universe}';"
     )
 }
 
@@ -487,6 +490,7 @@ async fn an_erasure_reaches_the_rows_of_every_table() {
         "matrix_progress",
         "matrix_claims",
         "promotion_attempts",
+        "ad_views",
         "ad_views_today",
     ] {
         let kept = format!("SELECT COUNT(*) FROM {table} WHERE user_id = {ben}");

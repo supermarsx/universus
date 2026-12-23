@@ -185,20 +185,12 @@ async fn fleet_send_rejects_the_legacy_implicit_command_contract() {
 }
 
 #[tokio::test]
-async fn combat_simulation_refuses_an_unknown_unit_and_runs_a_known_one() {
+async fn combat_simulation_refuses_an_unknown_unit_and_never_guesses_the_settings() {
     let battle = |unit: &str| {
         json!({
-            "attacker_ships": { unit: 10 },
-            "defender_ships": { "light_fighter": 1 },
-            "defender_defenses": {},
-            "attacker_tech": {},
-            "defender_tech": {},
-            "planet_metal": 1000,
-            "planet_crystal": 1000,
-            "planet_deuterium": 1000,
-            "seed": "simulation",
-            "universe": "1",
-            "max_rounds": null
+            "attackers": [{ "units": { unit: 10 } }],
+            "defenders": [{ "units": { "light_fighter": 1 } }],
+            "stock": { "metal": 1000, "crystal": 1000, "deuterium": 1000 }
         })
     };
     let app = build_router(TEST_SERVICE_NAME);
@@ -209,7 +201,9 @@ async fn combat_simulation_refuses_an_unknown_unit_and_runs_a_known_one() {
     assert_eq!(body["success"], false);
     assert!(body["error"].as_str().unwrap().contains("time_machine"));
 
-    let fought = post_as_commander(app, "/api/combat/simulate", battle("cruiser")).await;
-    assert_eq!(fought.status(), StatusCode::OK);
-    assert_eq!(response_json(fought).await["winner"], "attacker");
+    // This router has no database, so nobody knows the settings of the game. With
+    // one, `simulator_postgres` lets known units fight.
+    let unknown = post_as_commander(app, "/api/combat/simulate", battle("cruiser")).await;
+    assert_eq!(unknown.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response_json(unknown).await["success"], false);
 }

@@ -1584,6 +1584,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("adViews", MINE, &[])
         .erase(&[Erase::With("users")])
         .sooner("The scheduler deletes them every day."),
+    table("ad_views", "Which advertisements a player saw and clicked.")
+        .people(&["user_id"])
+        .rows("adViewsAndClicks", MINE, &[])
+        .erase(&[Erase::With("users")])
+        .sooner("The scheduler deletes them after 26 hours.")
+        .codes(&["placement"]),
     table("shop_refunds", NOT_IN_USE)
         .people(&["user_id"])
         .staff(&["processed_by"])
@@ -1908,30 +1914,18 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                     'account_user'))
              ORDER BY id",
         )
-        .erase(&[
-            Erase::Change(
-                "target_identifier = NULL, action_details = NULL, before_state = NULL,
-                 after_state = NULL, old_values = NULL, new_values = NULL, details = NULL,
-                 error_message = NULL",
-                "target_id = $1 AND lower(COALESCE(target_type, '')) IN (
-                    'user', 'users', 'account', 'user_account', 'user-account', 'user account',
-                    'account_user')",
-            ),
-            Erase::Change(
-                "admin_username = 'deleted', ip_address = NULL, user_agent = NULL,
-                 action_details = NULL, details = NULL, before_state = NULL, after_state = NULL,
-                 old_values = NULL, new_values = NULL, error_message = NULL,
-                 target_identifier = NULL",
-                "$1 IN (admin_id, admin_user_id)",
-            ),
-        ])
+        .erase(&[Erase::BuiltIn(
+            "The database takes the person out when the account is emptied (step 256).",
+        )])
         .months(Category::StaffAudit, "timestamp")
         .codes(&["action_type", "action_category", "target_type", "severity", "permission_changes", "action", "resource_type", "resource_id"]),
     table("admin_audit_log", NOT_IN_USE)
         .people(&["user_id"])
         .personal(&["details"])
         .rows("oldAdminAudit", MINE, &["details"])
-        .erase(&[Erase::Delete(MINE)])
+        .erase(&[Erase::BuiltIn(
+            "The database deletes them when the account is emptied (step 256).",
+        )])
         .months(Category::StaffAudit, "created_at")
         .codes(&["action"]),
     table("admin_notifications", NOT_IN_USE)

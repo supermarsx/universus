@@ -25,7 +25,7 @@ const PUBLIC: [(&str, &str); 12] = [
     ("/privacy-policy", "Privacy policy"),
 ];
 
-const SIGNED_IN: [(&str, &str); 50] = [
+const SIGNED_IN: [(&str, &str); 51] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -43,6 +43,7 @@ const SIGNED_IN: [(&str, &str); 50] = [
     ("/missiles", "Missiles"),
     ("/reports", "Reports"),
     ("/vacation", "Vacation"),
+    ("/simulator", "Simulator"),
     ("/leaderboard", "Leaderboard"),
     ("/leaderboard.html", "Leaderboard"),
     ("/messages", "Messages"),

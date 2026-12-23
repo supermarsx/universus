@@ -7,7 +7,6 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_combat::{try_simulate_combat, CombatInput};
 use game_fleet::{calculate_movement, FleetMovementInput, FleetMovementResult};
 use platform_db::{
     Database, FleetLaunchInput, FleetMissionEventRow, FleetMissionRow, FleetPlace, FleetPreview,
@@ -79,7 +78,6 @@ pub(super) fn default_speed_percent() -> i32 {
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
-    rule!("POST", "/api/combat/simulate", ActorPolicy::Player),
     rule!("GET", "/api/fleet", ActorPolicy::Player),
     rule!("GET", "/api/fleet/incoming", ActorPolicy::Player),
     rule!("GET", "/api/fleet/past", ActorPolicy::Player),
@@ -120,7 +118,6 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
-        .route("/api/combat/simulate", post(simulate_combat_handler))
         .route("/api/fleet/movement", post(fleet_movement_handler))
         .route("/api/fleet/move", post(fleet_move_handler))
         .route("/api/fleet", get(list_fleets_handler))
@@ -152,17 +149,6 @@ pub fn router() -> Router {
         )
         .route("/api/fleet/preview", post(preview_fleet_handler))
         .route("/api/fleet/send", post(send_fleet_handler))
-}
-
-async fn simulate_combat_handler(Json(input): Json<CombatInput>) -> axum::response::Response {
-    match try_simulate_combat(&input) {
-        Ok(result) => Json(result).into_response(),
-        Err(error) => (
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({ "success": false, "error": error.to_string() })),
-        )
-            .into_response(),
-    }
 }
 
 async fn fleet_movement_handler(

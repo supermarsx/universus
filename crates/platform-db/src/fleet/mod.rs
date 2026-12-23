@@ -21,6 +21,7 @@ mod missions;
 mod moon_hooks;
 pub(crate) mod notices;
 pub(crate) mod returns;
+mod simulator;
 pub(crate) mod trade;
 pub(crate) mod types;
 
@@ -58,5 +59,6 @@ pub use moon_hooks::*;
 pub use notices::*;
 #[allow(unused_imports)]
 pub use returns::*;
+pub use simulator::*;
 #[allow(unused_imports)]
 pub use trade::*;

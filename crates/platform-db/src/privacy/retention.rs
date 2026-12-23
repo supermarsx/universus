@@ -642,6 +642,18 @@ async fn remove_rows(
             .query_one("SELECT retention_forget_ledger($1)", &[&(size as i32)])
             .await?
             .get::<_, i64>(0) as u64),
+        // The services have no right to delete here. The step that adds the
+        // function repeats the conditions of the inventory.
+        "security_audit_logs"
+        | "admin_audit_log"
+        | "admin_audit_logs"
+        | "config_change_history" => Ok(transaction
+            .query_one(
+                "SELECT retention_forget_records($1, $2)",
+                &[&rule.table, &(size as i32)],
+            )
+            .await?
+            .get::<_, i64>(0) as u64),
         "gdpr_requests" => remove_requests(transaction, rule, size).await,
         _ => transaction.execute(&rule.remove_sql(), &[&size]).await,
     }

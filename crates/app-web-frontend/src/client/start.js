@@ -13,6 +13,7 @@
   registerView('missiles', loadMissiles, LIVE);
   registerView('reports', loadReports, { live: true, refresh: refreshReports });
   registerView('vacation', loadVacation, LIVE);
+  registerView('simulator', loadSimulator, { live: true, refresh: () => {} });
   registerView('leaderboard', loadLeaderboard);
   registerView('player', loadPlayer);
   registerView('achievements', loadAchievements, LIVE);
@@ -57,7 +58,31 @@
       notify({ id: 'stale', text: t('shell.view.changed'), action: { label: t('shell.view.refresh'), run: () => { page.edited = false; reloadView(); } } });
       return;
     }
-    page.view.load(page.root);
+    reloadAround(page.root);
+  }
+
+  /**
+   * The old form stays usable until the new answers are there. What the player
+   * types in the meantime goes on in the new one.
+   */
+  async function reloadAround(root) {
+    const typed = new Map();
+    const note = ({ target }) => { if (target.id && target.name !== 'planetId') typed.set(target.id, target); };
+    const sent = () => typed.clear();
+    root.addEventListener('input', note);
+    root.addEventListener('submit', sent);
+    try { await page.view.load(root); } finally {
+      root.removeEventListener('input', note);
+      root.removeEventListener('submit', sent);
+    }
+    typed.forEach((old, fieldId) => {
+      const field = document.getElementById(fieldId);
+      if (!field || field === old || !root.contains(field)) return;
+      if (['checkbox', 'radio'].includes(old.type)) field.checked = old.checked;
+      else field.value = old.value;
+      ['input', 'change'].forEach((type) => field.dispatchEvent(new Event(type, { bubbles: true })));
+      field.focus({ preventScroll: true });
+    });
   }
 
   /** After an event or an order: what the view itself updates, or all of it. */

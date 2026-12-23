@@ -218,7 +218,7 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 - **ADS-009** [PLAN] A campaign follows its schedule and its limit per player and day.
 - **ADS-010** [OLD] Ads load after the page and never delay it. A failed or blocked ad leaves an empty space and no error.
 - **ADS-011** [OLD, PLAN] Players with ad-free play see no ads and cause no ad request. It is sold for Dark Matter; whether a real-money purchase also gives it is a setting, on by default. (The setting is `NEW`.)
-- **ADS-012** [PLAN] Admin shows impressions and clicks per campaign and day, as totals without player ids.
+- **ADS-012** [PLAN] Admin shows impressions and clicks per campaign and day, as totals without player ids. A click counts once for a view that the same player had at the same place within the last hour, and at most three times in 24 hours for one player and campaign. All others are counted apart, as refused, and are no error for the player. Which player saw which house ad is kept for this for 26 hours. (The rules for clicks are `NEW`.)
 - **ADS-013** [NEW] Ads are labelled as advertising in the player's language and do not imitate game controls.
 - **ADS-014** [OLD] Rewarded ads are not part of this specification. The old text only suggested considering them, and no decision was made.
 
@@ -234,6 +234,7 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 - **BOT-008** [NEW] Bots do not chat, send messages, join alliances with players, or buy anything.
 - **BOT-009** [NEW] Accounts of bots cannot sign in, and anti-cheat rules ignore them except as trade partners.
 - **BOT-010** [NEW] Removing bots from a universe follows the normal account deletion and leaves no fleets behind.
+- **BOT-011** [NEW] Bots earn no achievements, badges or rewards, not from staff either, and are never the first to reach something. Their statistics go on. What bots had earned before this rule is taken back, and the Dark Matter is booked in the ledger as `achievement_taken_back`.
 
 ## 14. Planet images
 

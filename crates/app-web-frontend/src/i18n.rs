@@ -580,7 +580,7 @@ mod tests {
     /// The pages of each area are checked once they are translated (L1).
     #[test]
     fn the_shell_has_no_hardcoded_text() {
-        const FILES: [&str; 48] = [
+        const FILES: [&str; 49] = [
             "nav.rs",
             "layout.rs",
             "language.rs",
@@ -603,6 +603,7 @@ mod tests {
             "client/gameplay/missiles.js",
             "client/gameplay/reports.js",
             "client/gameplay/vacation.js",
+            "client/gameplay/simulator.js",
             "client/account/fields.js",
             "client/account/sign_in.js",
             "client/account/two_step.js",

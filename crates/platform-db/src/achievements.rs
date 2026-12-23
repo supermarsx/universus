@@ -20,8 +20,8 @@ use serde_json::json;
 use tokio_postgres::{Row, Transaction};
 
 use crate::{
-    notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect, ModifierScope,
-    NotificationInput,
+    end_modifier, notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect,
+    ModifierScope, NotificationInput,
 };
 
 /// Players per look for work, and how long one run looks for more.
@@ -212,6 +212,7 @@ impl Database {
 
     /// Handle new events, oldest first. Safe to run in any number of workers.
     pub async fn process_achievements(&self) -> DbResult<AchievementRun> {
+        self.take_back_from_bots().await?;
         self.process_players(
             "SELECT user_id FROM player_events
              WHERE processed_at IS NULL AND user_id <> ALL ($1)
@@ -228,6 +229,7 @@ impl Database {
              FROM achievements AS entry
              JOIN player_statistics AS done
                  ON done.stat = entry.stat AND done.value >= entry.threshold
+             JOIN users ON users.id = done.user_id AND NOT users.is_bot
              WHERE entry.is_active AND done.user_id <> ALL ($1) AND NOT EXISTS (
                  SELECT 1 FROM user_achievements AS mine
                  WHERE mine.user_id = done.user_id AND mine.achievement_id = entry.id
@@ -235,6 +237,28 @@ impl Database {
              ORDER BY done.user_id LIMIT $2",
         )
         .await
+    }
+
+    /// Bots earned like people before BOT-011. Whatever one still has goes back,
+    /// also if a service of the old version hands it out during an upgrade.
+    async fn take_back_from_bots(&self) -> DbResult<()> {
+        let mut client = self.pool.get().await.map_err(text)?;
+        let bots = client
+            .query(
+                "SELECT id FROM users
+                 WHERE is_bot AND privacy_erased_at IS NULL AND (
+                     EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id)
+                     OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
+                     OR EXISTS (SELECT 1 FROM user_rewards WHERE user_id = users.id))
+                 ORDER BY id LIMIT $1",
+                &[&PLAYERS_AT_ONCE],
+            )
+            .await
+            .map_err(text)?;
+        for bot in bots {
+            take_back(&mut client, bot.get("id")).await?;
+        }
+        Ok(())
     }
 
     /// `next` finds players, except those in `$1`, at most `$2`.
@@ -396,12 +420,74 @@ impl Database {
     }
 }
 
-/// The new events of one player. Returns how many achievements they earned.
+/// Everything that achievements gave to one bot. The Dark Matter goes back entry
+/// by entry, and a running booster ends now.
+async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbResult<()> {
+    let transaction = client.transaction().await.map_err(text)?;
+    let Some(account) = transaction
+        .query_opt(
+            "SELECT universe_id FROM users
+             WHERE id = $1 AND is_bot FOR NO KEY UPDATE SKIP LOCKED",
+            &[&user_id],
+        )
+        .await
+        .map_err(text)?
+    else {
+        // Busy: the next run finds it again.
+        return Ok(());
+    };
+    for table in ["user_achievements", "user_badges", "user_rewards"] {
+        transaction
+            .execute(
+                &format!("DELETE FROM {table} WHERE user_id = $1"),
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+    }
+    let paid = transaction
+        .query(
+            "SELECT amount, reference FROM dark_matter_ledger
+             WHERE user_id = $1 AND kind = 'achievement' AND reference IS NOT NULL ORDER BY id",
+            &[&user_id],
+        )
+        .await
+        .map_err(text)?;
+    for entry in paid {
+        // An entry that was taken back before is not taken again.
+        post_dark_matter(
+            &transaction,
+            account.get("universe_id"),
+            user_id,
+            -i64::from(entry.get::<_, i32>("amount")),
+            "achievement_taken_back",
+            entry.get("reference"),
+        )
+        .await?;
+    }
+    let boosters = transaction
+        .query(
+            "SELECT id FROM gameplay_modifiers
+             WHERE user_id = $1 AND source LIKE 'achievement:%' ORDER BY id",
+            &[&user_id],
+        )
+        .await
+        .map_err(text)?;
+    for booster in boosters {
+        end_modifier(&transaction, booster.get("id"))
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+    }
+    transaction.commit().await.map_err(text)
+}
+
+/// The new events of one player. Returns how many achievements they earned. A bot
+/// earns none (BOT-011); its statistics go on.
 async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) -> DbResult<u64> {
     let transaction = client.transaction().await.map_err(text)?;
     let account = transaction
         .query_opt(
-            "SELECT universe_id, privacy_erased_at IS NOT NULL AS erased
+            "SELECT universe_id, is_bot, privacy_erased_at IS NOT NULL AS erased
              FROM users WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED",
             &[&user_id],
         )
@@ -465,6 +551,10 @@ async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) ->
         )
         .await
         .map_err(text)?;
+    if account.get("is_bot") {
+        transaction.commit().await.map_err(text)?;
+        return Ok(0);
+    }
     let mut earned = transaction
         .query(
             "INSERT INTO user_achievements
@@ -494,13 +584,13 @@ async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) ->
     Ok(earned.len() as u64)
 }
 
-/// The universe of an account, locked until the transaction ends. `None` if it
-/// does not exist or is erased.
+/// The universe of an account that can earn something, locked until the
+/// transaction ends. `None` if it does not exist, is erased or is a bot.
 async fn lock_account(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Option<i64>> {
     transaction
         .query_opt(
             "SELECT universe_id FROM users
-             WHERE id = $1 AND privacy_erased_at IS NULL FOR NO KEY UPDATE",
+             WHERE id = $1 AND privacy_erased_at IS NULL AND NOT is_bot FOR NO KEY UPDATE",
             &[&user_id],
         )
         .await

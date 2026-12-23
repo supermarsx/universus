@@ -1,0 +1,192 @@
+//! What the role of the services may do with every table (ADM-016).
+//!
+//! `service_role_rights.txt` names them all. A new table, or another right on an
+//! old one, fails here until somebody has decided about it and written it down.
+
+use std::collections::BTreeMap;
+
+use platform_testkit::TestDatabase;
+use tokio_postgres::error::SqlState;
+use tokio_postgres::Client;
+
+const RIGHTS: &str = include_str!("service_role_rights.txt");
+const MIGRATIONS: &str = "universus_schema_migrations";
+
+/// Of each table: S(elect) I(nsert) U(pdate) D(elete), and in full what no
+/// service ever needs.
+async fn rights(client: &Client) -> BTreeMap<String, String> {
+    client
+        .query(
+            "SELECT entry.relname::TEXT AS name, COALESCE((
+                 SELECT string_agg(short, '' ORDER BY place) FROM (VALUES
+                     (1, 'SELECT', 'S'), (2, 'INSERT', 'I'), (3, 'UPDATE', 'U'),
+                     (4, 'DELETE', 'D'), (5, 'TRUNCATE', ' TRUNCATE'),
+                     (6, 'REFERENCES', ' REFERENCES'), (7, 'TRIGGER', ' TRIGGER')
+                 ) AS known (place, privilege, short)
+                 WHERE has_table_privilege('universus_app', entry.oid, privilege)
+             ), 'none') AS rights
+             FROM pg_class AS entry
+             WHERE entry.relnamespace = 'public'::REGNAMESPACE AND entry.relkind IN ('r', 'p')",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get("name"), row.get("rights")))
+        .collect()
+}
+
+fn expected() -> BTreeMap<String, String> {
+    let mut known = BTreeMap::new();
+    let lines = RIGHTS.lines().map(str::trim);
+    for line in lines.filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let (name, rights) = line.split_once(' ').expect("a table and its rights");
+        let old = known.insert(name.to_string(), rights.to_string());
+        assert!(old.is_none(), "{name} is listed twice");
+    }
+    known
+}
+
+fn differences(
+    actual: &BTreeMap<String, String>,
+    wanted: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, rights) in actual {
+        match wanted.get(name) {
+            Some(known) if known == rights => {}
+            Some(known) => found.push(format!("{name}: has {rights}, listed with {known}")),
+            None => found.push(format!("{name} {rights}: not listed")),
+        }
+    }
+    let gone = wanted.keys().filter(|name| !actual.contains_key(*name));
+    found.extend(gone.map(|name| format!("{name}: listed but not there")));
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_services_have_the_listed_rights_and_no_others() {
+    let db = TestDatabase::create().await;
+    let owner = db.client().await;
+    let found = differences(&rights(&owner).await, &expected());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+
+    let row = owner
+        .query_one(
+            "SELECT has_schema_privilege('universus_app', 'public', 'CREATE') AS creates,
+                    rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls AS is_strong,
+                    (SELECT COUNT(*) FROM pg_class WHERE relowner = pg_roles.oid) AS owned
+             FROM pg_roles WHERE rolname = 'universus_app'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(!row.get::<_, bool>("creates") && !row.get::<_, bool>("is_strong"));
+    assert_eq!(row.get::<_, i64>("owned"), 0);
+}
+
+/// The database itself says no, not only its catalogue.
+#[tokio::test(flavor = "multi_thread")]
+async fn records_cannot_be_rewritten_by_a_service() {
+    let db = TestDatabase::create().await;
+    let service = db.client().await;
+    service
+        .batch_execute("SET ROLE universus_app")
+        .await
+        .unwrap();
+    for statement in [
+        "DELETE FROM universus_schema_migrations",
+        "UPDATE universus_schema_migrations SET checksum_sha256 = checksum_sha256",
+        "INSERT INTO universus_schema_migrations SELECT * FROM universus_schema_migrations",
+        "TRUNCATE universus_schema_migrations",
+        "DELETE FROM universus_schema_migration_runs",
+        "DELETE FROM admin_audit_logs",
+        "DELETE FROM security_audit_logs",
+        "UPDATE staff_audit_log SET action = action",
+        "TRUNCATE staff_audit_log",
+        "UPDATE dark_matter_ledger SET amount = 1",
+        "DELETE FROM dark_matter_ledger",
+        "UPDATE config_change_history SET change_id = change_id",
+        "DELETE FROM config_change_history",
+    ] {
+        let error = service.batch_execute(statement).await.expect_err(statement);
+        assert_eq!(
+            error.code(),
+            Some(&SqlState::INSUFFICIENT_PRIVILEGE),
+            "{statement}: {error:?}"
+        );
+    }
+    // Reading them is how a service knows whether the database fits.
+    let steps: i64 = service
+        .query_one(&format!("SELECT COUNT(*) FROM {MIGRATIONS}"), &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(steps > 100);
+}
+
+/// A database that is in use already loses the right too, and the next step can
+/// still be recorded by the owner.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_existing_database_takes_the_right_away() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(254).await;
+    let owner = db.client().await;
+    assert_eq!(rights(&owner).await[MIGRATIONS], "SIUD");
+    db.migrate().await;
+    assert_eq!(rights(&owner).await[MIGRATIONS], "S");
+    let found = differences(&rights(&owner).await, &expected());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The one way for old records, and it does not open the tables (RET-001).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_can_only_have_old_records_deleted() {
+    let db = TestDatabase::create().await;
+    let service = db.client().await;
+    service
+        .batch_execute(
+            "INSERT INTO security_audit_logs (event_type, event_description, created_at)
+             VALUES ('login', 'old', now() - INTERVAL '7 months'), ('login', 'new', now());
+             INSERT INTO admin_audit_logs (admin_username, action_type, action_category, timestamp)
+             VALUES ('boss', 'old', 'security', now() - INTERVAL '7 months'),
+                    ('boss', 'new', 'security', now());
+             SET ROLE universus_app",
+        )
+        .await
+        .unwrap();
+    for (table, text) in [
+        ("security_audit_logs", "event_description"),
+        ("admin_audit_logs", "action_type"),
+    ] {
+        let removed: i64 = service
+            .query_one("SELECT retention_forget_records($1, 100)", &[&table])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(removed, 1, "{table}");
+        let left: String = service
+            .query_one(
+                // The steps wrote entries of their own.
+                &format!(
+                    "SELECT string_agg({text}, ',') FROM {table} WHERE {text} IN ('old', 'new')"
+                ),
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(left, "new", "{table}");
+    }
+    for table in ["staff_audit_log", "dark_matter_ledger", "users", MIGRATIONS] {
+        let error = service
+            .query_one("SELECT retention_forget_records($1, 100)", &[&table])
+            .await
+            .expect_err(table);
+        assert_eq!(
+            error.code(),
+            Some(&SqlState::INVALID_PARAMETER_VALUE),
+            "{table}: {error:?}"
+        );
+    }
+}

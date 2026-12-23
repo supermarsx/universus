@@ -125,6 +125,7 @@ async fn slot_handler(
     };
     Ok(success(match shown.content {
         AdContent::House(house) => json!({
+            "view": shown.view.map(|view| view.to_string()),
             "campaign": shown.campaign_id,
             "kind": "house",
             "language": house.language,
@@ -149,10 +150,15 @@ async fn slot_handler(
 struct Click {
     campaign: i32,
     placement: String,
+    /// From the answer that brought the ad. A click without it never counts.
+    #[serde(default)]
+    view: Option<String>,
 }
 
+/// The answer never says whether the click counted: that is no matter of the
+/// player, and whoever tries to add clicks learns nothing.
 async fn click_handler(
-    AuthUser(_): AuthUser,
+    AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
     body: Result<Json<Click>, JsonRejection>,
 ) -> Handled {
@@ -161,7 +167,12 @@ async fn click_handler(
         return Err(bad_request("Unknown placement").into());
     }
     connected(database)?
-        .count_ad_click(click.campaign, &click.placement)
+        .count_ad_click(
+            player(&user)?,
+            click.campaign,
+            &click.placement,
+            click.view.and_then(|view| view.parse().ok()),
+        )
         .await
         .map_err(failed)?;
     Ok(success(Value::Null))

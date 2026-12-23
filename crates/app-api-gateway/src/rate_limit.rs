@@ -97,6 +97,8 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     // Clicks are counted for the advertiser.
     (&Method::POST, "/api/ads/clicks", "ad-clicks", 20, 60),
     (&Method::PUT, "/api/privacy/advertising", "ad-consent", 20, 60),
+    // The largest battles keep a processor busy for a moment.
+    (&Method::POST, "/api/combat/simulate", "simulator", 10, 60),
 ];
 
 /// Payment gateways send their notices in bursts from few addresses. They have

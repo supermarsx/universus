@@ -116,6 +116,13 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         nav_order: 66,
     },
     RouteEntry {
+        path: "/simulator",
+        title: "Simulator",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 68,
+    },
+    RouteEntry {
         path: "/vacation",
         title: "Vacation",
         access: AccessLevel::Authenticated,
@@ -138,6 +145,7 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
         "Missiles" => "missiles",
         "Reports" => "reports",
         "Vacation" => "vacation",
+        "Simulator" => "simulator",
         _ => return None,
     };
     Some(format!(

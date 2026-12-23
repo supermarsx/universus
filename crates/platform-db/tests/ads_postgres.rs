@@ -371,9 +371,20 @@ async fn counts_name_no_player() {
     let site = Site::open().await;
     let id = site.campaign(house()).await;
     site.shown().await;
-    site.shown().await;
-    site.database.count_ad_click(id, "footer").await.unwrap();
-    site.database.count_ad_click(id, "sidebar").await.unwrap();
+    let seen = site
+        .database
+        .show_ad(site.player, "overview", "footer", "en-US")
+        .await
+        .unwrap()
+        .unwrap();
+    let click = |placement: &'static str| {
+        site.database
+            .count_ad_click(site.player, id, placement, seen.view)
+    };
+    // Not where the ad was seen, and once where it was.
+    assert_eq!(click("sidebar").await, Ok(false));
+    assert_eq!(click("footer").await, Ok(true));
+    assert_eq!(click("footer").await, Ok(false));
     let counts = site.database.ad_counts_for_staff(7).await.unwrap();
     assert_eq!(counts.as_array().unwrap().len(), 1);
     assert_eq!(counts[0]["campaignId"], id);
@@ -381,8 +392,21 @@ async fn counts_name_no_player() {
         (&counts[0]["shown"], &counts[0]["clicked"]),
         (&json!(2), &json!(1))
     );
-    // Without a limit nothing is kept about the player at all.
+    assert_eq!(counts[0]["clicksRefused"], 1);
+    // Without a limit no views are counted for the player. Which ads were seen is
+    // known for a day, for the clicks, and then forgotten.
     assert_eq!(site.number("SELECT COUNT(*) FROM ad_views_today").await, 0);
+    let views = "SELECT COUNT(*) FROM ad_views";
+    assert_eq!(site.number(views).await, 2);
+    site.client
+        .execute(
+            "UPDATE ad_views SET shown_at = shown_at - INTERVAL '27 hours' WHERE clicked_at IS NOT NULL",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(site.database.delete_old_ad_views().await.unwrap(), 1);
+    assert_eq!(site.number(views).await, 1);
     assert_eq!(
         site.number(
             "SELECT COUNT(*) FROM information_schema.columns

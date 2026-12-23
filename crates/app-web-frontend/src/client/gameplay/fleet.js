@@ -16,6 +16,18 @@
     destroy: { kinds: ['moon'], needs: 'deathstar' },
     acs_defend: { kinds: ['planet', 'moon'], holds: true }
   };
+  /** How many a link to spy brings along, if there are so many. */
+  const USUAL_PROBES = 5;
+  /** The ships a link to a mission brings along, from those at the place. */
+  const shipsToStart = (mission, present) => (mission === 'espionage' && numeric(present.espionage_probe) > 0
+    ? { espionage_probe: Math.min(USUAL_PROBES, numeric(present.espionage_probe)) } : {});
+  /** What is missing among the chosen ships, or nothing. */
+  function missingShips(mission, chosen, present) {
+    const needs = MISSIONS[mission]?.needs;
+    if (needs && !numeric(chosen[needs]) && !numeric(present[needs])) return t('gameplay.fleet.needs_ship_none', { name: unitName(needs) });
+    if (!sum(chosen)) return t('gameplay.fleet.pick_ships');
+    return needs && !numeric(chosen[needs]) ? t('gameplay.fleet.needs_ship', { name: unitName(needs) }) : '';
+  }
   const isFlying = (fleet) => ['outbound', 'holding', 'returning'].includes(fleet.status);
   const placeKind = (kind) => named(`gameplay.kind.${kind}`, kind);
   const fleetStatus = (status) => named(`gameplay.fleet_status.${status}`, status);
@@ -216,7 +228,7 @@
           <aside class="panel fleet-summary" aria-labelledby="summary-title"><h2 id="summary-title">${escapeHtml(t('gameplay.fleet.summary'))}</h2><div id="flight-plan"></div><p class="form-feedback" role="status"></p><button type="submit" class="wide">${icon('fleet')}<span>${escapeHtml(t('gameplay.fleet.send'))}</span></button></aside>
         </form>`;
       const form = $('#fleet-form', root);
-      const state = { places, groups: movements.groups, group: null, outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
+      const state = { places, groups: movements.groups, group: null, suggests: wanted.has('mission') && !wanted.get('join'), outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
       root._fleet = state;
       wireFleetForm(root, form, state);
       startCountdowns($('#fleet-movements', root), soon(() => refreshFleet(root)));
@@ -261,11 +273,9 @@
 
     /** What is still missing before the server can be asked. */
     function problem(wanted) {
-      if (!wanted.ships.length) return t('gameplay.fleet.pick_ships');
-      if (state.group) return '';
-      const { needs, holds } = MISSIONS[wanted.mission];
-      if (holds && !(wanted.holdSeconds >= 3600 && wanted.holdSeconds <= 48 * 3600)) return t('gameplay.fleet.pick_hold');
-      if (needs && !counts().some((ship) => ship.key === needs)) return t('gameplay.fleet.needs_ship', { name: unitName(needs) });
+      const missing = missingShips(missionOf(), Object.fromEntries(counts().map((ship) => [ship.key, ship.count])), Object.fromEntries(presentUnits(origin().ships)));
+      if (missing || state.group) return missing;
+      if (MISSIONS[wanted.mission].holds && !(wanted.holdSeconds >= 3600 && wanted.holdSeconds <= 48 * 3600)) return t('gameplay.fleet.pick_hold');
       if (!wanted.targetGalaxy || !wanted.targetSystem || !wanted.targetPosition) return t('gameplay.fleet.pick_target');
       return '';
     }
@@ -315,6 +325,7 @@
       const from = origin();
       const present = new Map(presentUnits(from.ships));
       const typed = new Map($$('[data-ship]', form).map((input) => [input.dataset.ship, input.value]));
+      if (state.suggests) Object.entries(shipsToStart(missionOf(), Object.fromEntries(present))).forEach(([key, count]) => typed.set(key, count));
       const grid = $('#ship-grid', form);
       const focused = document.activeElement?.dataset?.ship;
       const shown = FLYING.filter((key) => present.has(key));
@@ -362,6 +373,8 @@
 
     form.addEventListener('input', (event) => {
       feedback(form, '');
+      // From here on the player decides which ships fly.
+      if (event.target.dataset.ship || event.target.name === 'mission') state.suggests = false;
       if (event.target.name === 'origin') {
         $$('[data-ship]', form).forEach((input) => { input.value = ''; });
         return state.drawCounts();
@@ -383,7 +396,7 @@
     form.addEventListener('click', (event) => {
       const button = event.target.closest('button');
       if (!button) return;
-      const fill = (input, all) => { input.value = all ? input.max : ''; };
+      const fill = (input, all) => { input.value = all ? input.max : ''; state.suggests = false; };
       if (button.dataset.all) fill($(`[data-ship="${button.dataset.all}"]`, form), true);
       else if (button.id === 'fleet-all' || button.id === 'fleet-none') $$('[data-ship]', form).forEach((input) => fill(input, button.id === 'fleet-all'));
       else if (button.dataset.load) loadCargo(button.dataset.load);
@@ -418,6 +431,7 @@
           commands.settled(error);
           return feedback(form, error.message, true);
         }
+        state.suggests = false;
         [...$$('[data-ship]', form), fields.metal, fields.crystal, fields.deuterium].forEach((input) => { input.value = ''; });
         if (state.group) { state.group = null; drawGroup(); }
         shell.refresh();

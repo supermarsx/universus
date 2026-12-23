@@ -36,6 +36,7 @@ mod shards;
 mod shipyard;
 mod shop;
 mod shop_enhanced;
+mod simulator;
 pub(crate) mod staff_view;
 mod themes;
 pub(crate) mod universe;
@@ -107,6 +108,7 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     shipyard::POLICIES,
     shop::POLICIES,
     shop_enhanced::POLICIES,
+    simulator::POLICIES,
     staff_view::POLICIES,
     themes::POLICIES,
     universe::POLICIES,
@@ -152,6 +154,7 @@ fn feature_routes() -> Router {
         .merge(shipyard::router())
         .merge(shop::router())
         .merge(shop_enhanced::router())
+        .merge(simulator::router())
         .merge(staff_view::router())
         .merge(themes::router())
         .merge(universe::router())
