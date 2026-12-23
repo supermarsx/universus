@@ -93,6 +93,7 @@ async fn run() -> Result<(), String> {
         settings,
     );
     let mut stop = platform_messages::shutdown_signal();
+    database.monitor().start()?;
     let sending = tokio::spawn(Arc::clone(&dispatcher).run(stop.clone()));
     let health = Router::new().route(
         "/health",

@@ -287,6 +287,7 @@ dependencies = [
  "platform-auth",
  "platform-db",
  "platform-mcp",
+ "platform-observability",
  "platform-policy",
  "platform-testkit",
  "reqwest 0.11.27",
@@ -306,6 +307,7 @@ version = "0.1.0"
 dependencies = [
  "axum 0.6.20",
  "platform-auth",
+ "platform-observability",
  "platform-testkit",
  "reqwest 0.11.27",
  "serde",
@@ -314,7 +316,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -393,6 +394,7 @@ dependencies = [
  "hyper 0.14.32",
  "platform-auth",
  "platform-db",
+ "platform-observability",
  "platform-testkit",
  "reqwest 0.11.27",
  "serde",
@@ -569,6 +571,7 @@ dependencies = [
  "platform-auth",
  "platform-db",
  "platform-events",
+ "platform-observability",
  "platform-testkit",
  "redis",
  "serde",
@@ -578,7 +581,6 @@ dependencies = [
  "tokio-tungstenite",
  "tower 0.4.13",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -634,12 +636,12 @@ dependencies = [
  "platform-auth",
  "platform-db",
  "platform-messages",
+ "platform-observability",
  "platform-testkit",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -651,6 +653,7 @@ dependencies = [
  "game-economy",
  "hyper 0.14.32",
  "platform-auth",
+ "platform-observability",
  "reqwest 0.11.27",
  "serde",
  "serde_json",
@@ -658,7 +661,6 @@ dependencies = [
  "tower 0.4.13",
  "tower-http 0.4.4",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -4052,6 +4054,7 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
  "hmac",
+ "platform-observability",
  "rand_core 0.6.4",
  "reqwest 0.11.27",
  "serde",
@@ -4121,6 +4124,7 @@ dependencies = [
  "game-universe",
  "hmac",
  "platform-auth",
+ "platform-observability",
  "platform-testkit",
  "rand 0.8.5",
  "serde_json",
@@ -4146,6 +4150,7 @@ dependencies = [
 name = "platform-events"
 version = "0.1.0"
 dependencies = [
+ "platform-observability",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -4173,6 +4178,7 @@ dependencies = [
  "hmac",
  "platform-auth",
  "platform-db",
+ "platform-observability",
  "platform-testkit",
  "serde",
  "serde_json",
@@ -4201,9 +4207,14 @@ dependencies = [
 name = "platform-observability"
 version = "0.1.0"
 dependencies = [
+ "axum 0.6.20",
+ "futures-util",
+ "hyper 0.14.32",
  "platform-consensus",
- "serde",
+ "rand 0.8.5",
  "serde_json",
+ "tokio",
+ "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
 ]

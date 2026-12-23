@@ -27,6 +27,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use platform_observability::Monitor;
 
 mod address;
 mod assets;
@@ -92,7 +93,7 @@ pub async fn serve_admin_site(
 
 /// Runs the admin site on its own port.
 pub async fn serve() {
-    tracing_subscriber::fmt::init();
+    platform_observability::init(SERVICE_NAME);
 
     let port = std::env::var("PORT")
         .ok()
@@ -104,13 +105,37 @@ pub async fn serve() {
         .auth
         .validate_runtime()
         .expect("invalid authentication runtime configuration");
+    let site = AdminSite::new(config);
+    let (address, upstreams) = (site.clone(), site.clone());
+    let gateway = site.clone();
+    Monitor::new()
+        .needs("admin-address", move || {
+            let site = address.clone();
+            async move {
+                let known = site.ready().await;
+                known
+                    .then_some(())
+                    .ok_or_else(|| "the address is not known yet".to_string())
+            }
+        })
+        .needs("admin-api", move || {
+            let site = upstreams.clone();
+            async move { site.admin_api_answers().await }
+        })
+        .needs("api-gateway", move || {
+            let site = gateway.clone();
+            async move { site.gateway_answers().await }
+        })
+        .start()
+        .expect("invalid METRICS_PORT");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     axum::Server::bind(&addr)
         .serve(
-            own_port_router(AdminSite::new(config))
+            platform_observability::http::observe(own_port_router(site))
                 .into_make_service_with_connect_info::<SocketAddr>(),
         )
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .expect("server failed");
 }

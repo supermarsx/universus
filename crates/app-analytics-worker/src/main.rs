@@ -61,6 +61,12 @@ async fn main() -> ExitCode {
         realtime_url: text("REALTIME_GATEWAY_URL"),
     };
 
+    let monitor = database.monitor().needs("broker", || async {
+        app_analytics_worker::broker_answers()
+    });
+    if let Err(error) = monitor.start() {
+        return fail(&error);
+    }
     let (stop_sender, stop) = watch::channel(false);
     tokio::spawn(async move {
         shutdown_signal().await;

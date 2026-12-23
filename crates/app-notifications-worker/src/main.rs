@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use app_notifications_worker::run_cleanup_cycle;
 use platform_db::Database;
+use platform_observability::work::{beat, run};
 
 const SERVICE_NAME: &str = "app-notifications-worker";
+const LOOP: &str = "notification_cleanup";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -46,9 +48,18 @@ async fn main() -> ExitCode {
         "notifications cleanup worker started"
     );
 
+    if !run_once {
+        if let Err(error) = database.monitor().start() {
+            return fail(&error);
+        }
+    }
+    // Two missed cycles, and time for one that takes long.
+    let stale_after = Duration::from_secs(u64::from(interval_secs) * 2 + 600);
     let mut stop = std::pin::pin!(shutdown_signal());
     loop {
-        let cycle = run_cleanup_cycle(&database, archive_days as i32, i64::from(batch_size)).await;
+        beat(LOOP, stale_after);
+        let work = run_cleanup_cycle(&database, archive_days as i32, i64::from(batch_size));
+        let cycle = run(LOOP, work).await;
         let (event_type, payload) = match &cycle {
             Ok(result) => {
                 tracing::info!(

@@ -492,23 +492,24 @@ pub async fn publish_http_with_token(
     }
     let url = format!("{}/api/realtime/publish", base_url.trim_end_matches('/'));
     let body = build_publish_payload(channel, event);
-    let response = reqwest::Client::new()
+    let mut request = reqwest::Client::new()
         .post(url)
         .timeout(PUBLISH_TIMEOUT)
         .bearer_auth(service_token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| {
-            if error.is_timeout() {
-                format!(
-                    "realtime publish timed out after {}s",
-                    PUBLISH_TIMEOUT.as_secs()
-                )
-            } else {
-                error.to_string()
-            }
-        })?;
+        .json(&body);
+    if let Some(id) = platform_observability::http::request_id() {
+        request = request.header(platform_observability::http::REQUEST_ID_HEADER, id);
+    }
+    let response = request.send().await.map_err(|error| {
+        if error.is_timeout() {
+            format!(
+                "realtime publish timed out after {}s",
+                PUBLISH_TIMEOUT.as_secs()
+            )
+        } else {
+            error.to_string()
+        }
+    })?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!(

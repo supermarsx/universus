@@ -42,7 +42,7 @@ pub(crate) mod universe;
 mod users;
 
 use axum::extract::DefaultBodyLimit;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{middleware, Extension, Json, Router};
@@ -61,7 +61,6 @@ pub(crate) use auth::session_repository_error;
 const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/health", ActorPolicy::Public),
     rule!("GET", "/api/health", ActorPolicy::Public),
-    rule!("GET", "/metrics", ActorPolicy::Public),
     rule!("GET", "/ready", ActorPolicy::Public),
 ];
 
@@ -205,7 +204,6 @@ pub fn build_router_with_limits(
     Router::new()
         .route("/health", get(move || health(service_name)))
         .route("/api/health", get(move || health(service_name)))
-        .route("/metrics", get(metrics))
         .route("/ready", get(move |accounts| ready(service_name, accounts)))
         .merge(feature_routes())
         // Layers run from the last one added to the first: authorization, then
@@ -247,17 +245,5 @@ async fn ready(
             service: service_name,
             dependency: Some("account-repository"),
         }),
-    )
-}
-
-async fn metrics() -> impl IntoResponse {
-    let body = "# HELP universus_gateway_up Service availability\n# TYPE universus_gateway_up gauge\nuniversus_gateway_up 1\n";
-    (
-        StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/plain; version=0.0.4"),
-        )],
-        body,
     )
 }

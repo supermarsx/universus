@@ -23,6 +23,7 @@ use tokio::sync::watch;
 use crate::i18n::negotiate;
 use crate::pages::errors::unavailable_page;
 use crate::pages::public::sign_in_redirect;
+use crate::proxy::traced;
 use crate::AppState;
 
 /// An access token is renewed when it has less than this left.
@@ -249,10 +250,10 @@ fn renewal_request(
 }
 
 async fn send_renewal(request: reqwest::RequestBuilder) -> Renewal {
-    let response = match request.send().await {
+    let response = match traced(request).send().await {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, "session could not be renewed");
+            tracing::warn!(error = %error.without_url(), "session could not be renewed");
             return Renewal::Unavailable;
         }
     };

@@ -16,6 +16,7 @@ pub mod commands;
 pub mod config;
 pub mod dashboard;
 pub mod deliveries;
+pub mod figures;
 pub mod mcp_approvals;
 pub mod mcp_policy;
 pub mod moderation;

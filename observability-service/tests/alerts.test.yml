@@ -1,0 +1,165 @@
+# When the rules fire, and when they do not. See ../README.md for the command.
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a stopped service, and one that has not even a name any more
+    interval: 15s
+    input_series:
+      - {series: 'up{job="rust-scheduler-worker", instance="a"}', values: '1x40 _x40'}
+      - {series: 'up{job="rust-api-gateway", instance="a"}', values: '1x80'}
+      - {series: 'up{job="alertmanager", instance="a"}', values: '1x40 0x40'}
+      - {series: 'up{job="planet-pictures", instance="a"}', values: '0x80'}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ServiceDown", job=~"rust-scheduler-worker|rust-api-gateway|alertmanager|planet-pictures"}) or vector(0)
+        eval_time: 9m
+        exp_samples: [{value: 0}]
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job=~"rust-scheduler-worker|rust-api-gateway|alertmanager|planet-pictures"})
+        eval_time: 17m
+        exp_samples:
+          - {labels: '{job="rust-scheduler-worker"}', value: 1}
+          - {labels: '{job="alertmanager"}', value: 1}
+
+  - name: one of two containers is gone
+    interval: 15s
+    input_series:
+      - {series: 'up{job="rust-api-gateway", instance="a"}', values: '1x400'}
+      - {series: 'up{job="rust-api-gateway", instance="b"}', values: '1x40 _x360'}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="InstanceMissing", alertstate="firing"}) or vector(0)
+        eval_time: 10m
+        exp_samples: [{value: 0}]
+      - expr: count(ALERTS{alertname="InstanceMissing", alertstate="firing"}) or vector(0)
+        # Five minutes until Prometheus forgets it, five until the rule fires.
+        eval_time: 21m
+        exp_samples: [{value: 1}]
+      # An hour later the smaller number is the usual one.
+      - expr: count(ALERTS{alertname="InstanceMissing", alertstate="firing"}) or vector(0)
+        eval_time: 80m
+        exp_samples: [{value: 0}]
+
+  - name: an old database is not a missing one
+    interval: 15s
+    input_series:
+      - {series: 'universus_dependency_up{job="a", instance="a", dependency="schema"}', values: '0x20'}
+      - {series: 'universus_dependency_up{job="a", instance="a", dependency="database"}', values: '1x20'}
+      - {series: 'universus_dependency_up{job="b", instance="b", dependency="schema"}', values: '0x20'}
+      - {series: 'universus_dependency_up{job="b", instance="b", dependency="database"}', values: '0x20'}
+    promql_expr_test:
+      - expr: count by (alertname, job) (ALERTS{alertstate="firing", alertname=~"Database.*|Dependency.*"})
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{alertname="DatabaseSchemaOld", job="a"}', value: 1}
+          - {labels: '{alertname="DependencyDown", job="b"}', value: 1}
+
+  - name: single errors wake nobody, many do
+    interval: 15s
+    input_series:
+      # One error a minute of two requests a minute.
+      - {series: 'universus_http_requests_total{job="quiet", route="/x", status="500"}', values: '0+0.25x80'}
+      - {series: 'universus_http_requests_total{job="quiet", route="/x", status="200"}', values: '0+0.25x80'}
+      # A tenth of forty a minute, and one of a hundred.
+      - {series: 'universus_http_requests_total{job="broken", route="/x", status="503"}', values: '0+4x80'}
+      - {series: 'universus_http_requests_total{job="broken", route="/x", status="200"}', values: '0+36x80'}
+      - {series: 'universus_http_requests_total{job="busy", route="/x", status="503"}', values: '0+4x80'}
+      - {series: 'universus_http_requests_total{job="busy", route="/x", status="200"}', values: '0+396x80'}
+      # A health check that asks a broken service is not a player.
+      - {series: 'universus_http_requests_total{job="checked", route="/ready", status="503"}', values: '0+4x80'}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname="ServerErrors", alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{job="broken"}', value: 1}
+
+  - name: a job that sometimes fails is not one that never works
+    interval: 15s
+    input_series:
+      - {series: 'universus_job_failures_in_a_row{job="s", task="game", instance="a"}', values: '0 1 0 1 0 1x75'}
+      # The other container does it.
+      - {series: 'universus_job_failures_in_a_row{job="s", task="bots", instance="a"}', values: '9x80'}
+      - {series: 'universus_job_failures_in_a_row{job="s", task="bots", instance="b"}', values: '0x80'}
+      - {series: 'universus_job_failures_in_a_row{job="s", task="mail", instance="a"}', values: '0+1x80'}
+      - {series: 'universus_job_start_delay_seconds_count{job="s", task="game"}', values: '0+1x80'}
+      - {series: 'universus_job_start_delay_seconds_bucket{job="s", task="game", le="5.0"}', values: '0+1x80'}
+      - {series: 'universus_job_start_delay_seconds_count{job="s", task="mail"}', values: '0+1x80'}
+      - {series: 'universus_job_start_delay_seconds_bucket{job="s", task="mail", le="5.0"}', values: '0+0.5x80'}
+    promql_expr_test:
+      - expr: count by (alertname, task) (ALERTS{alertname=~"Job.*", alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="JobFails", task="mail"}', value: 1}
+          - {labels: '{alertname="JobsStartLate", task="mail"}', value: 1}
+
+  - name: rubbish from strangers and a wrong secret
+    interval: 15s
+    input_series:
+      - {series: 'universus_payment_webhooks_total{job="g", provider="stripe", result="refused"}', values: '0x20 3x60'}
+      - {series: 'universus_payment_webhooks_total{job="g", provider="adyen", result="refused"}', values: '0x20 0+1x60'}
+    promql_expr_test:
+      - expr: count by (provider) (ALERTS{alertname="PaymentNoticesRefused", alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{provider="adyen"}', value: 1}
+
+  - name: late work of the game is told at once, other work after a while
+    interval: 15s
+    input_series:
+      - {series: 'universus_work_late{shard="shard-1", kind="fleets"}', values: '0x20 7x60'}
+      - {series: 'universus_work_late{shard="shard-1", kind="email"}', values: '0x20 2x60'}
+    alert_rule_test:
+      - alertname: GameWorkLate
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {severity: critical, shard: shard-1, kind: fleets}
+            exp_annotations:
+              summary: 7 fleets are late on shard-1.
+              meaning: Players see things that should have arrived or been finished more than a minute ago.
+              action: If rust-scheduler-worker is down or its loop hangs, repair that. If WorkFails names the same kind, its logs say why the work fails. What is late is caught up in order; nothing is lost.
+      - alertname: OtherWorkLate
+        eval_time: 7m
+        exp_alerts: []
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="OtherWorkLate", alertstate="firing"})
+        eval_time: 12m
+        exp_samples: [{value: 1}]
+
+  - name: a full disk
+    interval: 15s
+    input_series:
+      - {series: 'node_filesystem_size_bytes{mountpoint="/data/postgres"}', values: '1000x20'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/data/postgres"}', values: '100x20'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/tmp"}', values: '1000x20'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/tmp"}', values: '1x20'}
+    promql_expr_test:
+      - expr: count by (mountpoint) (ALERTS{alertname="DiskFillsUp", alertstate="firing"})
+        eval_time: 3m
+        exp_samples:
+          - {labels: '{mountpoint="/data/postgres"}', value: 1}
+
+  - name: a provider that works again
+    interval: 15s
+    input_series:
+      # The first worker had the last failure and sends nothing afterwards.
+      - {series: 'universus_message_channel_ready{instance="1", channel="email"}', values: '1x3 0x80'}
+      - {series: 'universus_message_channel_ready{instance="2", channel="email"}', values: '1x3 0x39 1x40'}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="MessagesNotSent", alertstate="firing"})
+        eval_time: 9m
+        exp_samples: [{value: 1}]
+      - expr: ALERTS{alertname="MessagesNotSent"}
+        eval_time: 12m
+        exp_samples: []
+
+  - name: a replaced container leaves its old address behind
+    interval: 15s
+    input_series:
+      - {series: 'up{job="rust-api-gateway", instance="old"}', values: '1x10 0x40'}
+      - {series: 'up{job="rust-api-gateway", instance="new"}', values: '_x9 1x40'}
+      - {series: 'up{job="rust-bot-api", instance="1"}', values: '1x10 0x40'}
+      - {series: 'up{job="rust-bot-api", instance="2"}', values: '1x10 0x40'}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job=~"rust-(api-gateway|bot-api)"})
+        eval_time: 8m
+        exp_samples:
+          - {labels: '{job="rust-bot-api"}', value: 1}

@@ -294,11 +294,16 @@ impl SessionLookup for GatewaySessionLookup {
         struct Answer {
             data: LiveSession,
         }
-        let response = self
+        use platform_observability::http::{request_id, REQUEST_ID_HEADER};
+        let mut request = self
             .client
             .get(&self.url)
             .bearer_auth(token)
-            .timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(5));
+        if let Some(id) = request_id() {
+            request = request.header(REQUEST_ID_HEADER, id);
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| error.without_url().to_string())?;

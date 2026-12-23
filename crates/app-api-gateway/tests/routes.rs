@@ -254,7 +254,7 @@ async fn api_health_alias_returns_200_and_service_name() {
 }
 
 #[tokio::test]
-async fn metrics_endpoint_returns_prometheus_content_type() {
+async fn ops_003_the_public_port_shows_no_metrics() {
     let app = build_router(TEST_SERVICE_NAME);
     let response = app
         .oneshot(
@@ -267,9 +267,6 @@ async fn metrics_endpoint_returns_prometheus_content_type() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get("content-type").unwrap(),
-        "text/plain; version=0.0.4"
-    );
+    // They have a port of their own, which is not published.
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

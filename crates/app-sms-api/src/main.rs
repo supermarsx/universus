@@ -343,6 +343,7 @@ async fn audit(
 fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/ready", get(health))
         .route("/api/send", post(enqueue))
         .route("/api/status", get(status))
         .route("/api/audit", get(audit))
@@ -364,12 +365,7 @@ fn universe_ids_from_env() -> Result<Option<Vec<i64>>, String> {
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    platform_observability::init(SERVICE_NAME);
     if let Err(error) = run().await {
         tracing::error!(service = SERVICE_NAME, error, "SMS service cannot run");
         std::process::exit(1);
@@ -432,6 +428,7 @@ async fn run() -> Result<(), String> {
         settings,
     );
     let mut stop = platform_messages::shutdown_signal();
+    database.monitor().start()?;
     let sending = tokio::spawn(Arc::clone(&dispatcher).run(stop.clone()));
     let state = Arc::new(AppState {
         database,
@@ -441,7 +438,7 @@ async fn run() -> Result<(), String> {
     });
     axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))
         .map_err(|error| format!("port {port}: {error}"))?
-        .serve(router(state).into_make_service())
+        .serve(platform_observability::http::observe(router(state)).into_make_service())
         .with_graceful_shutdown(async move {
             let _ = stop.wait_for(|stopping| *stopping).await;
         })

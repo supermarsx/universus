@@ -31,6 +31,15 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
 
+/// With the id of the request that this one is made for, so that the logs of all
+/// services can be read together.
+pub(crate) fn traced(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    match platform_observability::http::request_id() {
+        Some(id) => request.header(platform_observability::http::REQUEST_ID_HEADER, id),
+        None => request,
+    }
+}
+
 /// Requests that do not come from our pages: mail programs unsubscribe with one
 /// click, and providers send reports. They need no `Origin`, and in return a
 /// session has no effect on them; each checks a token or signature of its own.
@@ -133,6 +142,7 @@ pub(crate) async fn gateway_proxy_handler(
         } else {
             REQUEST_TIMEOUT
         });
+    request = traced(request);
     // Replaces whatever the browser sent, so the gateway can rely on it.
     if let Some(client) = client_address(&state, peer.as_ref(), &headers).await {
         request = request.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
@@ -194,8 +204,9 @@ pub(crate) async fn gateway_proxy_handler(
     let upstream = match request.send().await {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, "api gateway proxy request failed");
             let mut response = upstream_failure(&error);
+            // The query of an address may hold the code of a link.
+            tracing::warn!(error = %error.without_url(), "api gateway proxy request failed");
             if path == "api/auth/logout" {
                 add_cookies(&mut response, expired_session_cookies(state.secure_cookies));
             }
@@ -207,8 +218,9 @@ pub(crate) async fn gateway_proxy_handler(
     let bytes = match upstream.bytes().await {
         Ok(bytes) => bytes,
         Err(error) => {
-            tracing::warn!(%error, "api gateway proxy response failed");
-            return upstream_failure(&error);
+            let failure = upstream_failure(&error);
+            tracing::warn!(error = %error.without_url(), "api gateway proxy response failed");
+            return failure;
         }
     };
 
@@ -349,6 +361,7 @@ pub(crate) async fn realtime_handler(
         .bearer_auth(token)
         .header("connection", "Upgrade")
         .header("upgrade", "websocket");
+    upstream = traced(upstream);
     for name in ["sec-websocket-key", "sec-websocket-version"] {
         if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
             upstream = upstream.header(name, value);
@@ -362,8 +375,9 @@ pub(crate) async fn realtime_handler(
     let upstream = match tokio::time::timeout(REQUEST_TIMEOUT, upstream.send()).await {
         Ok(Ok(upstream)) => upstream,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "realtime gateway cannot be reached");
-            return upstream_failure(&error);
+            let failure = upstream_failure(&error);
+            tracing::warn!(error = %error.without_url(), "realtime gateway cannot be reached");
+            return failure;
         }
         Err(_) => {
             return coded_error(

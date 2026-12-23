@@ -3,10 +3,11 @@ use app_privacy_worker::{
     HealthState, OpsPublisher, PrivacyWorker, ProcessorSettings, WorkerConfig, WorkerError,
     SERVICE_NAME,
 };
+use platform_observability::work::{self, beat};
 use std::{process::ExitCode, sync::Arc};
 use tokio::{
     sync::watch,
-    time::{sleep, Instant},
+    time::{sleep, Duration, Instant},
 };
 
 #[tokio::main]
@@ -42,6 +43,13 @@ async fn run() -> Result<(), WorkerError> {
         .privacy_repository_ready()
         .await
         .map_err(|_| WorkerError::RepositoryNotReady)?;
+
+    if !config.run_once {
+        database.monitor().start().map_err(|error| {
+            tracing::error!(%error, "the metrics port cannot be opened");
+            WorkerError::HealthServer
+        })?;
+    }
 
     let encryptor = ExportEncryptor::from_keyring(
         config.export_keyring.clone(),
@@ -106,9 +114,14 @@ async fn run() -> Result<(), WorkerError> {
     )
     .await;
 
+    // Every request of a cycle may take its whole time.
+    let stale_after = config.poll_interval
+        + config.job_timeout * u32::try_from(config.claim_limit).unwrap_or(100).max(1)
+        + Duration::from_secs(1_800);
     let mut next_retention = Instant::now();
     loop {
-        match worker.run_cycle().await {
+        beat("privacy", stale_after);
+        match work::run("privacy", worker.run_cycle()).await {
             Ok(report) => {
                 if report.failure_unrecorded == 0 {
                     health.mark_database_success();
@@ -147,7 +160,7 @@ async fn run() -> Result<(), WorkerError> {
         }
 
         if Instant::now() >= next_retention {
-            match worker.run_retention().await {
+            match work::run("retention", worker.run_retention()).await {
                 Ok(()) => {
                     tracing::info!(service = SERVICE_NAME, "privacy retention completed");
                     next_retention = Instant::now() + config.retention_interval;

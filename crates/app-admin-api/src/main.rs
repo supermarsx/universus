@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use anyhow::{bail, Context, Result};
 use app_admin_api::state::{AppState, Review};
-use app_admin_api::{build_router, SERVICE_NAME};
+use app_admin_api::{build_router, figures, SERVICE_NAME};
 use platform_db::Database;
 
 const DEFAULT_PORT: u16 = 3001;
@@ -126,7 +126,7 @@ fn print_code(code: String) {
 }
 
 async fn serve() -> Result<()> {
-    tracing_subscriber::fmt::init();
+    platform_observability::init(SERVICE_NAME);
 
     platform_auth::AuthConfig::from_env()
         .validate_runtime()
@@ -153,19 +153,35 @@ async fn serve() -> Result<()> {
             None
         }
     };
-    let app = build_router(
-        AppState::new(database)
-            .with_proxies(proxies)
-            .with_limiter(limiter)
-            .with_review(Review::from_environment())
-            .with_evidence_key(evidence_key),
-    );
+    let state = AppState::new(database)
+        .with_proxies(proxies)
+        .with_limiter(limiter)
+        .with_review(Review::from_environment())
+        .with_evidence_key(evidence_key);
+    let (limiter, shards) = (state.limiter.clone(), state.shards());
+    state
+        .database
+        .monitor()
+        .uses("redis", move || {
+            let limiter = limiter.clone();
+            async move { limiter.answers().await }
+        })
+        // Read here and not in the workers, so that they are right when one of
+        // those has stopped.
+        .figures(move || {
+            let shards = shards.clone();
+            async move { figures::for_prometheus(&shards).await }
+        })
+        .start()
+        .map_err(anyhow::Error::msg)?;
+    let app = platform_observability::http::observe(build_router(state));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     axum::Server::bind(&addr)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .context("server failed")?;
 

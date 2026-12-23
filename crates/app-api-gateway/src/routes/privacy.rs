@@ -836,6 +836,9 @@ async fn forward_delivery_request(
         bridge.base_url
     ));
     request = request.header(reqwest::header::AUTHORIZATION, authorization.as_bytes());
+    if let Some(id) = platform_observability::http::request_id() {
+        request = request.header(platform_observability::http::REQUEST_ID_HEADER, id);
+    }
     if let Some(token) = delivery_token {
         request = request.header(DELIVERY_TOKEN_HEADER, token.as_bytes());
     }

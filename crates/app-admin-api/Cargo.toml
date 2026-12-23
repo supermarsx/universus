@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+futures-util = "0.3"
+platform-observability = { path = "../platform-observability" }
 adapter-provider-payments = { path = "../adapter-provider-payments" }
 adapter-provider-llm = { path = "../adapter-provider-llm" }
 axum = { workspace = true }
@@ -22,9 +24,9 @@ serde = { workspace = true }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = { workspace = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
 adapter-provider-llm = { path = "../adapter-provider-llm", features = ["fake"] }
 # The old admin flag must open nothing in any service (other_services_postgres.rs).
@@ -32,7 +34,6 @@ app-admin-web = { path = "../app-admin-web" }
 app-api-gateway = { path = "../app-api-gateway" }
 app-bot-api = { path = "../app-bot-api" }
 app-realtime-gateway = { path = "../app-realtime-gateway" }
-futures-util = "0.3"
 tokio-tungstenite = "0.20"
 hyper = "0.14"
 tokio-postgres = "0.7"

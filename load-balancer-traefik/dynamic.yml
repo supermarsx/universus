@@ -1,17 +1,79 @@
-# Dynamic config for Traefik (middlewares, routers, services)
-# This file can be extended for advanced routing, auth, etc.
-
+# Where requests go. A template, which Traefik fills in when it starts.
+#
+# A container gets requests while its /health answers. A new one refuses there until
+# it was ready once, so a wrong setting reaches no player. One that is told to stop
+# answers 503 there first and goes on working for five seconds, so no request is
+# sent to a closed port. /ready also fails without a database; asking that would
+# take every container away at once, and players would see no page at all.
+#
+# If a container disappears without a word, the attempt to connect fails and the same
+# request goes to the other one. A request that a container has already begun is
+# never repeated: nobody knows how far it got.
+{{ $services := dict
+  "web" (dict "host" "rust-web-frontend" "port" 3005 "sticky" true)
+  "admin-web" (dict "host" "rust-admin-web" "port" 3006 "sticky" true)
+  "api" (dict "host" "rust-api-gateway" "port" 3000)
+  "admin-api" (dict "host" "rust-admin-api" "port" 3001)
+  "bot-api" (dict "host" "rust-bot-api" "port" 4001)
+  "sms-api" (dict "host" "rust-sms-api" "port" 3003)
+  "realtime" (dict "host" "rust-realtime-gateway" "port" 4004)
+  "mcp" (dict "host" "rust-mcp-gateway" "port" 3020)
+  "mcp-staff" (dict "host" "rust-mcp-gateway" "port" 3021)
+}}
+{{ $site := env "SITE_HOST" }}
 http:
-  middlewares:
-    dashboard-auth:
-      basicAuth:
-        users:
-          - "admin:$apr1$3r4nd0m$Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9Q9" # Replace with your own hash
   routers:
-    traefik-dashboard:
-      rule: "Host(`traefik.localhost`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))"
-      entryPoints:
-        - traefik
-      service: api@internal
-      middlewares:
-        - dashboard-auth
+{{ range $name, $service := $services }}
+    {{ $name }}:
+      entryPoints: [{{ $name }}]
+      rule: "PathPrefix(`/`)"
+      service: {{ $name }}
+      middlewares: [other-container]
+{{ end }}
+{{ if $site }}
+    site:
+      entryPoints: [https]
+      rule: "Host(`{{ $site }}`)"
+      service: web
+      middlewares: [other-container]
+      tls:
+        certResolver: letsencrypt
+    site-http:
+      entryPoints: [http]
+      rule: "Host(`{{ $site }}`)"
+      service: web
+      middlewares: [to-https]
+{{ end }}
+
+  middlewares:
+    other-container:
+      retry:
+        attempts: 3
+        initialInterval: 50ms
+    to-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+  services:
+{{ range $name, $service := $services }}
+    {{ $name }}:
+      loadBalancer:
+        servers:
+          - url: "http://{{ $service.host }}-1:{{ $service.port }}"
+          - url: "http://{{ $service.host }}-2:{{ $service.port }}"
+        healthCheck:
+          path: /health
+          interval: 2s
+          timeout: 5s
+        {{ if $service.sticky }}
+        # A browser stays with one container of a site, so that only one renews its
+        # session.
+        sticky:
+          cookie:
+            name: universus_server
+            httpOnly: true
+            sameSite: lax
+            secure: {{ if $site }}true{{ else }}false{{ end }}
+        {{ end }}
+{{ end }}

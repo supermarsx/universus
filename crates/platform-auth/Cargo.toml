@@ -5,9 +5,10 @@ edition = "2021"
 
 [features]
 # Live-session checks for services without a database, through the API gateway.
-gateway-lookup = ["dep:reqwest"]
+gateway-lookup = ["dep:reqwest", "dep:platform-observability"]
 
 [dependencies]
+platform-observability = { path = "../platform-observability", optional = true }
 aes-gcm = "0.10"
 base64 = "0.22"
 hmac = "0.12"
