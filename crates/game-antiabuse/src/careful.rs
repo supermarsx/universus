@@ -32,6 +32,8 @@ pub struct Launch {
     pub at: i64,
     /// The same for the same origin, target, mission, ships and cargo.
     pub kind: i64,
+    /// The game invites everybody to send the same one all day.
+    pub is_expedition: bool,
 }
 
 /// Other accounts that act in step with this one.
@@ -134,6 +136,7 @@ fn from_requests(days: &[RequestDay], signs: &mut Vec<Sign>) {
 }
 
 fn from_launches(launches: &[Launch], signs: &mut Vec<Sign>) {
+    let launches: Vec<&Launch> = launches.iter().filter(|one| !one.is_expedition).collect();
     let mut days: Vec<i64> = launches.iter().map(|launch| launch.at / DAY).collect();
     days.dedup();
     let mut kinds: Vec<i64> = launches.iter().map(|launch| launch.kind).collect();
@@ -147,7 +150,7 @@ fn from_launches(launches: &[Launch], signs: &mut Vec<Sign>) {
             source: Source::Orders,
             weight: 1,
             words: format!(
-                "{all} fleets on {} days were only {} different ones, with the same ships and the \
+                "{all} fleets, without expeditions, on {} days were only {} different ones, with the same ships and the \
                  same cargo to the same places.",
                 days.len(),
                 kinds.len()
@@ -167,17 +170,18 @@ fn from_clock(times: &[i64], signs: &mut Vec<Sign>) {
     pauses.sort_unstable();
     if pauses.len() >= 200 {
         // People have a few usual pauses and a long tail of others. A random
-        // number between two limits has no tail at all.
+        // number between two limits has no tail at all: even one between a and 4a has
+        // its middle at 2.5a and ends below 1.6 times that.
         let (middle, high) = (quantile(&pauses, 50), quantile(&pauses, 98));
         let (low, most) = (quantile(&pauses, 2), quantile(&pauses, 90));
-        if high <= middle * 2 && most <= low * 8 {
+        if high * 10 <= middle * 16 && most <= low * 8 {
             signs.push(Sign {
                 name: "pausesWithLimits",
                 source: Source::Clock,
                 weight: 1,
                 words: format!(
-                    "Of {} pauses between orders hardly one was longer than {} minutes, twice the \
-                     usual {}. People are now and then held up for longer.",
+                    "Of {} pauses between orders hardly one was longer than {} minutes, while {} \
+                     were usual. People are now and then held up for longer.",
                     pauses.len(),
                     (high + 59) / 60,
                     middle / 60
@@ -380,6 +384,7 @@ mod tests {
             .map(|at| Launch {
                 at: *at,
                 kind: at % 3,
+                is_expedition: false,
             })
             .collect();
         let playing = Playing {
@@ -399,6 +404,20 @@ mod tests {
         ] {
             assert!(words.contains(part), "{part}: {words}");
         }
+        // Whoever only sends expeditions does what the game invites to.
+        let expeditions: Vec<Launch> = launches
+            .iter()
+            .map(|one| Launch {
+                is_expedition: true,
+                ..*one
+            })
+            .collect();
+        let (level, severity, _) = look(Playing {
+            launches: &expeditions,
+            ..playing
+        })
+        .unwrap();
+        assert_eq!((level.as_str(), severity), ("note", 1));
         // Signs of one source alone are none of two.
         let (level, severity, _) = look(Playing {
             launches: &[],

@@ -130,7 +130,8 @@ const ALLIANCE_TREASURY: &[ParamSpec] = &[
     param("weaker_receiver_severity", 1, 1, 5),
 ];
 const ARRANGED_BATTLES: &[ParamSpec] = &[
-    param("min_battles", 3, 2, 100),
+    // Three of a few battles go the same way by accident, also between friends.
+    param("min_battles", 4, 2, 100),
     // One battle that is worth less does not count, in percent of a day of production.
     param("min_battle_percent", 40, 1, 10_000),
     param("share_percent", 200, 1, 100_000),

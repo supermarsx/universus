@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use game_antiabuse::{
     agreement, arranged, beyond_the_own_part, fed, feeders, hidden_automation, in_step,
     look_at_chain, look_at_pair, passed_through, without_agents, Battle, Feeder, Finding, Gift,
-    JointFleet, Launch, Pair, Playing, RequestDay, Rule, RuleKey, Way, PASSED_ON_WITHIN,
+    JointFleet, Launch, Pair, Playing, RequestDay, Rule, RuleKey, Side, Way, PASSED_ON_WITHIN,
 };
 use serde_json::{json, Value};
 
@@ -374,10 +374,8 @@ impl Look<'_> {
                 continue;
             } else if battle.figures.attacker_lost > battle.figures.defender_lost {
                 (Way::DebrisLeft, battle.attacker)
-            } else if look == Some(Way::LeftToBeTaken) {
-                (Way::DebrisLeft, battle.defender)
             } else {
-                // Whoever was simply raided left nothing to anybody.
+                // Whoever was raided left nothing to anybody.
                 continue;
             };
             passages.push(Passage {
@@ -481,7 +479,9 @@ impl Look<'_> {
 
         for key in PAIR_RULES {
             if let Some(rule) = self.rule(key) {
-                self.look_at_pairs(rule, &active, &play, pass).await?;
+                for side in Side::ALL {
+                    self.look_at_pairs(rule, side, &active, &play, pass).await?;
+                }
             }
         }
         if let Some(rule) = self.rule(RuleKey::Detours) {
@@ -491,18 +491,25 @@ impl Look<'_> {
         Ok(())
     }
 
-    /// Those of the pairs that the rule may accuse, with what is known about them.
+    /// Those of the pairs of which the rule may accuse this side, with what is known
+    /// about them.
     async fn known_pairs(
         &self,
         rule: &Rule,
+        side: Side,
         pairs: &[(i32, i32)],
         play: &Passed,
     ) -> Result<Vec<KnownPair>, StaffError> {
         if pairs.is_empty() {
             return Ok(Vec::new());
         }
-        let about: Vec<(i32, Option<i32>)> =
-            pairs.iter().map(|(from, to)| (*from, Some(*to))).collect();
+        let about: Vec<(i32, Option<i32>)> = pairs
+            .iter()
+            .map(|(from, to)| match side {
+                Side::Giver => (*from, Some(*to)),
+                Side::Taker => (*to, Some(*from)),
+            })
+            .collect();
         let accused = self.accused(rule, &about).await?;
         let connected = self.connected(pairs).await?;
         let dealt = |from: i32, to: i32| {
@@ -512,14 +519,21 @@ impl Look<'_> {
         Ok(accused
             .into_iter()
             .filter_map(|accused| {
-                let (from, to) = (accused.user_id, accused.other_id?);
+                let (from, to) = match side {
+                    Side::Giver => (accused.user_id, accused.other_id?),
+                    Side::Taker => (accused.other_id?, accused.user_id),
+                };
                 let pair = Pair {
                     know_each_other: connected.contains(&(from, to))
                         || dealt(from, to)
                         || dealt(to, from),
                     ..play.pair(from, to)?
                 };
-                Some(KnownPair { accused, pair })
+                Some(KnownPair {
+                    accused,
+                    ends: (from, to),
+                    pair,
+                })
             })
             .collect())
     }
@@ -566,6 +580,7 @@ impl Look<'_> {
     async fn look_at_pairs(
         &self,
         rule: &Rule,
+        side: Side,
         active: &[i32],
         play: &Passed,
         pass: &mut AntiabusePass,
@@ -580,22 +595,26 @@ impl Look<'_> {
                 .iter()
                 .map(|(_, gift)| *gift)
                 .collect();
-            look_at_pair(rule, given, &returned, pair, self.span.from, covered)
+            look_at_pair(rule, side, given, &returned, pair, self.span.from, covered)
         };
         // Most are no breach, so the database is asked about few.
         let pairs: Vec<(i32, i32)> = play
             .pairs
             .keys()
             .filter(|(from, to)| {
-                active.binary_search(from).is_ok()
+                let accused = match side {
+                    Side::Giver => from,
+                    Side::Taker => to,
+                };
+                active.binary_search(accused).is_ok()
                     && play
                         .pair(*from, *to)
                         .is_some_and(|pair| !look(*from, *to, pair, None).is_empty())
             })
             .copied()
             .collect();
-        for known in self.known_pairs(rule, &pairs, play).await? {
-            let (from, to) = known.ends();
+        for known in self.known_pairs(rule, side, &pairs, play).await? {
+            let (from, to) = known.ends;
             for (at, finding) in look(from, to, known.pair, known.accused.covered) {
                 self.record(rule, &known.about(at), finding, pass).await?;
             }
@@ -635,10 +654,10 @@ impl Look<'_> {
             }
         }
         let pairs: Vec<(i32, i32)> = suspicious.keys().copied().collect();
-        for known in self.known_pairs(rule, &pairs, play).await? {
-            for (middle, passed) in &suspicious[&known.ends()] {
+        for known in self.known_pairs(rule, Side::Giver, &pairs, play).await? {
+            for (middle, passed) in &suspicious[&known.ends] {
                 let covered = known.accused.covered;
-                for (at, finding) in look(*middle, passed, known.ends(), known.pair, covered) {
+                for (at, finding) in look(*middle, passed, known.ends, known.pair, covered) {
                     self.record(rule, &known.about(at), finding, pass).await?;
                 }
             }
@@ -804,7 +823,8 @@ impl Look<'_> {
                         hashtextextended(concat_ws(':', mission_type, origin_planet_id,
                             origin_moon_id, target_kind, target_galaxy, target_system,
                             target_position, fleet_speed, launched_cargo_metal,
-                            launched_cargo_crystal, launched_cargo_deuterium, ships::TEXT), 0) AS kind
+                            launched_cargo_crystal, launched_cargo_deuterium, ships::TEXT), 0) AS kind,
+                        mission_type = 'expedition' AS is_expedition
                  FROM fleets
                  WHERE user_id = $1 AND mission_type <> 'trade'
                    AND departed_at > to_timestamp($2::BIGINT)
@@ -819,6 +839,7 @@ impl Look<'_> {
             .map(|row| Launch {
                 at: row.get("at"),
                 kind: row.get("kind"),
+                is_expedition: row.get("is_expedition"),
             })
             .collect())
     }
@@ -966,18 +987,12 @@ impl Look<'_> {
 
 struct KnownPair {
     accused: Accused,
+    /// Who gave and who took.
+    ends: (i32, i32),
     pair: Pair,
 }
 
 impl KnownPair {
-    /// Who gave and who took.
-    fn ends(&self) -> (i32, i32) {
-        (
-            self.accused.user_id,
-            self.accused.other_id.unwrap_or_default(),
-        )
-    }
-
     fn about(&self, covers_until: i64) -> About {
         About {
             universe_id: self.accused.universe_id,
@@ -1012,6 +1027,13 @@ impl Passed {
         for (way, gift) in all {
             let pair = (gift.from, gift.to);
             play.pairs.entry(pair).or_default().push((way, gift));
+            // What was lost in a battle is not given, neither to feed somebody nor to
+            // be passed on.
+            if way.is_battle() {
+                play.around.entry(gift.from).or_default();
+                play.around.entry(gift.to).or_default();
+                continue;
+            }
             for player in [gift.from, gift.to] {
                 play.around.entry(player).or_default().push(gift);
             }

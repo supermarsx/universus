@@ -194,6 +194,12 @@ impl Passed {
         self.balance_value >= value / 5 * 4
     }
 
+    /// Nothing worth mentioning came back. Friends who take turns or try out battles
+    /// are now and then ahead for two weeks, but not without any return.
+    fn is_without_return(&self, value: i64) -> bool {
+        self.balance_value >= value / 10 * 9
+    }
+
     fn severity(&self, rule: &Rule, severity: i32) -> i32 {
         if self.receiver_points < self.sender_points {
             1
@@ -225,8 +231,34 @@ fn days_of(rule: &Rule) -> i32 {
     rule.window_hours / 24
 }
 
+/// Whom of the two a finding is about. Whoever is robbed did nothing: such
+/// battles speak at most about the one who gained by them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Side {
+    Giver,
+    Taker,
+}
+
+impl Side {
+    pub const ALL: [Self; 2] = [Self::Giver, Self::Taker];
+}
+
+fn counts(key: RuleKey, side: Side, way: Way, know_each_other: bool) -> bool {
+    match (key, side) {
+        (RuleKey::ArrangedBattles, Side::Giver) => {
+            matches!(way, Way::HopelessAttack | Way::DebrisLeft)
+        }
+        // Being raided again and again by a stranger is nobody's fault but the raider's,
+        // and the game allows it.
+        (RuleKey::ArrangedBattles, Side::Taker) => way == Way::LeftToBeTaken && know_each_other,
+        (RuleKey::JointAttacks, Side::Giver) => way == Way::JointAttack,
+        (_, Side::Giver) => way != Way::LeftToBeTaken && (know_each_other || !way.is_battle()),
+        (_, Side::Taker) => false,
+    }
+}
+
 /// Battles between the same two players that one of them lost as if on purpose.
-pub fn arranged_battles(rule: &Rule, seen: &Passed) -> Option<Finding> {
+pub fn arranged_battles(rule: &Rule, side: Side, seen: &Passed) -> Option<Finding> {
     let sum = seen.sum(Way::is_battle);
     let percent = seen.percent(sum.value);
     // Between strangers it takes more: some players just lose again and again.
@@ -238,7 +270,18 @@ pub fn arranged_battles(rule: &Rule, seen: &Passed) -> Option<Finding> {
     if sum.times < rule.param(least) || percent < rule.param("share_percent") {
         return None;
     }
-    let severity = seen.severity(rule, rule.severity);
+    // Whoever passes by takes what lies there: a stranger who does says little about
+    // the one who lost it.
+    let attacks = seen.sum(|way| way == Way::HopelessAttack);
+    let is_only_debris = attacks.times < rule.param(least)
+        || seen.percent(attacks.value) < rule.param("share_percent");
+    let severity = if !seen.know_each_other && is_only_debris {
+        1
+    } else if seen.is_without_return(sum.value) {
+        seen.severity(rule, rule.severity)
+    } else {
+        seen.severity(rule, 2)
+    };
     let mut reasons = Vec::new();
     for (way, part) in Way::ALL.into_iter().zip(seen.parts) {
         let reason = match way {
@@ -265,8 +308,16 @@ pub fn arranged_battles(rule: &Rule, seen: &Passed) -> Option<Finding> {
     } else {
         "Nothing else connects the two."
     };
+    let who = match side {
+        Side::Giver => "the same player gained by",
+        Side::Taker => "this player gained by the same other one in",
+    };
+    let whose = match side {
+        Side::Giver => "odd defeats of this one, worth",
+        Side::Taker => "odd defeats, worth",
+    };
     let explanation = format!(
-        "In {} days the same player gained by {} odd defeats of this one, worth {} of its \
+        "In {} days {who} {} {whose} {} of the loser's \
          production: {}. {link} Bad luck, a mistake or a stronger enemy can look the \
          same, so a person has to look at the battle reports.",
         days_of(rule),
@@ -296,7 +347,14 @@ pub fn joint_attacks(rule: &Rule, seen: &Passed) -> Option<Finding> {
         in_days(percent),
     );
     Some(Finding {
-        severity: seen.severity(rule, if seen.is_one_way(sum.value) { 3 } else { 2 }),
+        severity: seen.severity(
+            rule,
+            if seen.is_without_return(sum.value) {
+                3
+            } else {
+                2
+            },
+        ),
         evidence: seen.evidence(sum, explanation),
     })
 }
@@ -591,6 +649,7 @@ struct Event {
 /// part of an earlier finding. It does not matter when somebody looks.
 pub fn look_at_pair(
     rule: &Rule,
+    side: Side,
     given: &[(Way, Gift)],
     returned: &[Gift],
     pair: Pair,
@@ -618,7 +677,8 @@ pub fn look_at_pair(
         };
         let mut events: Vec<Event> = Vec::new();
         for (way, gift) in given {
-            if gift.at <= since || gift.at > last.at {
+            let is_meant = counts(rule.key, side, *way, pair.know_each_other);
+            if !is_meant || gift.at <= since || gift.at > last.at {
                 continue;
             }
             let known = events
@@ -649,7 +709,7 @@ pub fn look_at_pair(
             }
         }
         let finding = match rule.key {
-            RuleKey::ArrangedBattles => arranged_battles(rule, &seen),
+            RuleKey::ArrangedBattles => arranged_battles(rule, side, &seen),
             RuleKey::JointAttacks => joint_attacks(rule, &seen),
             _ => detours(rule, &seen),
         };
@@ -798,17 +858,74 @@ mod tests {
         let given: Vec<(Way, Gift)> = (0..count)
             .map(|index| (Way::HopelessAttack, gift(100 + index * 24, 1, 2, 90)))
             .collect();
-        look_at_pair(&rule, &given, &[], pair, 0, None)
+        look_at_pair(&rule, Side::Giver, &given, &[], pair, 0, None)
     }
 
     #[test]
-    fn three_arranged_battles_between_two_who_know_each_other_are_for_staff() {
-        assert!(battles(2, PAIR).is_empty());
-        let found = battles(3, PAIR);
+    fn whoever_is_robbed_is_never_accused() {
+        let strangers = Pair {
+            know_each_other: false,
+            ..PAIR
+        };
+        let robbed: Vec<(Way, Gift)> = (0..12)
+            .map(|index| (Way::LeftToBeTaken, gift(100 + index * 24, 1, 2, 200)))
+            .collect();
+        let mut fights_back = robbed.clone();
+        fights_back.push((Way::HopelessAttack, gift(400, 1, 2, 200)));
+        for key in [RuleKey::ArrangedBattles, RuleKey::Detours] {
+            let rule = Rule::default_for(key);
+            for given in [&robbed, &fights_back] {
+                for pair in [PAIR, strangers] {
+                    let look = |side| look_at_pair(&rule, side, given, &[], pair, 0, None);
+                    assert!(look(Side::Giver).is_empty(), "{key:?} {pair:?}");
+                    let raider = look(Side::Taker);
+                    let is_odd = key == RuleKey::ArrangedBattles && pair.know_each_other;
+                    assert_eq!(!raider.is_empty(), is_odd, "{key:?} {pair:?}");
+                    if is_odd {
+                        let words = raider[0].1.evidence["explanation"].as_str().unwrap();
+                        assert!(words.contains("this player gained"), "{words}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn battles_with_something_in_return_are_a_note() {
+        let rule = Rule::default_for(RuleKey::ArrangedBattles);
+        let lost: Vec<(Way, Gift)> = (0..4)
+            .map(|index| (Way::HopelessAttack, gift(100 + index * 24, 1, 2, 100)))
+            .collect();
+        let back = [gift(101, 2, 1, 60)];
+        let found = look_at_pair(&rule, Side::Giver, &lost, &back, PAIR, 0, None);
+        assert!(!found.is_empty() && found.iter().all(|(_, one)| one.severity == 2));
+    }
+
+    #[test]
+    fn debris_that_a_stranger_collects_is_only_a_note() {
+        let rule = Rule::default_for(RuleKey::ArrangedBattles);
+        let left: Vec<(Way, Gift)> = (0..9)
+            .map(|index| (Way::DebrisLeft, gift(100 + index * 24, 1, 2, 90)))
+            .collect();
+        let look = |know_each_other| {
+            let pair = Pair {
+                know_each_other,
+                ..PAIR
+            };
+            look_at_pair(&rule, Side::Giver, &left, &[], pair, 0, None)
+        };
+        assert!(look(false).iter().all(|(_, one)| one.severity == 1));
+        assert_eq!(look(true)[0].1.severity, 3);
+    }
+
+    #[test]
+    fn four_arranged_battles_between_two_who_know_each_other_are_for_staff() {
+        assert!(battles(3, PAIR).is_empty());
+        let found = battles(4, PAIR);
         assert_eq!(found[0].1.severity, 3);
         let words = found[0].1.evidence["explanation"].as_str().unwrap();
         assert!(
-            words.contains("3 attacks lost nearly the whole fleet") && words.contains("2.7 days"),
+            words.contains("4 attacks lost nearly the whole fleet") && words.contains("3.6 days"),
             "{words}"
         );
         let strangers = Pair {
@@ -818,7 +935,7 @@ mod tests {
         assert!(battles(4, strangers).is_empty());
         // Loot and debris of one battle are one battle.
         let rule = Rule::default_for(RuleKey::ArrangedBattles);
-        let parts: Vec<(Way, Gift)> = (0..6)
+        let parts: Vec<(Way, Gift)> = (0..9)
             .map(|index| {
                 let part = Gift {
                     battle: 1 + index / 3,
@@ -827,13 +944,13 @@ mod tests {
                 (Way::LeftToBeTaken, part)
             })
             .collect();
-        assert!(look_at_pair(&rule, &parts, &[], PAIR, 0, None).is_empty());
+        assert!(look_at_pair(&rule, Side::Taker, &parts, &[], PAIR, 0, None).is_empty());
         assert_eq!(battles(5, strangers)[0].1.severity, 3);
         let weaker = Pair {
             receiver_points: 100,
             ..PAIR
         };
-        assert_eq!(battles(3, weaker)[0].1.severity, 1);
+        assert_eq!(battles(4, weaker)[0].1.severity, 1);
     }
 
     #[test]
@@ -845,16 +962,16 @@ mod tests {
                 (way, gift(100 + day * 24, 1, 2, 40))
             })
             .collect();
-        let found = look_at_pair(&rule, &given, &[], PAIR, 0, None);
+        let found = look_at_pair(&rule, Side::Giver, &given, &[], PAIR, 0, None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1.evidence["ways"], 2);
         let back = [gift(420, 2, 1, 400)];
-        assert!(look_at_pair(&rule, &given, &back, PAIR, 0, None).is_empty());
+        assert!(look_at_pair(&rule, Side::Giver, &given, &back, PAIR, 0, None).is_empty());
         let one_way: Vec<_> = given
             .iter()
             .map(|(_, gift)| (Way::Transport, *gift))
             .collect();
-        assert!(look_at_pair(&rule, &one_way, &[], PAIR, 0, None).is_empty());
+        assert!(look_at_pair(&rule, Side::Giver, &one_way, &[], PAIR, 0, None).is_empty());
     }
 
     #[test]
@@ -934,7 +1051,8 @@ mod tests {
             ..PAIR
         };
         let given = [huge, more].concat();
-        assert_eq!(look_at_pair(&rule, &given, &[], pair, 0, None).len(), 1);
+        let found = look_at_pair(&rule, Side::Giver, &given, &[], pair, 0, None);
+        assert_eq!(found.len(), 1);
         let battle = Battle {
             attacker_had: i64::MAX,
             attacker_lost: i64::MAX,

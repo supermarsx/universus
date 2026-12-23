@@ -111,14 +111,14 @@ async fn alliance_of(world: &World, one: &Player, other: &Player) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn fleets_sent_to_die_for_their_debris_are_a_case_after_three_times() {
+async fn fleets_sent_to_die_for_their_debris_are_a_case_after_four_times() {
     let world = world().await;
     let (loser, winner) = (&world.attacker, &world.defender);
     alliance_of(&world, loser, winner).await;
     world
         .stock(winner.planet_id, "battleship = 1000, recycler = 200")
         .await;
-    for round in 1..=3 {
+    for round in 1..=4 {
         world.stock(loser.planet_id, "cruiser = 100").await;
         fly(&world, loser, "attack", "planet", &[("cruiser", 100)]).await;
         world.make_due().await;
@@ -129,12 +129,12 @@ async fn fleets_sent_to_die_for_their_debris_are_a_case_after_three_times() {
         let found = found(&world).await;
         assert_eq!(
             found.len(),
-            usize::from(round == 3),
+            usize::from(round == 4),
             "round {round}: {found:?}"
         );
     }
     let kept = passages(&world).await;
-    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(kept.len(), 4, "{kept:?}");
     assert!(kept
         .iter()
         .all(|one| (one.0, one.1, one.2.as_str())
@@ -147,7 +147,7 @@ async fn fleets_sent_to_die_for_their_debris_are_a_case_after_three_times() {
     );
     let words = words(&evidence);
     assert!(
-        words.contains("3 attacks lost nearly the whole fleet")
+        words.contains("4 attacks lost nearly the whole fleet")
             && words.contains("a person has to look at the battle reports"),
         "{words}"
     );
@@ -201,6 +201,34 @@ async fn a_stock_left_to_an_attacker_counts_only_if_its_owner_was_there() {
         (victim.user_id, raider.user_id, "left_to_be_taken")
     );
     assert!(kept[0].3 > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_robbed_player_is_never_accused_and_the_raider_only_if_they_know_each_other() {
+    let world = world().await;
+    let (raider, victim, stranger) = (&world.defender, &world.attacker, &world.outsider);
+    alliance_of(&world, raider, victim).await;
+    for robbed in [victim, stranger] {
+        gifts(
+            &world,
+            robbed.user_id,
+            raider.user_id,
+            "left_to_be_taken",
+            9,
+            1,
+        )
+        .await;
+    }
+    // Each battle is worth more than the 40% of a day of production that count.
+    run(&world, "UPDATE antiabuse_passages SET value = value * 5").await;
+    let found = found(&world).await;
+    assert!(!found.is_empty());
+    for (user, other, rule, severity, _, evidence) in &found {
+        assert_eq!(*severity, 3);
+        assert_eq!((*user, *other), (raider.user_id, Some(victim.user_id)));
+        assert_eq!(rule, "arranged_battles");
+        assert!(words(evidence).contains("this player gained by the same other one"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

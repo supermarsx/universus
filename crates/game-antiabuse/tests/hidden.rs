@@ -47,6 +47,10 @@ enum Kind {
     FastUniverse,
     /// Five friends start together every evening at nine.
     RaidNight,
+    /// The same three raids from morning to night.
+    RaidLoop,
+    /// The same expedition from six to midnight, on every day there is.
+    ExpeditionFan,
 
     /// Talks to the server directly, with random pauses and nights.
     Direct,
@@ -71,6 +75,8 @@ enum Kind {
     Slow,
     /// Works only in the evening, on the page, always the same.
     EveningProgram,
+    /// Drives the page and sends nothing but the same expedition.
+    ExpeditionProgram,
 }
 
 use Kind::*;
@@ -104,6 +110,9 @@ const UNSEEN: [Kind; 11] = [
     EveningProgram,
 ];
 
+/// Written after expeditions and long pauses had got their present weight.
+const LAST: [Kind; 3] = [RaidLoop, ExpeditionFan, ExpeditionProgram];
+
 impl Kind {
     const fn is_program(self) -> bool {
         self as u8 >= Direct as u8
@@ -123,7 +132,9 @@ impl Kind {
         match self {
             Farmer | Direct | ReadsAndActs | DrivesThePage | FarmAtOnce | FarmInTurn
             | FarmWithJitter | DirectLikeAPerson | Prober | EveningProgram => (8.0, 0.0),
-            ExpeditionLoop => (1.0, 0.05),
+            ExpeditionLoop | ExpeditionFan => (1.0, 0.05),
+            ExpeditionProgram => (1.0, 0.0),
+            RaidLoop => (3.0, 0.05),
             Retired => (12.0, 0.1),
             FastUniverse => (6.0, 0.15),
             Slow => (4.0, 0.0),
@@ -195,8 +206,14 @@ fn times_of(kind: Kind, dice: &mut Dice) -> Vec<f64> {
                     dice.skewed(pause, 2_600.0)
                 });
             }
-            ExpeditionLoop if has_time => {
+            ExpeditionLoop | RaidLoop if has_time => {
                 stretch(dice, day, (8.5, bed), &mut out, |dice| {
+                    let pause = trip * 1.5 + dice.skewed(60.0, 120.0);
+                    human(dice, pause)
+                });
+            }
+            ExpeditionFan => {
+                stretch(dice, day, (6.0, 23.9), &mut out, |dice| {
                     let pause = trip * 1.5 + dice.skewed(60.0, 120.0);
                     human(dice, pause)
                 });
@@ -224,7 +241,7 @@ fn times_of(kind: Kind, dice: &mut Dice) -> Vec<f64> {
             }
 
             Direct | ReadsAndActs | DrivesThePage | FarmAtOnce | FarmInTurn | FarmWithJitter
-            | Prober => {
+            | Prober | ExpeditionProgram => {
                 let (from, to) = (6.0 + 2.0 * dice.next(), 23.0 + dice.next());
                 stretch(dice, day, (from, to), &mut out, |dice| {
                     dice.between(600.0, 1_500.0)
@@ -286,7 +303,13 @@ fn account(kind: Kind, family: usize, times: Vec<f64>, dice: &mut Dice) -> Accou
             } else {
                 dice.between(0.0, kinds) as i64
             };
-            launches.push(Launch { at: *at, kind: one });
+            launches.push(Launch {
+                at: *at,
+                kind: one,
+                // The other ones that these send are anything.
+                is_expedition: one < 1_000
+                    && matches!(kind, ExpeditionLoop | ExpeditionFan | ExpeditionProgram),
+            });
         }
         let (opens, prompt, malformed) = match kind {
             Direct | DirectLikeAPerson | FarmAtOnce | FarmInTurn | FarmWithJitter | Slow => {
@@ -311,6 +334,11 @@ fn account(kind: Kind, family: usize, times: Vec<f64>, dice: &mut Dice) -> Accou
         launches,
         requests: days.into_values().collect(),
     }
+}
+
+/// Another seed and size to look closer: `ANTIABUSE_SIM_SEED=7 ANTIABUSE_SIM_EACH=2000`.
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |text| text.parse().unwrap())
 }
 
 fn population(seed: u64, kinds: &[Kind], each: usize) -> Vec<Account> {
@@ -472,6 +500,13 @@ fn table(accounts: &[Account]) -> BTreeMap<Kind, [usize; 3]> {
         .collect()
 }
 
+/// Whatever a habit is, hardly anybody who has it may have a case.
+fn no_habit_is_a_case(rows: &BTreeMap<Kind, [usize; 3]>) {
+    for (kind, row) in rows.iter().filter(|(kind, _)| !kind.is_program()) {
+        assert!(row[2] * 200 < row[0], "{kind:?}: {row:?}");
+    }
+}
+
 fn honest(rows: &BTreeMap<Kind, [usize; 3]>) -> (usize, usize) {
     let sum = rows
         .iter()
@@ -483,9 +518,14 @@ fn honest(rows: &BTreeMap<Kind, [usize; 3]>) -> (usize, usize) {
 
 #[test]
 fn hidden_programs_are_found_and_people_with_habits_are_not() {
-    let rows = table(&population(0x0ac2_b075_1234_5678, &TUNED, 200));
+    let rows = table(&population(
+        setting("ANTIABUSE_SIM_SEED", 0x0ac2_b075_1234_5678),
+        &TUNED,
+        setting("ANTIABUSE_SIM_EACH", 200) as usize,
+    ));
     let (with_case, players) = honest(&rows);
     assert!(with_case * 200 < players);
+    no_habit_is_a_case(&rows);
     for kind in [Direct, ReadsAndActs, DrivesThePage, FarmAtOnce, FarmInTurn] {
         assert!(rows[&kind][2] * 100 >= rows[&kind][0] * 80, "{kind:?}");
     }
@@ -493,7 +533,19 @@ fn hidden_programs_are_found_and_people_with_habits_are_not() {
 
 #[test]
 fn kinds_that_no_limit_was_chosen_by() {
-    let rows = table(&population(0x0ac2_b075_8765_4321, &UNSEEN, 300));
+    let rows = table(&population(
+        setting("ANTIABUSE_SIM_SEED", 0x0ac2_b075_8765_4321),
+        &UNSEEN,
+        setting("ANTIABUSE_SIM_EACH", 300) as usize,
+    ));
     let (with_case, players) = honest(&rows);
     assert!(with_case * 100 < players);
+    no_habit_is_a_case(&rows);
+}
+
+#[test]
+fn whoever_repeats_what_the_game_invites_to_has_no_case() {
+    let each = setting("ANTIABUSE_SIM_EACH", 300) as usize;
+    let seed = setting("ANTIABUSE_SIM_SEED", 0x0ac2_b075_dddd_eeee);
+    no_habit_is_a_case(&table(&population(seed, &LAST, each)));
 }

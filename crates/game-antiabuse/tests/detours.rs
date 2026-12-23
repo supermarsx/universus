@@ -74,6 +74,11 @@ enum Group {
     /// Two who take turns as the guest of the other one.
     TakingTurns,
 
+    /// Raided like the helpless one, and hits back without a chance.
+    HitsBack,
+    /// Raids three helpless players every day and gives friends of the loot.
+    FarmsThree,
+
     /// Sends fleets to die at the main account.
     Suicide,
     /// Lets the main account take fleet or stock while being there.
@@ -155,6 +160,9 @@ impl Group {
         Self::ParkedFleet,
     ];
 
+    /// Written after what a robbed player loses had stopped to count against it.
+    const LAST: [Self; 2] = [Self::HitsBack, Self::FarmsThree];
+
     const fn cheats(self) -> bool {
         self as u8 >= Self::Suicide as u8
     }
@@ -164,7 +172,7 @@ impl Group {
             Self::ActiveAlliance | Self::War => 12,
             Self::Banker | Self::CommonProject | Self::CheapSeller => 9,
             Self::LosingPlayer | Self::Reckless | Self::DebrisCollector => 6,
-            Self::FeederRing | Self::Returner => 5,
+            Self::FeederRing | Self::Returner | Self::FarmsThree => 5,
             Self::MoonFund | Self::Quartermaster => 6,
             Self::Fortress | Self::RotatingFeeders => 7,
             Self::CargoGuest | Self::ChainOfFour | Self::Heir => 4,
@@ -550,6 +558,29 @@ fn act(group: Group, play: &mut Play<'_>) {
             }
         }
 
+        Group::HitsBack => {
+            for day in on_days(play.dice, (0.8, 2.0)) {
+                let days = dice!(0.2, 0.8);
+                play.raid(day, 1, 0, days, 0.6, 0.5);
+            }
+            for day in on_days(play.dice, (4.0, 9.0)) {
+                let (days, strength) = (dice!(0.3, 2.0), dice!(1.0, 6.0));
+                play.crash(day, 0, 1, days, strength);
+            }
+        }
+        Group::FarmsThree => {
+            for victim in 0..3 {
+                for day in on_days(play.dice, (0.8, 1.6)) {
+                    let days = dice!(0.2, 0.8);
+                    play.raid(day, 3, victim, days, 0.6, 0.5);
+                }
+            }
+            for day in on_days(play.dice, (1.0, 4.0)) {
+                let days = dice!(0.1, 0.45);
+                play.give(Way::Transport, day, 3, 4, days);
+            }
+        }
+
         Group::Suicide => {
             for day in on_days(play.dice, (1.0, 3.0)) {
                 let days = dice!(0.5, 1.5);
@@ -714,6 +745,11 @@ struct Made {
     group_of: Vec<(usize, bool)>,
 }
 
+/// Another seed and size to look closer: `ANTIABUSE_SIM_SEED=7 ANTIABUSE_SIM_EACH=2000`.
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |text| text.parse().unwrap())
+}
+
 fn population(seed: u64, groups: &[Group], each: usize) -> Made {
     let mut dice = Dice(seed);
     let (mut players, mut gifts, mut group_of) = (Vec::new(), Vec::new(), Vec::new());
@@ -729,13 +765,23 @@ fn population(seed: u64, groups: &[Group], each: usize) -> Made {
                 | Group::HelplessVictim
                 | Group::Neighbours
                 | Group::Fortress
+                | Group::HitsBack
+                | Group::FarmsThree
         );
         // Whoever cheats alone need not show a connection either.
         let in_contact = !(is_enemy || group.cheats() && dice.chance(0.3));
         for member in 0..group.members() {
             let mut points = (4_000.0 * dice.between(0.6, 3.0)) as i64;
             // The one who gains is the stronger one, or cheating makes no sense.
-            if group.cheats() || matches!(group, Group::HelplessVictim | Group::LosingPlayer) {
+            if group.cheats()
+                || matches!(
+                    group,
+                    Group::HelplessVictim
+                        | Group::LosingPlayer
+                        | Group::HitsBack
+                        | Group::FarmsThree
+                )
+            {
                 points = 3_000 + 6_000 * member as i64;
             }
             players.push(Player::new(group, points));
@@ -783,6 +829,11 @@ fn passed_on(made: &Made) -> Vec<Vec<Found>> {
             .entry((gift.from, gift.to))
             .or_default()
             .push((*way, *gift));
+        if way.is_battle() {
+            around.entry(gift.from).or_default();
+            around.entry(gift.to).or_default();
+            continue;
+        }
         around.entry(gift.from).or_default().push(*gift);
         around.entry(gift.to).or_default().push(*gift);
     }
@@ -809,11 +860,16 @@ fn passed_on(made: &Made) -> Vec<Vec<Found>> {
             .iter()
             .map(|(_, gift)| *gift)
             .collect();
-        for key in [
-            RuleKey::ArrangedBattles,
-            RuleKey::JointAttacks,
-            RuleKey::Detours,
+        for (key, side) in [
+            (RuleKey::ArrangedBattles, Side::Giver),
+            (RuleKey::ArrangedBattles, Side::Taker),
+            (RuleKey::JointAttacks, Side::Giver),
+            (RuleKey::Detours, Side::Giver),
         ] {
+            let (accused, other) = match side {
+                Side::Giver => (*from, *to),
+                Side::Taker => (*to, *from),
+            };
             let rule = Rule::default_for(key);
             // Somebody looks once a day.
             let (mut after, mut covered) = (0, None);
@@ -822,10 +878,10 @@ fn passed_on(made: &Made) -> Vec<Vec<Found>> {
                 let seen = &given[..given.partition_point(|(_, gift)| gift.at <= until)];
                 let back = &returned[..returned.partition_point(|gift| gift.at <= until)];
                 for (at, finding) in
-                    look_at_pair(&rule, seen, back, pair_of(*from, *to), after, covered)
+                    look_at_pair(&rule, side, seen, back, pair_of(*from, *to), after, covered)
                 {
                     covered = Some(at);
-                    add(*from, Some(*to), &rule, at, finding);
+                    add(accused, Some(other), &rule, at, finding);
                 }
                 after = until;
             }
@@ -937,6 +993,13 @@ fn table(made: &Made) -> BTreeMap<Group, [usize; 4]> {
     sums
 }
 
+/// Whatever a group is, hardly any of its honest players may have a case.
+fn no_habit_is_a_case(sums: &BTreeMap<Group, [usize; 4]>) {
+    for (group, row) in sums.iter().filter(|(group, _)| !group.cheats()) {
+        assert!(row[3] * 200 < row[2], "{group:?}: {row:?}");
+    }
+}
+
 fn honest(sums: &BTreeMap<Group, [usize; 4]>) -> (usize, usize) {
     let honest = sums.iter().filter(|(group, _)| !group.cheats());
     honest.fold((0, 0), |sum, (_, row)| (sum.0 + row[3], sum.1 + row[2]))
@@ -944,20 +1007,36 @@ fn honest(sums: &BTreeMap<Group, [usize; 4]>) -> (usize, usize) {
 
 #[test]
 fn friends_and_losers_are_left_alone_and_most_detours_are_found() {
-    let sums = table(&population(0x0ac2_1111_2222_3333, &Group::TUNED, 200));
+    let sums = table(&population(
+        setting("ANTIABUSE_SIM_SEED", 0x0ac2_1111_2222_3333),
+        &Group::TUNED,
+        setting("ANTIABUSE_SIM_EACH", 200) as usize,
+    ));
+    no_habit_is_a_case(&sums);
     let (with_case, players) = honest(&sums);
     println!("honest: {with_case} of {players} have a case");
     assert!(with_case * 200 < players, "clearly under one in a hundred");
     for (group, row) in &sums {
         if group.cheats() {
-            assert!(row[1] * 100 >= row[0] * 80, "{group:?}: {row:?}");
+            // Three in ten show no connection. A stranger who robs or collects has no
+            // case, or honest victims and passers-by had one too.
+            let least = match group {
+                Group::LetsItHappen | Group::DebrisForThird => 60,
+                _ => 80,
+            };
+            assert!(row[1] * 100 >= row[0] * least, "{group:?}: {row:?}");
         }
     }
 }
 
 #[test]
 fn groups_that_were_added_later() {
-    let sums = table(&population(0x0ac2_4444_5555_6666, &Group::LATER, 300));
+    let sums = table(&population(
+        setting("ANTIABUSE_SIM_SEED", 0x0ac2_4444_5555_6666),
+        &Group::LATER,
+        setting("ANTIABUSE_SIM_EACH", 300) as usize,
+    ));
+    no_habit_is_a_case(&sums);
     let (with_case, players) = honest(&sums);
     println!("honest: {with_case} of {players} have a case");
     assert!(with_case * 100 < players);
@@ -966,8 +1045,20 @@ fn groups_that_were_added_later() {
 /// Whatever comes out here is reported as it is.
 #[test]
 fn groups_that_no_limit_was_chosen_by() {
-    let sums = table(&population(0x0ac2_7777_8888_9999, &Group::FRESH, 300));
+    let sums = table(&population(
+        setting("ANTIABUSE_SIM_SEED", 0x0ac2_7777_8888_9999),
+        &Group::FRESH,
+        setting("ANTIABUSE_SIM_EACH", 300) as usize,
+    ));
+    no_habit_is_a_case(&sums);
     let (with_case, players) = honest(&sums);
     println!("honest: {with_case} of {players} have a case");
     assert!(with_case * 100 < players);
+}
+
+#[test]
+fn whoever_is_robbed_and_whoever_robs_has_no_case() {
+    let each = setting("ANTIABUSE_SIM_EACH", 300) as usize;
+    let seed = setting("ANTIABUSE_SIM_SEED", 0x0ac2_aaaa_bbbb_cccc);
+    no_habit_is_a_case(&table(&population(seed, &Group::LAST, each)));
 }
