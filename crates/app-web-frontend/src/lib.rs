@@ -323,7 +323,8 @@ pub fn listen_port(default_port: u16) -> u16 {
 pub async fn serve() {
     platform_observability::init(SERVICE_NAME);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
+    let addr = platform_observability::listen_address(listen_port(DEFAULT_PORT))
+        .expect("invalid LISTEN_ADDRESS");
     let mut state =
         AppState::try_from_env().expect("invalid browser cookie security configuration");
     state.admin_site =

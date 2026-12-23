@@ -766,7 +766,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SEC-009 | `gw/rate_limits::only_launches_that_happened_count`, `gw/rate_limits::sec_009_looking_at_prices_uses_up_no_changes`, `db/fleet_rules::espionage_launches_are_limited_per_minute_and_per_target` |
 | SEC-010 | `crates/platform-policy/tests/redis.rs::an_outage_neither_lifts_the_limit_nor_stops_the_game` |
 | SEC-011 | `crates/platform-auth/tests/deployment_contract.rs::identity_secrets_are_required_and_only_the_site_may_name_clients` |
-| SEC-012 | By hand: the published ports were read in `docker-compose.yml` |
+| SEC-012 | `crates/platform-testkit/tests/loopback.rs::no_source_listens_on_all_addresses`, `pages/listens::nobody_else_reaches_a_service_outside_of_a_container` (part: the published ports were read in `docker-compose.yml`) |
 | SEC-013 | `crates/platform-auth/tests/deployment_contract.rs::services_run_without_root_and_without_privileges` |
 | SEC-014 | `scripts/test/check-dependencies.test.mjs`; CI calls it and the check |
 | WRK-001 | `sch/two_shards::a_stale_worker_records_nothing` |

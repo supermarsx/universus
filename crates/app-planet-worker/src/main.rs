@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -38,10 +37,8 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), String> {
     let settings = WorkerSettings::from_env()?;
     let database = database_from_env()?;
-    let address = SocketAddr::from((
-        [0, 0, 0, 0],
-        port_from_env("PLANET_WORKER_HEALTH_PORT", DEFAULT_PORT)?,
-    ));
+    let port = port_from_env("PLANET_WORKER_HEALTH_PORT", DEFAULT_PORT)?;
+    let address = platform_observability::listen_address(port)?;
     tracing::info!(threads = settings.threads, %address, "planet worker started");
     database.monitor().start()?;
     let worker = PlanetWorker::new(database, settings);

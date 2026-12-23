@@ -4,6 +4,9 @@
 //! that does not answer, so that no test depends on being quick.
 
 use std::fs::File;
+#[cfg(target_os = "linux")]
+use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -44,6 +47,8 @@ impl Program {
             .env("UNIVERSUS_ENV", "test")
             .env("RUST_LOG", "info")
             .env("NO_COLOR", "1")
+            .env("METRICS_PORT", free_port().to_string())
+            .env_remove("LISTEN_ADDRESS")
             .envs(settings.iter().copied())
             .stdout(file.try_clone().expect("log of the program"))
             .stderr(file)
@@ -70,8 +75,19 @@ impl Program {
         matches!(self.process.try_wait(), Ok(None))
     }
 
+    /// Fails if somebody else than this machine can reach the program. Windows
+    /// asks an administrator about every such program.
+    pub fn is_only_for_this_machine(&self) {
+        let listening = listening(self.process.id());
+        assert!(!listening.is_empty(), "it has no open port");
+        for address in listening {
+            assert!(address.ip().is_loopback(), "it listens on {address}");
+        }
+    }
+
     /// What Docker sends first.
     pub fn tell_to_stop(&self) {
+        self.is_only_for_this_machine();
         let sent = Command::new("sh")
             .args(["-c", &format!("kill -TERM {}", self.process.id())])
             .status()
@@ -103,6 +119,66 @@ impl Drop for Program {
         }
         let _ = std::fs::remove_file(&self.log);
     }
+}
+
+/// Where a process listens, by the tables of the system.
+#[cfg(target_os = "linux")]
+pub fn listening(process: u32) -> Vec<SocketAddr> {
+    let sockets: Vec<String> = std::fs::read_dir(format!("/proc/{process}/fd"))
+        .expect("the files of the process")
+        .filter_map(|file| std::fs::read_link(file.ok()?.path()).ok())
+        .filter_map(|target| {
+            let inode = target.to_str()?.strip_prefix("socket:[")?;
+            Some(inode.strip_suffix(']')?.to_string())
+        })
+        .collect();
+    let mut found = Vec::new();
+    for table in ["tcp", "tcp6"] {
+        let table = std::fs::read_to_string(format!("/proc/{process}/net/{table}"));
+        for line in table.unwrap_or_default().lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            // 0A is LISTEN; the tenth field is the socket.
+            if fields[3] != "0A" || !sockets.iter().any(|socket| socket == fields[9]) {
+                continue;
+            }
+            let (ip, port) = fields[1].split_once(':').expect("an address");
+            let port = u16::from_str_radix(port, 16).expect("a port");
+            // Words of four bytes in the order of the machine.
+            let bytes: Vec<u8> = (0..ip.len())
+                .step_by(8)
+                .map(|at| u32::from_str_radix(&ip[at..at + 8], 16).expect("an address"))
+                .flat_map(u32::to_ne_bytes)
+                .collect();
+            let ip = match <[u8; 4]>::try_from(bytes.as_slice()) {
+                Ok(four) => IpAddr::from(four),
+                Err(_) => IpAddr::from(<[u8; 16]>::try_from(bytes.as_slice()).expect("an address")),
+            };
+            found.push(SocketAddr::new(ip, port));
+        }
+    }
+    found
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn listening(process: u32) -> Vec<SocketAddr> {
+    let output = Command::new("netstat")
+        .arg("-ano")
+        .output()
+        .expect("netstat");
+    let process = process.to_string();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        // The word for the state is in the language of the system; whoever listens
+        // has no other side.
+        .filter(|fields| {
+            fields.len() == 5
+                && fields[0] == "TCP"
+                && fields[2].ends_with(":0")
+                && fields[4] == process
+        })
+        .map(|fields| fields[1].parse().expect("an address"))
+        .collect()
 }
 
 /// A table that nobody else can read or change until [`Held::release`].

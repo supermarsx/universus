@@ -8,7 +8,6 @@
 pub mod play;
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -326,7 +325,7 @@ pub async fn serve() -> Result<(), String> {
     shards.announce(SERVICE_NAME);
     shards.monitor().start()?;
     let app = platform_observability::http::observe(build_router_with(Some(shards)));
-    let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
+    let addr = platform_observability::listen_address(listen_port(DEFAULT_PORT))?;
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
     let server = axum::Server::bind(&addr)
         .serve(app.into_make_service())

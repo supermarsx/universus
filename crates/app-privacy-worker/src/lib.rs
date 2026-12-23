@@ -276,10 +276,7 @@ impl WorkerConfig {
         let poll_interval_ms =
             bounded_u64(lookup, "PRIVACY_WORKER_POLL_INTERVAL_MS", 1000, 50, 60_000)?;
         let run_once = strict_bool(lookup, "PRIVACY_WORKER_RUN_ONCE", false)?;
-        let health_addr = optional_value(lookup, "PRIVACY_WORKER_HEALTH_ADDR")
-            .unwrap_or_else(|| "0.0.0.0:3010".to_string())
-            .parse::<SocketAddr>()
-            .map_err(|_| WorkerError::InvalidConfiguration)?;
+        let health_addr = health_address(lookup).map_err(|_| WorkerError::InvalidConfiguration)?;
         let default_readiness_stale_seconds =
             poll_interval_ms.div_ceil(1000).saturating_mul(3).max(30);
         let readiness_stale_seconds = bounded_u64(
@@ -1800,13 +1797,22 @@ async fn readiness_handler(State(state): State<Arc<HealthState>>) -> impl IntoRe
 }
 
 pub fn healthcheck_from_env() -> Result<(), WorkerError> {
-    let address = std::env::var("PRIVACY_WORKER_HEALTH_ADDR")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "0.0.0.0:3010".to_string())
-        .parse::<SocketAddr>()
-        .map_err(|_| WorkerError::HealthProbe)?;
+    let address =
+        health_address(&|name| std::env::var(name).ok()).map_err(|_| WorkerError::HealthProbe)?;
     healthcheck(address)
+}
+
+/// `PRIVACY_WORKER_HEALTH_ADDR`, or the usual port where every service listens.
+fn health_address(lookup: &dyn Fn(&str) -> Option<String>) -> Result<SocketAddr, String> {
+    match optional_value(lookup, "PRIVACY_WORKER_HEALTH_ADDR") {
+        Some(address) => address
+            .parse()
+            .map_err(|_| "PRIVACY_WORKER_HEALTH_ADDR must be like 127.0.0.1:3010".to_string()),
+        None => {
+            let address = optional_value(lookup, "LISTEN_ADDRESS");
+            platform_observability::listen_address_from(address.as_deref(), 3010)
+        }
+    }
 }
 
 pub fn healthcheck(mut address: SocketAddr) -> Result<(), WorkerError> {

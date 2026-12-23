@@ -219,7 +219,10 @@ RUN sed -i 's/\r$//' /usr/local/bin/healthcheck \
     && ! ldd "/usr/local/bin/${BIN_NAME}" | grep "not found" \
     && ln -s "/usr/local/bin/${BIN_NAME}" /usr/local/bin/service
 
-ENV RUST_LOG=info
+# A container is reached from outside of itself. Everywhere else a service listens on
+# 127.0.0.1 unless it is told otherwise.
+ENV RUST_LOG=info \
+    LISTEN_ADDRESS=0.0.0.0
 
 # A number, so that every host and orchestrator sees that it is not root. The
 # user has no home, no shell and no file of its own.

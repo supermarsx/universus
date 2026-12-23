@@ -46,10 +46,8 @@ async fn main() {
         .expect("invalid METRICS_PORT");
     let app = routes::build_router_with_dependencies(SERVICE_NAME, database, accounts);
     let app = platform_observability::http::observe(with_client_address(app, proxies));
-    let addr = SocketAddr::from((
-        [0, 0, 0, 0],
-        platform_config::parse_u16_env("PORT", DEFAULT_PORT),
-    ));
+    let port = platform_config::parse_u16_env("PORT", DEFAULT_PORT);
+    let addr = platform_observability::listen_address(port).expect("invalid LISTEN_ADDRESS");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let server = axum::Server::bind(&addr)

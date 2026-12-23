@@ -4,7 +4,6 @@
 //! Requests contain no number and no text. Without `SMS_PROVIDER_URL` the
 //! service runs, sends nothing and reports that SMS is off.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -451,7 +450,7 @@ async fn run() -> Result<(), String> {
         dispatchers,
         max_staleness_seconds,
     });
-    let server = axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))
+    let server = axum::Server::try_bind(&platform_observability::listen_address(port)?)
         .map_err(|error| format!("port {port}: {error}"))?
         .serve(platform_observability::http::observe(router(state)).into_make_service())
         .with_graceful_shutdown(async move {

@@ -5,7 +5,6 @@
 //! be published. Without the setting there is no such port.
 
 use std::future::Future;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -18,6 +17,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use tokio::sync::Mutex;
 
+use crate::listen::listen_address;
 use crate::metrics::{render, Figure, Gauge};
 use crate::stop::is_stopping;
 use crate::work::stopped_loops;
@@ -237,7 +237,7 @@ impl Monitor {
                 .map_err(|_| "METRICS_PORT must be a port number".to_string())?,
             _ => return Ok(()),
         };
-        let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+        let address = listen_address(port)?;
         let server = axum::Server::try_bind(&address)
             .map_err(|error| format!("METRICS_PORT {port}: {error}"))?
             .serve(monitor_router(monitor).into_make_service());
