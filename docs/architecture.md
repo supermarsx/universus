@@ -1,6 +1,6 @@
 # Architecture
 
-An overview of the Universus backend. The binding text is the [backend specification](../specification/spec-rust-backend.md). This page shows the **target design**; parts still to be built are named under [Not built yet](#not-built-yet).
+An overview of the Universus backend. The binding text is the [backend specification](../specification/spec-rust-backend.md). Where the program differs from it is in [section 8 of the specification](../specification/spec.md#8-where-the-program-differs).
 
 ## Overview
 
@@ -14,17 +14,18 @@ MCP client -- MCP gateway -------------------------+
 staff ------- admin web -------- admin API --------+
                                                    |
 workers: scheduler, privacy, email, SMS, bots, ----+
-         analytics, notifications, chat, sharding
+         planet pictures, analytics,
+         notifications, chat, sharding
 
-Redis:    live events, rate-limit counters, caches
-RabbitMQ: analytics events
+Redis:    rate-limit counters, order of the rankings
+RabbitMQ: usage events
 ```
 
 - **Rust everywhere on the server.** One workspace, one binary per service.
 - **PostgreSQL is the only system of record.** Redis and RabbitMQ can be lost without losing game state.
 - **The server decides everything.** Clients send requests; costs, times and results come from the rules crates and the database.
 - **Time is data.** A finish time is stored before the player gets an answer. The scheduler claims due rows with a lease and settles each in one transaction.
-- **Live events are hints.** After a gap the client reloads the stored state.
+- **Live events are hints.** A trigger writes each one into a journal in PostgreSQL, in the transaction of the change. The realtime gateway reads the journal and tells the open windows, which load the stored state again.
 
 ## Services
 
@@ -33,11 +34,11 @@ RabbitMQ: analytics events
 | API gateway | `app-api-gateway` | 3300 |
 | Player site | `app-web-frontend` | 8080 |
 | Admin API | `app-admin-api` | 4302 |
-| Admin site | `app-admin-web` | own port, or shared with the player site |
+| Admin site | `app-admin-web` | 4305, or shared with the player site |
 | Realtime gateway | `app-realtime-gateway` | 4304 |
 | Bot API | `app-bot-api` | 4301 |
 | SMS API | `app-sms-api` | 4303 |
-| MCP gateway | `app-mcp-gateway` | set by its executor |
+| MCP gateway | `app-mcp-gateway` | 3020 for players, 3021 for staff |
 | Workers | `app-scheduler-worker`, `app-privacy-worker`, `app-email-worker`, `app-planet-worker`, `app-analytics-worker`, `app-notifications-worker`, `app-chat-worker`, `app-bot-worker`, `app-sharding-worker` | none public |
 
 Ports are the defaults of `docker-compose.yml`, which is the authority.
@@ -54,7 +55,7 @@ Some crates say "tenant". It means a universe.
 
 ## Schema
 
-The numbered files in `database/sql/steps` define the schema and are applied by the `database-migrate` service with checksums. Applied files are never edited. New files start at 103. No service creates tables.
+The numbered files in `database/sql/steps` define the schema and are applied by the `database-migrate` service with checksums. Applied files are never edited; a change is a new file with the next number. No service creates tables.
 
 ## Security in short
 
@@ -66,10 +67,6 @@ The numbered files in `database/sql/steps` define the schema and are applied by 
 ## Observability and recovery
 
 Services give live and ready checks, metrics for Prometheus and structured logs. The directory and each shard are dumped daily and can be restored to a chosen minute. See [Operations](../specification/spec-rust-backend.md#7-operations).
-
-## Not built yet
-
-At the time of writing (2026-12-22, plan batch 1), at least these parts of the picture do not exist or are incomplete: the MCP gateway, the policy engine, OpenID Connect, the shared admin port with slug, the retention job, and point-in-time restore. The plan and its logs hold the current state.
 
 ## History
 

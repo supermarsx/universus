@@ -6,10 +6,6 @@ edition = "2021"
 [lib]
 path = "src/lib.rs"
 
-[features]
-default = []
-legacy-benchmark-fixture = []
-
 [dependencies]
 game-economy = { path = "../game-economy" }
 serde = { workspace = true }

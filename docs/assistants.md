@@ -1,0 +1,67 @@
+# AI assistants (MCP)
+
+An assistant that speaks the Model Context Protocol can read the game for you and, if you and the operator allow it, act in it. There are two servers: one for players, one for staff. A tool can do exactly what its owner can do on the site, never more. The rules are [MCP-001 to MCP-022](../specification/spec-accounts-admin.md#6-mcp).
+
+## For players
+
+### Connect
+
+**With a client that can sign in by itself** (OAuth): add the address of the server, which is shown under "Account", "Assistants" (`/account/assistants`). The game opens, shows what the assistant wants, and you decide. This works only where the site has HTTPS and its operator has set the address.
+
+**With a token**, for every other client:
+
+1. Open "Account", "Assistants". Choose a name, what the assistant may do, and for how long: 30 days unless you say otherwise.
+2. Copy the token. It is shown only once.
+3. Add a server of the type "streamable HTTP" to your client, with the address shown there and the header
+   `Authorization: Bearer <token>`.
+
+You can have 10 tokens. End one on the same page, and its next request fails. A ban, a new password or a change of the second factor ends them too.
+
+### What it can do
+
+| You allow | It can |
+| --- | --- |
+| `empire:read` | Planets, buildings, research, units, production, achievements |
+| `fleet:read` | Fleets, flights and attacks on the way |
+| `galaxy:read` | The map |
+| `reports:read` | Battle and spy reports |
+| `messages:read` | Inbox and notifications. Opening a message marks it as read |
+| `alliance:read`, `market:read`, `rankings:read` | Alliance, market, rankings |
+| `empire:write` | Build, research, order units, cancel |
+| `fleet:write` | Send and recall fleets, missiles, joint attacks |
+| `market:write`, `messages:write`, `alliance:write` | Trade, write, act in the alliance |
+
+At first the operator allows reading only; then tools that write are not even listed. No assistant can buy anything, spend Dark Matter, chat, start a vacation, or change your account, password or privacy settings.
+
+### Be careful
+
+- What an assistant reads goes to the company that runs it.
+- Messages and names come from other players and may be written to trick an assistant. The server marks such text, but not every assistant heeds that. Do not let it fly attacks or trade while it reads messages from strangers.
+- It has the same limits as you: requests a minute, launches an hour, fleet slots.
+- What it does is marked in your history. Using an assistant this way is no cheating. A program that plays the site in your browser is.
+
+## For staff
+
+1. A superadmin switches the staff server on (admin site, "Assistants") and writes the rules. At first it is off, and the first rules allow only reading.
+2. You need an approved second factor. Make a token on the same page, with only the rights you need. It lives at most 7 days under the first rules.
+3. Connect as above, with the address of the staff server, from an allowed network.
+
+Your permissions count as they are at each call, and each call is on record under your name.
+
+**Changes wait for a second person.** Every tool that changes something only makes a request, except adding a note to a case, assigning a case, and trying a fleet again. Somebody else approves it on the page "Approvals" within 15 minutes, with a fresh code. They need the right to approve, which only superadmins have at first, and the right for the change itself. Nobody can approve their own request, so a single superadmin can approve none. No rule can switch this off.
+
+Data about players goes to the company behind your assistant. Use only one with which the operator has a contract.
+
+## For the operator
+
+| Setting | Meaning |
+| --- | --- |
+| `MCP_PORT`, `MCP_STAFF_PORT` | 3020 and 3021, published on this machine only |
+| `MCP_PUBLIC_URL` | The address for players. The site itself passes `/mcp` on, so `<PUBLIC_SITE_URL>/mcp` needs no other proxy. With https it also switches OAuth on |
+| `MCP_ALLOWED_HOSTS` | The host name in that address; others are refused |
+| `MCP_STAFF_PUBLIC_URL`, `MCP_STAFF_ALLOWED_HOSTS` | The same for staff. Keep that server inside your network or VPN |
+| `MCP_ALLOWED_ORIGINS` | Only for clients that are web pages |
+
+**Rules.** On the page "Assistants" each rule names whom it is for, which tools, limits for amounts, hours and how often, and says allow, deny or ask. Deny wins, then ask, then allow; what no rule names is denied. There is a budget of ships or resources a day. Every version is kept, can be compared and brought back. "Test" shows what would happen to a call, and why.
+
+To let players' assistants play, add a rule that allows the tools that write, best with a budget. To stop everything, switch the server off; it counts for the next call.

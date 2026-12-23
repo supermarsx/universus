@@ -1,6 +1,6 @@
 # Moon mechanics
 
-Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). Everything here is target behaviour. Formulas and defaults match `crates/game-moon`. All values named as settings can be changed in admin (SET-001). Rules changed from the earlier text are listed in [spec-history.md](spec-history.md#4-moon-rules-changed).
+Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). The test of each requirement is in [requirement-tests.md](requirement-tests.md). Formulas and defaults match `crates/game-moon`. All values named as settings can be changed in admin (SET-001). Rules changed from the earlier text are listed in [spec-history.md](spec-history.md#4-moon-rules-changed).
 
 A moon belongs to one planet and shares its coordinates. It produces nothing, has few fields, hides fleet movements from phalanx scans, and can hold a sensor phalanx and a jump gate.
 
@@ -18,7 +18,7 @@ A moon belongs to one planet and shares its coordinates. It produces nothing, ha
 ## 2. Fields and buildings
 
 - **MOO-009** [OLD, CODE] A moon starts with 1 field. Each Lunar Base level adds 3 and uses 1, so 2 net. The maximum level is 10. Every building level uses one field, and a full moon refuses further building.
-- **MOO-010** [NEW] While Lunar Base is at level 0, only a Lunar Base may be ordered. Without this rule, another building could take the only field and block the moon for good.
+- **MOO-010** [NEW] Until Lunar Base level 1 is finished, only a Lunar Base may be ordered; one in the queue is not enough. Without this rule, another building could take the only field and block the moon for good.
 - **MOO-011** [D5, CODE] Lunar Base level 1 costs 20,000 metal and 40,000 crystal and no deuterium. Costs double per level.
 - **MOO-012** [OLD, CODE] Buildings allowed on a moon: Lunar Base, sensor phalanx, jump gate, shipyard, robotics factory and nanite factory. All others are refused. Costs and prerequisites are in the [building table](spec-game-rules.md#4-buildings).
 - **MOO-013** [OLD] Moon buildings have their own levels and their own queues, separate from the planet's.
@@ -32,8 +32,8 @@ A moon belongs to one planet and shares its coordinates. It produces nothing, ha
 
 - **MOO-019** [OLD, CODE] A phalanx at level L reaches `L^2 - 1` systems on each side in its own galaxy. Level 1 covers its own system only, level 3 reaches 8.
 - **MOO-020** [OLD, CODE] A scan costs 5,000 deuterium from the moon where the phalanx stands. Too little deuterium refuses the scan.
-- **MOO-021** [OLD, CODE] A moon can scan once every 3 seconds. An optional daily limit per moon is a setting, off by default.
-- **MOO-022** [OLD, CODE] A scan shows only movements whose origin and destination are both planets. Any leg that starts or ends at a moon is left out, including returns, deployments, harvests and joint attacks.
+- **MOO-021** [OLD, CODE] A moon can scan once every 3 seconds. An optional limit per moon and day (in UTC) is a setting, off by default (`moon.daily_scan_limit`).
+- **MOO-022** [OLD, CODE] A scan shows only movements whose origin and destination are both planets. Any leg that starts or ends at a moon is left out, including returns, deployments, harvests and joint attacks. So are legs to a debris field, an empty position or the expedition target.
 - **MOO-023** [OLD] For each movement it shows mission, origin, destination, arrival and return time and speed. It never shows ships or cargo.
 - **MOO-024** [OLD] Shown times may differ from the true time by up to one second, at random. The page says so.
 - **MOO-025** [OLD] After a recall, the next scan shows the return.
@@ -55,7 +55,7 @@ A moon belongs to one planet and shares its coordinates. It produces nothing, ha
 
 - **MOO-036** [OLD, PLAN] A moon is attacked with the fleet mission "destroy moon", which needs at least one deathstar. There is no separate direct route.
 - **MOO-037** [OLD, CODE] The flight takes at least 30 minutes one way, whatever the speed. The mission cannot be a joint attack.
-- **MOO-038** [OLD, NEW] A player may launch one destroy mission per target moon every 60 minutes. The old text asked for a limit without a number.
+- **MOO-038** [OLD, NEW] A player may launch one destroy mission per target moon every 60 minutes (`moon.destroy_launch_pause_seconds`, 0 switches it off). A launch counts even if it is recalled, a refused one does not. The refusal says how long to wait.
 - **MOO-039** [NEW] On arrival the fleet first fights the units on the moon under section 8 of the [game rules](spec-game-rules.md#8-combat). Only if the attacker wins is the attempt made, with the surviving deathstars.
 - **MOO-040** [CODE] With no surviving deathstar there is no attempt.
 - **MOO-041** [D6, CODE] The chance of destruction is `(100 - sqrt(d)) * sqrt(n)` percent, limited to 0 to 100, for n deathstars and diameter d in km. A setting can scale it.

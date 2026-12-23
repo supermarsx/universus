@@ -1538,12 +1538,9 @@ impl Default for FleetDispatcher {
 // Mission Processing
 // ---------------------------------------------------------------------------
 
-/// Legacy deterministic benchmark fixture.
-///
-/// Production mission resolution is exclusively implemented by the durable
-/// `platform-db` fleet repository. This helper is compiled only for this
-/// crate's unit tests and the explicitly opted-in benchmark harness.
-#[cfg(any(test, feature = "legacy-benchmark-fixture"))]
+/// Old in-memory resolution, compiled only for this crate's unit tests. Missions
+/// are resolved by the fleet repository of `platform-db`.
+#[cfg(test)]
 #[doc(hidden)]
 pub fn process_arrival(mission: &FleetMission) -> MissionOutcome {
     match mission.mission_type {
@@ -1615,7 +1612,7 @@ pub fn process_arrival(mission: &FleetMission) -> MissionOutcome {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-#[cfg(any(test, feature = "legacy-benchmark-fixture"))]
+#[cfg(test)]
 #[doc(hidden)]
 pub struct FleetStore {
     pub fleets: HashMap<u64, FleetMission>,
@@ -1623,7 +1620,7 @@ pub struct FleetStore {
     dispatcher: FleetDispatcher,
 }
 
-#[cfg(any(test, feature = "legacy-benchmark-fixture"))]
+#[cfg(test)]
 impl FleetStore {
     pub fn new(speed_factor: f64) -> Self {
         Self {
@@ -1766,7 +1763,7 @@ impl FleetStore {
     }
 }
 
-#[cfg(any(test, feature = "legacy-benchmark-fixture"))]
+#[cfg(test)]
 impl Default for FleetStore {
     fn default() -> Self {
         Self::new(1.0)

@@ -7,7 +7,6 @@ use game_economy::{RulesError, Unit, UnitClass};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{self, Fight, Group, Limits, SideLog};
-use crate::legacy::{Debris, Loot};
 use crate::rng::BattleRng;
 
 /// Highest accepted value of [`CombatRules::max_rounds`].
@@ -26,6 +25,21 @@ const NEUTRAL_MILLI: u32 = 1_000;
 
 /// All of something, in basis points (hundredths of a percent).
 const WHOLE: u32 = 10_000;
+
+/// Resources looted by the attacker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loot {
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+}
+
+/// Debris field created from destroyed ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Debris {
+    pub metal: i64,
+    pub crystal: i64,
+}
 
 /// Combat research of one participant. Each level adds 10%.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

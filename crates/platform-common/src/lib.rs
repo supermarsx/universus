@@ -270,32 +270,6 @@ impl fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
-/// Validates a username: 3–20 characters, alphanumeric + underscore only.
-pub fn validate_username(name: &str) -> Result<(), ValidationError> {
-    let len = name.len();
-    if len < 3 {
-        return Err(ValidationError::TooShort {
-            field: "username".into(),
-            min: 3,
-            actual: len,
-        });
-    }
-    if len > 20 {
-        return Err(ValidationError::TooLong {
-            field: "username".into(),
-            max: 20,
-            actual: len,
-        });
-    }
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(ValidationError::InvalidCharacters {
-            field: "username".into(),
-            details: "only ASCII alphanumeric and underscore allowed".into(),
-        });
-    }
-    Ok(())
-}
-
 /// Validates an email address (basic format check: `local@domain.tld`).
 pub fn validate_email(email: &str) -> Result<(), ValidationError> {
     let parts: Vec<&str> = email.splitn(2, '@').collect();
@@ -779,30 +753,6 @@ mod tests {
     }
 
     // -- Validation ---------------------------------------------------------
-
-    #[test]
-    fn test_validate_username_valid() {
-        assert!(validate_username("ace").is_ok());
-        assert!(validate_username("player_01").is_ok());
-        assert!(validate_username("A_very_long_name1234").is_ok()); // 20 chars
-    }
-
-    #[test]
-    fn test_validate_username_invalid() {
-        assert!(matches!(
-            validate_username("ab"),
-            Err(ValidationError::TooShort { .. })
-        ));
-        assert!(matches!(
-            validate_username("a]b"),
-            Err(ValidationError::InvalidCharacters { .. })
-        ));
-        let long = "a".repeat(21);
-        assert!(matches!(
-            validate_username(&long),
-            Err(ValidationError::TooLong { .. })
-        ));
-    }
 
     #[test]
     fn test_validate_email_valid() {

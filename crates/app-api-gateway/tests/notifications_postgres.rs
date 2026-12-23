@@ -138,7 +138,6 @@ async fn a_type_that_is_switched_off_is_not_delivered() {
     }
 }
 
-/// Named by `scripts/rust/run-cutover-validation.ps1`.
 #[tokio::test]
 async fn notifications_high_volume_create_flow_stays_consistent() {
     let db = TestDatabase::create().await;

@@ -1,68 +1,68 @@
 # Features
 
-Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). Everything here is target behaviour.
+Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). The test of each requirement is in [requirement-tests.md](requirement-tests.md). Where the program does less than a requirement, [section 8 of spec.md](spec.md#8-where-the-program-differs) says so.
 
 ## 1. Alliances
 
 - **ALL-001** [OLD, CODE] A player without an alliance can found one with a unique name (3 to 50 characters) and tag (2 to 8 letters or digits), for the crystal cost in the settings (default 50,000). (The name length is `NEW`.)
 - **ALL-002** [PLAN] Two simultaneous foundations with one tag give one alliance. The other is refused and pays nothing.
-- **ALL-003** [OLD] Players apply with a message. Members with the right accept or refuse. An alliance can also invite, or close applications.
+- **ALL-003** [OLD] Players apply with a message. Members with the right accept or refuse. An alliance can also invite, or close applications. An application has up to 1,000 characters. A player has at most 5 open ones, an alliance at most 100 open invitations, which end after 7 days. After a refusal the same pair waits 24 hours. A new member starts as recruit. (The numbers are `NEW`.)
 - **ALL-004** [CODE] An alliance has at most the number of members in the settings (default 100), checked when a member is accepted.
-- **ALL-005** [D13, CODE] Ranks are fixed: founder, leader, officer, member, recruit. The founder can change what each rank below leader may do. Rights: manage members, manage ranks, declare war, manage diplomacy, manage resources, send announcements, view treasury, withdraw resources, manage territory, kick members.
+- **ALL-005** [D13, CODE] Ranks are fixed: founder, leader, officer, member, recruit. The founder can change what each rank below leader may do. Rights: manage members, manage ranks, declare war, manage diplomacy, manage resources, send announcements, view treasury, withdraw resources, manage territory, kick members. Founder and leaders have all of them. At first officers may manage members, send announcements, view the treasury and manage territory; members and recruits have none. Nothing uses "manage resources" and "manage territory" yet, so the site does not offer them. (The first settings are `NEW`.)
 - **ALL-006** [PLAN] A member without the right gets 403. Nobody can act on a member of equal or higher rank, or grant a right they lack.
 - **ALL-007** [PLAN] Leaving or being kicked ends membership, chat access and protection from attacks by former allies at once.
-- **ALL-008** [OLD] Diplomacy between alliances: neutral, pact, war. A pact needs acceptance by both; war is declared by one and both are told.
-- **ALL-009** [NEW] A war ends by agreement or after 30 days. The alliance that destroyed more score value wins; a tie is a draw. The result is stored and counts for ACH-010.
-- **ALL-010** [OLD] A circular reaches every member's inbox once.
-- **ALL-011** [OLD] The founder can transfer the role, and must do so before leaving unless they are the last member. The founder can disband the alliance after typing its tag.
+- **ALL-008** [OLD] Diplomacy between alliances: neutral, pact, war. A pact needs acceptance by both; war is declared by one and both are told. An offer ends after 7 days. Either side can end a pact at once. A pact forbids attacks and allows fighting together, and must end before war is declared. A declaration has up to 500 characters. (The last four sentences are `NEW`.)
+- **ALL-009** [NEW] A war ends by agreement or after 30 days. The alliance that destroyed more score value wins; a tie is a draw. The result is stored and counts for ACH-010. Missiles count too. If an alliance is disbanded, its wars are decided at that moment. Only members who joined before the war share in the win.
+- **ALL-010** [OLD] A circular reaches every member's inbox once, also of members who blocked the sender. Subject up to 100 characters, text up to 5,000, one a minute per alliance. (The limits are `NEW`.)
+- **ALL-011** [OLD] The founder can transfer the role, and must do so before leaving unless they are the last member. The founder can disband the alliance after typing its tag. The old founder becomes a leader. When an alliance ends, its treasury is shared equally among the first planets of its members. (The last two sentences are `NEW`.)
 - **ALL-012** [NEW] If the founder's account is deleted or banned for good, the longest-serving member of the highest rank becomes founder.
-- **ALL-013** [OLD] The alliance page shows description, logo, members, ranks, scores and online status. Description text is escaped, with a small safe markup. A logo is chosen from presets or uploaded as a checked PNG or WebP of at most 256 KB. (Upload limits are `NEW`.)
-- **ALL-014** [NEW] The treasury holds donated resources. Deposits and withdrawals travel by transport fleet and are listed for members with the right to view it. **No executor is assigned the treasury; the rights exist in the current code.**
+- **ALL-013** [OLD] The alliance page shows description, logo, members, ranks, scores and online status. Description text is escaped, with a small safe markup. A logo is chosen from presets or uploaded as a checked PNG or WebP of at most 256 KB and 1,024 pixels a side, which the server encodes again. The description has up to 5,000 characters; only the founder and leaders change the page. Only members see who is online, which means active in the last 15 minutes. (Limits and the last sentence are `NEW`.)
+- **ALL-014** [NEW] The treasury holds donated resources. It lies at position 16 of the system where the founder lived at the foundation, never moves and cannot be attacked. Every member may deposit; withdrawing needs the right. Both travel by transport fleet and are listed for members with the right to view it. A deposit counts when it arrives; a withdrawal leaves the stock when it is ordered. If the player leaves, loses the right or recalls the fleet, a deposit flies home and a withdrawal is given back. All resources together, a player can bring 5,000,000 and take 1,000,000 in 24 hours; both are settings (`alliance.treasury_daily_deposit`, `alliance.treasury_daily_withdrawal`). Nothing moves during vacation.
 
 ## 2. Messages and blocks
 
-- **MSG-001** [OLD, PLAN] Players can send private messages: subject up to 100 characters, body 1 to 5,000. (The limits are `NEW`.)
+- **MSG-001** [OLD, PLAN] Players can send private messages: subject up to 100 characters, body 1 to 5,000. At most 10 a minute (`messages.per_minute`). The sender needs a verified email address, and the recipient is in the same universe. Characters that reorder or hide text are refused. (Limits and conditions are `NEW`.)
 - **MSG-002** [PLAN] A message reaches only its recipient, survives a restart, and is stored once even if the same send is retried.
 - **MSG-003** [OLD] Inbox and outbox are paged, show unread counts, and separate player, battle, espionage, alliance and system messages.
 - **MSG-004** [PLAN] Deleting a message hides it from the person who deletes it only.
-- **MSG-005** [PLAN] A blocked sender is refused with a neutral message. A block also covers trade offers addressed to the player and joint-attack invitations. It does not prevent attacks. (The last two rules are `NEW`.)
+- **MSG-005** [PLAN] A blocked sender gets the same answer as for a name that does not exist. A block covers chat, messages, or everything; "everything" also covers trades in either direction, gifts, and invitations to joint attacks and alliances. It does not prevent attacks and does not stop circulars of the alliance. Writing to somebody you blocked yourself is refused with that reason. A player can block 500 others. (All but the first rule are `NEW`.)
 - **MSG-006** [D16] A moderator can read a private message only after its recipient reported it. The report contains the message and up to five earlier ones of the conversation, and opening it is audited. (The five messages are `NEW`.)
-- **MSG-007** [PLAN] A player can report a message, a chat line, a name or an alliance text, with a reason. Reporting again the same item adds to the same case.
+- **MSG-007** [PLAN] A player can report a message, a chat line, a name or an alliance text, with a reason. Reporting again the same item adds to the same case. There are six reasons, a note has up to 500 characters, and a player can report 20 times an hour. (The numbers are `NEW`.)
 - **MSG-008** [OLD] Player text is always shown escaped. No HTML, script or remote image from a player is ever rendered.
 - **MSG-009** [OLD, UD17] Messages are deleted by the retention rules (RET-002).
 
 ## 3. Chat
 
 - **CHT-001** [OLD, PLAN] There is a global channel per universe and one channel per alliance. Lines are stored and arrive live.
-- **CHT-002** [CODE, NEW] Trade and help channels follow the same rules. Limits: global 500 characters and one line per 3 s; trade 500 and 5 s; alliance 1,000 and 2 s; help 500 and 5 s.
+- **CHT-002** [CODE, NEW] Trade and help channels follow the same rules. Limits: global 500 characters and one line per 3 s; trade 500 and 5 s; alliance 1,000 and 2 s; help 500 and 5 s. A player can try 30 times a minute (`chat.attempts_per_minute`). A line has no line breaks. Without a verified email address a player reads but does not send.
 - **CHT-003** [PLAN] Opening a channel loads the last 50 lines, and older lines on request. (50 is `NEW`.)
 - **CHT-004** [PLAN] A player who is not a member cannot read or subscribe to alliance chat. A leaving member stops receiving at once.
-- **CHT-005** [OLD, PLAN] An admin-managed keyword filter hides, refuses or reports a line. It works per language and ignores case and accents. (The last sentence is `NEW`.)
-- **CHT-006** [OLD, PLAN] A moderator can delete a line and mute a player for a time or for good, with a reason. A deleted line disappears from open windows. A muted player can read but not send, and sees why and until when.
+- **CHT-005** [OLD, PLAN] An admin-managed keyword filter hides, refuses or reports a line. `chat.blocked_words` holds a list per language, and all lists apply to every line. Only whole words count; case and accents do not matter. `chat.filter_action` is `refuse` (the default), `hide` (a star for each letter) or `report` (the line is sent and a case is opened). (All but the first sentence are `NEW`.)
+- **CHT-006** [OLD, PLAN] A moderator can delete a line and mute a player for a time or for good, with a reason. A deleted line disappears from open windows. A muted player can read but not send, and sees why and until when. A mute covers one channel or all, and a new one replaces the old. A deleted line stays stored until the retention rules remove it. (The last two sentences are `NEW`.)
 - **CHT-007** [PLAN] An expired mute ends by itself.
 - **CHT-008** [PLAN] A block hides the blocked player's lines from the blocker.
 - **CHT-009** [PLAN] If live delivery is lost, the client reloads missed lines after reconnecting, in order and without duplicates.
-- **CHT-010** [OLD] Moderators can search the global, trade and help logs. Reading an alliance log needs a report about it. (The second sentence is `NEW`.)
+- **CHT-010** [OLD] Moderators can search the global, trade and help logs. An alliance log opens only through a report: staff see the reported line and the five before it, and opening it is recorded. (The second sentence is `NEW`.)
 
 ## 4. Notifications
 
-- **NOT-001** [CODE] Types: fleet arrived, fleet returned, under attack, combat report, building complete, research complete, alliance invite, alliance message, trade offer, trade complete, achievement unlocked, system announcement.
+- **NOT-001** [CODE] Types: fleet arrived, fleet returned, under attack, combat report, espionage report, espionage detected, building complete, research complete, shipyard complete, order failed, private message, alliance invite, alliance message, alliance application, alliance membership, alliance diplomacy, joint attack invitation, trade offer (also a listing that was accepted, ended or was cancelled), trade complete, purchase receipt, purchase notice, achievement unlocked, system announcement, universe merged, staff action, security notice, privacy notice, verification reminder. Security and privacy notices go by email only; nothing creates them inside the game.
 - **NOT-002** [PLAN] A notification is stored, survives a restart, is delivered live to open windows, and is marked read once in all of them.
-- **NOT-003** [D12] A player can switch each type on or off per channel: in game, sound, browser alert, email, SMS. Types are grouped into fleet and combat, construction, alliance, trade, and system.
-- **NOT-004** [PLAN] A type switched off is not delivered on that channel. Security notices (password, sign-in method, ban) cannot be switched off.
+- **NOT-003** [D12] A player can switch each type on or off per channel: in game, sound, browser alert, email, SMS. Types are grouped into fleet and combat, construction, alliance, trade, and system. A player can also set the lowest priority (1 to 5) for a type. A type that is off in the game but on by email is still mailed. (The last two sentences are `NEW`.)
+- **NOT-004** [PLAN] A type switched off is not delivered on that channel. These cannot be switched off, by players or staff: security notice (password, sign-in method, ban), privacy notice, staff action, universe merged, purchase receipt, verification reminder. Staff can switch off any other type for a channel. (The list and the last sentence are `NEW`.)
 - **NOT-005** [D12, OLD] Browser alerts and sound start off and are requested only when the player switches them on.
 - **NOT-006** [PLAN] Email and SMS follow DLV-001 to DLV-010.
 - **NOT-007** [NEW] Ten or more notifications of one type within a minute are shown as one summary.
 
 ## 5. Email and SMS delivery
 
-- **DLV-001** [UD9, PLAN] Email and SMS are written to an outbox in the same transaction as their cause, and sent by a worker.
-- **DLV-002** [CODE] States: pending, leased, retry, sent, dead, suppressed. A lease lasts 90 s; a worker claims up to 20 jobs at a time (at most 100).
+- **DLV-001** [UD9, PLAN] Email and SMS are written to an outbox in the same transaction as their cause, and sent by a worker. If a notice cannot be queued, that alone is undone and logged; the cause goes on. (The second sentence is `NEW`.)
+- **DLV-002** [CODE] States: pending, leased, retry, sent, dead, suppressed. A lease lasts 90 s; a worker claims up to 8 jobs at a time (`EMAIL_WORKER_CLAIM_LIMIT`, `SMS_WORKER_CLAIM_LIMIT`, at most 100). A job is tried up to 10 times and ends after 72 hours, a notice after 24 hours or when the fleet it warns of has arrived, a receipt after 7 days. (The numbers are `NEW`.)
 - **DLV-003** [PLAN] An attempt is counted when sending starts. A slow provider must not turn an unsent job into a dead one.
-- **DLV-004** [CODE] Each job has an idempotency key. One password-reset request delivers one email.
+- **DLV-004** [CODE] Each job has an idempotency key. One password-reset request delivers one email. If the answer of the mail server is lost, the email is sent again with the same Message-ID. An SMS whose result is unknown is not sent again. (The last two sentences are `NEW`.)
 - **DLV-005** [PLAN] Consent, preferences and block lists are checked again just before sending. A refused job becomes suppressed.
-- **DLV-006** [PLAN] Default policy: security messages by email always; purchase receipts by email; attack alerts only with consent; nothing by SMS without a verified number and consent. The policy is a setting.
-- **DLV-007** [PLAN] A phone number is verified by a six-digit code, valid 10 minutes, with 5 tries. Consent can be withdrawn on the account page and by replying STOP. (The numbers and STOP are `NEW`.)
+- **DLV-006** [PLAN] Default policy: security messages by email always; purchase receipts by email; attack alerts only with consent; nothing by SMS without a verified number and consent. The policy is a setting. Receipts need no consent, other notices about purchases do. SMS is off until staff turn it on with the allowed country prefixes, a price per part, and limits per day and month for a player and in total. Only the attack alert may go by SMS. (The last three sentences are `NEW`.)
+- **DLV-007** [PLAN] A phone number is verified by a six-digit code, valid 10 minutes, with 5 tries. Consent can be withdrawn on the account page and by replying STOP, if the provider signed the reply. A player can ask for 3 codes an hour and 5 a day, and one number gets at most 3 a day. The code itself is not stored. (The numbers and STOP are `NEW`.)
 - **DLV-008** [PLAN] Messages are written in the player's language and render in all six.
 - **DLV-009** [PLAN] Staff can requeue a dead job once, and the action is audited. Destination and text never appear in logs or audit.
 - **DLV-010** [PLAN] Without provider credentials the channel is off and says so in admin. No message is reported as sent that was not handed to a provider.
@@ -89,7 +89,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **ACH-005** [CODE] Counted statistics: fleets sent, metal, crystal and deuterium produced, victories, successful espionage, colonies, moons, highest building level, alliance wars won. Added by S4 (`NEW`): completed expeditions, expeditions of 48 hours, victories as defender, highest research level, units built, completed trades, alliances joined, places among the first three of a season. Fleets that the game sends for a trade or the alliance treasury do not count as sent. Production counts from the release of this feature on.
 - **ACH-006** [PLAN] The page shows earned and open achievements with progress, tier, points and date. A secret one shows only "Secret" until it is earned.
 - **ACH-007** [CODE] Badges are awarded with achievements. A player can choose up to three to show on the profile. (Three is `NEW`.)
-- **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons, each for one universe and one score category. The rule is the score won since the start (the default) or the score at the end; rewards are Dark Matter by rank. (The rules are `NEW`.) A season whose dates have passed is closed and is not shown as running.
+- **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons, each for one universe and one score category. The rule is the score won since the start (the default) or the score at the end; rewards are Dark Matter by rank, in up to 10 steps down to rank 1,000 with at most 50,000 each. A season lasts at most 366 days and can be cancelled. (The rules are `NEW`.) A season whose dates have passed is closed and is not shown as running.
 - **ACH-009** [NEW] When a season ends, its ranking is frozen and rewards are paid once. An erased player keeps the place without a name. After a universe merge a season goes on in the target universe.
 - **ACH-010** [CODE] Initial catalogue: the table below. Every entry must have a test that earns it.
 - **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned.
@@ -140,17 +140,17 @@ Dark Matter by tier: bronze 100, silver 300, gold 1,000, platinum 2,500. Excepti
 
 - **MKT-001** [UD10] A trade completes by delivery: goods travel in fleets, and nobody receives anything before the fleet arrives.
 - **MKT-002** [PLAN] A listing offers one resource and amount for another resource and amount, from a named planet, in the seller's universe.
-- **MKT-003** [PLAN] On listing, the goods, the cargo ships and the fuel are reserved and cannot be used for anything else. Listing goods or ships one lacks is refused.
-- **MKT-004** [D21] The buyer reserves payment, ships and fuel in the same way when accepting. Acceptance launches both deliveries at once, each with its owner's cargo ships, under the normal flight rules.
+- **MKT-003** [PLAN] On listing, the goods, the cargo ships and the fuel are reserved and cannot be used for anything else. Listing goods or ships one lacks is refused. The fuel is reserved for the farthest place in the universe, and what is not needed comes back at acceptance. Only small and large cargo ships carry trades. The seller needs a verified email address, and no hostile fleet may be on its way to the planet. (The last three sentences are `NEW`.)
+- **MKT-004** [D21] The buyer reserves payment, ships and fuel in the same way when accepting. Acceptance launches both deliveries at once, each with its owner's cargo ships, under the normal flight rules. The buyer needs a free fleet slot, the seller does not. (The last sentence is `NEW`.)
 - **MKT-005** [D21] Trade fleets cannot be attacked, scanned for cargo or recalled, and return empty after unloading.
 - **MKT-006** [PLAN] The trade is complete when both fleets have arrived. Goods delivered by the first are usable at once.
 - **MKT-007** [PLAN] Fifty simultaneous acceptances give one trade; the others are refused and lose nothing.
-- **MKT-008** [PLAN] A listing ends by cancel (before acceptance only) or expiry (default 48 hours), and everything reserved is returned.
-- **MKT-009** [CODE, PLAN] The fee (default 10% of the goods sold, paid by the seller) is a setting. It is shown before listing and is removed from the game.
+- **MKT-008** [PLAN] A listing ends by cancel (before acceptance only) or expiry (default 48 hours; `marketplace.listing_duration_hours`, 1 to 720), and everything reserved is returned. It also ends when the seller is banned, when it cannot be delivered, and when universes are merged. If the planet is lost, goods on their way go to the first planet or back to the sender. A planet with an open trade cannot be abandoned. (The last three sentences are `NEW`.)
+- **MKT-009** [CODE, PLAN] The fee (default 10% of the goods sold, paid by the seller) is a setting. It is shown before listing, comes on top of the goods, is rounded down and fixed when listed. At acceptance it is removed from the game; a listing that ends without a trade returns it. (Rounding and return are `NEW`.)
 - **MKT-010** [CODE] The reference ratio metal : crystal : deuterium is 3 : 2 : 1. A listing that differs by more than a factor in the settings is refused. (The bound is `NEW`; default 2.)
 - **MKT-011** [PLAN] Apart from the fee and the fuel, the total of every resource is the same before and after completion, cancel, expiry and a restart in the middle.
 - **MKT-012** [PLAN] Both sides see running deliveries with arrival times, and their trade history.
-- **MKT-013** [PLAN, NEW] Trade is refused in vacation, between a player and themselves, and with a blocked player. A player may have 10 open listings and create 20 an hour. A player who is banned has listings cancelled; deliveries under way finish.
+- **MKT-013** [PLAN, NEW] Trade is refused in vacation, between a player and themselves, and with a blocked player. A player may have 10 open listings and create 20 an hour, cancelled ones included; both are settings. Listings of a seller in vacation are hidden. A player who is banned has listings cancelled; deliveries under way finish.
 
 ## 9. Payments
 
@@ -158,20 +158,20 @@ Tax, invoices, consumer refund rights, permitted countries and minimum age need 
 
 - **PAY-001** [UD8, CC] Players can buy Dark Matter through Stripe, PayPal, Adyen or Mollie, behind one interface.
 - **PAY-002** [CC] A gateway without complete credentials is off, is not offered, and says so in admin. With all gateways off, the shop explains that purchases are not available.
-- **PAY-003** [CC, OPEN-D] Live mode also needs an explicit financial retention setting, the legal seller details, the allowed countries and the minimum age. If one is missing, live checkout is refused.
+- **PAY-003** [CC, OPEN-D] Live mode also needs an explicit financial retention setting, the legal seller details with a contact, the allowed countries, the minimum age, the version of the terms, and `PAYMENTS_LIVE_ENABLED`. If one is missing, live checkout is refused.
 - **PAY-004** [PLAN] Checkout happens on the gateway's page or its own embedded fields. Card data never reaches the Universus servers.
 - **PAY-005** [PLAN] The server sets price and currency from the catalogue. A price sent by the client is ignored.
 - **PAY-006** [OLD, PLAN] Dark Matter is credited only on a verified confirmation from the gateway, never because the browser returned to the site.
 - **PAY-007** [PLAN] Every change of balance is an entry in an append-only ledger with reason, amount, reference and whether it was bought or earned. The balance always equals the sum of the entries.
 - **PAY-008** [PLAN] One notice delivered ten times credits once. Notices that arrive in the wrong order lead to the same final state.
-- **PAY-009** [PLAN] A notice with a changed body, a wrong key, an old timestamp or a repeated id is refused and logged without its secrets.
+- **PAY-009** [PLAN] A notice with a changed body, a wrong key or an old timestamp is refused and logged without its secrets. The oldest accepted is 5 minutes for Stripe, 3 days and 1 hour for PayPal and 31 days for Adyen, because each repeats its notices for a different time. A repeated id is answered with success and changes nothing, so that the gateway stops repeating it. Mollie does not sign: the server asks Mollie for the state, and an unknown id does nothing. (The times are `NEW`.)
 - **PAY-010** [PLAN] Two simultaneous purchases with funds for one give one success.
-- **PAY-011** [D22] A refund or dispute removes the credited amount. If it was spent, the balance becomes negative. This blocks spending, not play.
-- **PAY-012** [PLAN] Order states: created, pending, paid, failed, cancelled, refunded, partly refunded, disputed. The player sees their orders and states.
-- **PAY-013** [PLAN] A reconciliation job compares orders with each gateway daily, completes confirmed orders whose notice was lost, and reports every other difference.
+- **PAY-011** [D22] A refund or dispute removes the credited amount. If it was spent, the balance becomes negative. This blocks spending, not play, and the next purchase pays the debt first. A partial refund takes its share. A dispute takes the amount while it is open and gives it back if it is won. (All after the first two sentences is `NEW`.)
+- **PAY-012** [PLAN] Order states: created, pending, paid, failed, cancelled, expired, partly refunded, refunded, disputed, chargeback won, chargeback lost. The review by staff is kept apart: none, waiting, approved, refused. The player sees their orders and states.
+- **PAY-013** [PLAN] A reconciliation job compares orders with each gateway daily, completes confirmed orders whose notice was lost, and reports every other difference. It looks back 180 days. An open order is also checked by itself, after 10, 20 and 40 minutes and so on up to every 12 hours, for 35 days. (The times are `NEW`.)
 - **PAY-014** [PLAN] Orders carry their universe and shard, so a notice reaches the right account.
 - **PAY-015** [PLAN] Refunds start in admin, need the finance right and a fresh second factor, and are audited.
-- **PAY-016** [OLD, NEW] Purchase limits per day and month are settings, and an order above a set amount waits for staff review.
+- **PAY-016** [OLD, NEW] Purchase limits per day and month are settings, and an order above a set amount waits for staff review. Defaults: 100 US dollars in 24 hours, 500 in 30 days, review above 100. An order counts as long as it can still be paid. A checkout page is valid for 2 hours. If a late payment arrives after its code or sale piece was given back, it is credited at the regular price and marked for staff.
 - **PAY-017** [PLAN] No secret, card number or full gateway response appears in logs, errors or audit.
 - **PAY-018** [PLAN] For each gateway, pay, fail, cancel, refund and dispute must pass against a local fake. Live checks need the user's sandbox accounts and are reported as not done until then.
 - **PAY-019** [CODE] Initial packs in US dollars: 500 for 2.99, 2,500 for 9.99, 6,500 for 19.99, 15,000 for 39.99. Prices are editable per currency.
@@ -179,28 +179,29 @@ Tax, invoices, consumer refund rights, permitted countries and minimum age need 
 
 ## 10. Premium effects
 
-- **PRM-001** [OLD] Dark Matter buys resource packs, boosters, officers, cosmetics and ad-free play. All of it is bought through the ledger.
+- **PRM-001** [OLD] Dark Matter buys resource packs, boosters, officers, cosmetics and ad-free play. All of it is bought through the ledger. Ad-free play costs 2,000 for 720 hours. (The price is `NEW`.)
 - **PRM-002** [CODE] Boosters (factor, hours, price): production 1.1, 24, 500; 1.2, 72, 1,200; 1.3, 168, 3,000. Research speed 1.25, 48, 1,000; 1.5, 24, 2,000. Building speed 1.2, 48, 1,000. Fleet speed 1.3, 24, 800. Resource protection 1.5, 72, 1,500. Resource packs (metal / crystal / deuterium, price): 50,000 / 30,000 / 10,000 for 1,000; 300,000 / 150,000 / 75,000 for 5,000; 1,000,000 / 500,000 / 250,000 for 15,000.
 - **PRM-003** [PLAN] A booster takes effect at purchase and ends exactly at its time, including in the lazy resource calculation. A 20% booster raises production by 20%.
-- **PRM-004** [CODE, NEW] Officers cost 5,000 for 7 days. Commander: two waiting building orders per planet, which start and are charged one after another. Admiral: two more fleet slots and 5% fewer ship losses. Engineer: 10% more energy and defence. Geologist: 10% more mine output. Technocrat: 25% faster research.
-- **PRM-005** [NEW] Buying a running effect again extends it. Two boosters of one kind do not add up; the stronger one counts.
+- **PRM-004** [CODE, NEW] Officers cost 5,000 for 7 days. Commander: two more building orders per planet than the queue of BLD-003 has for everybody. Waiting orders start and are charged one after another. Admiral: two more fleet slots and 5% fewer ship losses, unless the whole fleet is lost. Engineer: 10% more energy and defence. Geologist: 10% more mine output. Technocrat: 25% faster research.
+- **PRM-005** [NEW] Buying a running effect again extends it. Two boosters of one kind do not add up; the stronger one counts. Officers are a group of their own and add to boosters. An effect ends at most 365 days from now.
 - **PRM-006** [PLAN] A purchase that cannot take effect is refused and costs nothing.
 - **PRM-007** [OLD] Prices, effects and durations are settings. A change does not affect effects already bought.
 - **PRM-008** [NEW] Resource packs are limited to one of each per day, so that they stay a convenience (GEN-011).
+- **PRM-009** [NEW] A player can give a booster or an officer, but no resource pack, to a player of the same universe who is verified and not banned. The price is paid when the gift is sent. The other player accepts or declines it within 14 days; otherwise the price comes back. A sender has at most 10 open gifts. If one of the two blocked the other for everything, the answer is the same as for an unknown name.
 
 ## 11. Cosmetics, promotions, sales and Matrix
 
 - **COS-001** [UD9, CODE] Cosmetics: ship skins, building skins, themes, decorations, badges and avatars, each with a rarity. They never change game values.
 - **COS-002** [PLAN] A player owns a cosmetic once and can wear one per kind. Other players see it.
 - **COS-003** [PLAN] Buying an owned cosmetic is refused.
-- **COS-004** [PLAN] A promotion code gives a percentage or fixed discount or an item, with a time window, a total limit and a limit per player (default 1).
-- **COS-005** [PLAN] An unknown, expired or used-up code is refused and says which. A single-use code redeemed by 50 players at once works once.
-- **COS-006** [NEW] Code attempts are limited to 10 per player an hour.
+- **COS-004** [PLAN] A promotion code gives a percentage or fixed discount, a cosmetic, a booster or Dark Matter (at most 100,000), for the shop or for a payment, with a time window (at most 732 days), a total limit and a limit per player (default 1). It makes something free only if staff allow that, and never a payment. (The numbers and the last sentence are `NEW`.)
+- **COS-005** [PLAN] An expired, used-up, already used or unsuitable code is refused and says which. A code that is unknown, switched off or not open yet gets one and the same answer, so that nobody can find codes by trying. (The second sentence is `NEW`.) A single-use code redeemed by 50 players at once works once.
+- **COS-006** [NEW] After 10 codes within an hour that did not work, a player's further codes are refused, right ones too. The number is a setting (1 to 100).
 - **COS-007** [PLAN] A sale has a price, a window and optional stock. The sale price applies only inside the window, checked at purchase by server time. Stock never goes below zero.
 - **COS-008** [NEW] One code or one sale price applies per purchase, whichever is lower. They do not add up.
-- **COS-009** [CODE, PLAN] The Matrix is a loyalty track with levels 1 to 10. Points come from play and from purchases. Each level unlocks catalogue items. Points per source, thresholds and items are settings.
+- **COS-009** [CODE, PLAN] The Matrix is a loyalty track with levels 1 to 10. Points come from play and from purchases. Each level unlocks catalogue items. Points per source, thresholds and items are settings. Defaults: 10 points for each day with a visit, 5 per 1,000 points of the highest score, 1 per 100 Dark Matter spent; levels at 10, 50, 120, 250, 450, 700, 1,000, 1,400, 1,900 and 2,500 points. (The defaults are `NEW`.)
 - **COS-010** [NEW] Matrix rewards are cosmetics and small conveniences only (GEN-011). Every level must be reachable by play alone.
-- **COS-011** [PLAN] A refund removes the points and items it gave, if they can be identified.
+- **COS-011** [PLAN] A refund removes the points and items it gave, if they can be identified. Staff can refund cosmetics, but not boosters. The use of the code or sale piece comes back. (The last two sentences are `NEW`.)
 - **COS-012** [NEW] The shop has no paid random boxes. Any such feature needs legal advice first.
 
 ## 12. Advertising
@@ -208,16 +209,16 @@ Tax, invoices, consumer refund rights, permitted countries and minimum age need 
 Consent wording, age limits and network contracts need **legal advice** (OPEN-D).
 
 - **ADS-001** [UD6] Ads are managed in admin: placements, campaigns, network slots, schedules, frequency limits and targeting. Changes work without a restart.
-- **ADS-002** [OLD, NEW] Placements: sidebar, page footer, overview card, and rankings page. No ad appears on login, account, privacy, checkout, battle, fleet launch or admin pages.
+- **ADS-002** [OLD, NEW] Placements: sidebar, page footer, overview card, and rankings page. No ad appears on login, account, privacy, checkout, battle, fleet launch or admin pages. The pages that may show ads are overview, buildings, research, shipyard, rankings and alliance.
 - **ADS-003** [PLAN] House campaigns show the operator's own image and link and need no third party.
 - **ADS-004** [CC, OPEN-D] Network slots are off by default and need the provider's data, an admin's decision and the player's consent.
 - **ADS-005** [CC, PLAN] Without consent, or after it is withdrawn, the browser makes no request to a third party. Withdrawal works on the next page at the latest.
-- **ADS-006** [PLAN] Consent is asked without a preselected answer. Refusing takes no more steps than accepting. The answer is stored with time, version and purpose, and can be changed on the account page.
+- **ADS-006** [PLAN] Consent is asked without a preselected answer. Refusing takes no more steps than accepting. The answer is stored with time, version and purpose, and can be changed on the account page. The player confirms an age of 18 (a setting, up to 21). Consent is valid for 12 months; a new network, host or age asks again. After a refusal the question does not come back by itself. (The last three sentences are `NEW`.)
 - **ADS-007** [PLAN] Targeting uses language and page only. No player id, name, email or game data is sent to a network.
 - **ADS-008** [PLAN] An ad runs in a sandboxed frame. A hostile creative cannot run script in the page, read cookies or cover the game.
 - **ADS-009** [PLAN] A campaign follows its schedule and its limit per player and day.
 - **ADS-010** [OLD] Ads load after the page and never delay it. A failed or blocked ad leaves an empty space and no error.
-- **ADS-011** [OLD, PLAN] Players with ad-free play see no ads and cause no ad request. It is sold for Dark Matter; whether a real-money purchase also gives it is a setting, on by default. (The setting is `NEW`.)
+- **ADS-011** [OLD, PLAN] Players with ad-free play see no ads and cause no ad request. It is sold for Dark Matter; whether a real-money purchase also gives it is a setting, on by default. Ads return when all payments were refunded. (The setting is `NEW`.)
 - **ADS-012** [PLAN] Admin shows impressions and clicks per campaign and day, as totals without player ids. A click counts once for a view that the same player had at the same place within the last hour, and at most three times in 24 hours for one player and campaign. All others are counted apart, as refused, and are no error for the player. Which player saw which house ad is kept for this for 26 hours. (The rules for clicks are `NEW`.)
 - **ADS-013** [NEW] Ads are labelled as advertising in the player's language and do not imitate game controls.
 - **ADS-014** [OLD] Rewarded ads are not part of this specification. The old text only suggested considering them, and no decision was made.
@@ -226,37 +227,37 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 
 - **BOT-001** [UD9, PLAN] Computer players build, research, trade, defend and raid through the same functions, costs and limits as people.
 - **BOT-002** [CODE] Personalities: aggressive, defensive, trader, explorer, miner, balanced.
-- **BOT-003** [PLAN] An admin sets the number per universe, personality, difficulty, active hours and actions per hour. All bots can be paused at once, within one minute.
-- **BOT-004** [D23] Bots carry a visible mark everywhere their name appears and are left out of rankings.
+- **BOT-003** [PLAN] An admin sets the number per universe, personality, difficulty, active hours and actions per hour. All bots can be paused at once, within one minute, also those of one universe or a single one. Up to 50 can be made at a time. Difficulty is 1 to 10 (default 5); a bot is active 1 to 24 hours from a chosen hour in UTC (default 24) and acts 1 to 30 times an hour (default 6). (The numbers are `NEW`.)
+- **BOT-004** [D23] Bots carry a visible mark everywhere their name appears and are left out of rankings. The mark is the end of the name, " [BOT]", which no person can choose. (The second sentence is `NEW`.)
 - **BOT-005** [PLAN] A bot performs only legal, affordable actions. After several simulated days its planet has developed.
 - **BOT-006** [PLAN] The same state and seed give the same decisions. A restart continues the work.
-- **BOT-007** [NEW] Bots respect player protection, and one bot attacks the same player at most once a day.
+- **BOT-007** [NEW] Bots respect player protection, and one bot attacks the same player at most once a day. All bots together start at most 3 attacks and 3 espionage flights on one player in 24 hours (`bots.attacks_on_one_player_per_day`; 0 leaves people alone). A player can attack one bot 3 times (`bots.raids_per_bot_per_day`) and all bots 20 times (`bots.raids_by_player_per_day`) in 24 hours; 0 is no limit. A salvo of missiles counts as an attack.
 - **BOT-008** [NEW] Bots do not chat, send messages, join alliances with players, or buy anything.
-- **BOT-009** [NEW] Accounts of bots cannot sign in, and anti-cheat rules ignore them except as trade partners.
-- **BOT-010** [NEW] Removing bots from a universe follows the normal account deletion and leaves no fleets behind.
+- **BOT-009** [NEW] Accounts of bots cannot sign in, and anti-cheat rules ignore them except as trade partners. One-sided trades with a bot are only a note for staff and never ban anybody by themselves.
+- **BOT-010** [NEW] Removing bots from a universe follows the normal account deletion and leaves no fleets behind: their fleets come home first, and then one admin approves the deletion of all of them at once.
 - **BOT-011** [NEW] Bots earn no achievements, badges or rewards, not from staff either, and are never the first to reach something. Their statistics go on. What bots had earned before this rule is taken back, and the Dark Matter is booked in the ledger as `achievement_taken_back`.
 
 ## 14. Planet images
 
 - **IMG-001** [UD5] Every planet and moon has its own rendered image from the planet engine, at a quality comparable to OGame. The art is original; no OGame image or layout is copied.
-- **IMG-002** [PLAN] Families: terrestrial, ocean, desert, ice, volcanic, toxic, carbon, city, rocky, gas giant, ice giant, and moons. The family follows position, temperature and seed.
-- **IMG-003** [PLAN] Images: a globe at 64, 128, 256, 512 and 1,024 pixels, and a surface banner at 1,280 and 1,920 pixels wide. Giants get a view above the clouds.
+- **IMG-002** [PLAN] Families: rocky, moon, temperate, ocean, desert, ice, gas giant, ice giant, lava, sulfur, clouded, carbon, exotic, eyeball and city. The family follows position, temperature and seed.
+- **IMG-003** [PLAN] Images: a globe at 64, 128, 256, 512 and 1,024 pixels, and two banners, seen from orbit and from the surface, of 1,280 x 480 and 1,920 x 720 pixels. Giants get a view above the clouds.
 - **IMG-004** [PLAN] Every family is judged by eye from contact sheets: each size, day, quarter and crescent light, three seeds, on dark and light backgrounds.
 - **IMG-005** [PLAN] Seven criteria are scored 1 to 5: relief strongest near the shadow line; natural coasts and borders with detail at several scales; an atmosphere that fades softly and suits the type; clouds with structure and shadow; sun glint on water only; a family recognisable at 64 pixels; variety between seeds without repetition, seams, pinched poles or bands.
 - **IMG-006** [PLAN] It passes only if no score is under 4, for any family and size. The renderer's author and the verifiers score separately. Automatic tests alone never pass this item, and the final sheets are shown to the user.
 - **IMG-007** [PLAN] The same planet always gives the same image. Two planets of one family look different.
 - **IMG-008** [PLAN] Rings cast and receive shadows. Giants have flowing bands and storms.
-- **IMG-009** [PLAN] The surface banner shows the state of construction in visible steps.
-- **IMG-010** [PLAN] A worker renders on colonisation and when a visible step changes. Until then the page shows a base image of the family.
-- **IMG-011** [PLAN] Images are cached by seed, engine version, family and size. A cached request renders nothing.
-- **IMG-012** [PLAN] Every image address returned by the server answers 200. Addresses are signed, long-lived, readable without login, and reveal no owner. (The last point is `NEW`.)
-- **IMG-013** [PLAN] A changed address or an unlisted size is refused and does not start a render.
-- **IMG-014** [PLAN] P3 measures and states the time from colonisation to own image. Rendering must not slow game requests.
+- **IMG-009** [PLAN] The surface banner shows the state of construction in visible steps, after 1, 10, 40, 90 and 150 building levels on planets and 1, 3, 6, 10 and 15 on moons. Only the owner sees this banner. (The steps and the last sentence are `NEW`.)
+- **IMG-010** [PLAN] A worker renders when somebody first looks at a planet and when a visible step has changed. Until then the page shows a base image of the family, or the planet as it looked before, and changes it without loading again.
+- **IMG-011** [PLAN] Images are cached by seed, engine version, family and size. A cached request renders nothing. At most 2,048 MB are kept (`PLANET_IMAGES_MAX_MB`), and those not used for longest go first. At most 5,000 wait. (The numbers are `NEW`.)
+- **IMG-012** [PLAN] Every image address returned by the server answers 200. Addresses are signed, long-lived, readable without login, and reveal no owner. The name in an address is encrypted, so neither the seed nor the construction can be read from it. A finished picture may be kept for a year, a stand-in is not stored by the browser. Browsers without WebP get a PNG. (All after "without login" is `NEW`.)
+- **IMG-013** [PLAN] A changed address or an unlisted size is refused with 404 and does not start a render. A page can ask for up to 40 pictures at a time. (The number is `NEW`.)
+- **IMG-014** [PLAN] With 4 threads a globe takes at most 3 s, a banner 10 s at 1,280 pixels and 15 s at 1,920. Measured: globes 0.4 and 2.4 s, from orbit 3.7 and 8.3 s, from the surface 5.5 and 11.1 s. Rendering must not slow game requests. (The numbers are `NEW`.)
 - **IMG-015** [NEW] A failed render keeps the base image, is retried and is visible in monitoring.
 
 ## 15. Pages and themes
 
-- **UIX-001** [OLD, PLAN] Pages: overview, buildings, research, shipyard, defence, fleet, galaxy, reports, moon, alliance, messages, chat, marketplace, rankings, achievements, notifications, shop, account, privacy.
+- **UIX-001** [OLD, PLAN] Pages: overview, buildings, research, shipyard, defence, fleet, galaxy, reports, moon, alliance, messages, chat, marketplace, rankings, achievements, notifications, shop, account, privacy. Also missiles, vacation, simulator, player profile and Matrix; for alliances the treasury, depot, directory, wars, diplomacy and management; for accounts security, two-step sign-in, email, password, notices, appearance, phone, assistants; and without login the start page, sign-in, registration, new password, email confirmation, appeal, terms and privacy policy.
 - **UIX-002** [PLAN] Every page shows real data, with a loading, an empty and an error state. An error state offers a retry and invents nothing.
 - **UIX-003** [PLAN] A status message stays until the player closes it or acts again. A refresh does not move the focus or clear a form.
 - **UIX-004** [OLD, PLAN] The galaxy has a list and a canvas map. Everything on the map is also available in the list and by keyboard.
@@ -265,10 +266,10 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 - **UIX-007** [PLAN] An expired access token refreshes without notice. A revoked session leads to the login page and keeps no private data on screen.
 - **UIX-008** [OLD] The last two versions of Chrome, Firefox, Safari and Edge are supported. (Two versions is `NEW`.)
 - **UIX-009** [OLD, PLAN] Pages work from 320 pixels wide upwards.
-- **UIX-010** [OLD] A player can choose a theme or enter custom CSS, up to 32 KB, which affects only their own view. (The size is `NEW`.)
-- **UIX-011** [OLD, PLAN] Custom CSS passes an allowlist of properties and is limited to the game area. `position: fixed`, `url()`, `@import`, and escaped forms of them are removed.
+- **UIX-010** [OLD] A player can choose a theme or enter custom CSS, up to 32 KB, which affects only their own view. Four themes are free, two must be owned. High contrast and less motion can be chosen too. (The size and the last two sentences are `NEW`.)
+- **UIX-011** [OLD, PLAN] Custom CSS passes an allowlist of properties and is limited to the game area. `position: fixed`, `url()`, `@import`, and escaped forms of them are removed. So are attribute selectors, `:has()`, `attr()`, custom properties, sizes, transforms, negative margins, and every other at-rule or function that is not on the list. At most 300 rules. The player sees what was left out and why. (All after the second sentence is `NEW`.)
 - **UIX-012** [NEW] Custom CSS never applies to account, checkout, consent or privacy pages, and a safe link turns it off.
-- **UIX-013** [PLAN] A canceled checkout returns to the shop and changes nothing.
+- **UIX-013** [PLAN] A cancelled checkout returns to the page of the order, which says so and leads to the shop. Nothing is credited, and the order can still be paid or cancelled.
 - **UIX-014** [OLD] Long lists are loaded in pages, and images only when needed.
 - **UIX-015** [PLAN] Retrying a failed send stores one message.
 - **UIX-016** [NEW] Actions that lose something (abandon, disband, delete, destroy) ask for confirmation and name what will be lost.

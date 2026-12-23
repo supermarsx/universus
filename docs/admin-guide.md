@@ -1,0 +1,76 @@
+# Admin guide
+
+For the staff of a game. How to make the first administrator and find the address of the site is in [DEPLOYMENT.md](DEPLOYMENT.md#first-administrator).
+
+## Signing in
+
+You sign in with the account you play with. The site also asks for the code of your authenticator app. Someone who may manage staff approves your second factor once, or gives you a code from the server.
+
+- The session ends after 15 minutes without use, and after 8 hours in any case.
+- Dangerous changes ask for a fresh code. That is meant so, not a fault.
+- Do not pass on the address of the site, and do not bookmark it on shared machines. If somebody may know it, replace it on the page "Security".
+- Everything you do is in the audit log under your name, and so is opening personal data. Write reasons that a stranger can understand; the player may get to read some of them.
+- You cannot act on your own player account, nor on staff of your rank or above.
+
+## Pages
+
+You see only the pages that your roles allow.
+
+| Page | For |
+| --- | --- |
+| **Start** | |
+| Overview | Players, orders that are late, open cases, state of the services |
+| **People** | |
+| Players | Find somebody by name, number or email. Holdings, sessions, history; ban, mute, warn, adjust, move a planet, look at the game as this player |
+| Repairs | Fleets that are stuck and orders that failed: try again, send home, pay back |
+| **Safety** | |
+| Reports | What players reported: take a case, decide it, tell the reporter |
+| Anti-cheat | Cases with evidence and history; confirm or dismiss findings |
+| Appeals | Appeals against bans. Whoever banned does not decide |
+| Chat log | Public chat; alliance chat only through a case |
+| Approvals | What assistants of staff want to do and a second person must allow |
+| Privacy | Requests for data, corrections, restrictions and erasure; legal holds |
+| Audit log | Who did what and when; export as CSV |
+| **Game** | |
+| Game settings | Every value of the game, with bounds, history and "Use default" |
+| Universes | Create, open, maintain, close and merge |
+| Bots | Create bots, pause them, choose how they play |
+| **Business** | |
+| Payments | Orders, refunds, differences to the providers, the seller, real or test payments |
+| Shop | Items, prices, sales, codes, cosmetics and the Matrix |
+| Ads | Places, campaigns, networks, consent in numbers |
+| **System** | |
+| Email and SMS | State of both channels, and what may be sent |
+| Assistants | The MCP servers, their rules, and tokens of staff |
+| Cheating rules | Thresholds and actions of the rules; trial mode |
+| Servers | Databases, their health, moving a universe, applying new steps |
+| Staff and roles | Who holds which role, for which universes and until when; own roles |
+| Retention | How long records stay, and the approval of their deletion |
+| Undelivered messages | Emails and SMS that were given up: send again |
+| Security | Address of the site, allowed networks, your second factor |
+
+## Roles
+
+Ten roles come with the game; [the table](../specification/spec-accounts-admin.md#3-roles) says what each may do. They cannot be changed, only copied. Give the smallest role that is enough, with an end date for guests, and limited to the universes somebody looks after.
+
+Keep at least **two superadmins**. A single one cannot approve what they asked for themselves, and the last one can neither be removed nor erased.
+
+## How to
+
+**Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Unban" also needs a reason.
+
+**Look at the game as a player.** For questions of support. You can change nothing, messages and payments are hidden, it ends after 15 minutes, and the player is told.
+
+**Maintenance.** Universes, choose one, write the notice in English at least, start. Nothing is lost: what became due follows when you end it.
+
+**Change a value.** Game settings. The page shows the bounds and what other settings forbid. It counts within seconds, for new orders and flights only. "Use default" goes back.
+
+**Merge two universes.** Announce it, put both into maintenance, and read the dry run, which lists every planet that moves and every name that changes. It cannot be undone once it has begun to switch.
+
+**Answer a privacy request.** Privacy, take the oldest first; the page shows no due date yet, so note it yourself. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
+
+**Allow the deletion of old records.** Retention shows how many there are of each kind. Nothing is deleted before somebody approves it, and that approval is for every following day as well. Set the time for payment records only after advice.
+
+**Refund a purchase.** Payments, the order, "Refund". The Dark Matter goes back; if it was spent, the account owes it. Change a balance by hand only when the payment page shows no order for it.
+
+**Try a cheating rule.** Put it on trial, wait some days, and read what it would have done. Rules about gifts, trades and arranged battles can never ban by themselves.

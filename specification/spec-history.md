@@ -8,6 +8,8 @@ The first specification (`spec-main.pdf` and the old `spec.md`) described a game
 
 Later the Node.js services were removed and Rust services took over their routes. Texts from that time described database adapters for JSON files, SQLite and MySQL next to PostgreSQL, and a local mode without a database. These modes never ran the game; see [docs/json-dev-mode.md](../docs/json-dev-mode.md).
 
+On 2026-12-23 the last remains of these times were deleted: the idle engine services, the crates for other databases, for the old HTTP interface, for messages over gRPC and for a cache nobody used, two crates of rules that repeated others, the old benchmark, the settings files of the database adapters, and the scripts and guides of the Node.js backend, among them those that compared the two backends. The git history has all of them.
+
 These files are from that period and are kept as history: [contract-diff-harness.md](contract-diff-harness.md), [rust-final-cutover-checklist.md](rust-final-cutover-checklist.md), [backend-core-napi-retirement.md](backend-core-napi-retirement.md), and the [validation reports](validation-reports/README.md). The reports are not reliable evidence.
 
 `spec-main.pdf` is superseded by [spec.md](spec.md). The file itself is unaltered.
@@ -77,4 +79,4 @@ Old rules that are kept appear in the specification with the tag `OLD`.
 
 ## 5. Rules crate against older texts
 
-The rules crates take OGame's live values. Where older code or another source differs, the crate wins: ion cannon 5,000 metal and 3,000 crystal; battleship fuel 500; bomber fuel 700; deathstar speed 100 and hyperspace drive 6; phalanx level 1 covers its own system only; graviton cost factor 3; space dock energy factor 2.5. The debris price list in `platform-db` and the prerequisite lists in the gateway hold other values and are to be replaced by the crate.
+The rules crates take OGame's live values. Where older code or another source differs, the crate wins: ion cannon 5,000 metal and 3,000 crystal; battleship fuel 500; bomber fuel 700; deathstar speed 100 and hyperspace drive 6; phalanx level 1 covers its own system only; graviton cost factor 3; space dock energy factor 2.5. The debris price list in `platform-db` and the prerequisite lists in the gateway held other values; both now come from the crate.

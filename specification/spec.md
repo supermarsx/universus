@@ -1,10 +1,10 @@
 # Universus specification
 
-Status: target specification, 2026-12-22. It replaces the earlier text of this file and `spec-main.pdf`.
+Status: compared with the program and its tests on 2026-12-23. It replaces the earlier text of this file and `spec-main.pdf`.
 
 Universus is a browser strategy game in a persistent, real-time universe, in the style of OGame. Players develop planets, research technology, build fleets, trade, form alliances and fight. The server is written in Rust and stores its data in PostgreSQL.
 
-**This document describes how the product must behave when finished. It does not say that a feature works today.** Progress is tracked in the plan and its verification logs, not here.
+**These documents are the rules; the program follows them.** Everything they describe is built, except what [section 8](#8-where-the-program-differs) lists. Which test proves a requirement is in [requirement-tests.md](requirement-tests.md).
 
 ## 1. Documents
 
@@ -20,6 +20,7 @@ Universus is a browser strategy game in a persistent, real-time universe, in the
 | [spec-rust-crate-partition.md](spec-rust-crate-partition.md) | Crates and dependency rules |
 | [spec-rust-route-ownership.md](spec-rust-route-ownership.md) | Route families and the crates that own them |
 | [test-scenarios.md](test-scenarios.md) | How the requirements are proved |
+| [requirement-tests.md](requirement-tests.md) | The test of each requirement |
 | [spec-history.md](spec-history.md) | History: the old design, and every rule changed or removed |
 
 Historical only, not requirements: [contract-diff-harness.md](contract-diff-harness.md), [rust-final-cutover-checklist.md](rust-final-cutover-checklist.md), [backend-core-napi-retirement.md](backend-core-napi-retirement.md), [validation-reports](validation-reports/README.md) and `spec-main.pdf`. The PDF is **superseded**: it is the original design document and is kept unaltered. Nothing in it is a requirement unless it is repeated in the files above.
@@ -37,7 +38,7 @@ Each requirement has a stable id such as `FLT-004`. Ids are never reused or renu
 | `OLD` | Kept from the earlier specification |
 | `CODE` | Value taken from the rules tables or current code |
 | `PLAN` | Behaviour or acceptance criterion set by the plan |
-| `NEW` | Proposed here to fill a gap. Nobody has approved it. The executor who builds it confirms or reports a better value |
+| `NEW` | Chosen while building, to fill a gap. It is what the program does, but nobody has approved it. The user can change it |
 
 If a line carries several tags, the first is the origin of the feature and the others the origin of the detail. A `UD` tag covers the subject the user named; the measurable detail on the line is the specification's reading of it, unless it repeats 3.1.
 
@@ -122,7 +123,7 @@ Work starts on the recommended answer, but the user has **not** chosen it.
 | OPEN-C (plan O-C) | Is there a live database with real players? | Assume yes: only additive migrations, and nobody touches it | Any deployment |
 | OPEN-D (plan O-D) | Who is the legal seller, in which countries, and what is the minimum age? | Live payments and non-house ads stay off | Live payments or ad networks |
 
-Smaller conflicts that need an answer are listed in [section 7](#7-known-conflicts-to-settle).
+How smaller conflicts between the texts were settled is in [section 7](#7-settled-conflicts).
 
 ## 4. Traceability
 
@@ -138,7 +139,7 @@ Smaller conflicts that need an answer are listed in [section 7](#7-known-conflic
 | UD6 Advertising | ADS-001 to ADS-014 | C4, W5b, W7 |
 | UD7 JSON mode | DAT-001 to DAT-003 | D0, O2 |
 | UD8 Payments | PAY-001 to PAY-020 | C1, C2, W3, W5b |
-| UD9 Achievements and extras | ACH-001 to ACH-014, BOT-001 to BOT-010, COS-001 to COS-012, DLV-001 to DLV-010 | S4, B1, C3, M1 |
+| UD9 Achievements and extras | ACH-001 to ACH-014, BOT-001 to BOT-011, COS-001 to COS-012, DLV-001 to DLV-010 | S4, B1, C3, M1 |
 | UD10 Marketplace | MKT-001 to MKT-013 | G6 |
 | UD11 Anti-cheat | ANT-001 to ANT-020 | AC1, W5a |
 | UD12 MCP | MCP-001 to MCP-022 | X1, X2, W5b |
@@ -162,7 +163,7 @@ Smaller conflicts that need an answer are listed in [section 7](#7-known-conflic
 | Moons | MOO-001 to MOO-048 | G4, G1 |
 | Alliances | ALL-001 to ALL-014 | S1 |
 | Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-007 | S2, S3, R2 |
-| Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-008 | S4, C2 |
+| Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
 | Pages and themes | UIX-001 to UIX-016 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
 | Accessibility | A11-001 to A11-019 | W1, L2 |
@@ -186,14 +187,14 @@ Smaller conflicts that need an answer are listed in [section 7](#7-known-conflic
 
 ### 5.1 Balance settings
 
-- **SET-001** [OLD, D1] An admin must be able to change balance values without a new release. Settings are grouped into combat, resources, buildings, research, ships, defense, universe, economy, alliances, events, leaderboards, moderation and gameplay.
-- **SET-002** [PLAN] Each setting has a type, default, minimum and maximum. A value outside its bounds must be refused and leave the old value in force.
+- **SET-001** [OLD, D1] An admin must be able to change balance values without a new release. Settings are grouped into combat, resources, buildings, research, ships, defense, universe, economy, alliances, events, leaderboards, moderation and gameplay. A setting that nothing reads any more is not offered, but keeps its history. (The last sentence is `NEW`.)
+- **SET-002** [PLAN] Each setting has a type, default, minimum and maximum. A value outside its bounds must be refused and leave the old value in force. So must one that contradicts another setting, or that makes the map smaller than what lies on it. (The last sentence is `NEW`.)
 - **SET-003** [PLAN] A saved value must survive a restart and reach every running service within 10 seconds. (The 10 seconds is `NEW`.)
 - **SET-004** [OLD] "Use Default" must exist per setting and per category, and must restore the shipped default.
 - **SET-005** [PLAN] Every change must record the admin, time, old value and new value in a history that the admin site shows.
 - **SET-006** [OLD] `GET /meta/balance` must return the values in force that players may see, for tooltips. It must contain no secret and no anti-cheat threshold.
 - **SET-007** [PLAN] Combat, fleet and economy must each work from one consistent snapshot. A battle in progress must not mix old and new values.
-- **SET-008** [NEW] A change to a time or speed setting applies to orders made afterwards. Existing orders and fleets keep their recorded finish time.
+- **SET-008** [NEW] A change to a time or speed setting applies to orders made afterwards. Existing orders and fleets keep their recorded finish time. Production counts at the old speed up to the moment of the change and at the new one after it.
 
 ## 6. Release gate
 
@@ -204,26 +205,52 @@ Smaller conflicts that need an answer are listed in [section 7](#7-known-conflic
 - **REL-005** [CC] The release notes must list what still needs people: native review of translations, live checks of each payment gateway, and the legal review items.
 - **REL-006** [PLAN] Passing the gate does not permit pushing, deploying or taking live payments. Each needs the user's own approval.
 
-## 7. Known conflicts to settle
+## 7. Settled conflicts
 
-The specification uses the value in the third column until someone with authority decides.
+Older texts and programs disagreed about these. The program follows the third column everywhere. The user can still decide otherwise.
 
-| Subject | Conflict | Used here |
+| Subject | What disagreed | Settled as |
 | --- | --- | --- |
-| Probe launch limit | Plan: the sixth launch is refused, no window given. Current limiter: 50 an hour | 5 a minute, configurable (SEC-009) |
-| Starting stock | Settings defaults: 500 metal, 500 crystal, 0 deuterium. Registration code: 125,000 / 94,500 / 40,250 | The settings, with their defaults (PLN-002) |
-| Deathstar | Moon specification: hyperspace drive 6. Gateway and OGame: 7 | 6, by D2 (SHP-001) |
-| Graviton cost factor | Rules table: 3. Gateway: 2 | 3 (RES-001) |
-| Ion cannon cost | Rules table: 5,000 / 3,000. Debris price list in `platform-db`: 2,000 / 6,000 | 5,000 / 3,000 (SHP-001) |
-| Trade reference ratio | Economy crate 3:2:1. Marketplace crate 2:1.5:1 | 3:2:1 (MKT-010) |
-| Shop catalogue | Gateway and `game-premium` list different packs and prices | `game-premium` (PRM-002) |
-| Commander officer | Adds two building queue slots, but a planet builds one building at a time | Two waiting orders (PRM-004) |
-| Alliance size and tag | Members: setting 100, crate 50. Tag: crate 2 to 8, schema 10 | 100; 2 to 8 (ALL-001, ALL-004) |
-| Privacy evidence | Stored for six years today. The user's rule is six months | Six months, subject to OPEN-B (RET-003) |
-| Explosion chance | Current combat crate: `1 - hull / (0.7 * full hull)`. OGame, and the old text's "proportional to damage": `1 - hull / full hull` | The second (CMB-006) |
-| Alliance treasury | Rights and columns exist, but no executor owns it | Specified as ALL-014; needs an owner |
-| Username | Registration: 3 to 32 characters with `-`. `platform-common`: 3 to 20 without `-` | 3 to 32 with `-` (IDN-001) |
-| Rewarded ads | Old text: "consider". The plan does not mention them | Not included (ADS-014) |
-| Gifts | A `shop_gifts` table exists; no text or executor covers gifts | Not included |
-| Secret achievement | "Secret expedition" has no trigger | It is a 48-hour expedition (ACH-012) |
-| First moon building | A moon has one field. If anything else takes it, no Lunar Base can ever be built | Lunar Base must come first (MOO-010) |
+| Probe launch limit | The plan refuses the sixth launch without a time; an old limiter allowed 50 an hour | 5 a minute, and 10 at one player in 24 hours (SEC-009, ESP-007) |
+| Starting stock | Settings: 500, 500, 0. Old registration: 125,000, 94,500, 40,250 | The settings (PLN-002) |
+| Deathstar | Hyperspace drive 6 in the moon specification, 7 in OGame | 6, by D2 (SHP-001) |
+| Graviton cost factor | 3 or 2 | 3 (RES-001) |
+| Ion cannon cost | 5,000 and 3,000, or 2,000 and 6,000 | 5,000 and 3,000 (SHP-001) |
+| Trade reference ratio | 3:2:1 or 2:1.5:1 | 3:2:1 (MKT-010) |
+| Shop catalogue | Two lists of packs and prices | The table `premium_items`, with the values of PRM-002 |
+| Commander officer | Two more queue slots, though a planet builds one building at a time | Two more waiting orders (PRM-004, BLD-003) |
+| Alliance size and tag | 100 or 50 members; tags to 8 or 10 characters | 100; 2 to 8 (ALL-001, ALL-004) |
+| Privacy evidence | Six years in the old schema, six months by the user's rule | Six months (RET-003). Whether that is enough is a legal question (OPEN-B) |
+| Explosion chance | Two formulas | `1 - hull / full hull` (CMB-006) |
+| Alliance treasury | Rights without a function | Built (ALL-014) |
+| Username | 3 to 32 characters with `-`, or 3 to 20 without | 3 to 32 with `-` (IDN-001) |
+| Rewarded ads | The old text says "consider"; nobody decided | Not included (ADS-014) |
+| Gifts | A table without a text | Built (PRM-009) |
+| Secret achievement | "Secret expedition" had no trigger | A 48-hour expedition (ACH-012) |
+| First moon building | Another building could take the only field for good | Lunar Base first (MOO-010) |
+
+## 8. Where the program differs
+
+Found by the comparison of 2026-12-23. The text is the rule; either the program is completed or the user changes the rule. Delete a line when it is settled.
+
+| Requirement | What the program does |
+| --- | --- |
+| ALL-013 | The description of an alliance is plain text; there is no markup |
+| API-002, API-003 | `/api/fleet/movement`, `/api/fleet/move` and six routes below `/api/fleet/helpers/` calculate what a client sends them, flights by an older formula than the game. No page or client uses them; only their own tests do |
+| ARC-005 | `game-notifications` reads the clock in one function (`crates/game-notifications/src/lib.rs`) that no service uses |
+| ARC-009 | Orders for buildings, research and units, and giving up a colony, take no idempotency key |
+| CMB-018 | A report cannot be shared with the alliance |
+| FLT-021 | If an announced attack turns back because the attacker was banned or has become an ally, or because the moon to be destroyed is gone, the target is not told that it is over |
+| GEN-008, UIX-005, FLT-023 | Countdowns that begin with a time of the server compare it with the clock of the device: incoming attacks, joint attacks, missiles, market, wars, treasury, depot and vacation. Building queues and own fleets are right |
+| GEN-012 | Fleets, missiles, joint attacks and the simulator answer 422 for a fractional or too large number, not 400. Nothing is rounded |
+| IDN-022, PRV-006 | Changing the password or the email, turning on the second factor, and erasure ask for the password only, also of players with a second factor |
+| IMG-003 | Globes are served at 128 and 512 pixels, not at 64, 256 and 1,024 |
+| PRV-018 | The queue of requests shows no due date, and there is no setting for the time limit |
+| UIX-012 | No link turns custom CSS off. The page that does never uses it |
+| ACH-013 | The names and descriptions of achievements exist in English only |
+| I18-007 | Times are in the zone of the player; the time of the server is shown nowhere |
+| A11-008, A11-012 | An incoming attack is not announced to screen readers; no page warns before it signs out |
+| A11-015, A11-016, A11-018, A11-019, OPS-011 | CI does not check accessibility or compare pictures; there is no text for developers and no link to report a barrier. Work on it was under way |
+| SEC-014 | `scripts/check-dependencies.mjs` exists, but CI does not call it |
+| OPS-014, REL-003, REL-004, TST-007 | The load run and the final journey do not exist yet |
+| Rule for crates | `platform-db` depends on `adapter-provider-payments` and `adapter-provider-bot`, which the [rules for crates](spec-rust-crate-partition.md#rules) do not allow |

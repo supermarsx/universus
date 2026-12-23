@@ -54,7 +54,7 @@ Detail finer than what a pixel covers on the ground is left out, and pixels whos
 
 ### Equal bytes
 
-An image depends only on its inputs, never on the thread count (`tests/globe_contract.rs`, `tests/vista_contract.rs`). Windows and Linux builds gave identical bytes for globes, landscapes and orbital views of every family. `globe/det.rs` holds the module's own `sin`, `exp`, `powf` and similar, because the system versions differ between platforms; a unit test rejects the standard ones in `src/globe` and `src/vista`.
+An image depends only on its inputs, never on the thread count (`crates/game-planet-visuals/tests/globe_contract.rs`, `crates/game-planet-visuals/tests/vista_contract.rs`). Windows and Linux builds gave identical bytes for globes, landscapes and orbital views of every family. `globe/det.rs` holds the module's own `sin`, `exp`, `powf` and similar, because the system versions differ between platforms; a unit test rejects the standard ones in `src/globe` and `src/vista`.
 
 Contact sheets for visual review (day, quarter, crescent and night, on dark and light):
 
@@ -340,10 +340,7 @@ The current `render_banner` function should be treated as the prototype entrypoi
    - Add local terrain tile generation, heightfield/raymarched camera support, backdrop composition and AO.
    - Render gas giant overview banners as upper-atmosphere/cloud-deck views rather than fake terrain.
 
-6. **Service integration**
-   - Add a manifest lookup/generation boundary used by `app-api-gateway`.
-   - Store metadata in `platform-cache`; write raster outputs to a durable asset path.
-   - Wire `/overview` and `/galaxy` frontend surfaces to generated banner/thumbnail URLs.
+6. **Service integration**: done, see [Integration Points](#integration-points). The queue and the pictures are in PostgreSQL.
 
 7. **GPU acceleration**
    - Add optional `wgpu` backend after CPU output contracts and cache keys are stable.

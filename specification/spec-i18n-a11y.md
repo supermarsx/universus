@@ -1,15 +1,15 @@
 # Languages and accessibility
 
-Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). Everything here is target behaviour and applies to the player site and the admin site.
+Part of the [specification](spec.md). Tags are explained in [section 2 there](spec.md#2-how-to-read-a-requirement). Everything here applies to the player site and the admin site. The test of each requirement is in [requirement-tests.md](requirement-tests.md). Much of this file is not built yet; see [section 8 of spec.md](spec.md#8-where-the-program-differs).
 
 ## 1. Languages
 
 - **I18-001** [UD1, CC] Both sites, emails, SMS and game terms are available in pt-PT, en-US, es-ES, fr-FR, de-DE and it-IT. The user named pt-PT and en-US; the other four are the coordinator's choice.
 - **I18-002** [OLD] All text a person reads comes from the translation layer: labels, errors, tooltips, notifications, alternative text and ARIA labels.
-- **I18-003** [PLAN] Texts are stored in `crates/app-web-frontend/locales/<language>/<area>.json`, one file per page area. These are source files compiled or loaded by the server, not a database.
-- **I18-004** [OLD] A missing text falls back to en-US and is logged. It never shows a raw key.
+- **I18-003** [PLAN] Texts are stored in `crates/app-web-frontend/locales/<language>/<area>.json`, one file per page area. They are compiled into the program.
+- **I18-004** [OLD] A missing text falls back to en-US, and the program logs at its start how many are missing for each language. It never shows a raw key.
 - **I18-005** [PLAN] CI fails on a text written directly in a page, a missing key, an unused key or placeholders that differ between languages. (Unused keys are `NEW`.)
-- **I18-006** [OLD, PLAN] Plurals, gender and context variants follow each language's rules.
+- **I18-006** [OLD, PLAN] Plurals follow each language's rules. Texts are written so that they need no variants for gender or context.
 - **I18-007** [OLD] Dates, times, numbers and currencies follow the locale. Times are shown in the player's time zone, with server time available.
 - **I18-008** [OLD] A language switcher is on every page, usable by keyboard and screen reader, and names each language in that language.
 - **I18-009** [OLD, NEW] The choice is saved in a cookie and in the account. Without a choice, the browser's language decides, then en-US.
@@ -18,7 +18,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **I18-012** [CC] Machine-written translations are marked as awaiting native review in the release notes. A person's review is recorded per language and area.
 - **I18-013** [PLAN] In German and Portuguese no page shows clipped or overlapping text.
 - **I18-014** [OLD] The layout uses logical start and end, so that a right-to-left language can be added without new pages. None is shipped now.
-- **I18-015** [OLD] Adding a language needs only new text files and one entry in the list of languages.
+- **I18-015** [OLD] Adding a language needs only new text files, an entry in the list of languages of each program that has texts, and its plural forms in the test.
 - **I18-016** [NEW] API errors carry a stable code. The site translates the code; the server's text is a fallback.
 - **I18-017** [OLD] The way to add and review texts is documented for developers and translators.
 - **I18-018** [OLD] Text by players is never translated automatically, and is marked with `dir="auto"`.

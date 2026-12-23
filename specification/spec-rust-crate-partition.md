@@ -1,10 +1,10 @@
 # Crates
 
-Part of the [specification](spec.md). The table describes the target. "Now" marks crates that exist in the workspace; "planned" those that an executor adds; "removed" those that O2 deletes because no service uses them.
+Part of the [specification](spec.md). Every crate of the workspace is in the table. Crates of the first backend that no longer exist are named in [spec-history.md](spec-history.md).
 
 ## Rules
 
-- `app-*` crates are the programs. They may use every other kind of crate, and nothing depends on them.
+- `app-*` crates are the programs. They may use every other kind of crate, and only other programs depend on them. The MCP servers, for example, use the routes of the API gateway and the admin API, so that a tool does exactly what its route does (MCP-002).
 - `game-*` crates hold pure rules (ARC-005). They may use other `game-*` crates, and no database or network.
 - `platform-*` crates hold shared technical functions. They do not depend on `app-*` or `adapter-*`.
 - `adapter-*` crates connect to outside providers behind an interface, each with a local fake for tests.
@@ -12,33 +12,35 @@ Part of the [specification](spec.md). The table describes the target. "Now" mark
 
 ## Crates
 
-| Crate | Responsibility | State |
-| --- | --- | --- |
-| `app-api-gateway` | Public game API | now |
-| `app-web-frontend` | Player site | now |
-| `app-admin-api` | Admin API | now |
-| `app-admin-web` | Admin site | now |
-| `app-realtime-gateway` | WebSocket gateway | now |
-| `app-mcp-gateway` | MCP servers for players and admins | planned (X1) |
-| `app-scheduler-worker` | Fleets, queues, market, rankings, payments, anti-cheat | now |
-| `app-sharding-worker` | Shard health and universe moves | now |
-| `app-privacy-worker` | Export, erasure, retention | now |
-| `app-email-worker`, `app-sms-api` | Delivery | now |
-| `app-analytics-worker`, `app-notifications-worker`, `app-chat-worker` | Background work of those areas | now |
-| `app-bot-api`, `app-bot-worker` | Bots | now |
-| `game-economy`, `game-fleet`, `game-combat`, `game-moon`, `game-espionage`, `game-acs`, `game-galaxy`, `game-universe` | Core rules | now |
-| `game-alliance`, `game-messaging`, `game-chat`, `game-notifications`, `game-leaderboard`, `game-achievements`, `game-marketplace`, `game-premium`, `game-antiabuse` | Rules of features | now |
-| `game-planet-visuals` | Planet renderer | now |
-| `platform-db` | All SQL | now |
-| `platform-auth`, `platform-config`, `platform-common`, `platform-errors`, `platform-events`, `platform-observability` | Shared functions | now |
-| `platform-tenancy`, `platform-tenant-routing`, `platform-sharding`, `platform-consensus`, `platform-scheduler`, `platform-worker-runtime` | Routing, shards and workers. Leases become PostgreSQL rows (SHD-013), which replaces the in-process election in `platform-consensus` | now; reworked by SH1 and SH2 |
-| `platform-policy`, `platform-mcp` | Policy engine and MCP protocol | planned (X1) |
-| `platform-testkit` | Disposable PostgreSQL for tests | now |
-| `adapter-db`, `platform-adapter`, `platform-migrations` | Adapters for other databases and transfers between them | removed (SH2) |
-| `adapter-provider-payments`, `adapter-provider-email`, `adapter-provider-sms`, `adapter-provider-bot` | Providers and bot decisions | now |
-| `adapter-provider-oidc` | OpenID Connect | planned (I2) |
-| `backend-core`, `app-core-engine` | Idle engine services (D11) | removed |
-| `adapter-http-compat`, `benchmark-actions`, `game-queue`, `game-domain`, `platform-proto`, `platform-cache` | Unused adapters, old compatibility code and the old benchmark | O2 removes each one that still has no user |
+| Crate | Responsibility |
+| --- | --- |
+| `app-api-gateway` | Public game API |
+| `app-web-frontend` | Player site |
+| `app-admin-api` | Admin API, and the commands for the host |
+| `app-admin-web` | Admin site |
+| `app-realtime-gateway` | WebSocket gateway |
+| `app-mcp-gateway` | MCP servers for players and staff |
+| `app-scheduler-worker` | Fleets, queues, market, rankings, payments, anti-cheat |
+| `app-sharding-worker` | Shard health, universe moves and migrations |
+| `app-privacy-worker` | Export, erasure, retention |
+| `app-email-worker`, `app-sms-api` | Delivery |
+| `app-planet-worker` | Planet pictures |
+| `app-analytics-worker` | Usage events |
+| `app-notifications-worker`, `app-chat-worker` | Deleting what is over in those areas |
+| `app-bot-api`, `app-bot-worker` | Bots |
+| `game-economy`, `game-fleet`, `game-combat`, `game-moon`, `game-espionage`, `game-acs`, `game-galaxy`, `game-universe` | Core rules |
+| `game-alliance`, `game-messaging`, `game-chat`, `game-notifications`, `game-leaderboard`, `game-achievements`, `game-marketplace`, `game-premium`, `game-antiabuse` | Rules of features |
+| `game-planet-visuals` | Planet renderer |
+| `platform-db` | All SQL |
+| `platform-auth`, `platform-config`, `platform-common`, `platform-errors`, `platform-events`, `platform-observability` | Shared functions |
+| `platform-tls` | TLS to PostgreSQL, Redis and RabbitMQ |
+| `platform-messages` | Texts of email and SMS |
+| `platform-tenancy`, `platform-tenant-routing`, `platform-sharding`, `platform-consensus`, `platform-scheduler`, `platform-worker-runtime` | Routing, shards and workers. Leases in PostgreSQL decide who works (SHD-013); the election in `platform-consensus` only orders the work inside one process |
+| `platform-policy`, `platform-mcp` | Policy engine, rate limits, and the tools of MCP |
+| `platform-testkit` | Disposable PostgreSQL for tests |
+| `adapter-provider-payments`, `adapter-provider-email`, `adapter-provider-sms`, `adapter-provider-bot` | Providers and bot decisions |
+| `adapter-provider-oidc` | Sign-in through OpenID Connect providers |
+| `adapter-provider-llm` | Opinions of a language model in anti-cheat |
 
 ## Tenants
 
