@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use ed25519_dalek::SigningKey;
-use rand_core::OsRng;
+use rand_core::{OsRng, RngCore};
 
 const BASE64URL_CHARS: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -40,7 +40,9 @@ fn main() {
         .nth(1)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "primary".to_string());
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let mut seed = [0_u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    let signing_key = SigningKey::from_bytes(&seed);
     let private = base64url_encode(&signing_key.to_bytes());
     let public = base64url_encode(&signing_key.verifying_key().to_bytes());
 

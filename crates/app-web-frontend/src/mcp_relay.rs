@@ -17,7 +17,7 @@ use axum::response::Response;
 use axum::routing::any;
 use axum::Router;
 
-use crate::proxy::{proxy_error, upstream_failure, REQUEST_TIMEOUT};
+use crate::proxy::{proxy_error, status_of, upstream_failure, REQUEST_TIMEOUT};
 use crate::session::client_address;
 use crate::AppState;
 
@@ -111,7 +111,7 @@ async fn relay(
             }
         }
     }
-    let status = upstream.status();
+    let status = status_of(&upstream);
     let (mut sender, body) = Body::channel();
     tokio::spawn(async move {
         loop {

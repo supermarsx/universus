@@ -3,12 +3,12 @@ use std::sync::OnceLock;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::DateTime;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use rsa::pkcs8::EncodePrivateKey;
 use serde_json::{json, Value};
 
 use super::{text, Behaviour, Received, Reply, Server, SignedWebhook};
+use crate::date::utc;
 
 const TOKEN: &str = "fake_access_token";
 
@@ -41,7 +41,7 @@ fn signing() -> &'static Signing {
 }
 
 fn rsa_key() -> Vec<u8> {
-    rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
+    rsa::PrivateKey::new(&mut getrandom::SysRng, 2048)
         .and_then(|key| key.to_pkcs8_der().map_err(Into::into))
         .expect("a new RSA key")
         .as_bytes()
@@ -323,10 +323,7 @@ impl Server<PayPal> {
         .to_string()
         .into_bytes();
         let transmission = format!("transmission-{event}");
-        let time = DateTime::from_timestamp(time, 0)
-            .unwrap_or_default()
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let time = format!("{}Z", utc(time).expect("a time in the calendar"));
         let message = format!(
             "{transmission}|{time}|{webhook_id}|{}",
             crc32fast::hash(&body)

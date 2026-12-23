@@ -12,13 +12,13 @@ use std::time::{Duration, Instant, SystemTime};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::DateTime;
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::Method;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::date::from_rfc3339;
 use crate::gateway::{
     check_record, checkout_of, idempotency_key, now_millis, refund_update, seconds, update, Subject,
 };
@@ -387,9 +387,7 @@ impl PayPalGateway {
         if request.required("paypal-auth-algo")? != "SHA256withRSA" {
             return Err(WebhookError::NotAuthentic);
         }
-        let sent = DateTime::parse_from_rfc3339(time)
-            .map_err(|_| WebhookError::Malformed("the transmission time"))?
-            .timestamp();
+        let sent = from_rfc3339(time).ok_or(WebhookError::Malformed("the transmission time"))?;
         let signature = BASE64
             .decode(signature)
             .map_err(|_| WebhookError::Malformed("the signature header"))?;

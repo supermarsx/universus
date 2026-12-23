@@ -14,7 +14,6 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::DateTime;
 use hmac::{Hmac, Mac};
 use reqwest::header::HeaderValue;
 use reqwest::Method;
@@ -23,6 +22,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::adyen_report::{is_report_name, updates};
+use crate::date;
 use crate::gateway::{
     check_record, checkout_of, idempotency_key, now_millis, refund_update, seconds, update, Subject,
 };
@@ -432,9 +432,8 @@ fn check_age(json: &Value, now: i64) -> Result<(), WebhookError> {
     let sent = json
         .get("eventDate")
         .and_then(Value::as_str)
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-        .ok_or(WebhookError::Malformed("the event date"))?
-        .timestamp();
+        .and_then(date::from_rfc3339)
+        .ok_or(WebhookError::Malformed("the event date"))?;
     if sent < now.saturating_sub(LONGEST_AGE_SECONDS)
         || sent > now.saturating_add(LONGEST_LEAD_SECONDS)
     {
@@ -469,9 +468,8 @@ impl PaymentGateway for AdyenGateway {
             "reusable": false,
         });
         if let Some(time) = request.expires_at {
-            let time = DateTime::from_timestamp(time, 0)
-                .ok_or(PaymentError::InvalidRequest("the expiry time"))?;
-            body["expiresAt"] = Value::String(time.to_rfc3339());
+            let time = date::utc(time).ok_or(PaymentError::InvalidRequest("the expiry time"))?;
+            body["expiresAt"] = Value::String(format!("{time}+00:00"));
         }
         let call = self
             .call(Call::new(Method::POST, "/paymentLinks").json(&body))

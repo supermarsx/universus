@@ -115,6 +115,7 @@ mod adyen;
 mod adyen_report;
 mod catalog;
 mod config;
+mod date;
 mod error;
 mod gateway;
 mod http;

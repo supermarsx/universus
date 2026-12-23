@@ -18,7 +18,7 @@ use lapin::message::Delivery;
 use lapin::options::{
     BasicAckOptions, BasicConsumeOptions, BasicQosOptions, BasicRejectOptions, QueueDeclareOptions,
 };
-use lapin::types::FieldTable;
+use lapin::types::{FieldTable, ShortString};
 use lapin::{Channel, Connection, ConnectionProperties, Consumer};
 use platform_db::{AnalyticsEvent, Database};
 use tokio::sync::watch;
@@ -159,13 +159,14 @@ async fn consume(
         store_batch(config, database, metrics, stop, &channel, batch?).await?;
     }
     // Unacknowledged messages go back to the queue.
-    if let Err(error) = connection.close(200, "shutdown").await {
+    if let Err(error) = connection.close(200, "shutdown".into()).await {
         tracing::debug!(service = SERVICE_NAME, %error, "rabbitmq connection did not close cleanly");
     }
     Ok(())
 }
 
 async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Consumer)> {
+    let queue = ShortString::try_new(&config.queue_name).map_err(std::io::Error::other)?;
     let connection =
         Connection::connect(&config.rabbitmq_url, ConnectionProperties::default()).await?;
     let channel = connection.create_channel().await?;
@@ -177,7 +178,7 @@ async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Co
         .await?;
     channel
         .queue_declare(
-            &config.queue_name,
+            queue.clone(),
             QueueDeclareOptions {
                 durable: true,
                 ..QueueDeclareOptions::default()
@@ -187,9 +188,9 @@ async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Co
         .await?;
     let consumer = channel
         .basic_consume(
-            &config.queue_name,
+            queue,
             // The broker gives every consumer a tag of its own.
-            "",
+            "".into(),
             BasicConsumeOptions::default(),
             FieldTable::default(),
         )

@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::DateTime;
 use serde_json::{json, Value};
 
 use super::{text, Behaviour, Received, Reply, Server, SignedWebhook};
+use crate::date::utc;
 
 const API_KEY: &str = "fake_adyen_key";
 const REPORT_KEY: &str = "fake_adyen_report_key";
@@ -176,7 +176,7 @@ impl Server<Adyen> {
             "amount": { "value": amount.0, "currency": amount.1 },
             "pspReference": psp_reference,
             "eventCode": code,
-            "eventDate": DateTime::from_timestamp(time, 0).unwrap_or_default().to_rfc3339(),
+            "eventDate": format!("{}+00:00", utc(time).expect("a time in the calendar")),
             "merchantAccountCode": ACCOUNT,
             "merchantReference": reference,
             "paymentMethod": "visa",

@@ -7,7 +7,7 @@
 
 # Must match rust-toolchain.toml. That file is not copied in, because rustup
 # would then download rustfmt and clippy into the image build.
-FROM rust:1.95.0-slim-bookworm AS base
+FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS base
 WORKDIR /workspace
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates pkg-config libssl-dev \
@@ -46,7 +46,7 @@ RUN find crates -name '*.rs' -exec touch {} + \
     && mkdir /out \
     && find target/release -maxdepth 1 -type f -executable -exec cp {} /out/ \;
 
-FROM debian:bookworm-slim AS local-env
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS local-env
 COPY --from=builder /out/auth-keygen /out/issue-service-token /usr/local/bin/
 COPY <<'SCRIPT' /usr/local/bin/local-env
 #!/bin/bash
@@ -130,7 +130,7 @@ SCRIPT
 RUN sed -i 's/\r$//' /usr/local/bin/local-env && chmod 0755 /usr/local/bin/local-env
 CMD ["/usr/local/bin/local-env"]
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 ARG BIN_NAME
 

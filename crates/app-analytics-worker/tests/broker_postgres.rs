@@ -199,8 +199,8 @@ async fn queued_events_survive_faults_and_are_stored_once() {
         let (connection, channel) = broker.channel().await;
         let mut consumer = channel
             .basic_consume(
-                QUEUE,
-                "",
+                QUEUE.into(),
+                "".into(),
                 BasicConsumeOptions::default(),
                 FieldTable::default(),
             )
@@ -218,7 +218,7 @@ async fn queued_events_survive_faults_and_are_stored_once() {
                 1
             );
         }
-        connection.close(200, "").await.unwrap();
+        connection.close(200, "".into()).await.unwrap();
     }
     let worker = Worker::start(&broker, database);
     worker

@@ -181,10 +181,10 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     assert_eq!(track(&app, &player).await, queued);
     let (connection, channel) = broker.channel().await;
     channel
-        .queue_delete(ANALYTICS_QUEUE_NAME, Default::default())
+        .queue_delete(ANALYTICS_QUEUE_NAME.into(), Default::default())
         .await
         .unwrap();
-    connection.close(200, "").await.unwrap();
+    connection.close(200, "".into()).await.unwrap();
     assert_eq!(track(&app, &player).await, stored);
 
     // Withdrawn: neither queued nor stored.

@@ -109,7 +109,10 @@ pub(crate) async fn forward(
 
     let answer = async {
         let response = upstream.send().await?;
-        let (status, headers) = (response.status(), response.headers().clone());
+        // The HTTP client is on a newer http crate than the server.
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let headers = response.headers().clone();
         Ok::<_, reqwest::Error>((status, headers, response.bytes().await?))
     };
     let (status, headers, bytes) = match answer.await {

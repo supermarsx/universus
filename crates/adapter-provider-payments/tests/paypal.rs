@@ -257,6 +257,8 @@ async fn certificates_come_only_from_paypal() {
         format!("http://{host}/v1/notifications/certs/../../x"),
         format!("http://{host}/v1/notifications/certs/CERT-fake-1?next=x"),
         "file:///etc/passwd".into(),
+        // Ended the whole process with url 2.5.8 (RUSTSEC-2026-0592).
+        format!("{}https://example.com/", "blob:".repeat(20_000)),
     ] {
         let webhook = good.clone().with_header("paypal-cert-url", &address);
         assert_eq!(

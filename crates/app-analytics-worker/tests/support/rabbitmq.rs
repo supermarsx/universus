@@ -100,7 +100,7 @@ impl RabbitMq {
         loop {
             match self.try_connect().await {
                 Ok(connection) => {
-                    connection.close(200, "").await.unwrap();
+                    connection.close(200, "".into()).await.unwrap();
                     return;
                 }
                 Err(error) if Instant::now() > deadline => panic!("broker is not up: {error}"),
@@ -138,17 +138,17 @@ impl RabbitMq {
     pub async fn waiting(&self, queue: &str) -> u32 {
         let (connection, channel) = self.channel().await;
         let declared = declare(&channel, queue).await;
-        connection.close(200, "").await.unwrap();
+        connection.close(200, "".into()).await.unwrap();
         declared
     }
 
     pub async fn purge(&self, queue: &str) {
         let (connection, channel) = self.channel().await;
         channel
-            .queue_purge(queue, QueuePurgeOptions::default())
+            .queue_purge(queue.into(), QueuePurgeOptions::default())
             .await
             .unwrap();
-        connection.close(200, "").await.unwrap();
+        connection.close(200, "".into()).await.unwrap();
     }
 
     pub async fn publish(&self, queue: &str, bodies: &[Vec<u8>]) {
@@ -157,8 +157,8 @@ impl RabbitMq {
         for body in bodies {
             channel
                 .basic_publish(
-                    "",
-                    queue,
+                    "".into(),
+                    queue.into(),
                     BasicPublishOptions::default(),
                     body,
                     BasicProperties::default().with_delivery_mode(2),
@@ -167,14 +167,14 @@ impl RabbitMq {
                 .unwrap();
         }
         // Closing waits until the broker has processed what was sent before.
-        connection.close(200, "").await.unwrap();
+        connection.close(200, "".into()).await.unwrap();
     }
 }
 
 async fn declare(channel: &Channel, queue: &str) -> u32 {
     channel
         .queue_declare(
-            queue,
+            queue.into(),
             QueueDeclareOptions {
                 durable: true,
                 ..QueueDeclareOptions::default()

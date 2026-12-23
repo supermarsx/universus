@@ -441,6 +441,19 @@ mod tests {
         assert!(AnalyticsEvent::new(1, 0, "page_view", None).is_err());
     }
 
+    /// Queued by the build of 2026-12-22. Such messages may wait while a new
+    /// version is installed.
+    #[test]
+    fn messages_of_older_builds_are_read_and_written_the_same() {
+        for body in [
+            r#"{"eventId":"86b4f8cb-5bb9-4758-b445-ae56f98cdfcf","eventType":"feature_used","occurredAt":1797980686,"properties":{"durationMs":120,"feature":"fleet-send"},"universeId":1,"userId":7}"#,
+            r#"{"eventId":"c0f52382-05f1-4497-84b5-93a8bbf847a4","eventType":"page_view","occurredAt":1797980686,"properties":{"path":"/galaxy"},"universeId":1,"userId":7}"#,
+        ] {
+            let event = AnalyticsEvent::from_message(body.as_bytes()).unwrap();
+            assert_eq!(event.to_message(), body.as_bytes());
+        }
+    }
+
     #[test]
     fn a_path_is_reduced_to_its_page() {
         for (path, page) in [
