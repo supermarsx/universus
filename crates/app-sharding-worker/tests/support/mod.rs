@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 use platform_db::{ShardConnection, ShardRouter};
 use platform_testkit::{TestDatabase, TestServer};
 
-pub const IN_CONTAINER: &str = "/tmp/universus-steps";
-
 /// A program, killed when the test ends however it ends.
 pub struct Program(pub Child);
 
@@ -25,6 +23,9 @@ pub struct Shards {
     /// As the gateway has it: it keeps the directory.
     pub keeper: ShardRouter,
     steps: PathBuf,
+    /// The same steps on the servers. Tests share the first server, so each
+    /// has a folder of its own there.
+    in_container: String,
 }
 
 pub fn free_port() -> u16 {
@@ -74,17 +75,24 @@ impl Shards {
             let step = step.unwrap();
             std::fs::copy(step.path(), steps.join(step.file_name())).unwrap();
         }
+        let in_container = format!("/tmp/{}-steps", dbs[0].name());
         for db in &dbs {
             let container = db.server().container_name();
             docker(&[
                 "exec",
                 container,
-                "sh",
-                "-c",
-                &format!("rm -rf {IN_CONTAINER} && cp -r /universus/sql/steps {IN_CONTAINER}"),
+                "cp",
+                "-r",
+                "/universus/sql/steps",
+                &in_container,
             ]);
         }
-        Self { dbs, keeper, steps }
+        Self {
+            dbs,
+            keeper,
+            steps,
+            in_container,
+        }
     }
 
     /// Adds a step to those that the program and a server know.
@@ -95,8 +103,9 @@ impl Shards {
             "cp",
             file.to_str().unwrap(),
             &format!(
-                "{}:{IN_CONTAINER}/{name}",
-                self.dbs[shard].server().container_name()
+                "{}:{}/{name}",
+                self.dbs[shard].server().container_name(),
+                self.in_container
             ),
         ]);
     }
@@ -111,7 +120,8 @@ impl Shards {
         let container = self.dbs[1].server().container_name();
         let command = format!(
             "docker exec -e PGDATABASE -e PGUSER -e PGPASSWORD \
-             -e MIGRATION_SQL_DIR={IN_CONTAINER} {container} sh /universus/scripts/migrate-db.sh"
+             -e MIGRATION_SQL_DIR={} {container} sh /universus/scripts/migrate-db.sh",
+            self.in_container
         );
         Program(
             Command::new(env!("CARGO_BIN_EXE_app-sharding-worker"))
