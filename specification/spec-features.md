@@ -93,7 +93,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **ACH-008** [CODE] A ladder is a season with start, end, ranking rule and rewards. Admins create seasons, each for one universe and one score category. The rule is the score won since the start (the default) or the score at the end; rewards are Dark Matter by rank, in up to 10 steps down to rank 1,000 with at most 50,000 each. A season lasts at most 366 days and can be cancelled. (The rules are `NEW`.) A season whose dates have passed is closed and is not shown as running.
 - **ACH-009** [NEW] When a season ends, its ranking is frozen and rewards are paid once. An erased player keeps the place without a name. After a universe merge a season goes on in the target universe.
 - **ACH-010** [CODE] Initial catalogue: the table below. Every entry must have a test that earns it.
-- **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned. An achievement, a badge or a reward given by staff follows ACT-020 and ACT-021. (The last sentence is `NEW`.)
+- **ACH-011** [PLAN] An admin can switch an entry on or off and change points and reward. Changes do not take away what was earned. An achievement, a badge or a reward given by staff follows ACT-020, ACT-021 and ACT-024. (The last sentence is `NEW`.)
 - **ACH-012** [NEW] "Secret expedition" had no trigger. It is earned by completing an expedition with a hold time of 48 hours, the longest there is.
 - **ACH-013** [PLAN] Names and descriptions are translated.
 - **ACH-014** [NEW] When an entry is added, past stored events within the retention period count towards it.

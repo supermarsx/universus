@@ -806,6 +806,179 @@ async fn a_banned_player_can_still_be_given_something_and_an_erased_one_not() {
     );
 }
 
+/// ACT-024. What the page of a player offers, and what comes of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staff_choose_an_achievement_a_badge_or_a_reward_for_a_player() {
+    let office = Office::open().await;
+    let finance = office.staff("Finance", "finance").await;
+    let boss = office.staff("Boss", "superadmin").await;
+    let master = office.staff("Master", "game_master").await;
+    let ada = office.player("Ada").await;
+    let list = format!("GET /api/admin/users/{}/gifts", ada.id);
+    let entry = |gifts: &Value, kind: &str, code: &str| {
+        let found = gifts[kind].as_array().unwrap().iter();
+        let found = found.clone().find(|entry| entry["code"] == code);
+        found.unwrap_or_else(|| panic!("{kind} {code}")).clone()
+    };
+
+    // Whoever may give sees the choice, also without the right to the catalogue.
+    for refused in [
+        "GET /api/admin/achievements",
+        "PATCH /api/admin/achievements/1",
+    ] {
+        let answer = office.change(refused, &finance, json!({"points": 1})).await;
+        assert_eq!(answer, (403, json!("permission_denied")), "{refused}");
+    }
+    assert_eq!(
+        office.change(&list, &master, json!({})).await,
+        (403, json!("permission_denied"))
+    );
+    assert_eq!(
+        office
+            .change("GET /api/admin/users/2000000000/gifts", &finance, json!({}))
+            .await,
+        (404, json!("not_found"))
+    );
+    let gifts = office.done(&list, &finance, json!({})).await;
+    let secret = entry(&gifts, "achievements", "secret_expedition");
+    assert_eq!(secret["name"], "The Long Silence");
+    // Its badge, too, which players do not see.
+    assert_eq!(entry(&gifts, "badges", "voyager")["given"], false);
+    let admiral = entry(&gifts, "achievements", "fleet_admiral");
+    assert_eq!(admiral["badge"], "admiral");
+    assert_eq!(admiral["given"], false);
+    let worth = admiral["reward"]["amount"].as_i64().unwrap();
+    let route = |kind: &str, entry: &Value| {
+        format!(
+            "POST /api/admin/users/{}/{kind}/{}",
+            ada.id,
+            entry["id"].as_i64().unwrap()
+        )
+    };
+
+    // Above the limit it waits, and the second person sees what it is.
+    office
+        .run(&format!(
+            "UPDATE staff_security_settings SET daily_grant_limit = {}",
+            worth - 1
+        ))
+        .await;
+    let start = office.dark_matter(&ada).await;
+    let give = route("achievements", &admiral);
+    let asked = office.done(&give, &finance, json!({})).await;
+    assert_eq!(asked["waiting"], true, "{asked}");
+    let waiting = office.done("GET /api/admin/grants", &boss, json!({})).await;
+    assert_eq!(waiting["grants"][0]["entry"], "fleet_admiral", "{waiting}");
+    let decide = format!("POST /api/admin/grants/{}/decision", asked["grantId"]);
+
+    // Neither a banned player nor one on hold gets it, whoever says yes.
+    let badge = route("badges", &entry(&gifts, "badges", "cadet"));
+    let reward = route("rewards", &entry(&gifts, "rewards", "battle_hardened"));
+    let block = format!("POST /api/admin/users/{}/block", ada.id);
+    let unblock = format!("POST /api/admin/users/{}/unblock", ada.id);
+    office
+        .done(&block, &boss, json!({"endsAtUnix": null}))
+        .await;
+    // A ban brings the resources up to date, so this is read after it.
+    let before = office.belongings(&ada).await;
+    let yes = json!({"approve": true});
+    // Who may not read about legal holds gets one answer for both, so that it
+    // does not tell them which it is. `give` would wait for approval, so it is
+    // refused while it is only tried out.
+    let second = office.staff("Second", "finance").await;
+    let refused = |cause: &'static str| {
+        let (office, boss, finance, second) = (&office, &boss, &finance, &second);
+        let (give, badge, reward, decide, yes) = (&give, &badge, &reward, &decide, &yes);
+        async move {
+            for (person, code) in [(boss, cause), (finance, "gift_not_possible")] {
+                for route in [give, badge, reward] {
+                    assert_eq!(
+                        office.change(route, person, json!({})).await,
+                        (409, json!(code)),
+                        "{route}"
+                    );
+                }
+            }
+            for (person, code) in [(boss, cause), (second, "gift_not_possible")] {
+                assert_eq!(
+                    office.change(decide, person, yes.clone()).await,
+                    (409, json!(code))
+                );
+            }
+        }
+    };
+    refused("player_banned").await;
+    assert_eq!(office.belongings(&ada).await, before);
+    office.done(&unblock, &boss, json!({})).await;
+    let before = office.belongings(&ada).await;
+    office
+        .run(&format!(
+            "INSERT INTO privacy_legal_holds (universe_id, user_id, reason, review_on)
+             VALUES (1, {}, 'A court asked for it', CURRENT_DATE + 30)",
+            ada.id
+        ))
+        .await;
+    refused("player_held").await;
+    assert_eq!(office.belongings(&ada).await, before);
+    // A correction is no present: it stays possible.
+    let correct = format!("POST /api/admin/users/{}/dark-matter", ada.id);
+    office.done(&correct, &finance, json!({"amount": 7})).await;
+    let start = start + 7;
+
+    // The log is read by people without that right, too. It says the same for
+    // everybody, whoever was refused.
+    let auditor = office.staff("Auditor", "auditor").await;
+    let log = office
+        .done(
+            "GET /api/admin/audit?result=refused&limit=200",
+            &auditor,
+            json!({}),
+        )
+        .await;
+    let refusals: Vec<_> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["refusal"] != "permission_denied")
+        .map(|entry| entry["refusal"].as_str().unwrap())
+        .collect();
+    assert_eq!(refusals, ["gift_not_possible"; 16]);
+    let given = office
+        .done("GET /api/admin/grants", &finance, json!({}))
+        .await;
+    for told in [&log, &given] {
+        for word in ["player_held", "player_banned", "legal", "hold"] {
+            assert!(!told.to_string().contains(word), "{word}: {told}");
+        }
+    }
+    office
+        .run(
+            "UPDATE privacy_legal_holds SET released_at = now(),
+                    release_reason = 'The court has decided'",
+        )
+        .await;
+
+    // The request is still there, and now it is carried out.
+    office.done(&decide, &boss, yes).await;
+    assert_eq!(office.dark_matter(&ada).await, start + worth);
+    office.done(&badge, &finance, json!({})).await;
+    office.done(&reward, &finance, json!({})).await;
+    let gifts = office.done(&list, &finance, json!({})).await;
+    for (kind, code) in [
+        ("achievements", "fleet_admiral"),
+        ("badges", "admiral"),
+        ("badges", "cadet"),
+        ("rewards", "fleet_admiral"),
+        ("rewards", "battle_hardened"),
+    ] {
+        assert_eq!(entry(&gifts, kind, code)["given"], true, "{kind} {code}");
+    }
+    assert_eq!(
+        office.change(&give, &boss, json!({})).await,
+        (409, json!("already_given"))
+    );
+}
+
 /// Two requests at once cannot both use what is left of the limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_limit_holds_for_requests_at_the_same_moment() {

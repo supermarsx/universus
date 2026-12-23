@@ -21,10 +21,10 @@ const oneThere = async (query) => (await there(query))[0]?.[0];
 const chrome = await browser();
 const base = `${ADMIN}/${await slug()}`;
 /** Staff with a tab of their own profile, and what they do at the site. */
-async function staff(name) {
+async function staff(name, universe, on) {
   const profile = await browser();
   const page = await profile.tab();
-  const id = await register(name);
+  const id = await register(name, universe, on);
   const secret = await enter(page, base, name, codeIn(await staffCommand('superadmin', name)));
   const quoted = JSON.stringify;
   const p = {
@@ -386,6 +386,67 @@ await part('staff', async () => {
   check('staff: a role for somebody on the other database', late === '' && Number(await oneThere(`SELECT COUNT(*) FROM staff_role_grants WHERE user_id = ${farHelper} AND universe_id = ${far.id}`)) === 1, late);
 });
 
+await part('gifts', async () => {
+  const entry = (table, code) => oneThere(`SELECT id FROM ${table} WHERE code = '${code}'`);
+  const has = (kind, item, name) => oneThere(`SELECT COUNT(*) FROM user_${kind}s WHERE user_id = ${id[name]} AND ${kind}_id = ${item}`);
+  const cadet = await entry('badges', 'cadet');
+  await boss.show(`players?id=${id.Cleo}&shard=shard-2`);
+  await boss.act('gift');
+  check('gifts: a badge reaches a player there', await boss.send({ kind: 'badges', entry: cadet, reason: REASON }) === '' && await has('badge', cadet, 'Cleo') === '1', [await has('badge', cadet, 'Cleo'), await boss.dialog(), await boss.text()]);
+  // Above the limit it waits. Asked for there, approved by somebody from here.
+  const giver = await staff(`Giver${RUN}`, far.id, there);
+  const admiral = await entry('achievements', 'fleet_admiral');
+  // The settings of the first database are copied to the others.
+  const limit = async (amount) => {
+    await sql(`UPDATE staff_security_settings SET daily_grant_limit = ${amount}`);
+    await soon(`gifts: the limit ${amount} is known there`, () => oneThere('SELECT daily_grant_limit FROM staff_security_settings'), (now) => now === String(amount));
+  };
+  await limit(0);
+  await giver.show(`players?id=${id.Cleo}&shard=shard-2`);
+  await giver.act('gift');
+  const left = await giver.send({ kind: 'achievements', entry: admiral, reason: REASON });
+  const state = () => oneThere(`SELECT status FROM staff_grants WHERE requested_by = ${giver.id}`);
+  check('gifts: a large one waits', left === '' && await state() === 'waiting' && await has('achievement', admiral, 'Cleo') === '0', [left, await state(), await giver.text()]);
+  await boss.show('payments?tab=given');
+  check('gifts: which is shown on the first database', await boss.has('Fleet Admiral') && await boss.has(`Giver${RUN}`), await boss.text());
+  await boss.look('gift-waiting-on-shard-2');
+  await boss.act('approve');
+  const refused = await boss.edit();
+  check('gifts: and approved from there', refused === '' && await state() === 'approved' && await has('achievement', admiral, 'Cleo') === '1', [refused, await state(), await boss.text()]);
+  await limit(10000);
+  await giver.profile.close();
+});
+
+await part('seasons', async () => {
+  const name = `Winter ${RUN}`;
+  const count = (rows) => Number(rows[0][0]);
+  await boss.show(`seasons?universe=${far.id}`);
+  await boss.act('create');
+  await boss.until("!!document.querySelector('#edit-name')");
+  const refused = await boss.edit({ name });
+  const query = `SELECT COUNT(*) FROM ladders WHERE name = '${name}'`;
+  check('seasons: one is made for a universe there', refused === '' && count(await there(`${query} AND universe_id = ${far.id}`)) === 1 && count(await sql(query)) === 0, refused.slice(-600));
+  if (refused) throw Error('no season');
+  check('seasons: and the page shows it', await boss.has(name), await boss.text());
+  await boss.look('season-on-shard-2');
+  await boss.act('cancel');
+  const late = await boss.edit();
+  check('seasons: and cancels it', late === '' && count(await there(`${query} AND cancelled_at IS NOT NULL`)) === 1, [late, await boss.text()]);
+  await boss.show(`score-checks?universe=${far.id}`);
+  check('seasons: the score checks of that universe open', await boss.js("document.querySelector('#one-universe')?.value") === String(far.id) && !await boss.js("!!document.querySelector('.error-state')"), await boss.text());
+});
+
+await part('announcement', async () => {
+  const text = `Storm over ${RUN}`;
+  await boss.show('universes?tab=list');
+  await boss.act('announce', far.id);
+  await boss.until("!!document.querySelector('#edit-text-0')");
+  const refused = await boss.edit({ 'text-0': text });
+  check('announcement: made for a universe there', refused === '' && await oneThere(`SELECT announcement->>'en-US' FROM universes WHERE id = ${far.id}`) === text, [refused, await boss.text()]);
+  const page = await play('Cleo', 'GET', `/api/universe/${far.id}`);
+  check('announcement: its players can read it', page.status === 200 && page.text.includes(text), page.text);
+});
+
 await part('merge', async () => {
   const other = await create(`Near ${RUN}`, 'shard-2');
   await boss.show('universes?tab=merge');
@@ -421,7 +482,7 @@ await part('merge', async () => {
 });
 
 await part('every page', async () => {
-  for (const path of ['', 'players', 'reports', 'chat-log', 'anticheat', 'anticheat?list=rules', 'anticheat?list=notes', 'appeals', 'approvals', 'privacy', 'repairs', 'audit', 'deliveries', 'security', 'settings', 'universes?tab=list', 'universes?tab=merge', 'universes?tab=stuck', 'bots', 'payments?tab=orders', 'payments?tab=reconciliation', 'payments?tab=packs', 'payments?tab=seller', 'shop?tab=items', 'shop?tab=cosmetics', 'shop?tab=codes', 'shop?tab=sales', 'shop?tab=matrix', 'shop?tab=purchases', 'ads', 'delivery', 'assistants', 'anticheat-rules', 'shards', 'staff?tab=grants', 'staff?tab=roles', 'staff?tab=providers', 'retention']) {
+  for (const path of ['', 'players', 'reports', 'chat-log', 'anticheat', 'anticheat?list=rules', 'anticheat?list=notes', 'appeals', 'approvals', 'privacy', 'repairs', 'audit', 'deliveries', 'security', 'settings', 'universes?tab=list', 'universes?tab=merge', 'universes?tab=stuck', 'achievements', 'seasons', 'score-checks', 'bots', 'payments?tab=given', 'payments?tab=orders', 'payments?tab=reconciliation', 'payments?tab=packs', 'payments?tab=seller', 'shop?tab=items', 'shop?tab=cosmetics', 'shop?tab=codes', 'shop?tab=sales', 'shop?tab=matrix', 'shop?tab=purchases', 'ads', 'delivery', 'assistants', 'anticheat-rules', 'shards', 'staff?tab=grants', 'staff?tab=roles', 'staff?tab=providers', 'retention']) {
     const before = boss.statuses.length;
     await boss.show(path);
     const wrong = refusals(boss.statuses.slice(before));

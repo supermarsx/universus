@@ -38,6 +38,27 @@ pub(crate) const PAGES: &[AdminPage] = &[
         r#"<div data-view="universes" aria-busy="true"></div>"#,
     ),
     page(
+        "/achievements",
+        "configuration.achievements.title",
+        "trophy",
+        &[Permission::GameEvents],
+        r#"<div data-view="achievements" aria-busy="true"></div>"#,
+    ),
+    page(
+        "/seasons",
+        "configuration.seasons.title",
+        "trophy",
+        &[Permission::GameEvents],
+        r#"<div data-view="seasons" aria-busy="true"></div>"#,
+    ),
+    page(
+        "/score-checks",
+        "configuration.checks.title",
+        "matrix",
+        &[Permission::MonitoringRead],
+        r#"<div data-view="score-checks" aria-busy="true"></div>"#,
+    ),
+    page(
         "/bots",
         "configuration.bots.title",
         "account",

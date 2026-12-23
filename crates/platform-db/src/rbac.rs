@@ -92,7 +92,20 @@ impl StaffError {
             Self::Database(_) => "database_unavailable",
         }
     }
+
+    /// The code for the audit log. Its readers need not have the right that the
+    /// answer to one person depended on.
+    pub fn recorded_code(&self) -> &'static str {
+        match self.code() {
+            "player_held" | "player_banned" => GIFT_NOT_POSSIBLE,
+            code => code,
+        }
+    }
 }
+
+/// An account can get nothing now, for a reason that is not told: a legal hold,
+/// or a ban. With a code of its own for a ban, this one would mean the hold.
+pub(crate) const GIFT_NOT_POSSIBLE: &str = "gift_not_possible";
 
 impl std::fmt::Display for StaffError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

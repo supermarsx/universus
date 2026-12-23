@@ -96,6 +96,26 @@ enum Reader {
     Anyone,
     Player(i32),
     Staff,
+    /// Everything there is, with what this player has.
+    StaffFor(i32),
+}
+
+/// Everything that staff can give to one player, and since when they have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerGifts {
+    pub achievements: Vec<AchievementRow>,
+    pub badges: Vec<BadgeRow>,
+    pub rewards: Vec<RewardRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewardRow {
+    pub id: i32,
+    /// That of the achievement it was made for.
+    pub code: String,
+    pub name: String,
+    pub reward: AchievementReward,
+    pub is_given: bool,
 }
 
 impl Database {
@@ -118,6 +138,7 @@ impl Database {
             Reader::Anyone => (None, false),
             Reader::Player(user_id) => (Some(user_id), false),
             Reader::Staff => (None, true),
+            Reader::StaffFor(user_id) => (Some(user_id), true),
         };
         let client = self.pool.get().await.map_err(text)?;
         let rows = client
@@ -151,6 +172,45 @@ impl Database {
 
     /// Every badge there is, with those of the player marked.
     pub async fn badges_of(&self, user_id: Option<i32>) -> DbResult<Vec<BadgeRow>> {
+        self.read_badges(user_id, false).await
+    }
+
+    /// What staff can choose from when they give something to this player.
+    pub async fn gifts_for(&self, user_id: i32) -> DbResult<PlayerGifts> {
+        let achievements = self.read_achievements(Reader::StaffFor(user_id)).await?;
+        let badges = self.read_badges(Some(user_id), true).await?;
+        let client = self.pool.get().await.map_err(text)?;
+        let rewards = client
+            .query(
+                "SELECT id, code, name, reward_type, value AS reward_value, effect,
+                        duration_hours,
+                        EXISTS (SELECT 1 FROM user_rewards AS mine
+                                WHERE mine.reward_id = rewards.id AND mine.user_id = $1) AS is_given
+                 FROM rewards ORDER BY id",
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(PlayerGifts {
+            achievements,
+            badges,
+            // One that pays nothing is no gift.
+            rewards: rewards
+                .iter()
+                .filter_map(|row| {
+                    Some(RewardRow {
+                        id: row.get("id"),
+                        code: row.get("code"),
+                        name: row.get("name"),
+                        reward: reward_of(row)?,
+                        is_given: row.get("is_given"),
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    async fn read_badges(&self, user_id: Option<i32>, staff: bool) -> DbResult<Vec<BadgeRow>> {
         let client = self.pool.get().await.map_err(text)?;
         let rows = client
             .query(
@@ -160,11 +220,11 @@ impl Database {
                         mine.display_slot
                  FROM badges
                  LEFT JOIN user_badges AS mine ON mine.badge_id = badges.id AND mine.user_id = $1
-                 WHERE mine.user_id IS NOT NULL OR NOT EXISTS (
+                 WHERE $2 OR mine.user_id IS NOT NULL OR NOT EXISTS (
                      SELECT 1 FROM achievements
                      WHERE achievements.badge_id = badges.id AND achievements.is_secret)
                  ORDER BY badges.id",
-                &[&user_id],
+                &[&user_id, &staff],
             )
             .await
             .map_err(text)?;

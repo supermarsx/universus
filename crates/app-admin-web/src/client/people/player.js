@@ -229,6 +229,7 @@
         can('user:warn') ? button('warn', t('people.warn')) : '',
         can('user:mute') ? button('mute', t('people.mute')) : '',
         can('payments:refund') ? button('dark-matter', t('people.dark_matter')) : '',
+        can('payments:refund') ? button('gift', t('people.gift')) : '',
         can('user:ban') ? (row.banned ? button('unban', t('people.unban')) : button('ban', t('people.ban'), { tone: 'danger' })) : ''
       ].join('');
       const levels = Object.entries(row.research || {}).filter(([, level]) => numeric(level) > 0);
@@ -280,6 +281,7 @@
           fields: [{ name: 'amount', label: t('people.amount'), type: 'number', required: true, hint: t('people.change.hint'), attributes: 'step="1"' }],
           body: ({ values }) => ({ amount: Number(values.amount.value) })
         }), t('people.changed')),
+        gift: async () => after(await giveSomething(row), t('people.gift.done')),
         resources: async (pressed) => after(await changeResources(row, site(pressed), pressed.dataset.value), t('people.changed')),
         units: async (pressed) => after(await changeUnits(row, site(pressed), pressed.dataset.value), t('people.changed')),
         building: async (pressed) => after(await changeBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),

@@ -54,7 +54,7 @@ fn answer(result: Result<Value, StaffError>) -> Response {
     }
 }
 
-fn reward_json(reward: &AchievementReward) -> Value {
+pub(crate) fn reward_json(reward: &AchievementReward) -> Value {
     match reward {
         AchievementReward::DarkMatter(amount) => json!({"type": "darkMatter", "amount": amount}),
         AchievementReward::Booster {

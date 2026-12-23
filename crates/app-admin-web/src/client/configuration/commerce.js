@@ -217,23 +217,26 @@
 
   const GRANT_TONES = { waiting: 'warn', refused: 'danger', done: 'good', approved: 'good' };
 
+  /** What kind of gift it is, and which achievement, badge or reward. */
+  const grantKind = ({ action, entry }) => `${wordFor('configuration.given.action', action)}${entry ? `: ${entryName(action === 'player.badge' ? 'badge' : 'achievement', { code: entry })}` : ''}`;
+
   /** Who gets it, or what everybody can earn it with. */
-  function grantFor({ player, change, action }) {
+  function grantFor({ player, change, action, entry }) {
     if (player) return player.name || `#${player.id}`;
     const { Code: code, Reward: reward } = change || {};
     const season = reward?.CreateSeason;
     return code ? `${t('configuration.code')}: ${code.code}`
       : season ? `${t('configuration.given.season')}: ${season.name}`
-        : reward?.Achievement ? `${t('configuration.given.achievement')}: #${reward.Achievement.id}` : wordFor('configuration.given.action', action);
+        : reward?.Achievement ? `${t('configuration.given.achievement')}: ${entry ? entryName('achievement', { code: entry }) : `#${reward.Achievement.id}`}` : wordFor('configuration.given.action', action);
   }
 
   function showGiven(target) {
     return loadPanel(target, () => staffApi('/api/admin/grants'), ({ grants, unavailableShards = [] }, seen, reload) => {
       const person = (one) => one ? `<bdi>${escapeHtml(one.name || `#${one.id}`)}</bdi>` : '–';
       const id = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
-      const decidable = (grant) => grant.state === 'waiting' && !grant.own && can('payments:refund');
+      const decidable = (grant) => grant.state === 'waiting' && !grant.own && can('payments:refund') && can(grant.permission);
       target.innerHTML = `${missingShards(unavailableShards)}${section(t('configuration.given'), dataTable({ caption: t('configuration.given.caption'), rows: grants, empty: t('configuration.given.none'), columns: [
-        { label: t('configuration.given.what'), html: (grant) => `${escapeHtml(darkMatter(grant.darkMatter))}<span class="row-note">${escapeHtml(wordFor('configuration.given.action', grant.action))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
+        { label: t('configuration.given.what'), html: (grant) => `${escapeHtml(darkMatter(grant.darkMatter))}<span class="row-note">${escapeHtml(grantKind(grant))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
         { label: t('configuration.given.for'), html: (grant) => `<bdi>${escapeHtml(grantFor(grant))}</bdi>` },
         { label: t('configuration.given.by'), html: (grant) => `${person(grant.requestedBy)}<span class="row-note">${escapeHtml(when(grant.createdAtUnix))}</span>` },
         { label: t('admin.field.reason'), html: (grant) => `<span class="long-text">${escapeHtml(grant.reason)}</span>` },
@@ -245,7 +248,7 @@
         const verdict = t(approve ? 'configuration.given.approve' : 'configuration.given.refuse');
         return changeSomething({
           title: `${verdict}: ${darkMatter(grant.darkMatter)}`, text: `${grantFor(grant)}. ${grant.reason}`, shard: shardOf(grant), seen, command: true, reload, confirm: verdict, danger: !approve,
-          rows: [[wordFor('configuration.given.action', grant.action), t('configuration.given.state.waiting'), t(approve ? 'configuration.given.state.approved' : 'configuration.given.state.refused')]],
+          rows: [[grantKind(grant), t('configuration.given.state.waiting'), t(approve ? 'configuration.given.state.approved' : 'configuration.given.state.refused')]],
           request: () => ({ path: `/api/admin/grants/${grant.id}/decision`, body: { approve } })
         });
       };

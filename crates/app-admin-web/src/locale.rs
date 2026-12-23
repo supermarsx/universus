@@ -39,6 +39,16 @@ const NAMES: &[&str] = &[
     "gameplay.building.",
 ];
 
+/// Texts that keep their kind, as `name.badge.<code>.name`: an achievement and a
+/// badge can have the same code and different names.
+const NAMES_BY_KIND: &[&str] = &[
+    "social.achievement.",
+    "social.badge.",
+    "social.reward.",
+    "social.score.",
+    "commerce.effect.",
+];
+
 macro_rules! player_text {
     ($tag:literal, $file:literal) => {
         include_str!(concat!("../../app-web-frontend/locales/", $tag, "/", $file))
@@ -93,7 +103,13 @@ impl Source {
                 .unwrap_or_else(|error| panic!("locales/{}: {error}", self.tag))
         };
         let named = self.named.iter().flat_map(read).filter_map(|(key, text)| {
-            let code = NAMES.iter().find_map(|area| key.strip_prefix(area))?;
+            let code = NAMES
+                .iter()
+                .find_map(|area| key.strip_prefix(area))
+                .or_else(|| {
+                    let by_kind = NAMES_BY_KIND.iter().any(|area| key.starts_with(area));
+                    by_kind.then(|| key.split_once('.'))?.map(|(_, code)| code)
+                })?;
             text.is_string().then(|| (format!("name.{code}"), text))
         });
         // The own texts come last: they replace what has the same key.
@@ -419,6 +435,43 @@ mod tests {
         assert!(roles.len() >= 10, "{roles:?}");
         for role in roles {
             assert_ne!(german.text(&format!("name.{role}")), "", "{role}");
+        }
+    }
+
+    /// An achievement and a badge may have the same code and different names, and
+    /// the form offers every effect that a booster can have.
+    #[test]
+    fn achievements_badges_and_boosters_have_the_names_that_players_see() {
+        let english = find("en-US").unwrap();
+        assert_eq!(
+            english.text("name.achievement.alliance_diplomat.name"),
+            "War Council"
+        );
+        assert_eq!(english.text("name.badge.voyager.name"), "Voyager");
+        let step = include_str!("../../../database/sql/steps/161_achievements.sql");
+        let badges = step.split("INSERT INTO badges").nth(1).unwrap();
+        let badges = badges.split("ON CONFLICT").next().unwrap();
+        let badges: Vec<_> = badges
+            .split("\n    ('")
+            .skip(1)
+            .map(|rest| rest.split('\'').next().unwrap())
+            .collect();
+        assert!(badges.len() >= 14, "{badges:?}");
+        for badge in badges {
+            assert_ne!(english.text(&format!("name.badge.{badge}.name")), "");
+        }
+
+        let effects = include_str!("../../platform-db/src/gameplay/effects.rs");
+        let effects = effects.split("const fn key").nth(1).unwrap();
+        let effects = effects.split("fn parse").next().unwrap();
+        let effects: Vec<_> = effects.split('"').skip(1).step_by(2).collect();
+        let form = include_str!("client/configuration/achievements.js");
+        let form = form.split("BOOST_EFFECTS = [").nth(1).unwrap();
+        let form = form.split(']').next().unwrap();
+        let offered: Vec<_> = form.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(offered, effects);
+        for effect in effects {
+            assert_ne!(english.text(&format!("name.effect.{effect}")), "");
         }
     }
 

@@ -24,6 +24,7 @@ pub(crate) fn script() -> String {
         include_str!("steps.js"),
         include_str!("overview.js"),
         include_str!("security.js"),
+        include_str!("rewards.js"),
         people::SCRIPT,
         configuration::SCRIPT,
         include_str!("start.js"),

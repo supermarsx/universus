@@ -67,6 +67,7 @@
   "commerce.effect.fleet_speed": "Flottentempo",
   "commerce.effect.protection": "Schutz",
   "commerce.effect.energy": "Energie",
+  "commerce.effect.unit_time": "Raumschiffwerft",
   "commerce.effect_line.metal": "{amount}\u00a0% mehr Metall",
   "commerce.effect_line.crystal": "{amount}\u00a0% mehr Kristall",
   "commerce.effect_line.deuterium": "{amount}\u00a0% mehr Deuterium",

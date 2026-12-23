@@ -620,6 +620,293 @@ scene('dark matter from staff', async () => {
   check('a game master changes no price', price.status === 403, price);
 });
 
+// ACH-011
+scene('achievements catalogue', async () => {
+  const entry = await sql("SELECT id FROM achievements WHERE code = 'first_fleet'");
+  const now = () => sql(`SELECT is_active || ' ' || entry.points || ' ' || COALESCE(rewards.reward_type || ' ' || rewards.value, 'nothing') FROM achievements AS entry LEFT JOIN rewards ON rewards.id = entry.reward_id WHERE entry.id = ${entry}`);
+  const review = async (page) => {
+    await page.click('dialog[open] [data-edit] [type="submit"]');
+    return page.until("document.querySelector('dialog[open] [data-review]')?.hidden===false", 4000);
+  };
+  const open = async (page) => {
+    await page.open('/achievements');
+    await page.act('change', entry);
+    await page.until("!!document.querySelector('dialog[open] #edit-points')");
+  };
+  const gm = await as('Gamma');
+  await gm.open('/achievements');
+  check('the catalogue shows names, badges and rewards', await gm.says('First Fleet') && await gm.says('Cadet') && await gm.says('The Long Silence') && await gm.says('Metal +20% for 168 hours'), await gm.text());
+  await gm.look('achievements');
+
+  // With the keyboard alone
+  check('the keyboard reaches an entry', await gm.tabTo(`[data-act="change"][data-id="${entry}"]`, 120));
+  await gm.key('Enter');
+  check('and opens it', await gm.until("!!document.querySelector('dialog[open] #edit-points')"));
+  await gm.escape();
+  check('the focus is back on it', await gm.until(`document.activeElement?.matches('[data-act="change"][data-id="${entry}"]')`), await gm.js('document.activeElement?.outerHTML'));
+
+  await open(gm);
+  check('only the fields of its reward are asked', await gm.js("(()=>{const shown=(n)=>document.querySelector('#edit-'+n).offsetParent!==null;return shown('amount')&&!shown('percent')&&!shown('hours')&&!shown('effect')})()"));
+  await gm.look('achievement dialog');
+  await gm.write('points', '2000');
+  check('too many points are refused at the field', !await review(gm) && await gm.js("!document.querySelector('#edit-points-error').hidden"), await gm.dialog());
+  await gm.write('points', '12');
+  await gm.choose('kind', 'booster');
+  await gm.choose('effect', 'metal');
+  await gm.write('percent', '10');
+  await gm.write('hours', '24');
+  check('the old and the new stand side by side', await review(gm) && (await gm.dialog()).includes('Booster'), await gm.dialog());
+  await gm.look('achievement compared');
+  await gm.write('reason', 'A better start');
+  await gm.send();
+  check('the entry is changed', await gm.says('Metal +10% for 24 hours') && await now() === 'true 12 booster 10', [await now(), await gm.text()]);
+
+  await open(gm);
+  await gm.choose('kind', 'darkMatter');
+  await gm.write('amount', '900');
+  check('Dark Matter for everybody is compared too', await review(gm), await gm.dialog());
+  await gm.write('reason', 'A generous start');
+  await gm.send();
+  check('and waits for somebody else', await gm.says('It happens once somebody else approves it') && await now() === 'true 12 booster 10', [await now(), await gm.text()]);
+
+  // The second person needs both rights.
+  const finance = await as('Fiona');
+  await finance.open('/payments?tab=given');
+  check('finance sees what waits but no button for it', await finance.says('Achievement: First Fleet') && !await finance.has('[data-act="approve"]'), await finance.text());
+  await finance.open('/achievements');
+  check('and has no page for the catalogue', !await finance.has('[data-view="achievements"]') && !await finance.has('.rail a[href$="/achievements"]'), await finance.text());
+  const refused = [await finance.call('GET', 'achievements'), await finance.call('PATCH', `achievements/${entry}`, { ...command(), points: 1 })];
+  check('nor a way around that', refused.every(({ status, answer }) => status === 403 && answer.code === 'permission_denied'), refused);
+  const boss = await as('Boss');
+  await boss.open('/payments?tab=given');
+  await boss.act('approve');
+  await boss.write('reason', 'Agreed');
+  await boss.send();
+  check('the second person decides', await boss.says('Approved') && await now() === 'true 12 dark_matter 900', [await now(), await boss.text()]);
+
+  await open(gm);
+  await gm.click('dialog[open] #edit-active');
+  await review(gm);
+  await gm.write('reason', 'Out of use');
+  await gm.send();
+  check('an entry is switched off', await gm.says('Switched off') && await now() === 'false 12 dark_matter 900', [await now(), await gm.text()]);
+});
+
+// ACH-008, ACT-021, ACT-023
+scene('seasons', async () => {
+  const seasons = (where) => sql(`SELECT count(*) FROM ladders WHERE name ${where}`).then(number);
+  const review = async (page) => {
+    await page.click('dialog[open] [data-edit] [type="submit"]');
+    return page.until("document.querySelector('dialog[open] [data-review]')?.hidden===false", 4000);
+  };
+  const step = (page, index, name, value) => page.fill({ [`dialog[open] [data-row]:nth-of-type(${index}) [name="${name}"]`]: value });
+  const start = async (page, name, amount) => {
+    await page.act('create');
+    await page.until("!!document.querySelector('dialog[open] #edit-name')");
+    await page.write('name', name);
+    await step(page, 1, 'darkMatter', amount);
+  };
+  const boss = await as('Boss');
+  await boss.open('/universes');
+  const created = await boss.call('POST', 'universes', { ...command(), name: `Second of ${MODE}`, speed: 1, registrationOpen: false });
+  check('there is a second universe', created.status === 200, created);
+  const other = await sql(`SELECT id FROM universes WHERE name = 'Second of ${MODE}'`);
+
+  const gm = await as('Gamma');
+  await gm.open('/seasons');
+  check('a universe without a season says so', await gm.says('This universe has had no season yet.') || await gm.has('tbody tr'), await gm.text());
+  check('the keyboard reaches the choice of the universe', await gm.tabTo('#one-universe', 120));
+  check('and the button for a new season', await gm.tabTo('[data-act="create"]', 20));
+  await gm.key('Enter');
+  check('and opens it', await gm.until("!!document.querySelector('dialog[open] #edit-name')"));
+  await gm.escape();
+
+  await start(gm, 'Winter <i>Race</i>', '3000');
+  await gm.click('dialog[open] [data-add-row]');
+  await step(gm, 2, 'toRank', '3');
+  await step(gm, 2, 'darkMatter', '4000');
+  check('a worse place cannot get more', !await review(gm) && (await gm.dialog()).includes('a worse place cannot get more'), await gm.dialog());
+  await gm.look('season dialog');
+  await step(gm, 2, 'darkMatter', '500');
+  check('the rewards are added up before it is sent', await review(gm) && (await gm.dialog()).includes('All places together: 4,000 Dark Matter'), await gm.dialog());
+  await gm.look('season compared');
+  await gm.click('dialog[open] [data-review] [type="submit"]');
+  check('a reason is needed for a season', await gm.until("!document.querySelector('#edit-reason-error').hidden"));
+  await sql(`UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '10 minutes' WHERE user_id = ${PEOPLE.Gamma.id}`);
+  await gm.write('reason', 'A quiet winter');
+  await gm.click('dialog[open] [data-review] [type="submit"]');
+  check('an old proof is asked for again for a season', await gm.until("!!document.querySelector('#step-up-title')"), await gm.text());
+  await gm.fill({ '#step-up-password': PASSWORD, '#step-up-code': await code('Gamma') });
+  await gm.key('Enter');
+  // The dialog shows the same words until the answer is there.
+  await gm.closed();
+  await gm.ready();
+  check('the season is there, and its name is text', await gm.says('Winter <i>Race</i>') && await gm.says('Up to place 3: 500 Dark Matter') && await seasons("LIKE 'Winter%' AND cancelled_at IS NULL") === 1, await gm.text());
+  await gm.ready();
+  await gm.look('seasons');
+
+  // Another universe has its own, and the address keeps the choice.
+  await gm.js(`(()=>{const n=document.querySelector('#one-universe');n.value='${other}';n.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`);
+  check('another universe has its own seasons', await gm.says('This universe has had no season yet.') && !(await gm.text()).includes('Winter'), await gm.text());
+  await gm.go(await gm.js('location.href'));
+  check('the address keeps the universe', await gm.js(`document.querySelector('#one-universe').value==='${other}'`) && await gm.says('This universe has had no season yet.'), await gm.text());
+  await gm.open('/seasons');
+
+  // Above the limit
+  await start(gm, 'Grand Prize', '20000');
+  await review(gm);
+  await gm.write('reason', 'A grand prize');
+  await gm.send();
+  check('above the limit a season waits', await gm.says('It happens once somebody else approves it') && await seasons("= 'Grand Prize'") === 0, await gm.text());
+  const finance = await as('Fiona');
+  await finance.open('/payments?tab=given');
+  check('finance sees the season but cannot approve it', await finance.says('Season: Grand Prize') && !await finance.has('[data-act="approve"]'), await finance.text());
+  await finance.open('/seasons');
+  check('and has no page for seasons', !await finance.has('[data-view="seasons"]') && !await finance.has('.rail a[href$="/seasons"]'), await finance.text());
+  const refused = [await finance.call('GET', 'seasons/1'), await finance.call('POST', 'seasons/1', command()), await finance.call('POST', 'seasons/1/1/cancel', command())];
+  check('nor a way around that for seasons', refused.every(({ status, answer }) => status === 403 && answer.code === 'permission_denied'), refused);
+  await boss.open('/payments?tab=given');
+  await boss.act('approve');
+  await boss.write('reason', 'Agreed');
+  await boss.send();
+  check('the second person decides on the season', await boss.says('Approved') && await seasons("= 'Grand Prize'") === 1, await boss.text());
+
+  const winter = await sql("SELECT id FROM ladders WHERE name LIKE 'Winter%'");
+  await gm.open('/seasons');
+  await gm.act('cancel', winter);
+  check('the dialog says what is lost', (await gm.dialog()).includes('without rewards'), await gm.dialog());
+  await gm.write('reason', 'Wrong dates');
+  await gm.send();
+  check('the season is cancelled', await gm.says('Cancelled') && await seasons("LIKE 'Winter%' AND cancelled_at IS NOT NULL") === 1, await gm.text());
+  check('and has no button any more', !await gm.has(`[data-act="cancel"][data-id="${winter}"]`));
+  const again = await gm.call('POST', `seasons/1/${winter}/cancel`, command());
+  check('nor can it be cancelled twice', again.status === 409 && again.answer.code === 'season_is_over', again);
+  await sql("DELETE FROM ladders WHERE name IN ('Grand Prize', 'Winter <i>Race</i>')");
+});
+
+// RNK-010
+scene('score checks', async () => {
+  const auditor = await as('Audrey');
+  await auditor.open('/score-checks');
+  check('without a check the page says so', await auditor.says('No check has run yet.'), await auditor.text());
+  await sql(`WITH one AS (INSERT INTO score_checks (checked_on, players) VALUES (CURRENT_DATE, 12) RETURNING id)
+             INSERT INTO score_check_differences (check_id, user_id, category, stored, recounted) SELECT id, ${id.Finn}, 'economy', 5000, 7500 FROM one`);
+  await auditor.open('/score-checks');
+  check('it shows what differs', await auditor.says('Economy') && await auditor.says('7,500') && await auditor.says('-2,500'), await auditor.text());
+  check('an auditor gets the number of the player and no link', await auditor.says(`#${id.Finn}`) && !await auditor.has('[data-view="score-checks"] a'), await auditor.text());
+  check('nothing on it changes anything', !await auditor.has('[data-view="score-checks"] button'));
+  check('the keyboard reaches the universe', await auditor.tabTo('#one-universe', 120));
+  await auditor.look('score checks');
+  const gm = await as('Gamma');
+  await gm.open('/score-checks');
+  await gm.click(`[data-view="score-checks"] a[href*="id=${id.Finn}"]`);
+  check('who may see players goes to the page of the player', await gm.until("!!document.querySelector('.player-head')") && await gm.says('Finn'), await gm.text());
+  const finance = await as('Fiona');
+  await finance.open('/score-checks');
+  check('finance has no page for score checks', !await finance.has('[data-view="score-checks"]') && (await finance.call('GET', 'score-checks/1')).status === 403);
+  await sql('DELETE FROM score_checks');
+});
+
+// ACT-020, ACT-021, ACT-024
+scene('achievements and rewards for a player', async () => {
+  const known = async (table, code) => number(await sql(`SELECT id FROM ${table} WHERE code = '${code}'`));
+  const cadet = await known('badges', 'cadet');
+  const admiral = await known('achievements', 'fleet_admiral');
+  const has = (kind, entry, who = 'Gina') => sql(`SELECT count(*) FROM user_${kind}s WHERE user_id = ${id[who]} AND ${kind}_id = ${entry}`).then(number);
+  const give = async (page, who, kind, entry) => {
+    await page.open(`/players?id=${id[who]}`);
+    await page.act('gift');
+    await page.until("!!document.querySelector('dialog[open] [name=\"kind\"]')");
+    await page.choose('kind', kind);
+    return page.choose('entry', entry);
+  };
+  const send = async (page) => {
+    await page.write('reason', 'Lost in a fault');
+    await page.send();
+  };
+
+  const finance = await as('Fiona');
+  check('finance can choose a badge', await give(finance, 'Gina', 'badges', cadet), await finance.dialog());
+  check('the dialog says who gets what', (await finance.dialog()).includes('Gina') && (await finance.dialog()).includes('The player gets: Cadet.'), await finance.dialog());
+  await finance.click('dialog[open] [type="submit"]');
+  check('a reason is needed for a gift', await finance.until("!document.querySelector('#act-reason-error').hidden"));
+  await finance.look('gift dialog');
+  await sql(`UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '10 minutes' WHERE user_id = ${PEOPLE.Fiona.id}`);
+  await finance.write('reason', 'Lost in a fault');
+  await finance.click('dialog[open] [type="submit"]');
+  check('an old proof is asked for again for a gift', await finance.until("!!document.querySelector('#step-up-title')"), await finance.text());
+  await finance.fill({ '#step-up-password': PASSWORD, '#step-up-code': await code('Fiona') });
+  await finance.key('Enter');
+  check('the badge is given', await finance.says('Given.') && await has('badge', cadet) === 1, await finance.text());
+  await finance.ready();
+  await give(finance, 'Gina', 'badges', cadet);
+  check('what the player has cannot be chosen again', await finance.js(`document.querySelector('dialog[open] [name="entry"] option[value="${cadet}"]').disabled`));
+  await finance.escape();
+  const again = await finance.call('POST', `users/${id.Gina}/badges/${cadet}`, command());
+  check('nor given by a direct request', again.status === 409 && again.answer.code === 'already_given', again);
+
+  // Above the limit
+  await sql('UPDATE staff_security_settings SET daily_grant_limit = 0');
+  await give(finance, 'Gina', 'achievements', admiral);
+  check('an achievement says what comes with it', /Fleet Admiral, \d+ points, badge “Admiral”, [\d,]+ Dark Matter/.test(await finance.dialog()), await finance.dialog());
+  await send(finance);
+  check('above the limit it waits', await finance.says('It happens once somebody else approves it') && await has('achievement', admiral) === 0, await finance.text());
+  await finance.open('/payments?tab=given');
+  check('who asked cannot approve it', await finance.says('Achievement unlocked by hand: Fleet Admiral') && !await finance.has('[data-act="approve"]'), await finance.text());
+  const boss = await as('Boss');
+  await boss.open('/payments?tab=given');
+  check('the second person reads what it is', await boss.says('Achievement unlocked by hand: Fleet Admiral'), await boss.text());
+  // Banned meanwhile
+  await sql(`UPDATE users SET is_banned = TRUE WHERE id = ${id.Gina}`);
+  await boss.act('approve');
+  await boss.write('reason', 'I looked at the fault');
+  await boss.send();
+  check('a player who was banned meanwhile does not get it', (await boss.dialog()).includes('This player is banned') && await has('achievement', admiral) === 0, await boss.dialog());
+  await sql(`UPDATE users SET is_banned = FALSE WHERE id = ${id.Gina}`);
+  await boss.send();
+  check('after the ban it is approved', await boss.says('Approved') && await has('achievement', admiral) === 1, await boss.text());
+  await sql('UPDATE staff_security_settings SET daily_grant_limit = 10000');
+
+  // Refusals, in the dialog
+  const refusals = [
+    // The same words for both: finance may not know that there is a hold.
+    ['a banned player', 'This account cannot receive gifts at the moment.', `UPDATE users SET is_banned = TRUE WHERE id = ${id.Finn}`, `UPDATE users SET is_banned = FALSE WHERE id = ${id.Finn}`],
+    ['an account on legal hold', 'This account cannot receive gifts at the moment.', `INSERT INTO privacy_legal_holds (universe_id, user_id, reason, review_on) VALUES (1, ${id.Finn}, 'A court asked for it', CURRENT_DATE + 30)`, `UPDATE privacy_legal_holds SET released_at = now(), release_reason = 'The court has decided' WHERE user_id = ${id.Finn}`],
+    ['the own household', 'share a household', `INSERT INTO household_declarations (user_id, universe_id, declared_name) VALUES (${id.Finn}, 1, 'fiona')`, `DELETE FROM household_declarations WHERE user_id = ${id.Finn}`]
+  ];
+  for (const [name, words, before, after] of refusals) {
+    await sql(before);
+    await give(finance, 'Finn', 'badges', cadet);
+    await send(finance);
+    check(`${name} is refused`, (await finance.dialog()).includes(words) && await has('badge', cadet, 'Finn') === 0, await finance.dialog() || await finance.text());
+    check(`${name}: the page names neither a hold nor a ban`, !/legal|on hold|banned/i.test(await finance.dialog()), await finance.dialog());
+    if (name === 'an account on legal hold') {
+      await give(boss, 'Finn', 'badges', cadet);
+      await send(boss);
+      check('who may see legal holds reads the reason', (await boss.dialog()).includes('This account is on legal hold') && await has('badge', cadet, 'Finn') === 0, await boss.dialog() || await boss.text());
+      await boss.escape();
+    }
+    await sql(after);
+  }
+  const auditor = await as('Audrey');
+  await auditor.open('/audit?action=player.badge&result=refused');
+  await auditor.js("document.querySelectorAll('tbody details').forEach((node)=>{node.open=true})");
+  check('the audit log does not name the hold either', await auditor.until("document.querySelectorAll('tbody tr').length>0") && !/legal|player.held|player.banned/i.test(await auditor.text()), await auditor.text());
+  await finance.look('gift refused');
+  await finance.escape();
+  await finance.open(`/players?id=${PEOPLE.Fiona.id}`);
+  check('there is no button for the own account', await finance.says('This is your own account.') && !await finance.has('[data-act="gift"]'));
+  const own = await finance.call('POST', `users/${PEOPLE.Fiona.id}/badges/${cadet}`, command());
+  check('and a direct request for it is refused', own.status === 403 && own.answer.code === 'own_account', own);
+
+  // Without the right
+  const gm = await as('Gamma');
+  await gm.open(`/players?id=${id.Finn}`);
+  check('a game master has no button to give', await gm.has('.player-head') && !await gm.has('[data-act="gift"]'));
+  const denied = [await gm.call('GET', `users/${id.Finn}/gifts`), await gm.call('POST', `users/${id.Finn}/badges/${cadet}`, command())];
+  check('and is refused by direct requests', denied.every(({ status, answer }) => status === 403 && answer.code === 'permission_denied'), denied);
+});
+
 scene('repairs', async () => {
   const home = await sql(`SELECT id FROM planets WHERE user_id = ${id.Hugo} LIMIT 1`);
   await sql(`INSERT INTO research (user_id) VALUES (${id.Hugo}) ON CONFLICT DO NOTHING; UPDATE research SET computer_technology = 10 WHERE user_id = ${id.Hugo}; UPDATE planets SET small_cargo = 50, deuterium = 1000000, metal = 5000 WHERE id = ${home}`);
