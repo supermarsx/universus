@@ -167,6 +167,31 @@ async fn a_transport_is_previewed_sent_delivered_and_comes_home() {
     assert_eq!(scene.planet(scene.sender_planet).await, (97_000, 5));
 }
 
+/// The scheduler is late, so the fleet still looks as if it were on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_after_the_arrival_is_refused_with_a_code() {
+    let scene = Scene::create().await;
+    let order = scene.order("late", "transport", "smallCargo", 1);
+    let (status, sent) = scene.post("/api/fleet/send", &order).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    scene
+        .client
+        .batch_execute(
+            "SET session_replication_role = 'replica';
+             UPDATE fleets SET departed_at = departed_at - INTERVAL '1 day',
+                 arrives_at = departed_at, unadjusted_arrives_at = departed_at,
+                 phase_due_at = departed_at;
+             SET session_replication_role = 'origin'",
+        )
+        .await
+        .unwrap();
+    let fleet = sent["data"]["fleet"]["fleetId"].as_str().unwrap();
+    let recall = format!("/api/fleet/{fleet}/recall");
+    let (status, refused) = call(&scene.app, "POST", &recall, &scene.sender, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["code"], "already_arrived", "{refused}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_preview_refuses_what_a_launch_would_refuse() {
     let scene = Scene::create().await;

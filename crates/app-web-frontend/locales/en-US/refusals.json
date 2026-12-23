@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "This mission needs a special ship: {unit}.",
   "refusals.too_many_holding": "No more fleets can hold there. Limit: {limit}.",
   "refusals.not_recallable": "Only a fleet on its way to the target can turn back.",
+  "refusals.already_arrived": "This fleet has already reached its target and can no longer turn back.",
   "refusals.trade_not_recallable": "A delivery of a trade cannot turn back.",
   "refusals.treasury_not_recallable": "The alliance has ended, so this fleet must collect its share.",
   "refusals.joint_attack_needs_fleet": "Send the attack first. A fleet on its way can open a joint attack.",

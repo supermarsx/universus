@@ -26,7 +26,6 @@ use std::collections::BTreeMap;
 use game_economy::Unit;
 use serde_json::Value;
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
 
 use super::buildings::spent_on_buildings;
 use super::commands::{keep_answer, take_key, OrderCommand};
@@ -38,6 +37,7 @@ use super::types::{
     GameplayWriteError,
 };
 use super::vacation::GameplayBlockingFleet;
+use crate::cached::{Cached, Transaction};
 use crate::fleet::launch::lock_launch_account;
 use crate::fleet::trade::delivery_site;
 use crate::fleet::types::FleetWriteError;
@@ -287,13 +287,18 @@ async fn survey(
             )
             .await?,
     );
-    let rules = load_balance_settings(transaction)
+    let rules = load_balance_settings(&**transaction)
         .await
         .map_err(|error| AbandonError::Database(error.to_string()))?
         .moon;
-    let moon = read_moons(transaction, user_id, MoonFilter::Planet(planet_id), &rules)
-        .await?
-        .pop();
+    let moon = read_moons(
+        &**transaction,
+        user_id,
+        MoonFilter::Planet(planet_id),
+        &rules,
+    )
+    .await?
+    .pop();
     let blockers = find_blockers(transaction, user_id, universe_id, planet_id).await?;
     let mut losses = losses_of(&planet, moon.as_ref());
     losses.open_orders = transaction
@@ -422,7 +427,7 @@ async fn find_blockers(
     if !fleets.is_empty() {
         blockers.push(AbandonBlocker::FleetsInFlight(fleets));
     }
-    if planet_has_open_trade(transaction, planet_id)
+    if planet_has_open_trade(&**transaction, planet_id)
         .await
         .map_err(|error| AbandonError::Database(error.to_string()))?
     {

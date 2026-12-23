@@ -2,7 +2,8 @@
 //! attacks at it.
 
 use game_fleet::FleetMissionType;
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::types::{db_error_text, map_fleet_db_error, FleetWriteError, LocationState, SHIP_TYPES};
 use super::types::{DEFENSE_TYPES, SOLAR_SATELLITE};
@@ -27,7 +28,7 @@ pub(crate) async fn ensure_destroy_pause(
     else {
         return Ok(());
     };
-    let pause = load_balance_settings(transaction)
+    let pause = load_balance_settings(&**transaction)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .moon_limits

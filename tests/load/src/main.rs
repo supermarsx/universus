@@ -39,6 +39,8 @@ Load run of Universus. Options, each with a value:
   --gateways N           gateway processes (1)
   --schedulers N         scheduler processes, which land the fleets (1)
   --kill-every N        seconds between two killed services (never: 0)
+  --stop-schedulers N    after a quarter of the time they stand still for N seconds;
+                         `course` in the report shows how fast they catch up (0)
   --deletion on|off      the daily deletion runs meanwhile (off)
   --ledger on|off        keep the books; off measures without their cost (on)
   --prove on|off         afterwards plants known faults: the check must find them (off)
@@ -61,6 +63,7 @@ pub struct Options {
     pub gateways: usize,
     pub schedulers: usize,
     pub kill_every: u64,
+    pub stop_schedulers: u64,
     pub deletion: bool,
     pub ledger: bool,
     pub plans: bool,
@@ -84,6 +87,7 @@ impl Options {
             gateways: 1,
             schedulers: 1,
             kill_every: 0,
+            stop_schedulers: 0,
             deletion: false,
             ledger: true,
             plans: false,
@@ -117,6 +121,7 @@ impl Options {
                 "--gateways" => options.gateways = number()?.max(1) as usize,
                 "--schedulers" => options.schedulers = number()?.max(1) as usize,
                 "--kill-every" => options.kill_every = number()?,
+                "--stop-schedulers" => options.stop_schedulers = number()?,
                 "--deletion" => options.deletion = switch()?,
                 "--plans" => options.plans = switch()?,
                 "--prove" => options.prove = switch()?,
@@ -246,6 +251,7 @@ async fn run(options: Options) -> Result<bool, String> {
     let mut kills = Vec::new();
     let play = async {
         let mut next_kill = options.kill_every;
+        let mut stop_schedulers = options.stop_schedulers > 0;
         let mut last_word = Instant::now();
         while started.elapsed().as_secs() < options.seconds
             && game.measured.total() < options.actions
@@ -268,6 +274,24 @@ async fn run(options: Options) -> Result<bool, String> {
                     list.retain(|(known, _)| *known != name);
                     list.push((name, service.id()));
                 }
+                services.wait_until_ready().await?;
+            }
+            if stop_schedulers && started.elapsed().as_secs() >= options.seconds / 4 {
+                stop_schedulers = false;
+                let is_scheduler =
+                    |service: &&mut services::Service| service.name == "app-scheduler-worker";
+                services
+                    .all()
+                    .filter(is_scheduler)
+                    .for_each(|one| one.kill());
+                println!("schedulers stopped at {} s", started.elapsed().as_secs());
+                tokio::time::sleep(Duration::from_secs(options.stop_schedulers)).await;
+                let binaries = services.binaries.clone();
+                let logs = services.logs.clone();
+                for service in services.all().filter(is_scheduler) {
+                    service.restart(&binaries, &logs)?;
+                }
+                println!("schedulers back at {} s", started.elapsed().as_secs());
                 services.wait_until_ready().await?;
             }
             for service in services.all() {

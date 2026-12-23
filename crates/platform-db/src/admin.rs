@@ -301,7 +301,7 @@ impl Done {
 }
 
 struct Work<'a> {
-    transaction: &'a Transaction<'a>,
+    transaction: &'a crate::cached::Transaction<'a>,
     actor: &'a StaffActor,
     staff_id: i32,
     /// Trimmed. Empty for the few changes that need none.

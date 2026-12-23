@@ -11,6 +11,7 @@ use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
 use tokio_postgres::{error::SqlState, GenericClient, Row, Transaction};
 
+use crate::cached::Cached;
 use crate::{Database, ExpeditionWeights};
 
 /// Decimal settings have at most this many places, so they are exact in
@@ -159,7 +160,7 @@ pub struct BalanceSettings {
     pub missiles: MissileSettings,
 }
 
-const BALANCE_KEYS: &[&str] = &[
+pub(crate) const BALANCE_KEYS: &[&str] = &[
     "buildings.cost_multiplier",
     "buildings.max_queue_size",
     "buildings.time_multiplier",
@@ -232,21 +233,35 @@ where
     C: GenericClient + Sync,
 {
     let rows = client
-        .query(
-            "SELECT parameter_key, data_type, current_value,
-                    min_value::TEXT AS min_value, max_value::TEXT AS max_value,
-                    COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
-                    (SELECT COALESCE(MAX(change_id), 0)::BIGINT
-                     FROM config_change_history) AS revision
-             FROM config_parameters
-             WHERE parameter_key = ANY($1)",
-            &[&BALANCE_KEYS],
-        )
+        .query(BALANCE_SETTINGS, &[&BALANCE_KEYS])
         .await
         .map_err(|error| SettingsError::Database(error.to_string()))?;
+    balance_settings_of(&rows)
+}
+
+/// [`load_balance_settings`] with a statement that the connection keeps.
+pub(crate) async fn kept_balance_settings(
+    transaction: &crate::cached::Transaction<'_>,
+) -> Result<BalanceSettings, SettingsError> {
+    let rows = Cached::query(transaction, BALANCE_SETTINGS, &[&BALANCE_KEYS])
+        .await
+        .map_err(|error| SettingsError::Database(error.to_string()))?;
+    balance_settings_of(&rows)
+}
+
+/// The question of [`load_balance_settings`], for [`BALANCE_KEYS`]. Whoever asks it
+/// together with others gives the rows to [`balance_settings_of`].
+pub(crate) const BALANCE_SETTINGS: &str = "SELECT parameter_key, data_type, current_value,
+            min_value::TEXT AS min_value, max_value::TEXT AS max_value,
+            COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
+            (SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history) AS revision
+     FROM config_parameters
+     WHERE parameter_key = ANY($1)";
+
+pub(crate) fn balance_settings_of(rows: &[Row]) -> Result<BalanceSettings, SettingsError> {
     let revision = rows.first().map_or(0, |row| row.get("revision"));
     let mut values = BTreeMap::new();
-    for row in &rows {
+    for row in rows {
         let key = row.get::<_, String>("parameter_key");
         let value = SettingRule::from_row(row)
             .and_then(|rule| rule.accept(&row.get::<_, String>("current_value")))

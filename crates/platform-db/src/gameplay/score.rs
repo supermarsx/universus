@@ -1,7 +1,8 @@
 //! Player score and profile reads.
 
 use game_economy::Unit;
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::types::{
     map_write_db_error, parse_optional_id, GameplayCompletionKind, GameplayProfileMetaRow,

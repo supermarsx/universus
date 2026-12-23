@@ -8,12 +8,12 @@ use std::time::SystemTime;
 
 use game_alliance::{check_text, AllianceRight, DECLARATION_MAX_CHARS, WAR_DAYS};
 use game_economy::Unit;
-use tokio_postgres::Transaction;
 
 use super::{
     lock_actor, member_ids, members::found, members_with_right, tell, tell_with, AllianceError,
     AllianceResult, Notice,
 };
+use crate::cached::Transaction;
 use crate::Database;
 
 /// `diplomatic_proposals.proposed_status`.

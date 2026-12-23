@@ -6,7 +6,6 @@ use game_economy::{Building, Location, Technology};
 use game_espionage::{counter_espionage_chance, report_detail_level, ReportDetail};
 use game_fleet::FleetTargetKind;
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
 
 use super::arrival::destroy_fleet_ships;
 use super::notices::{notify_player, Notice, NoticeSubject};
@@ -14,6 +13,7 @@ use super::types::{
     db_error_text, location_table_and_id, mission_origin_json, mission_target_json,
     short_phase_seed, ArrivalDisposition, ClaimedMission, LocationState, SOLAR_SATELLITE,
 };
+use crate::cached::{Cached, Transaction};
 use crate::DbResult;
 
 const PROBE: &str = "espionage_probe";

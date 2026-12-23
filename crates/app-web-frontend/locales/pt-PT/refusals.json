@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "Esta missão precisa de uma nave especial: {unit}.",
   "refusals.too_many_holding": "Não podem manter posição ali mais frotas. Limite: {limit}.",
   "refusals.not_recallable": "Só pode voltar para trás uma frota que vai a caminho do alvo.",
+  "refusals.already_arrived": "Esta frota já chegou ao alvo e já não pode voltar para trás.",
   "refusals.trade_not_recallable": "A entrega de uma troca não pode voltar para trás.",
   "refusals.treasury_not_recallable": "A aliança acabou, por isso esta frota tem de ir buscar a sua parte.",
   "refusals.joint_attack_needs_fleet": "Envia primeiro o ataque. Uma frota a caminho pode abrir um ataque conjunto.",

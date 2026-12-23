@@ -1,11 +1,9 @@
 //! Colonization arrivals (FLT-020).
 
-use tokio_postgres::Transaction;
-
-use super::arrival::set_fleet_cargo;
 use super::launch::planet_limit;
 use super::notices::notify_fleet_owner;
 use super::types::{db_error_text, ArrivalDisposition, ClaimedMission};
+use crate::cached::{Cached, Transaction};
 use crate::DbResult;
 
 const COLONY_SHIP: &str = "colony_ship";
@@ -97,7 +95,7 @@ pub(crate) async fn resolve_colonization(
         )
         .await
         .map_err(db_error_text)?;
-    set_fleet_cargo(transaction, mission.id, [0, 0, 0]).await?;
+    mission.leaves_with([0, 0, 0])?;
     notify_fleet_owner(
         transaction,
         mission,

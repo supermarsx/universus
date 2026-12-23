@@ -1,12 +1,14 @@
 //! Mission claims, leases and arrival resolution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use game_economy::Unit;
 use game_fleet::{Coordinates, FleetMissionType, FleetTargetKind};
-use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
+use platform_observability::is_stopping;
+use tokio::task::JoinSet;
+use tokio_postgres::types::{Json, ToSql};
+use tracing::Instrument;
 
 use super::acs::{
     cancel_empty_groups, complete_group, find_party, holding_fleets, lock_missions,
@@ -30,6 +32,7 @@ use super::types::{
     ArrivalDisposition, ClaimedMission, FleetMissionClaim, FleetProcessResult, FleetWriteError,
     LocationState, SHIP_TYPES,
 };
+use crate::cached::{Cached, Transaction};
 use crate::{alliance_attack_rule, lower_score_for_units, AttackRule, Database, DbResult};
 
 const MAX_FLEET_PROCESS_BATCH: usize = 1_000;
@@ -44,6 +47,28 @@ const RETRY_WAITS: [Duration; 4] = [
     Duration::ZERO,
 ];
 const LONGEST_WAIT_FOR_DUE: Duration = Duration::from_secs(1);
+const WAITS_TO_RECORD: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+];
+/// Unless the caller says otherwise. Half of the connections of a service.
+const FLEETS_AT_ONCE: usize = 8;
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
+
+fn checked_worker(worker_id: &str, limit: usize, lease_seconds: i64) -> DbResult<&str> {
+    let worker_id = worker_id.trim();
+    if worker_id.is_empty() || worker_id.len() > 160 {
+        return Err("fleet worker id is outside supported bounds".to_string());
+    }
+    if limit == 0 || limit > MAX_FLEET_PROCESS_BATCH {
+        return Err("fleet process limit is outside supported bounds".to_string());
+    }
+    if !(1..=MAX_FLEET_LEASE_SECONDS).contains(&lease_seconds) {
+        return Err("fleet lease duration is outside supported bounds".to_string());
+    }
+    Ok(worker_id)
+}
 
 impl Database {
     pub async fn claim_due_fleet_missions(
@@ -52,32 +77,24 @@ impl Database {
         limit: usize,
         lease_seconds: i64,
     ) -> DbResult<Vec<FleetMissionClaim>> {
-        let worker_id = worker_id.trim();
-        if worker_id.is_empty() || worker_id.len() > 160 {
-            return Err("fleet worker id is outside supported bounds".to_string());
-        }
-        if limit == 0 || limit > MAX_FLEET_PROCESS_BATCH {
-            return Err("fleet process limit is outside supported bounds".to_string());
-        }
-        if !(1..=MAX_FLEET_LEASE_SECONDS).contains(&lease_seconds) {
-            return Err("fleet lease duration is outside supported bounds".to_string());
-        }
+        let worker_id = checked_worker(worker_id, limit, lease_seconds)?;
+        self.claim_fleets(worker_id, limit, lease_seconds, &[])
+            .await
+    }
+
+    /// The earliest due phase of each place, the longest overdue first (FLT-027).
+    /// `put_aside` are fleets that could not be resolved a moment ago.
+    async fn claim_fleets(
+        &self,
+        worker_id: &str,
+        limit: usize,
+        lease_seconds: i64,
+        put_aside: &[i32],
+    ) -> DbResult<Vec<FleetMissionClaim>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(
-                "WITH due AS (
-                    SELECT id
-                    FROM fleets
-                    WHERE status IN ('outbound', 'holding', 'returning')
-                      AND NOT universe_is_held(universe_id)
-                      AND COALESCE(retry_at, phase_due_at) <= clock_timestamp()
-                      AND phase_due_at <= clock_timestamp()
-                      AND (resolution_expires_at IS NULL
-                           OR resolution_expires_at <= clock_timestamp())
-                    ORDER BY COALESCE(retry_at, phase_due_at), id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT $1
-                 )
+                "WITH due AS (SELECT next_due_fleets($1, $4) AS id)
                  UPDATE fleets AS fleet
                  SET resolution_owner = $2,
                      resolution_expires_at = clock_timestamp() +
@@ -90,7 +107,7 @@ impl Database {
                            fleet.status, fleet.phase_generation, fleet.claim_attempt,
                            fleet.target_kind,
                            fleet.target_planet_id",
-                &[&(limit as i64), &worker_id, &lease_seconds],
+                &[&(limit as i64), &worker_id, &lease_seconds, &put_aside],
             )
             .await
             .map_err(db_error_text)?;
@@ -115,42 +132,153 @@ impl Database {
         limit: usize,
         lease_seconds: i64,
     ) -> DbResult<FleetProcessResult> {
+        self.process_due_fleets_together(worker_id, limit, lease_seconds, FLEETS_AT_ONCE)
+            .await
+    }
+
+    /// Resolve at most `limit` due phases, `at_once` of them side by side. Only
+    /// what happens at different places runs together. The database keeps the
+    /// order of each place, so any number of workers gives the same result.
+    ///
+    /// Only a few are claimed before there is room for them, so that no claim
+    /// runs out while it waits for others.
+    pub async fn process_due_fleets_together(
+        &self,
+        worker_id: &str,
+        limit: usize,
+        lease_seconds: i64,
+        at_once: usize,
+    ) -> DbResult<FleetProcessResult> {
+        let worker_id = checked_worker(worker_id, limit, lease_seconds)?;
         let mut result = FleetProcessResult::default();
-        self.count_lost_fleet_attempts(limit, &mut result).await?;
+        // They have their next attempt in the next run.
+        let mut put_aside = self.count_lost_fleet_attempts(limit, &mut result).await?;
         self.close_empty_groups().await?;
-        let claims = self
-            .claim_due_fleet_missions(worker_id, limit, lease_seconds)
-            .await?;
-        for claim in claims {
-            match self
-                .attempt_claimed_fleet(worker_id, &claim, lease_seconds)
-                .await
-            {
-                Ok(Some(phase)) => {
+        // Each fleet needs one connection at a time, and others need some, too.
+        let connections = self.pool.status().max_size;
+        let at_once = at_once.clamp(1, (connections * 3 / 4).max(1));
+        let mut left = limit;
+        let mut broken = None;
+        let mut ready = VecDeque::new();
+        // One look at a time, while the others work. A look for each fleet would
+        // be slower than the fleets.
+        let mut claiming = None;
+        let mut look = true;
+        // Dropped with this future, which ends what still runs.
+        let mut running = JoinSet::new();
+        loop {
+            // What runs is finished. The others go back at once, so that the next
+            // worker need not wait for the end of their lease (WRK-005).
+            let stopping = is_stopping();
+            if stopping {
+                for claim in ready.drain(..) {
+                    if let Err(error) = self.give_back_fleet(worker_id, &claim).await {
+                        tracing::warn!(fleet_id = claim.fleet_id, error, "left to its lease");
+                    }
+                }
+            }
+            while running.len() < at_once {
+                let Some(claim) = ready.pop_front() else {
+                    break;
+                };
+                let (database, worker) = (self.clone(), worker_id.to_string());
+                let work = async move {
+                    let end = database
+                        .attempt_claimed_fleet(&worker, &claim, lease_seconds)
+                        .await;
+                    let end = match end {
+                        Ok(phase) => Ok(phase),
+                        // If the failure cannot be recorded either, the lease runs
+                        // out and the next tick counts the attempt as lost.
+                        Err(error) => {
+                            let mut gave_up =
+                                database.fail_fleet_attempt(&worker, &claim, &error).await;
+                            // The server may have no connection left for a moment.
+                            for wait in WAITS_TO_RECORD {
+                                if gave_up.is_ok() {
+                                    break;
+                                }
+                                tokio::time::sleep(wait).await;
+                                gave_up =
+                                    database.fail_fleet_attempt(&worker, &claim, &error).await;
+                            }
+                            Err((error, matches!(gave_up, Ok(GaveUp(true)))))
+                        }
+                    };
+                    (claim.fleet_id, end)
+                };
+                running.spawn(work.in_current_span());
+            }
+            let can_claim = left > 0 && broken.is_none() && !stopping && ready.len() <= at_once / 2;
+            if look && can_claim && claiming.is_none() {
+                look = false;
+                let wanted = left.min(2 * at_once - running.len() - ready.len());
+                let (database, worker) = (self.clone(), worker_id.to_string());
+                let put_aside = put_aside.clone();
+                claiming = Some(Box::pin(async move {
+                    let found = database
+                        .claim_fleets(&worker, wanted, lease_seconds, &put_aside)
+                        .await;
+                    (wanted, found)
+                }));
+            }
+            if running.is_empty() && ready.is_empty() && claiming.is_none() {
+                break;
+            }
+            let ended = tokio::select! {
+                (wanted, found) = async {
+                    match claiming.as_mut() {
+                        Some(claiming) => claiming.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    claiming = None;
+                    match found {
+                        Ok(found) => {
+                            left -= found.len();
+                            look |= found.len() == wanted;
+                            ready.extend(found);
+                        }
+                        // What runs is finished first.
+                        Err(error) => broken = Some(error),
+                    }
+                    continue;
+                }
+                ended = running.join_next(), if !running.is_empty() => ended,
+                // One that takes long does not keep others waiting that are due by now.
+                () = tokio::time::sleep(LOOK_AGAIN) => None,
+            };
+            look = true;
+            match ended {
+                None => {}
+                Some(Ok((fleet_id, Ok(Some(phase))))) => {
                     if phase == "arrival" {
                         result.arrivals += 1;
                     } else {
                         result.returns += 1;
                     }
-                    result.fleet_ids.push(claim.fleet_id.to_string());
+                    result.fleet_ids.push(fleet_id.to_string());
                 }
-                Ok(None) => result.skipped += 1,
-                Err(error) => {
+                Some(Ok((fleet_id, Ok(None)))) => {
+                    result.skipped += 1;
+                    put_aside.push(fleet_id);
+                }
+                Some(Ok((fleet_id, Err((error, gave_up))))) => {
                     result.failed += 1;
-                    result
-                        .errors
-                        .push(format!("fleet {}: {error}", claim.fleet_id));
-                    // If the failure cannot be recorded either, the lease runs
-                    // out and the next tick counts the attempt as lost.
-                    if let Ok(GaveUp(true)) =
-                        self.fail_fleet_attempt(worker_id, &claim, &error).await
-                    {
-                        result.gave_up += 1;
-                    }
+                    result.errors.push(format!("fleet {fleet_id}: {error}"));
+                    result.gave_up += usize::from(gave_up);
+                }
+                // The next tick counts its attempt as lost.
+                Some(Err(error)) => {
+                    result.failed += 1;
+                    result.errors.push(format!("a fleet broke off: {error}"));
                 }
             }
         }
-        Ok(result)
+        match broken {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
     }
 
     async fn close_empty_groups(&self) -> DbResult<()> {
@@ -247,9 +375,8 @@ impl Database {
         let Some(owner) = owner else {
             return Ok(());
         };
-        self.gameplay_planet_for_user(&owner.to_string(), &planet_id.to_string())
+        self.settle_planet(owner, planet_id)
             .await
-            .map(|_| ())
             .map_err(|error| format!("target resource accrual failed: {error}"))
     }
 
@@ -270,9 +397,8 @@ impl Database {
         let Some(planet_id) = planet_id else {
             return Ok(());
         };
-        self.gameplay_planet_for_user(&claim.user_id.to_string(), &planet_id.to_string())
+        self.settle_planet(claim.user_id, planet_id)
             .await
-            .map(|_| ())
             .map_err(|error| format!("origin resource accrual failed: {error}"))
     }
 
@@ -296,15 +422,20 @@ impl Database {
     }
 }
 
-/// Whether the claim is still the current one. The caller holds the fleet.
-async fn claim_is_current(
+/// The owner of the target planet now, if there is one, or `None` if the claim is
+/// not the current one any more. The caller holds the fleet but nothing else yet;
+/// [`locate_target`] checks the owner again once the planet is locked.
+async fn target_owner_of_claim(
     transaction: &Transaction<'_>,
     worker_id: &str,
     claim: &FleetMissionClaim,
-) -> DbResult<bool> {
+) -> DbResult<Option<Option<i32>>> {
     transaction
         .query_opt(
-            "SELECT id FROM fleets
+            "SELECT (SELECT planet.user_id FROM planets AS planet
+                     WHERE planet.id = fleets.target_planet_id
+                       AND planet.universe_id = fleets.universe_id) AS target_owner
+             FROM fleets
              WHERE id = $1 AND universe_id = $2 AND user_id = $3
                AND status = $4 AND phase_generation = $5
                AND claim_attempt = $6 AND resolution_owner = $7
@@ -321,7 +452,7 @@ async fn claim_is_current(
             ],
         )
         .await
-        .map(|row| row.is_some())
+        .map(|row| row.map(|row| row.get("target_owner")))
         .map_err(db_error_text)
 }
 
@@ -335,9 +466,9 @@ async fn process_phase(
 ) -> DbResult<Option<Option<&'static str>>> {
     let party = find_party(transaction, claim).await?;
     let mut missions = lock_missions(transaction, &party.fleet_ids).await?;
-    if !claim_is_current(transaction, worker_id, claim).await? {
+    let Some(target_owner) = target_owner_of_claim(transaction, worker_id, claim).await? else {
         return Ok(Some(None));
-    }
+    };
     let Some(at) = missions
         .iter()
         .position(|mission| mission.id == claim.fleet_id)
@@ -349,7 +480,6 @@ async fn process_phase(
         return Ok(None);
     }
 
-    let target_owner = target_owner_now(transaction, &missions[at]).await?;
     let mut players = missions
         .iter()
         .map(|mission| mission.user_id)
@@ -488,7 +618,7 @@ async fn resolve_attack(
             None
         } else if restricted.contains(&mission.user_id) {
             Some(TurnBack::Restricted)
-        } else if alliance_attack_rule(transaction, mission.user_id, target.owner_id)
+        } else if alliance_attack_rule(&**transaction, mission.user_id, target.owner_id)
             .await
             .map_err(|error| error.to_string())?
             != AttackRule::Allowed
@@ -525,22 +655,6 @@ async fn resolve_attack(
     }
     ends.extend(resolve_combat_arrival(transaction, fighting, defending, &target, destroys).await?);
     Ok(Some(ends))
-}
-
-/// Owner of the target planet, read before anything but the fleet is locked.
-/// [`locate_target`] checks it again once the planet is locked.
-async fn target_owner_now(
-    transaction: &Transaction<'_>,
-    mission: &ClaimedMission,
-) -> DbResult<Option<i32>> {
-    transaction
-        .query_opt(
-            "SELECT user_id FROM planets WHERE id = $1 AND universe_id = $2",
-            &[&mission.target_planet_id, &mission.universe_id],
-        )
-        .await
-        .map(|row| row.map(|row| row.get("user_id")))
-        .map_err(db_error_text)
 }
 
 /// Why a fleet cannot do anything at its target.
@@ -841,6 +955,10 @@ async fn resolve_fleet_arrival(
 /// the lease or the generation is no longer ours. A stay that is cut short
 /// ends now, and the flight home begins. A fleet that is only drawn into
 /// the battle of another has no lease; its row has been locked since it was read.
+///
+/// Whether the lease is over by now does not matter: this transaction has held
+/// the fleet since that was looked at, so nobody else has it. As a failure it
+/// would give the fleet a pause, and others would land before it (FLT-027).
 async fn persist_disposition(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
@@ -855,6 +973,7 @@ async fn persist_disposition(
         ArrivalDisposition::Completed(result) => ("completed", "mission_completed", result),
         ArrivalDisposition::Destroyed(result) => ("destroyed", "fleet_destroyed", result),
     };
+    let cargo = mission.new_cargo.get();
     let changed = transaction
         .execute(
             "UPDATE fleets AS fleet
@@ -876,11 +995,11 @@ async fn persist_disposition(
                          - make_interval(secs => fleet.duration_seconds::DOUBLE PRECISION)
                      ELSE fleet.phase_due_at END,
                  cargo_metal = CASE WHEN $6::TEXT = 'destroyed' THEN 0
-                                    ELSE fleet.cargo_metal END,
+                                    ELSE COALESCE($9, fleet.cargo_metal) END,
                  cargo_crystal = CASE WHEN $6::TEXT = 'destroyed' THEN 0
-                                      ELSE fleet.cargo_crystal END,
+                                      ELSE COALESCE($10, fleet.cargo_crystal) END,
                  cargo_deuterium = CASE WHEN $6::TEXT = 'destroyed' THEN 0
-                                        ELSE fleet.cargo_deuterium END,
+                                        ELSE COALESCE($11, fleet.cargo_deuterium) END,
                  result = $7,
                  phase_generation = fleet.phase_generation + 1,
                  resolution_owner = NULL, resolution_expires_at = NULL
@@ -896,9 +1015,7 @@ async fn persist_disposition(
              WHERE fleet.id = moment.id AND fleet.universe_id = $2
                AND fleet.status = $8
                AND fleet.phase_generation = $3 AND fleet.claim_attempt = $4
-               AND ($5::TEXT IS NULL
-                    OR (fleet.resolution_owner = $5
-                        AND fleet.resolution_expires_at > clock_timestamp()))",
+               AND ($5::TEXT IS NULL OR fleet.resolution_owner = $5)",
             &[
                 &mission.id,
                 &mission.universe_id,
@@ -908,6 +1025,9 @@ async fn persist_disposition(
                 &status,
                 &Json(&result),
                 &mission.status,
+                &cargo.map(|cargo| cargo[0]),
+                &cargo.map(|cargo| cargo[1]),
+                &cargo.map(|cargo| cargo[2]),
             ],
         )
         .await
@@ -972,22 +1092,53 @@ pub(crate) async fn add_ships(
     location_id: i32,
     ships: &BTreeMap<String, i64>,
 ) -> DbResult<()> {
-    for (ship_type, count) in ships {
-        if !SHIP_TYPES.contains(&ship_type.as_str()) || *count < 0 {
-            return Err("fleet contains an unsupported persisted ship".to_string());
-        }
-        let updated = transaction
-            .execute(
-                &format!("UPDATE {table} SET {ship_type} = {ship_type} + $2 WHERE id = $1"),
-                &[&location_id, count],
-            )
-            .await
-            .map_err(db_error_text)?;
-        if updated != 1 {
-            return Err("fleet destination disappeared during ship transfer".to_string());
-        }
+    if ships
+        .iter()
+        .any(|(ship_type, count)| !SHIP_TYPES.contains(&ship_type.as_str()) || *count < 0)
+    {
+        return Err("fleet contains an unsupported persisted ship".to_string());
     }
-    Ok(())
+    let changed = change_ships(transaction, table, location_id, |ship_type| {
+        ships.get(ship_type).copied().unwrap_or(0)
+    })
+    .await
+    .map_err(db_error_text)?;
+    if changed {
+        Ok(())
+    } else {
+        Err("fleet destination disappeared during ship transfer".to_string())
+    }
+}
+
+/// Changes all kinds of ships at a place with one statement, which is the same
+/// text for every fleet. False if there is no such place or too few ships.
+pub(crate) async fn change_ships(
+    transaction: &Transaction<'_>,
+    table: &str,
+    location_id: i32,
+    change: impl Fn(&str) -> i64,
+) -> Result<bool, tokio_postgres::Error> {
+    let changes = SHIP_TYPES.map(change);
+    let new = |(index, ship_type): (usize, &&str)| format!("{ship_type} + ${}", index + 2);
+    let values = SHIP_TYPES.iter().enumerate().map(new).collect::<Vec<_>>();
+    let settings = SHIP_TYPES
+        .iter()
+        .zip(&values)
+        .map(|(ship_type, value)| format!("{ship_type} = {value}"))
+        .collect::<Vec<_>>();
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&location_id];
+    params.extend(changes.iter().map(|change| change as &(dyn ToSql + Sync)));
+    transaction
+        .execute(
+            &format!(
+                "UPDATE {table} SET {settings} WHERE id = $1 AND LEAST({values}) >= 0",
+                settings = settings.join(", "),
+                values = values.join(", ")
+            ),
+            &params,
+        )
+        .await
+        .map(|updated| updated == 1)
 }
 
 async fn transfer_cargo_to_target(
@@ -1005,9 +1156,11 @@ async fn transfer_cargo_to_target(
         mission.cargo_deuterium,
     )
     .await?;
-    set_fleet_cargo(transaction, mission.id, [0, 0, 0]).await
+    mission.leaves_with([0, 0, 0])
 }
 
+/// For a fleet whose phase goes on. For all others see
+/// [`ClaimedMission::leaves_with`].
 pub(crate) async fn set_fleet_cargo(
     transaction: &Transaction<'_>,
     fleet_id: i32,

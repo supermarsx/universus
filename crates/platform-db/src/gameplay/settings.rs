@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 
 use game_economy::{Building, Cost, Requirement, Technology};
-use tokio_postgres::{GenericClient, Transaction};
+use tokio_postgres::GenericClient;
+
+use crate::cached::{Cached, Transaction};
 
 use super::buildings::open_building_levels;
 use super::effects::{load_work_speeds, GameplayWorkSpeeds};

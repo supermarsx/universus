@@ -1,10 +1,10 @@
 //! Fleet settings, as saved in the server configuration.
 
-use game_fleet::MovementSettings;
-use tokio_postgres::Transaction;
-
 use super::types::FleetWriteError;
-use crate::{load_balance_settings, universe_flight_settings, FleetSettings, UniverseFlightError};
+use crate::cached::Transaction;
+use crate::config::kept_balance_settings;
+use crate::{universe_flight_settings, FleetSettings, UniverseFlightError};
+use game_fleet::MovementSettings;
 
 #[derive(Debug, Clone)]
 pub(crate) struct FleetServerConfig {
@@ -25,7 +25,7 @@ pub(crate) async fn load_fleet_server_config(
     transaction: &Transaction<'_>,
     universe_id: i64,
 ) -> Result<FleetServerConfig, FleetWriteError> {
-    let universe = universe_flight_settings(transaction, universe_id)
+    let universe = universe_flight_settings(&**transaction, universe_id)
         .await
         .map_err(|error| match error {
             UniverseFlightError::NotFound => FleetWriteError::NotFound,
@@ -35,7 +35,7 @@ pub(crate) async fn load_fleet_server_config(
             UniverseFlightError::Merging(merge) => FleetWriteError::UniverseMerging(merge),
             UniverseFlightError::Database(error) => FleetWriteError::Database(error),
         })?;
-    let mut rules = load_balance_settings(transaction)
+    let mut rules = kept_balance_settings(transaction)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet;

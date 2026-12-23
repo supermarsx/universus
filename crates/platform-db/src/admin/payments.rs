@@ -148,7 +148,7 @@ async fn refund(work: &Work<'_>, order_id: i64, amount_minor: i64) -> Result<Don
         )
         .await?
         .ok_or(StaffError::NotFound)?;
-    let order = refund_room(work.transaction, order_id, None)
+    let order = refund_room(&**work.transaction, order_id, None)
         .await
         .map_err(|error| StaffError::Database(error.to_string()))?
         .ok_or(StaffError::NotFound)?;

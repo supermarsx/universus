@@ -158,7 +158,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Planets and vacation | PLN-001 to PLN-010, VAC-001 to VAC-006 | G2 |
 | Economy, building, research, units | ECO-001 to ECO-009, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
 | Settings | SET-001 to SET-008 | R1, W5b |
-| Fleets, expeditions, espionage, debris | FLT-001 to FLT-026, EXP-001 to EXP-006, ESP-001 to ESP-007, DEB-001 to DEB-005 | R3, G1 |
+| Fleets, expeditions, espionage, debris | FLT-001 to FLT-027, EXP-001 to EXP-006, ESP-001 to ESP-007, DEB-001 to DEB-005 | R3, G1 |
 | Combat and joint attacks | CMB-001 to CMB-021, ACS-001 to ACS-012 | R7, G5 |
 | Moons | MOO-001 to MOO-048 | G4, G1 |
 | Alliances | ALL-001 to ALL-014 | S1 |

@@ -936,6 +936,39 @@ async fn espionage_launches_are_limited_per_minute_and_per_target() {
         .unwrap();
 }
 
+/// FLT-016: the scheduler is late, and the fleet is still marked as outbound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fleet_that_is_overdue_cannot_be_recalled() {
+    let world = World::create().await;
+    world
+        .stock(world.attacker.planet_id, "small_cargo = 1")
+        .await;
+    let order = world.mission("late", "transport", "planet", &[("small_cargo", 1)]);
+    let fleet = world.launch(order).await.unwrap();
+    world
+        .client
+        .batch_execute(
+            "SET session_replication_role = 'replica';
+             UPDATE fleets SET departed_at = departed_at - INTERVAL '1 day',
+                 arrives_at = departed_at, unadjusted_arrives_at = departed_at,
+                 phase_due_at = departed_at;
+             SET session_replication_role = 'origin'",
+        )
+        .await
+        .unwrap();
+    let refused = world
+        .database
+        .recall_fleet(&world.attacker.id, world.universe_id, &fleet.id)
+        .await;
+    match refused {
+        Err(FleetWriteError::Invalid(message)) => {
+            assert_eq!(message, "the fleet has already arrived");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(world.tick().await.arrivals, 1);
+}
+
 /// FLT-016 and FLT-017: a recall and the arrival at the same moment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_recall_and_an_arrival_never_both_happen() {

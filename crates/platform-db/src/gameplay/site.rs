@@ -4,7 +4,9 @@
 //! planet produces anything, so only a planet has to be brought up to date.
 
 use game_economy::{Building, Location, Unit, UnitClass};
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::Row;
+
+use crate::cached::{Cached, Transaction};
 
 use super::settle::{load_economy_settings, lock_planet, LockedPlanet};
 use super::types::{map_write_db_error, GameplayWriteError};

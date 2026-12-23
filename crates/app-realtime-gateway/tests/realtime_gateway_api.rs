@@ -4,6 +4,7 @@ use axum::http::{Method, Request as HttpRequest, StatusCode};
 use futures_util::{SinkExt, StreamExt};
 use hyper::body::to_bytes;
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{timeout, Duration};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WebSocketError, Message};
 use tower::ServiceExt;
@@ -757,6 +758,48 @@ async fn routes_that_live_elsewhere_are_gone() {
             }
         }
     }
+}
+
+/// Each closed connection takes a port for minutes, so messages share them. When
+/// the gateway closes one, the next message opens another.
+#[tokio::test]
+async fn messages_share_a_connection_until_the_gateway_closes_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // Answers ten requests on each connection. Counts connections and requests.
+    let gateway = tokio::spawn(async move {
+        let mut answered = Vec::new();
+        while answered.iter().sum::<usize>() < 20 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut text, mut done) = (Vec::new(), 0);
+            while done < 10 {
+                let mut buffer = [0; 4096];
+                let read = socket.read(&mut buffer).await.unwrap();
+                assert!(read > 0, "the publisher closed the connection");
+                text.extend_from_slice(&buffer[..read]);
+                // The body ends like this, and nothing else does.
+                if text.ends_with(b"}") {
+                    text.clear();
+                    done += 1;
+                    socket
+                        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                        .await
+                        .unwrap();
+                }
+            }
+            answered.push(done);
+        }
+        answered
+    });
+    let event = platform_events::build_event("test", &json!({ "number": 1 }));
+    for number in 0..20 {
+        platform_events::publish_http_with_token(&url, "ops.test", &event, "irrelevant-token")
+            .await
+            .unwrap_or_else(|error| panic!("message {number}: {error}"));
+        // It hears that the gateway has closed the connection.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(gateway.await.unwrap(), [10, 10], "two connections");
 }
 
 /// A gateway that accepts the connection and never answers must not hold a

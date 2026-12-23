@@ -10,7 +10,7 @@ use crate::StaffError;
 pub(super) async fn set_rule(work: &Work<'_>, rule: &Rule) -> Result<Done, StaffError> {
     // The version in the request is the one the change is based on.
     let (before, after) = store_rule(
-        work.transaction,
+        &**work.transaction,
         rule.clone(),
         rule.version,
         false,
@@ -27,7 +27,7 @@ pub(super) async fn reset_rule(
     expected_version: i32,
 ) -> Result<Done, StaffError> {
     let (before, after) = store_rule(
-        work.transaction,
+        &**work.transaction,
         Rule::default_for(key),
         expected_version,
         true,
@@ -144,8 +144,8 @@ pub(super) async fn release_ban(work: &Work<'_>, case_id: i64) -> Result<Done, S
 }
 
 async fn outlook_of(work: &Work<'_>, user_id: i32) -> Result<BanOutlook, StaffError> {
-    let rules = current_rules(work.transaction).await?;
-    Ok(ban_outlook(work.transaction, &rules, &[user_id])
+    let rules = current_rules(&**work.transaction).await?;
+    Ok(ban_outlook(&**work.transaction, &rules, &[user_id])
         .await?
         .remove(&user_id)
         .unwrap_or(BanOutlook {

@@ -5,7 +5,9 @@ use game_economy::{Unit, UnitClass};
 use game_fleet::{Coordinates, FleetMissionType};
 use sha2::{Digest, Sha256};
 use tokio_postgres::types::Json;
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::Row;
+
+use crate::cached::{Cached, Transaction};
 
 use super::rules::{flight_seconds, range_in_systems};
 use super::{
@@ -272,7 +274,7 @@ async fn prepare(
     if origin.galaxy != order.target.galaxy {
         return invalid("missiles cannot leave their galaxy".to_string());
     }
-    let settings = load_balance_settings(transaction)
+    let settings = load_balance_settings(&**transaction)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .missiles;

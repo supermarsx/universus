@@ -7,9 +7,9 @@
 use std::time::SystemTime;
 
 use serde_json::{json, Value};
-use tokio_postgres::Transaction;
 
 use super::{tell_player, Done, Work};
+use crate::cached::Transaction;
 use crate::gameplay::vacation::{pause_play, resume_play};
 use crate::rbac::write_rule_entry;
 use crate::{release_departed_member, AllianceError, Database, StaffError};

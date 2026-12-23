@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "Diese Mission braucht ein besonderes Schiff: {unit}.",
   "refusals.too_many_holding": "Dort können keine weiteren Flotten Position halten. Grenze: {limit}.",
   "refusals.not_recallable": "Nur eine Flotte auf dem Weg zum Ziel kann umkehren.",
+  "refusals.already_arrived": "Diese Flotte hat ihr Ziel schon erreicht und kann nicht mehr umkehren.",
   "refusals.trade_not_recallable": "Eine Handelslieferung kann nicht umkehren.",
   "refusals.treasury_not_recallable": "Die Allianz hat sich aufgelöst. Diese Flotte muss ihren Anteil abholen.",
   "refusals.joint_attack_needs_fleet": "Schicke zuerst den Angriff los. Eine Flotte, die unterwegs ist, kann einen gemeinsamen Angriff eröffnen.",

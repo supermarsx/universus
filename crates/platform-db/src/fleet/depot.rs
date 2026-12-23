@@ -5,7 +5,9 @@
 use game_acs::{depot_allowance, holding_fuel, MAX_HOLD_SECONDS};
 use game_economy::Unit;
 use game_fleet::movement::{ship_movement, DriveLevels};
-use tokio_postgres::{GenericClient, Transaction};
+use tokio_postgres::GenericClient;
+
+use crate::cached::{Cached, Transaction};
 
 use super::acs::ensure_verified;
 use super::config::load_fleet_server_config;

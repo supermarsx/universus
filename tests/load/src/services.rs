@@ -12,11 +12,7 @@ use platform_testkit::{TestDatabase, TestRedis};
 fn free_port() -> u16 {
     loop {
         let port = 20_000 + rand::random::<u16>() % 12_000;
-        // Windows gives out 0.0.0.0 although another program has 127.0.0.1.
-        if ["127.0.0.1", "0.0.0.0"]
-            .iter()
-            .all(|address| TcpListener::bind((*address, port)).is_ok())
-        {
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
     }

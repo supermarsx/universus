@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 
 use game_economy::{Unit, UnitClass};
-use tokio_postgres::Transaction;
+
+use crate::cached::{Cached, Transaction};
 
 use super::commands::{keep_answer, take_key, Remember};
 use super::defenses::{check_unit_capacity, rules_display_name};

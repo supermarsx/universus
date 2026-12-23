@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, Path};
@@ -15,7 +15,6 @@ use platform_db::{
     RegistrationDetails, SecondFactorAttempt, SecondFactorOutcome, NO_PASSWORD,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::Semaphore;
 
 use super::appeals::offer as offer_appeal;
 use super::oauth::AlreadyRegistered;
@@ -27,6 +26,8 @@ use crate::auth_guard::{
 };
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::challenge::{ChallengeAnswer, ChallengeForm, ChallengeGate};
+pub(super) use crate::password_queue::Asker;
+use crate::password_queue::{PasswordQueue, Turn};
 use crate::providers::SignInProviders;
 use crate::response::{
     bad_request, conflict, internal_error, service_unavailable, success, unauthorized, Rejection,
@@ -35,7 +36,6 @@ use crate::response::{
 use crate::terms::{TermsAnswer, TermsSettings};
 
 const INVALID_CREDENTIALS: &str = "Invalid email or password";
-const KDF_CONCURRENCY_LIMIT: usize = 4;
 
 /// Five wrong codes, or five wrong passwords while signed in, block further
 /// tries for 15 minutes.
@@ -369,8 +369,29 @@ async fn login_handler(
         Ok(account) => account,
         Err(error) => return repository_error(error),
     };
+    // Whether the account exists makes no difference to the wait.
+    let turn = match kdf_turn(Asker {
+        address: client.clone(),
+        account: Some(email.clone()),
+    })
+    .await
+    {
+        Ok(turn) => turn,
+        Err(error) => return kdf_error(error),
+    };
+    if turn.waited {
+        // Guesses that waited together must not all pass the limit.
+        match accounts
+            .auth_login_throttle_status(&account_digest, ip_digest.as_deref())
+            .await
+        {
+            Ok(status) if status.blocked => return rate_limited(status.retry_after_seconds),
+            Ok(_) => {}
+            Err(error) => return session_repository_error(error),
+        }
+    }
     let password_matches =
-        match verify_with_non_enumerating_fallback(account.as_ref(), &input.password).await {
+        match verify_with_non_enumerating_fallback(turn, account.as_ref(), &input.password).await {
             Ok(matches) => matches,
             Err(KdfError::Saturated) => return kdf_busy(),
             Err(KdfError::Failed) => return internal_error("Unable to verify account credentials"),
@@ -603,7 +624,15 @@ pub(super) async fn register(
 
     let password_hash = match input.password {
         None => NO_PASSWORD.to_string(),
-        Some(password) => match hash_password_off_thread(password).await {
+        Some(password) => match hash_password_off_thread(
+            Asker {
+                address: client.clone(),
+                account: None,
+            },
+            password,
+        )
+        .await
+        {
             Ok(hash) => hash,
             // Nothing was hashed, and the answer asks the player to try again. An
             // attempt that did get a slot stays counted, whatever comes of it.
@@ -821,7 +850,11 @@ pub(super) async fn confirm_password(
         )
         .into());
     }
-    let matches = match verify_with_non_enumerating_fallback(Some(&account), password).await {
+    let checked = async {
+        let turn = kdf_turn(Asker::account(account_id)).await?;
+        verify_with_non_enumerating_fallback(turn, Some(&account), password).await
+    };
+    let matches = match checked.await {
         Ok(matches) => matches,
         Err(error) => {
             // Nothing was checked, and the answer asks the player to try again.
@@ -1357,6 +1390,7 @@ pub(crate) fn session_repository_error(error: AuthSessionError) -> Response {
 }
 
 async fn verify_with_non_enumerating_fallback(
+    turn: Turn,
     account: Option<&AccountRow>,
     password: &str,
 ) -> Result<bool, KdfError> {
@@ -1367,7 +1401,7 @@ async fn verify_with_non_enumerating_fallback(
     let stored_hash = account.map(|account| account.password_hash.clone());
     let password = password.to_string();
 
-    run_kdf(move || {
+    run_kdf(turn, move || {
         let dummy = DUMMY_HASH.get_or_init(|| {
             platform_auth::hash_password("NotARealAccountPassword1").unwrap_or_default()
         });
@@ -1380,10 +1414,15 @@ async fn verify_with_non_enumerating_fallback(
     .await
 }
 
-pub(super) async fn hash_password_off_thread(password: String) -> Result<String, KdfError> {
-    run_kdf(move || platform_auth::hash_password(&password))
-        .await?
-        .map_err(|_| KdfError::Failed)
+pub(super) async fn hash_password_off_thread(
+    asker: Asker,
+    password: String,
+) -> Result<String, KdfError> {
+    run_kdf(kdf_turn(asker).await?, move || {
+        platform_auth::hash_password(&password)
+    })
+    .await?
+    .map_err(|_| KdfError::Failed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1392,26 +1431,22 @@ pub(super) enum KdfError {
     Failed,
 }
 
-async fn run_kdf<T, F>(work: F) -> Result<T, KdfError>
+/// Waits in the queue of those who need a password hashed.
+async fn kdf_turn(asker: Asker) -> Result<Turn, KdfError> {
+    PasswordQueue::shared()
+        .turn(asker)
+        .await
+        .ok_or(KdfError::Saturated)
+}
+
+async fn run_kdf<T, F>(turn: Turn, work: F) -> Result<T, KdfError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    static KDF_LIMITER: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    let limiter = KDF_LIMITER
-        .get_or_init(|| Arc::new(Semaphore::new(KDF_CONCURRENCY_LIMIT)))
-        .clone();
-    let permit = limiter
-        .try_acquire_owned()
-        .map_err(|_| KdfError::Saturated)?;
-    tokio::task::spawn_blocking(move || {
-        // Keep admission ownership inside the blocking task so request
-        // cancellation cannot release capacity while Argon2 is still running.
-        let _permit = permit;
-        work()
-    })
-    .await
-    .map_err(|_| KdfError::Failed)
+    PasswordQueue::work(turn, work)
+        .await
+        .ok_or(KdfError::Failed)
 }
 
 fn valid_username(username: &str) -> bool {
@@ -1461,6 +1496,8 @@ pub(super) fn valid_email(email: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -1492,21 +1529,32 @@ mod tests {
             let alone = ALONE.lock().await;
             let started = Arc::new(AtomicUsize::new(0));
             let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-            let tasks = (0..KDF_CONCURRENCY_LIMIT)
-                .map(|_| {
+            let slots = PasswordQueue::shared().at_once();
+            let tasks = (0..slots)
+                .map(|number| {
                     let started = Arc::clone(&started);
                     let release = Arc::clone(&release);
-                    tokio::spawn(run_kdf(move || {
-                        started.fetch_add(1, Ordering::SeqCst);
-                        let (lock, wake) = &*release;
-                        let mut released = lock.lock().unwrap();
-                        while !*released {
-                            released = wake.wait(released).unwrap();
-                        }
-                    }))
+                    tokio::spawn(async move {
+                        let asker = Asker::account(&format!("busy {number}"));
+                        // Another test may still have a slot.
+                        let turn = loop {
+                            if let Ok(turn) = kdf_turn(asker.clone()).await {
+                                break turn;
+                            }
+                        };
+                        run_kdf(turn, move || {
+                            started.fetch_add(1, Ordering::SeqCst);
+                            let (lock, wake) = &*release;
+                            let mut released = lock.lock().unwrap();
+                            while !*released {
+                                released = wake.wait(released).unwrap();
+                            }
+                        })
+                        .await
+                    })
                 })
                 .collect();
-            while started.load(Ordering::SeqCst) < KDF_CONCURRENCY_LIMIT {
+            while started.load(Ordering::SeqCst) < slots {
                 tokio::task::yield_now().await;
             }
             Self {
@@ -1538,11 +1586,17 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn kdf_boundary_caps_work_and_rejects_saturation_without_waiters() {
+    async fn kdf_boundary_caps_work_and_rejects_who_waits_too_long() {
+        let hash = || async {
+            let turn = kdf_turn(Asker::account("player")).await?;
+            run_kdf(turn, || ()).await
+        };
         let busy = BusyHasher::start().await;
-        assert_eq!(run_kdf(|| ()).await, Err(KdfError::Saturated));
-        let _alone = busy.stop().await;
-        assert_eq!(run_kdf(|| ()).await, Ok(()));
+        assert_eq!(hash().await, Err(KdfError::Saturated));
+        // Whoever waits gets the first slot that is free.
+        let (waited, _alone) = tokio::join!(hash(), busy.stop());
+        assert_eq!(waited, Ok(()));
+        assert_eq!(hash().await, Ok(()));
     }
 
     fn sign_up(app: &Router, name: &str) -> impl std::future::Future<Output = StatusCode> {
@@ -1660,7 +1714,12 @@ mod tests {
             .register_account_with_starting_state(AccountCreateInput {
                 username: "Patient".to_string(),
                 email: "patient@example.test".to_string(),
-                password_hash: hash_password_off_thread(RIGHT.to_string()).await.unwrap(),
+                password_hash: hash_password_off_thread(
+                    Asker::account("patient"),
+                    RIGHT.to_string(),
+                )
+                .await
+                .unwrap(),
             })
             .await
             .unwrap();

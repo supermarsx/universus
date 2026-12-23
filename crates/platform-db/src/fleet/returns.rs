@@ -1,7 +1,6 @@
 //! Recall and the return leg.
 
 use game_fleet::recall_return_duration_seconds;
-use tokio_postgres::Transaction;
 
 use super::acs::in_group;
 use super::arrival::{add_resources, add_ships};
@@ -13,6 +12,7 @@ use super::types::{
     db_error_text, map_fleet_db_error, mission_origin_json, parse_i32, ClaimedMission,
     FleetMissionRow, FleetWriteError,
 };
+use crate::cached::{Cached, Transaction};
 use crate::{Database, DbResult};
 
 impl Database {
@@ -76,11 +76,18 @@ pub(crate) async fn turn_fleet_round(
     let departed_at = row.get::<_, i64>("departed_at_unix");
     let arrives_at = row.get::<_, i64>("arrives_at_unix");
     let now = row.get::<_, i64>("now_unix");
+    // Also while its arrival still waits for the scheduler.
+    if !holds && now >= arrives_at {
+        return Err(FleetWriteError::Invalid(
+            "the fleet has already arrived".to_string(),
+        ));
+    }
     let duration = if holds {
         row.get("duration_seconds")
     } else {
-        recall_return_duration_seconds(departed_at, arrives_at, now)
-            .map_err(|error| FleetWriteError::Invalid(error.0))?
+        // The clock can step back a little after the launch.
+        recall_return_duration_seconds(departed_at, arrives_at, now.max(departed_at))
+            .map_err(|error| FleetWriteError::Database(error.0))?
     };
     let return_at = now
         .checked_add(duration)
@@ -202,6 +209,7 @@ pub(crate) async fn restore_returning_fleet(
         )
         .await
         .map_err(db_error_text)?;
+    // The lease was looked at when the fleet was locked, as in `persist_disposition`.
     let changed = transaction
         .execute(
             "UPDATE fleets
@@ -213,7 +221,6 @@ pub(crate) async fn restore_returning_fleet(
              WHERE id = $1 AND universe_id = $2 AND status = 'returning'
                AND phase_generation = $3 AND claim_attempt = $4
                AND resolution_owner = $5
-               AND resolution_expires_at > clock_timestamp()
                AND return_resolved_at IS NULL",
             &[
                 &mission.id,

@@ -38,7 +38,7 @@ pub fn database_log(container: &str) -> Vec<String> {
     let script = "grep -E 'ERROR|FATAL|PANIC|deadlock' /tmp/load.log | \
                   sed -E 's/^.*(ERROR|FATAL|PANIC|DETAIL)/\\1/; s/[0-9]+/#/g' | \
                   sort | uniq -c | sort -rn | head -40; \
-                  grep -A 14 'deadlock detected' /tmp/load.log | head -120";
+                  grep -A 150 'deadlock detected' /tmp/load.log | head -1500";
     in_container(container, script)
         .unwrap_or_else(|error| error)
         .lines()

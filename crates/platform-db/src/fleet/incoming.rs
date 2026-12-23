@@ -52,6 +52,7 @@ impl Database {
                  JOIN planets AS planet
                    ON planet.id = fleet.target_planet_id AND planet.universe_id = $2
                  WHERE fleet.universe_id = $2 AND fleet.status = 'outbound'
+                   AND fleet.mission_type IN ('attack', 'acs_attack', 'acs_join', 'destroy')
                    AND fleet.target_planet_id IN (
                        SELECT id FROM planets WHERE user_id = $1 AND universe_id = $2
                        UNION

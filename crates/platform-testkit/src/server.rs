@@ -283,6 +283,24 @@ impl TestServer {
         self.new_database("template0").await
     }
 
+    /// A copy of a database with all it holds. Ends every connection to it.
+    pub(crate) async fn copy_database(
+        self: &Arc<Self>,
+        name: &str,
+        migrated: bool,
+    ) -> TestDatabase {
+        assert!(
+            self.created.lock().unwrap().contains_key(name),
+            "this process did not create {name}"
+        );
+        let admin = self.connect("postgres").await.expect("connect to copy");
+        let end = format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}'"
+        );
+        execute(&admin, &end).await.expect("end the connections");
+        self.new_database(name).await.with_migrated(migrated)
+    }
+
     async fn new_database(self: &Arc<Self>, template: &str) -> TestDatabase {
         let name = format!("{NAME_PREFIX}{}", random_token());
         let token = random_token();

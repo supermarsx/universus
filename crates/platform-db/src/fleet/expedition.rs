@@ -1,13 +1,13 @@
 //! Expeditions: outcome table and resolution (EXP-003 to EXP-006).
 
-use tokio_postgres::Transaction;
-
-use super::arrival::{destroy_fleet_ships, set_fleet_cargo};
+use super::arrival::destroy_fleet_ships;
 use super::notices::notify_fleet_owner;
 use super::types::{
     cargo_that_fits, hold_of, short_phase_seed, ArrivalDisposition, ClaimedMission,
 };
-use crate::{load_balance_settings, post_dark_matter, DbResult};
+use crate::cached::Transaction;
+use crate::config::kept_balance_settings;
+use crate::{post_dark_matter, DbResult};
 
 const LARGEST_DARK_MATTER_FIND: u64 = 255;
 
@@ -96,7 +96,7 @@ pub(crate) async fn resolve_expedition(
     mission: &ClaimedMission,
 ) -> DbResult<ArrivalDisposition> {
     // Whatever keeps new fleets from leaving, this one has left.
-    let rules = load_balance_settings(transaction)
+    let rules = kept_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?
         .fleet;
@@ -121,12 +121,7 @@ pub(crate) async fn resolve_expedition(
                 .saturating_sub(cargo.iter().sum())
                 .max(0);
             let found = i64::try_from(size).unwrap_or(i64::MAX).min(free);
-            set_fleet_cargo(
-                transaction,
-                mission.id,
-                [cargo[0] + found, cargo[1], cargo[2]],
-            )
-            .await?;
+            mission.leaves_with([cargo[0] + found, cargo[1], cargo[2]])?;
             (
                 "The expedition found metal.",
                 serde_json::json!({"outcome": "resources", "metal": found}),
@@ -167,12 +162,7 @@ pub(crate) async fn resolve_expedition(
             destroy_fleet_ships(transaction, mission, ship_type, lost).await?;
             let mut left = mission.ships.clone();
             left.insert(ship_type.to_string(), **count - lost);
-            set_fleet_cargo(
-                transaction,
-                mission.id,
-                cargo_that_fits(cargo, hold_of(mission, &left)?),
-            )
-            .await?;
+            mission.leaves_with(cargo_that_fits(cargo, hold_of(mission, &left)?))?;
             (
                 "The expedition lost ships.",
                 serde_json::json!({

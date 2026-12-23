@@ -8,6 +8,7 @@ mod antiabuse;
 mod auth;
 mod blocks;
 mod bots;
+mod cached;
 mod chat;
 mod communication;
 mod config;
@@ -134,6 +135,12 @@ pub struct Database {
 pub type DbResult<T> = Result<T, String>;
 
 impl Database {
+    /// For a service that does much side by side. Connections are only made when
+    /// they are needed.
+    pub fn allow_connections(&self, connections: usize) {
+        self.pool.resize(connections.max(1));
+    }
+
     /// Call this after work was stopped in the middle, by a time limit for
     /// example. What it asked the server goes on there, and its connection is
     /// back in the pool: whoever gets that one next would wait for the answer to

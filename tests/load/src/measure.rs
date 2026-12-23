@@ -14,6 +14,8 @@ struct Kind {
     refused: BTreeMap<String, u64>,
     failed: BTreeMap<String, u64>,
     no_answer: u64,
+    /// Why there was no answer, as far as the client could tell.
+    lost: BTreeMap<String, u64>,
 }
 
 #[derive(Default)]
@@ -47,6 +49,8 @@ impl Measurements {
         let entry = kinds.entry(kind).or_default();
         if status == 0 {
             entry.no_answer += 1;
+            let reason = body["error"].as_str().unwrap_or("unknown").to_string();
+            *entry.lost.entry(reason).or_default() += 1;
             return;
         }
         entry
@@ -99,6 +103,7 @@ impl Measurements {
                     "refused": kind.refused,
                     "failed": kind.failed,
                     "noAnswer": kind.no_answer,
+                    "noAnswerBecause": kind.lost,
                     "milliseconds": spread(&mut kind.micros),
                 }),
             );

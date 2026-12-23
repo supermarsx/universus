@@ -5,6 +5,7 @@ pub mod challenge;
 pub mod client_documents;
 mod custom_css;
 mod order_body;
+mod password_queue;
 pub mod providers;
 pub mod rate_limit;
 pub mod refusals;

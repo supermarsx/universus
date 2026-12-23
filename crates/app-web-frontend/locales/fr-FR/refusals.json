@@ -129,6 +129,7 @@
   "refusals.special_ship_required": "Cette mission nécessite un vaisseau particulier\u00a0: {unit}.",
   "refusals.too_many_holding": "Aucune autre flotte ne peut tenir la position ici. Limite\u00a0: {limit}.",
   "refusals.not_recallable": "Seule une flotte en route vers sa cible peut faire demi-tour.",
+  "refusals.already_arrived": "Cette flotte a déjà atteint sa cible et ne peut plus faire demi-tour.",
   "refusals.trade_not_recallable": "La livraison d’un échange ne peut pas faire demi-tour.",
   "refusals.treasury_not_recallable": "L’alliance n’existe plus\u00a0: cette flotte doit aller chercher sa part.",
   "refusals.joint_attack_needs_fleet": "Envoyez d’abord l’attaque. Une flotte en route peut ouvrir une attaque groupée.",

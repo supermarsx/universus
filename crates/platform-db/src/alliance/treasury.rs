@@ -17,14 +17,13 @@
 
 use game_alliance::AllianceRight;
 use game_fleet::{Coordinates, FleetMissionType, Resources};
-use tokio_postgres::Transaction;
 
 use super::{
     alliance_setting, lock_actor,
     members::{check_command_id, found, invalid},
     members_with_right, tell_with, AllianceError, AllianceResult, Notice,
 };
-use crate::fleet::arrival::set_fleet_cargo;
+use crate::cached::{Cached, Transaction};
 use crate::fleet::config::load_fleet_server_config;
 use crate::fleet::launch::{
     deduct_launch_inventory, ensure_fleet_slots, ensure_source_inventory, ensure_source_resources,
@@ -332,7 +331,7 @@ impl Database {
             .map(map_delivery)
             .collect();
         let connection: &Transaction<'_> = &transaction;
-        let rules = load_balance_settings(connection)
+        let rules = load_balance_settings(&**connection)
             .await
             .map_err(|error| AllianceError::Database(error.to_string()))?
             .fleet;
@@ -523,7 +522,7 @@ async fn remaining_today(
     direction: TreasuryMove,
 ) -> AllianceResult<i64> {
     let limit = alliance_setting(
-        transaction,
+        &**transaction,
         match direction {
             TreasuryMove::Deposit => "alliance.treasury_daily_deposit",
             TreasuryMove::Withdrawal => "alliance.treasury_daily_withdrawal",
@@ -785,6 +784,13 @@ pub(crate) async fn treasury_fleet_arrived(
     let (order, done) = settle_order(transaction, mission.id)
         .await
         .map_err(|error| error.to_string())?;
+    if done {
+        mission.leaves_with(if order.is_deposit {
+            [0; 3]
+        } else {
+            order.amounts
+        })?;
+    }
     let (title, message, event) = match (order.is_deposit, done) {
         (true, true) => (
             "Deposit delivered",
@@ -821,12 +827,12 @@ pub(crate) async fn treasury_fleet_arrived(
     })))
 }
 
+/// The caller changes the cargo of the fleet.
 async fn settle_order(
     transaction: &Transaction<'_>,
     fleet_id: i32,
 ) -> AllianceResult<(Order, bool)> {
     let order = open_order(transaction, fleet_id).await?;
-    let no_cargo = |error: String| AllianceError::Database(error);
     let done = if order.is_deposit {
         let accepted = order.alliance_exists && order.is_member;
         if accepted {
@@ -860,9 +866,6 @@ async fn settle_order(
                     ],
                 )
                 .await?;
-            set_fleet_cargo(transaction, fleet_id, [0, 0, 0])
-                .await
-                .map_err(no_cargo)?;
         }
         accepted
     } else {
@@ -876,11 +879,7 @@ async fn settle_order(
             )
             .await?
             .contains(&order.user_id);
-        if allowed {
-            set_fleet_cargo(transaction, fleet_id, order.amounts)
-                .await
-                .map_err(no_cargo)?;
-        } else {
+        if !allowed {
             refund(transaction, &order).await?;
         }
         allowed

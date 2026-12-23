@@ -20,10 +20,13 @@
 //! Every transaction locks the site before the queue row. That is what makes
 //! completion and cancellation exclude each other.
 
+use std::collections::BTreeMap;
 use std::time::SystemTime;
 
+use futures_util::stream::{self, StreamExt};
 use tokio_postgres::error::SqlState;
-use tokio_postgres::{Client, Transaction};
+
+use crate::cached::{Cached, Client, Transaction};
 
 use super::defenses::rules_display_name;
 use super::research::complete_research;
@@ -40,6 +43,8 @@ use crate::{notify, Database, DbResult, NotificationInput};
 
 const MAX_QUEUE_DURATION_SECONDS: i64 = 10 * 365 * 24 * 60 * 60;
 const MAX_PROCESS_BATCH: usize = 1_000;
+/// Whose orders are settled side by side. Each takes one connection.
+const PLAYERS_AT_ONCE: usize = 6;
 const STALE_PROCESSING_SECONDS: i64 = 15 * 60;
 /// Tries before an order is given up. With the growing pauses between them,
 /// a temporary fault has about five minutes to go away.
@@ -259,19 +264,137 @@ impl Database {
         limit_per_queue: usize,
     ) -> DbResult<GameplayProcessResult> {
         let limit = limit_per_queue.clamp(1, MAX_PROCESS_BATCH);
-        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let client: &mut Client = &mut client;
         let mut result = GameplayProcessResult::default();
 
-        quarantine_stale_processing(client).await?;
-        for kind in GameplayCompletionKind::ALL {
-            process_queue(client, kind, limit, &mut result).await?;
+        {
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            quarantine_stale_processing(&client).await?;
         }
+        for kind in GameplayCompletionKind::ALL {
+            self.process_queue(kind, limit, &mut result).await?;
+        }
+        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let client: &mut Client = &mut client;
         start_stranded_orders(client, limit).await?;
         for kind in GameplayCompletionKind::ALL {
             pay_owed_refunds(client, kind, limit).await?;
         }
         Ok(result)
+    }
+
+    /// Orders of different players have nothing in common, so they are settled
+    /// side by side. Those of one player keep their order.
+    async fn process_queue(
+        &self,
+        kind: GameplayCompletionKind,
+        limit: usize,
+        result: &mut GameplayProcessResult,
+    ) -> DbResult<()> {
+        // Finishing a unit order can start one that is itself due after downtime,
+        // so look again until nothing new turns up.
+        let mut handled = Vec::<i32>::new();
+        while handled.len() < limit {
+            // Given back before the orders need connections of their own.
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            let due = client
+                .query(
+                    &format!(
+                        "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
+                         WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
+                           AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
+                           AND q.id <> ALL($2)
+                           AND NOT universe_is_held(p.universe_id)
+                         ORDER BY {due_at}, q.id
+                         LIMIT $1",
+                        source = kind.source(),
+                        due_at = kind.due_at(),
+                    ),
+                    &[&((limit - handled.len()) as i64), &handled],
+                )
+                .await
+                .map_err(|error| describe_db_error(&error))?;
+            drop(client);
+            if due.is_empty() {
+                break;
+            }
+            let mut players = BTreeMap::<i32, Vec<(usize, OrderKey, SystemTime)>>::new();
+            for (place, row) in due.iter().enumerate() {
+                let key = OrderKey::from_row(kind, row);
+                handled.push(key.id);
+                players
+                    .entry(key.user_id)
+                    .or_default()
+                    .push((place, key, row.get("found_at")));
+            }
+            let ends = stream::iter(players.into_values())
+                .map(|orders| self.settle_orders_of_a_player(orders))
+                .buffer_unordered(PLAYERS_AT_ONCE)
+                .collect::<Vec<_>>()
+                .await;
+            let mut settled = ends
+                .into_iter()
+                .collect::<DbResult<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            settled.sort_by_key(|(place, _)| *place);
+            for (_, settled) in settled {
+                match settled {
+                    Settled::Nothing | Settled::Progress => {}
+                    Settled::Failed => result.failed += 1,
+                    Settled::Completed(completion) => {
+                        match kind {
+                            GameplayCompletionKind::Building => result.buildings += 1,
+                            GameplayCompletionKind::Research => result.research += 1,
+                            GameplayCompletionKind::Shipyard => result.ships += 1,
+                        }
+                        result.completions.push(completion);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn settle_orders_of_a_player(
+        &self,
+        orders: Vec<(usize, OrderKey, SystemTime)>,
+    ) -> DbResult<Vec<(usize, Settled)>> {
+        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let client: &mut Client = &mut client;
+        let mut ends = Vec::with_capacity(orders.len());
+        for (place, key, found_at) in orders {
+            let settled = match settle_order(client, key, found_at).await {
+                Ok(settled) => settled,
+                Err(GameplayWriteError::Retryable(reason)) => {
+                    // Someone else held the site. The next pass tries again.
+                    tracing::warn!(
+                        queue = key.kind.table(),
+                        order_id = key.id,
+                        reason,
+                        "a due order waits for the next pass"
+                    );
+                    Settled::Nothing
+                }
+                Err(error) => {
+                    let failed = recover_order(client, key, &describe(error)).await;
+                    if client.is_closed() {
+                        return Err("the database connection was lost".to_string());
+                    }
+                    failed.unwrap_or_else(|error| {
+                        tracing::error!(
+                            queue = key.kind.table(),
+                            order_id = key.id,
+                            error = %describe(error),
+                            "a failing order could not be recorded"
+                        );
+                        Settled::Nothing
+                    })
+                }
+            };
+            ends.push((place, settled));
+        }
+        Ok(ends)
     }
 
     /// Cancel an order and return the cost of what it has not delivered.
@@ -510,84 +633,6 @@ impl Database {
         failed.truncate(limit as usize);
         Ok(failed.into_iter().map(|(_, order)| order).collect())
     }
-}
-
-async fn process_queue(
-    client: &mut Client,
-    kind: GameplayCompletionKind,
-    limit: usize,
-    result: &mut GameplayProcessResult,
-) -> DbResult<()> {
-    // Finishing a unit order can start one that is itself due after downtime,
-    // so look again until nothing new turns up.
-    let mut handled = Vec::<i32>::new();
-    while handled.len() < limit {
-        let due = client
-            .query(
-                &format!(
-                    "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
-                     WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
-                       AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
-                       AND q.id <> ALL($2)
-                       AND NOT universe_is_held(p.universe_id)
-                     ORDER BY {due_at}, q.id
-                     LIMIT $1",
-                    source = kind.source(),
-                    due_at = kind.due_at(),
-                ),
-                &[&((limit - handled.len()) as i64), &handled],
-            )
-            .await
-            .map_err(|error| describe_db_error(&error))?;
-        if due.is_empty() {
-            break;
-        }
-        for row in due {
-            let key = OrderKey::from_row(kind, &row);
-            handled.push(key.id);
-            let settled = match settle_order(client, key, row.get("found_at")).await {
-                Ok(settled) => settled,
-                Err(GameplayWriteError::Retryable(reason)) => {
-                    // Someone else held the site. The next pass tries again.
-                    tracing::warn!(
-                        queue = kind.table(),
-                        order_id = key.id,
-                        reason,
-                        "a due order waits for the next pass"
-                    );
-                    Settled::Nothing
-                }
-                Err(error) => {
-                    let failed = recover_order(client, key, &describe(error)).await;
-                    if client.is_closed() {
-                        return Err("the database connection was lost".to_string());
-                    }
-                    failed.unwrap_or_else(|error| {
-                        tracing::error!(
-                            queue = kind.table(),
-                            order_id = key.id,
-                            error = %describe(error),
-                            "a failing order could not be recorded"
-                        );
-                        Settled::Nothing
-                    })
-                }
-            };
-            match settled {
-                Settled::Nothing | Settled::Progress => {}
-                Settled::Failed => result.failed += 1,
-                Settled::Completed(completion) => {
-                    match kind {
-                        GameplayCompletionKind::Building => result.buildings += 1,
-                        GameplayCompletionKind::Research => result.research += 1,
-                        GameplayCompletionKind::Shipyard => result.ships += 1,
-                    }
-                    result.completions.push(completion);
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Apply one order that was due at `found_at` in a transaction of its own.
@@ -1307,7 +1352,9 @@ async fn start_next_units(
         .map_err(map_write_db_error)
 }
 
-/// Waiting orders whose active order ended outside this module.
+/// Waiting orders whose active order ended outside this module. Planets and moons
+/// are asked for apart, because each has an index of its active orders. One
+/// question for both compared every order with every other.
 async fn start_stranded_orders(client: &mut Client, limit: usize) -> DbResult<()> {
     let stranded = |kind: GameplayCompletionKind| {
         format!(
@@ -1319,8 +1366,14 @@ async fn start_stranded_orders(client: &mut Client, limit: usize) -> DbResult<()
                AND NOT universe_is_held(p.universe_id)
                AND NOT EXISTS (
                      SELECT 1 FROM {table} active
-                     WHERE active.location_type = q.location_type
-                       AND (active.planet_id = q.planet_id OR active.moon_id = q.moon_id)
+                     WHERE active.location_type = 'planet' AND q.location_type = 'planet'
+                       AND active.planet_id = q.planet_id
+                       AND active.status IN ('queued', 'processing')
+                   )
+               AND NOT EXISTS (
+                     SELECT 1 FROM {table} active
+                     WHERE active.location_type = 'moon' AND q.location_type = 'moon'
+                       AND active.moon_id = q.moon_id
                        AND active.status IN ('queued', 'processing')
                    )",
             source = kind.source(),

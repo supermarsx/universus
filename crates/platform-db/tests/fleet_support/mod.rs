@@ -10,6 +10,7 @@ use platform_db::{
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
 
+#[derive(Clone)]
 pub struct Player {
     pub id: String,
     pub user_id: i32,
@@ -119,6 +120,20 @@ impl World {
             attacker,
             defender,
             outsider,
+        }
+    }
+
+    /// The same world in a database of its own. Connections to this one end.
+    pub async fn copy(&self) -> Self {
+        let db = self.db.copy().await;
+        Self {
+            client: db.client().await,
+            database: db.database(),
+            db,
+            universe_id: self.universe_id,
+            attacker: self.attacker.clone(),
+            defender: self.defender.clone(),
+            outsider: self.outsider.clone(),
         }
     }
 

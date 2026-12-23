@@ -1,7 +1,6 @@
 //! Mission timeline events and player notifications.
 
 use tokio_postgres::types::Json;
-use tokio_postgres::Transaction;
 
 use game_fleet::Coordinates;
 
@@ -9,6 +8,7 @@ use super::types::{
     db_error_text, map_fleet_db_error, mission_target_json, position_json, ClaimedMission,
     FleetWriteError,
 };
+use crate::cached::{Cached, Transaction};
 use crate::{notify, DbResult, NotificationInput, NotifyError};
 
 #[allow(clippy::too_many_arguments)]

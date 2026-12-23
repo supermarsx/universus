@@ -82,6 +82,22 @@ pub struct Game {
     answers: Mutex<HashMap<String, i64>>,
 }
 
+/// The innermost reason, which names what the system said.
+fn lost(error: &reqwest::Error) -> Value {
+    let mut reason: &dyn std::error::Error = error;
+    while let Some(source) = reason.source() {
+        reason = source;
+    }
+    let when = if error.is_connect() {
+        "connecting"
+    } else if error.is_timeout() {
+        "waiting too long"
+    } else {
+        "under way"
+    };
+    json!({ "error": format!("{when}: {reason}") })
+}
+
 impl Game {
     pub fn new(
         people: Vec<Person>,
@@ -179,12 +195,16 @@ impl Game {
         );
         for (kind, path, body) in renewal.into_iter().chain([sign_in]) {
             let started = Instant::now();
-            let Ok(answer) = self
+            let answer = match self
                 .request(who, None, &Method::POST, path, Some(&body))
                 .await
-            else {
-                self.measured.note(kind, 0, started.elapsed(), &Value::Null);
-                return None;
+            {
+                Ok(answer) => answer,
+                Err(error) => {
+                    self.measured
+                        .note(kind, 0, started.elapsed(), &lost(&error));
+                    return None;
+                }
             };
             let status = answer.status().as_u16();
             let header = |name: &str| {
@@ -230,17 +250,29 @@ impl Game {
             status: 0,
             body: Value::Null,
         };
-        if let Ok(response) = self.request(who, Some(&token), &method, path, body).await {
-            let status = response.status().as_u16();
-            if let Ok(text) = response.text().await {
-                answer = Answer {
-                    status,
-                    body: serde_json::from_str(&text).unwrap_or_default(),
-                };
+        let mut reason = Value::Null;
+        match self.request(who, Some(&token), &method, path, body).await {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                match response.text().await {
+                    Ok(text) => {
+                        answer = Answer {
+                            status,
+                            body: serde_json::from_str(&text).unwrap_or_default(),
+                        };
+                    }
+                    Err(error) => reason = lost(&error),
+                }
             }
+            Err(error) => reason = lost(&error),
         }
+        let noted = if answer.status == 0 {
+            &reason
+        } else {
+            &answer.body
+        };
         self.measured
-            .note(kind, answer.status, started.elapsed(), &answer.body);
+            .note(kind, answer.status, started.elapsed(), noted);
         if answer.status == 401 {
             *self.sessions[who].lock().await = None;
         }

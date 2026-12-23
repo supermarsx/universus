@@ -941,7 +941,9 @@ async fn a_restart_and_two_schedulers_deliver_once() {
             .claim_due_fleet_missions("dead-worker", 3, 30)
             .await
             .unwrap();
-        assert_eq!(taken.len(), 3, "{phase}");
+        // The eight fleets fly to two places, and each place gives one at a time
+        // (FLT-027).
+        assert_eq!(taken.len(), 2, "{phase}");
         world
             .client
             .execute(
