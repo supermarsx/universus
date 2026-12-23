@@ -6,7 +6,6 @@ use app_planet_worker::{
     status_router, write_base_set, PlanetWorker, WorkerSettings, SERVICE_NAME,
 };
 use platform_db::Database;
-use tokio::sync::watch;
 
 const DEFAULT_PORT: u16 = 3011;
 
@@ -50,12 +49,11 @@ async fn run() -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .serve(status_router(worker.clone()).into_make_service());
     tokio::spawn(server);
-    let (stop, stopped) = watch::channel(false);
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        let _ = stop.send(true);
-    });
-    let result = worker.run(stopped).await;
+    let work = worker.run(platform_observability::stopping());
+    // A database that does not answer cannot get the picture back.
+    let result = platform_observability::finish_within(platform_observability::IN_HAND, work)
+        .await
+        .unwrap_or(Ok(()));
     if let Err(error) = &result {
         tracing::error!(%error, "planet worker stopped");
     }
@@ -84,18 +82,4 @@ fn port_from_env(name: &str, default: u16) -> Result<u16, String> {
             .map_err(|_| format!("{name} must be a port number")),
         _ => Ok(default),
     }
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = terminate.recv() => return,
-                _ = tokio::signal::ctrl_c() => return,
-            }
-        }
-    }
-    let _ = tokio::signal::ctrl_c().await;
 }

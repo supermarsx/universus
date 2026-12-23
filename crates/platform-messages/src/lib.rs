@@ -20,7 +20,7 @@ pub use dispatcher::{
 };
 pub use email::{write_email, write_unsubscribe_page, EmailText, UnsubscribePage};
 pub use service::{
-    dispatchers, number, run_dispatchers, secret, setting, shutdown_signal, token_authority,
+    dispatchers, number, run_dispatchers, secret, serve_while_sending, setting, token_authority,
     Health, ShardDispatchers,
 };
 pub use signatures::{form_signature_is_valid, report_signature_is_valid};

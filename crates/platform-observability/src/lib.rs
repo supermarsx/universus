@@ -11,11 +11,15 @@ pub mod metrics;
 mod monitor;
 mod redact;
 pub mod rest;
+mod stop;
 pub mod work;
 
 pub use logs::init;
 pub use metrics::Figure;
-pub use monitor::{asked_to_stop, Monitor, Readiness};
+pub use monitor::{Monitor, Readiness};
+pub use stop::{
+    asked_to_stop, finish_within, is_stopping, last_answers, stopping, until_stopped, IN_HAND,
+};
 
 use platform_consensus::LeaseCoordinator;
 

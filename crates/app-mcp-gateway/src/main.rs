@@ -107,8 +107,9 @@ async fn serve(server: Server, game: Arc<Game>, port: u16, names: Names) {
     let app = router(server, game, names)
         .layer(axum_08::middleware::from_fn(observe))
         .into_make_service_with_connect_info::<SocketAddr>();
-    axum_08::serve(listener, app)
-        .with_graceful_shutdown(platform_observability::asked_to_stop())
+    let server = axum_08::serve(listener, app)
+        .with_graceful_shutdown(platform_observability::asked_to_stop());
+    platform_observability::until_stopped(server)
         .await
         .expect("server failed");
 }

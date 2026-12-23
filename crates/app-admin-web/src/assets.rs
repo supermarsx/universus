@@ -43,6 +43,11 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
     packed.collect()
 });
 
+/// Packs the files, so that the first visitor does not wait for it.
+pub(crate) fn prepare() {
+    LazyLock::force(&FILES);
+}
+
 pub(crate) fn serve(name: &str, asked: &HeaderMap) -> Response {
     match FILES.iter().find(|(known, _)| *known == name) {
         Some((_, file)) => file.answer(asked),

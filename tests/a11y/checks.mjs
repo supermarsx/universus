@@ -31,16 +31,17 @@ export async function useAxe(page) {
   if (!await page.js('typeof axe==="object"')) await page.cdp('Runtime.evaluate', { expression: fs.readFileSync(AXE, 'utf8') });
 }
 
-const NAMES = "r=>r.violations.map(v=>v.id+': '+v.nodes.slice(0,4).map(n=>n.target.join(' ')+' '+(n.any[0]?.message||n.failureSummary||'').slice(0,200)).join(' | '))";
+const NAMES = "r=>r.violations.map(v=>v.id+': '+v.nodes.slice(0,4).map(n=>n.target.join(' ')+' '+(n.any[0]?.message||n.failureSummary||'').slice(0,200)+(n.any[0]?.relatedNodes||[]).slice(0,2).map(o=>' <- '+o.target.join(' ')).join('')).join(' | '))";
 /**
  * All rules, and the one for the size of targets that axe leaves out unless
  * asked. The window is as high as the page meanwhile: what a fixed bar covers
- * at one place of scrolling is no small target.
+ * at one place of scrolling is no small target. A long rail grows with the
+ * window, so the page can still scroll then and starts from its top.
  */
 export async function axe(page, [width, height, mobile]) {
   await useAxe(page);
   const tall = await page.js("document.querySelector('dialog[open]')?0:Math.min(12000,document.documentElement.scrollHeight)");
-  if (tall > height) { await page.size(width, tall, mobile); await sleep(80); }
+  if (tall > height) { await page.size(width, tall, mobile); await page.js("(scrollTo({top:0,behavior:'instant'}),1)"); await sleep(80); }
   const found = await page.js(`axe.run(document,{resultTypes:['violations'],rules:{'target-size':{enabled:true}}}).then(${NAMES})`);
   if (tall > height) await page.size(width, height, mobile);
   return found;

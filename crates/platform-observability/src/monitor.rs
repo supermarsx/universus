@@ -19,6 +19,7 @@ use axum::{Json, Router};
 use tokio::sync::Mutex;
 
 use crate::metrics::{render, Figure, Gauge};
+use crate::stop::is_stopping;
 use crate::work::stopped_loops;
 
 static UP: Gauge = Gauge::new(
@@ -43,8 +44,6 @@ static MONITOR: OnceLock<Arc<Monitor>> = OnceLock::new();
 const LIMIT: Duration = Duration::from_secs(3);
 /// Many may ask; the dependencies are asked once a second at most.
 const KEEP: Duration = Duration::from_secs(1);
-/// Longer than a load balancer needs to notice that `/health` fails.
-const DRAIN: Duration = Duration::from_secs(5);
 
 type Answer<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Ask<T> = Box<dyn Fn() -> Answer<T> + Send + Sync>;
@@ -194,7 +193,7 @@ impl Monitor {
             }
             readiness.missing.push(name);
         }
-        if STOPPING.load(Ordering::Acquire) {
+        if is_stopping() {
             readiness.missing.push("stopping".to_string());
         }
         READY.set(&[], f64::from(u8::from(readiness.is_ready())));
@@ -299,42 +298,9 @@ fn meant_for_another(query: Option<&str>, own: &str) -> bool {
     wanted.is_some_and(|wanted| bare(wanted) != bare(own))
 }
 
-static STOPPING: AtomicBool = AtomicBool::new(false);
-
-/// Ends when the service was told to stop and may close its port. In between
-/// `/health` and `/ready` fail, so that a load balancer sends new requests elsewhere while
-/// the old ones are still answered. Docker must allow more than this before it
-/// kills (`stop_grace_period`).
-pub async fn asked_to_stop() {
-    termination().await;
-    tracing::info!("told to stop");
-    STOPPING.store(true, Ordering::Release);
-    tokio::time::sleep(DRAIN).await;
-}
-
-#[cfg(unix)]
-async fn termination() {
-    use tokio::signal::unix::{signal, SignalKind};
-    match signal(SignalKind::terminate()) {
-        Ok(mut signal) => {
-            signal.recv().await;
-        }
-        Err(error) => {
-            tracing::error!(%error, "the signal to stop cannot be received");
-            std::future::pending::<()>().await;
-        }
-    }
-}
-
-/// Ctrl-C ends the process at once, as ever.
-#[cfg(not(unix))]
-async fn termination() {
-    std::future::pending::<()>().await;
-}
-
 /// The answer of `/health` if a load balancer should send nobody here.
 pub(crate) async fn unfit() -> Option<Readiness> {
-    if STOPPING.load(Ordering::Acquire) {
+    if is_stopping() {
         return Some(Readiness {
             missing: vec!["stopping".to_string()],
             impaired: Vec::new(),

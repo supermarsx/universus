@@ -53,6 +53,9 @@ scrape_configs:
       - targets: ['rust-planet-worker:3011']
   # Backups of every database server; rules in backup-alerts.yml.
   - job_name: backup
+    # Its small web server names no content type, and Prometheus 3 then refuses
+    # the answer unless it is told what to expect.
+    fallback_scrape_protocol: PrometheusText0.0.4
     static_configs:
       - targets: ['backup:9187']
   # The disk that holds the data.

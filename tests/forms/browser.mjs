@@ -143,7 +143,9 @@ async function walk(page, target) {
   check(`${name}: every button to send is off`, await page.js(`${FORMS}.every((form)=>[...form.querySelectorAll('button')].filter((node)=>node.type==='submit').every((node)=>node.disabled))`));
   const count = await typeAndSend(page);
   await holdsStill(page, `${name}, script late`, address, count);
-  check(`${name}: a script that is a little late is not mentioned`, !await page.js(shown(HINT)));
+  // Typing can take longer than the hint waits. Its own clock says whether it is due.
+  const hint = await page.js(`(()=>{const node=${HINT};const run=node.getAnimations()[0];return {waits:run?.effect.getTiming().delay,passed:run?.currentTime,shown:${shown('node')},styles:document.styleSheets.length,files:performance.getEntriesByType('resource').map((file)=>[file.name.split('/').pop(),Math.round(file.startTime),Math.round(file.responseEnd)])}})()`);
+  check(`${name}: a script that is a little late is not mentioned`, hint.waits >= 4000 && hint.shown === (hint.passed >= hint.waits), hint);
   // Somebody is in the last field while the script starts.
   const place = "document.activeElement?.id||''";
   const before = await page.js(place);

@@ -763,7 +763,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SEC-006 | `db/schema_contract::arc_006_every_statement_prepares_against_the_migrated_schema`, `crates/app-api-gateway/src/routes/auth.rs::validates_username_and_email_boundaries` (part) |
 | SEC-007 | `gw/rate_limits::a_body_has_at_most_one_mebibyte` |
 | SEC-008 | `gw/rate_limits::two_processes_share_thirty_launches_an_hour` |
-| SEC-009 | `gw/rate_limits::only_launches_that_happened_count`, `db/fleet_rules::espionage_launches_are_limited_per_minute_and_per_target` |
+| SEC-009 | `gw/rate_limits::only_launches_that_happened_count`, `gw/rate_limits::sec_009_looking_at_prices_uses_up_no_changes`, `db/fleet_rules::espionage_launches_are_limited_per_minute_and_per_target` |
 | SEC-010 | `crates/platform-policy/tests/redis.rs::an_outage_neither_lifts_the_limit_nor_stops_the_game` |
 | SEC-011 | `crates/platform-auth/tests/deployment_contract.rs::identity_secrets_are_required_and_only_the_site_may_name_clients` |
 | SEC-012 | By hand: the published ports were read in `docker-compose.yml` |
@@ -773,7 +773,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | WRK-002 | `adm/deliveries::staff_see_dead_messages_and_queue_each_again_once` (part) |
 | WRK-003 | `sch/two_shards::fleets_are_on_time_beside_a_dead_shard_a_hanging_job_and_a_scan` |
 | WRK-004 | `crates/app-api-gateway/tests/authorization_matrix.rs::every_route_enforces_the_complete_actor_matrix` |
-| WRK-005 | By hand: the shutdown of the workers was read |
+| WRK-005 | On Unix, one for each service: `sch/stop::wrk_005_the_job_in_hand_is_finished_and_no_other_is_begun`, `sch/stop::wrk_005_a_job_that_takes_too_long_is_left_to_the_next_scheduler`, `gw/stop::wrk_005_a_request_under_way_gets_its_answer`, `adm/stop::wrk_005_a_request_under_way_gets_its_answer`, `mcp/stop::wrk_005_a_request_under_way_gets_its_answer`, `mail/stop::wrk_005_a_message_under_way_is_recorded_and_not_sent_again`, `pics/stop::wrk_005_a_picture_in_hand_is_given_back_at_once`, `priv/stop::wrk_005_the_request_in_hand_is_carried_out`, `shard/stop::wrk_005_work_that_can_be_broken_off_does_not_hold_it_up`, `bots/stop::wrk_005_the_turns_under_way_are_finished`, `pages/stop::wrk_005_a_request_under_way_gets_its_answer`, `crates/app-bot-worker/tests/stop.rs::wrk_005_the_turns_under_way_are_finished_and_no_others_begun`; the other services have a `stop` test of the same kind |
 | WRK-006 | `db/monitoring::ops_003_figures_count_what_is_late_and_stop_when_it_is_done` (part: not under load) |
 | WRK-007 | `observability-service/tests/alerts.test.yml` |
 | OPS-001 | By hand: someone follows the readme on a clean machine; done on 2026-12-23 |

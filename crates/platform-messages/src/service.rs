@@ -1,6 +1,7 @@
 //! What the email and the SMS service have in common around the dispatcher.
 
 use std::collections::BTreeMap;
+use std::future::IntoFuture;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use platform_db::{
 };
 use serde::Serialize;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::dispatcher::ChannelReport;
@@ -107,18 +109,29 @@ fn dispatch_actor(
     Ok(actor)
 }
 
-/// Becomes true when the service is asked to stop.
-pub fn shutdown_signal() -> watch::Receiver<bool> {
-    let (sender, receiver) = watch::channel(false);
-    tokio::spawn(async move {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "the stop signal cannot be received");
-            // Without it the process runs until it is killed.
-            std::future::pending::<()>().await;
+/// Ends when the service was told to stop and all messages in hand are sent and
+/// recorded, however long a provider takes. Connections on which nobody asks
+/// anything do not hold it up.
+pub async fn serve_while_sending<E: std::fmt::Display>(
+    server: impl IntoFuture<Output = Result<(), E>>,
+    mut sending: JoinHandle<()>,
+) -> Result<(), String> {
+    let server = server.into_future();
+    tokio::pin!(server);
+    tokio::select! {
+        ended = &mut server => {
+            ended.map_err(|error| error.to_string())?;
+            sending.await.map_err(|error| error.to_string())
         }
-        let _ = sender.send(true);
-    });
-    receiver
+        sent = &mut sending => {
+            sent.map_err(|error| error.to_string())?;
+            tokio::select! {
+                biased;
+                ended = server => ended.map_err(|error| error.to_string()),
+                () = platform_observability::last_answers() => Ok(()),
+            }
+        }
+    }
 }
 
 /// One dispatcher for every shard, by shard. Each has a queue, slots and a

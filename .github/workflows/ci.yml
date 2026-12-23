@@ -8,12 +8,15 @@ on:
   # New advisories appear without any change here. Only the job `dependencies` runs.
   schedule:
     - cron: "23 5 * * *"
+  # By hand. Only the job `final-journey` runs.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A start by hand does not cancel the run of a push, nor the other way round.
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-by-hand' || '' }}
   cancel-in-progress: true
 
 # rust-toolchain.toml selects the compiler: rustup, which the runners ship,
@@ -21,6 +24,7 @@ concurrency:
 jobs:
   # No other job waits for this one: an advisory of today is not a fault of the change.
   dependencies:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +45,7 @@ jobs:
           node scripts/check-dependencies.mjs
 
   checks:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +89,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,7 +114,7 @@ jobs:
   # Every page of both sites in every theme and size (A11-015, A11-016). There
   # is no way to leave a page out: whatever cannot be looked at fails.
   accessibility:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -143,7 +147,7 @@ jobs:
         run: AXE="$RUNNER_TEMP/package/axe.min.js" cargo run --locked -p app-admin-web --example admin-configuration
 
   migrations:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -185,7 +189,7 @@ jobs:
   # When the alerts fire, and whether Compose accepts the files for two containers
   # of every service.
   operations:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,7 +212,7 @@ jobs:
   # Builds every image and runs them all. One job, because the images share one
   # compile, which separate jobs would each repeat.
   images-and-compose:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
       COMPOSE_FILE: docker-compose.yml:docker-compose.local.yml
@@ -260,3 +264,26 @@ jobs:
       - name: Remove the stack
         if: always()
         run: docker compose down -v
+
+  # The whole journey of specification/test-scenarios.md, section 2, twice from
+  # nothing (TST-007, REL-003). It takes too long for every push: "Run workflow".
+  final-journey:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      # Makes its own secrets, imitates every provider and removes what it made.
+      - name: The final journey, twice
+        env:
+          CHROME: /usr/bin/google-chrome
+          E2E_WORK: ${{ runner.temp }}/e2e
+        run: node tests/e2e/run.mjs --runs 2

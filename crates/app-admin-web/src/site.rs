@@ -127,6 +127,7 @@ impl AdminSite {
     /// Needs a running Tokio runtime: it keeps the digest of the address up to
     /// date in the background.
     pub fn new(config: AdminSiteConfig) -> Self {
+        crate::assets::prepare();
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())

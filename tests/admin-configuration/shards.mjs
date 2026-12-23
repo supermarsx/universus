@@ -74,7 +74,7 @@ const name = `Wander ${RUN}`;
 await show('universes?tab=list');
 await page.press('Create universe', 'main');
 await dialogOpen();
-for (const [field, value] of Object.entries({ name, speed: '1', registrationOpen: true })) await page.set(`#edit-${field}`, value);
+for (const [field, value] of Object.entries({ name, speed: '1', registrationOpen: true, shardId: 'shard-2' })) await page.set(`#edit-${field}`, value);
 await page.click('dialog [data-edit] button[type=submit]');
 await page.until("!document.querySelector('dialog [data-review]').hidden");
 await save();

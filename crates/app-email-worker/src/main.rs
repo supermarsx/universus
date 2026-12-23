@@ -97,7 +97,7 @@ async fn run() -> Result<(), String> {
             settings.clone(),
         )
     });
-    let mut stop = platform_messages::shutdown_signal();
+    let mut stop = platform_observability::stopping();
     shards.monitor().start()?;
     let sending = {
         let (shards, dispatchers, stop) = (shards.clone(), Arc::clone(&dispatchers), stop.clone());
@@ -110,13 +110,11 @@ async fn run() -> Result<(), String> {
             async move { Health::check(SERVICE_NAME, &shards, &dispatchers, staleness).await }
         }),
     );
-    axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))
+    let server = axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))
         .map_err(|error| format!("port {port}: {error}"))?
         .serve(health.into_make_service())
         .with_graceful_shutdown(async move {
             let _ = stop.wait_for(|stopping| *stopping).await;
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    sending.await.map_err(|error| error.to_string())
+        });
+    platform_messages::serve_while_sending(server, sending).await
 }
