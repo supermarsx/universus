@@ -90,6 +90,11 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     files
 });
 
+/// Packs the files, so that the first visitor does not wait for it.
+pub(crate) fn prepare() {
+    LazyLock::force(&FILES);
+}
+
 /// Address of an embedded file, by its plain name.
 pub(crate) fn url(name: &str) -> &'static str {
     FILES

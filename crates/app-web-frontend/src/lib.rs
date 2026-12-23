@@ -334,6 +334,7 @@ pub async fn serve() {
         .expect("invalid authentication runtime configuration");
     monitor(&state).start().expect("invalid METRICS_PORT");
     layout::check_settings();
+    static_files::prepare();
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let site = platform_observability::http::observe(build_router_with_state(state));
