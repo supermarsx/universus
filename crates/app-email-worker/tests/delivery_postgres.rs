@@ -268,7 +268,11 @@ async fn a_receipt_needs_no_consent_but_other_purchase_notices_do() {
     email.run_once().await;
     let mails = mail.mails_to("alice@example.test");
     assert_eq!(mails.len(), 1);
-    assert!(mails[0].text.contains("4.99 EUR") && mails[0].text.contains("500 Dark Matter"));
+    let text = &mails[0].text;
+    assert!(
+        text.contains("4.99\u{a0}EUR") && text.contains("500 Dark Matter"),
+        "{text}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -324,7 +328,7 @@ async fn a_flood_of_notices_becomes_one_message() {
     }
     let mails = mail.mails_to("alice@example.test");
     assert_eq!(mails.len(), 1, "{:?}", states(&site, user_id).await);
-    assert_eq!(mails[0].subject(), "12 new notices");
+    assert_eq!(mails[0].subject(), "12 new notifications");
     // The next one waits until the minute is over.
     database
         .create_notification(&attack(user_id))
@@ -1022,17 +1026,20 @@ async fn an_unverified_player_is_warned_once_before_the_limit() {
 
     let warning = mail.wait("soon@example.test", 1).await;
     assert_eq!(warning.subject(), "Confirm your email address soon");
-    let due: String = site
+    // The mail writes the time as its language does, the server in its own way.
+    let limit = site
         .sql
         .query_one(
-            "SELECT to_char(verification_due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC'
-             FROM users WHERE id = $1",
+            "SELECT to_char(due, 'FMMonth FMDD, YYYY, HH24:MI') || ' UTC',
+                    to_char(due, 'YYYY-MM-DD HH24:MI') || ' UTC'
+             FROM (SELECT verification_due_at AT TIME ZONE 'UTC' AS due
+                   FROM users WHERE id = $1) AS player",
             &[&ids[0]],
         )
         .await
-        .unwrap()
-        .get(0);
-    assert!(warning.text.contains(&due), "{}", warning.text);
+        .unwrap();
+    let (in_mail, due): (String, String) = (limit.get(0), limit.get(1));
+    assert!(warning.text.contains(&in_mail), "{}", warning.text);
     assert_eq!(
         warning.link(&site.url),
         format!("{}/account/email", site.url)

@@ -71,6 +71,31 @@ test('a notice of an order says what was finished and where', () => {
   assert.equal(noticeAddress({ type: 'building_complete', metadata: { event: 'building_complete', moonId: 4 } }), '/moons');
 });
 
+test('a notice says what happened in the language of the player', () => {
+  const names = {
+    buildingName: (key) => texts[`gameplay.building.${key}`], unitName: (key) => texts[`gameplay.unit.${key}`], amountsText: JSON.stringify, resourceName: String,
+    signed: (value) => (value > 0 ? `+${value}` : String(value)), listFormat: { format: (list) => list.join(', ') }, formatDateTime: (value) => `day ${value}`
+  };
+  const { noticeText, noticeTitle } = functions(['social/shared.js', 'social/market.js', 'social/alliance.js', 'commerce/shared.js', 'social/notifications.js'], ['noticeText', 'noticeTitle'], names);
+  const told = (metadata, type = 'x') => noticeText({ type, message: 'Server', title: 'Title', metadata });
+  assert.equal(told({ event: 'war_declared', tag: 'ABC', facts: {} }), 'Your alliance is now at war with [ABC].');
+  assert.equal(told({ event: 'war_ended', tag: 'ABC', facts: { result: 'won' } }), 'Your alliance won.');
+  assert.equal(told({ event: 'rank_changed', tag: 'ABC', facts: { rank: 'officer' } }), 'Your rank in [ABC] is now Officer.');
+  assert.equal(told({ event: 'resources_adjusted', facts: { metal: 5, crystal: -3, deuterium: 0, reason: 'Fault' } }), '+5 metal, -3 crystal. Reason: Fault');
+  assert.equal(told({ event: 'planet_moved', facts: { from: { galaxy: 1, system: 2, position: 3 }, to: { galaxy: 1, system: 2, position: 4 }, reason: 'Fault' } }), 'From [1:2:3] to [1:2:4]. Reason: Fault');
+  assert.equal(told({ event: 'building_adjusted', facts: { building: 'metal_mine', from: 4, to: 0, reason: 'Fault' } }), 'Metal mine: level 0 instead of 4. Reason: Fault');
+  assert.equal(told({ event: 'report_decided', facts: { actionTaken: false } }), 'Thank you. We found no breach of the rules.');
+  assert.equal(told({ event: 'order_changed', status: 'refunded' }), texts['commerce.order_about.refunded']);
+  assert.equal(told({ event: 'expedition_result', outcome: 'resources', metal: 7, target: { galaxy: 1, system: 2, position: 16 } }), 'The expedition found 7 metal.');
+  assert.equal(told({ fromUserId: 3 }, 'private_message'), 'A player wrote to you.');
+  assert.match(told({ darkMatter: 500, amount: '2.99', currency: 'USD', item: 'x' }, 'purchase_receipt'), /500.* for \$2\.99/);
+  assert.equal(noticeTitle({ type: 'private_message', title: 'Title', metadata: {} }), 'New message');
+  // Older notices lack the facts, and unknown ones have no text.
+  assert.equal(told({ event: 'war_declared' }), 'Server');
+  assert.equal(told({ event: 'something_new' }), 'Server');
+  assert.equal(told({ event: 'war_ended', facts: {} }), 'Server');
+});
+
 test('the mark of a computer player becomes a chip, and names stay text', () => {
   const { playerName, markBots } = functions(['components.js'], ['playerName', 'markBots'], { $: () => null, $$: () => [], apiPrefix: '' });
   assert.match(playerName('Zed [BOT]'), /^<bdi>Zed<\/bdi> <span class="bot-chip"/);

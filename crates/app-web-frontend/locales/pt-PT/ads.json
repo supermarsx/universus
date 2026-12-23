@@ -1,1 +1,27 @@
-{}
+{
+  "ads.label": "Publicidade",
+  "ads.choices": "Opções de publicidade",
+  "ads.question": "Pode aparecer aqui publicidade de outras empresas?",
+  "ads.skip": "Saltar esta publicidade",
+  "ads.frame": "Publicidade de {network}",
+  "ads.new_tab": "Abre num novo separador.",
+  "ads.why": "A publicidade é escolhida pela página em que estás e pelo teu idioma, nunca pelo que fazes ou por quem és. Um contador que evita que alguns anúncios se repitam demasiado é apagado no fim do dia.",
+  "ads.remove": "Jogar sem publicidade",
+  "ads.consent.what": "Para mostrar estes anúncios, o teu navegador contacta as empresas abaixo. Elas ficam a conhecer o teu endereço de Internet e o tipo de navegador que usas, e podem guardar um cookie. Não lhes enviamos nada sobre ti nem sobre o teu jogo.",
+  "ads.consent.where": "Podes mudar a tua resposta em qualquer altura, aqui ou na página de privacidade da tua conta. O jogo é igual, seja qual for a tua escolha.",
+  "ads.consent.companies": "Empresas",
+  "ads.consent.no_companies": "De momento, nenhuma empresa mostra publicidade aqui. Se isso mudar, voltamos a perguntar-te.",
+  "ads.consent.company": "{name} ({hosts})",
+  "ads.consent.privacy": "Aviso de privacidade",
+  "ads.consent.refuse": "Não permitir",
+  "ads.consent.allow": "Permitir, tenho {age} anos ou mais",
+  "ads.consent.withdraw": "Deixar de permitir",
+  "ads.consent.none": "Ainda não respondeste, por isso estes anúncios não são mostrados.",
+  "ads.consent.granted": "Permites estes anúncios desde {date}.",
+  "ads.consent.refused": "Não permitiste estes anúncios. Não são mostrados.",
+  "ads.consent.off": "De momento, o Universus não mostra publicidade de outras empresas.",
+  "ads.consent.ad_free": "Jogas sem publicidade.",
+  "ads.consent.saved_allowed": "Guardado. A partir da próxima página pode aparecer publicidade de outras empresas.",
+  "ads.consent.saved_refused": "Guardado. O teu navegador deixa de contactar estas empresas.",
+  "ads.consent.changed": "A lista de empresas mudou. Lê-a de novo, por favor."
+}

@@ -403,7 +403,7 @@
       submitForm(form, t('public.register.progress'), async () => {
         if (!await offered) return;
         if (!await terms.ready()) return feedback(form, '');
-        const body = { username: username.value, email: email.value, ...terms.answer() };
+        const body = { username: username.value, email: email.value, language, ...terms.answer() };
         if (!withProvider) body.password = password.value;
         if (universe.value) body.universeId = Number(universe.value);
         try {
@@ -526,7 +526,7 @@
     async function show() {
       const answer = await captureApi('/api/auth/conditions');
       if (!answer.ok) {
-        lead.textContent = answer.code === 'unauthorized' ? t('public.conditions.sign_in') : answer.error;
+        lead.textContent = answer.code === 'session_over' ? t('public.conditions.sign_in') : answer.error;
         return;
       }
       const { termsRequired, verificationRequired } = answer.value;

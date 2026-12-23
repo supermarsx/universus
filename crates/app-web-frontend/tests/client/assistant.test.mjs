@@ -37,6 +37,7 @@ async function open({ request = 'client_id=x', asked = ASKED, approve = () => ({
     confirmPassword: async () => { seen.proofs += 1; return proof; },
     confirmAction: async () => true,
     openProvider: async (...values) => { seen.provider = values; },
+    assistantScope: (_, description) => description,
     api: async (path, { body } = {}) => {
       if (path === '/api/mcp/oauth/check') { assert.deepEqual(body, { request }); return asked; }
       if (path === '/api/auth/oauth/links') return links;

@@ -375,6 +375,27 @@ async fn tell(
     recipients: &[i32],
     notice: &Notice<'_>,
 ) -> AllianceResult<()> {
+    tell_with(transaction, recipients, notice, serde_json::json!({})).await
+}
+
+/// Like [`tell`], with more facts for the translated text. Never the name of a
+/// player: it would outlive the erasure of the account.
+async fn tell_with(
+    transaction: &Transaction<'_>,
+    recipients: &[i32],
+    notice: &Notice<'_>,
+    facts: serde_json::Value,
+) -> AllianceResult<()> {
+    if recipients.is_empty() {
+        return Ok(());
+    }
+    let tag: Option<String> = transaction
+        .query_opt(
+            "SELECT tag FROM alliances WHERE id = $1",
+            &[&notice.alliance_id],
+        )
+        .await?
+        .map(|row| row.get("tag"));
     for user_id in recipients {
         // A player who switched the type off is not an error.
         notify(
@@ -383,7 +404,9 @@ async fn tell(
                 reference: Some(("alliance", notice.alliance_id)),
                 metadata: Some(serde_json::json!({
                     "event": notice.event,
-                    "allianceId": notice.alliance_id
+                    "allianceId": notice.alliance_id,
+                    "tag": tag,
+                    "facts": facts
                 })),
                 ..NotificationInput::new(*user_id, notice.kind, notice.title, notice.message)
             },

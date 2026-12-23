@@ -36,11 +36,26 @@ test('a banned player reads until when and why', async () => {
   assert.equal(forGood, 'This account is banned for good. Reason: Two accounts');
 });
 
+test('a reason of the game itself comes from the texts, for every rule', async () => {
+  const rules = readFileSync(new URL('../../../game-antiabuse/src/rules.rs', import.meta.url), 'utf8');
+  const reasons = [...new Set([...rules.matchAll(/"(Automatic check: [^"]+)"/g)].map(([, reason]) => reason))];
+  assert.ok(reasons.length >= 11, reasons.join());
+  const key = (reason) => `shell.ban_reason.${reason.slice(17).toLowerCase().replace(/[^a-z]+/g, '_')}`;
+  for (const reason of reasons) assert.equal(texts[key(reason)], reason);
+  const own = key(reasons[0]);
+  const before = texts[own];
+  texts[own] = 'Automatische Prüfung';
+  try {
+    const ban = { success: false, code: 'account_banned', error: 'Banned', startsAtUnix: 1, endsAtUnix: null };
+    assert.match(await told(403, { ...ban, reason: reasons[0] }), /Reason: Automatische Prüfung$/);
+  } finally { texts[own] = before; }
+});
+
 test('a refusal is told in the language of the page, with its facts', async () => {
   const refused = (code, facts, error = 'Server text') => told(409, { success: false, code, error, ...facts });
   assert.equal(await refused('listing_gone'), texts['refusals.listing_gone']);
   const poor = await refused('not_enough_resources_missing', { missing: { metal: 1200, crystal: 5 } });
-  assert.match(poor, /1,200 Metal and 5 Crystal/);
+  assert.match(poor, /1,200 metal and 5 crystal/);
   const needs = await refused('missing_requirements', { missingRequirements: [{ id: 'roboticsFactory', level: 10, currentLevel: 2 }] });
   assert.match(needs, /Robotics Factory.*10.*2/i);
   const merging = await refused('universe_merging', { until: 1900000000, notice: {} });

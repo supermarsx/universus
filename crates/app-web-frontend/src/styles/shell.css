@@ -372,6 +372,9 @@ main { flex: 1; min-width: 0; width: 100%; }
   .deck-tools { padding-inline-end: .35rem; }
   .link-state { min-width: 2.5rem; justify-content: center; }
   .resource-bar { order: 5; flex: 0 0 100%; max-width: none; border-top: 1px solid var(--line); }
+  /* Room for "88,8 Mio." as well as for "88.8M". */
+  .resource { column-gap: .2rem; padding-inline: .3rem; }
+  .resource strong { font-stretch: 75%; }
   .app main:has(> .universe-shut) { background: linear-gradient(transparent 30%, var(--void)), url(static:horizon-small.webp) 62% 0 / auto 23rem no-repeat, var(--void); background-size: 100% 23rem, auto 23rem, auto; background-repeat: no-repeat; }
   .universe-shut { padding-block-start: 17rem; }
   .rail { display: none; }

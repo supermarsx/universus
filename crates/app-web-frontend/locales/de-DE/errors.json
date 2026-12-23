@@ -1,1 +1,10 @@
-{}
+{
+  "errors.not_found.title": "Hier ist nichts",
+  "errors.not_found.text": "Unter {path} gibt es keine Seite.",
+  "errors.unavailable.title": "Wir können deine Anmeldung gerade nicht prüfen",
+  "errors.unavailable.text": "Du bist weiterhin angemeldet. Versuche es gleich noch einmal.",
+  "errors.home": "Zur Startseite",
+  "errors.not_built": "Noch nicht verfügbar",
+  "errors.no_contents": "Diese Seite hat noch keinen Inhalt.",
+  "errors.to_overview": "Zur Übersicht"
+}

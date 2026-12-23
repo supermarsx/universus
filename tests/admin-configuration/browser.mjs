@@ -245,7 +245,7 @@ await part('merge', async () => {
   await dialogOpen();
   await page.press('Cancel merge', 'dialog');
   await sleep(300); await prove();
-  check('merge: cancelled', await page.has('Cancelled'), await page.text());
+  check('merge: cancelled', await page.has('Canceled'), await page.text());
   check('merge: both universes are open again', await one(`SELECT COUNT(*) FROM universes WHERE id IN (1, ${source}) AND landing_until IS NULL`) === '2');
   await soon('merge: the flight is home again', async () => { await overdue(flight); return one(`SELECT status FROM fleets WHERE id = ${flight}`); }, (status) => !['outbound', 'holding', 'returning'].includes(status), 60000, 1000);
   await page.set('#merge-source', source);

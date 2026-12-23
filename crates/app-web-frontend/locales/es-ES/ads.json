@@ -1,1 +1,27 @@
-{}
+{
+  "ads.label": "Publicidad",
+  "ads.choices": "Opciones de publicidad",
+  "ads.question": "¿Puede aparecer aquí publicidad de otras empresas?",
+  "ads.skip": "Saltar esta publicidad",
+  "ads.frame": "Publicidad de {network}",
+  "ads.new_tab": "Se abre en una pestaña nueva.",
+  "ads.why": "La publicidad se elige por la página en la que estás y por tu idioma, nunca por lo que haces ni por quién eres. Un contador que evita que algunos anuncios se repitan demasiado se borra al terminar el día.",
+  "ads.remove": "Jugar sin publicidad",
+  "ads.consent.what": "Para mostrar esta publicidad, tu navegador se conecta con las empresas de la lista. Estas conocen así tu dirección de internet y el tipo de navegador que usas, y pueden guardar una cookie. Nosotros no les enviamos nada sobre ti ni sobre tu partida.",
+  "ads.consent.where": "Puedes cambiar tu respuesta en cualquier momento, aquí o en la página de privacidad de tu cuenta. El juego es el mismo elijas lo que elijas.",
+  "ads.consent.companies": "Empresas",
+  "ads.consent.no_companies": "Ahora mismo ninguna empresa muestra publicidad aquí. Si eso cambia, te lo volveremos a preguntar.",
+  "ads.consent.company": "{name} ({hosts})",
+  "ads.consent.privacy": "Aviso de privacidad",
+  "ads.consent.refuse": "No permitir",
+  "ads.consent.allow": "Permitir, tengo {age} años o más",
+  "ads.consent.withdraw": "Dejar de permitir",
+  "ads.consent.none": "Aún no has respondido, así que esta publicidad no se muestra.",
+  "ads.consent.granted": "Permites esta publicidad desde el {date}.",
+  "ads.consent.refused": "No has permitido esta publicidad. No se muestra.",
+  "ads.consent.off": "Ahora mismo Universus no muestra publicidad de otras empresas.",
+  "ads.consent.ad_free": "Juegas sin publicidad.",
+  "ads.consent.saved_allowed": "Guardado. La publicidad de otras empresas puede aparecer a partir de la próxima página.",
+  "ads.consent.saved_refused": "Guardado. Tu navegador ya no se conecta con estas empresas.",
+  "ads.consent.changed": "La lista de empresas ha cambiado. Vuelve a leerla, por favor."
+}

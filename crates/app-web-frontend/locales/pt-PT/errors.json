@@ -1,1 +1,10 @@
-{}
+{
+  "errors.not_found.title": "Não há nada aqui",
+  "errors.not_found.text": "Não existe nenhuma página em {path}.",
+  "errors.unavailable.title": "Não podemos verificar a tua sessão neste momento",
+  "errors.unavailable.text": "A tua sessão continua iniciada. Tenta de novo daqui a pouco.",
+  "errors.home": "Ir para a página inicial",
+  "errors.not_built": "Ainda não disponível",
+  "errors.no_contents": "Esta página ainda não tem conteúdo.",
+  "errors.to_overview": "Ir para a visão geral"
+}

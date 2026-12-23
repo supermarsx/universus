@@ -1,1 +1,27 @@
-{}
+{
+  "ads.label": "Anzeige",
+  "ads.choices": "Werbeeinstellungen",
+  "ads.question": "Darf hier Werbung anderer Unternehmen erscheinen?",
+  "ads.skip": "Diese Anzeige überspringen",
+  "ads.frame": "Anzeige von {network}",
+  "ads.new_tab": "Öffnet sich in einem neuen Tab.",
+  "ads.why": "Anzeigen werden nach der Seite, auf der du bist, und nach deiner Sprache ausgewählt, nie danach, was du tust oder wer du bist. Ein Zähler, der verhindert, dass sich manche Anzeigen zu oft wiederholen, wird am Ende des Tages gelöscht.",
+  "ads.remove": "Ohne Werbung spielen",
+  "ads.consent.what": "Um diese Anzeigen zu zeigen, nimmt dein Browser Kontakt zu den unten genannten Unternehmen auf. Sie erfahren deine Internetadresse und welche Art von Browser du nutzt, und sie können ein Cookie speichern. Wir senden ihnen nichts über dich oder dein Spiel.",
+  "ads.consent.where": "Du kannst deine Antwort jederzeit ändern, hier oder auf der Datenschutzseite deines Kontos. Das Spiel bleibt gleich, egal wie du dich entscheidest.",
+  "ads.consent.companies": "Unternehmen",
+  "ads.consent.no_companies": "Zurzeit zeigt hier kein Unternehmen Werbung. Wenn sich das ändert, fragen wir dich erneut.",
+  "ads.consent.company": "{name} ({hosts})",
+  "ads.consent.privacy": "Datenschutzhinweise",
+  "ads.consent.refuse": "Nicht erlauben",
+  "ads.consent.allow": "Erlauben, ich bin mindestens {age} Jahre alt",
+  "ads.consent.withdraw": "Nicht mehr erlauben",
+  "ads.consent.none": "Du hast noch nicht geantwortet. Deshalb werden diese Anzeigen nicht gezeigt.",
+  "ads.consent.granted": "Du erlaubst diese Anzeigen seit {date}.",
+  "ads.consent.refused": "Du hast diese Anzeigen nicht erlaubt. Sie werden nicht gezeigt.",
+  "ads.consent.off": "Universus zeigt zurzeit keine Werbung anderer Unternehmen.",
+  "ads.consent.ad_free": "Du spielst ohne Werbung.",
+  "ads.consent.saved_allowed": "Gespeichert. Ab der nächsten Seite kann Werbung anderer Unternehmen erscheinen.",
+  "ads.consent.saved_refused": "Gespeichert. Dein Browser nimmt keinen Kontakt mehr zu diesen Unternehmen auf.",
+  "ads.consent.changed": "Die Liste der Unternehmen hat sich geändert. Bitte lies sie noch einmal."
+}

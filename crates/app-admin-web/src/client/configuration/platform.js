@@ -534,7 +534,7 @@
   const ruleChoices = (key) => RULE_CHOICES[key] || ['note', 'flag'];
   const MODE_TONES = { active: 'good', observe: 'info', off: '' };
   const readRules = () => staffApi('/api/admin/anticheat/rules');
-  const ruleName = (key) => wordFor('configuration.anticheat.rule', key);
+  const ruleName = (key) => wordFor('safety.rule', key);
 
   registerView('anticheat-rules', (root) => tabbedView(root, t('configuration.anticheat.title'), [
     { name: 'rules', title: t('configuration.anticheat.rules'), needs: ['reports:read'], load: showRules },

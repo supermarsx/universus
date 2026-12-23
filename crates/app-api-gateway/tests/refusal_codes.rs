@@ -16,9 +16,14 @@ const ROUTES: &[&str] = &[
     "acs",
     "ads",
     "alliance",
+    "analytics",
+    "appeals",
+    "auth",
     "mcp",
+    "mcp_oauth",
     "chat",
     "colonies",
+    "communications",
     "debris",
     "fleet",
     "galaxy",
@@ -29,21 +34,38 @@ const ROUTES: &[&str] = &[
     "missiles",
     "moons",
     "notifications",
+    "oauth",
     "payments",
     "planet_images",
     "planets",
     "player_blocks",
+    "privacy",
     "reports",
     "research",
+    "second_factor",
     "shipyard",
     "shop",
     "shop_enhanced",
+    "simulator",
+    "staff_view",
     "themes",
     "users",
 ];
 
 /// The rules behind them: a file, and the folder of the same name.
 const RULES: &[&str] = &[
+    "app-api-gateway/src/accounts",
+    "app-api-gateway/src/auth_guard",
+    "app-api-gateway/src/authorization",
+    "app-api-gateway/src/challenge",
+    "app-api-gateway/src/client_documents",
+    "app-api-gateway/src/custom_css",
+    "app-api-gateway/src/helpers",
+    "app-api-gateway/src/providers",
+    "app-api-gateway/src/rate_limit",
+    "app-api-gateway/src/response",
+    "app-api-gateway/src/shard_route",
+    "app-api-gateway/src/terms",
     "platform-db/src/achievements",
     "platform-db/src/acs_groups",
     "platform-db/src/alliance",
@@ -194,6 +216,49 @@ const NOT_FOR_PLAYERS: &[(&str, &str)] = &[
     (
         "missing prerequisite: ",
         "The route answers with a code and the facts",
+    ),
+    (
+        "signature_invalid",
+        "Said to the provider that delivers emails or SMS",
+    ),
+    (
+        "too_many_requests",
+        "Said to the provider that delivers emails or SMS",
+    ),
+    (
+        "The report needs a kind and an email",
+        "Said to the provider that delivers emails",
+    ),
+    (
+        "days must be 1 to {ANALYTICS_USAGE_MAX_DAYS}",
+        "Said to the staff",
+    ),
+    (
+        "not_staff",
+        "Said to the staff, with a text on the admin site",
+    ),
+    (
+        "code and universeId are required",
+        "Said to the site, not to a person",
+    ),
+    ("token is required", "Said to the site, not to a person"),
+    ("route is required", "Said to the bot service"),
+    ("route is not one of the bot API", "Said to the bot service"),
+    (
+        "privacy request version changed",
+        "The route answers with a code of its own",
+    ),
+    (
+        "an active request of this type already exists",
+        "The route answers with a code of its own",
+    ),
+    (
+        "no restriction is active",
+        "The route answers with a code of its own",
+    ),
+    (
+        "a restriction is already active",
+        "The route answers with a code of its own",
     ),
 ];
 
@@ -403,8 +468,10 @@ fn every_refusal_has_a_code_and_an_english_text() {
             // A single word names a field, which the routes put into a sentence.
             let is_word = !text.contains(' ') && !text.contains('{');
             let known = if is_code(&text)
-                && matches!(&*word, "Conflict" | "Refused" | "forbidden" | "refusal")
-            {
+                && matches!(
+                    &*word,
+                    "Conflict" | "Refused" | "forbidden" | "refusal" | "refuse"
+                ) {
                 told.contains(&text)
             } else {
                 possible_answers(&word, &text)
@@ -464,6 +531,25 @@ fn codes_written_by_the_routes_have_an_english_text() {
             assert!(told.contains(*code), "{code} has no text");
         }
     }
+}
+
+/// Where the walk cannot see the text: it comes from another crate, or a more
+/// general text stands behind it in the table.
+#[test]
+fn signing_in_and_up_is_refused_with_a_code_of_its_own() {
+    let code = |text: &str| refusals::lookup(text).map(|(code, _)| code);
+    for (password, expected) in [
+        ("Short1", "password_too_short"),
+        ("longenough1", "password_needs_upper"),
+        ("LONGENOUGH1", "password_needs_lower"),
+        ("LongEnough", "password_needs_digit"),
+    ] {
+        let refused = platform_auth::validate_password_strength(password).unwrap_err();
+        assert_eq!(code(&refused.to_string()), Some(expected), "{password}");
+    }
+    assert_eq!(code("Invalid email or password"), Some("credentials_wrong"));
+    assert_eq!(code("Invalid refresh token"), Some("session_over"));
+    assert_eq!(code("Invalid session id"), Some("invalid_request"));
 }
 
 #[test]

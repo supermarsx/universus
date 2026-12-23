@@ -245,7 +245,7 @@ export async function enter(page, base, name, activation) {
   await page.go(base);
   await page.fill({ '#email': emailOf(name), '#password': PASSWORD });
   await page.key('Enter');
-  if (!await page.heading('Turn on two-step sign-in')) throw Error(await page.text());
+  if (!await page.heading('Turn on two-step login')) throw Error(await page.text());
   await page.ready();
   await page.until("document.activeElement?.type==='password'");
   await page.type(PASSWORD);
@@ -256,7 +256,7 @@ export async function enter(page, base, name, activation) {
   await page.key('Enter');
   await page.until("!document.querySelector('[data-recovery]').hidden");
   await page.click('[data-continue]');
-  await page.heading('Approve your second factor');
+  await page.heading('Approve your two-step login');
   // The script puts the focus here once it listens to the form.
   await page.until("document.activeElement?.id==='activation'");
   await page.fill({ '#activation': activation });

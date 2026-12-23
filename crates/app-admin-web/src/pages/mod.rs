@@ -18,7 +18,7 @@ use axum::response::{Html, IntoResponse, Response};
 use platform_auth::Permission;
 
 use crate::layout::shell;
-use crate::locale::{escape, render as fill, text};
+use crate::locale::{escape, Locale};
 use crate::session::Staff;
 use crate::site::Visit;
 
@@ -72,8 +72,8 @@ pub(crate) struct AdminPage {
 }
 
 impl AdminPage {
-    pub(crate) fn title(&self) -> &'static str {
-        text(self.title)
+    pub(crate) fn title(&self, locale: &'static Locale) -> &'static str {
+        locale.text(self.title)
     }
 
     pub(crate) fn is_open_to(&self, staff: &Staff) -> bool {
@@ -105,26 +105,27 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 
 /// Answers somebody with an open admin session.
 pub(crate) fn render_for(visit: &Visit, staff: &Staff) -> (StatusCode, String) {
+    let locale = visit.locale;
     let Some(page) = all().find(|page| page.path == visit.path) else {
-        let title = text("admin.not_found.title");
-        let body = message("admin.not_found.text", &visit.base);
+        let title = locale.text("admin.not_found.title");
+        let body = message("admin.not_found.text", visit);
         return (
             StatusCode::NOT_FOUND,
             shell(visit, staff, None, title, &body),
         );
     };
     if !page.is_open_to(staff) {
-        let title = text("admin.forbidden.title");
-        let body = message("admin.forbidden.text", &visit.base);
+        let title = locale.text("admin.forbidden.title");
+        let body = message("admin.forbidden.text", visit);
         return (
             StatusCode::FORBIDDEN,
             shell(visit, staff, None, title, &body),
         );
     }
-    let body = fill(page.body);
+    let body = locale.render(page.body);
     (
         StatusCode::OK,
-        shell(visit, staff, Some(page), page.title(), &body),
+        shell(visit, staff, Some(page), page.title(locale), &body),
     )
 }
 
@@ -133,11 +134,12 @@ pub(crate) fn render(visit: &Visit, staff: &Staff) -> Response {
     (status, Html(html)).into_response()
 }
 
-fn message(key: &str, base: &str) -> String {
+fn message(key: &str, visit: &Visit) -> String {
+    let (base, locale) = (&visit.base, visit.locale);
     format!(
         r#"<p>{}</p><p><a class="button secondary" href="{base}">{}</a></p>"#,
-        escape(text(key)),
-        escape(text("admin.to_overview"))
+        escape(locale.text(key)),
+        escape(locale.text("admin.to_overview"))
     )
 }
 
@@ -154,7 +156,12 @@ mod tests {
     }
 
     fn open(path: &str, staff: &Staff) -> (StatusCode, String) {
+        open_in("en-US", path, staff)
+    }
+
+    fn open_in(language: &str, path: &str, staff: &Staff) -> (StatusCode, String) {
         let visit = Visit {
+            locale: crate::locale::find(language).unwrap(),
             base: "/slug".to_string(),
             path: path.to_string(),
             method: axum::http::Method::GET,
@@ -175,12 +182,17 @@ mod tests {
             for taken in ["/api", "/assets", "/alive"] {
                 assert!(!page.path.starts_with(taken), "{}", page.path);
             }
-            assert!(!page.title().is_empty(), "{}", page.path);
             assert!(icons.contains(&format!(r#"id="{}""#, page.icon)));
-            let (status, html) = open(page.path, &staff(&["*"]));
-            assert_eq!(status, StatusCode::OK, "{}", page.path);
-            assert!(!html.contains("{{") && !html.contains(" style="));
-            assert!(html.contains("&lt;Ada&gt;@body") && !html.contains("<Ada>"));
+            for locale in crate::locale::all() {
+                assert!(!page.title(locale).is_empty(), "{}", page.path);
+                let (status, html) = open_in(locale.tag, page.path, &staff(&["*"]));
+                assert_eq!(status, StatusCode::OK, "{}", page.path);
+                assert!(html.contains(&format!(r#"<html lang="{}""#, locale.tag)));
+                assert!(html.contains(&format!("/slug/assets/{}", locale.script_name())));
+                assert!(!html.contains("{{") && !html.contains(" style="));
+                assert!(html.contains("&lt;Ada&gt;@body") && !html.contains("<Ada>"));
+                assert!(!html.contains("@footer"));
+            }
         }
     }
 

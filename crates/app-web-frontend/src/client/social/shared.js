@@ -125,7 +125,7 @@
   const playerLink = (player, name) => (name ? `<a class="player-link" href="/players?id=${id(player)}">${playerName(name)}</a>` : `<span class="idle">${escapeHtml(t('social.deleted_player'))}</span>`);
   const allianceLink = (alliance, tag, name = '') => `<a href="/alliance?id=${id(alliance)}"><bdi>[${escapeHtml(tag)}]${name ? ` ${escapeHtml(name)}` : ''}</bdi></a>`;
   const amountOf = ({ resource, amount }) => `<span class="amount resource-${escapeHtml(resource)}">${icon(resource)}<span class="sr-only">${escapeHtml(RESOURCE_LABELS[resource]?.() ?? pretty(resource))}</span>${formatNumber(amount)}</span>`;
-  const amountText = ({ resource, amount }) => t('gameplay.amount_of', { amount: numeric(amount), name: RESOURCE_LABELS[resource]() });
+  const amountText = ({ resource, amount }) => t('gameplay.amount_of', { amount: numeric(amount), name: resourceName(resource) });
   const countdown = (unix) => `<time class="queue-time" data-ends="${numeric(unix) * 1000}">${escapeHtml(formatDuration(numeric(unix) - Date.now() / 1000))}</time>`;
 
   /** `older(last)` loads the page before `last`; the button goes when there is no more. */

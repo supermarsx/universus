@@ -34,7 +34,7 @@ const SIGNED_IN: [(&str, &str); 51] = [
     ("/research.html", "Research"),
     ("/shipyard", "Shipyard"),
     ("/shipyard.html", "Shipyard"),
-    ("/defences", "Defences"),
+    ("/defences", "Defenses"),
     ("/fleet", "Fleet"),
     ("/fleet.html", "Fleet"),
     ("/galaxy", "Galaxy"),

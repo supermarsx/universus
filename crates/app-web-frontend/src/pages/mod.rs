@@ -13,6 +13,7 @@ pub(crate) mod ads;
 pub(crate) mod assistant;
 pub(crate) mod commerce;
 pub(crate) mod errors;
+#[cfg(debug_assertions)]
 pub(crate) mod gallery;
 pub(crate) mod gameplay;
 pub(crate) mod public;

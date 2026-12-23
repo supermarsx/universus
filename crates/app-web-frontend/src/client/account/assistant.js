@@ -25,7 +25,7 @@
     }
     const { client, scopes, local } = asked;
     // What lets the app act is never ticked beforehand.
-    const box = ({ scope, description, writes }) => `<div class="field field-check"><input id="scope-${escapeHtml(scope)}" type="checkbox" name="scope" value="${escapeHtml(scope)}"${writes ? '' : ' checked'}><label for="scope-${escapeHtml(scope)}">${escapeHtml(description)}</label></div>`;
+    const box = ({ scope, description, writes }) => `<div class="field field-check"><input id="scope-${escapeHtml(scope)}" type="checkbox" name="scope" value="${escapeHtml(scope)}"${writes ? '' : ' checked'}><label for="scope-${escapeHtml(scope)}">${escapeHtml(assistantScope(scope, description))}</label></div>`;
     const reading = scopes.filter(({ writes }) => !writes);
     const writing = scopes.filter(({ writes }) => writes);
     root.innerHTML = `<form method="post" class="panel stacked-form" novalidate>

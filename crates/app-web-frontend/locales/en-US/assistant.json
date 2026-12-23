@@ -8,7 +8,7 @@
   "assistant.local": "That is a program on this computer. Allow it only if you have just started the connection there yourself.",
   "assistant.scopes": "What it may read",
   "assistant.scopes_write": "What it may do in your name",
-  "assistant.write_warning": "Tick these only if the app shall act for you. Everything it does counts as done by you, cannot be taken back, and is marked as done by an app. Texts by other players could try to mislead the app.",
+  "assistant.write_warning": "Tick these only if the app should act for you. Everything it does counts as done by you, cannot be taken back, and is marked as done by an app. Texts by other players could try to mislead the app.",
   "assistant.never": "It never sees your email address, password or payments, and cannot buy anything.",
   "assistant.data_leaves": "Everything it reads goes to the company that runs the app, which handles it by its own rules. That includes messages other players sent you, if you tick them.",
   "assistant.ends": "Access ends after 90 days at the latest, and as soon as you change your password.",
@@ -18,5 +18,18 @@
   "assistant.choose": "Tick at least one thing, or do not allow it.",
   "assistant.invalid": "The app sent a request we cannot answer. Nothing was allowed.",
   "assistant.back": "Back to {host}",
-  "assistant.nothing": "No app is asking for access. Start the connection in the app again; a request is kept for ten minutes."
+  "assistant.nothing": "No app is asking for access. Start the connection in the app again; a request is kept for ten minutes.",
+  "assistant.scope.empire_read": "Planets, moons, resources, buildings, research and queues",
+  "assistant.scope.fleet_read": "Your fleets and missiles",
+  "assistant.scope.galaxy_read": "The galaxy map and debris fields",
+  "assistant.scope.reports_read": "Your battle, espionage and missile reports",
+  "assistant.scope.messages_read": "Your messages and notifications. Reading a message marks it as read",
+  "assistant.scope.alliance_read": "Your alliance and the public profiles of others",
+  "assistant.scope.market_read": "The marketplace, your offers and your trades",
+  "assistant.scope.rankings_read": "Rankings, seasons and your achievements",
+  "assistant.scope.empire_write": "Build, research and order ships and defenses, and cancel such orders",
+  "assistant.scope.fleet_write": "Send fleets and missiles, also to attack, and call fleets back",
+  "assistant.scope.market_write": "Offer goods on the marketplace and accept offers",
+  "assistant.scope.messages_write": "Write to other players in your name",
+  "assistant.scope.alliance_write": "Act in your alliance as your rank allows: applications, invitations, circulars, diplomacy and the treasury"
 }
