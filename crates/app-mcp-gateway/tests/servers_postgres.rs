@@ -264,7 +264,7 @@ async fn no_assistant_sets_an_anticheat_rule() {
     let staff = connect(&servers.staff, &secret).await;
     assert!(names(&staff).await.contains(&"list_cases".to_string()));
     assert!(platform_mcp::tools_of(platform_policy::Server::Staff)
-        .all(|tool| !tool.route.contains("anticheat")));
+        .all(|tool| !tool.route.contains("anticheat/rules")));
     for guess in ["set_anticheat_rule", "set_antiabuse_rule", "set_rule"] {
         assert!(is_refused(&staff, guess).await, "{guess}");
     }

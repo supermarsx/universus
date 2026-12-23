@@ -978,10 +978,11 @@ async fn an_existing_database_keeps_its_history() {
     let database = db.database();
     let client = db.client().await;
     // Step 222 was released before 220 and 221. Registering reads the settings
-    // of step 224, which adds rows only.
+    // of step 224, which adds rows only, and a launch calls the function of 255.
     for step in [
         "222_production_history_and_payment_at_start.sql",
         "224_missile_settings.sql",
+        "255_seconds_left.sql",
     ] {
         let path = format!(
             "{}/../../database/sql/steps/{step}",

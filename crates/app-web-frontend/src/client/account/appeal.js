@@ -11,6 +11,8 @@
     state.className = 'auth-form';
     state.tabIndex = -1;
     target.replaceWith(state);
+    // "Your session has ended. Log in to continue."
+    if (state.previousElementSibling?.matches('.callout')) state.previousElementSibling.remove();
     // Other ways to log in do not help here.
     while (state.nextElementSibling) state.nextElementSibling.remove();
     const heading = $('main h1');

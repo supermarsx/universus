@@ -80,6 +80,7 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("player_events", "processed_at", "now()"),
     ("payment_refunds", "state", "'sent'"),
     ("payment_orders", "status", "'paid'"),
+    ("payment_orders", "can_be_paid", "FALSE"),
     ("missile_attacks", "outcome", "'hit'"),
     ("missile_attacks", "destroyed", "'{}'"),
     ("missile_attacks", "intercepted", "0"),

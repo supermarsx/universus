@@ -42,7 +42,7 @@ test('a change is repeated after a fresh proof, and only then', async () => {
 
 test('a refused download is a readable error and saves nothing', async () => {
   const saved = [];
-  const download = (response, grant = { token: 'secret' }) => make(['privacy'], 'privacyDownload', {
+  const download = (response, grant = { token: 'secret', parts: [1] }) => make(['privacy'], 'privacyDownload', {
     api: async () => grant,
     withIdentity: (change) => (grant ? change() : null),
     apiPrefix: '/game-api',
@@ -50,7 +50,7 @@ test('a refused download is a readable error and saves nothing', async () => {
     requestError: (status, code, text) => failWith(code, `${status} ${code} ${text}`),
     saveFile: (blob, name) => saved.push([blob, name]),
     fetch: async (url, { headers, method }) => {
-      assert.equal(url, '/game-api/api/privacy/requests/5/download');
+      assert.equal(url, '/game-api/api/privacy/requests/5/download?part=1');
       assert.equal(method, 'POST');
       assert.equal(headers['x-privacy-delivery-token'], 'secret');
       if (!response) throw new TypeError('failed to fetch');
@@ -67,7 +67,7 @@ test('a refused download is a readable error and saves nothing', async () => {
 
   assert.equal(await download(answer(200, '{}', { 'content-disposition': 'attachment; filename="mine.json"' })), true);
   assert.equal(await download(answer(200, '{}', { 'content-disposition': 'attachment; filename="../x"' })), true);
-  assert.deepEqual(saved.map(([, name]) => name), ['mine.json', 'universus-data-export-5.json']);
+  assert.deepEqual(saved.map(([, name]) => name), ['mine.json', 'universus-data-export-5-1.json']);
 });
 
 test('the token to appeal is never written into the page', async () => {
