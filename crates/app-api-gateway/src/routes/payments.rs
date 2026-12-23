@@ -17,6 +17,7 @@ use platform_db::{
     decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentOrderDiscount,
     PaymentOrderInput, PaymentOrderRow, PurchaseError,
 };
+use platform_observability::metrics::Counter;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,6 +30,12 @@ use crate::response::{bad_request, not_found, service_unavailable, success, Reje
 const UNAVAILABLE: &str = "Purchases are unavailable";
 const MAX_WEBHOOK_BYTES: usize = 1024 * 1024;
 const PAGE: i64 = 50;
+
+static WEBHOOKS: Counter = Counter::new(
+    "universus_payment_webhooks_total",
+    "Notices of payment gateways, by result: accepted, refused, failed or off",
+    &["provider", "result"],
+);
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/payments/offer", ActorPolicy::Player),
@@ -59,6 +66,12 @@ pub const POLICIES: &[RouteAuthorization] = &[
 ];
 
 pub fn router() -> Router {
+    // From the start, so that the first refused notice is seen as a change.
+    for provider in Provider::ALL {
+        for result in ["accepted", "refused", "failed"] {
+            WEBHOOKS.add(&[provider.as_str(), result], 0);
+        }
+    }
     Router::new()
         .route("/api/payments/offer", get(offer_handler))
         .route("/api/payments/orders", get(orders_handler))
@@ -386,7 +399,7 @@ async fn webhook_handler(
         .iter()
         .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
         .collect();
-    receive_payment_webhook(
+    let received = receive_payment_webhook(
         &databases,
         &gateways(configured),
         provider,
@@ -395,8 +408,18 @@ async fn webhook_handler(
             body: &body,
         },
     )
-    .await
-    .map_err(|refused| {
+    .await;
+    let result = match received {
+        Ok(()) => "accepted",
+        // This gateway is off here, so nobody has to do anything.
+        Err(refused) if refused.status == 404 => "off",
+        // Somebody else wrote it, or the keys of the gateway are wrong.
+        Err(refused) if refused.status < 500 => "refused",
+        // It is sent again.
+        Err(_) => "failed",
+    };
+    WEBHOOKS.add(&[provider.as_str(), result], 1);
+    received.map_err(|refused| {
         let status =
             StatusCode::from_u16(refused.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
         refusal(status, "webhook_refused", "The webhook was refused")

@@ -7,6 +7,7 @@ use platform_db::{
     CommunicationEvidenceKey, CommunicationJob, Database, Delivery, DeliveryContent,
     DeliveryDecision, DeliveryReport, ReportedReceiver,
 };
+use platform_observability::metrics::{Counter, Gauge};
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
@@ -14,6 +15,20 @@ use tokio::task::JoinSet;
 /// with everything else does not hold up a password reset.
 const RESERVED: usize = 2;
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(20);
+/// The loop goes round once a minute at the latest, see `poll_interval`.
+const LOOP_LIMIT: Duration = Duration::from_secs(180);
+
+static HANDLED: Counter = Counter::new(
+    "universus_messages_handled_total",
+    "Messages of the outbox that were taken up, by what became of them",
+    &["channel", "outcome"],
+);
+static CHANNEL_READY: Gauge = Gauge::new(
+    "universus_message_channel_ready",
+    "1 if messages are sent, 0 if the provider or the service token fails. Absent \
+     while the channel is off",
+    &["channel"],
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
@@ -150,6 +165,7 @@ impl<C: Carrier> Dispatcher<C> {
         let mut sending = JoinSet::new();
         let mut last_upkeep: Option<Instant> = None;
         while !*shutdown.borrow() {
+            platform_observability::work::beat("dispatch", LOOP_LIMIT);
             while sending.try_join_next().is_some() {}
             if last_upkeep.is_none_or(|last| last.elapsed() >= UPKEEP_INTERVAL) {
                 self.upkeep().await;
@@ -212,6 +228,10 @@ impl<C: Carrier> Dispatcher<C> {
 
     async fn publish_state(&self, sent: bool) {
         let ChannelReport { state, reason, .. } = self.report();
+        if state != "off" {
+            let is_ready = f64::from(u8::from(state == "ready"));
+            CHANNEL_READY.set(&[C::CHANNEL.as_str()], is_ready);
+        }
         let saved = self
             .database
             .report_channel_status(C::CHANNEL, state, reason, self.provider_key(), sent)
@@ -306,7 +326,13 @@ impl<C: Carrier> Dispatcher<C> {
     async fn handle(&self, job: CommunicationJob, _slot: OwnedSemaphorePermit) {
         let (job_id, attempt) = (job.id, job.attempts);
         let channel = C::CHANNEL.as_str();
-        match self.deliver(job).await {
+        // Every outcome is a name in the code.
+        let result = self.deliver(job).await;
+        HANDLED.add(
+            &[channel, result.as_ref().map_or("error", |outcome| outcome)],
+            1,
+        );
+        match result {
             Ok(outcome) => tracing::info!(channel, job_id, attempt, outcome, "message handled"),
             // The lease runs out and the message is taken up again.
             Err(error) => {

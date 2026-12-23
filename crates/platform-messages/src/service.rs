@@ -1,21 +1,27 @@
 //! What the email and the SMS service have in common around the dispatcher.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use platform_auth::{authenticate_request, require_service_scope, AuthConfig, AuthUser};
 use platform_db::{
-    CommunicationActor, Database, COMMUNICATION_SCOPE_DISPATCH, COMMUNICATION_SCOPE_GLOBAL,
+    CommunicationActor, Shard, ShardRouter, COMMUNICATION_SCOPE_DISPATCH,
+    COMMUNICATION_SCOPE_GLOBAL,
 };
 use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::Zeroizing;
 
+use crate::dispatcher::ChannelReport;
 use crate::{Authority, Carrier, Dispatcher};
+
+const SHARD_ANSWER_TIME: Duration = Duration::from_secs(2);
 
 /// A variable that is set and not empty.
 pub fn setting(name: &str) -> Option<String> {
@@ -115,12 +121,51 @@ pub fn shutdown_signal() -> watch::Receiver<bool> {
     receiver
 }
 
+/// One dispatcher for every shard, by shard. Each has a queue, slots and a
+/// state of its own.
+pub type ShardDispatchers<C> = Arc<BTreeMap<String, Arc<Dispatcher<C>>>>;
+
+/// `make` gets the shard and the name of the process on it.
+pub fn dispatchers<C: Carrier>(
+    shards: &ShardRouter,
+    make: impl Fn(&Shard) -> Arc<Dispatcher<C>>,
+) -> ShardDispatchers<C> {
+    Arc::new(
+        shards
+            .shards()
+            .iter()
+            .map(|shard| (shard.shard_id().to_string(), make(shard)))
+            .collect(),
+    )
+}
+
+/// Sends the messages of every shard until `stop`.
+pub async fn run_dispatchers<C: Carrier>(
+    shards: &ShardRouter,
+    dispatchers: &ShardDispatchers<C>,
+    stop: watch::Receiver<bool>,
+) {
+    let dispatchers = Arc::clone(dispatchers);
+    shards
+        .run_per_shard(stop, move |shard, stop| {
+            let dispatcher = dispatchers.get(shard.shard_id()).cloned();
+            async move {
+                if let Some(dispatcher) = dispatcher {
+                    dispatcher.run(stop).await;
+                }
+            }
+        })
+        .await;
+}
+
 /// The state of the service for the container's health check and the operator.
 /// A channel that is off on purpose is healthy.
 #[derive(Serialize)]
 pub struct Health {
     status: &'static str,
     service: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unavailable_shards: Vec<String>,
     channel_state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_reason: Option<&'static str>,
@@ -131,16 +176,48 @@ pub struct Health {
 impl Health {
     pub async fn check<C: Carrier>(
         service: &'static str,
-        database: &Database,
-        dispatcher: &Arc<Dispatcher<C>>,
+        shards: &ShardRouter,
+        dispatchers: &ShardDispatchers<C>,
         max_staleness_seconds: u64,
     ) -> Response {
-        let durable_repository = database.communication_repository_ready().await.is_ok();
-        let report = dispatcher.report();
-        let seconds = report.last_database_success.elapsed().as_secs();
-        let ready = durable_repository
-            && seconds <= max_staleness_seconds
-            && report.reason != Some("service_token_invalid");
+        // Restarting the service would not bring a stopped shard back, and would
+        // stop the messages of the others. So one that works is enough.
+        let mut unavailable_shards = Vec::new();
+        let mut best: Option<(ChannelReport, u64)> = None;
+        for shard in shards.shards() {
+            let Some(dispatcher) = dispatchers.get(shard.shard_id()) else {
+                continue;
+            };
+            let report = dispatcher.report();
+            let seconds = report.last_database_success.elapsed().as_secs();
+            let answers = !shard.is_down()
+                && tokio::time::timeout(
+                    SHARD_ANSWER_TIME,
+                    shard.database().communication_repository_ready(),
+                )
+                .await
+                .is_ok_and(|ready| ready.is_ok());
+            if !answers || seconds > max_staleness_seconds {
+                unavailable_shards.push(shard.shard_id().to_string());
+            } else if best.is_none() {
+                best = Some((report, seconds));
+            }
+        }
+        let durable_repository = best.is_some();
+        let (report, seconds) = best.unwrap_or_else(|| {
+            let report = dispatchers
+                .values()
+                .next()
+                .map(|dispatcher| dispatcher.report())
+                .unwrap_or(ChannelReport {
+                    state: "off",
+                    reason: None,
+                    last_database_success: std::time::Instant::now(),
+                });
+            let seconds = report.last_database_success.elapsed().as_secs();
+            (report, seconds)
+        });
+        let ready = durable_repository && report.reason != Some("service_token_invalid");
         (
             if ready {
                 StatusCode::OK
@@ -150,6 +227,7 @@ impl Health {
             Json(Self {
                 status: if ready { "ok" } else { "unavailable" },
                 service,
+                unavailable_shards,
                 channel_state: report.state,
                 channel_reason: report.reason,
                 durable_repository,

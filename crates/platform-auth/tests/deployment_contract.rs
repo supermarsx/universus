@@ -442,23 +442,73 @@ fn services_sign_in_as_a_role_that_owns_nothing() {
         }
     }
     // The password of the owner stays with the database and the migrations.
-    for (at, _) in compose.match_indices("POSTGRES_PASSWORD") {
-        let service = compose[..at]
+    let service_at = |at: usize| {
+        compose[..at]
             .lines()
             .rev()
-            .find(|line| line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':'));
-        assert!(matches!(
-            service,
-            Some("  database:" | "  database-migrate:")
-        ));
+            .find(|line| line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':'))
+            .unwrap_or("none")
+    };
+    for (at, _) in compose.match_indices("POSTGRES_PASSWORD") {
+        let service = service_at(at);
+        assert!(
+            matches!(
+                service,
+                "  database:"
+                    | "  database-migrate:"
+                    | "  database-shard-2:"
+                    | "  database-shard-2-migrate:"
+            ),
+            "{service}"
+        );
+    }
+    // Who moves universes and migrates shards needs the owner, and so does a
+    // restore, which asks the migrations' container. Nobody else does.
+    for (at, _) in compose.match_indices("SHARD_OWNER_DATABASES") {
+        let service = service_at(at);
+        assert!(
+            matches!(service, "  rust-sharding-worker:" | "  database-migrate:"),
+            "{service}"
+        );
     }
     let (_, services) = compose.split_once("\nservices:").unwrap();
-    let migrate = service_block(services, "database-migrate");
-    assert!(migrate.contains("migrate-db.sh; /opt/universus/database/scripts/service-role.sh\n"));
+    for name in ["database-migrate", "database-shard-2-migrate"] {
+        assert!(
+            service_block(services, name).contains("entrypoint: *migrate-command\n"),
+            "{name}"
+        );
+    }
+    let (_, migrate) = compose.split_once("&migrate-command\n").unwrap();
+    let (migrate, _) = migrate.split_once("\n\n").unwrap();
     assert!(
         migrate.contains("- -ec\n"),
         "a failed migration must stop it"
     );
+    // No dump, no migration; and nobody signs in before all is done.
+    assert!(migrate.ends_with(
+        "backup/before-migration.sh; ./migrate-db.sh; backup/backup-role.sh; ./service-role.sh"
+    ));
+    assert!(service_block(services, "database-shard-2").contains("profiles: [second-shard]"));
+}
+
+/// Whoever reads the game database must know about all of them.
+#[test]
+fn every_service_with_the_database_knows_all_shards() {
+    let compose = read_repo_file("docker-compose.yml");
+    let (_, services) = compose.split_once("\nservices:").unwrap();
+    let mut count = 0;
+    for name in services.lines().filter_map(|line| {
+        line.strip_prefix("  ")
+            .filter(|line| !line.starts_with(' '))?
+            .strip_suffix(':')
+    }) {
+        let block = service_block(services, name);
+        if block.contains("DATABASE_URL: *service-database-url") {
+            count += 1;
+            assert!(inherits(&block, "shards-environment"), "{name}");
+        }
+    }
+    assert_eq!(count, 14);
 }
 
 #[test]
@@ -505,6 +555,16 @@ fn services_run_without_root_and_without_privileges() {
         if block.contains("crates/Dockerfile.service") {
             count += 1;
             assert!(block.contains("    <<: *hardened-service\n"), "{name}");
+            // It stores dumps among the backups, which belong to this user of the
+            // database image. No other service may write there, or change its user.
+            let backups = "\n    user: \"70:70\"\n    volumes:\n      - ${BACKUP_LOCATION:-backup_data}:/backup\n";
+            let block = if name == "rust-sharding-worker" {
+                assert!(block.contains(backups), "{name}");
+                block.replace(backups, "\n")
+            } else {
+                block.to_string()
+            };
+            assert!(!block.contains(":/backup"), "{name}");
             for undoing in ["user:", "privileged:", "cap_add:"] {
                 assert!(!block.contains(&format!("\n    {undoing}")), "{name}");
             }

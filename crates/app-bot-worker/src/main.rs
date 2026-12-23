@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use platform_observability::http::{request_id, REQUEST_ID_HEADER};
+use platform_observability::Monitor;
 use platform_tenancy::{TenantAccessLevel, TenantContext};
 use platform_worker_runtime::WorkerRuntime;
 use reqwest::{Client, Url};
@@ -150,9 +152,11 @@ async fn call_process_all_bots(
         return Err("BOT_WORKER_SERVICE_TOKEN is empty".to_string());
     }
 
-    let response = client
-        .post(endpoint.clone())
-        .bearer_auth(service_token)
+    let mut request = client.post(endpoint.clone()).bearer_auth(service_token);
+    if let Some(id) = request_id() {
+        request = request.header(REQUEST_ID_HEADER, id);
+    }
+    let response = request
         .send()
         .await
         .map_err(|error| format!("request failed: {error}"))?;
@@ -270,6 +274,25 @@ async fn main() {
             return;
         }
     };
+    let mut ready_url = endpoint.clone();
+    ready_url.set_path("/ready");
+    let probe = client.clone();
+    let monitor = Monitor::new().needs("bot-api", move || {
+        let request = probe.get(ready_url.clone()).send();
+        async move {
+            let answer = request.await.and_then(|answer| answer.error_for_status());
+            answer
+                .map(|_| ())
+                .map_err(|error| error.without_url().to_string())
+        }
+    });
+    if let Err(error) = monitor.start() {
+        tracing::error!(%error, "worker startup failed");
+        return;
+    }
+    // Two missed cycles, and time for calls that take as long as they may.
+    let stale_after =
+        Duration::from_millis(interval_ms) * 2 + Duration::from_secs(http_timeout_secs * 2 + 60);
     let mut interval = time::interval(Duration::from_millis(interval_ms));
 
     tracing::info!(
@@ -299,8 +322,10 @@ async fn main() {
                 let service_token_ref = service_token.clone();
                 let context = tenant_context.clone();
                 let (done_tx, done_rx) = oneshot::channel::<Result<ProcessCallOutcome, String>>();
+                platform_observability::work::beat("bot_turns", stale_after);
                 let spawned = runtime.spawn_tenant_task(context, async move {
-                    let result = call_process_all_bots(&client_ref, &endpoint_ref, &service_token_ref).await;
+                    let call = call_process_all_bots(&client_ref, &endpoint_ref, &service_token_ref);
+                    let result = platform_observability::work::run("bot_turns", call).await;
                     let _ = done_tx.send(result);
                     Ok(())
                 });

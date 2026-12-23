@@ -828,6 +828,7 @@ async fn every_staff_write_tool_does_what_its_route_does() {
                 "command_id",
                 "mcp_token_id",
                 "client_address",
+                "transaction_id",
             ] {
                 entry.remove(field);
             }

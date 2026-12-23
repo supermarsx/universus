@@ -8,9 +8,10 @@
 //! Only a message that can never be stored is dropped: one that is not a valid
 //! event. It is counted and logged without its content.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -20,13 +21,32 @@ use lapin::options::{
 };
 use lapin::types::{FieldTable, ShortString};
 use lapin::{Channel, Connection, ConnectionProperties, Consumer};
-use platform_db::{AnalyticsEvent, Database};
+use platform_db::{AnalyticsEvent, AnalyticsStoreResult, Database, ShardRouter};
+use platform_observability::metrics::{Counter, Gauge};
+use platform_observability::work::on_this_shard;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 pub const SERVICE_NAME: &str = "app-analytics-worker";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+static EVENTS: Counter = Counter::new(
+    "universus_analytics_events_total",
+    "Events from the queue: stored, duplicate, refused without consent, or invalid",
+    &["result"],
+);
+static STORE_FAILURES: Counter = Counter::new(
+    "universus_analytics_store_failures_total",
+    "Attempts to store a batch that failed. It is tried again",
+    &[],
+);
+static CONNECTED: AtomicBool = AtomicBool::new(false);
+static WAITING: Gauge = Gauge::new(
+    "universus_broker_messages_waiting",
+    "Messages in the queue of the broker after the last batch",
+    &["queue"],
+);
 
 #[derive(Clone)]
 pub struct ConsumerConfig {
@@ -95,10 +115,29 @@ impl Backoff {
     }
 }
 
+/// Whether the queue of the broker is being read.
+pub fn broker_answers() -> Result<(), String> {
+    CONNECTED
+        .load(Ordering::Acquire)
+        .then_some(())
+        .ok_or_else(|| "there is no connection to the broker".to_string())
+}
+
 /// Consume until `stop` becomes true. Never returns because of a failure.
 pub async fn run(
     config: &ConsumerConfig,
     database: &Database,
+    metrics: &WorkerMetrics,
+    stop: watch::Receiver<bool>,
+) {
+    run_on_shards(config, &database.clone().into(), metrics, stop).await;
+}
+
+/// The same with several shards. An event is stored where its universe is by
+/// then, so those in the queue of a shard follow a universe that has moved.
+pub async fn run_on_shards(
+    config: &ConsumerConfig,
+    database: &ShardRouter,
     metrics: &WorkerMetrics,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -107,6 +146,7 @@ pub async fn run(
         match consume(config, database, metrics, &mut stop, &mut backoff).await {
             Ok(()) => return,
             Err(error) => {
+                CONNECTED.store(false, Ordering::Release);
                 let pause = backoff.step();
                 tracing::warn!(
                     service = SERVICE_NAME,
@@ -135,7 +175,7 @@ async fn unless_stopped<T>(
 /// One connection. `Ok` when the worker is to stop.
 async fn consume(
     config: &ConsumerConfig,
-    database: &Database,
+    database: &ShardRouter,
     metrics: &WorkerMetrics,
     stop: &mut watch::Receiver<bool>,
     backoff: &mut Backoff,
@@ -148,6 +188,7 @@ async fn consume(
         .map_err(|_| "connecting to rabbitmq took too long".to_string())?
         .map_err(|error| error.to_string())?;
     backoff.reset();
+    CONNECTED.store(true, Ordering::Release);
     tracing::info!(
         service = SERVICE_NAME,
         queue_name = %config.queue_name,
@@ -155,8 +196,21 @@ async fn consume(
         "consuming analytics events"
     );
 
+    let queue_name = ShortString::try_new(&config.queue_name).map_err(|error| error.to_string())?;
     while let Some(batch) = unless_stopped(stop, next_batch(config, &mut consumer)).await {
         store_batch(config, database, metrics, stop, &channel, batch?).await?;
+        let queue = QueueDeclareOptions {
+            passive: true,
+            ..QueueDeclareOptions::default()
+        };
+        let declared = channel
+            .queue_declare(queue_name.clone(), queue, FieldTable::default())
+            .await
+            .map_err(|error| error.to_string())?;
+        WAITING.set(
+            &[&on_this_shard("analytics")],
+            f64::from(declared.message_count()),
+        );
     }
     // Unacknowledged messages go back to the queue.
     if let Err(error) = connection.close(200, "shutdown".into()).await {
@@ -167,8 +221,14 @@ async fn consume(
 
 async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Consumer)> {
     let queue = ShortString::try_new(&config.queue_name).map_err(std::io::Error::other)?;
-    let connection =
-        Connection::connect(&config.rabbitmq_url, ConnectionProperties::default()).await?;
+    let tls = platform_tls::amqp_config().map_err(std::io::Error::other)?;
+    let connection = Connection::connect_with_config(
+        &config.rabbitmq_url,
+        ConnectionProperties::default(),
+        tls,
+        lapin::runtime::default_runtime()?,
+    )
+    .await?;
     let channel = connection.create_channel().await?;
     channel
         .basic_qos(
@@ -222,7 +282,7 @@ async fn next_batch(
 
 async fn store_batch(
     config: &ConsumerConfig,
-    database: &Database,
+    database: &ShardRouter,
     metrics: &WorkerMetrics,
     stop: &mut watch::Receiver<bool>,
     channel: &Channel,
@@ -254,6 +314,7 @@ async fn store_batch(
     }
     if invalid > 0 {
         metrics.invalid.fetch_add(invalid, Ordering::Relaxed);
+        EVENTS.add(&["invalid"], invalid);
         announce(
             config,
             "analytics.messages.invalid",
@@ -268,10 +329,11 @@ async fn store_batch(
     let mut backoff = Backoff::new(config);
     let mut announced = false;
     let result = loop {
-        match database.store_analytics_events(&events).await {
+        match store(database, &events).await {
             Ok(result) => break result,
             Err(error) => {
                 metrics.store_failures.fetch_add(1, Ordering::Relaxed);
+                STORE_FAILURES.add(&[], 1);
                 let pause = backoff.step();
                 tracing::error!(
                     service = SERVICE_NAME,
@@ -304,12 +366,48 @@ async fn store_batch(
         .duplicates
         .fetch_add(result.duplicates, Ordering::Relaxed);
     metrics.refused.fetch_add(result.refused, Ordering::Relaxed);
+    EVENTS.add(&["stored"], result.stored);
+    EVENTS.add(&["duplicate"], result.duplicates);
+    EVENTS.add(&["refused"], result.refused);
     channel
         .basic_ack(last_valid, BasicAckOptions { multiple: true })
         .await
         .map_err(|error| error.to_string())?;
     tracing::debug!(service = SERVICE_NAME, %metrics, "stored a batch");
     Ok(())
+}
+
+async fn store(
+    shards: &ShardRouter,
+    events: &[AnalyticsEvent],
+) -> Result<AnalyticsStoreResult, String> {
+    if let Some(only) = shards.only_shard() {
+        return only.database().store_analytics_events(events).await;
+    }
+    let mut total = AnalyticsStoreResult::default();
+    let mut places: BTreeMap<String, (Database, Vec<AnalyticsEvent>)> = BTreeMap::new();
+    for event in events {
+        let shard = shards
+            .shard_of_universe(event.universe_id())
+            .await
+            .map_err(|error| error.to_string())?;
+        match shard {
+            Some(shard) => places
+                .entry(shard.shard_id().to_string())
+                .or_insert_with(|| (shard.database().clone(), Vec::new()))
+                .1
+                .push(event.clone()),
+            // As for a player who is not there any more.
+            None => total.refused += 1,
+        }
+    }
+    for (database, events) in places.into_values() {
+        let result = database.store_analytics_events(&events).await?;
+        total.stored += result.stored;
+        total.duplicates += result.duplicates;
+        total.refused += result.refused;
+    }
+    Ok(total)
 }
 
 async fn announce(config: &ConsumerConfig, event_type: &str, payload: serde_json::Value) {

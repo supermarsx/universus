@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use app_admin_api::routing::HomeShard;
 use app_api_gateway::accounts::AccountRepository;
 use app_api_gateway::providers::SignInProviders;
 use app_api_gateway::rate_limit::RateLimits;
@@ -11,7 +12,7 @@ use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use platform_auth::{Claims, LiveSession, TrustedProxies};
-use platform_db::{Database, McpPolicyVersion, StaffActor, StaffError};
+use platform_db::{Database, McpPolicyVersion, ShardRouter, StaffActor};
 use platform_mcp::oauth::Endpoints;
 use platform_mcp::Wire;
 use platform_policy::{Policy, RateLimiter};
@@ -25,7 +26,8 @@ const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct Game {
     pub(crate) accounts: AccountRepository,
-    /// The database that the admin API works on. It also holds the policy.
+    pub(crate) shards: ShardRouter,
+    /// The first shard. Clients are registered there.
     pub(crate) first: Database,
     pub(crate) limiter: RateLimiter,
     pub(crate) proxies: TrustedProxies,
@@ -46,7 +48,11 @@ pub(crate) enum Person {
         claims: Box<Claims>,
         session: Box<LiveSession>,
     },
-    Staff(StaffActor),
+    Staff {
+        actor: StaffActor,
+        /// Where the account and the token are.
+        home: HomeShard,
+    },
 }
 
 pub(crate) struct Answer {
@@ -61,10 +67,16 @@ impl Game {
         limiter: RateLimiter,
         proxies: TrustedProxies,
     ) -> Self {
+        let shards = accounts
+            .several_shards()
+            .cloned()
+            .unwrap_or_else(|| first.clone().into());
         Self {
             admin: Mutex::new(app_admin_api::build_router(
-                app_admin_api::state::AppState::new(first.clone()).with_limiter(limiter.clone()),
+                app_admin_api::state::AppState::sharded(shards.clone())
+                    .with_limiter(limiter.clone()),
             )),
+            shards,
             limits: RateLimits::new(limiter.clone()),
             players: Mutex::default(),
             policy: Mutex::default(),
@@ -97,12 +109,7 @@ impl Game {
     pub(crate) async fn policy(&self) -> Result<(i64, Policy), String> {
         let McpPolicyVersion {
             version, document, ..
-        } = self
-            .first
-            .mcp_policy()
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or("there is no policy")?;
+        } = self.latest_policy().await?;
         let mut known = self.policy.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, policy)) = known.as_ref().filter(|(known, _)| *known == version) {
             return Ok((version, policy.clone()));
@@ -111,6 +118,26 @@ impl Game {
             .map_err(|error| format!("version {version} of the policy is not usable: {error}"))?;
         *known = Some((version, policy.clone()));
         Ok((version, policy))
+    }
+
+    /// The first shard has the original, and the others a copy, which counts
+    /// while the first one is stopped.
+    async fn latest_policy(&self) -> Result<McpPolicyVersion, String> {
+        let mut problem = "there is no policy".to_string();
+        for shard in self.shards.shards() {
+            if self.shards.only_shard().is_none() && self.shards.usable(shard).await.is_err() {
+                continue;
+            }
+            match shard.database().mcp_policy().await {
+                Ok(Some(policy)) => return Ok(policy),
+                Ok(None) => {}
+                Err(error) => {
+                    problem = error.to_string();
+                    shard.suspect().await;
+                }
+            }
+        }
+        Err(problem)
     }
 
     fn player_router(&self, accounts: &AccountRepository) -> Result<Router, String> {
@@ -135,10 +162,43 @@ impl Game {
     /// Sends a request to a route. The person goes along as extensions, which
     /// nothing but this process can set.
     pub(crate) async fn send(&self, person: &Person, wire: &Wire) -> Result<Answer, String> {
+        if let (Person::Staff { home, .. }, false) = (person, wire.method == "GET") {
+            // A change is made together with the request for it and the check of
+            // the token, and both are on the shard of the account.
+            return self.ask(person, wire, Some(&home.shard_id)).await;
+        }
+        let first = self.ask(person, wire, None).await?;
+        let others = match person {
+            Person::Staff { .. } if first.status == StatusCode::NOT_FOUND => {
+                &self.shards.shards()[1..]
+            }
+            _ => &[],
+        };
+        // The tools name no shard. What the first one does not know may be on
+        // another: numbers are given out once.
+        for shard in others {
+            let answer = self.ask(person, wire, Some(shard.shard_id())).await?;
+            if answer.status == StatusCode::OK {
+                return Ok(answer);
+            }
+        }
+        Ok(first)
+    }
+
+    async fn ask(
+        &self,
+        person: &Person,
+        wire: &Wire,
+        shard_id: Option<&str>,
+    ) -> Result<Answer, String> {
         let mut request = Request::builder()
             .method(wire.method)
             .uri(&wire.target)
-            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(shard_id) = shard_id {
+            request = request.header(app_admin_api::routing::SHARD_HEADER, shard_id);
+        }
+        let mut request = request
             .body(match &wire.body {
                 Some(body) => Body::from(body.to_string()),
                 None => Body::empty(),
@@ -154,8 +214,9 @@ impl Game {
                 request.extensions_mut().insert((**session).clone());
                 self.player_router(accounts)?
             }
-            Person::Staff(actor) => {
+            Person::Staff { actor, home } => {
                 request.extensions_mut().insert(actor.clone());
+                request.extensions_mut().insert(home.clone());
                 self.admin
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -181,8 +242,8 @@ impl Game {
         Ok(Answer { status, body })
     }
 
-    pub(crate) async fn ready(&self) -> Result<(), StaffError> {
-        self.first.mcp_policy().await.map(drop)
+    pub(crate) async fn ready(&self) -> Result<(), String> {
+        self.latest_policy().await.map(drop)
     }
 }
 

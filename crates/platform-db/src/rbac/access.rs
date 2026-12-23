@@ -2,7 +2,7 @@
 
 use platform_auth::Permission;
 use serde_json::json;
-use tokio_postgres::GenericClient;
+use tokio_postgres::{GenericClient, IsolationLevel};
 
 use super::action::{StaffAction, StaffActionSpec, StaffActor, StaffTarget};
 use super::audit_log::{insert_entry, AuditEntry};
@@ -141,8 +141,9 @@ impl Database {
         let (Some(user_id), Some(session_id)) = (actor.user_id(), actor.session_id()) else {
             return Ok(None);
         };
-        let client = self.pool.get().await?;
-        let Some(row) = client
+        let mut client = self.pool.get().await?;
+        let look = one_look(&mut client).await?;
+        let Some(row) = look
             .query_opt(
                 "SELECT session.universe_id,
                         factor.confirmed_at IS NOT NULL AS enrolled,
@@ -179,6 +180,9 @@ impl Database {
         else {
             return Ok(None);
         };
+        let roles = held_roles(&*look, user_id).await?;
+        let grants = held_grants(&*look, user_id).await?;
+        look.commit().await?;
         let open: bool = row.get("open");
         if open && row.get::<_, bool>("touch") {
             client
@@ -191,8 +195,8 @@ impl Database {
         Ok(Some(StaffAccess {
             user_id,
             universe_id: row.get("universe_id"),
-            roles: held_roles(&**client, user_id).await?,
-            grants: held_grants(&**client, user_id).await?,
+            roles,
+            grants,
             factor: match (
                 row.get::<_, bool>("enrolled"),
                 row.get::<_, bool>("approved"),
@@ -222,16 +226,17 @@ impl Database {
         token_id: i64,
         actor: &StaffActor,
     ) -> Result<Option<StaffAccess>, StaffError> {
-        let client = self.pool.get().await?;
-        let Some(token) = usable_staff_token(&**client, token_id, user_id, actor.address()).await?
+        let mut client = self.pool.get().await?;
+        let look = one_look(&mut client).await?;
+        let Some(token) = usable_staff_token(&*look, token_id, user_id, actor.address()).await?
         else {
             return Ok(None);
         };
         Ok(Some(StaffAccess {
             user_id,
             universe_id: token.universe_id,
-            roles: held_roles(&**client, user_id).await?,
-            grants: held_grants(&**client, user_id).await?,
+            roles: held_roles(&*look, user_id).await?,
+            grants: held_grants(&*look, user_id).await?,
             factor: StaffFactor::Verified,
             session: StaffSessionState::Open,
             recently_proved: false,
@@ -241,8 +246,9 @@ impl Database {
 
     /// What an account could do with a staff MCP token, for the policy test.
     pub async fn staff_rights(&self, user_id: i32) -> Result<Option<StaffAccess>, StaffError> {
-        let client = self.pool.get().await?;
-        let Some(row) = client
+        let mut client = self.pool.get().await?;
+        let look = one_look(&mut client).await?;
+        let Some(row) = look
             .query_opt(
                 "SELECT universe_id FROM users
                  WHERE id = $1 AND universe_id IS NOT NULL AND NOT is_banned",
@@ -255,8 +261,8 @@ impl Database {
         Ok(Some(StaffAccess {
             user_id,
             universe_id: row.get("universe_id"),
-            roles: held_roles(&**client, user_id).await?,
-            grants: held_grants(&**client, user_id).await?,
+            roles: held_roles(&*look, user_id).await?,
+            grants: held_grants(&*look, user_id).await?,
             factor: StaffFactor::Verified,
             session: StaffSessionState::Open,
             recently_proved: false,
@@ -488,8 +494,21 @@ pub(super) async fn read_settings(
     })
 }
 
+/// Everything read in it is of one moment and one state. With a statement each,
+/// a role could end, or the clock step back, between roles and permissions.
+async fn one_look(
+    client: &mut deadpool_postgres::Client,
+) -> Result<deadpool_postgres::Transaction<'_>, StaffError> {
+    Ok(client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?)
+}
+
 /// The permissions of each grant, by universe. `None` is everywhere.
-async fn held_grants(
+pub(super) async fn held_grants(
     client: &impl GenericClient,
     user_id: i32,
 ) -> Result<Vec<(Option<i64>, Vec<String>)>, StaffError> {

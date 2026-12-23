@@ -1,0 +1,20 @@
+[package]
+name = "platform-tls"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+redis = ["dep:redis"]
+amqp = ["dep:lapin"]
+
+[dependencies]
+lapin = { version = "4", default-features = false, features = ["rustls--ring", "rustls-native-certs", "tokio"], optional = true }
+redis = { version = "0.27", default-features = false, features = ["tokio-rustls-comp"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+tokio = { workspace = true }
+tokio-postgres = "0.7"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

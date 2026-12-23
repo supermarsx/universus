@@ -43,6 +43,8 @@ pub struct Played {
     pub failed: u64,
     /// Bots still waiting for their turn.
     pub remaining: i64,
+    #[serde(rename = "unavailableShards")]
+    pub unavailable_shards: Vec<String>,
 }
 
 enum Outcome {
@@ -91,6 +93,7 @@ pub async fn play_due_bots(
         refused,
         failed,
         remaining: database.due_bots().await?,
+        unavailable_shards: Vec::new(),
     })
 }
 

@@ -149,7 +149,13 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
     assert_eq!(claimed_message.id, message.id);
     assert_eq!(claimed_message.status, "processing");
     assert!(database
-        .fail_cross_server_message(claimed_message.id, "retry shard message", 1, 3)
+        .fail_cross_server_message(
+            claimed_message.id,
+            "shard-binding-worker",
+            "retry shard message",
+            1,
+            3
+        )
         .await
         .expect("persist cross-server retry using an i64 delay"));
     sleep(Duration::from_millis(1_100)).await;
@@ -162,7 +168,7 @@ async fn bigint_timestamp_bindings_support_durable_scheduler_shard_and_chat_life
     assert_eq!(retried_message.id, message.id);
     assert_eq!(retried_message.attempt_count, 1);
     assert!(database
-        .ack_cross_server_message(retried_message.id)
+        .ack_cross_server_message(retried_message.id, "shard-binding-retry")
         .await
         .expect("acknowledge retried cross-server message"));
 

@@ -33,9 +33,8 @@ const ROUTES: &[&str] = &[
     "GET /api/admin/events",
     "POST /api/admin/status/incidents",
     "PATCH /api/admin/status/incidents/:id",
-    "GET /api/admin/tenants/:tenant_id/migrations",
-    "POST /api/admin/tenants/:tenant_id/migrations/run",
-    "POST /api/admin/tenants/:tenant_id/migrations/rollback",
+    "GET /api/admin/shards/:shard_id/migrations",
+    "POST /api/admin/shards/:shard_id/migrations/run",
     "GET /api/admin/privacy/requests",
     "GET /api/admin/privacy/requests/:request_id",
     "POST /api/admin/privacy/requests/:request_id/decisions",
@@ -268,6 +267,8 @@ fn only_known_routes_need_no_permission() {
             "POST /api/admin/session",
             "DELETE /api/admin/session",
             "POST /api/admin/session/activation",
+            // Every open staff session needs it, whatever its role.
+            "GET /api/admin/revision",
             // Counts only what the roles allow.
             "GET /api/admin/waiting",
         ]

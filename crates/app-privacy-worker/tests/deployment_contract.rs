@@ -46,7 +46,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
         "BIN_NAME: app-privacy-worker",
         "<<: *database-dependencies",
         "rust-realtime-gateway:\n        condition: service_started",
-        "<<: *auth-verifier-environment",
+        "<<: [*auth-verifier-environment, *shards-environment]",
         "AUTH_EXPECTED_AUDIENCE: app-privacy-worker",
         "DATABASE_URL: *service-database-url\n",
         "PLATFORM_EVENTS_SERVICE_TOKEN: ${PRIVACY_WORKER_REALTIME_PUBLISH_TOKEN:?",
@@ -76,7 +76,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
 
     for required in [
         "rust-privacy-worker:\n        condition: service_healthy",
-        "<<: [*auth-verifier-environment, *payments-environment]",
+        "<<: [*auth-verifier-environment, *payments-environment, *shards-environment]",
         "AUTH_EXPECTED_AUDIENCE: app-api-gateway",
         "AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-bot-api,app-realtime-gateway,app-privacy-worker",
         "AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?",
@@ -95,7 +95,7 @@ fn compose_keeps_privacy_processing_fail_closed_and_migration_gated() {
 
     for required in [
         "<<: *database-dependencies",
-        "<<: [*auth-verifier-environment, *payments-environment]",
+        "<<: [*auth-verifier-environment, *payments-environment, *shards-environment]",
         "AUTH_EXPECTED_AUDIENCE: app-admin-api",
         "PORT: 3001",
         "DATABASE_URL: *service-database-url\n",

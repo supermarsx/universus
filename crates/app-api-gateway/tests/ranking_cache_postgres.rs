@@ -105,6 +105,7 @@ async fn redis_changes_nothing_and_shards_do_not_mix() {
     for shard in shards.shards() {
         shards.maintain_shard(shard).await.unwrap();
     }
+    second.number_like(&first).await;
     let app = build_router_with_dependencies(
         "rankings-test",
         Some(first.database()),

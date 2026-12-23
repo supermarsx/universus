@@ -11,8 +11,11 @@ use app_email_worker::EmailCarrier;
 use axum::routing::get;
 use axum::Router;
 use platform_auth::AuthConfig;
-use platform_db::{CommunicationEvidenceKey, Database};
-use platform_messages::{number, setting, Carrier, Dispatcher, DispatcherSettings, Health};
+use platform_db::{process_instance, CommunicationEvidenceKey, ShardRouter};
+use platform_messages::{
+    dispatchers, number, run_dispatchers, setting, token_authority, Carrier, Dispatcher,
+    DispatcherSettings, Health,
+};
 
 const SERVICE_NAME: &str = "app-email-worker";
 
@@ -44,7 +47,9 @@ async fn run() -> Result<(), String> {
         .transpose()?;
     let settings = DispatcherSettings {
         universe_ids: universe_ids.clone(),
-        worker_id: setting("EMAIL_WORKER_ID").unwrap_or_else(|| "email-worker-1".into()),
+        worker_id: process_instance(
+            &setting("EMAIL_WORKER_ID").unwrap_or_else(|| "email-worker".into()),
+        ),
         concurrency: number("EMAIL_WORKER_CLAIM_LIMIT", 8, 1..=100)? as usize,
         lease_seconds,
         poll_interval: Duration::from_millis(
@@ -62,13 +67,8 @@ async fn run() -> Result<(), String> {
         .map_err(|_| "the authentication configuration is invalid")?;
     let evidence_key = CommunicationEvidenceKey::from_env()
         .map_err(|_| "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64 is invalid")?;
-    let database = Database::try_from_env()
-        .map_err(|_| "DATABASE_URL is invalid")?
-        .ok_or("DATABASE_URL is required")?;
-    database
-        .communication_repository_ready()
-        .await
-        .map_err(|_| "the communication tables are not available")?;
+    let shards = ShardRouter::from_environment()?;
+    shards.announce(SERVICE_NAME);
 
     let carrier = EmailCarrier::from_env();
     match &carrier {
@@ -85,20 +85,29 @@ async fn run() -> Result<(), String> {
             "email is off; messages stay in the outbox until they expire"
         ),
     }
-    let dispatcher = Dispatcher::new(
-        database.clone(),
-        carrier,
-        platform_messages::token_authority(token_file, universe_ids),
-        evidence_key,
-        settings,
-    );
+    let dispatchers = dispatchers(&shards, |shard| {
+        Dispatcher::new(
+            shard.database().clone(),
+            carrier.clone().map(|carrier| EmailCarrier {
+                shard_id: shard.shard_id().to_string(),
+                ..carrier
+            }),
+            token_authority(token_file.clone(), universe_ids.clone()),
+            evidence_key.clone(),
+            settings.clone(),
+        )
+    });
     let mut stop = platform_messages::shutdown_signal();
-    let sending = tokio::spawn(Arc::clone(&dispatcher).run(stop.clone()));
+    shards.monitor().start()?;
+    let sending = {
+        let (shards, dispatchers, stop) = (shards.clone(), Arc::clone(&dispatchers), stop.clone());
+        tokio::spawn(async move { run_dispatchers(&shards, &dispatchers, stop).await })
+    };
     let health = Router::new().route(
         "/health",
         get(move || {
-            let (database, dispatcher) = (database.clone(), Arc::clone(&dispatcher));
-            async move { Health::check(SERVICE_NAME, &database, &dispatcher, staleness).await }
+            let (shards, dispatchers) = (shards.clone(), Arc::clone(&dispatchers));
+            async move { Health::check(SERVICE_NAME, &shards, &dispatchers, staleness).await }
         }),
     );
     axum::Server::try_bind(&SocketAddr::from(([0, 0, 0, 0], port)))

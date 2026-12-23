@@ -11,7 +11,7 @@ use std::time::Duration;
 use lapin::options::{BasicPublishOptions, ConfirmSelectOptions, QueueDeclareOptions};
 use lapin::types::{FieldTable, ShortString};
 use lapin::{BasicProperties, Channel, Confirmation, Connection, ConnectionProperties};
-use platform_db::{AnalyticsEvent, ANALYTICS_QUEUE_NAME};
+use platform_db::{analytics_queue_of_shard, AnalyticsEvent, ANALYTICS_QUEUE_NAME};
 use tokio::time::{timeout, Instant};
 
 use super::AppState;
@@ -49,10 +49,13 @@ impl Default for AnalyticsState {
 }
 
 impl AnalyticsState {
-    /// The worker behind the broker stores in the first shard only, so events
-    /// of players on other shards are stored directly.
-    pub(super) fn without_broker() -> Self {
-        Self { publisher: None }
+    /// Every shard has a queue of its own.
+    pub(super) fn of_shard(shard_id: &str) -> Self {
+        let mut state = Self::default();
+        if let Some(publisher) = state.publisher.as_mut().and_then(Arc::get_mut) {
+            publisher.queue = analytics_queue_of_shard(&publisher.queue, shard_id, false);
+        }
+        state
     }
 }
 
@@ -162,7 +165,14 @@ impl AnalyticsPublisher {
     }
 
     async fn connect(&self) -> lapin::Result<Link> {
-        let connection = Connection::connect(&self.url, ConnectionProperties::default()).await?;
+        let tls = platform_tls::amqp_config().map_err(std::io::Error::other)?;
+        let connection = Connection::connect_with_config(
+            &self.url,
+            ConnectionProperties::default(),
+            tls,
+            lapin::runtime::default_runtime()?,
+        )
+        .await?;
         let channel = connection.create_channel().await?;
         channel
             .queue_declare(

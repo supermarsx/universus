@@ -257,6 +257,9 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["channel", "state", "reason", "provider_key"]),
     table("communication_sms_settings", "Limits for SMS.")
         .codes(&["player_daily_micros", "player_monthly_micros", "allowed_prefixes"]),
+    table("communication_email_settings", "Whether game messages go out by email."),
+    table("sign_in_provider_roles", "Which groups of a sign-in provider give which role.")
+        .codes(&["provider", "label", "configured", "chosen"]),
     table("communication_templates", "The kinds of email and SMS.")
         .codes(&["channel", "template_key", "category", "provider_template_key"]),
     table("sms_service_settings", NOT_IN_USE).staff(&["updated_by"])
@@ -2174,7 +2177,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("directory_shards", "The databases.")
         .codes(&["shard_id", "state"]),
     table("directory_universes", "Where each universe is.")
-        .codes(&["shard_id"]),
+        .codes(&["move_id", "shard_id"]),
     table("shard_registration", "Which database this is.")
         .codes(&["shard_id", "directory_id"]),
     table("shard_routing_meta", NOT_IN_USE),
@@ -2255,4 +2258,19 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         ])
         .account()
         .codes(&["account_status"]),
+    // SH2
+    table("service_leases", "Which instance does a job.").codes(&["name", "holder"]),
+    table("worker_heartbeats", "Which instances run.").months(Category::System, "seen_at").codes(&["service", "instance"]),
+    table("directory_id_blocks", "Numbers given to each shard.").codes(&["table_name", "shard_id"]),
+    table("universe_move_exceptions", "How a move treats a table.").codes(&["table_name", "kind", "condition"]),
+    table("universe_departures", "Universes that left this shard.").codes(&["move_id", "target_shard_id"]),
+    table("shard_moves", "Moves of universes.")
+        .staff(&["requested_by"])
+        .clear(Category::StaffAudit, "requested_at", "requested_by IS NOT NULL", "requested_by = NULL")
+        .codes(&["source_shard_id", "target_shard_id", "phase", "state_before", "tables", "last_error"]),
+    table("shard_migration_runs", "Schema changes on shards.")
+        .staff(&["requested_by"])
+        .clear(Category::StaffAudit, "requested_at", "requested_by IS NOT NULL", "requested_by = NULL")
+        .codes(&["shard_id", "state", "last_applied", "error"]),
+    table("shard_status", "The last measurement of a shard.").codes(&["shard_id", "report"]),
 ];

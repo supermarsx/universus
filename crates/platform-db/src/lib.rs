@@ -11,12 +11,14 @@ mod bots;
 mod chat;
 mod communication;
 mod config;
+mod connection;
 mod cosmetics;
 mod directory;
 mod fleet;
 mod galaxy;
 mod gameplay;
 mod leaderboard;
+mod leases;
 mod live;
 mod marketplace;
 mod mcp;
@@ -25,6 +27,7 @@ mod mcp_commands;
 mod mcp_oauth;
 mod messaging;
 mod missiles;
+mod monitoring;
 mod moons;
 mod notifications;
 mod oauth;
@@ -35,10 +38,11 @@ mod premium;
 mod privacy;
 mod promotions;
 mod rbac;
+mod recovery;
 mod reports;
 mod rips;
 mod scheduler_tasks;
-mod schema;
+mod shard_ops;
 mod shards;
 mod themes;
 mod universes;
@@ -50,13 +54,16 @@ pub use chat::*;
 pub use communication::*;
 pub use fleet::*;
 pub use gameplay::*;
+pub use leases::*;
 pub use live::*;
 pub use missiles::*;
+pub use monitoring::*;
 pub use moons::*;
 pub use notifications::*;
 pub use privacy::*;
 pub use rips::*;
 pub use scheduler_tasks::*;
+pub use shard_ops::*;
 pub use shards::*;
 pub use universes::*;
 
@@ -110,23 +117,51 @@ pub use promotions::*;
 #[allow(unused_imports)]
 pub use rbac::*;
 #[allow(unused_imports)]
-pub use reports::*;
+pub use recovery::*;
 #[allow(unused_imports)]
-pub use schema::*;
+pub use reports::*;
 #[allow(unused_imports)]
 pub use themes::*;
 
-use deadpool_postgres::{ManagerConfig, Pool, RecyclingMethod, Runtime};
-use tokio_postgres::NoTls;
+use deadpool_postgres::{Pool, Runtime};
 
 #[derive(Clone)]
 pub struct Database {
     pool: Pool,
+    tls: Option<platform_tls::PostgresTls>,
 }
 
 pub type DbResult<T> = Result<T, String>;
 
 impl Database {
+    /// Call this after work was stopped in the middle, by a time limit for
+    /// example. What it asked the server goes on there, and its connection is
+    /// back in the pool: whoever gets that one next would wait for the answer to
+    /// a question of somebody else. So the idle connections are closed, and what
+    /// they are still doing is cancelled. Connections in use are left alone.
+    pub async fn end_stopped_work(&self) {
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+        let mut unfinished = Vec::new();
+        self.pool.retain(|client, _| {
+            unfinished.push(client.cancel_token());
+            false
+        });
+        let cancelling = unfinished.iter().map(|query| {
+            tokio::time::timeout(LIMIT, async {
+                match &self.tls {
+                    None => query.cancel_query(tokio_postgres::NoTls).await,
+                    Some(tls) => query.cancel_query(tls.clone()).await,
+                }
+            })
+        });
+        for result in futures_util::future::join_all(cancelling).await {
+            // A server that does not answer has other people to report that.
+            if let Ok(Err(error)) = result {
+                tracing::warn!(%error, "a stopped query could not be cancelled");
+            }
+        }
+    }
+
     pub fn from_env() -> Option<Self> {
         Self::try_from_env().ok().flatten()
     }
@@ -147,19 +182,15 @@ impl Database {
     /// for dependency injection and isolated integration tests; production
     /// callers should normally use [`Database::try_from_env`].
     pub fn from_database_url(database_url: &str) -> DbResult<Self> {
-        let config = database_url
-            .parse::<tokio_postgres::Config>()
+        let manager = connection::manager(database_url, |_| {})
             .map_err(|error| format!("invalid DATABASE_URL: {error}"))?;
-        let mgr_config = ManagerConfig {
-            recycling_method: RecyclingMethod::Fast,
-        };
-        let manager = deadpool_postgres::Manager::from_config(config, NoTls, mgr_config);
         let pool = Pool::builder(manager)
             .max_size(16)
             .runtime(Runtime::Tokio1)
             .build()
             .map_err(|error| format!("unable to create database pool: {error}"))?;
-        Ok(Self { pool })
+        let tls = connection::tls(database_url)?;
+        Ok(Self { pool, tls })
     }
 
     pub async fn ping(&self) -> DbResult<()> {

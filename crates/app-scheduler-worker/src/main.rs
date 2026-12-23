@@ -3,26 +3,40 @@ mod shards;
 
 use jobs::{active_jobs, process_task, JobContext, JOBS};
 use platform_consensus::LeaseCoordinator;
-use platform_db::{Database, ScheduledTaskRow};
+use platform_db::{process_instance, Database, ScheduledTaskRow, Shard, ShardRouter};
+use platform_observability::work;
 use platform_scheduler::{JobConfig, JobHandler, JobKind, Scheduler};
 use platform_sharding::{ShardConfig, ShardingCatalog};
 use platform_tenant_routing::{TenantRouteConfig, TenantRouter, TenantRoutingDecision};
 use platform_worker_runtime::WorkerRuntime;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, Duration, Instant};
 
 const SERVICE_NAME: &str = "app-scheduler-worker";
+/// Overdue tasks that one run of a job makes up for.
+const TASKS_PER_TICK: usize = 16;
+/// A lane that starts no job for this long hangs. Longer than any job takes.
+const LANE_LIMIT: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 struct SchedulerProcessingConfig {
     database: Database,
+    /// The shard, as the directory calls it.
+    shard_id: String,
+    /// Of this process; no other one has it.
     worker_id: String,
     realtime_url: Option<String>,
     lease_secs: i64,
     retry_delay_secs: i64,
     max_attempts: i32,
+    job_time_limit: Duration,
+    /// The shard in the figures, if there are several.
+    counted_as: Option<String>,
+    /// What this lane does. Tasks of other types are left to their lane.
+    task_types: Vec<&'static str>,
 }
 
 #[derive(Clone)]
@@ -79,18 +93,17 @@ async fn main() -> Result<(), String> {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "app-scheduler-worker".to_string());
+    // Copies of the service usually share their settings.
+    let worker_id = process_instance(&worker_id);
     let lease_secs = bounded_env("SCHED_TASK_LEASE_SECS", 30_i64, 5)?;
     let retry_delay_secs = bounded_env("SCHED_TASK_RETRY_DELAY_SECS", 15_i64, 1)?;
     let max_attempts = bounded_env("SCHED_TASK_MAX_ATTEMPTS", 3_i32, 1)?;
+    let job_time_limit = Duration::from_secs(bounded_env("SCHED_JOB_TIME_LIMIT_SECS", 120_u64, 1)?);
     let runtime_max_inflight = bounded_env("SCHED_RUNTIME_MAX_INFLIGHT", 32_usize, 1)?;
     let tenant_id = std::env::var("SCHED_TENANT_ID")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "tenant-default".to_string());
-    let shard_id = std::env::var("SCHED_SHARD_ID")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "shard-default".to_string());
     let queue_name = std::env::var("SCHED_QUEUE_NAME")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -99,24 +112,11 @@ async fn main() -> Result<(), String> {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "global".to_string());
-    let database = match Database::try_from_env() {
-        Ok(Some(database)) => database,
-        Ok(None) => {
-            let error = "DATABASE_URL is required for durable scheduler processing".to_string();
-            tracing::error!(service = SERVICE_NAME, %error);
-            return Err(error);
-        }
-        Err(error) => {
-            tracing::error!(
-                service = SERVICE_NAME,
-                %error,
-                "failed to initialize durable scheduler repository"
-            );
-            return Err(format!(
-                "failed to initialize durable scheduler repository: {error}"
-            ));
-        }
-    };
+    let shards = ShardRouter::from_environment().map_err(|error| {
+        tracing::error!(service = SERVICE_NAME, %error, "the settings of the databases are not usable");
+        format!("the settings of the databases are not usable: {error}")
+    })?;
+    shards.announce(SERVICE_NAME);
 
     tracing::info!(
         service = SERVICE_NAME,
@@ -129,72 +129,144 @@ async fn main() -> Result<(), String> {
         retry_delay_secs,
         max_attempts,
         runtime_max_inflight,
+        ?job_time_limit,
         tenant_id,
-        shard_id,
+        shards = shards.shards().len(),
         queue_name,
         region,
         "scheduler worker started"
     );
-    let route = SchedulerRouteSettings {
-        tenant_id: tenant_id.clone(),
-        shard_id: shard_id.clone(),
-        queue_name: queue_name.clone(),
-        region: region.clone(),
-    };
-    let processing = SchedulerProcessingConfig {
-        database,
-        worker_id: worker_id.clone(),
-        realtime_url: realtime_url.clone(),
+    let shard_work = ShardWork {
+        route: SchedulerRouteSettings {
+            tenant_id,
+            shard_id: String::new(),
+            queue_name,
+            region,
+        },
+        worker_id,
+        realtime_url,
         lease_secs,
         retry_delay_secs,
         max_attempts,
+        job_time_limit,
+        runtime_max_inflight,
+        jobs: job_specs,
     };
-    // A scheduler runs one of its jobs at a time, whoever starts them, so a lane
-    // beside the game needs one of its own. A single run does everything in turn.
-    if !run_once {
-        let (beside, game) = job_specs
-            .into_iter()
-            .partition(|job| jobs::runs_beside_the_game(job.task_type));
-        let (game, beside) = tokio::try_join!(
-            Lane::new(
-                runtime_max_inflight,
-                route.clone(),
-                processing.clone(),
-                game
-            ),
-            Lane::new(runtime_max_inflight, route, processing, beside),
-        )?;
-        return tokio::try_join!(game.run(), beside.run()).map(|_| ());
+    if run_once {
+        let failures = shards
+            .once_per_shard(|shard| shard_work.clone().once(shard))
+            .await;
+        return if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures
+                .iter()
+                .map(|(shard_id, error)| format!("{shard_id}: {error}"))
+                .collect::<Vec<_>>()
+                .join("; "))
+        };
     }
-    let Lane {
-        scheduler,
-        lease_coordinator,
-        runtime,
-        ..
-    } = Lane::new(runtime_max_inflight, route, processing, job_specs.clone()).await?;
-
-    let mut failures = Vec::new();
-    for job_id in job_specs.iter().map(|job| job.task_type) {
-        if let Err(error) = trigger_platform_job(&scheduler, job_id).await {
-            tracing::error!(service = SERVICE_NAME, job_id, %error, "run-once job failed");
-            failures.push(format!("{job_id}: {error}"));
-        }
-        platform_observability::emit_consensus_snapshot(
-            SERVICE_NAME,
-            lease_coordinator.as_ref(),
-            job_specs.len(),
-        )
+    shards.monitor().start()?;
+    // Kept until the end of the process: without a sender the work would stop.
+    let (_running, stop) = watch::channel(false);
+    shards
+        .run_per_shard(stop, move |shard, _| shard_work.clone().run(shard))
         .await;
+    Err("the scheduler has no jobs".to_string())
+}
+
+/// What is done for every shard.
+#[derive(Clone)]
+struct ShardWork {
+    route: SchedulerRouteSettings,
+    worker_id: String,
+    realtime_url: Option<String>,
+    lease_secs: i64,
+    retry_delay_secs: i64,
+    max_attempts: i32,
+    job_time_limit: Duration,
+    runtime_max_inflight: usize,
+    jobs: Vec<SchedulerJobSpec>,
+}
+
+impl ShardWork {
+    async fn lane(&self, shard: &Shard, jobs: Vec<SchedulerJobSpec>) -> Result<Lane, String> {
+        let route = SchedulerRouteSettings {
+            shard_id: shard.shard_id().to_string(),
+            ..self.route.clone()
+        };
+        let processing = SchedulerProcessingConfig {
+            database: shard.database().clone(),
+            shard_id: shard.shard_id().to_string(),
+            worker_id: self.worker_id.clone(),
+            realtime_url: self.realtime_url.clone(),
+            lease_secs: self.lease_secs,
+            retry_delay_secs: self.retry_delay_secs,
+            max_attempts: self.max_attempts,
+            job_time_limit: self.job_time_limit,
+            counted_as: work::current_shard(),
+            task_types: jobs.iter().map(|job| job.task_type).collect(),
+        };
+        Lane::new(self.runtime_max_inflight, route, processing, jobs).await
     }
-    runtime.shutdown(Duration::from_secs(5)).await;
-    sleep(Duration::from_millis(25)).await;
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "run-once scheduler failures: {}",
-            failures.join("; ")
-        ))
+
+    /// A scheduler runs one of its jobs at a time, whoever starts them, so every
+    /// lane has one of its own. Fleets have to be on time, whatever another job
+    /// is doing, or hangs in.
+    async fn run(self, shard: Arc<Shard>) {
+        let (beside, game): (Vec<_>, Vec<_>) = self
+            .jobs
+            .iter()
+            .copied()
+            .partition(|job| jobs::runs_beside_the_game(job.task_type));
+        let (fleets, game) = game
+            .into_iter()
+            .partition(|job| job.task_type == jobs::FLEETS);
+        let lanes = async {
+            let (fleets, game, beside) = tokio::try_join!(
+                self.lane(&shard, fleets),
+                self.lane(&shard, game),
+                self.lane(&shard, beside)
+            )?;
+            tokio::try_join!(fleets.run("fleets"), game.run("game"), beside.run("beside"))
+                .map(|_| ())
+        };
+        if let Err(error) = lanes.await {
+            tracing::error!(service = SERVICE_NAME, %error, "no jobs run for this shard");
+        }
+    }
+
+    /// Every job once, in turn.
+    async fn once(self, shard: Arc<Shard>) -> Result<(), String> {
+        let Lane {
+            scheduler,
+            lease_coordinator,
+            runtime,
+            jobs,
+        } = self.lane(&shard, self.jobs.clone()).await?;
+        let mut failures = Vec::new();
+        for job_id in jobs.iter().map(|job| job.task_type) {
+            if let Err(error) = trigger_platform_job(&scheduler, job_id).await {
+                tracing::error!(service = SERVICE_NAME, job_id, %error, "run-once job failed");
+                failures.push(format!("{job_id}: {error}"));
+            }
+            platform_observability::emit_consensus_snapshot(
+                SERVICE_NAME,
+                lease_coordinator.as_ref(),
+                jobs.len(),
+            )
+            .await;
+        }
+        runtime.shutdown(Duration::from_secs(5)).await;
+        sleep(Duration::from_millis(25)).await;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "run-once scheduler failures: {}",
+                failures.join("; ")
+            ))
+        }
     }
 }
 
@@ -239,7 +311,7 @@ impl Lane {
     }
 
     /// Always the job that has been due the longest.
-    async fn run(self) -> Result<(), String> {
+    async fn run(self, name: &str) -> Result<(), String> {
         let job_count = self.jobs.len();
         let start = Instant::now();
         let mut due = self
@@ -251,7 +323,9 @@ impl Lane {
             let Some((at, job)) = due.iter_mut().min_by_key(|(at, _)| *at) else {
                 return Err("the scheduler has no jobs".to_string());
             };
+            work::beat(name, LANE_LIMIT);
             sleep_until(*at).await;
+            work::started_late_by(job.task_type, at.elapsed());
             let since_1970 = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
@@ -361,13 +435,15 @@ async fn register_scheduler_job(
             let (done_tx, done_rx) = oneshot::channel::<Result<(), String>>();
             runtime
                 .spawn_tenant_task(context, async move {
-                    let result = enqueue_and_process_tick(
+                    let tick = enqueue_and_process_tick(
                         &processing,
                         &task_type,
                         job.cadence_secs,
                         &tick_route,
-                    )
-                    .await;
+                    );
+                    let result =
+                        work::on_shard(processing.counted_as.clone(), work::run(&task_type, tick))
+                            .await;
                     let runtime_result = result
                         .as_ref()
                         .map(|_| ())
@@ -432,47 +508,35 @@ async fn enqueue_and_process_tick(
         .await
         .map_err(|error| format!("failed enqueue scheduled task {task_type}: {error}"))?;
 
-    let claimed = processing
-        .database
-        .claim_due_scheduled_tasks(&processing.worker_id, 16, processing.lease_secs)
-        .await
-        .map_err(|error| format!("failed claim due scheduled tasks: {error}"))?;
-
-    if claimed.is_empty() {
-        return Ok(());
-    }
-
-    if let Some(url) = processing.realtime_url.as_deref() {
-        let event = platform_events::build_event(
-            "scheduler.claim",
-            &serde_json::json!({
-                "workerId": processing.worker_id,
-                "count": claimed.len()
-            }),
-        );
-        if let Err(error) = platform_events::publish_http(url, "ops.scheduler", &event).await {
-            tracing::warn!(
-                service = SERVICE_NAME,
-                event_type = "scheduler.claim",
-                %error,
-                "failed to publish scheduler operations event"
-            );
-        }
-    }
-
     let mut failures = Vec::new();
-    for task in claimed {
-        if let Err(error) = process_claimed_task(
-            &processing.database,
-            &task,
-            &processing.worker_id,
-            processing.realtime_url.as_deref(),
-            processing.lease_secs,
-            processing.retry_delay_secs,
-            processing.max_attempts,
-        )
-        .await
-        {
+    // One at a time: a claim runs out, and only the running task renews its own.
+    for _ in 0..TASKS_PER_TICK {
+        let claimed = processing
+            .database
+            .claim_due_scheduled_tasks_of(
+                &processing.worker_id,
+                &processing.task_types,
+                1,
+                processing.lease_secs,
+            )
+            .await
+            .map_err(|error| format!("failed claim due scheduled tasks: {error}"))?;
+        let Some(task) = claimed.first() else {
+            break;
+        };
+        if let Some(url) = processing.realtime_url.as_deref() {
+            publish_ops_event(
+                url,
+                "scheduler.claim",
+                &serde_json::json!({
+                    "shardId": processing.shard_id,
+                    "workerId": processing.worker_id,
+                    "count": claimed.len()
+                }),
+            )
+            .await;
+        }
+        if let Err(error) = process_claimed_task(processing, task).await {
             failures.push(format!("task {} ({}): {error}", task.id, task.task_type));
         }
     }
@@ -484,34 +548,96 @@ async fn enqueue_and_process_tick(
     }
 }
 
+/// How the work of a task ended.
+enum TaskEnd {
+    Done(jobs::ProcessedTask),
+    Failed(String),
+    /// Another scheduler has the task by now, and records its end.
+    Lost,
+}
+
+/// Does the work of a task on a task of its own: one that panics or takes too
+/// long has failed, and the next job runs. The claim is renewed meanwhile, so
+/// another scheduler takes over only when this one is gone.
+async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRow) -> TaskEnd {
+    let (settings, work) = (processing.clone(), task.clone());
+    let mut running = tokio::spawn(async move {
+        let context = JobContext {
+            database: &settings.database,
+            shard_id: &settings.shard_id,
+            payload: &work.payload,
+            worker_id: &settings.worker_id,
+            lease_seconds: settings.lease_secs,
+        };
+        process_task(&work.task_type, context).await
+    });
+    let limit = sleep(processing.job_time_limit);
+    tokio::pin!(limit);
+    let every = Duration::from_millis((processing.lease_secs.max(5) as u64) * 1_000 / 3);
+    let mut renewal = tokio::time::interval_at(Instant::now() + every, every);
+    renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // By this clock the claim is good until then, whether or not the database answers.
+    let lease = Duration::from_secs(processing.lease_secs.max(5) as u64);
+    let mut held_until = Instant::now() + lease;
+    loop {
+        tokio::select! {
+            ended = &mut running => return match ended {
+                Ok(Ok(processed)) => TaskEnd::Done(processed),
+                Ok(Err(error)) => TaskEnd::Failed(error),
+                Err(error) => TaskEnd::Failed(format!("the job ended early: {error}")),
+            },
+            () = &mut limit => {
+                stop(processing, &mut running).await;
+                return TaskEnd::Failed(format!(
+                    "the job was stopped after {} seconds",
+                    processing.job_time_limit.as_secs()
+                ));
+            }
+            _ = renewal.tick() => {
+                let asked = Instant::now();
+                let renewed = tokio::time::timeout_at(
+                    held_until,
+                    processing.database.renew_claimed_task(task, processing.lease_secs),
+                )
+                .await;
+                match renewed {
+                    Ok(Ok(true)) => held_until = asked + lease,
+                    Ok(Err(error)) if Instant::now() < held_until => {
+                        tracing::warn!(service = SERVICE_NAME, task_id = task.id, %error,
+                            "the claim of a task could not be renewed yet");
+                    }
+                    _ => {
+                        stop(processing, &mut running).await;
+                        return TaskEnd::Lost;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ends work that has taken too long, together with what the database is still
+/// doing for it.
+async fn stop<T>(processing: &SchedulerProcessingConfig, running: &mut JoinHandle<T>) {
+    running.abort();
+    // Until then it holds its connection. Work that never waits cannot be
+    // stopped, and is not waited for.
+    let _ = tokio::time::timeout(Duration::from_secs(1), running).await;
+    processing.database.end_stopped_work().await;
+}
+
 async fn process_claimed_task(
-    database: &Database,
+    processing: &SchedulerProcessingConfig,
     task: &ScheduledTaskRow,
-    lease_owner: &str,
-    realtime_url: Option<&str>,
-    fleet_lease_seconds: i64,
-    retry_delay_secs: i64,
-    max_attempts: i32,
 ) -> Result<serde_json::Value, String> {
-    let context = JobContext {
-        database,
-        payload: &task.payload,
-        worker_id: lease_owner,
-        lease_seconds: fleet_lease_seconds,
-    };
-    let processed = match process_task(&task.task_type, context).await {
-        Ok(processed) => processed,
-        Err(process_error) => {
-            let lifecycle_error = record_task_failure(
-                database,
-                task,
-                lease_owner,
-                &process_error,
-                retry_delay_secs,
-                max_attempts,
-            )
-            .await
-            .err();
+    let realtime_url = processing.realtime_url.as_deref();
+    let processed = match run_task(processing, task).await {
+        TaskEnd::Done(processed) => processed,
+        TaskEnd::Lost => return Err(lost(task)),
+        TaskEnd::Failed(process_error) => {
+            let lifecycle_error = record_task_failure(processing, task, &process_error)
+                .await
+                .err();
             tracing::warn!(
                 service = SERVICE_NAME,
                 task_id = task.id,
@@ -524,6 +650,7 @@ async fn process_claimed_task(
                     url,
                     "scheduler.task_failed",
                     &serde_json::json!({
+                        "shardId": processing.shard_id,
                         "taskId": task.id,
                         "taskType": task.task_type,
                         "error": process_error
@@ -538,32 +665,17 @@ async fn process_claimed_task(
         }
     };
 
-    match database
-        .complete_scheduled_task_for_owner(task.id, lease_owner)
-        .await
-    {
+    match processing.database.complete_claimed_task(task).await {
         Ok(true) => {}
-        Ok(false) => {
-            return Err(format!(
-                "scheduled task {} is no longer owned by {lease_owner} at completion",
-                task.id,
-            ));
-        }
+        Ok(false) => return Err(lost(task)),
         Err(error) => {
             let completion_error = format!(
                 "failed to persist completion for scheduled task {}: {error}",
                 task.id
             );
-            let lifecycle_error = record_task_failure(
-                database,
-                task,
-                lease_owner,
-                &completion_error,
-                retry_delay_secs,
-                max_attempts,
-            )
-            .await
-            .err();
+            let lifecycle_error = record_task_failure(processing, task, &completion_error)
+                .await
+                .err();
             return Err(match lifecycle_error {
                 Some(error) => format!("{completion_error}; {error}"),
                 None => completion_error,
@@ -584,6 +696,7 @@ async fn process_claimed_task(
             url,
             "scheduler.task_completed",
             &serde_json::json!({
+                "shardId": processing.shard_id,
                 "taskId": task.id,
                 "taskType": task.task_type,
                 "result": processed.result
@@ -594,29 +707,30 @@ async fn process_claimed_task(
     Ok(processed.result)
 }
 
+fn lost(task: &ScheduledTaskRow) -> String {
+    format!(
+        "another scheduler took over task {} meanwhile and records its end",
+        task.id
+    )
+}
+
 async fn record_task_failure(
-    database: &Database,
+    processing: &SchedulerProcessingConfig,
     task: &ScheduledTaskRow,
-    lease_owner: &str,
     error_message: &str,
-    retry_delay_secs: i64,
-    max_attempts: i32,
 ) -> Result<(), String> {
-    match database
-        .fail_scheduled_task_for_owner(
-            task.id,
-            lease_owner,
+    match processing
+        .database
+        .fail_claimed_task(
+            task,
             error_message,
-            retry_delay_secs,
-            max_attempts,
+            processing.retry_delay_secs,
+            processing.max_attempts,
         )
         .await
     {
         Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "scheduled task {} is no longer owned by {lease_owner}; failure was not recorded",
-            task.id,
-        )),
+        Ok(false) => Err(lost(task)),
         Err(error) => Err(format!(
             "failed to persist retry state for scheduled task {}: {error}",
             task.id
@@ -701,7 +815,7 @@ fn scheduler_task_key(task_type: &str, run_at_unix: i64, cadence_secs: u64) -> S
 mod tests {
     use super::{
         active_jobs, parse_bounded_value, process_claimed_task, scheduler_task_key, JobContext,
-        JOBS,
+        SchedulerProcessingConfig, JOBS,
     };
     use crate::jobs::queues::gameplay_process_payload;
     use crate::jobs::ProcessedTask;
@@ -720,11 +834,27 @@ mod tests {
     ) -> Result<ProcessedTask, String> {
         let context = JobContext {
             database,
+            shard_id: "shard-1",
             payload,
             worker_id,
             lease_seconds,
         };
         super::process_task(task_type, context).await
+    }
+
+    fn processing(database: &Database, worker_id: &str) -> SchedulerProcessingConfig {
+        SchedulerProcessingConfig {
+            database: database.clone(),
+            shard_id: "shard-1".to_string(),
+            worker_id: worker_id.to_string(),
+            realtime_url: None,
+            lease_secs: 30,
+            retry_delay_secs: 1,
+            max_attempts: 3,
+            counted_as: None,
+            job_time_limit: Duration::from_secs(60),
+            task_types: Vec::new(),
+        }
     }
 
     fn disconnected_database() -> Database {
@@ -973,7 +1103,7 @@ mod tests {
             .into_iter()
             .find(|task| task.id == scheduled.id)
             .expect("claimed exact scheduled game-loop task");
-        let result = process_claimed_task(&database, &task, "scheduler-pg-worker", None, 30, 1, 3)
+        let result = process_claimed_task(&processing(&database, "scheduler-pg-worker"), &task)
             .await
             .expect("authoritative scheduler completion");
         assert_eq!(result["counts"]["buildings"], 1);
@@ -1068,10 +1198,9 @@ mod tests {
             .into_iter()
             .find(|task| task.id == unsupported.id)
             .expect("claimed unsupported task");
-        let error =
-            process_claimed_task(&database, &failed, "scheduler-pg-failure", None, 30, 1, 3)
-                .await
-                .expect_err("processing failure must propagate");
+        let error = process_claimed_task(&processing(&database, "scheduler-pg-failure"), &failed)
+            .await
+            .expect_err("processing failure must propagate");
         assert!(error.contains("unsupported task type"));
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         let retry = database

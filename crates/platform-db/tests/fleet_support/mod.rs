@@ -42,7 +42,10 @@ const HELD_SHIPS: &str = "small_cargo + large_cargo + light_fighter + heavy_figh
 
 impl World {
     pub async fn create() -> Self {
-        let db = TestDatabase::create().await;
+        Self::create_on(TestDatabase::create().await).await
+    }
+
+    pub async fn create_on(db: TestDatabase) -> Self {
         let client = db.client().await;
         let database = db.database();
         let mut players = Vec::new();

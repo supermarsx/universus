@@ -8,7 +8,7 @@ app-admin-api = { path = "../app-admin-api" }
 app-api-gateway = { path = "../app-api-gateway" }
 axum = { workspace = true }
 # The MCP SDK speaks the newer http crate; the game routes are on axum 0.6.
-axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "matched-path", "tokio"] }
 platform-auth = { path = "../platform-auth" }
 platform-config = { path = "../platform-config" }
 platform-db = { path = "../platform-db" }

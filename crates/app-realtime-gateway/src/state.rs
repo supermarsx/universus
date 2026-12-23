@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use platform_db::{Shard, ShardRouter};
 use serde::Serialize;
 
 use crate::bridge::RealtimeRuntime;
@@ -13,9 +15,10 @@ pub(crate) const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) struct AppState {
     pub(crate) inner: Arc<Mutex<RealtimeState>>,
     pub(crate) runtime: RealtimeRuntime,
-    pub(crate) database: Option<platform_db::Database>,
+    pub(crate) shards: Option<ShardRouter>,
     pub(crate) database_configured: bool,
-    pub(crate) journal: Journal,
+    /// By shard. A shard that is stopped ends the connections of its players only.
+    pub(crate) journals: Arc<HashMap<String, Journal>>,
 }
 
 impl Default for AppState {
@@ -23,9 +26,9 @@ impl Default for AppState {
         Self {
             inner: Arc::new(Mutex::new(RealtimeState::default())),
             runtime: RealtimeRuntime::local(),
-            database: None,
+            shards: None,
             database_configured: false,
-            journal: Journal::default(),
+            journals: Arc::default(),
         }
     }
 }
@@ -33,34 +36,87 @@ impl Default for AppState {
 impl AppState {
     pub(crate) fn with_dependencies(
         runtime: RealtimeRuntime,
-        database: Option<platform_db::Database>,
+        shards: Option<ShardRouter>,
         database_configured: bool,
     ) -> Self {
+        let journals = shards
+            .iter()
+            .flat_map(|shards| shards.shards())
+            .map(|shard| (shard.shard_id().to_string(), Journal::default()))
+            .collect();
         Self {
             inner: Arc::new(Mutex::new(RealtimeState::default())),
             runtime,
-            database,
+            shards,
             database_configured,
-            journal: Journal::default(),
+            journals: Arc::new(journals),
         }
     }
 
-    /// Starts reading the journal of the database, if there is one.
+    /// Starts reading the journal of every shard, if there is a database.
     pub(crate) fn follow_journal(&self, interval: Duration) {
-        if let Some(database) = &self.database {
-            tokio::spawn(read_journal(
-                database.clone(),
-                self.runtime.inner.hub.clone(),
-                self.journal.clone(),
-                interval,
-                self.runtime.queue_capacity(),
-            ));
-        }
+        let Some(shards) = self.shards.clone() else {
+            return;
+        };
+        let state = self.clone();
+        tokio::spawn(async move {
+            // Until the process ends.
+            let (_running, stop) = tokio::sync::watch::channel(false);
+            shards
+                .run_per_shard(stop, move |shard, _| {
+                    let journal = state
+                        .journals
+                        .get(shard.shard_id())
+                        .cloned()
+                        .unwrap_or_default();
+                    read_journal(
+                        shard,
+                        state.runtime.inner.hub.clone(),
+                        journal,
+                        interval,
+                        state.runtime.queue_capacity(),
+                    )
+                })
+                .await;
+        });
     }
 
-    /// Without a database there is no journal: development only.
-    pub(crate) fn journal_is_live(&self) -> bool {
-        self.database.is_none() || self.journal.is_live()
+    /// Whether players of this shard are told what happens. Without a database
+    /// there is no journal: development only.
+    pub(crate) fn journal_is_live(&self, shard: Option<&Shard>) -> bool {
+        shard.is_none_or(|shard| {
+            self.journals
+                .get(shard.shard_id())
+                .is_some_and(Journal::is_live)
+        })
+    }
+
+    /// How many shards there are, and how many of them have a live journal.
+    pub(crate) fn live_journals(&self) -> (usize, usize) {
+        let shards = self.shards.iter().flat_map(|shards| shards.shards());
+        let live = shards
+            .clone()
+            .filter(|shard| self.journal_is_live(Some(shard)));
+        (shards.count(), live.count())
+    }
+
+    /// Where the sessions of a token are. A token without a universe is one of a
+    /// service or from before there were shards. `None` without a database, and
+    /// if there is no such universe.
+    pub(crate) async fn shard_of(
+        &self,
+        universe_id: Option<i64>,
+    ) -> Result<Option<Arc<Shard>>, String> {
+        let Some(shards) = &self.shards else {
+            return Ok(None);
+        };
+        match universe_id {
+            Some(universe_id) => shards
+                .shard_of_universe(universe_id)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(Some(shards.first_shard().clone())),
+        }
     }
 }
 
@@ -70,15 +126,18 @@ impl platform_auth::SessionLookup for AppState {
         token: &str,
         claims: &platform_auth::Claims,
     ) -> Result<Option<platform_auth::LiveSession>, String> {
-        match &self.database {
-            Some(database) => database.live_session(token, claims).await,
-            None => Err("no database is configured".to_string()),
+        if self.shards.is_none() {
+            return Err("no database is configured".to_string());
+        }
+        match self.shard_of(claims.universe_id).await? {
+            Some(shard) => shard.database().live_session(token, claims).await,
+            None => Ok(None),
         }
     }
 
     /// Development without a database only. Production requires one.
     fn accepts_sessionless_tokens(&self) -> bool {
-        self.database.is_none()
+        self.shards.is_none()
     }
 }
 
@@ -107,15 +166,34 @@ fn production_environment() -> bool {
         })
 }
 
+/// The shards that do not answer now.
+pub(crate) async fn unavailable_shards(shards: &ShardRouter) -> Vec<String> {
+    let mut asked = tokio::task::JoinSet::new();
+    for shard in shards.shards() {
+        let shard = shard.clone();
+        asked.spawn(async move {
+            let ping = tokio::time::timeout(Duration::from_secs(2), shard.database().ping()).await;
+            (!matches!(ping, Ok(Ok(())))).then(|| shard.shard_id().to_string())
+        });
+    }
+    let mut silent = Vec::new();
+    while let Some(answer) = asked.join_next().await {
+        silent.extend(answer.ok().flatten());
+    }
+    silent.sort();
+    silent
+}
+
 pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
     let production = production_environment();
     let database_configured = std::env::var("DATABASE_URL")
         .ok()
         .is_some_and(|value| !value.trim().is_empty());
-    let database = match platform_db::Database::try_from_env() {
-        Ok(database) => database,
-        Err(error) if production => return Err(error),
-        Err(_) => {
+    let shards = match (database_configured, ShardRouter::from_environment()) {
+        (false, _) => None,
+        (true, Ok(shards)) => Some(shards),
+        (true, Err(error)) if production => return Err(error),
+        (true, Err(_)) => {
             tracing::warn!(
                 service = SERVICE_NAME,
                 "database configuration is invalid; readiness will remain unavailable"
@@ -123,19 +201,11 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
             None
         }
     };
-    if production && database.is_none() {
-        return Err("DATABASE_URL is required for realtime persistence in production".to_string());
-    }
     if production {
-        let ping = tokio::time::timeout(
-            Duration::from_secs(3),
-            database
-                .as_ref()
-                .expect("production database configured")
-                .ping(),
-        )
-        .await;
-        if !matches!(ping, Ok(Ok(()))) {
+        let shards = shards
+            .as_ref()
+            .ok_or("DATABASE_URL is required for realtime persistence in production")?;
+        if unavailable_shards(shards).await.len() == shards.shards().len() {
             return Err("Postgres is unavailable for realtime persistence".to_string());
         }
     }
@@ -166,7 +236,10 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
             RealtimeRuntime::local()
         }
     };
-    let state = AppState::with_dependencies(runtime, database, database_configured);
+    let state = AppState::with_dependencies(runtime, shards, database_configured);
+    if let Some(shards) = &state.shards {
+        shards.announce(SERVICE_NAME);
+    }
     let interval = std::env::var("REALTIME_POLL_INTERVAL_MS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())

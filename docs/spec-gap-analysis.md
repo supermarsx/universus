@@ -10,7 +10,6 @@ This analysis is based on the current repository state across:
 - Core platform crates for tenancy/routing/sharding/scheduler/runtime/adapter/migrations exist and compile in the workspace.
 - `platform-tenant-routing` enforces per-tenant quota/rate semantics and optional consensus lease acquisition in `crates/platform-tenant-routing/src/lib.rs`.
 - `platform-scheduler` and `platform-sharding` are implemented as reusable crates with tests in `crates/platform-scheduler/src/lib.rs` and `crates/platform-sharding/src/lib.rs`.
-- `platform-adapter` and `adapter-db` support JSON/SQLite/Postgres/MySQL registry flows; parity tests exist under `crates/adapter-db/tests`.
 - Migration APIs and transfer tooling exist (`app-admin-api` migration endpoints + `platform-migrations` transfer CLI).
 - As of this update, `platform-consensus` now includes lease lifecycle metrics/events plus contention/renewal/release tests in `crates/platform-consensus/src/lib.rs`.
 - **All 16 previously-stub crates are now fully implemented** with real game logic and comprehensive test suites (433 total tests across the 16 crates):
@@ -32,7 +31,6 @@ This analysis is based on the current repository state across:
 | Consensus observability rollout | `platform-consensus` now exposes lifecycle metrics/events and renew/status methods, and scheduler/sharding workers emit snapshot logs through `platform-observability`. | Shared dashboards/alerts and broader service-level exports are still incomplete. |
 | Worker runtime regression coverage | `platform-worker-runtime` now has unit tests plus regression tests for leak counter reset, max in-flight backpressure, shutdown gating, and leased task release semantics. | Extend into CPU/heap cap integration suites that include cross-worker failover behavior. |
 | Tenant isolation validation depth | Route-level pieces exist across crates, and scheduler/tenant-routing lease failover is now covered in `platform-scheduler` tests. | End-to-end HTTP + queue isolation and reroute/failover automation across live workers remains incomplete. |
-| Adapter operational readiness | SQL parity tests exist in `adapter-db`. | Production-grade runbooks and continuous operational checks for Postgres/MySQL behavior are still thin. |
 
 ## Documentation gaps
 - ~~`TODO.md` status markers are stale in several places~~ — updated to reflect all completed stub implementations and CI fixes.

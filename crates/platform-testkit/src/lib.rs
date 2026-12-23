@@ -25,6 +25,7 @@ mod database;
 mod docker;
 pub mod migrations;
 mod nesting;
+mod numbers;
 mod redis;
 pub mod report;
 mod server;

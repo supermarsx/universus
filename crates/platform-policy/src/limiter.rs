@@ -151,9 +151,8 @@ impl RateLimiter {
     }
 
     pub fn with_redis(url: &str) -> Result<Self, String> {
-        // The address may hold a password: say only what kind of error it is.
-        let client = redis::Client::open(url)
-            .map_err(|error| format!("REDIS_URL is not valid: {:?}", error.kind()))?;
+        let client =
+            platform_tls::redis_client(url).map_err(|error| format!("REDIS_URL: {error}"))?;
         Ok(Self {
             redis: Some(Arc::new(RedisCounter {
                 client,
@@ -179,6 +178,20 @@ impl RateLimiter {
 
     pub fn shares_counts(&self) -> bool {
         self.redis.is_some()
+    }
+
+    /// Whether the counts are shared at the moment, as far as they should be.
+    pub async fn answers(&self) -> Result<(), String> {
+        let Some(redis) = &self.redis else {
+            return Ok(());
+        };
+        redis
+            .run(
+                |mut link| async move { redis::cmd("PING").query_async::<String>(&mut link).await },
+            )
+            .await
+            .map(|_| ())
+            .ok_or_else(|| "Redis does not answer".to_string())
     }
 
     /// Counts a call before it runs, so that simultaneous ones cannot exceed

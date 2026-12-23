@@ -619,7 +619,7 @@ async fn only_the_right_token_from_the_right_place_gets_in() {
     assert_eq!(status, 413);
 }
 
-/// Both shards number their players from 1.
+/// Both shards have numbered their players alike, from before they were shards.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn equal_ids_on_two_shards_never_cross() {
     const UNIVERSES: [i64; 2] = [1, 1_000_001];
@@ -642,6 +642,7 @@ async fn equal_ids_on_two_shards_never_cross() {
     for shard in router.shards() {
         router.maintain_shard(shard).await.unwrap();
     }
+    dbs[1].number_like(&dbs[0]).await;
     let mut people: Vec<(Actor, String)> = Vec::new();
     for (index, db) in dbs.iter().enumerate() {
         let actor = sign_in(db, "Twin", "player").await;

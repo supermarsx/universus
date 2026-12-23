@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::i18n::Language;
 use crate::pages::public::{appeal_html, local_path};
-use crate::proxy::REQUEST_TIMEOUT;
+use crate::proxy::{traced, REQUEST_TIMEOUT};
 use crate::session::{
     add_cookies, bearer_value, client_address, cookie, session_cookies_for_response,
 };
@@ -137,7 +137,7 @@ async fn finish(
     if let Some(client) = client_address(state, peer, headers).await {
         request = request.header(platform_auth::FORWARDED_FOR_HEADER, client.to_string());
     }
-    let upstream = match request.send().await {
+    let upstream = match traced(request).send().await {
         Ok(upstream) => upstream,
         Err(error) => {
             // Without the address: nothing of the sign-in belongs in a log.

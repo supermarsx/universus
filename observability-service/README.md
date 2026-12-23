@@ -1,137 +1,86 @@
-# Observability Service
+# Monitoring
 
-This folder contains configuration and setup for observability/monitoring for the Universus project.
+Prometheus, Alertmanager, Grafana and the node exporter, as an optional profile:
 
-## Components
-- **Prometheus**: Metrics collection and querying
-- **Grafana**: Dashboards and visualization
-- **Alertmanager**: Alerting
-- **Node Exporter**: Host metrics
-- **Blackbox Exporter**: Endpoint probing
-- **OpenTelemetry Collector**: Tracing/metrics/logs pipeline
-
-## Quick Start
-
-1. Add the services to your `docker-compose.yml` (see below for example).
-2. Run `docker-compose up -d prometheus grafana alertmanager node-exporter blackbox-exporter otel-collector`
-3. Access Prometheus at http://localhost:9090 and Grafana at http://localhost:3000
-
-## Prometheus
-- Config: `prometheus.yml`
-- Dockerfile: `Dockerfile.prometheus`
-
-## Grafana
-- Config: `Dockerfile.grafana`
-- Provisioning: `grafana-provisioning/`
-- Example dashboard: `grafana-provisioning/dashboards/universus-overview.json`
-
-## Alertmanager
-- Config: `alertmanager.yml`
-
-## Exporters
-- Node Exporter: for host metrics
-- Blackbox Exporter: for endpoint checks
-
-## OpenTelemetry Collector
-- Config: `otel-collector-config.yaml`
-
-## Example docker-compose.yml snippet
-
-```
-  prometheus:
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.prometheus
-    container_name: universus_prometheus
-    ports:
-      - "9090:9090"
-    volumes:
-      - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml
-    depends_on:
-      - backend
-      - node-exporter
-      - blackbox-exporter
-
-  grafana:
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.grafana
-    container_name: universus_grafana
-    ports:
-      - "3000:3000"
-    depends_on:
-      - prometheus
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-
-  alertmanager:
-    image: prom/alertmanager:latest
-    container_name: universus_alertmanager
-    ports:
-      - "9093:9093"
-    volumes:
-      - ./observability-service/alertmanager.yml:/etc/alertmanager/alertmanager.yml
-
-  node-exporter:
-    image: prom/node-exporter:latest
-    container_name: universus_node_exporter
-    ports:
-      - "9100:9100"
-
-  blackbox-exporter:
-    image: prom/blackbox-exporter:latest
-    container_name: universus_blackbox_exporter
-    ports:
-      - "9115:9115"
-    volumes:
-      - ./observability-service/blackbox.yml:/etc/blackbox_exporter/config.yml
-
-  otel-collector:
-    image: otel/opentelemetry-collector:latest
-    container_name: universus_otel_collector
-    command: ["--config=/etc/otel-collector-config.yaml"]
-    volumes:
-      - ./observability-service/otel-collector-config.yaml:/etc/otel-collector-config.yaml
-    ports:
-      - "4317:4317"
-      - "4318:4318"
-      - "8889:8889"
+```sh
+docker compose --profile monitoring up -d
 ```
 
----
+| Page | Address | Sign-in |
+| --- | --- | --- |
+| Grafana, three dashboards | http://localhost:3000 | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus, figures and rules | http://localhost:9090 | none |
+| Alertmanager, open alerts | http://localhost:9093 | none |
 
-## Adding Metrics to Your Backend
+All three are bound to 127.0.0.1. Do not publish them; from another machine use
+`ssh -L 3000:localhost:3000 server`.
 
-- **Prometheus:**
-  - Use the [prom-client](https://github.com/siimon/prom-client) library for Node.js.
-  - See `example-prometheus-instrumentation.js` for a ready-to-use Express middleware.
-  - Expose `/metrics` endpoint in your backend and add it to `prometheus.yml` scrape configs.
+## Being told about alerts
 
-- **OpenTelemetry:**
-  - Use the [@opentelemetry/sdk-node](https://opentelemetry.io/docs/instrumentation/js/getting-started/nodejs/) for distributed tracing.
-  - See `example-otel-instrumentation.js` for a basic setup.
-  - Configure the OTLP exporter to point to `otel-collector:4318`.
+Without a destination alerts are shown only at the pages above. Set one or both in
+`.env`, then `docker compose --profile monitoring up -d alertmanager`:
 
-## Adding Dashboards to Grafana
+- `ALERT_WEBHOOK_URL`: receives the
+  [JSON of Alertmanager](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config).
+- `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `ALERT_SMTP_HOST` (`host:port`) and, if the
+  server wants a sign-in, `ALERT_SMTP_USERNAME` and `ALERT_SMTP_PASSWORD`.
 
-- Place dashboard JSON files in `grafana-provisioning/dashboards/`.
-- Edit `grafana-provisioning/provisioning/dashboards.yaml` to add new providers if needed.
-- On startup, Grafana will auto-import dashboards.
+Nobody is told if the whole machine stops. Let something outside of it ask for the
+site's `/ready`.
 
-## Viewing Metrics and Traces
+## Files
 
-- **Prometheus UI:** [http://localhost:9090](http://localhost:9090)
-- **Grafana UI:** [http://localhost:3000](http://localhost:3000) (default password: `admin`)
-- **Alertmanager:** [http://localhost:9093](http://localhost:9093)
-- **OpenTelemetry Collector:** Exposes Prometheus metrics at `:8889` and receives traces at `:4317`/`:4318`.
+- `prometheus.yml`: whom to ask.
+- `alerts.yml`: the rules. Each says what it means and what to do. `backup-alerts.yml`
+  has those about backups.
+- `alertmanager.sh`: turns the settings into the configuration of Alertmanager.
+- `grafana-provisioning/`: the data source and the dashboards.
+- `tests/alerts.test.yml`: when the rules fire and when not. To run it:
 
-## Example Instrumentation Files
+```sh
+docker run --rm -v "$PWD/observability-service:/w:ro" --entrypoint promtool \
+  prom/prometheus:v3.17.0 test rules /w/tests/alerts.test.yml
+```
 
-- `example-prometheus-instrumentation.js`: Node.js/Express Prometheus metrics example
-- `example-otel-instrumentation.js`: Node.js OpenTelemetry tracing example
+After a change of `prometheus.yml` or a file with rules, restart Prometheus. `up -d`
+does not notice that they changed:
 
----
+```sh
+docker compose --profile monitoring restart prometheus
+```
 
-Add your own metrics endpoints to Prometheus by editing `prometheus.yml`.
+## Where the figures come from
 
-See each subcomponent's README for more details.
+Every service answers `/health`, `/ready` and `/metrics` on `METRICS_PORT` (9464 in
+Compose). That port is not published, and the public ports have no `/metrics`.
+Without the setting a service opens no such port.
+
+- `/health`: the process runs, was ready once and was not told to stop. The load
+  balancer asks this at the public port.
+- `/ready`: it can do its work. It names what is missing: the database, a database
+  step, another service, or a loop that hangs. `degraded` means that it works
+  without something, for example Redis.
+- `/metrics`: figures named `universus_*`. The code is in
+  `crates/platform-observability`.
+
+Figures about waiting work, payments, the anti-cheat scan and deleted data are counted
+in the database by `rust-admin-api` whenever Prometheus asks, not by the workers, so
+they are right when a worker has stopped. `GET /api/admin/monitoring` gives the admin
+site the same ones.
+
+Labels never hold names, addresses, tokens or paths: `route` is the pattern of the
+route, and every path without a route is `unmatched`. One figure has at most 2000
+combinations of labels; further ones are dropped and counted in
+`universus_metric_series_refused_total`.
+
+## Logs
+
+Each service writes one JSON object per line. `request_id` is the same in every
+service that took part in a request, and the answer has it as `X-Request-Id`:
+
+```sh
+docker compose logs --no-log-prefix | grep '"request_id":"<id>"'
+```
+
+Passwords and keys from the settings, tokens, e-mail addresses, phone numbers and the
+address of the admin site are replaced before a line is written.

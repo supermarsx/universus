@@ -1,5 +1,8 @@
 x-runtime-environment: &runtime-environment
   UNIVERSUS_ENV: production
+  # /health, /ready and /metrics of every service, for Prometheus and the health
+  # checks. Never publish this port.
+  METRICS_PORT: 9464
 
 # Every service of ours. The image runs it as user 10001. It writes no files: all
 # data is in the database, and logs go to the output.
@@ -7,6 +10,11 @@ x-hardened-service: &hardened-service
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  # Several times what a service needs, so that one with a fault cannot take the
+  # memory of the database.
+  mem_limit: 512m
+  # A service that is told to stop answers open requests first.
+  stop_grace_period: 30s
   # Docker keeps logs without a limit by itself. The scheduler alone writes some
   # 300 MB a day while nobody plays.
   logging:
@@ -42,7 +50,25 @@ x-payments-environment: &payments-environment
   MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
 # The services sign in as universus_service, which owns no table. Only
 # database-migrate uses POSTGRES_USER, and creates that role.
-x-service-database-url: &service-database-url "postgres://universus_service:${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}@database:5432/${POSTGRES_DB:-universus_rpg}"
+x-service-database-url: &service-database-url "postgres://universus_service:${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}@database:5432/${POSTGRES_DB:-universus_rpg}${DATABASE_URL_OPTIONS:-}"
+
+# Backups are off while the public key is empty; see docs/DEPLOYMENT.md. The
+# database writes its changes to the same place as the backup service.
+x-backup-environment: &backup-environment
+  BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}
+  BACKUP_ARCHIVE_SECONDS: ${BACKUP_ARCHIVE_SECONDS:-60}
+
+x-migrate-command: &migrate-command
+  - /bin/sh
+  - -ec
+  - cd /opt/universus/database/scripts; backup/before-migration.sh; ./migrate-db.sh; backup/backup-role.sh; ./service-role.sh
+
+# Which databases hold universes, the same for every service. One database needs
+# none of these. See "Several databases" in .env.example.
+x-shards-environment: &shards-environment
+  SHARD_ID: ${SHARD_ID:-}
+  SHARD_DATABASES: ${SHARD_DATABASES:-}
+  DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
 
 x-database-dependencies: &database-dependencies
   database:
@@ -56,7 +82,12 @@ services:
     build:
       context: ./database
     container_name: universus_database
+    entrypoint: ["/opt/universus/database/scripts/backup/start-postgres.sh"]
+    # Time to finish the archive.
+    stop_grace_period: 1m
     environment:
+      <<: *backup-environment
+      BACKUP_SERVER_NAME: main
       POSTGRES_DB: ${POSTGRES_DB:-universus_rpg}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
@@ -64,12 +95,14 @@ services:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ${BACKUP_LOCATION:-backup_data}:/backup
     healthcheck:
       test: ["CMD-SHELL", "test \"$$(head -n 1 /var/lib/postgresql/data/postmaster.pid)\" = \"1\" && pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 12
-      start_period: 5s
+      # The first start applies every migration.
+      start_period: 5m
 
   database-migrate:
     image: universus-database:local
@@ -80,14 +113,21 @@ services:
     # The user of that image that owns nothing outside its data directory.
     user: postgres
     tmpfs: ["/tmp"]
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - /opt/universus/database/scripts/migrate-db.sh; /opt/universus/database/scripts/service-role.sh
+    entrypoint: *migrate-command
+    volumes:
+      - ${BACKUP_LOCATION:-backup_data}:/backup
     depends_on:
       database:
         condition: service_healthy
     environment:
+      <<: *backup-environment
+      BACKUP_SERVER_NAME: main
+      BACKUP_DATABASE_PASSWORD: ${BACKUP_DATABASE_PASSWORD:-}
+      MIGRATE_WITHOUT_BACKUP: ${MIGRATE_WITHOUT_BACKUP:-}
+      # For scripts/backup/recover.sh, which asks this container for the addresses.
+      SHARD_ID: ${SHARD_ID:-}
+      SHARD_OWNER_DATABASES: ${SHARD_OWNER_DATABASES:-}
+      DATABASE_URL_OPTIONS: ${DATABASE_URL_OPTIONS:-}
       PGHOST: database
       PGPORT: 5432
       PGDATABASE: ${POSTGRES_DB:-universus_rpg}
@@ -97,6 +137,111 @@ services:
       MIGRATION_WAIT_SECONDS: ${MIGRATION_WAIT_SECONDS:-60}
       MIGRATION_LOCK_TIMEOUT_SECONDS: ${MIGRATION_LOCK_TIMEOUT_SECONDS:-120}
     restart: "no"
+
+  # A second database for universes, for trying several shards on one machine:
+  # `docker compose --profile second-shard up`, with the settings under "Several
+  # databases" in .env.example. For real players it belongs on another machine.
+  database-shard-2:
+    profiles: [second-shard]
+    image: universus-database:local
+    build:
+      context: ./database
+    container_name: universus_database_shard_2
+    entrypoint: ["/opt/universus/database/scripts/backup/start-postgres.sh"]
+    # Time to finish the archive.
+    stop_grace_period: 1m
+    environment:
+      <<: *backup-environment
+      BACKUP_SERVER_NAME: shard-2
+      POSTGRES_DB: ${POSTGRES_DB:-universus_rpg}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - postgres_shard_2_data:/var/lib/postgresql/data
+      - ${BACKUP_LOCATION:-backup_data}:/backup
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(head -n 1 /var/lib/postgresql/data/postmaster.pid)\" = \"1\" && pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      # The first start applies every migration.
+      start_period: 5m
+
+  database-shard-2-migrate:
+    profiles: [second-shard]
+    image: universus-database:local
+    build:
+      context: ./database
+    container_name: universus_database_shard_2_migrate
+    <<: *hardened-service
+    # The user of that image that owns nothing outside its data directory.
+    user: postgres
+    tmpfs: ["/tmp"]
+    entrypoint: *migrate-command
+    volumes:
+      - ${BACKUP_LOCATION:-backup_data}:/backup
+    depends_on:
+      database-shard-2:
+        condition: service_healthy
+    environment:
+      <<: *backup-environment
+      BACKUP_SERVER_NAME: shard-2
+      BACKUP_DATABASE_PASSWORD: ${BACKUP_DATABASE_PASSWORD:-}
+      MIGRATE_WITHOUT_BACKUP: ${MIGRATE_WITHOUT_BACKUP:-}
+      PGHOST: database-shard-2
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-universus_rpg}
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      DATABASE_SERVICE_PASSWORD: ${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}
+      MIGRATION_WAIT_SECONDS: ${MIGRATION_WAIT_SECONDS:-60}
+      MIGRATION_LOCK_TIMEOUT_SECONDS: ${MIGRATION_LOCK_TIMEOUT_SECONDS:-120}
+    restart: "no"
+
+  # A whole copy of every database each day, a trial restore of it, and an alarm if
+  # either is missing. Reads the databases and changes nothing in them.
+  backup:
+    image: universus-database:local
+    build:
+      context: ./database
+    container_name: universus_backup
+    <<: *hardened-service
+    user: postgres
+    tmpfs: ["/tmp"]
+    entrypoint: ["/opt/universus/database/scripts/backup/service.sh"]
+    depends_on:
+      database-migrate:
+        condition: service_completed_successfully
+      database-shard-2-migrate:
+        condition: service_completed_successfully
+        # Only with the profile second-shard.
+        required: false
+    environment:
+      <<: *backup-environment
+      BACKUP_DATABASE_PASSWORD: ${BACKUP_DATABASE_PASSWORD:-}
+      # Name and address of every PostgreSQL server; with the second shard
+      # main=database,shard-2=database-shard-2. Never rename one.
+      BACKUP_SERVERS: ${BACKUP_SERVERS:-main=database}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      # A private key of its own opens the backups for the daily trial restore.
+      # Without one an operator has to try a restore by hand.
+      BACKUP_VERIFY_IDENTITY_FILE: /run/secrets/backup_verify_identity
+      PGSSLMODE: ${BACKUP_PGSSLMODE:-prefer}
+      PGSSLROOTCERT: ${BACKUP_PGSSLROOTCERT:-}
+    volumes:
+      - ${BACKUP_LOCATION:-backup_data}:/backup
+      - backup_scratch:/scratch
+    secrets:
+      - backup_verify_identity
+    healthcheck:
+      test: ["CMD", "/opt/universus/database/scripts/backup/check.sh", "--container"]
+      interval: 1m
+      timeout: 20s
+      retries: 3
+      # The first backup needs its time.
+      start_period: 30m
+    restart: unless-stopped
 
   redis:
     build:
@@ -133,6 +278,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 2m
 
 
   rust-api-gateway:
@@ -152,7 +298,7 @@ services:
       rust-privacy-worker:
         condition: service_healthy
     environment:
-      <<: [*auth-verifier-environment, *payments-environment]
+      <<: [*auth-verifier-environment, *payments-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-api-gateway
       AUTH_TOKEN_ISSUER: "true"
       AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-bot-api,app-realtime-gateway,app-privacy-worker
@@ -217,16 +363,11 @@ services:
       # that an app publishes about itself, over https from public addresses.
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       DATABASE_URL: *service-database-url
-      # One database needs none of these. See "Several databases" in .env.example.
-      SHARD_ID: ${SHARD_ID:-}
       # Codes for phone numbers, and the reports of the mail and SMS providers.
       # Each of these features is off without its secret.
       COMMUNICATION_PHONE_CODE_KEY: ${COMMUNICATION_PHONE_CODE_KEY:-}
       EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
       SMS_WEBHOOK_SECRET: ${SMS_WEBHOOK_SECRET:-}
-      SHARD_DATABASES: ${SHARD_DATABASES:-}
-      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
-      SHARDS_EXPERIMENTAL: ${SHARDS_EXPERIMENTAL:-}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       # Analytics events go through the broker. Without it the gateway stores
       # each one itself.
@@ -335,7 +476,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: [*auth-verifier-environment, *payments-environment]
+      <<: [*auth-verifier-environment, *payments-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-admin-api
       TRUSTED_PROXIES: rust-web-frontend,rust-admin-web,${ADMIN_TRUSTED_PROXIES:-}
       # For `service staff address`, the only place that shows the address.
@@ -385,7 +526,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *shards-environment]
       RUST_LOG: info
       MCP_PORT: 3020
       MCP_STAFF_PORT: 3021
@@ -404,10 +545,6 @@ services:
       # is refused here too.
       TERMS_VERSION: ${TERMS_VERSION:-}
       MINIMUM_AGE: ${MINIMUM_AGE:-}
-      SHARD_ID: ${SHARD_ID:-}
-      SHARD_DATABASES: ${SHARD_DATABASES:-}
-      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
-      SHARDS_EXPERIMENTAL: ${SHARDS_EXPERIMENTAL:-}
       # Finds players in the directory of several databases.
       AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
     ports:
@@ -436,7 +573,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-bot-api
       API_GATEWAY_URL: http://rust-api-gateway:3000
       RUST_LOG: info
@@ -471,10 +608,8 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${BOT_WORKER_REALTIME_PUBLISH_TOKEN:?BOT_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       BOT_WORKER_INTERVAL_MS: 60000
-    # These workers have no status of their own yet: this proves only that the
-    # process runs and can reach what it calls, not that its cycles succeed.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "rust-bot-api:4001", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -492,7 +627,7 @@ services:
     depends_on:
       <<: *database-dependencies
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-sms-api
       RUST_LOG: info
       PORT: 3003
@@ -541,7 +676,7 @@ services:
     depends_on:
       <<: *database-dependencies
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-email-worker
       RUST_LOG: info
       DATABASE_URL: *service-database-url
@@ -550,7 +685,6 @@ services:
       # The links in messages: their key, and the address of the site.
       AUTH_ACTION_TOKEN_KEY: ${AUTH_ACTION_TOKEN_KEY:?AUTH_ACTION_TOKEN_KEY must contain at least 32 random bytes}
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
-      SHARD_ID: ${SHARD_ID:-}
       EMAIL_PROVIDER_URL: ${EMAIL_PROVIDER_URL:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_SMTP_USERNAME: ${EMAIL_SMTP_USERNAME:-}
@@ -596,15 +730,14 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN:?ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
-    # A consumer without its broker connection is doing nothing.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5672"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -624,7 +757,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-realtime-gateway
       # The same as for rust-api-gateway: live updates wait for the terms too.
       TERMS_VERSION: ${TERMS_VERSION:-}
@@ -661,16 +794,15 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN:?NOTIFICATIONS_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       NOTIFICATION_CLEANUP_INTERVAL_SECS: 900
       NOTIFICATION_ARCHIVE_RETENTION_DAYS: 30
-    # Reachability only; see rust-bot-worker.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -690,15 +822,14 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${CHAT_WORKER_REALTIME_PUBLISH_TOKEN:?CHAT_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       CHAT_CLEANUP_INTERVAL_SECS: 300
-    # Reachability only; see rust-bot-worker.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -718,13 +849,13 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: [*runtime-environment, *payments-environment]
+      <<: [*runtime-environment, *payments-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN:?SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       GAME_LOOP_INTERVAL_SECS: 5
-      # Fleets arrive this late at most.
+      # An arrival may be about this late.
       FLEET_SCHEDULER_INTERVAL_SECS: 1
       MOON_DESTROY_INTERVAL_SECS: 10
       SHARD_HEALTH_INTERVAL_SECS: 60
@@ -740,9 +871,8 @@ services:
       SCHED_TASK_LEASE_SECS: 30
       SCHED_TASK_RETRY_DELAY_SECS: 15
       SCHED_TASK_MAX_ATTEMPTS: 3
-    # Polls every few seconds, so a healthy worker always holds a database connection.
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5432"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -763,7 +893,7 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: *auth-verifier-environment
+      <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-privacy-worker
       RUST_LOG: info
       DATABASE_URL: *service-database-url
@@ -808,10 +938,10 @@ services:
     depends_on:
       <<: *database-dependencies
     environment:
+      <<: *shards-environment
+      METRICS_PORT: 9464
       RUST_LOG: info
       DATABASE_URL: *service-database-url
-      # The same value as the gateway's, if the directory has a database of its own.
-      DIRECTORY_DATABASE_URL: ${DIRECTORY_DATABASE_URL:-}
       PLANET_WORKER_THREADS: ${PLANET_WORKER_THREADS:-}
       PLANET_IMAGES_MAX_MB: ${PLANET_IMAGES_MAX_MB:-2048}
       PLANET_WORKER_HEALTH_PORT: 3011
@@ -831,6 +961,7 @@ services:
     build:
       context: .
       dockerfile: crates/Dockerfile.service
+      target: with-migrations
       args:
         BIN_NAME: app-sharding-worker
     container_name: universus_rust_sharding_worker
@@ -839,24 +970,31 @@ services:
       rust-realtime-gateway:
         condition: service_started
     environment:
-      <<: *runtime-environment
+      <<: [*runtime-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${SHARDING_WORKER_REALTIME_PUBLISH_TOKEN:?SHARDING_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       DATABASE_URL: *service-database-url
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
-      SERVER_ID: rust-shard-1
-      SERVER_TYPE: game
-      SERVER_REGION: global
+      # Measures the databases, keeps what they share the same, moves universes and
+      # runs migrations. That needs the owner of the tables, whom no other service
+      # gets. With several databases this service does not start without it.
+      SHARD_OWNER_DATABASES: ${SHARD_OWNER_DATABASES:-}
       SERVER_ENDPOINT: http://rust-api-gateway:3000
-      SHARD_HEARTBEAT_INTERVAL_SECS: 30
-      SHARD_STALE_CHECK_INTERVAL_SECS: 60
       SHARD_STALE_AFTER_SECS: 120
-      SHARD_MESSAGE_LEASE_SECS: 30
-      SHARD_MESSAGE_RETRY_DELAY_SECS: 15
-      SHARD_MESSAGE_MAX_ATTEMPTS: 3
-    # Reachability only; see rust-bot-worker.
+      SHARDING_WORKER_HEALTH_PORT: 3012
+      # Migrations that staff start store a dump first, like an upgrade does.
+      MIGRATION_COMMAND: bash /opt/universus/database/scripts/backup/migrate-shard.sh
+      BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}
+      BACKUP_SERVERS: ${BACKUP_SERVERS:-main=database}
+      MIGRATE_WITHOUT_BACKUP: ${MIGRATE_WITHOUT_BACKUP:-}
+    # The user "postgres" of the database image, to whom the backups belong.
+    user: "70:70"
+    volumes:
+      - ${BACKUP_LOCATION:-backup_data}:/backup
+    # The migration script makes temporary files.
+    tmpfs: ["/tmp"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck", "reachable", "database:5432", "rust-realtime-gateway:4004"]
+      test: ["CMD", "/usr/local/bin/healthcheck", "http", "3012", "/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -864,107 +1002,129 @@ services:
     restart: unless-stopped
 
 
-  # Monitoring starts only with `--profile monitoring`. alertmanager and
-  # otel-collector exit at startup until their files in observability-service/
-  # are corrected: no SMTP host, and the removed `logging` exporter.
+  # Monitoring starts only with `--profile monitoring`. Its pages are on 127.0.0.1
+  # and must not be published: only Grafana asks for a password. See
+  # observability-service/README.md.
   prometheus:
     profiles: [monitoring]
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.prometheus
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: universus_prometheus
+    <<: *hardened-service
+    mem_limit: 1g
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
-      - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml
-    depends_on:
-      - rust-api-gateway
-      - node-exporter
-      - blackbox-exporter
+      - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability-service/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
+      - ./observability-service/backup-alerts.yml:/etc/prometheus/rules/backup-alerts.yml:ro
+      - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
 
   grafana:
     profiles: [monitoring]
-    build:
-      context: ./observability-service
-      dockerfile: Dockerfile.grafana
+    image: grafana/grafana:12.3.1@sha256:2175aaa91c96733d86d31cf270d5310b278654b03f5718c59de12a865380a31f
     container_name: universus_grafana
+    <<: *hardened-service
+    tmpfs: ["/tmp"]
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       - prometheus
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
+      # It tells nobody outside about this installation and fetches nothing.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./observability-service/grafana-provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability-service/grafana-provisioning/dashboards.yaml:/etc/grafana/provisioning/dashboards/universus.yaml:ro
+      - ./observability-service/grafana-provisioning/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
       interval: 10s
       timeout: 5s
       retries: 12
+    restart: unless-stopped
 
   alertmanager:
     profiles: [monitoring]
     image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: universus_alertmanager
+    <<: *hardened-service
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
     ports:
-      - "127.0.0.1:9093:9093"
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    # Without a destination alerts are only shown on that page.
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
     volumes:
-      - ./observability-service/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+      - ./observability-service/alertmanager.sh:/etc/alertmanager/start.sh:ro
+      - alertmanager_data:/alertmanager
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
       interval: 10s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
 
+  # Load and disks of the machine. It sees the disk with the data by its volume,
+  # and nothing else of the machine's files.
   node-exporter:
     profiles: [monitoring]
     image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     container_name: universus_node_exporter
-    ports:
-      - "127.0.0.1:9100:9100"
+    <<: *hardened-service
+    command:
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.loadavg
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|etc)($$|/)
+    volumes:
+      - postgres_data:/data/postgres:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
       interval: 10s
       timeout: 5s
       retries: 6
-
-  blackbox-exporter:
-    profiles: [monitoring]
-    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
-    container_name: universus_blackbox_exporter
-    command: ["--config.file=/etc/blackbox_exporter/config.yml"]
-    ports:
-      - "127.0.0.1:9115:9115"
-    volumes:
-      - ./observability-service/blackbox.yml:/etc/blackbox_exporter/config.yml
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9115/-/healthy"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-
-  # No health check: the image holds one binary, with no shell or HTTP client.
-  otel-collector:
-    profiles: [monitoring]
-    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
-    container_name: universus_otel_collector
-    command: ["--config=/etc/otel-collector-config.yaml"]
-    volumes:
-      - ./observability-service/otel-collector-config.yaml:/etc/otel-collector-config.yaml
-    ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
-      - "127.0.0.1:8889:8889"
+    restart: unless-stopped
 
 volumes:
+  backup_data:
+  backup_scratch:
   postgres_data:
+  postgres_shard_2_data:
   redis_data:
   rabbitmq_data:
+  prometheus_data:
+  grafana_data:
+  alertmanager_data:
 
 secrets:
+  backup_verify_identity:
+    file: ${BACKUP_VERIFY_IDENTITY_FILE:-/dev/null}
   email_worker_communication_token:
     file: ${EMAIL_WORKER_COMMUNICATION_TOKEN_FILE:?EMAIL_WORKER_COMMUNICATION_TOKEN_FILE must point to a scoped signed JWT file}
   sms_worker_communication_token:

@@ -7,8 +7,9 @@
 
 pub mod play;
 
+use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -19,12 +20,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use platform_db::Database;
+use platform_db::{BotUniverseRow, Database, ShardRouter};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::Semaphore;
 
-use play::{play_due_bots, TURNS_AT_ONCE};
+use play::{play_due_bots, Played, TURNS_AT_ONCE};
 
 pub const SERVICE_NAME: &str = "app-bot-api";
 pub const DEFAULT_PORT: u16 = 3002;
@@ -37,7 +38,7 @@ const TURN_BUDGET: Duration = Duration::from_secs(15);
 #[derive(Clone)]
 pub struct AppState {
     /// `None` if `DATABASE_URL` is not set. Then every answer is a 503.
-    database: Option<Database>,
+    shards: Option<ShardRouter>,
     places: Arc<Semaphore>,
     sessions: platform_auth::GatewaySessionLookup,
     client: reqwest::Client,
@@ -45,12 +46,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn new(database: Option<Database>) -> Self {
+    fn new(shards: Option<ShardRouter>) -> Self {
         let client = reqwest::Client::new();
         let gateway = std::env::var("API_GATEWAY_URL")
             .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string());
         Self {
-            database,
+            shards,
             places: Arc::new(Semaphore::new(TURNS_AT_ONCE)),
             // The API gateway knows the sessions, also those of other shards.
             sessions: platform_auth::GatewaySessionLookup::new(client.clone(), &gateway),
@@ -66,17 +67,16 @@ struct ServiceStatus {
     service: &'static str,
 }
 
-/// With the database that `DATABASE_URL` names.
+/// With the databases that the environment names.
 pub fn build_router() -> Router {
-    let database = Database::try_from_env().unwrap_or_else(|cause| {
-        tracing::error!(%cause, "DATABASE_URL cannot be used");
-        None
-    });
-    build_router_with(database)
+    let shards = ShardRouter::from_environment()
+        .map_err(|cause| tracing::error!(%cause, "the databases cannot be used"))
+        .ok();
+    build_router_with(shards)
 }
 
-pub fn build_router_with(database: Option<Database>) -> Router {
-    let state = AppState::new(database);
+pub fn build_router_with(shards: Option<impl Into<ShardRouter>>) -> Router {
+    let state = AppState::new(shards.map(Into::into));
     let admin_router = Router::new()
         .route("/api/admin/bots", get(overview).post(process_all))
         .route_layer(middleware::from_fn_with_state(
@@ -294,13 +294,16 @@ pub fn listen_port(default_port: u16) -> u16 {
 }
 
 pub async fn serve() -> Result<(), String> {
-    tracing_subscriber::fmt::init();
-    let database = Database::try_from_env()?.ok_or("DATABASE_URL is required")?;
-    let app = build_router_with(Some(database));
+    platform_observability::init(SERVICE_NAME);
+    let shards = ShardRouter::from_environment()?;
+    shards.announce(SERVICE_NAME);
+    shards.monitor().start()?;
+    let app = platform_observability::http::observe(build_router_with(Some(shards)));
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
     axum::Server::bind(&addr)
         .serve(app.into_make_service())
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .map_err(|error| error.to_string())
 }
@@ -312,49 +315,119 @@ async fn health() -> Json<ServiceStatus> {
     })
 }
 
-/// Ready when the database answers and has the tables of the bots.
+/// Ready when a shard answers and has the tables of the bots.
 async fn ready(State(state): State<AppState>) -> Response {
-    let Some(database) = &state.database else {
+    let Some(shards) = &state.shards else {
         return unavailable("there is no database");
     };
-    match database.due_bots().await {
-        Ok(_) => health().await.into_response(),
-        Err(cause) => unavailable(&cause),
+    let failures = shards
+        .once_per_shard(|shard| async move { shard.database().due_bots().await.map(|_| ()) })
+        .await;
+    if failures.len() < shards.shards().len() {
+        health().await.into_response()
+    } else {
+        unavailable(&format!("{failures:?}"))
+    }
+}
+
+/// What each shard answers, and the shards that did not.
+async fn on_every_shard<T, F, Work>(
+    shards: &ShardRouter,
+    work: F,
+) -> Result<(Vec<T>, Vec<String>), String>
+where
+    T: Send + 'static,
+    F: Fn(Database) -> Work + Clone + Send + 'static,
+    Work: Future<Output = Result<T, String>> + Send + 'static,
+{
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let failures = shards
+        .once_per_shard(|shard| {
+            let (work, answers) = (work.clone(), answers.clone());
+            async move {
+                let answer = work(shard.database().clone()).await?;
+                answers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(answer);
+                Ok(())
+            }
+        })
+        .await;
+    for (shard_id, error) in &failures {
+        tracing::error!(shard_id, error, "a shard has no answer about its bots");
+    }
+    let answers = std::mem::take(&mut *answers.lock().unwrap_or_else(PoisonError::into_inner));
+    match failures.first() {
+        Some((_, error)) if answers.is_empty() => Err(error.clone()),
+        _ => Ok((
+            answers,
+            failures.into_iter().map(|(shard_id, _)| shard_id).collect(),
+        )),
     }
 }
 
 async fn overview(State(state): State<AppState>) -> Response {
-    let Some(database) = &state.database else {
+    let Some(shards) = &state.shards else {
         return unavailable("there is no database");
     };
-    let read = async {
+    let read = on_every_shard(shards, |database| async move {
         let (enabled, universes) = database.bot_overview().await?;
-        Ok::<Value, String>(json!({
-            "enabled": enabled,
-            "due": database.due_bots().await?,
-            "active": universes.iter().map(|one| one.active).sum::<i64>(),
-            "late": universes.iter().map(|one| one.late).sum::<i64>(),
-            "failing": universes.iter().map(|one| one.failing).sum::<i64>(),
-            "turnsLastHour": universes.iter().map(|one| one.turns_last_hour).sum::<i64>(),
-        }))
-    };
+        Ok((enabled, database.due_bots().await?, universes))
+    });
     match read.await {
-        Ok(data) => ok(data),
+        Ok((answers, unavailable_shards)) => {
+            let sum = |count: fn(&BotUniverseRow) -> i64| {
+                answers
+                    .iter()
+                    .flat_map(|(_, _, universes)| universes)
+                    .map(count)
+                    .sum::<i64>()
+            };
+            ok(json!({
+                "enabled": answers.iter().any(|(enabled, _, _)| *enabled),
+                "due": answers.iter().map(|(_, due, _)| *due).sum::<i64>(),
+                "active": sum(|one| one.active),
+                "late": sum(|one| one.late),
+                "failing": sum(|one| one.failing),
+                "turnsLastHour": sum(|one| one.turns_last_hour),
+                "unavailableShards": unavailable_shards,
+            }))
+        }
         Err(cause) => unavailable(&cause),
     }
 }
 
 /// The body means nothing. It is read so that its size is checked.
 async fn process_all(State(state): State<AppState>, _body: Bytes) -> Response {
-    let Some(database) = &state.database else {
+    let Some(shards) = &state.shards else {
         return unavailable("there is no database");
     };
-    let played = match play_due_bots(database, &state.places, TURN_BUDGET).await {
+    let places = state.places.clone();
+    let played = on_every_shard(shards, move |database| {
+        let places = places.clone();
+        async move {
+            let played = play_due_bots(&database, &places, TURN_BUDGET).await?;
+            if let Err(cause) = database.delete_old_bot_turns().await {
+                tracing::error!(%cause, "old turns of bots were not deleted");
+            }
+            Ok(played)
+        }
+    });
+    let (shard_turns, unavailable_shards) = match played.await {
         Ok(played) => played,
         Err(cause) => return unavailable(&cause),
     };
-    if let Err(cause) = database.delete_old_bot_turns().await {
-        tracing::error!(%cause, "old turns of bots were not deleted");
+    let mut played = Played {
+        unavailable_shards,
+        ..Played::default()
+    };
+    for one in shard_turns {
+        played.processed += one.processed;
+        played.acted += one.acted;
+        played.refused += one.refused;
+        played.failed += one.failed;
+        played.remaining += one.remaining;
     }
     tracing::info!(
         processed = played.processed,
@@ -362,6 +435,7 @@ async fn process_all(State(state): State<AppState>, _body: Bytes) -> Response {
         refused = played.refused,
         failed = played.failed,
         remaining = played.remaining,
+        unavailable_shards = ?played.unavailable_shards,
         "bots played"
     );
     ok(played)

@@ -142,7 +142,7 @@ impl Database {
         )
         .await?;
         if let Err(error) = check_role(action.transaction(), actor, input).await {
-            return Err(refuse(action, error).await);
+            return Err(refuse_staff_action(action, error).await);
         }
         let Some(row) = action
             .transaction()
@@ -183,7 +183,7 @@ impl Database {
         };
         let old = match checked.await {
             Ok(old) => old,
-            Err(error) => return Err(refuse(action, error).await),
+            Err(error) => return Err(refuse_staff_action(action, error).await),
         };
         let renamed = action
             .transaction()
@@ -219,7 +219,7 @@ impl Database {
         .await?;
         let old = match custom_role(action.transaction(), actor, role_id).await {
             Ok(old) => old,
-            Err(error) => return Err(refuse(action, error).await),
+            Err(error) => return Err(refuse_staff_action(action, error).await),
         };
         let deleted = action
             .transaction()
@@ -293,7 +293,7 @@ impl Database {
         };
         let role = match checked.await {
             Ok(role) => role,
-            Err(error) => return Err(refuse(action, error).await),
+            Err(error) => return Err(refuse_staff_action(action, error).await),
         };
         let Some(row) = action
             .transaction()
@@ -388,7 +388,7 @@ impl Database {
         };
         match checked.await {
             Ok(before) => action.finish(Some(before), None).await,
-            Err(error) => Err(refuse(action, error).await),
+            Err(error) => Err(refuse_staff_action(action, error).await),
         }
     }
 
@@ -441,7 +441,7 @@ impl Database {
                 action.finish(None, None).await?;
                 Ok(code)
             }
-            Err(error) => Err(refuse(action, error).await),
+            Err(error) => Err(refuse_staff_action(action, error).await),
         }
     }
 }
@@ -471,7 +471,7 @@ pub(super) async fn store_activation_code(
 }
 
 /// Records a refusal, but not an outage.
-async fn refuse(action: StaffAction<'_>, error: StaffError) -> StaffError {
+pub(crate) async fn refuse_staff_action(action: StaffAction<'_>, error: StaffError) -> StaffError {
     match error {
         StaffError::Database(_) => error,
         refusal => action.refuse(refusal).await,
@@ -615,6 +615,28 @@ async fn require_covered(
     } else {
         Ok(())
     }
+}
+
+/// The roles that the groups of a sign-in provider may give: existing ones,
+/// never superadmin, and only what the person who sets it holds.
+pub(crate) async fn check_mapped_roles(
+    transaction: &Transaction<'_>,
+    actor: &StaffActor,
+    names: &[String],
+) -> Result<(), StaffError> {
+    for name in names {
+        let role_id: i32 = transaction
+            .query_opt("SELECT id FROM roles WHERE name = $1", &[name])
+            .await?
+            .ok_or(StaffError::Invalid("unknown_role"))?
+            .get("id");
+        let role = role_by_id(transaction, role_id).await?;
+        if role.permissions.iter().any(|name| name == EVERY_PERMISSION) {
+            return Err(StaffError::Conflict("superadmin_from_provider"));
+        }
+        require_covered(transaction, actor, &role.permissions, None, None).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn require_eligible(

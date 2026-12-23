@@ -1,20 +1,67 @@
+# Which programs are asked for their figures. The names are those of the services in
+# docker-compose.yml, so the label `job` says which service a figure is from. Every
+# container behind a name is asked, however many there are.
+#
+# Port 9464 is METRICS_PORT of our services. It is not published.
 global:
   scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
 
 scrape_configs:
-  - job_name: 'prometheus'
-    static_configs:
-      - targets: ['localhost:9090']
-  # Example: scrape backend service metrics endpoint
-  - job_name: 'backend'
-    static_configs:
-      - targets: ['backend:8080']
-  # Example: scrape node exporter
-  - job_name: 'node'
-    static_configs:
-      - targets: ['node-exporter:9100']
-
-  # Planet pictures: alert on universus_planet_images_failing > 0 for an hour.
-  - job_name: 'app-planet-worker'
+  - job_name: services
+    dns_sd_configs:
+      - refresh_interval: 10s
+        type: A
+        port: 9464
+        names:
+          - rust-api-gateway
+          - rust-web-frontend
+          - rust-admin-web
+          - rust-admin-api
+          - rust-mcp-gateway
+          - rust-bot-api
+          - rust-bot-worker
+          - rust-sms-api
+          - rust-email-worker
+          - rust-analytics-worker
+          - rust-realtime-gateway
+          - rust-notifications-worker
+          - rust-chat-worker
+          - rust-scheduler-worker
+          - rust-privacy-worker
+          - rust-planet-worker
+          - rust-sharding-worker
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: job
+      # The address of a stopped container may already belong to another service. That
+      # one then refuses with 421, so the stopped one is not taken for a running one.
+      - source_labels: [__meta_dns_name]
+        target_label: __param_service
+  # Figures about the pictures of planets, on the port the worker has for them.
+  - job_name: planet-pictures
     static_configs:
       - targets: ['rust-planet-worker:3011']
+  # Backups of every database server; rules in backup-alerts.yml.
+  - job_name: backup
+    static_configs:
+      - targets: ['backup:9187']
+  # The disk that holds the data.
+  - job_name: node-exporter
+    static_configs:
+      - targets: ['node-exporter:9100']
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager:9093']
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']

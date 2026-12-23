@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
 use crate::commands::run;
+use crate::figures;
 use crate::response::{error, not_implemented, ok, staff_error};
 use crate::state::AppState;
 
@@ -122,7 +123,10 @@ async fn waiting(State(state): State<AppState>, Extension(staff): Extension<Staf
 
 async fn monitoring(State(state): State<AppState>) -> Response {
     match state.database.task_figures().await {
-        Ok(tasks) => ok(json!({"tasks": tasks})),
+        Ok(tasks) => {
+            let shards = figures::for_staff(&state.shards()).await;
+            ok(json!({"tasks": tasks, "shards": shards}))
+        }
         Err(refused) => staff_error(refused),
     }
 }

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+platform-observability = { path = "../platform-observability" }
 axum = { workspace = true }
 base64 = "0.22"
 hmac = "0.12"

@@ -16,15 +16,18 @@ pub mod commands;
 pub mod config;
 pub mod dashboard;
 pub mod deliveries;
+pub mod figures;
 pub mod mcp_approvals;
 pub mod mcp_policy;
 pub mod moderation;
 pub mod payments;
+pub mod platform;
 pub mod players;
 pub mod privacy;
 pub mod promotions;
 pub mod rbac;
 pub mod response;
+pub mod routing;
 pub mod shards;
 pub mod site_address;
 pub mod state;
@@ -63,6 +66,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         mcp_policy::POLICIES,
         moderation::POLICIES,
         payments::POLICIES,
+        platform::POLICIES,
         players::POLICIES,
         privacy::POLICIES,
         promotions::POLICIES,
@@ -74,9 +78,18 @@ pub fn route_policies() -> Vec<RoutePolicy> {
     .concat()
 }
 
+/// With several shards, a request goes to the one it is about.
+pub fn build_router(state: AppState) -> Router {
+    if state.router.only_shard().is_some() {
+        shard_router(state)
+    } else {
+        routing::across_shards(&state, shard_router)
+    }
+}
+
 /// Every admin route shares one guard. The privacy routes check the tenant and
 /// the database role once more behind it.
-pub fn build_router(state: AppState) -> Router {
+fn shard_router(state: AppState) -> Router {
     let admin_router = Router::new()
         .merge(achievements::router())
         .merge(ads::router())
@@ -91,6 +104,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(mcp_policy::router())
         .merge(moderation::router())
         .merge(payments::router())
+        .merge(platform::router())
         .merge(players::router())
         .merge(promotions::router())
         .merge(rbac::router())

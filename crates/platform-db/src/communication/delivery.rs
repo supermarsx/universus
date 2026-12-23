@@ -224,8 +224,10 @@ impl Database {
                                         SELECT sender.username FROM users AS sender
                                         WHERE sender.id::TEXT = entry.metadata ->> 'fromUserId'
                                           AND sender.privacy_erased_at IS NULL))) AS facts,
-                                COALESCE(CASE $3 WHEN 'sms' THEN chosen.sms_enabled
-                                                 ELSE chosen.email_enabled END, FALSE) AS wanted,
+                                COALESCE(CASE $3
+                                    WHEN 'sms' THEN types.sms_allowed AND chosen.sms_enabled
+                                    ELSE types.email_allowed AND chosen.email_enabled
+                                    END, FALSE) AS wanted,
                                 (SELECT place.name FROM planets AS place
                                  WHERE place.user_id = entry.user_id
                                    AND place.galaxy::TEXT = entry.metadata #>> '{target,galaxy}'

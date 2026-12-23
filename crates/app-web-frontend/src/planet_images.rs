@@ -11,6 +11,7 @@ use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::proxy::traced;
 use crate::AppState;
 
 pub(crate) const ROUTE: &str = "/assets/planets/:image";
@@ -33,6 +34,7 @@ pub(crate) async fn planet_image(
     if let Some(accept) = headers.get(ACCEPT) {
         request = request.header("accept", accept.as_bytes());
     }
+    let request = traced(request);
     let answer = async {
         let answer = request.send().await?;
         let (status, headers) = (answer.status().as_u16(), answer.headers().clone());
@@ -41,7 +43,7 @@ pub(crate) async fn planet_image(
     let (status, upstream, bytes) = match answer.await {
         Ok(answer) => answer,
         Err(error) => {
-            tracing::warn!(%error, "a planet picture could not be fetched");
+            tracing::warn!(error = %error.without_url(), "a planet picture could not be fetched");
             return refusal(StatusCode::BAD_GATEWAY);
         }
     };

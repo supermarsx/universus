@@ -4,8 +4,16 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+axum = { workspace = true }
+futures-util = "0.3"
+platform-consensus = { path = "../platform-consensus" }
+rand = "0.8"
+serde_json = "1"
+tokio = { workspace = true, features = ["rt", "signal", "sync", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-platform-consensus = { path = "../platform-consensus" }
-serde = { workspace = true, features = ["derive"] }
-serde_json = "1"
+
+[dev-dependencies]
+hyper = "0.14"
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tower = { version = "0.4", features = ["util"] }

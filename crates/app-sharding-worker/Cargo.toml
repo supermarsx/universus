@@ -4,13 +4,29 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
-tracing = { workspace = true }
+axum = { workspace = true }
 platform-db = { path = "../platform-db" }
 platform-events = { path = "../platform-events" }
-platform-consensus = { path = "../platform-consensus" }
-platform-sharding = { path = "../platform-sharding" }
 platform-observability = { path = "../platform-observability" }
-platform-worker-runtime = { path = "../platform-worker-runtime" }
-platform-tenancy = { path = "../platform-tenancy" }
 serde_json = "1.0"
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
+app-api-gateway = { path = "../app-api-gateway" }
+app-mcp-gateway = { path = "../app-mcp-gateway" }
+app-realtime-gateway = { path = "../app-realtime-gateway" }
+axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
+futures-util = "0.3"
+hyper = "0.14"
+platform-auth = { path = "../platform-auth" }
+platform-mcp = { path = "../platform-mcp" }
+platform-messages = { path = "../platform-messages" }
+platform-policy = { path = "../platform-policy" }
+platform-testkit = { path = "../platform-testkit" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth"] }
+tokio-postgres = "0.7"
+tokio-tungstenite = "0.20"
+tower = "0.4"

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
 
 use platform_auth::{AuthConfig, TrustedProxies};
+use platform_observability::Monitor;
 
 mod client;
 mod i18n;
@@ -297,7 +298,7 @@ pub fn listen_port(default_port: u16) -> u16 {
 // ---------------------------------------------------------------------------
 
 pub async fn serve() {
-    tracing_subscriber::fmt::init();
+    platform_observability::init(SERVICE_NAME);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], listen_port(DEFAULT_PORT)));
     let mut state =
@@ -308,12 +309,39 @@ pub async fn serve() {
         .auth_config
         .validate_runtime()
         .expect("invalid authentication runtime configuration");
+    monitor(&state).start().expect("invalid METRICS_PORT");
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
+    let site = platform_observability::http::observe(build_router_with_state(state));
     axum::Server::bind(&addr)
-        .serve(build_router_with_state(state).into_make_service_with_connect_info::<SocketAddr>())
+        .serve(site.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(platform_observability::asked_to_stop())
         .await
         .expect("server failed");
+}
+
+/// Without the gateway no page works. Without the realtime gateway pages do not
+/// change by themselves.
+fn monitor(state: &AppState) -> Monitor {
+    let probe = |address: &str| {
+        let (client, url) = (state.http_client.clone(), format!("{address}/ready"));
+        move || {
+            let request = client.get(&url).timeout(std::time::Duration::from_secs(2));
+            async move {
+                let answer = request.send().await.and_then(|a| a.error_for_status());
+                answer
+                    .map(|_| ())
+                    .map_err(|error| error.without_url().to_string())
+            }
+        }
+    };
+    let monitor = Monitor::new()
+        .needs("api-gateway", probe(&state.api_gateway_url))
+        .uses("realtime-gateway", probe(&state.realtime_gateway_url));
+    match &state.mcp_gateway_url {
+        Some(address) => monitor.uses("mcp-gateway", probe(address)),
+        None => monitor,
+    }
 }
 
 /// Seconds since 1970, as text.
@@ -343,7 +371,7 @@ async fn ready_handler(Extension(state): Extension<Arc<AppState>>) -> impl IntoR
     let available = state
         .http_client
         .get(upstream)
-        .timeout(std::time::Duration::from_millis(750))
+        .timeout(std::time::Duration::from_secs(2))
         .send()
         .await
         .map(|response| response.status().is_success())
