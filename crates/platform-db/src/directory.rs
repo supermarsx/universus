@@ -1055,6 +1055,7 @@ impl ShardRouter {
                       AS changed (username, email_hmac, universe_id, user_id)
                  JOIN directory_universes AS place
                    ON place.universe_id = changed.universe_id AND place.shard_id = $5
+                 ORDER BY changed.user_id
                  ON CONFLICT DO NOTHING
                  RETURNING user_id",
                 &[&usernames, &digests, &universes, &user_ids, &shard.shard_id],

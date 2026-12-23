@@ -409,8 +409,10 @@ async function journey(mode, origin) {
   check(`${mode}: and opens the site at once`, await page.heading('Overview'), await page.text());
 
   // --- Signing out ---
+  // The heading is there before the script that opens the menu.
+  await page.ready();
   await page.click('[data-popover]');
-  await page.until("!document.querySelector('#account-menu').hidden");
+  check(`${mode}: the account menu opens`, await page.until("!document.querySelector('#account-menu').hidden"), await page.text());
   await page.click('#account-menu [data-sign-out]');
   check(`${mode}: signed out`, await page.heading('Staff sign-in'), await page.text());
   await page.js('(history.back(),1)');

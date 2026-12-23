@@ -599,16 +599,20 @@ async fn a_page_is_closed_after_a_crash() {
     at_every_gateway(|shop| async move {
         let has_pages = usize::from(!matches!(shop.bank, Bank::PayPal(_)));
         // The page is made, and nobody is there for the answer.
-        shop.bank.fail_next(Fault::WorkThenWait(SLOW), 2);
-        let (lost, first) = tokio::join!(
-            tokio::time::timeout(SLOW / 2, shop.try_order("command-1", "dm-500")),
-            async {
+        shop.bank.fail_next(Fault::WorkThenHang, 1);
+        let asked = requests(&shop.bank).len();
+        let first = tokio::select! {
+            answer = shop.try_order("command-1", "dm-500") => panic!("answered: {answer:?}"),
+            // The process ends here, however long it took to come so far.
+            id = async {
                 let id = started(&shop, shop.user_id, "command-1").await;
+                while requests(&shop.bank).len() == asked {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
                 assert_eq!(give_up(&shop, shop.user_id, id).await, "cancelled");
                 id
-            }
-        );
-        assert!(lost.is_err(), "the process is gone");
+            } => id,
+        };
         look_again(&shop).await;
         assert_eq!(shop.status_of(first).await, "cancelled");
         assert_eq!(pages_closed(&shop.bank), has_pages);

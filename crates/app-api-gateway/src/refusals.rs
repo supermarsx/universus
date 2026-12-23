@@ -183,6 +183,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("no ships selected", "no_ships_selected"),
     ("fleet requires at least one ship type", "no_ships_selected"),
     ("fleet has no ships", "no_ships_selected"),
+    ("a battle needs an attacker and a defender", "no_ships_selected"),
     ("choose the cargo ships that carry the goods", "no_ships_selected"),
     ("This moon has no sensor phalanx", "no_phalanx"),
     ("The target is out of range", "out_of_phalanx_range"),

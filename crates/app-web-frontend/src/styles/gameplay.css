@@ -272,6 +272,8 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .report-text { display: grid; min-width: 0; }
 .report-list + button { margin-block-start: var(--space-3); }
 .battle-head { padding: var(--pad); margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start: 2px solid var(--tone, var(--sun)); border-radius: var(--radius); background: radial-gradient(ellipse at 50% -40%, var(--glow), transparent 70%), var(--surface); }
+.cargo-row + .field-check, .ship-grid + .cargo-row { margin-block-start: var(--space-3); }
+#simulation-result:not(:empty) { margin-block-start: var(--gap); }
 .battle-head h2 { font-size: var(--text-xl); color: var(--tone, var(--text)); margin-block: var(--space-1); }
 .battle-head p { color: var(--muted); }
 .battle-head .button-row { margin-block-start: var(--space-3); }
