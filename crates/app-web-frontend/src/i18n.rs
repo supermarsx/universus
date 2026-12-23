@@ -28,9 +28,10 @@ use serde::Serialize;
 use crate::layout::escape;
 use crate::AppState;
 
-pub(crate) const COOKIE_NAME: &str = "universus_lang";
+pub(crate) const COOKIE_NAME: &str = platform_auth::LANGUAGE_COOKIE;
 /// Marks and lengthens every text, to find untranslated and clipped ones.
-/// Only where developer pages are on.
+/// Not in a release build, and only where developer pages are on.
+#[cfg(debug_assertions)]
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
 const AREAS: usize = 10;
@@ -95,17 +96,19 @@ impl Source {
 
 static LOCALES: LazyLock<Vec<Locale>> = LazyLock::new(|| {
     let english = SOURCES[0].texts();
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut locales: Vec<_> = SOURCES
         .iter()
         .map(|source| {
             let mut texts = source.texts();
-            let translated = texts.len();
-            for (key, message) in &english {
-                texts.entry(key.clone()).or_insert_with(|| message.clone());
-            }
-            let missing = texts.len() - translated;
-            if missing > 0 {
-                tracing::warn!(language = source.tag, missing, "texts shown in en-US");
+            let missing = complete(&mut texts, &english);
+            if !missing.is_empty() {
+                tracing::warn!(
+                    language = source.tag,
+                    count = missing.len(),
+                    keys = missing.join(" "),
+                    "texts shown in en-US"
+                );
             }
             Locale {
                 tag: source.tag,
@@ -114,6 +117,7 @@ static LOCALES: LazyLock<Vec<Locale>> = LazyLock::new(|| {
             }
         })
         .collect();
+    #[cfg(debug_assertions)]
     locales.push(Locale {
         tag: PSEUDO_TAG,
         name: "Pseudo",
@@ -136,6 +140,19 @@ static LOCALES: LazyLock<Vec<Locale>> = LazyLock::new(|| {
     locales
 });
 
+/// Fills in the English text where a translation is missing, and names those keys.
+fn complete(texts: &mut Texts, english: &Texts) -> Vec<String> {
+    let missing: Vec<_> = english
+        .keys()
+        .filter(|key| !texts.contains_key(*key))
+        .cloned()
+        .collect();
+    for key in &missing {
+        texts.insert(key.clone(), english[key].clone());
+    }
+    missing
+}
+
 /// Every language, the pseudo language last.
 pub(crate) fn all() -> &'static [Locale] {
     &LOCALES
@@ -143,7 +160,12 @@ pub(crate) fn all() -> &'static [Locale] {
 
 /// The languages offered to players.
 pub(crate) fn offered(developer: bool) -> &'static [Locale] {
-    &LOCALES[..LOCALES.len() - usize::from(!developer)]
+    let count = if developer {
+        LOCALES.len()
+    } else {
+        SOURCES.len()
+    };
+    &LOCALES[..count]
 }
 
 pub(crate) fn default_locale() -> &'static Locale {
@@ -156,6 +178,7 @@ pub(crate) fn find(tag: &str, developer: bool) -> Option<&'static Locale> {
         .find(|locale| locale.tag.eq_ignore_ascii_case(tag))
 }
 
+#[cfg(debug_assertions)]
 fn pseudo(text: &str) -> String {
     let mut result = String::from("⟦");
     let mut placeholder = false;
@@ -269,30 +292,10 @@ pub(crate) fn negotiate(headers: &HeaderMap, developer: bool) -> &'static Locale
     {
         return saved;
     }
-    let mut wanted: Vec<(f32, &str)> = text(ACCEPT_LANGUAGE)
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|entry| {
-            let (tag, parameters) = entry.split_once(';').unwrap_or((entry, ""));
-            let quality = match parameters.trim().strip_prefix("q=") {
-                Some(quality) => quality.trim().parse().ok()?,
-                None => 1.0,
-            };
-            (quality > 0.0).then_some((quality, tag.trim()))
-        })
-        .collect();
-    // Stable, so that equal wishes keep the browser's order.
-    wanted.sort_by(|left, right| right.0.total_cmp(&left.0));
-    let language = |tag: &str| tag.split('-').next().unwrap_or_default().to_lowercase();
-    wanted
-        .iter()
-        .find_map(|(_, tag)| {
-            find(tag, false).or_else(|| {
-                offered(false)
-                    .iter()
-                    .find(|locale| language(locale.tag) == language(tag))
-            })
-        })
+    let offered: Vec<_> = offered(false).iter().map(|locale| locale.tag).collect();
+    text(ACCEPT_LANGUAGE)
+        .and_then(|accept| platform_auth::browser_language(accept, &offered))
+        .and_then(|tag| find(tag, false))
         .unwrap_or_else(default_locale)
 }
 
@@ -524,7 +527,7 @@ mod tests {
             }
         }
         let is_words = |text: &str| {
-            text.split(|c: char| !(c.is_alphabetic() || c == '@'))
+            text.split(|c: char| !(c.is_alphabetic() || "@-".contains(c)))
                 .any(|word| {
                     word.chars().count() > 1 && !word.starts_with('@') && word != "Universus"
                 })
@@ -577,62 +580,84 @@ mod tests {
         }
     }
 
-    /// The pages of each area are checked once they are translated (L1).
+    /// The table of `locales/GLOSSARY.md`: a key and its name in every language.
     #[test]
-    fn the_shell_has_no_hardcoded_text() {
-        const FILES: [&str; 49] = [
-            "nav.rs",
-            "layout.rs",
-            "language.rs",
-            "pages/public.rs",
-            "pages/errors.rs",
-            "client/core.js",
-            "client/components.js",
-            "client/realtime.js",
-            "client/shell.js",
-            "client/auth.js",
-            "client/start.js",
-            "client/gameplay/shared.js",
-            "client/gameplay/overview.js",
-            "client/gameplay/buildings.js",
-            "client/gameplay/research.js",
-            "client/gameplay/shipyard.js",
-            "client/gameplay/fleet.js",
-            "client/gameplay/galaxy.js",
-            "client/gameplay/moons.js",
-            "client/gameplay/missiles.js",
-            "client/gameplay/reports.js",
-            "client/gameplay/vacation.js",
-            "client/gameplay/simulator.js",
-            "client/account/fields.js",
-            "client/account/sign_in.js",
-            "client/account/two_step.js",
-            "client/account/contact.js",
-            "client/account/profile.js",
-            "client/account/look.js",
-            "client/account/tokens.js",
-            "client/account/privacy.js",
-            "client/account/appeal.js",
-            "client/account/assistant.js",
-            "pages/account.rs",
-            "client/social/shared.js",
-            "client/social/leaderboard.js",
-            "client/social/players.js",
-            "client/social/messages.js",
-            "client/social/chat.js",
-            "client/social/market.js",
-            "client/social/notifications.js",
-            "client/social/alliance.js",
-            "client/social/diplomacy.js",
-            "client/social/manage.js",
-            "client/social/depot.js",
-            "client/commerce/shared.js",
-            "client/commerce/shop.js",
-            "client/commerce/checkout.js",
-            "client/commerce/matrix-shop.js",
-        ];
+    fn names_are_those_of_the_glossary() {
+        let texts: Vec<_> = SOURCES.iter().map(Source::texts).collect();
+        let mut seen = 0;
+        let mut wrong = Vec::new();
+        for row in include_str!("../locales/GLOSSARY.md").lines() {
+            let cells: Vec<_> = row.trim_matches('|').split('|').map(str::trim).collect();
+            if cells.len() != SOURCES.len() + 1 || !texts[0].contains_key(cells[0]) {
+                continue;
+            }
+            seen += 1;
+            for (source, (texts, name)) in SOURCES.iter().zip(texts.iter().zip(&cells[1..])) {
+                let text = texts.get(cells[0]);
+                if text != Some(&Message::Text((*name).to_string())) {
+                    wrong.push(format!("{} {}: {name} or {text:?}", source.tag, cells[0]));
+                }
+            }
+        }
+        assert!(seen > 90, "only {seen} names were found");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// European Portuguese, never the Brazilian forms.
+    #[test]
+    fn portuguese_is_that_of_portugal() {
+        const BRAZILIAN: &str = "aplicativo aplicativos arquivo arquivos baixar banido cadastro \
+            cadastrar celular celulares compartilhar controle conosco contato contatos deletar \
+            economizar equipe equipes fato gerenciar gerenciamento login mídia planejar registro \
+            registros salvar salvo senha senhas tela telas você";
+        const BEGINNINGS: [&str; 2] = ["usuári", "gerencia"];
+        const TO_BE: [&str; 6] = ["está", "estás", "estão", "estamos", "estou", "estava"];
+        let mut found = Vec::new();
+        for (key, message) in SOURCES[1].texts() {
+            for text in forms(&message) {
+                let lower = text.to_lowercase();
+                let words: Vec<_> = lower
+                    .split(|c: char| !(c.is_alphabetic() || c == '-'))
+                    .filter(|word| !word.is_empty())
+                    .collect();
+                let wrong = words.iter().any(|word| {
+                    BRAZILIAN.split(' ').any(|form| form == *word)
+                        || BEGINNINGS.iter().any(|start| word.starts_with(start))
+                }) || words
+                    .windows(2)
+                    .any(|pair| TO_BE.contains(&pair[0]) && pair[1].ends_with("ndo"));
+                if wrong {
+                    found.push(format!("{key}: {text}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "Brazilian forms:\n{}", found.join("\n"));
+    }
+
+    /// Every page and script of both sites. The component gallery is for developers.
+    #[test]
+    fn no_page_has_hardcoded_text() {
+        fn visit(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                let kind = path.extension().unwrap_or_default();
+                if path.is_dir() {
+                    visit(&path, files);
+                } else if (kind == "rs" || kind == "js")
+                    // This file holds the names of the languages.
+                    && !["gallery.rs", "gallery.js", "test_support.rs", "i18n.rs"]
+                        .iter()
+                        .any(|name| path.ends_with(name))
+                {
+                    files.push(path);
+                }
+            }
+        }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 11] = [
+        const NAMES: [&str; 13] = [
+            "Id",
+            // Outside the address of the staff site nothing tells that there is one.
+            "Not found",
             "BroadcastChannel",
             "Escape",
             "ArrowDown",
@@ -646,34 +671,56 @@ mod tests {
             "Authorization: Bearer …",
         ];
         // Messages for developers, and the names of pages in the code.
-        const NOT_SHOWN: [&str; 7] = [
+        const NOT_SHOWN: [&str; 15] = [
+            // Names of companies, browsers and systems.
+            "const GATEWAYS = ",
+            " = find([['",
             "expect(",
             "panic!(",
             "tracing::",
             "console.error",
+            "write_str(",
             "public(\"/",
             "page(\"/account",
+            "title: \"",
+            "view: \"",
             "\" => \"",
+            "\" => Some(",
+            "source!(",
+            "proxy_error(",
         ];
+        // Refusals for tools, all with a code: see `proxy_error` and `coded_error`.
+        const FOR_TOOLS: [&str; 2] = ["proxy.rs", "mcp_relay.rs"];
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for file in FILES {
-            let text = std::fs::read_to_string(source.join(file)).unwrap();
-            let code = text.split("#[cfg(test)]").next().unwrap();
-            let found = literals(code);
-            assert!(found.len() > 5, "{file} was not read");
-            for (line, literal) in found {
+        // The staff site has texts of its own, and the same rule.
+        let admin = source.join("../../app-admin-web/src");
+        let mut files = Vec::new();
+        visit(&source, &mut files);
+        visit(&admin, &mut files);
+        files.retain(|path| !FOR_TOOLS.iter().any(|name| path.ends_with(name)));
+        assert!(files.len() > 55, "only {} files were read", files.len());
+        let mut hidden = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("\r\n", "\n");
+            let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+            for (line, literal) in literals(code) {
                 if NAMES.contains(&literal.as_str())
                     || NOT_SHOWN.iter().any(|call| line.contains(call))
                 {
                     continue;
                 }
-                assert_eq!(
-                    hardcoded(&literal),
-                    None,
-                    "{file}: use a text from locales/"
-                );
+                if let Some(words) = hardcoded(&literal) {
+                    hidden.push(format!("{}: {words:?} in {}", file.display(), line.trim()));
+                }
             }
         }
+        assert!(
+            hidden.is_empty(),
+            "use a text from locales/:\n{}",
+            hidden.join("\n")
+        );
     }
 
     #[test]
@@ -689,6 +736,20 @@ mod tests {
                 assert_eq!(message, own.get(key).unwrap_or(&english.texts[key]));
                 assert!(forms(message).iter().all(|text| !text.is_empty()), "{key}");
             }
+        }
+        // Every language is complete now, so take one text away.
+        let mut texts = SOURCES[4].texts();
+        texts.remove("shell.login");
+        assert_eq!(complete(&mut texts, &english.texts), ["shell.login"]);
+        assert_eq!(texts["shell.login"], english.texts["shell.login"]);
+    }
+
+    #[test]
+    fn no_text_is_missing_in_any_language() {
+        let english = SOURCES[0].texts();
+        for source in SOURCES {
+            let missing = complete(&mut source.texts(), &english);
+            assert!(missing.is_empty(), "{}: {missing:?}", source.tag);
         }
     }
 

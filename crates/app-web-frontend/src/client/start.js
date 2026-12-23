@@ -107,6 +107,9 @@
     wireAuthentication();
     shell.start();
     if ($('#resource-bar')) noticeAlerts.start();
+    languageSync.watch();
+    // Staff look at the game in their own language.
+    if ($('#resource-bar') && !meta('staff-view')) languageSync.start();
     startView();
   }
 

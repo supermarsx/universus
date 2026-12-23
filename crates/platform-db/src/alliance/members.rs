@@ -12,8 +12,8 @@ use tokio_postgres::Transaction;
 
 use super::{
     alliance_chat_membership, alliance_setting, diplomacy, lock_actor, lock_alliance, member_ids,
-    members_with_right, rank_of, rights_of_rank, tell, treasury, AllianceError, AllianceResult,
-    Notice,
+    members_with_right, rank_of, rights_of_rank, tell, tell_with, treasury, AllianceError,
+    AllianceResult, Notice,
 };
 use crate::gameplay::lock_planet;
 use crate::{player_has_blocked, BlockArea, Database};
@@ -543,7 +543,7 @@ impl Database {
             return Ok(());
         }
         set_rank(&transaction, actor.alliance_id, member_id, rank).await?;
-        tell(
+        tell_with(
             &transaction,
             &[member_id],
             &Notice {
@@ -553,6 +553,7 @@ impl Database {
                 message: &format!("Your rank in [{}] is now: {rank}.", actor.tag),
                 alliance_id: actor.alliance_id,
             },
+            serde_json::json!({"rank": rank.to_string()}),
         )
         .await?;
         transaction.commit().await?;

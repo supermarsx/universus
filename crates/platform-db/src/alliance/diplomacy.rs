@@ -11,7 +11,7 @@ use game_economy::Unit;
 use tokio_postgres::Transaction;
 
 use super::{
-    lock_actor, member_ids, members::found, members_with_right, tell, AllianceError,
+    lock_actor, member_ids, members::found, members_with_right, tell, tell_with, AllianceError,
     AllianceResult, Notice,
 };
 use crate::Database;
@@ -564,13 +564,13 @@ async fn end_war(transaction: &Transaction<'_>, war: &War, reason: &str) -> Alli
         (war.attacker_id, war.defender_id),
         (war.defender_id, war.attacker_id),
     ] {
-        let message = match winner {
-            None => "The war ended in a draw.",
-            Some(id) if id == alliance_id => "The war is over. Your alliance won.",
-            Some(_) => "The war is over. Your alliance lost.",
+        let (result, message) = match winner {
+            None => ("draw", "The war ended in a draw."),
+            Some(id) if id == alliance_id => ("won", "The war is over. Your alliance won."),
+            Some(_) => ("lost", "The war is over. Your alliance lost."),
         };
         let members = member_ids(transaction, alliance_id).await?;
-        tell(
+        tell_with(
             transaction,
             &members,
             &Notice {
@@ -580,6 +580,7 @@ async fn end_war(transaction: &Transaction<'_>, war: &War, reason: &str) -> Alli
                 message,
                 alliance_id: other_id,
             },
+            serde_json::json!({ "result": result }),
         )
         .await?;
     }

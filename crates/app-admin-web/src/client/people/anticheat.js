@@ -74,12 +74,28 @@
     finish(list);
   }
 
+  /**
+   * What a finding means, in the language of the reader. The service writes one
+   * English sentence with the figures, which stays readable below.
+   */
+  function explained(ruleKey, { explanation, ...facts }) {
+    if (!explanation) return '';
+    if (document.documentElement.lang.startsWith('en')) return `<p>${escapeHtml(explanation)}</p>`;
+    const kind = facts.throughPlayerId ? '_chain' : facts.feeders ? '_feeders' : '';
+    const key = `safety.explain.${ruleKey}${kind}`;
+    return `${texts[key] ? `<p>${escapeHtml(t(key))}</p>` : ''}<details><summary>${say('safety.explain.original')}</summary><p lang="en">${escapeHtml(explanation)}</p></details>`;
+  }
+
   function findingCard(row, item) {
-    const { explanation, ...facts } = item.evidence || {};
+    const facts = { ...item.evidence };
+    delete facts.explanation;
+    // Codes of the rule, not something that somebody wrote.
+    if (facts.level) facts.level = pretty(facts.level);
+    if (Array.isArray(facts.signs)) facts.signs = facts.signs.map(pretty);
     const judge = row.status === 'open' && !item.isTrial && can('reports:write') && item.otherId !== ownId && row.accusedId !== ownId;
     return `<li class="finding"><p><strong>${escapeHtml(ruleName(item.ruleKey))}</strong> ${severity(item.severity)} ${verdict(item)}${item.isStrong ? ` ${statusChip(t('safety.strong_evidence'))}` : ''}${item.isTrial ? ` ${statusChip(t('safety.trial'))}` : ''}</p>
       <p class="field-hint">${time(item.foundAtUnix)} &middot; ${say('safety.rule_version', { version: String(item.ruleVersion) })} &middot; ${escapeHtml(named('safety.action', item.action))}${item.otherId ? ` &middot; ${say('safety.other')}: ${player(item.otherId, item.otherName)}` : ''}</p>
-      ${explanation ? `<p>${escapeHtml(explanation)}</p>` : ''}<div class="evidence">${details(facts)}</div>
+      ${explained(item.ruleKey, item.evidence || {})}<div class="evidence">${details(facts)}</div>
       ${item.verdictReason ? `${quote(item.verdictReason)}<p class="field-hint">${staff(item.judgedBy)} &middot; ${time(item.judgedAtUnix)}</p>` : ''}
       ${item.confirmingBans && item.verdict !== 'confirmed' ? `<p class="callout warn">${say(can('user:ban') ? 'safety.confirm.bans' : 'safety.confirm.asks')}</p>` : ''}
       ${judge ? `<div class="button-row">${item.verdict === 'confirmed' ? '' : button('confirm', t('safety.confirm'), { id: item.id, about: ruleName(item.ruleKey), tone: 'danger' })}${item.verdict === 'dismissed' ? '' : button('dismiss', t('safety.dismiss'), { id: item.id, about: ruleName(item.ruleKey) })}</div>` : ''}</li>`;

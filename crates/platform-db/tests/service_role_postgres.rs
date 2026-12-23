@@ -205,10 +205,7 @@ async fn the_rights_do_not_depend_on_the_history_of_a_database() {
     );
     let more: Vec<_> = upgraded.difference(&new).collect();
     let fewer: Vec<_> = new.difference(&upgraded).collect();
-    assert!(
-        more.is_empty() && fewer.is_empty(),
-        "{more:#?}\n{fewer:#?}"
-    );
+    assert!(more.is_empty() && fewer.is_empty(), "{more:#?}\n{fewer:#?}");
     assert!(new.len() > 5_000);
 }
 

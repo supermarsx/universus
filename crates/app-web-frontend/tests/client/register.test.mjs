@@ -36,6 +36,7 @@ async function signUp(refusal, universes) {
     escapeHtml: String,
     numeric: Number,
     localText: () => '',
+    language: 'pt-PT',
     jsonBody: (value) => value,
     validateForm: () => true,
     fieldError: () => {},
@@ -63,6 +64,7 @@ test('a taken name leaves the choice of universe alone', async () => {
   assert.equal(seen.feedback, 'public.register.taken');
   assert.deepEqual(seen.offered, ['1', '2']);
   assert.equal(seen.sent.universeId, 1);
+  assert.equal(seen.sent.language, 'pt-PT', 'the first mail speaks the language of the page');
   // Two boxes, and what the page showed beside them.
   const { acceptTerms, confirmAge, termsVersion, minimumAge } = seen.sent;
   assert.deepEqual([acceptTerms, confirmAge, termsVersion, minimumAge], [true, true, 'v3', 16]);

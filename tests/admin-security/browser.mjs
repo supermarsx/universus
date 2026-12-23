@@ -213,7 +213,7 @@ async function journey(mode, origin) {
 
   // --- The way in, with the keyboard alone ---
   await page.go(base);
-  check(`${mode}: sign-in page`, await page.heading('Staff sign-in'));
+  check(`${mode}: sign-in page`, await page.heading('Staff login'));
   check(`${mode}: the first field has the focus`, await page.js("document.activeElement.id==='email'"));
   await page.look(`${mode} sign-in`);
   await page.key('Enter');
@@ -227,7 +227,7 @@ async function journey(mode, origin) {
 
   const activation = codeIn(staffCommand('superadmin', name));
   await page.key('Enter');
-  check(`${mode}: staff must turn on a second factor`, await page.heading('Turn on two-step sign-in'), await page.text());
+  check(`${mode}: staff must turn on a second factor`, await page.heading('Turn on two-step login'), await page.text());
   await page.look(`${mode} enrolment`);
   await page.type(PASSWORD);
   await page.key('Enter');
@@ -245,7 +245,7 @@ async function journey(mode, origin) {
   await page.look(`${mode} recovery-codes`);
   await page.tabTo('[data-continue]');
   await page.key('Enter');
-  check(`${mode}: the factor needs an approval`, await page.heading('Approve your second factor'), await page.text());
+  check(`${mode}: the factor needs an approval`, await page.heading('Approve your two-step login'), await page.text());
   await page.look(`${mode} approval`);
   await page.fill({ '#activation': 'WRONG-CODE' });
   await page.key('Enter');
@@ -325,7 +325,7 @@ async function journey(mode, origin) {
   await other.go(base);
   await other.fill({ '#email': emailOf(helper), '#password': PASSWORD });
   await other.key('Enter');
-  check(`${mode}: second person`, await other.heading('Turn on two-step sign-in'), await other.text());
+  check(`${mode}: second person`, await other.heading('Turn on two-step login'), await other.text());
   // The script puts the focus into the field and sends the form.
   await other.ready();
   await other.type(PASSWORD);
@@ -336,7 +336,7 @@ async function journey(mode, origin) {
   await other.key('Enter');
   await other.until("!document.querySelector('[data-recovery]').hidden");
   await other.click('[data-continue]');
-  await other.heading('Approve your second factor');
+  await other.heading('Approve your two-step login');
   await other.fill({ '#activation': codeIn(staffCommand('code', helper)) });
   await other.key('Enter');
   await other.until("['Overview','Open the admin site'].includes(document.querySelector('h1').textContent)");
@@ -368,7 +368,7 @@ async function journey(mode, origin) {
   await attack.go(`${evil.url}/link`);
   await attack.click('#link');
   // `localhost` and `127.0.0.1` are different sites, so the cookie stays out.
-  check(`${mode}: a link from another site opens without the session`, await attack.heading('Staff sign-in'), await attack.text());
+  check(`${mode}: a link from another site opens without the session`, await attack.heading('Staff login'), await attack.text());
   await attack.close();
   evil.close();
 
@@ -416,7 +416,7 @@ async function journey(mode, origin) {
   await page.click('[data-popover]');
   check(`${mode}: the account menu opens`, await page.until("!document.querySelector('#account-menu').hidden"), await page.text());
   await page.click('#account-menu [data-sign-out]');
-  check(`${mode}: signed out`, await page.heading('Staff sign-in'), await page.text());
+  check(`${mode}: signed out`, await page.heading('Staff login'), await page.text());
   await page.js('(history.back(),1)');
   await sleep(1000);
   check(`${mode}: Back shows nothing`, await page.js("!document.querySelector('.rail')") && !(await page.text()).includes(name), await page.text());

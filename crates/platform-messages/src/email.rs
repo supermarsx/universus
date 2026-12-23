@@ -95,7 +95,7 @@ fn page(
                 subject: texts.text(&format!("mail.{purpose}.subject")).to_string(),
                 paragraphs: vec![texts.format(
                     &format!("mail.{purpose}.text"),
-                    &[("time", &format_time(*expires_at_unix))],
+                    &[("time", &local_time(texts, *expires_at_unix))],
                 )],
                 button: Some((
                     texts.text(&format!("mail.{purpose}.button")).to_string(),
@@ -125,7 +125,7 @@ fn page(
             subject: texts.text("mail.verification_reminder.subject").to_string(),
             paragraphs: vec![texts.format(
                 "mail.verification_reminder.text",
-                &[("time", &format_time(*due_at_unix))],
+                &[("time", &local_time(texts, *due_at_unix))],
             )],
             // The page sends a new link; the first one is long over.
             button: Some((
@@ -152,13 +152,14 @@ fn page(
             notes: vec![texts.text("mail.footer.why").to_string()],
         },
         DeliveryContent::Summary { notice_type, count } => {
-            let count = count.to_string();
             let kind = texts.text(&notice_key(texts, notice_type, "subject"));
             Page {
-                subject: texts.format("mail.summary.subject", &[("count", &count)]),
-                paragraphs: vec![
-                    texts.format("mail.summary.text", &[("count", &count), ("kind", kind)])
-                ],
+                subject: texts.format_count("mail.summary.subject", *count, &[]),
+                paragraphs: vec![texts.format_count(
+                    "mail.summary.text",
+                    *count,
+                    &[("kind", kind)],
+                )],
                 button: open_button(texts, site),
                 notes: vec![texts.text("mail.footer.why").to_string()],
             }
@@ -174,19 +175,24 @@ fn page(
             ) else {
                 return Err(Unwritable("receipt_incomplete"));
             };
-            let line =
-                |key: &str, value: &str| texts.format(key, &[("value", &player_text(value))]);
+            // Receipts from before the number was kept have only the English name.
+            let item = facts["darkMatter"].as_i64().map_or_else(
+                || player_text(item),
+                |amount| {
+                    let amount = texts.number(&amount.to_string());
+                    texts.format("mail.receipt.dark_matter", &[("amount", &amount)])
+                },
+            );
+            let amount = format!("{}\u{a0}{currency}", texts.number(amount));
+            let line = |key: &str, value: &str| texts.format(key, &[("value", value)]);
             Page {
                 subject: texts.text("mail.receipt.subject").to_string(),
                 paragraphs: vec![
                     texts.text("mail.receipt.text").to_string(),
-                    line("mail.receipt.order", order),
-                    line("mail.receipt.item", item),
-                    texts.format(
-                        "mail.receipt.amount",
-                        &[("value", &format!("{amount} {currency}"))],
-                    ),
-                    texts.format("mail.receipt.date", &[("value", &format_time(paid_at))]),
+                    line("mail.receipt.order", &player_text(order)),
+                    line("mail.receipt.item", &item),
+                    line("mail.receipt.amount", &amount),
+                    line("mail.receipt.date", &local_time(texts, paid_at)),
                 ],
                 ..Page::default()
             }
@@ -220,7 +226,7 @@ fn notice_text(
                         &[
                             ("place", &player_text(place_name.unwrap_or_default())),
                             ("coordinates", &place),
-                            ("time", &format_time(arrival)),
+                            ("time", &local_time(texts, arrival)),
                         ],
                     )
                     .replace("  ", " ");
@@ -261,8 +267,33 @@ pub(crate) fn coordinates(facts: &Value) -> Option<String> {
     ))
 }
 
-/// Server time, which every player can read off the site.
+/// Server time, written as the language writes a date.
+fn local_time(texts: &Texts, unix: i64) -> String {
+    let (year, month, day, minutes) = civil(unix);
+    texts.format(
+        "mail.format.time",
+        &[
+            ("year", &year.to_string()),
+            ("month", texts.text(&format!("mail.month.{month}"))),
+            ("day", &day.to_string()),
+            ("hour", &format!("{:02}", minutes / 60)),
+            ("minute", &format!("{:02}", minutes % 60)),
+        ],
+    )
+}
+
+/// Server time in figures only, for SMS: short, and the same in all languages.
 pub(crate) fn format_time(unix: i64) -> String {
+    let (year, month, day, minutes) = civil(unix);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+/// Year, month, day and the minute of the day, in UTC.
+fn civil(unix: i64) -> (i64, i64, i64, i64) {
     let days = unix.div_euclid(86_400);
     let seconds = unix.rem_euclid(86_400);
     // Civil date from days since 1970-01-01.
@@ -280,11 +311,7 @@ pub(crate) fn format_time(unix: i64) -> String {
         month_index - 9
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        seconds / 3_600,
-        seconds % 3_600 / 60
-    )
+    (year, month, day, seconds / 60)
 }
 
 /// Text that a player chose. Mail programs turn `example.com` into a link, so
@@ -474,10 +501,14 @@ mod tests {
             notice_type: "combat_report".into(),
             count: 12,
         });
-        all.push(DeliveryContent::Receipt {
-            facts: json!({"order": "A-1", "item": "500 Dark Matter", "amount": "4.99",
-                          "currency": "EUR", "paidAt": 0}),
-        });
+        for facts in [
+            json!({"order": "A-1", "item": "500 Dark Matter", "amount": "4.99",
+                   "currency": "EUR", "paidAt": 0}),
+            json!({"order": "A-1", "item": "15000 Dark Matter", "darkMatter": 15000,
+                   "amount": "99.99", "currency": "EUR", "paidAt": 0}),
+        ] {
+            all.push(DeliveryContent::Receipt { facts });
+        }
         all
     }
 
@@ -491,6 +522,8 @@ mod tests {
                 assert_eq!(mail.language, tag);
                 assert!(mail.html.contains(&format!("<html lang=\"{tag}\">")));
                 for text in [&mail.subject, &*mail.text, &*mail.html] {
+                    // No key and no open placeholder. "E-mail." can end a sentence.
+                    let text = text.replace("e-mail.", "").replace("E-Mail.", "");
                     assert!(!text.is_empty() && !text.contains("mail.") && !text.contains('{'));
                 }
                 assert!(!mail.subject.contains(['\r', '\n']));
@@ -565,5 +598,31 @@ mod tests {
         assert_eq!(format_time(0), "1970-01-01 00:00 UTC");
         assert_eq!(format_time(951_782_400), "2000-02-29 00:00 UTC");
         assert_eq!(format_time(1_798_035_719), "2026-12-23 14:21 UTC");
+        for (tag, date) in [
+            ("en-US", "December 23, 2026, 14:21 UTC"),
+            ("pt-PT", "23 de dezembro de 2026, 14:21 UTC"),
+            ("de-DE", "23. Dezember 2026, 14:21 UTC"),
+        ] {
+            assert_eq!(local_time(language(Some(tag)), 1_798_035_719), date);
+        }
+    }
+
+    #[test]
+    fn a_receipt_names_item_and_price_in_the_language_of_the_player() {
+        let facts = json!({"order": "A-1", "item": "15000 Dark Matter", "darkMatter": 15000,
+                           "amount": "99.99", "currency": "EUR", "paidAt": 0});
+        let mail = write_email(
+            &delivery("de-DE", "Ann", DeliveryContent::Receipt { facts }),
+            ("shard-1", 9),
+            SITE,
+            &key(),
+        )
+        .unwrap();
+        assert!(
+            mail.text.contains("15.000 Dunkle Materie"),
+            "{}",
+            *mail.text
+        );
+        assert!(mail.text.contains("99,99\u{a0}EUR"), "{}", *mail.text);
     }
 }

@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
+use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
-use platform_auth::{AuthConfig, TrustedProxies, FORWARDED_FOR_HEADER};
+use platform_auth::{AuthConfig, TrustedProxies, FORWARDED_FOR_HEADER, LANGUAGE_COOKIE};
 use platform_observability::http::Route;
 
 use crate::address::SiteAddress;
 use crate::guard::{add_headers, SiteUrl};
+use crate::locale::{self, Locale};
 use crate::session::{self, Visitor};
 use crate::{assets, layout, pages, proxy, SERVICE_NAME};
 
@@ -118,6 +120,7 @@ pub(crate) struct Visit {
     /// The address of the browser.
     pub(crate) client_address: Option<String>,
     pub(crate) game_url: Option<String>,
+    pub(crate) locale: &'static Locale,
 }
 
 impl AdminSite {
@@ -191,7 +194,8 @@ impl AdminSite {
             }
             Err(error) => {
                 tracing::error!(%error, "the address of the admin site cannot be checked");
-                unavailable()
+                let text = locale::of_request(request.headers()).text("admin.unreachable");
+                (StatusCode::SERVICE_UNAVAILABLE, text).into_response()
             }
         };
         add_headers(&mut response, site.config.site_url.https());
@@ -210,10 +214,14 @@ impl Inner {
             headers: request.headers().clone(),
             client_address: self.client_address(&request).await,
             game_url: self.config.game_url.clone(),
+            locale: locale::of_request(request.headers()),
         };
         if let Some(path) = visit.path.strip_prefix("/api/") {
             let path = format!("/api/{path}");
             return proxy::forward(self, &visit, &path, request).await;
+        }
+        if let (&Method::POST, Some(tag)) = (&visit.method, visit.path.strip_prefix("/language/")) {
+            return self.choose_language(tag);
         }
         if !matches!(visit.method, Method::GET | Method::HEAD) {
             return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -230,6 +238,24 @@ impl Inner {
             Visitor::Staff(staff) => pages::render(&visit, &staff),
             other => layout::outside(&visit, other),
         }
+    }
+
+    /// Saves the language for a year, for both sites if they share an address.
+    /// The cookie tells nothing about this site: the player site sets the same.
+    fn choose_language(&self, tag: &str) -> Response {
+        let Some(locale) = locale::find(tag) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let secure = if self.config.site_url.https() {
+            "; Secure"
+        } else {
+            ""
+        };
+        let cookie = format!(
+            "{LANGUAGE_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000{secure}",
+            locale.tag
+        );
+        (StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response()
     }
 
     async fn client_address(&self, request: &Request<Body>) -> Option<String> {
@@ -251,15 +277,6 @@ impl Inner {
             .await;
         Some(client.to_string())
     }
-}
-
-/// While the admin API is down. Only who knows the address sees it.
-fn unavailable() -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "The admin site cannot be reached right now. Try again in a moment.",
-    )
-        .into_response()
 }
 
 #[cfg(test)]

@@ -168,6 +168,20 @@ impl Database {
         Ok(())
     }
 
+    /// The language of the player's emails and SMS, if one is saved.
+    pub async fn account_language(
+        &self,
+        user_id: i32,
+    ) -> Result<Option<String>, CommunicationError> {
+        let client = self.pool.get().await.map_err(database_error)?;
+        client
+            .query_opt("SELECT language FROM users WHERE id = $1", &[&user_id])
+            .await
+            .map_err(database_error)?
+            .map(|row| row.get("language"))
+            .ok_or(CommunicationError::NotFound)
+    }
+
     /// The language for emails and SMS. The caller checks that it is offered.
     pub async fn set_account_language(
         &self,

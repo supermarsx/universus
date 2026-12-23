@@ -86,7 +86,8 @@ pub struct AppState {
     /// Set while the admin site shares this port. Nothing else of this site
     /// may use it: no page tells that there is an admin site.
     pub admin_site: Option<AdminSiteConfig>,
-    /// Offers the component gallery and the pseudo language. Development only.
+    /// Offers the component gallery and the pseudo language. Development only:
+    /// a release build does not contain them, whatever is set here.
     pub developer_pages: bool,
 }
 
@@ -149,7 +150,8 @@ impl AppState {
             session_renewer: Arc::default(),
             assets_dir: std::env::var("ASSETS_DIR").unwrap_or_else(|_| "assets".to_string()),
             admin_site: None,
-            developer_pages: platform_auth::development_environment(environment),
+            developer_pages: cfg!(debug_assertions)
+                && platform_auth::development_environment(environment),
         })
     }
 
@@ -205,7 +207,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         session::renew_session(Arc::clone(&renewing), req, next)
     });
 
-    let mut public_routes = Router::new()
+    let public_routes = Router::new()
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler))
         .route(
@@ -241,10 +243,12 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/appeal", get(pages::public::appeal_page))
         .route(look::ROUTE, get(look::style_sheet))
         .route("/language", post(language::choose_language));
-    if shared.developer_pages {
-        public_routes =
-            public_routes.route(pages::gallery::PATH, get(pages::gallery::component_gallery));
-    }
+    #[cfg(debug_assertions)]
+    let public_routes = if shared.developer_pages {
+        public_routes.route(pages::gallery::PATH, get(pages::gallery::component_gallery))
+    } else {
+        public_routes
+    };
 
     let mut authenticated_routes = Router::new()
         .route("/api/nav", get(nav::navigation_handler))

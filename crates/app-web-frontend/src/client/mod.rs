@@ -28,6 +28,7 @@ fn script(gallery: &str) -> String {
         account::VIEWS,
         include_str!("ads.js"),
         include_str!("staff_view.js"),
+        include_str!("language.js"),
         gallery,
         include_str!("start.js"),
     ]
@@ -36,7 +37,8 @@ fn script(gallery: &str) -> String {
 
 pub(crate) static CLIENT_JS: LazyLock<String> = LazyLock::new(|| script(""));
 
-/// The script with the component gallery, for development.
+/// The script with the component gallery, for development. Not in a release build.
+#[cfg(debug_assertions)]
 pub(crate) static GALLERY_JS: LazyLock<String> =
     LazyLock::new(|| script(include_str!("gallery.js")));
 

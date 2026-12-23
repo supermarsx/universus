@@ -17,19 +17,25 @@ macro_rules! shared {
     };
 }
 
-type File = (&'static str, Cow<'static, [u8]>);
+type File = (Cow<'static, str>, Cow<'static, [u8]>);
 
 static FILES: LazyLock<Vec<File>> = LazyLock::new(|| {
-    vec![
+    let mut files: Vec<File> = [
         ("site.css", styles::style_sheet().into_bytes().into()),
         ("site.js", client::script().into_bytes().into()),
-        ("text.js", locale::script().into_bytes().into()),
         ("icons.svg", shared!("icons.svg")),
         ("archivo.woff2", shared!("fonts/archivo.woff2")),
         ("horizon.webp", shared!("art/horizon.webp")),
         ("horizon-small.webp", shared!("art/horizon-small.webp")),
         ("world-0.webp", shared!("art/world-0.webp")),
     ]
+    .map(|(name, bytes): (&str, _)| (name.into(), bytes))
+    .into();
+    files.extend(locale::all().iter().map(|locale| {
+        let script = locale.script().into_bytes();
+        (locale.script_name().into(), script.into())
+    }));
+    files
 });
 
 pub(crate) fn serve(name: &str) -> Response {
