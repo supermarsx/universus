@@ -62,11 +62,11 @@ fn scripted(title: &str, code: &str, name: &str) -> String {
 }
 
 fn body() -> String {
-    let fields = r#"<form class="auth-form" data-sample-form novalidate>
+    let fields = r#"<form class="auth-form" data-sample-form method="post" novalidate>
 <div class="field"><label for="g-name">Colony name</label><input id="g-name" name="name" required minlength="3" aria-describedby="g-name-hint g-name-error"><p class="field-hint" id="g-name-hint">Other players see it.</p><p class="field-error" id="g-name-error" hidden></p></div>
 <div class="field"><label for="g-ship">Ship</label><select id="g-ship" name="ship"><option>Small cargo</option><option>Cruiser</option></select></div>
 <fieldset class="field-grid"><legend>Cargo</legend><div class="field"><label for="g-metal">Metal</label><input id="g-metal" type="number" min="0" value="0"></div><div class="field"><label for="g-crystal">Crystal</label><input id="g-crystal" type="number" min="0" value="0"></div><div class="field"><label for="g-deuterium">Deuterium</label><input id="g-deuterium" type="number" min="0" value="0"></div></fieldset>
-<div class="button-row"><button type="submit">Rename colony</button></div>
+<div class="button-row"><button type="submit" disabled data-held>Rename colony</button></div>
 <p class="form-feedback" role="status" aria-live="polite"></p></form>"#;
     let tabs = r#"<div class="tabs" role="tablist" aria-label="Fleet" data-sample-tabs><button type="button" class="tab" role="tab" id="g-tab-1" aria-controls="g-panel-1" aria-selected="true">Under way</button><button type="button" class="tab" role="tab" id="g-tab-2" aria-controls="g-panel-2" aria-selected="false">In port</button></div><div role="tabpanel" id="g-panel-1" aria-labelledby="g-tab-1" tabindex="0"><p>Two fleets are flying.</p></div><div role="tabpanel" id="g-panel-2" aria-labelledby="g-tab-2" tabindex="0" hidden><p>Every other ship is at home.</p></div>"#;
     let icons: String = [

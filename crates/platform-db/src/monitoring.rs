@@ -11,7 +11,7 @@ use crate::{Database, DbResult};
 
 /// The newest step in `database/sql/steps`. A service is not ready while its
 /// database has not got that far (OPS-002). A test compares it with the folder.
-pub const SCHEMA_VERSION: i32 = 279;
+pub const SCHEMA_VERSION: i32 = 281;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]

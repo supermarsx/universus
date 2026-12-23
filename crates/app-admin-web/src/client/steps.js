@@ -60,7 +60,7 @@
         window.location.reload();
       });
     });
-    email.focus();
+    focusFirst(email);
   }
 
   /**
@@ -134,7 +134,7 @@
       });
     });
     $('[data-continue]', recovery).addEventListener('click', () => window.location.reload());
-    form.elements.password.focus();
+    focusFirst(form.elements.password);
   }
 
   const showRecoveryCodes = (list, codes) => {
@@ -159,7 +159,7 @@
         window.location.reload();
       });
     });
-    activation.focus();
+    focusFirst(activation);
   }
 
   function wireConfirmation(form) {
@@ -172,11 +172,15 @@
         window.location.reload();
       });
     });
-    form.elements.password.focus();
+    focusFirst(form.elements.password);
   }
 
   function wireSteps() {
     const wiring = { 'sign-in': wireSignIn, enrol: wireEnrolment, approve: wireApproval, confirm: wireConfirmation };
-    $$('[data-step-form]').forEach((form) => wiring[form.dataset.stepForm]?.(form));
+    const forms = $$('[data-step-form]');
+    // The form for the key has no entry: the one before it wires both.
+    forms.forEach((form) => wiring[form.dataset.stepForm]?.(form));
+    forms.forEach(releaseForm);
+    $$('[data-still-loading]').forEach((node) => node.remove());
   }
 

@@ -29,8 +29,8 @@ pub(super) async fn mute(
         .transaction
         .query_one(
             "SELECT $1::BIGINT IS NULL
-                    OR $1 BETWEEN EXTRACT(EPOCH FROM now())::BIGINT + 1
-                              AND EXTRACT(EPOCH FROM now())::BIGINT + 315360000 AS time_ok,
+                    OR $1 BETWEEN unix_seconds(now()) + 1
+                              AND unix_seconds(now()) + 315360000 AS time_ok,
                     $2::INTEGER IS NULL
                     OR EXISTS (SELECT 1 FROM chat_channels WHERE id = $2) AS channel_ok",
             &[&ends_at_unix, &channel_id],

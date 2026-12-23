@@ -444,9 +444,3 @@ BEGIN
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION privacy_adopt_erasure(INTEGER, BIGINT, INTEGER, TIMESTAMPTZ) FROM PUBLIC;
-
-INSERT INTO universe_move_exceptions (table_name, kind) VALUES
-    ('retention_runs', 'shard'), ('retention_run_counts', 'shard'),
-    ('retention_settings', 'shard'), ('retention_approvals', 'shard'),
-    ('staff_refusal_counts', 'shard')
-ON CONFLICT (table_name) DO NOTHING;

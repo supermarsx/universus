@@ -30,7 +30,7 @@
         ${appeal ? `<div class="callout" role="status"><p>${text(key, values)}</p>${appeal.decisionReason ? `<p>${text('public.appeal.reason', { reason: appeal.decisionReason })}</p>` : ''}</div>
           ${appeal.status === 'open' ? `<button type="button" class="secondary wide" data-refresh>${text('public.appeal.refresh')}</button>` : ''}
           ${message ? `<p class="form-feedback" role="status">${escapeHtml(message)}</p>` : ''}`
-        : token ? `<form class="auth-form" novalidate><div class="field"><label for="appeal-text">${text('public.appeal.text')}</label><textarea id="appeal-text" name="text" rows="7" maxlength="2000" required aria-describedby="appeal-text-hint appeal-text-error"></textarea><p class="field-hint" id="appeal-text-hint">${text('public.appeal.hint')}</p><p class="field-error" id="appeal-text-error" hidden></p></div><button type="submit" class="wide">${text('public.appeal.send')}</button>${FORM_FEEDBACK}</form>` : ''}
+        : token ? `<form method="post" class="auth-form" novalidate><div class="field"><label for="appeal-text">${text('public.appeal.text')}</label><textarea id="appeal-text" name="text" rows="7" maxlength="2000" required aria-describedby="appeal-text-hint appeal-text-error"></textarea><p class="field-hint" id="appeal-text-hint">${text('public.appeal.hint')}</p><p class="field-error" id="appeal-text-error" hidden></p></div><button type="submit" class="wide">${text('public.appeal.send')}</button>${FORM_FEEDBACK}</form>` : ''}
         <p class="auth-switch"><a href="/login">${text('public.back_to_login')}</a></p>`;
       const form = $('form', state);
       if (form) onSubmit(form, t('public.appeal.sending'), async () => {

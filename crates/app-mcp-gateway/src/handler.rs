@@ -433,7 +433,13 @@ impl Tools {
             call_id,
             started,
         };
-        let answer = if verdict.waits() {
+        let barred = match known {
+            Known::New if tool.writes => self.on_another_shard(&calling).await,
+            _ => None,
+        };
+        let answer = if let Some(answer) = barred {
+            answer
+        } else if verdict.waits() {
             match self.ask(&calling, known).await {
                 Asked::Stored(result) => return Ok(result),
                 Asked::Refused(answer) => answer,

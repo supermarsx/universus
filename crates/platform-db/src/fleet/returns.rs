@@ -51,9 +51,9 @@ pub(crate) async fn turn_fleet_round(
     let row = transaction
         .query_opt(
             "SELECT id, status, mission_type, duration_seconds,
-                    EXTRACT(EPOCH FROM departed_at)::BIGINT AS departed_at_unix,
-                    EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrives_at_unix,
-                    EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now_unix,
+                    unix_seconds(departed_at) AS departed_at_unix,
+                    unix_seconds(arrives_at) AS arrives_at_unix,
+                    unix_seconds(clock_timestamp()) AS now_unix,
                     phase_generation
              FROM fleets
              WHERE universe_id = $1 AND user_id = $2 AND id = $3

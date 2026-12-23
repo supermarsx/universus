@@ -1196,7 +1196,8 @@ async fn resources_and_prompts_follow_the_policy() {
     assert_eq!(world.count(done).await, 1);
 }
 
-/// Both shards number their players, planets and fleets from 1.
+/// Two databases that were servers of their own have the same numbers for their
+/// players, planets and fleets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_action_stays_on_its_shard() {
     const UNIVERSES: [i64; 2] = [1, 1_000_001];
@@ -1219,6 +1220,7 @@ async fn an_action_stays_on_its_shard() {
     for shard in shards.shards() {
         shards.maintain_shard(shard).await.unwrap();
     }
+    dbs[1].number_like(&dbs[0]).await;
     let mut secrets = Vec::new();
     let mut planets = Vec::new();
     for (index, db) in dbs.iter().enumerate() {

@@ -38,7 +38,7 @@ impl Database {
         refuse_unlisted_tables(&transaction).await?;
         let generated_at: i64 = transaction
             .query_opt(
-                "SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT
+                "SELECT unix_seconds(clock_timestamp())
                  FROM users WHERE universe_id = $1 AND id = $2",
                 &[&universe_id, &user_id],
             )

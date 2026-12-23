@@ -128,8 +128,7 @@ impl Database {
             .query_one(
                 "SELECT account.username, account.language, account.email, account.email_verified,
                         account.phone_number, account.phone_verified,
-                        EXTRACT(EPOCH FROM account.verification_due_at)::BIGINT
-                            AS verification_due_at,
+                        unix_seconds(account.verification_due_at) AS verification_due_at,
                         account.privacy_restriction_active OR account.privacy_erasure_pending
                             AS restricted,
                         account.privacy_erased_at IS NOT NULL AS erased,
@@ -173,7 +172,7 @@ impl Database {
                 let link = client
                     .query_opt(
                         "SELECT purpose, target_email,
-                                EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix
+                                unix_seconds(expires_at) AS expires_at_unix
                          FROM auth_action_tokens
                          WHERE event_id = $1 AND user_id = $2 AND consumed_at IS NULL
                            AND revoked_at IS NULL

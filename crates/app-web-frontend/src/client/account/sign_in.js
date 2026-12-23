@@ -3,7 +3,7 @@
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.setAttribute('aria-labelledby', 'proof-title');
-      dialog.innerHTML = `<form class="stacked-form" novalidate><h2 id="proof-title">${escapeHtml(t('account.sign_in.confirm_title'))}</h2>
+      dialog.innerHTML = `<form method="post" class="stacked-form" novalidate><h2 id="proof-title">${escapeHtml(t('account.sign_in.confirm_title'))}</h2>
         <div class="field"><label for="proof-password">${escapeHtml(t('account.sign_in.password'))}</label><input id="proof-password" type="password" name="password" required autocomplete="current-password" aria-describedby="proof-password-error" autofocus><p class="field-error" id="proof-password-error" hidden></p></div>
         <div class="field" data-code hidden><label for="proof-code">${escapeHtml(t('account.sign_in.confirm_code'))}</label><input id="proof-code" type="text" name="code" required disabled maxlength="64" autocomplete="one-time-code" spellcheck="false" aria-describedby="proof-code-error"><p class="field-error" id="proof-code-error" hidden></p></div>
         <p class="form-feedback" role="status" aria-live="polite"></p>

@@ -230,7 +230,7 @@ ENTRYPOINT ["/usr/local/bin/service"]
 # For app-sharding-worker, which runs the migrations of a shard when staff ask.
 # The age of the database image: it makes and reads the keys of the backups, and the
 # one of Debian does not know their kind.
-FROM postgres:16-alpine AS age
+FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 AS age
 RUN apk add --no-cache age
 
 FROM runtime AS with-migrations

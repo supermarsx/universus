@@ -92,6 +92,10 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel-heading:last-child { margin-block-end: 0; }
 .eyebrow { display: block; color: var(--muted); font-size: .8125rem; }
 .callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: var(--tint); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
+/* Told only if the script is late or does not come: it takes this away. */
+.still-loading { visibility: hidden; position: absolute; animation: appear .01ms 4s forwards; }
+@keyframes appear { to { visibility: visible; position: static; } }
+@media (scripting: none) { .still-loading { display: none; } }
 
 /* Two columns that become one. */
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--gap); align-items: start; }

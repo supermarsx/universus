@@ -115,7 +115,38 @@ pub enum McpApprovalEnd {
     Stopped,
 }
 
+/// What a change by an assistant of the staff is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTarget {
+    Player,
+    Planet,
+    Fleet,
+    ChatLine,
+    Case,
+    Finding,
+    Appeal,
+    Bot,
+}
+
 impl Database {
+    /// Whether this database has the target with that number. The entry that
+    /// stands for a person of another shard is not one.
+    pub async fn has_mcp_target(&self, target: McpTarget, id: i64) -> Result<bool, StaffError> {
+        let known = match target {
+            McpTarget::Player => "users WHERE universe_id <> 0 AND id",
+            McpTarget::Planet => "planets WHERE id",
+            McpTarget::Fleet => "fleets WHERE id",
+            McpTarget::ChatLine => "chat_messages WHERE id",
+            McpTarget::Case => "moderation_cases WHERE id",
+            McpTarget::Finding => "antiabuse_findings WHERE id",
+            McpTarget::Appeal => "ban_appeals WHERE id",
+            McpTarget::Bot => "bots WHERE id",
+        };
+        let question = format!("SELECT EXISTS (SELECT 1 FROM {known} = $1::BIGINT)");
+        let client = self.pool.get().await?;
+        Ok(client.query_one(&question, &[&id]).await?.get(0))
+    }
+
     /// The request with this id of the client's choice, if there is one.
     pub async fn mcp_approval_of_command(
         &self,

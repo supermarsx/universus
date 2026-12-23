@@ -87,6 +87,7 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
 <header class="public-header"><span class="brand">{brand}<span>Universus</span><small>{area}</small></span></header>
 <main id="main" class="public-page" tabindex="-1">
   <noscript><p class="callout">{needs_script}</p></noscript>
+  <p class="callout still-loading" data-still-loading>{still_loading}</p>
   <h1>{title}</h1>
   {body}
 </main>"##,
@@ -94,6 +95,7 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
         brand = icon(&visit.base, "brand"),
         area = escape(text("admin.area")),
         needs_script = escape(text("admin.needs_script")),
+        still_loading = escape(text("admin.still_loading")),
         title = escape(title),
     );
     let html = document(

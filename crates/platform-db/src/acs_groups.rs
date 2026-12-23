@@ -105,7 +105,7 @@ async fn lock_group(
     let row = transaction
         .query_opt(
             "SELECT id, target_kind, target_galaxy, target_system, target_position,
-                    EXTRACT(EPOCH FROM rendezvous_at)::BIGINT AS arrives_at,
+                    unix_seconds(rendezvous_at) AS arrives_at,
                     status = 'forming' AND rendezvous_at > clock_timestamp() AS open
              FROM acs_groups
              WHERE id = $1 AND universe_id = $2 AND rendezvous_at IS NOT NULL
@@ -141,8 +141,8 @@ const LEADER: &str = "SELECT member.user_id FROM acs_group_members AS member
 /// Groups a player belongs to or has an open invitation for, and nobody else's.
 const VISIBLE_GROUPS: &str = "SELECT acs.id, acs.status, acs.target_kind, acs.target_galaxy,
         acs.target_system, acs.target_position, acs.max_participants,
-        EXTRACT(EPOCH FROM acs.rendezvous_at)::BIGINT AS arrives_at,
-        EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now,
+        unix_seconds(acs.rendezvous_at) AS arrives_at,
+        unix_seconds(clock_timestamp()) AS now,
         own.id IS NOT NULL AS is_member
     FROM acs_groups AS acs
     LEFT JOIN acs_group_members AS own ON own.group_id = acs.id AND own.user_id = $2

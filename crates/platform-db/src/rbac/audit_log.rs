@@ -35,13 +35,24 @@ pub(super) async fn insert_entry(
     } else {
         "done"
     };
+    insert_with_result(client, entry, result).await?;
+    Ok(())
+}
+
+/// Returns the number of the entry.
+async fn insert_with_result(
+    client: &impl GenericClient,
+    entry: AuditEntry<'_>,
+    result: &str,
+) -> Result<i64, StaffError> {
     let target_id: String = entry.target_id.chars().take(200).collect();
-    client
-        .execute(
+    let row = client
+        .query_one(
             "INSERT INTO staff_audit_log (
                 source, actor_user_id, actor_roles, action, target_type, target_id,
                 universe_id, reason, before_state, after_state, result, refusal, client_address
-             ) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12, $13)",
+             ) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12, $13)
+             RETURNING id",
             &[
                 &entry.actor.source(),
                 &entry.actor.user_id(),
@@ -59,7 +70,7 @@ pub(super) async fn insert_entry(
             ],
         )
         .await?;
-    Ok(())
+    Ok(row.get(0))
 }
 
 /// That private data of one player is about to be shown, and which parts.
@@ -186,6 +197,11 @@ pub(crate) fn without_secrets(value: Value) -> Value {
     }
 }
 
+/// What became of something. `failed`: it ended with an error of the service.
+/// `running`: a request that began a moment ago. `unclear`: one that nobody
+/// finished, because the service stopped or lost the caller.
+pub const STAFF_AUDIT_RESULTS: [&str; 5] = ["done", "refused", "failed", "running", "unclear"];
+
 #[derive(Debug, Clone, Default)]
 pub struct StaffAuditFilter {
     pub actor_user_id: Option<i32>,
@@ -195,7 +211,7 @@ pub struct StaffAuditFilter {
     pub target_id: Option<String>,
     pub from_unix: Option<i64>,
     pub until_unix: Option<i64>,
-    /// `done` or `refused`.
+    /// One of [`STAFF_AUDIT_RESULTS`].
     pub result: Option<String>,
     /// Continue after this entry.
     pub before_id: Option<i64>,
@@ -220,6 +236,7 @@ pub struct StaffAuditRow {
     pub reason: Option<String>,
     pub before: Option<Value>,
     pub after: Option<Value>,
+    /// One of [`STAFF_AUDIT_RESULTS`].
     pub result: String,
     pub refusal: Option<String>,
     pub client_address: Option<String>,
@@ -326,20 +343,23 @@ impl Database {
         roles: &[String],
         route: &str,
     ) -> Result<(), StaffError> {
-        self.record_route(actor, roles, "route.private_read", route)
-            .await
+        self.record_route(actor, roles, "route.private_read", route, "done")
+            .await?;
+        Ok(())
     }
 
     /// For the admin routes of the API gateway and the bot API: a change there
     /// needs an open admin session, an allowed address and a sign-in proof of the
     /// last minutes, like one in the admin API, and is put on record before it
     /// begins. The service has already checked the role.
+    ///
+    /// Returns the number of the entry, for [`Database::record_staff_outcome`].
     pub async fn admit_staff_request(
         &self,
         actor: &StaffActor,
         route: &str,
         path: &str,
-    ) -> Result<(), StaffError> {
+    ) -> Result<i64, StaffError> {
         let access = self
             .staff_access(actor)
             .await?
@@ -357,7 +377,7 @@ impl Database {
         };
         match refused {
             None => {
-                self.record_route(actor, &access.roles, "route.change", path)
+                self.record_route(actor, &access.roles, "route.change", path, "requested")
                     .await
             }
             Some(refusal) => {
@@ -373,15 +393,47 @@ impl Database {
         }
     }
 
+    /// Records how the service answered an admitted request of this person: the
+    /// HTTP status. Only the first outcome counts.
+    pub async fn record_staff_outcome(
+        &self,
+        user_id: i32,
+        request_id: i64,
+        status: u16,
+    ) -> Result<(), StaffError> {
+        let result = match status {
+            0..=399 => "done",
+            400..=499 => "refused",
+            _ => "failed",
+        };
+        let refusal = (result != "done").then(|| format!("http_{status}"));
+        let client = self.pool.get().await?;
+        client
+            .execute(
+                "INSERT INTO staff_audit_log (source, actor_user_id, actor_roles, action,
+                    target_type, target_id, universe_id, client_address, result, refusal,
+                    request_id)
+                 SELECT source, actor_user_id, actor_roles, action, target_type, target_id,
+                        universe_id, client_address, $3, $4, id
+                 FROM staff_audit_log
+                 WHERE id = $1 AND actor_user_id = $2 AND result = 'requested'
+                 ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO NOTHING",
+                &[&request_id, &user_id, &result, &refusal],
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn record_route(
         &self,
         actor: &StaffActor,
         roles: &[String],
         action: &str,
         route: &str,
-    ) -> Result<(), StaffError> {
+        result: &str,
+    ) -> Result<i64, StaffError> {
         let client = self.pool.get().await?;
-        insert_entry(
+        insert_with_result(
             &**client,
             AuditEntry {
                 actor,
@@ -395,11 +447,13 @@ impl Database {
                 after: None,
                 refusal: None,
             },
+            result,
         )
         .await
     }
 
-    /// Newest first. A scope limited to universes hides everything else.
+    /// Newest first. A scope limited to universes hides everything else. The
+    /// outcome of a request is shown with it and not as another entry.
     pub async fn search_staff_audit(
         &self,
         scope: &StaffScope,
@@ -408,7 +462,11 @@ impl Database {
         if !(1..=200).contains(&filter.limit) {
             return Err(StaffError::Invalid("limit"));
         }
-        if !matches!(filter.result.as_deref(), None | Some("done" | "refused")) {
+        if filter
+            .result
+            .as_deref()
+            .is_some_and(|result| !STAFF_AUDIT_RESULTS.contains(&result))
+        {
             return Err(StaffError::Invalid("result"));
         }
         let universes = match scope {
@@ -418,15 +476,22 @@ impl Database {
         let client = self.pool.get().await?;
         let rows = client
             .query(
-                "SELECT log.id, EXTRACT(EPOCH FROM log.occurred_at)::BIGINT AS occurred_at_unix,
+                "SELECT log.id, unix_seconds(log.occurred_at) AS occurred_at_unix,
                         log.source, log.actor_user_id, users.username::TEXT AS actor_name,
                         users.universe_id AS actor_universe_id,
                         log.actor_roles, log.action, log.target_type, log.target_id,
                         log.universe_id, log.reason, log.before_state, log.after_state,
-                        log.result, log.refusal, log.client_address
+                        shown.result, COALESCE(outcome.refusal, log.refusal) AS refusal,
+                        log.client_address
                  FROM staff_audit_log AS log
+                 LEFT JOIN staff_audit_log AS outcome ON outcome.request_id = log.id
+                 CROSS JOIN LATERAL (SELECT CASE
+                     WHEN log.result <> 'requested' THEN log.result
+                     WHEN outcome.id IS NOT NULL THEN outcome.result
+                     WHEN log.occurred_at > now() - INTERVAL '2 minutes' THEN 'running'
+                     ELSE 'unclear' END AS result) AS shown
                  LEFT JOIN users ON users.id = log.actor_user_id
-                 WHERE ($1::BIGINT[] IS NULL OR log.universe_id = ANY($1))
+                 WHERE log.request_id IS NULL AND ($1::BIGINT[] IS NULL OR log.universe_id = ANY($1))
                    AND ($2::INTEGER IS NULL OR log.actor_user_id = $2)
                    AND ($3::TEXT IS NULL OR log.action = $3
                         OR (right($3, 1) = '.' AND starts_with(log.action, $3)))
@@ -435,7 +500,7 @@ impl Database {
                    AND ($6::BIGINT IS NULL OR log.occurred_at >= to_timestamp($6::BIGINT))
                    AND ($7::BIGINT IS NULL OR log.occurred_at < to_timestamp($7::BIGINT))
                    AND ($8::BIGINT IS NULL OR log.id < $8)
-                   AND ($10::TEXT IS NULL OR log.result = $10)
+                   AND ($10::TEXT IS NULL OR shown.result = $10)
                  ORDER BY log.id DESC
                  LIMIT $9",
                 &[

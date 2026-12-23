@@ -255,21 +255,33 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
     }
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let route = format!("{} {}", request.method(), request.uri().path());
-    if staff_route && !reads && matched_path != STAFF_ADMISSION_PATH && claims.is_access_token() {
+    let keeps_record = matched_path.starts_with(STAFF_ADMISSION_PATH);
+    let mut change = None;
+    if staff_route && !reads && !keeps_record && claims.is_access_token() {
         let extensions = request.extensions();
         let Some(accounts) = extensions.get::<AccountRepository>() else {
             return service_unavailable("Staff changes are unavailable");
         };
         let template = format!("{} {matched_path}", request.method());
         let address = client_address(&request);
-        let admitted = admit_staff_change(accounts, claims, address, &template, &route).await;
-        if let Err(refused) = admitted {
-            return refused.into_response();
+        match admit_staff_change(accounts, claims, address, &template, &route).await {
+            Ok(entry) => {
+                change = entry.map(|entry| (accounts.clone(), claims.clone(), entry));
+            }
+            Err(refused) => return refused.into_response(),
         }
     }
 
     if !is_view {
-        return next.run(request).await;
+        let response = next.run(request).await;
+        if let Some((accounts, claims, entry)) = change {
+            let status = response.status().as_u16();
+            if let Err(cause) = record_outcome(&accounts, &claims, entry, status).await {
+                // The change itself is over. The log shows it as unclear.
+                tracing::error!(%cause, route, status, "the outcome of a staff change was not recorded");
+            }
+        }
+        return response;
     }
     let mut response = platform_db::looking_only(next.run(request)).await;
     response
@@ -350,19 +362,20 @@ fn carries_view(request: &Request<Body>) -> bool {
 }
 
 /// A change by staff needs a sign-in proof of the last minutes and is put on
-/// record before it begins (ADM-009, ADM-014), here as in the admin API.
+/// record before it begins (ADM-009, ADM-014), here as in the admin API. Returns
+/// the entry, for its outcome.
 pub(crate) async fn admit_staff_change(
     accounts: &AccountRepository,
     claims: &platform_auth::Claims,
     address: Option<String>,
     template: &str,
     route: &str,
-) -> Result<(), Rejection> {
+) -> Result<Option<i64>, Rejection> {
     let unavailable = || service_unavailable("Staff changes are unavailable");
     let database = match accounts.durable() {
         Ok(database) => database,
         // Accounts in memory exist in tests only, without staff.
-        Err(_) if accounts.accepts_sessionless_tokens() => return Ok(()),
+        Err(_) if accounts.accepts_sessionless_tokens() => return Ok(None),
         Err(_) => return Err(unavailable().into()),
     };
     let (Ok(user_id), Some(session_id)) = (claims.sub.parse::<i32>(), claims.sid.as_deref()) else {
@@ -372,6 +385,7 @@ pub(crate) async fn admit_staff_change(
     database
         .admit_staff_request(&actor, template, route)
         .await
+        .map(Some)
         .map_err(|refused| {
             if refused.status() == 503 {
                 tracing::error!(cause = %refused, route, "a staff change was not admitted");
@@ -383,6 +397,21 @@ pub(crate) async fn admit_staff_change(
             };
             refusal(StatusCode::FORBIDDEN, refused.code(), message).into()
         })
+}
+
+/// Adds to an admitted change how it was answered.
+pub(crate) async fn record_outcome(
+    accounts: &AccountRepository,
+    claims: &platform_auth::Claims,
+    entry: i64,
+    status: u16,
+) -> Result<(), String> {
+    let database = accounts.durable().map_err(|cause| format!("{cause:?}"))?;
+    let user_id = claims.sub.parse().map_err(|_| "no account")?;
+    database
+        .record_staff_outcome(user_id, entry, status)
+        .await
+        .map_err(|cause| cause.to_string())
 }
 
 /// The guard explains a restricted account (403) and an outage (503). Anything

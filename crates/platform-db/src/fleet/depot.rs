@@ -99,9 +99,8 @@ impl Database {
             .query(
                 "SELECT fleet.id, fleet.user_id, fleet.target_kind = 'moon' AS at_moon,
                         CASE WHEN player.privacy_erased_at IS NULL THEN player.username END AS name,
-                        EXTRACT(EPOCH FROM fleet.returns_at)::BIGINT - fleet.duration_seconds
-                            AS holds_until,
-                        EXTRACT(EPOCH FROM fleet.arrives_at)::BIGINT AS arrived
+                        unix_seconds(fleet.returns_at) - fleet.duration_seconds AS holds_until,
+                        unix_seconds(fleet.arrives_at) AS arrived
                  FROM fleets AS fleet JOIN users AS player ON player.id = fleet.user_id
                  WHERE fleet.target_planet_id = $1 AND fleet.status = 'holding'
                    AND fleet.mission_type = 'acs_defend' AND fleet.user_id <> $2
@@ -162,9 +161,9 @@ impl Database {
                 "SELECT user_id, phase_generation, target_kind, target_galaxy, target_system,
                         target_position,
                         status = 'holding' AND mission_type = 'acs_defend' AS holds,
-                        EXTRACT(EPOCH FROM returns_at)::BIGINT - duration_seconds AS holds_until,
-                        EXTRACT(EPOCH FROM arrives_at)::BIGINT AS arrived,
-                        EXTRACT(EPOCH FROM clock_timestamp())::BIGINT AS now
+                        unix_seconds(returns_at) - duration_seconds AS holds_until,
+                        unix_seconds(arrives_at) AS arrived,
+                        unix_seconds(clock_timestamp()) AS now
                  FROM fleets
                  WHERE id = $1 AND universe_id = $2 AND target_planet_id = $3
                  FOR UPDATE",

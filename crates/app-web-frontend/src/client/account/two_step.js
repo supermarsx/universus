@@ -23,7 +23,7 @@
       <p>${escapeHtml(t('account.two_step.scan_text'))}</p>
       <div class="qr-row"><svg class="qr" viewBox="0 0 ${numeric(qr.size)} ${numeric(qr.size)}" role="img" aria-label="${escapeHtml(t('account.two_step.qr'))}"><path d="${escapeHtml(qr.path)}"/></svg>
       <div><p>${escapeHtml(t('account.two_step.manual'))}</p><p><code class="secret">${escapeHtml(spaced)}</code></p><p class="button-row"><button type="button" class="secondary compact-button" data-copy>${escapeHtml(t('account.copy'))}</button><a href="${escapeHtml(uri.startsWith('otpauth://') ? uri : '#')}">${escapeHtml(t('account.two_step.open_app'))}</a></p></div></div>
-      <form class="stacked-form narrow-form" novalidate>${accountField({ id: 'new-code', label: t('public.login.code'), hint: t('public.login.code_hint'), attributes: 'type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" required autocomplete="one-time-code" spellcheck="false"' })}
+      <form method="post" class="stacked-form narrow-form" novalidate>${accountField({ id: 'new-code', label: t('public.login.code'), hint: t('public.login.code_hint'), attributes: 'type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" required autocomplete="one-time-code" spellcheck="false"' })}
         <div class="button-row"><button type="submit">${escapeHtml(t('account.two_step.turn_on'))}</button><button type="button" class="secondary" data-cancel>${escapeHtml(t('shell.cancel'))}</button></div>${FORM_FEEDBACK}</form></section>`;
     $('h2', root).focus();
     $('[data-copy]', root).addEventListener('click', () => copyText(secret));
@@ -50,7 +50,7 @@
     const text = (key, values) => escapeHtml(t(key, values));
     if (!state.enrolled) {
       root.innerHTML = `<section class="panel"><h2>${text('account.two_step.off')} ${statusChip(t('account.off'), 'warn')}</h2><p>${text('account.two_step.what')}</p>
-        ${hasPassword ? `<form class="stacked-form narrow-form" novalidate>${currentPasswordField()}<button type="submit">${text('account.two_step.start')}</button>${FORM_FEEDBACK}</form>`
+        ${hasPassword ? `<form method="post" class="stacked-form narrow-form" novalidate>${currentPasswordField()}<button type="submit">${text('account.two_step.start')}</button>${FORM_FEEDBACK}</form>`
         : `<p class="callout" role="note">${text('account.two_step.needs_password')} <a href="/account/password">${text('account.password.set')}</a></p>`}</section>`;
       finish(root);
       const form = $('form', root);
@@ -61,7 +61,7 @@
         <p>${text('account.two_step.codes_left', { count: state.recoveryCodesLeft })}</p>
         <p>${text('account.two_step.renew_text')}</p><div class="button-row"><button type="button" class="secondary" data-renew>${text('account.two_step.renew')}</button></div>${FORM_FEEDBACK}</section>
       <section class="panel"><h2>${text('account.two_step.remove_title')}</h2><p>${text('account.two_step.remove_text')}</p>
-        <form class="stacked-form narrow-form" novalidate>${currentPasswordField()}${accountField({ id: 'remove-code', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' })}<button type="submit" class="danger">${text('account.two_step.remove')}</button>${FORM_FEEDBACK}</form></section>`;
+        <form method="post" class="stacked-form narrow-form" novalidate>${currentPasswordField()}${accountField({ id: 'remove-code', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' })}<button type="submit" class="danger">${text('account.two_step.remove')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
     takeProviderResult();
     const renew = $('[data-renew]', root);

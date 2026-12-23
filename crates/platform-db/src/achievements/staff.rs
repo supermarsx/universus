@@ -168,7 +168,7 @@ impl Database {
             });
         let transaction = action.transaction();
         let now: i64 = transaction
-            .query_one("SELECT EXTRACT(EPOCH FROM now())::BIGINT AS now", &[])
+            .query_one("SELECT unix_seconds(now()) AS now", &[])
             .await?
             .get("now");
         if let Err(refusal) = check_season(input, now) {

@@ -84,7 +84,7 @@ impl Database {
                           AND privacy_erased_at IS NULL
                           AND NOT EXISTS (SELECT 1 FROM bot_profiles WHERE user_id = users.id)
                         ORDER BY verification_due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-                     RETURNING id, EXTRACT(EPOCH FROM verification_due_at)::BIGINT AS due_at,
+                     RETURNING id, unix_seconds(verification_due_at) AS due_at,
                                to_char(verification_due_at AT TIME ZONE 'UTC',
                                        'YYYY-MM-DD HH24:MI') || ' UTC' AS due",
                     &[&days],

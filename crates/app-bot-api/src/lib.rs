@@ -183,6 +183,7 @@ async fn authorize(
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
     }
     // A service, or a token of the local development setup, is no person.
+    let mut change = None;
     if has_session {
         let admitted = admit_staff_change(
             &state,
@@ -191,13 +192,35 @@ async fn authorize(
             request.uri().path(),
         )
         .await;
-        if let Err(refusal) = admitted {
-            return refusal;
+        match admitted {
+            Ok(entry) => change = entry.map(|entry| (entry, authorization.to_string())),
+            Err(refusal) => return refusal,
         }
     }
 
     request.extensions_mut().insert(user);
-    next.run(request).await
+    let response = next.run(request).await;
+    if let Some((entry, token)) = change {
+        note_outcome(&state, &token, entry, response.status().as_u16()).await;
+    }
+    response
+}
+
+/// Has the gateway add to the record how an admitted change ended. Without that
+/// the log shows it as unclear.
+async fn note_outcome(state: &AppState, token: &str, entry: i64, status: u16) {
+    let answer = state
+        .client
+        .post(format!("{}/api/staff-changes/outcome", state.gateway))
+        .bearer_auth(token)
+        .json(&serde_json::json!({"entry": entry, "status": status}))
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status);
+    if let Err(cause) = answer {
+        tracing::error!(cause = %cause.without_url(), entry, status, "the outcome of a staff change was not recorded");
+    }
 }
 
 /// Has the gateway put a refused request on record (ADM-014). The caller is
@@ -223,15 +246,16 @@ fn route_of(request: &Request<axum::body::Body>) -> String {
 }
 
 /// A change by staff needs a sign-in proof of the last minutes and is put on
-/// record before it begins (ADM-009, ADM-014). The gateway does both.
+/// record before it begins (ADM-009, ADM-014). The gateway does both. Returns the
+/// entry of a change.
 async fn admit_staff_change(
     state: &AppState,
     token: &str,
     method: &Method,
     path: &str,
-) -> Result<(), Response> {
+) -> Result<Option<i64>, Response> {
     if matches!(*method, Method::GET | Method::HEAD) {
-        return Ok(());
+        return Ok(None);
     }
     let unavailable = |cause: String| {
         tracing::error!(%cause, "a staff change could not be recorded");
@@ -250,7 +274,10 @@ async fn admit_staff_change(
         .await
         .map_err(|error| unavailable(error.without_url().to_string()))?;
     match answer.status().as_u16() {
-        200 => Ok(()),
+        200 => {
+            let body = answer.json::<serde_json::Value>().await.unwrap_or_default();
+            Ok(body["data"]["entry"].as_i64())
+        }
         // With the code that tells the page to ask for the password again.
         401 | 403 => {
             let body = answer

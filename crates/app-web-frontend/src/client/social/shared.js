@@ -85,7 +85,7 @@
     const dialog = document.createElement('dialog');
     dialog.className = 'wide-dialog';
     dialog.setAttribute('aria-labelledby', 'form-dialog-title');
-    dialog.innerHTML = `<h2 id="form-dialog-title">${escapeHtml(title)}</h2>${text ? `<p>${escapeHtml(text)}</p>` : ''}<form novalidate>${fields}<p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit"${danger ? ' class="danger"' : ''}>${escapeHtml(submit)}</button></div></form>`;
+    dialog.innerHTML = `<h2 id="form-dialog-title">${escapeHtml(title)}</h2>${text ? `<p>${escapeHtml(text)}</p>` : ''}<form method="post" novalidate>${fields}<p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit"${danger ? ' class="danger"' : ''}>${escapeHtml(submit)}</button></div></form>`;
     document.body.append(dialog);
     const form = $('form', dialog);
     whenSent(form, async (inputs) => {

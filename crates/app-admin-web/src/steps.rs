@@ -1,6 +1,7 @@
 //! The forms between a visitor and the admin site. `client/steps.js` sends
 //! them. They name `post`, so that a browser without scripts never puts a
-//! password into an address.
+//! password into an address, and their buttons are off until the script listens,
+//! so that Enter before that loses nothing.
 
 pub(crate) const SIGN_IN: &str = r#"<form class="auth-form" method="post" data-step-form="sign-in" novalidate>
   <div data-step="password">
@@ -11,14 +12,14 @@ pub(crate) const SIGN_IN: &str = r#"<form class="auth-form" method="post" data-s
   <div data-step="code" hidden>
     <div class="field"><label for="code">{{admin.field.code}}</label><input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required disabled aria-describedby="code-hint code-error"><p class="field-hint" id="code-hint">{{admin.field.code_hint}}</p><p class="field-error" id="code-error" hidden></p></div>
   </div>
-  <button type="submit" class="wide">{{admin.sign_in.submit}}</button>
+  <button type="submit" class="wide" disabled data-held>{{admin.sign_in.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>"#;
 
 pub(crate) const ENROL: &str = r#"<form class="auth-form" method="post" data-step-form="enrol" novalidate>
   <p class="lead">{{admin.enrol.text}}</p>
   <div class="field"><label for="password">{{admin.field.password}}</label><input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="password-error"><p class="field-error" id="password-error" hidden></p></div>
-  <button type="submit" class="wide">{{admin.enrol.submit}}</button>
+  <button type="submit" class="wide" disabled data-held>{{admin.enrol.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>
 <form class="auth-form" method="post" data-step-form="enrol-code" novalidate hidden>
@@ -27,7 +28,7 @@ pub(crate) const ENROL: &str = r#"<form class="auth-form" method="post" data-ste
   <p class="secret-key"><code data-secret></code> <button type="button" class="secondary compact-button" data-copy>{{admin.copy}}</button></p>
   <p><a data-secret-link>{{admin.enrol.open_app}}</a></p>
   <div class="field"><label for="code">{{admin.enrol.code}}</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required aria-describedby="code-error"><p class="field-error" id="code-error" hidden></p></div>
-  <button type="submit" class="wide">{{admin.enrol.confirm}}</button>
+  <button type="submit" class="wide" disabled data-held>{{admin.enrol.confirm}}</button>
   <p class="form-feedback" role="status"></p>
 </form>
 <section class="auth-form" data-recovery hidden tabindex="-1" aria-labelledby="recovery-title">
@@ -40,7 +41,7 @@ pub(crate) const ENROL: &str = r#"<form class="auth-form" method="post" data-ste
 pub(crate) const APPROVE: &str = r#"<form class="auth-form" method="post" data-step-form="approve" novalidate>
   <p class="lead">{{admin.approve.text}}</p>
   <div class="field"><label for="activation">{{admin.approve.code}}</label><input id="activation" name="activation" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="activation-hint activation-error"><p class="field-hint" id="activation-hint">{{admin.approve.hint}}</p><p class="field-error" id="activation-error" hidden></p></div>
-  <button type="submit" class="wide">{{admin.approve.submit}}</button>
+  <button type="submit" class="wide" disabled data-held>{{admin.approve.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>"#;
 
@@ -52,7 +53,7 @@ pub(crate) const LOCKED_TEXT: &str = r#"<p class="lead">{{admin.locked.text}}</p
 pub(crate) const CONFIRM: &str = r#"<form class="auth-form" method="post" data-step-form="confirm" novalidate>
   <div class="field"><label for="password">{{admin.field.password}}</label><input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="password-error"><p class="field-error" id="password-error" hidden></p></div>
   <div class="field"><label for="code">{{admin.field.code}}</label><input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="code-hint code-error"><p class="field-hint" id="code-hint">{{admin.field.code_hint}}</p><p class="field-error" id="code-error" hidden></p></div>
-  <button type="submit" class="wide">{{admin.confirm.submit}}</button>
+  <button type="submit" class="wide" disabled data-held>{{admin.confirm.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>"#;
 

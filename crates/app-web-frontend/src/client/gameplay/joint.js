@@ -35,7 +35,7 @@
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-labelledby', 'invite-title');
     dialog.innerHTML = `<h2 id="invite-title">${escapeHtml(t('gameplay.joint.invite_title'))}</h2><p>${escapeHtml(t('gameplay.joint.invite_text'))}</p>
-      <form novalidate><div class="field"><label for="invite-name">${escapeHtml(t('gameplay.joint.player'))}</label><input id="invite-name" name="username" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required></div><p class="form-feedback" role="status"></p>
+      <form method="post" novalidate><div class="field"><label for="invite-name">${escapeHtml(t('gameplay.joint.player'))}</label><input id="invite-name" name="username" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required></div><p class="form-feedback" role="status"></p>
       <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.close'))}</button><button type="submit">${escapeHtml(t('gameplay.joint.invite'))}</button></div></form>`;
     document.body.append(dialog);
     const form = $('form', dialog);
