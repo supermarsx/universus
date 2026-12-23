@@ -44,6 +44,8 @@ input, select, textarea {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
 }
+/* On a low window a long text scrolls in its field, which stays whole in sight. */
+@media (max-height: 34rem) { textarea { max-height: 45vh; } }
 input:hover, select:hover, textarea:hover { border-color: var(--ice); }
 select {
   appearance: none;
@@ -85,7 +87,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel, .notice-card { background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); padding: var(--pad); }
 .panel + .panel { margin-block-start: var(--gap); }
 /* A grid has its own gaps. */
-:is(.columns, .dashboard-grid) > .panel { margin: 0; }
+:is(.columns, .dashboard-grid, .play-columns) > .panel { margin: 0; }
 .panel > h2 { margin-block-end: var(--space-3); }
 .panel > .eyebrow + h2 { margin-block-end: var(--space-4); }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .75rem; }
@@ -217,6 +219,14 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .error-state span { color: var(--text); }
 .error-state button { margin-block-start: var(--space-2); }
 .loading-state { color: var(--text); }
+/* While something loads for the first time, what comes after it waits, so that
+   nothing appears only to be pushed down. */
+[data-view] [aria-busy="true"]:not([data-loaded]) ~ :is(.panel, [data-loaded]),
+body:has([data-view] [aria-busy="true"]:not([data-loaded]), [data-view] > .loading-state) .site-footer { visibility: hidden; }
+[data-view] .panel:empty { min-height: 100vh; visibility: hidden; }
+.map-frame:has(~ .panel:empty) { visibility: hidden; }
+/* As high as the window, or the footer would jump away when the page arrives. */
+[data-view] > .loading-state:only-child { align-items: start; min-height: 100vh; padding-block-start: 4rem; }
 /* A planet on its way round. */
 .spinner { position: relative; flex: none; width: 1.75rem; height: 1.75rem; border: 1.5px solid var(--line-strong); border-radius: 50%; animation: spin 1.4s linear infinite; }
 .spinner::after { content: ""; position: absolute; inset-block-start: -.3rem; inset-inline-start: calc(50% - .25rem); width: .5rem; height: .5rem; border-radius: 50%; background: var(--sun); }
@@ -225,6 +235,7 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .positive { color: var(--good); }
 .negative { color: var(--danger); }
 
+@media (min-width: 40.01rem) { td button { white-space: nowrap; } }
 @media (max-width: 40rem) {
   table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
@@ -234,7 +245,12 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
   table.stack tbody tr > * { border: 0; padding: .15rem .5rem; text-align: start; }
   table.stack tbody th { grid-column: 1 / -1; }
   table.stack td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .75rem; }
+  /* A date needs more than one narrow column. */
+  table.stack td:has(time) { grid-column: span 2; }
   .dialog-actions > * { flex: 1; }
+  /* The time and the button below the name, which may be long. */
+  .queue-item { grid-template-columns: auto minmax(0, 1fr); }
+  .queue-item > :last-child { grid-column: 2; justify-content: space-between; }
   /* Smaller text makes phones zoom into the field. */
   input, select, textarea { font-size: 1rem; }
 }

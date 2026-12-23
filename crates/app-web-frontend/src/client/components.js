@@ -137,6 +137,16 @@
         if (event.target === dialog || event.target.closest('[data-close]')) dialog.close();
       });
     }
+    // Live news can write the view again meanwhile, and then the browser has no
+    // button left to give the focus back to.
+    const opener = document.activeElement;
+    const view = opener?.closest('[data-view]');
+    const place = view && describeFocus(view, opener);
+    if (place) dialog.addEventListener('close', () => {
+      if (opener.isConnected) return;
+      view._focus = place;
+      restoreFocus(view);
+    }, { once: true });
     dialog.showModal();
   }
 

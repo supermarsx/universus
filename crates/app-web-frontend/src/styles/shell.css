@@ -73,7 +73,8 @@ body.app::before {
 .colony-button:hover, .colony-button[aria-expanded="true"] { background: var(--raised); }
 .colony-button > .icon { width: 1rem; height: 1rem; color: var(--muted); margin-inline-start: auto; }
 .colony-text { display: grid; min-width: 0; line-height: 1.25; }
-.colony-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* A name in another script starts where the others do. */
+.colony-text strong { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .colony-panel { width: 19rem; }
 .colony-choice {
   display: grid;
@@ -161,7 +162,8 @@ body.app::before {
 .resource.is-full strong, .resource.is-full small { color: var(--warn); }
 .resource.is-short strong, .resource.is-short small { color: var(--danger); }
 .resource-bar.is-stale strong { color: var(--muted); font-style: italic; }
-.short-amount { display: none; }
+.short-amount, .is-long .full-amount { display: none; }
+.is-long .short-amount { display: inline; }
 
 .deck-tools { display: flex; align-items: center; gap: .25rem; margin-inline-start: auto; }
 .tool {
@@ -390,6 +392,14 @@ main { flex: 1; min-width: 0; width: 100%; }
   .public-header { padding-block: .75rem; }
 }
 
+@media (max-width: 24rem) {
+  .resource { grid-template-columns: .8rem minmax(0, 1fr); padding-inline: .25rem; }
+  .resource .icon { width: .8rem; height: .8rem; }
+  .public-header .brand span { font-stretch: 100%; font-size: 1rem; }
+  .public-header .button { padding-inline: .6rem; font-size: var(--text-s); font-stretch: 85%; }
+}
+.public-header :is(a, .button) { white-space: nowrap; }
+
 /* Staff look at the game of a player. It stays in sight on every page. */
 .staff-view-banner { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .5rem 1rem; background: var(--raised); border-block-end: 2px solid var(--sun); }
 .staff-view-banner p { margin: 0; }
@@ -397,3 +407,15 @@ main { flex: 1; min-width: 0; width: 100%; }
 .staff-view-banner ~ .deck { position: relative; }
 /* No live events in a look. */
 .staff-view-banner ~ .deck .link-state { display: none; }
+/* Nor can a look change anything: the site refuses it. So what would change
+   something is not offered. Forms that only ask stay. */
+.staff-view-banner ~ * :is(
+  form:not([action], #galaxy-controls, #alliance-search, #market-filter) [type="submit"],
+  .unit-form, #claim-dock, [id="abandon-open"], #vacation-switch, #logout-button,
+  [data-build], [data-research], [data-cancel], [data-recall], [data-together], [data-joint-invite], [data-joint-join], [data-joint-decline],
+  [data-item], [data-pack], [data-pay], [data-stop], [data-gift], [data-wear], [data-off], [data-claim], [data-visit-matrix], [data-cosmetic],
+  [data-accept], [data-decline], [data-retract], [data-withdraw], [data-proposal], [data-end-pact], [data-peace], [data-pact], [data-war],
+  [data-leave], [data-kick], [data-application], [data-uninvite], [data-write], [data-block], [data-block-author], [data-unblock],
+  [data-delete], [data-read], [data-read-all], [data-report], [data-report-line], [data-revoke], [data-end-all], [data-remove], [data-renew],
+  [data-cancel-request], [data-ad-allow]
+) { display: none; }

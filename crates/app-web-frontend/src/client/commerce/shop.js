@@ -38,10 +38,15 @@
 
   // --- Things for Dark Matter ---
 
+  const ITEM_SYMBOLS = {
+    production: 'b-metal_mine', research: 'research', building: 'buildings', fleet_speed: 't-hyperspace_drive', protection: 'l-shield', ad_free: 'eye-off',
+    commander: 'o-commander', admiral: 'o-admiral', engineer: 'o-engineer', geologist: 'o-geologist', technocrat: 'o-technocrat'
+  };
+
   function itemCard(item, shop) {
     const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
     const isWaiting = isMoment(next) && unixOf(next) * 1000 > Date.now();
-    const symbol = { booster: item.group === 'ad_free' ? 'eye-off' : 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
+    const symbol = ITEM_SYMBOLS[item.group] || { booster: 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
     const isPack = item.category === 'resource_pack';
     const about = isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;
     return orderCard({

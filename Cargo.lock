@@ -261,6 +261,7 @@ dependencies = [
  "adapter-provider-oidc",
  "adapter-provider-payments",
  "axum 0.6.20",
+ "flate2",
  "platform-auth",
  "platform-observability",
  "platform-testkit",

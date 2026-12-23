@@ -356,6 +356,11 @@
       target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(t('shell.error.not_built'))}</div>`;
       return restoreFocus(target);
     }
+    // Staff who look at a player may not see this. Trying again helps nothing.
+    if (error?.code === 'read_only_view') {
+      target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(error.message)}</div>`;
+      return restoreFocus(target);
+    }
     target.innerHTML = `<div class="error-state" role="alert"><strong>${escapeHtml(t('shell.view.failed'))}</strong><span>${escapeHtml(error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
     const button = $('.retry-view', target);
     button.addEventListener('click', () => {

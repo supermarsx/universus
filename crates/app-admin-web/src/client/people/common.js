@@ -50,7 +50,9 @@
     }
     const entries = Object.entries(value);
     if (!entries.length) return nothing;
-    return `<dl class="details">${entries.map(([name, item]) => `<div><dt>${escapeHtml(pretty(name.replace(/AtUnix$|Unix$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()))}</dt><dd>${/Unix$/.test(name) && Number.isInteger(item) ? time(item) : /(Id|Ids|^id)$/.test(name) && typeof item === 'number' ? escapeHtml(String(item)) : details(item, depth + 1)}</dd></div>`).join('')}</dl>`;
+    // A ban or mute without an end is for good. A dash would hide what is decided.
+    const forGood = (name, item) => name === 'endsAtUnix' && item === null && Object.entries(value).some(([other, set]) => other === 'userId' || other === 'reason' && set);
+    return `<dl class="details">${entries.map(([name, item]) => `<div><dt>${escapeHtml(pretty(name.replace(/AtUnix$|Unix$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()))}</dt><dd>${forGood(name, item) ? say('people.lasts.for_good') : /Unix$/.test(name) && Number.isInteger(item) ? time(item) : /(Id|Ids|^id)$/.test(name) && typeof item === 'number' ? escapeHtml(String(item)) : details(item, depth + 1)}</dd></div>`).join('')}</dl>`;
   }
 
   /**

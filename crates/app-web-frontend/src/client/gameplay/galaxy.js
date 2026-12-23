@@ -179,15 +179,18 @@
 
   const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
   const mapFont = (weight, size) => `${weight} ${size}px ${getComputedStyle(document.body).fontFamily}`;
-  /** Text with a dark edge, so that lines behind it do not disturb it. */
-  function label(context, text, x, y) {
+  /** Centred text with a dark edge, so that lines behind it do not disturb it. It stays on the map. */
+  function label(context, text, middle, y) {
+    const half = context.measureText(text).width / 2 + 6;
+    const x = Math.max(half, Math.min(context.canvas.clientWidth - half, middle));
     context.strokeStyle = colour('deck');
     context.lineWidth = 4;
     context.lineJoin = 'round';
     context.strokeText(text, x, y);
     context.fillText(text, x, y);
   }
-  const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** The wish of the device, or the one in the player's settings (`look.rs`). */
+  const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || colour('calm') === '1';
 
   /** A canvas as wide as its frame, sharp on every screen, with places to click. */
   function mapCanvas(canvas, heightFor, paint, onPick) {
@@ -361,19 +364,84 @@
     };
   }
 
+  /** Numbers from 0 to 1 that are the same for the same start, so a galaxy always looks the same. */
+  function steadyChance(start) {
+    let state = Math.imul(start, 0x9e3779b1) >>> 0 || 1;
+    return () => {
+      state ^= state << 13; state >>>= 0;
+      state ^= state >>> 17;
+      state ^= state << 5; state >>>= 0;
+      return state / 2 ** 32;
+    };
+  }
+
+  /** The dust, clouds and far stars of a galaxy. Drawn once for a size: it takes a while. */
+  function starDust(width, height, scale, galaxy, centre, reach) {
+    const layer = document.createElement('canvas');
+    layer.width = Math.round(width * scale);
+    layer.height = Math.round(height * scale);
+    const context = layer.getContext('2d');
+    context.scale(scale, scale);
+    const chance = steadyChance(galaxy);
+    const [warm, bright, cool, violet, pale] = ['sun', 'sun-bright', 'crystal', 'dark-matter', 'text'].map(colour);
+    const cloud = (x, y, radius, tone, strength) => {
+      const glow = context.createRadialGradient(x, y, 0, x, y, radius);
+      glow.addColorStop(0, tone);
+      glow.addColorStop(1, 'transparent');
+      context.globalAlpha = strength;
+      context.fillStyle = glow;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    };
+    const arms = 2 + galaxy % 2;
+    const start = chance() * Math.PI * 2;
+    /** A place along an arm: `far` from 0 at the centre to 1, `off` is how far beside it. */
+    const along = (arm, far, off) => {
+      const turn = start + arm / arms * Math.PI * 2 + Math.log(.12 + far) * 2.6 + off;
+      return [centre.x + Math.cos(turn) * reach.x * far, centre.y + Math.sin(turn) * reach.y * far];
+    };
+    const beside = () => (chance() + chance() + chance() - 1.5) * .55;
+    context.globalCompositeOperation = 'lighter';
+    for (let index = 0; index < 130; index += 1) {
+      const far = .08 + chance() * .92;
+      const [x, y] = along(index % arms, far, beside() * .5);
+      cloud(x, y, reach.y * (.1 + chance() * .16), far < .35 ? warm : chance() < .6 ? cool : violet, .035 + chance() * .05);
+    }
+    for (let index = 0; index < 2600; index += 1) {
+      const stray = index % 5 === 0;
+      const far = Math.sqrt(chance()) * 1.05;
+      const [x, y] = stray ? [chance() * width, chance() * height] : along(index % arms, far, beside());
+      context.globalAlpha = (stray ? .1 : .18) + chance() * .4;
+      context.fillStyle = chance() < .5 ? pale : far < .45 ? bright : cool;
+      const size = .5 + chance() ** 4 * 1.3;
+      context.fillRect(x, y, size, size);
+    }
+    // The core, as flat as the disc.
+    context.translate(centre.x, centre.y);
+    context.scale(reach.x / reach.y, 1);
+    cloud(0, 0, reach.y * .5, warm, .42);
+    cloud(0, 0, reach.y * .17, bright, .75);
+    return layer;
+  }
+
   /** All systems of a galaxy on one spiral, in the order of their numbers. */
   function starCanvas(canvas, planets, onPick) {
     let state = null;
+    let dust = null;
+    let drawnFor = '';
     function paint(context, { width, height }, hovered) {
       if (!state) return [];
       const centre = { x: width / 2, y: height / 2 };
       const reach = { x: width / 2 - 40, y: height / 2 - 24 };
       const spots = [];
-      const glow = context.createRadialGradient(centre.x, centre.y, 0, centre.x, centre.y, reach.y);
-      glow.addColorStop(0, colour('limb'));
-      glow.addColorStop(1, 'transparent');
-      context.fillStyle = glow;
-      context.fillRect(0, 0, width, height);
+      const scale = window.devicePixelRatio || 1;
+      const wanted = [width, height, scale, state.galaxy, colour('sun')].join();
+      if (drawnFor !== wanted) {
+        dust = starDust(width, height, scale, state.galaxy, centre, reach);
+        drawnFor = wanted;
+      }
+      context.drawImage(dust, 0, 0, width, height);
+      const tones = ['text', 'crystal', 'sun', 'sun-bright', 'ice'].map(colour);
+      const chance = steadyChance(state.galaxy + 100);
       const own = new Map();
       planets.filter((planet) => planet.galaxy === state.galaxy).reverse().forEach((planet) => own.set(planet.system, planet.name));
       const mark = (text, at) => {
@@ -386,11 +454,20 @@
       for (let system = 1; system <= state.systems; system += 1) {
         const part = Math.sqrt(system / state.systems);
         const turn = part * Math.PI * 2 * 9;
-        const at = { x: centre.x + Math.cos(turn) * reach.x * (.06 + part * .94), y: centre.y + Math.sin(turn) * reach.y * (.06 + part * .94) };
+        // A little beside the line, or it looks like beads on a string.
+        const far = .06 + part * .94 + (chance() - .5) * .035;
+        const at = { x: centre.x + Math.cos(turn) * reach.x * far, y: centre.y + Math.sin(turn) * reach.y * far };
         const current = system === state.system;
+        const size = 1.1 + chance() ** 3 * 1.7;
+        const tone = tones[Math.floor(chance() * tones.length)];
+        context.globalAlpha = own.has(system) ? .28 : .16;
+        context.fillStyle = own.has(system) ? colour('sun') : tone;
         context.beginPath();
-        context.arc(at.x, at.y, own.has(system) ? 5 : 1.7, 0, Math.PI * 2);
-        context.fillStyle = own.has(system) ? colour('sun') : colour('line-strong');
+        context.arc(at.x, at.y, own.has(system) ? 11 : size * 2.6, 0, Math.PI * 2);
+        context.fill();
+        context.globalAlpha = 1;
+        context.beginPath();
+        context.arc(at.x, at.y, own.has(system) ? 5 : size, 0, Math.PI * 2);
         context.fill();
         if (current || system === hovered) {
           context.beginPath();

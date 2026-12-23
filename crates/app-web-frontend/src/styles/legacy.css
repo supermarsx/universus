@@ -6,7 +6,7 @@
 .detail-list{display:grid;margin-top:.7rem}
 .detail-list>div{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
 .detail-list dt{color:var(--muted)}
-.detail-list dd{text-align:end}
+.detail-list dd{min-width:0;overflow-wrap:anywhere;text-align:end}
 .action-list a{display:flex;justify-content:space-between;padding:.65rem;border:1px solid var(--line);border-radius:var(--radius)}
 .contract-note{color:var(--muted);font-size:.8125rem;margin-top:.8rem}
 .inline-result.is-error{color:var(--danger)}
