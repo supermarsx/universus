@@ -13,7 +13,7 @@ use platform_db::{
     DepotSupplyInput, FleetLaunchInput, FleetMissionRow, FleetWriteError, LiveAudience,
     LiveContent, LiveEvent, MessageBox, PremiumPurchaseInput, PrivacyAdminDecision,
     PrivacyAdminDecisionInput, PrivacyRequestCreateInput, PrivacyRequestType, RuleBan,
-    UniverseActor, UniverseChange,
+    SimulatedBattle, SimulatedFleet, UniverseActor, UniverseChange,
 };
 
 /// Raider, Wingman and Reserve are allied, and so are Settler and Guardian.
@@ -1770,6 +1770,17 @@ async fn buy(world: &World, player: &Player, code: &str) {
 async fn premium_effects_count_for_their_owner_only_and_once() {
     let front = Front::create().await;
     let world = &front.world;
+    // With six rounds one battle in thirteen ends before it is decided. Of 10,000
+    // seeds, the attackers win all in eight.
+    world
+        .client
+        .execute(
+            "UPDATE config_parameters SET current_value = '8'
+             WHERE parameter_key = 'combat.max_battle_rounds'",
+            &[],
+        )
+        .await
+        .unwrap();
     let planet = world.defender.planet_id;
     front.guard(&[("cruiser", 40)], 7_200).await;
     world
@@ -1839,6 +1850,140 @@ async fn premium_effects_count_for_their_owner_only_and_once() {
         (before.metal, before.crystal, before.deuterium)
     );
     assert_eq!(after.ships, before.ships - ships_lost(world).await);
+}
+
+/// CMB-020: with the same fleets, settings and seed, the simulator has the result
+/// of the battle that was fought.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_simulator_gives_the_result_of_the_real_battle() {
+    let front = Front::create().await;
+    let world = &front.world;
+    for (key, value) in [
+        ("combat.rapid_fire_enabled", "false"),
+        ("combat.debris_field_percentage", "0.4"),
+        ("combat.loot_percentage", "0.6"),
+        ("combat.max_battle_rounds", "8"),
+        ("combat.damage_multiplier", "1.2"),
+        ("defense.rebuild_chance", "0.5"),
+        ("fleet.cargo_multiplier", "1.5"),
+    ] {
+        let changed = world
+            .client
+            .execute(
+                "UPDATE config_parameters SET current_value = $2 WHERE parameter_key = $1",
+                &[&key, &value],
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed, 1, "{key}");
+    }
+    for (player, levels) in [
+        (&world.attacker, [7, 5, 6]),
+        (&front.second, [5, 4, 5]),
+        (&world.defender, [4, 4, 4]),
+        (&front.friend, [1, 6, 2]),
+    ] {
+        world
+            .client
+            .execute(
+                "UPDATE research SET weapons_technology = $2, shielding_technology = $3,
+                        armor_technology = $4 WHERE user_id = $1",
+                &[&player.user_id, &levels[0], &levels[1], &levels[2]],
+            )
+            .await
+            .unwrap();
+    }
+    front.guard(&[("cruiser", 40)], 7_200).await;
+    world
+        .stock(
+            world.defender.planet_id,
+            "heavy_laser = 300, metal = 300000, crystal = 90000, deuterium = 0",
+        )
+        .await;
+    buy(world, &world.attacker, "officer-admiral").await;
+    for code in ["officer-engineer", "booster-protection"] {
+        buy(world, &world.defender, code).await;
+    }
+    front.joint(&[("cruiser", 100), ("large_cargo", 50)]).await;
+    front.arrive().await;
+    assert_eq!(world.tick().await.arrivals, 1);
+    let row = world
+        .client
+        .query_one(
+            "SELECT battle_input, battle_seed, winner, defense_rebuilt,
+                    loot_metal::BIGINT AS metal, loot_crystal::BIGINT AS crystal,
+                    (SELECT jsonb_agg(losses ORDER BY side, slot)
+                     FROM combat_report_participants WHERE report_id = report.id) AS losses
+             FROM combat_reports AS report",
+            &[],
+        )
+        .await
+        .unwrap();
+    let input = row.get::<_, serde_json::Value>("battle_input");
+    let real: Battle = serde_json::from_value(input["battle"].clone()).unwrap();
+    let rules: CombatRules = serde_json::from_value(input["rules"].clone()).unwrap();
+    let seed: [u8; 32] = row.get::<_, Vec<u8>>("battle_seed").try_into().unwrap();
+
+    // What somebody would enter who knows both sides.
+    let fleet = |of: &Combatant, admiral, engineer| SimulatedFleet {
+        units: of
+            .units
+            .iter()
+            .map(|(unit, count)| (unit.key().to_string(), *count))
+            .collect(),
+        technology: of.technology,
+        cargo: of.cargo_loaded,
+        admiral,
+        engineer,
+    };
+    let prepared = world
+        .database
+        .prepare_simulation(&SimulatedBattle {
+            attackers: vec![
+                fleet(&real.attackers[0], true, false),
+                fleet(&real.attackers[1], false, false),
+            ],
+            defenders: vec![
+                fleet(&real.defenders[0], false, true),
+                fleet(&real.defenders[1], false, false),
+            ],
+            stock: real.stock,
+            protection: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(prepared.rules, rules);
+    assert!(!rules.rapid_fire);
+    assert_eq!((rules.max_rounds, rules.loot_share), (8, 4_000));
+    assert_eq!(prepared.battle, real);
+    assert_eq!(real.attackers[0].technology.weapons, 7);
+    assert_eq!(real.attackers[0].cargo_multiplier_milli, 1_500);
+
+    let simulated = prepared.fight(&seed).unwrap();
+    assert_eq!(simulated, resolve_battle(&real, &rules, &seed).unwrap());
+    assert_eq!(
+        serde_json::to_value(simulated.outcome).unwrap(),
+        row.get::<_, String>("winner")
+    );
+    assert_eq!(simulated.loot.metal, row.get::<_, i64>("metal"));
+    assert_eq!(simulated.loot.crystal, row.get::<_, i64>("crystal"));
+    let losses = row.get::<_, serde_json::Value>("losses");
+    let sides = simulated.attackers.iter().chain(&simulated.defenders);
+    for (part, stored) in sides.zip(losses.as_array().unwrap()) {
+        for (unit, outcome) in &part.units {
+            assert_eq!(
+                outcome.lost,
+                stored[unit.key()].as_i64().unwrap_or(0),
+                "{unit}"
+            );
+        }
+    }
+    let again = simulated.defenders[0].units[&Unit::HeavyLaser].rebuilt;
+    assert!(again > 0);
+    let stored = row.get::<_, serde_json::Value>("defense_rebuilt");
+    assert_eq!(stored["heavy_laser"], again);
+    // Whatever the seed is, this attack succeeds.
+    assert!(simulated.loot.metal > 0 && ships_lost(world).await > 0);
 }
 
 async fn ships_lost(world: &World) -> i64 {

@@ -24,7 +24,7 @@ use super::types::{
 };
 use crate::{
     change_score, load_balance_settings, premium_bonuses, record_alliance_war_battle,
-    save_ships_in_dock, CombatSettings, DbResult, GameplayCompletionKind,
+    save_ships_in_dock, CombatSettings, DbResult, GameplayCompletionKind, PremiumBonuses,
 };
 
 type Losses = BTreeMap<Unit, i64>;
@@ -50,14 +50,13 @@ pub(crate) async fn resolve_combat_arrival(
     let settings = load_balance_settings(transaction)
         .await
         .map_err(|error| error.to_string())?;
-    let mut rules = combat_rules(&settings.combat).map_err(|error| error.to_string())?;
     // PRM-004: what the owner of the target has, and only once. Guests lose nothing
     // to a raid, so theirs does not count.
     let protection = premium_bonuses(transaction, target.owner_id)
         .await
         .map_err(db_error_text)?
         .protection_percent;
-    rules.loot_share = (f64::from(rules.loot_share) / (1.0 + protection.max(0.0) / 100.0)) as u32;
+    let rules = battle_rules(&settings.combat, protection).map_err(|error| error.to_string())?;
     let mut battle = Battle {
         attackers: Vec::with_capacity(attackers.len()),
         defenders: vec![garrison(transaction, target).await?],
@@ -467,6 +466,18 @@ fn units(lost: &Losses) -> Vec<(Unit, i64)> {
     lost.iter().map(|(unit, count)| (*unit, *count)).collect()
 }
 
+/// The rules of a battle for a target whose owner has this much protection. The
+/// simulator uses them too.
+pub(super) fn battle_rules(
+    settings: &CombatSettings,
+    protection_percent: f64,
+) -> Result<CombatRules, CombatError> {
+    let mut rules = combat_rules(settings)?;
+    rules.loot_share =
+        (f64::from(rules.loot_share) / (1.0 + protection_percent.max(0.0) / 100.0)) as u32;
+    Ok(rules)
+}
+
 fn combat_rules(settings: &CombatSettings) -> Result<CombatRules, CombatError> {
     let debris_share = basis_points(settings.debris_fraction)?;
     Ok(CombatRules {
@@ -520,8 +531,6 @@ async fn garrison(transaction: &Transaction<'_>, target: &LocationState) -> DbRe
     Ok(garrison)
 }
 
-/// Admiral and engineer (PRM-004). Stored with the battle, so a replay needs
-/// no officer.
 async fn apply_officers(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -530,14 +539,20 @@ async fn apply_officers(
     let bonuses = premium_bonuses(transaction, user_id)
         .await
         .map_err(db_error_text)?;
-    side.defence_multiplier_milli =
-        1_000 + (bonuses.defence_percent.clamp(0.0, 900.0) * 10.0).round() as u32;
-    side.ships_saved = (bonuses.ship_losses_percent.clamp(0.0, 100.0) * 100.0).round() as u32;
+    apply_bonuses(side, &bonuses);
     Ok(())
 }
 
+/// Admiral and engineer (PRM-004). Stored with the battle, so a replay needs
+/// no officer.
+pub(super) fn apply_bonuses(side: &mut Combatant, bonuses: &PremiumBonuses) {
+    side.defence_multiplier_milli =
+        1_000 + (bonuses.defence_percent.clamp(0.0, 900.0) * 10.0).round() as u32;
+    side.ships_saved = (bonuses.ship_losses_percent.clamp(0.0, 100.0) * 100.0).round() as u32;
+}
+
 /// Units there are any of. A negative count is passed on, to be refused.
-fn present(units: &BTreeMap<String, i64>) -> impl Iterator<Item = (&str, i64)> {
+pub(super) fn present(units: &BTreeMap<String, i64>) -> impl Iterator<Item = (&str, i64)> {
     units
         .iter()
         .filter(|(_, count)| **count != 0)

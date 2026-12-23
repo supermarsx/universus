@@ -601,12 +601,14 @@ impl Database {
                             'network', CASE WHEN campaign.network_id IS NOT NULL
                                 THEN jsonb_build_object('networkId', campaign.network_id,
                                                         'frameUrl', campaign.frame_url) END,
-                            'shown', totals.shown, 'clicked', totals.clicked)
+                            'shown', totals.shown, 'clicked', totals.clicked,
+                            'clicksRefused', totals.refused)
                             ORDER BY campaign.id DESC), '[]')
                         FROM ad_campaigns AS campaign
                         CROSS JOIN LATERAL (
                             SELECT COALESCE(SUM(shown), 0) AS shown,
-                                   COALESCE(SUM(clicked), 0) AS clicked
+                                   COALESCE(SUM(clicked), 0) AS clicked,
+                                   COALESCE(SUM(clicks_refused), 0) AS refused
                             FROM ad_counts WHERE campaign_id = campaign.id) AS totals)) AS found",
                 &[],
             )
@@ -627,7 +629,8 @@ impl Database {
             .query_one(
                 "SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'campaignId', campaign_id, 'day', day, 'placement', placement,
-                            'shown', shown, 'clicked', clicked)
+                            'shown', shown, 'clicked', clicked,
+                            'clicksRefused', clicks_refused)
                             ORDER BY day DESC, campaign_id, placement), '[]') AS found
                  FROM ad_counts WHERE day > (now() AT TIME ZONE 'UTC')::DATE - $1::INTEGER",
                 &[&days.clamp(1, 366)],

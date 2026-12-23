@@ -22,7 +22,7 @@ const PUBLIC: [(&str, &str); 9] = [
     ("/undo-email", "Undo the address change"),
 ];
 
-const SIGNED_IN: [(&str, &str); 41] = [
+const SIGNED_IN: [(&str, &str); 42] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -40,6 +40,7 @@ const SIGNED_IN: [(&str, &str); 41] = [
     ("/missiles", "Missiles"),
     ("/reports", "Reports"),
     ("/vacation", "Vacation"),
+    ("/simulator", "Simulator"),
     ("/leaderboard", "Leaderboard"),
     ("/leaderboard.html", "Leaderboard"),
     ("/messages", "Messages"),

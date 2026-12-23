@@ -17,6 +17,7 @@ fn browser_script_tests_pass() {
             "challenge.test.mjs",
             "refusals.test.mjs",
             "joint.test.mjs",
+            "scouting.test.mjs",
             "privacy.test.mjs",
             "email.test.mjs",
         ])

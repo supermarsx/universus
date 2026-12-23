@@ -82,6 +82,7 @@ fn nav_icon(path: &str) -> &'static str {
         "/missiles" => "missiles",
         "/reports" => "reports",
         "/vacation" => "vacation",
+        "/simulator" => "m-attack",
         "/leaderboard" => "ranking",
         "/messages" => "messages",
         "/notifications" => "alerts",

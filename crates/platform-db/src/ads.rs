@@ -22,6 +22,10 @@ use crate::{ConsentStatus, ConsentUpdate, Database, PrivacyError};
 pub const ADS_CONSENT_PURPOSE: &str = "advertising";
 /// After this time the question is asked again.
 const CONSENT_DAYS: i64 = 365;
+/// A page can stay open for a while before its ad is clicked.
+const CLICK_WITHIN_MINUTES: i32 = 60;
+/// Clicks of one player on one campaign that count in 24 hours.
+const CLICKS_PER_DAY: i64 = 3;
 
 /// Pages that may show ads. Everything else never does: signing in, account,
 /// privacy, payment, messages (which hold battle reports), fleets, the galaxy
@@ -148,6 +152,8 @@ pub enum AdContent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownAd {
+    /// What a click must name to count. Only for house ads.
+    pub view: Option<i64>,
     pub campaign_id: i32,
     pub content: AdContent,
 }
@@ -259,6 +265,7 @@ fn read_candidate(row: &Row) -> Candidate {
         placement: row.get("placement"),
         daily_cap: row.get("daily_cap"),
         ad: ShownAd {
+            view: None,
             campaign_id: row.get("id"),
             content,
         },
@@ -353,8 +360,11 @@ impl Database {
                     continue;
                 }
             }
-            if self.count_ad(user_id, &candidate).await? {
-                return Ok(Some(candidate.ad));
+            if let Some(view) = self.count_ad(user_id, &candidate).await? {
+                return Ok(Some(ShownAd {
+                    view,
+                    ..candidate.ad
+                }));
             }
         }
         Ok(None)
@@ -362,12 +372,18 @@ impl Database {
 
     /// One statement, so that two pages opened at once cannot both take the
     /// last view that the limit allows. `false`: the limit is reached.
-    async fn count_ad(&self, user_id: i32, candidate: &Candidate) -> Result<bool, AdError> {
-        let counted = self
+    /// Otherwise the view, whose id is what a click on a house ad must name.
+    async fn count_ad(
+        &self,
+        user_id: i32,
+        candidate: &Candidate,
+    ) -> Result<Option<Option<i64>>, AdError> {
+        let is_house = matches!(candidate.ad.content, AdContent::House(_));
+        let row = self
             .pool
             .get()
             .await?
-            .execute(
+            .query_one(
                 "WITH claimed AS (
                      INSERT INTO ad_views_today (user_id, campaign_id, day, shown)
                      SELECT $1::INTEGER, $2::INTEGER, (now() AT TIME ZONE 'UTC')::DATE, 1
@@ -375,41 +391,96 @@ impl Database {
                      ON CONFLICT (user_id, campaign_id, day) DO UPDATE
                      SET shown = ad_views_today.shown + 1 WHERE ad_views_today.shown < $4
                      RETURNING 1
+                 ), counted AS (
+                     INSERT INTO ad_counts (campaign_id, day, placement, shown)
+                     SELECT $2, (now() AT TIME ZONE 'UTC')::DATE, $3::TEXT, 1
+                     WHERE $4 IS NULL OR EXISTS (SELECT 1 FROM claimed)
+                     ON CONFLICT (campaign_id, day, placement) DO UPDATE
+                     SET shown = ad_counts.shown + 1
+                     RETURNING 1
+                 ), seen AS (
+                     INSERT INTO ad_views (user_id, campaign_id, placement)
+                     SELECT $1, $2, $3 FROM counted WHERE $5::BOOLEAN
+                     RETURNING id
                  )
-                 INSERT INTO ad_counts (campaign_id, day, placement, shown)
-                 SELECT $2, (now() AT TIME ZONE 'UTC')::DATE, $3::TEXT, 1
-                 WHERE $4 IS NULL OR EXISTS (SELECT 1 FROM claimed)
-                 ON CONFLICT (campaign_id, day, placement) DO UPDATE
-                 SET shown = ad_counts.shown + 1",
+                 SELECT EXISTS (SELECT 1 FROM counted) AS is_shown,
+                        (SELECT id FROM seen) AS view",
                 &[
                     &user_id,
                     &candidate.ad.campaign_id,
                     &candidate.placement,
                     &candidate.daily_cap,
+                    &is_house,
                 ],
             )
             .await?;
-        Ok(counted == 1)
+        Ok(row.get::<_, bool>("is_shown").then(|| row.get("view")))
     }
 
-    /// Counts a click on a house ad, for the last day on which it was shown.
-    /// Clicks in the frame of a network cannot be seen.
-    pub async fn count_ad_click(&self, campaign_id: i32, placement: &str) -> Result<(), AdError> {
-        self.pool
-            .get()
-            .await?
+    /// Counts a click on a house ad, on the day when it was shown. It counts
+    /// once for a view that this player had here in the last hour, and at most
+    /// [`CLICKS_PER_DAY`] times in 24 hours for one campaign. Everything else is
+    /// counted as refused, and `false`. Clicks in the frame of a network cannot
+    /// be seen.
+    pub async fn count_ad_click(
+        &self,
+        user_id: i32,
+        campaign_id: i32,
+        placement: &str,
+        view: Option<i64>,
+    ) -> Result<bool, AdError> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        // One click of a player at a time, so that the limit holds.
+        transaction
             .execute(
-                "UPDATE ad_counts AS counts SET clicked = clicked + 1
-                 FROM ad_campaigns AS campaign
-                 WHERE campaign.id = counts.campaign_id AND campaign.network_id IS NULL
-                   AND counts.campaign_id = $1 AND counts.placement = $2::TEXT
-                   AND counts.day = (SELECT MAX(day) FROM ad_counts
-                                     WHERE campaign_id = $1 AND placement = $2
-                                       AND day >= (now() AT TIME ZONE 'UTC')::DATE - 1)",
-                &[&campaign_id, &placement],
+                "SELECT pg_advisory_xact_lock(hashtext('ad_clicks'), $1)",
+                &[&user_id],
             )
             .await?;
-        Ok(())
+        // All times are compared with the beginning of this transaction.
+        let accepted = transaction
+            .query_opt(
+                "WITH taken AS (
+                     UPDATE ad_views SET clicked_at = now()
+                     WHERE id = $1 AND user_id = $2 AND campaign_id = $3 AND placement = $4::TEXT
+                       AND clicked_at IS NULL
+                       AND shown_at > now() - $5::INTEGER * INTERVAL '1 minute'
+                       AND (SELECT COUNT(*) FROM ad_views AS earlier
+                            WHERE earlier.user_id = $2 AND earlier.campaign_id = $3
+                              AND earlier.clicked_at > now() - INTERVAL '24 hours') < $6::BIGINT
+                     RETURNING (shown_at AT TIME ZONE 'UTC')::DATE AS day
+                 )
+                 INSERT INTO ad_counts (campaign_id, day, placement, clicked)
+                 SELECT $3, day, $4, 1 FROM taken
+                 ON CONFLICT (campaign_id, day, placement) DO UPDATE
+                 SET clicked = ad_counts.clicked + 1
+                 RETURNING 1",
+                &[
+                    &view,
+                    &user_id,
+                    &campaign_id,
+                    &placement,
+                    &CLICK_WITHIN_MINUTES,
+                    &CLICKS_PER_DAY,
+                ],
+            )
+            .await?
+            .is_some();
+        if !accepted {
+            transaction
+                .execute(
+                    "INSERT INTO ad_counts (campaign_id, day, placement, clicks_refused)
+                     SELECT id, (now() AT TIME ZONE 'UTC')::DATE, $2::TEXT, 1 FROM ad_campaigns
+                     WHERE id = $1 AND network_id IS NULL AND $2 = ANY (placements)
+                     ON CONFLICT (campaign_id, day, placement) DO UPDATE
+                     SET clicks_refused = ad_counts.clicks_refused + 1",
+                    &[&campaign_id, &placement],
+                )
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok(accepted)
     }
 
     /// The image of a house ad: its type and content.
@@ -558,17 +629,24 @@ impl Database {
         self.ad_consent(user_id).await
     }
 
-    /// Forgets who saw what before today. For the scheduler.
+    /// Forgets who saw what before today, and views whose clicks no longer
+    /// matter: an hour in which to click and the 24 hours of the limit are over.
+    /// For the scheduler.
     pub async fn delete_old_ad_views(&self) -> Result<u64, AdError> {
-        Ok(self
-            .pool
-            .get()
-            .await?
+        let client = self.pool.get().await?;
+        let counted = client
             .execute(
                 "DELETE FROM ad_views_today WHERE day < (now() AT TIME ZONE 'UTC')::DATE",
                 &[],
             )
-            .await?)
+            .await?;
+        let seen = client
+            .execute(
+                "DELETE FROM ad_views WHERE shown_at < now() - INTERVAL '26 hours'",
+                &[],
+            )
+            .await?;
+        Ok(counted + seen)
     }
 }
 

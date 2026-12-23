@@ -33,7 +33,7 @@
     $('img', link)?.addEventListener('error', (event) => event.target.remove());
     // Only that somebody clicked, not who.
     const count = (event) => {
-      if (event.button < 2) adRequest('/api/ads/clicks', { campaign: ad.campaign, placement }, { keepalive: true });
+      if (event.button < 2) adRequest('/api/ads/clicks', { campaign: ad.campaign, placement, view: ad.view }, { keepalive: true });
     };
     link.addEventListener('click', count);
     link.addEventListener('auxclick', count);
