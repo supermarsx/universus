@@ -19,7 +19,8 @@ For an installation from before December 2026. Practise on a copy of the databas
    | `ADMIN_SITE_URL` | the admin site has an address of its own now |
 
    The old name for the internal database address is read by nothing any more; remove it.
-3. **Tell the players** about the points under "Players" below.
+3. **Services without containers.** A service that runs outside a container is now reached from its own machine only. If a proxy, Prometheus or anybody else on another machine reaches it, set `LISTEN_ADDRESS`; see [Services without containers](DEPLOYMENT.md#services-without-containers). With Docker Compose there is nothing to do.
+4. **Tell the players** about the points under "Players" below.
 
 ## The upgrade
 

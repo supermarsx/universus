@@ -553,6 +553,21 @@ address to `X-Forwarded-For`. If it stays empty behind a proxy, all players shar
 one login limit. `ADMIN_TRUSTED_PROXIES` is the same for a proxy in front of the
 admin API.
 
+### Services without containers
+
+A service listens on 127.0.0.1, so only its own machine reaches it. The images set
+`LISTEN_ADDRESS=0.0.0.0`, because a container is reached from outside of itself;
+which ports leave the machine is decided by `docker-compose.yml`.
+
+Somebody who runs the services directly and reaches them from another machine, such as a
+reverse proxy, Prometheus or services elsewhere, must set `LISTEN_ADDRESS` to the
+address of the machine in that private network, or to `0.0.0.0` for all of them. It
+counts for every port of the service, the one of `METRICS_PORT` too, which must never
+be reachable for the public: keep these ports closed in the firewall except for who
+needs them. A value that is no IP address stops the start.
+`PRIVACY_WORKER_HEALTH_ADDR` names address and port of the privacy worker, and comes
+before `LISTEN_ADDRESS`.
+
 ### The admin site
 
 The admin site has a random address, `/<32 characters>`, made at the first start
