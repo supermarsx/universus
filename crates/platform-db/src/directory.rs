@@ -8,7 +8,7 @@
 //! The game never asks the directory while playing: the place of a universe is
 //! remembered, so players who are signed in go on while the directory is down.
 
-mod ids;
+pub(crate) mod ids;
 mod loops;
 mod settings;
 
@@ -777,7 +777,22 @@ impl ShardRouter {
             return Ok(entry);
         }
         let key_check = self.key_check();
-        let entry = within(DIRECTORY_TIMEOUT, async {
+        let known: Option<Vec<u8>> = within(DIRECTORY_TIMEOUT, async {
+            let client = self.inner.directory.pool.get().await.map_err(fault)?;
+            let row = client
+                .query_opt("SELECT email_key_check FROM directory_identity", &[])
+                .await
+                .map_err(fault)?;
+            Ok(row.map(|row| row.get("email_key_check")))
+        })
+        .await?;
+        // Another instance that still enters accounts under the old key holds it
+        // until its batch is through, which has a limit of its own.
+        let limit = match known {
+            Some(known) if known != key_check.as_slice() => SYNC_TIMEOUT,
+            _ => DIRECTORY_TIMEOUT,
+        };
+        let entry = within(limit, async {
             let mut client = self.inner.directory.pool.get().await.map_err(fault)?;
             let transaction = client.transaction().await.map_err(fault)?;
             transaction

@@ -13,6 +13,10 @@
 #
 # restore also takes --discard-old (keep no copy of the old files), --without-lost
 # (do not restore a second time to look things up) and --timeline N.
+#   --lost-until TIME   when the services stopped, if that was long before this command.
+#                       Numbers for new accounts are skipped for the time in between.
+#   --only NAME,NAME    if only these servers of BACKUP_SERVERS were lost. The others
+#                       stay as they are. Give it to settle, release and clean as well.
 set -eu
 export MSYS_NO_PATHCONV=1
 
@@ -21,14 +25,15 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 
 command=${1:-}
 [ $# -eq 0 ] || shift
-to= identity= discard= without_lost= timeline=
+to= identity= discard= without_lost= timeline= lost_until= only=
 while [ $# -gt 0 ]; do
     case "$1" in
         --discard-old) discard=1; shift ;;
         --without-lost) without_lost=1; shift ;;
-        --to | --identity | --timeline)
+        --to | --identity | --timeline | --lost-until | --only)
             [ $# -ge 2 ] || fail "$1 needs a value"
-            case "$1" in --to) to=$2 ;; --identity) identity=$2 ;; --timeline) timeline=$2 ;; esac
+            case "$1" in --to) to=$2 ;; --identity) identity=$2 ;; --timeline) timeline=$2 ;;
+                --lost-until) lost_until=$2 ;; --only) only=$2 ;; esac
             shift 2 ;;
         *) fail "unknown option $1" ;;
     esac
@@ -47,6 +52,12 @@ scratch=${project}_recovery_scratch
 read_plan() {
     once --entrypoint "$scripts/plan.sh" backup servers >"$work/servers" || fail "reading BACKUP_SERVERS"
     [ -s "$work/servers" ] || fail "BACKUP_SERVERS is empty"
+    cp "$work/servers" "$work/all"
+    [ -n "$only" ] || return 0
+    : >"$work/servers"
+    for name in $(echo "$only" | tr ',' ' '); do
+        grep "^$name " "$work/all" >>"$work/servers" || fail "BACKUP_SERVERS has no $name"
+    done
 }
 need_identity() {
     [ -n "$identity" ] && [ -s "$identity" ] || fail "--identity must name the file with the private key"
@@ -93,11 +104,13 @@ do_migrate() { once --entrypoint "$scripts/migrate-restored.sh" "$2" "$2"; }
 do_rollback() {
     once -v "$identity:/run/identity:ro" --entrypoint "$scripts/rollback-server.sh" "$2" "$2" --identity /run/identity
 }
-start_databases() { docker compose up -d --no-deps --wait $(cut -d' ' -f2 "$work/servers") </dev/null; }
+# Those that were not restored too: the settling and the comparison need all.
+start_databases() { docker compose up -d --no-deps --wait $(cut -d' ' -f2 "$work/all") </dev/null; }
 recovery() {
     SHARD_OWNER_DATABASES=$(once --entrypoint "$scripts/plan.sh" database-migrate owners) || fail "reading SHARD_OWNER_DATABASES"
-    export SHARD_OWNER_DATABASES
-    once -e SHARD_OWNER_DATABASES -e LOST_HOST_FORMAT -e LOST_DATABASE_FORMAT rust-admin-api recovery "$1"
+    DIRECTORY_OWNER_DATABASE_URL=$(once --entrypoint "$scripts/plan.sh" database-migrate directory) || fail "reading DIRECTORY_OWNER_DATABASE_URL"
+    export SHARD_OWNER_DATABASES DIRECTORY_OWNER_DATABASE_URL
+    once -e SHARD_OWNER_DATABASES -e DIRECTORY_OWNER_DATABASE_URL -e LOST_HOST_FORMAT -e LOST_DATABASE_FORMAT rust-admin-api recovery "$1"
 }
 
 case "$command" in
@@ -106,10 +119,15 @@ restore)
     [ -n "$to" ] || fail "--to must be a time in UTC like 2026-12-22T18:30:00Z, or newest"
     [ "$to" != newest ] || [ -z "$without_lost" ] || fail "--to newest needs the second restore that --without-lost leaves out"
     read_plan
+    case "$lost_until" in
+        "" | [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
+        *) fail "--lost-until must be a time in UTC like 2026-12-22T18:30:00Z" ;;
+    esac
     say "Stopping everything"
     remove_lost
     docker compose stop </dev/null
-    lost_until=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    lost_until=${lost_until:-$now}
     if [ -z "$without_lost" ]; then
         say "Restoring the newest state next to it, to look up what happened after the chosen moment"
         for_every_server lost
@@ -124,6 +142,9 @@ restore)
         [ "$(printf '%s\n' "$to" "$newest" | sort | tail -n 1)" = "$newest" ] \
             || fail "the backups of all servers reach only to $newest, not to $to. The databases are unchanged, the services are stopped. Use --to newest or an earlier time"
     fi
+    # Both have one length, so the order of the text is that of the time.
+    [ "$(printf '%s\n' "$to" "$lost_until" "$now" | LC_ALL=C sort | tr '\n' ' ')" = "$to $lost_until $now " ] \
+        || fail "--lost-until must be between --to and now. The databases are unchanged, the services are stopped"
     say "Restoring to $to"
     for_every_server restore
     say "Emptying Redis and RabbitMQ, which speak of a time that is gone"
@@ -131,7 +152,7 @@ restore)
     once --user root --entrypoint sh rabbitmq -c 'find /var/lib/rabbitmq -mindepth 1 -delete'
     start_databases
     [ -n "$without_lost" ] || for_every_server start_lost
-    say "Restored to $to. Next: recover.sh settle"
+    say "Restored to $to. Next: recover.sh settle${only:+ --only $only}"
     ;;
 rollback)
     need_identity
@@ -166,7 +187,7 @@ settle)
         say "There is no copy of the lost state, so everything unclear is held back"
     fi
     recovery settle || fail "not settled yet; solve what is marked and repeat recover.sh settle"
-    say "Settled. Read \"todo\" above. Next: recover.sh release"
+    say "Settled. Read \"todo\" above. Next: recover.sh release${only:+ --only $only}"
     ;;
 release)
     read_plan

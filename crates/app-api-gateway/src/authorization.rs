@@ -276,7 +276,7 @@ pub async fn enforce_route_authorization(mut request: Request<Body>, next: Next<
         let response = next.run(request).await;
         if let Some((accounts, claims, entry)) = change {
             let status = response.status().as_u16();
-            if let Err(cause) = record_outcome(&accounts, &claims, entry, status).await {
+            if let Err(cause) = record_outcome(&accounts, &claims, entry, "", status).await {
                 // The change itself is over. The log shows it as unclear.
                 tracing::error!(%cause, route, status, "the outcome of a staff change was not recorded");
             }
@@ -399,17 +399,19 @@ pub(crate) async fn admit_staff_change(
         })
 }
 
-/// Adds to an admitted change how it was answered.
+/// Adds to an admitted change how it was answered. `service` is what its route
+/// begins with, empty for the gateway's own.
 pub(crate) async fn record_outcome(
     accounts: &AccountRepository,
     claims: &platform_auth::Claims,
     entry: i64,
+    service: &str,
     status: u16,
 ) -> Result<(), String> {
     let database = accounts.durable().map_err(|cause| format!("{cause:?}"))?;
     let user_id = claims.sub.parse().map_err(|_| "no account")?;
     database
-        .record_staff_outcome(user_id, entry, status)
+        .record_staff_outcome(user_id, entry, service, status)
         .await
         .map_err(|cause| cause.to_string())
 }
@@ -460,6 +462,11 @@ pub fn numeric_subject(subject: &str) -> i64 {
         .ok()
         .filter(|value| *value > 0)
         .unwrap_or_else(|| platform_auth::stable_numeric_subject_id(subject) as i64)
+}
+
+/// The number of the signed account, 0 if it has none.
+pub(crate) fn own_numeric_id(subject: &str) -> i64 {
+    numeric_subject(subject)
 }
 
 pub fn subject_matches_numeric(subject: &str, requested: i64) -> bool {

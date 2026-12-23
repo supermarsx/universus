@@ -28,7 +28,7 @@ async function open({ links = WITH_PASSWORD, old = 1, confirmed = true, gone = f
       'form[data-kind]': Object.values(forms).map(({ form }) => form),
       '[data-download]': [listening(downloads)]
     })[selector] || [],
-    t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, pretty: String, formatDateTime: String, apiPrefix: '',
+    t: (key, values) => (values?.days ? `${key} ${values.days}` : key),texts: {}, escapeHtml: String, numeric: Number, pretty: String, formatDateTime: String, apiPrefix: '',
     requestError: (status) => new Error(`${status}`),
     dataTable: () => '', emptyState: String, statusChip: String, adConsentControl() {},
     jsonBody: (value) => value,
@@ -56,7 +56,7 @@ async function open({ links = WITH_PASSWORD, old = 1, confirmed = true, gone = f
       return { token: 'grant', parts: [1, 2] };
     }
   };
-  const root = { dataset: {}, innerHTML: '' };
+  const root = { dataset: { backupDays: '45' }, innerHTML: '' };
   // The dialog itself is not part of this test, only that it is opened.
   const load = new Function(...Object.keys(helpers), 'proof', `${source}\nconfirmPassword = proof;\nreturn loadPrivacy;`);
   await load(...Object.values(helpers), async () => { seen.proofs += 1; return confirmed; })(root);
@@ -75,6 +75,12 @@ test('an export goes on after the password is confirmed', async () => {
   const recent = await open({ old: 0 });
   await recent.request('export');
   assert.deepEqual([recent.proofs, recent.sent.length], [0, 1]);
+});
+
+test('whoever erases an account reads how long the backups keep it (RET-010)', async () => {
+  const { html } = await open();
+  const panel = html.slice(html.indexOf('data-kind="erasure"'));
+  assert.ok(panel.slice(0, panel.indexOf('</form>')).includes('account.privacy.backups 45'));
 });
 
 test('nothing is sent and nothing is an error when the player stops', async () => {

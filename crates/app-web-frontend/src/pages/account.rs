@@ -39,8 +39,14 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
         "Privacy and Data Management" => "privacy",
         _ => return None,
     };
+    // Filled by `template_page`, which knows the settings.
+    let more = if view == "privacy" {
+        r#" data-backup-days="@backup-days""#
+    } else {
+        ""
+    };
     Some(format!(
-        r#"<div class="account-view" data-view="{view}"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{account.loading}}}}</div></div>"#
+        r#"<div class="account-view" data-view="{view}"{more}><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{account.loading}}}}</div></div>"#
     ))
 }
 

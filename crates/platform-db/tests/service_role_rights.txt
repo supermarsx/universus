@@ -59,6 +59,8 @@ analytics_pseudonyms SIUD
 antiabuse_access SIUD
 antiabuse_findings SIUD
 antiabuse_opinions SIUD
+antiabuse_passages SIUD
+antiabuse_request_days SIUD
 antiabuse_rule_versions SIUD
 antiabuse_scan_state SIUD
 auth_action_tokens SIUD
@@ -98,6 +100,7 @@ communication_channel_policies SIUD
 communication_channel_status SIUD
 communication_contact_versions SIUD
 communication_control_events SIUD
+communication_email_settings SIUD
 communication_outbox SIUD
 communication_outbox_events SIUD
 communication_phone_verifications SIUD
@@ -125,6 +128,7 @@ diplomatic_proposals SIUD
 diplomatic_relations SIUD
 directory_accounts SIUD
 directory_email_claims SIUD
+directory_id_blocks SIUD
 directory_identity SIUD
 directory_shards SIUD
 directory_sync_queue SIUD
@@ -262,6 +266,7 @@ score_checks SIUD
 sector_configurations SIUD
 security_audit_logs SIU
 server_monitoring SIUD
+service_leases SIUD
 shard_alerts SIUD
 shard_alliances SIUD
 shard_chat_channels SIUD
@@ -271,7 +276,9 @@ shard_leaderboard_snapshots SIUD
 shard_leaderboards SIUD
 shard_market_listings SIUD
 shard_market_prices SIUD
+shard_migration_runs SIUD
 shard_monitoring SIUD
+shard_moves SIUD
 shard_players SIUD
 shard_registration SIUD
 shard_routing_meta SIUD
@@ -279,8 +286,10 @@ shard_routing_rules SIUD
 shard_scaling_config SIUD
 shard_scaling_events SIUD
 shard_servers SIUD
+shard_status SIUD
 ship_components SIUD
 shipyard_queue SIUD
+sign_in_provider_roles SIUD
 shop_bundles SIUD
 shop_cosmetic_categories SIUD
 shop_cosmetic_items SIUD
@@ -325,8 +334,10 @@ trade_transactions SIUD
 two_factor_auth SIUD
 universe_analytics SIUD
 universe_changes SIUD
+universe_departures S
 universe_maintenance_tasks SIUD
 universe_merges SIUD
+universe_move_exceptions S
 universe_seeds SIUD
 universes SIUD
 universus_schema_migration_attempts S
@@ -342,3 +353,4 @@ user_sessions SIUD
 users SIUD
 war_battles SIUD
 war_participants SIUD
+worker_heartbeats SIUD

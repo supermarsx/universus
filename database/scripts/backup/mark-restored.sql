@@ -9,12 +9,16 @@ CREATE TABLE IF NOT EXISTS universus_recovery.restore (
     restored_to TIMESTAMPTZ NOT NULL,
     lost_until TIMESTAMPTZ NOT NULL,
     started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- When its counters were moved behind every number that was in use.
+    numbers_at TIMESTAMPTZ,
     settled_at TIMESTAMPTZ,
     checked_at TIMESTAMPTZ,
     released_at TIMESTAMPTZ,
     -- Numbers only, no names.
     report JSONB
 );
+-- The restored database may have been restored before, by an older script.
+ALTER TABLE universus_recovery.restore ADD COLUMN IF NOT EXISTS numbers_at TIMESTAMPTZ;
 -- Numbers of accounts that were erased, from the list kept with the backups.
 CREATE TABLE IF NOT EXISTS universus_recovery.erased (
     universe_id BIGINT NOT NULL,

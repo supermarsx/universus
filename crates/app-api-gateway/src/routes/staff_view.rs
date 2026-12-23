@@ -355,7 +355,8 @@ async fn outcome_handler(
         Ok(Json(body)) if (100..=599).contains(&body.status) => body,
         _ => return bad_request("entry and status are required"),
     };
-    match record_outcome(&accounts, &claims, body.entry, body.status).await {
+    // Only for the bot API: nobody tells the outcome of the gateway's own routes.
+    match record_outcome(&accounts, &claims, body.entry, "bots: ", body.status).await {
         Ok(()) => success(json!({"recorded": true})),
         Err(cause) => {
             tracing::error!(%cause, "the outcome of a staff change was not recorded");

@@ -295,9 +295,15 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
     let sql = db.client().await;
     let bots = &services.admin.iter().find(|(name, ..)| *name == "bot API");
     let bots = &bots.unwrap().2;
-    for (age, result, action) in [
-        ("0 minutes", "done", "route.change"),
-        ("6 minutes", "refused", "route.refused"),
+    // How it ended is an entry of its own, which the bot API has reported.
+    for (age, result, action, refusal) in [
+        ("0 minutes", "done", "route.change", None),
+        (
+            "6 minutes",
+            "refused",
+            "route.refused",
+            Some("step_up_required"),
+        ),
     ] {
         sql.batch_execute(&format!(
             "UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '{age}'"
@@ -318,8 +324,8 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
         assert_eq!(body.contains("step_up_required"), result == "refused");
         let entry = sql
             .query_one(
-                "SELECT result, actor_user_id, action FROM staff_audit_log
-                 ORDER BY id DESC LIMIT 1",
+                "SELECT result, actor_user_id, action, refusal, request_id IS NOT NULL
+                 FROM staff_audit_log ORDER BY id DESC LIMIT 1",
                 &[],
             )
             .await
@@ -327,6 +333,8 @@ async fn no_service_takes_the_old_flag_and_every_service_sees_a_removed_role() {
         assert_eq!(entry.get::<_, &str>(0), result);
         assert_eq!(entry.get::<_, Option<i32>>(1), Some(owner.id));
         assert_eq!(entry.get::<_, &str>(2), action);
+        assert_eq!(entry.get::<_, Option<&str>>(3), refusal);
+        assert_eq!(entry.get::<_, bool>(4), result == "done");
     }
     sql.batch_execute("UPDATE auth_sessions SET authenticated_at = now()")
         .await

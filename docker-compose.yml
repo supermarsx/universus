@@ -127,6 +127,7 @@ services:
       # For scripts/backup/recover.sh, which asks this container for the addresses.
       SHARD_ID: ${SHARD_ID:-}
       SHARD_OWNER_DATABASES: ${SHARD_OWNER_DATABASES:-}
+      DIRECTORY_OWNER_DATABASE_URL: ${DIRECTORY_OWNER_DATABASE_URL:-}
       DATABASE_URL_OPTIONS: ${DATABASE_URL_OPTIONS:-}
       PGHOST: database
       PGPORT: 5432
@@ -414,6 +415,8 @@ services:
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       # Lets the forms load the third-party check, if there is one.
       CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
+      # The privacy page tells how long erased people are still in the backups.
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
     ports:

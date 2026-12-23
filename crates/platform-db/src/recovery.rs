@@ -18,9 +18,11 @@ mod accounts;
 mod directory;
 mod marker;
 mod messages;
+mod numbers;
 mod payments;
 
 pub use marker::WaitingRestore;
+pub use numbers::ShardNumbers;
 
 use std::time::SystemTime;
 
@@ -30,10 +32,6 @@ use serde_json::{json, Value};
 
 use crate::{CommunicationEvidenceKey, Database, DbResult, ErasedAccount, RepeatedErasure};
 
-/// More numbers than anybody can have used between the last archived change and
-/// the failure.
-const SPARE_NUMBERS: i64 = 100_000;
-const SPARE_UNIVERSES: i64 = 100;
 const ROWS_AT_ONCE: usize = 1_000;
 
 pub struct Restore<'a> {
@@ -76,7 +74,6 @@ impl Database {
         }
         mail["messages"] = messages::settle(&transaction, restore).await?;
         payments::ask_before_paying(&transaction).await?;
-        let numbers = skip_numbers(&transaction, restore.lost).await?;
         transaction.commit().await.map_err(text)?;
         drop(client);
 
@@ -92,9 +89,20 @@ impl Database {
             "mail": mail,
             "payments": { "imported": money, "credited": credited, "compared": compared },
             "erasures": erasures,
-            "countersMoved": numbers,
             "todo": todo,
         }))
+    }
+
+    /// For a database that was not restored while another one was, and for a
+    /// directory without a game. Everybody signs in again there too: what was
+    /// signed or issued before a restore is worth nothing afterwards, wherever.
+    pub async fn close_access_after_restore(&self, restore: &Restore<'_>) -> DbResult<Value> {
+        let mut client = self.recovery_client().await?;
+        let transaction = client.transaction().await.map_err(text)?;
+        prepare(&transaction, restore).await?;
+        let closed = accounts::close_access(&transaction).await?;
+        transaction.commit().await.map_err(text)?;
+        Ok(closed)
     }
 
     pub(crate) async fn recovery_client(&self) -> DbResult<Client> {
@@ -288,42 +296,4 @@ async fn count(transaction: &Transaction<'_>, what: &str, sql: &str) -> DbResult
         .await
         .map(|rows| rows as i64)
         .map_err(|error| format!("{what}: {}", text(error)))
-}
-
-/// Numbers given out after the chosen moment are known outside: to payment
-/// gateways as references, in links and in old tokens. None is given out again.
-async fn skip_numbers(transaction: &Transaction<'_>, lost: Option<&Database>) -> DbResult<i64> {
-    const COUNTERS: &str = "SELECT sequencename::TEXT AS name, COALESCE(last_value, 0) AS last
-                            FROM pg_sequences WHERE schemaname = 'public'";
-    let (mut names, mut reached) = (Vec::<String>::new(), Vec::<i64>::new());
-    if let Some(lost) = lost {
-        for row in lost
-            .recovery_client()
-            .await?
-            .query(COUNTERS, &[])
-            .await
-            .map_err(text)?
-        {
-            names.push(row.get("name"));
-            reached.push(row.get("last"));
-        }
-    }
-    // A shard may have a block of numbers only; the gateway gives it the next
-    // one when it sees the counter at its end.
-    transaction
-        .query(
-            "SELECT setval(format('public.%I', counter.sequencename)::REGCLASS,
-                           LEAST(counter.max_value,
-                                 GREATEST(COALESCE(counter.last_value, 0), COALESCE(lost.last, 0))
-                                 + CASE WHEN counter.sequencename LIKE 'universes%'
-                                        THEN $3::BIGINT ELSE $4::BIGINT END))
-             FROM pg_sequences AS counter
-             LEFT JOIN unnest($1::TEXT[], $2::BIGINT[]) AS lost (name, last)
-                    ON lost.name = counter.sequencename
-             WHERE counter.schemaname = 'public' AND counter.increment_by > 0",
-            &[&names, &reached, &SPARE_UNIVERSES, &SPARE_NUMBERS],
-        )
-        .await
-        .map(|rows| rows.len() as i64)
-        .map_err(text)
 }

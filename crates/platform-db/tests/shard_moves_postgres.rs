@@ -219,6 +219,28 @@ async fn a_universe_moves_whole_and_leaves_nothing() {
         ))
         .await
         .unwrap();
+    // What an assistant asked for goes with the person who asked, also when it is
+    // about a universe that stays, or was decided by somebody who stays. So does
+    // what the anti-cheat rules have noted.
+    pair.clients[0]
+        .batch_execute(&format!(
+            "INSERT INTO mcp_approvals (universe_id, user_id, tool, permission, command_id,
+                                        arguments, status, decided_by, decided_at)
+             SELECT about.id, asked.id, 'warn_player', 'users.warn', 'command-' || about.id, '{{}}',
+                    about.status, decided.id, CASE WHEN about.status = 'done' THEN now() END
+             FROM (VALUES ({other}, 'waiting'), ({moved}, 'done')) AS about (id, status)
+             CROSS JOIN (SELECT MIN(id) AS id FROM users WHERE universe_id = {moved}) AS asked
+             LEFT JOIN (SELECT MIN(id) AS id FROM users WHERE universe_id = {other}) AS decided
+               ON about.status = 'done';
+             INSERT INTO antiabuse_passages (from_id, to_id, way, at, value)
+             SELECT MIN(id), MAX(id), 'trade', now(), 5 FROM users WHERE universe_id = {moved};
+             INSERT INTO antiabuse_request_days (user_id, day, orders)
+             SELECT MIN(id), CURRENT_DATE, 3 FROM users WHERE universe_id = {moved}",
+            moved = pair.moved,
+            other = pair.other,
+        ))
+        .await
+        .unwrap();
     let before = pair.held(0, pair.moved).await;
     let other = pair.held(0, pair.other).await;
     let plan = pair
@@ -272,6 +294,18 @@ async fn a_universe_moves_whole_and_leaves_nothing() {
         (pair.number(0, rights).await, pair.number(1, rights).await),
         (0, 1)
     );
+    for (table, rows) in [
+        ("mcp_approvals", 2),
+        ("antiabuse_passages", 1),
+        ("antiabuse_request_days", 1),
+    ] {
+        let query = format!("SELECT COUNT(*) FROM {table}");
+        assert_eq!(
+            (pair.number(0, &query).await, pair.number(1, &query).await),
+            (0, rows),
+            "{table}"
+        );
+    }
     let copies = "SELECT COUNT(*) FROM pg_namespace WHERE nspname LIKE 'arriving%'";
     assert_eq!(pair.number(1, copies).await, 0);
 

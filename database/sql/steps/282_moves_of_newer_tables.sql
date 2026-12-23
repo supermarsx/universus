@@ -21,3 +21,13 @@ INSERT INTO universe_move_exceptions (table_name, kind, condition) VALUES
      'user_id IN (SELECT id FROM public.users WHERE universe_id = ANY ($1))')
 ON CONFLICT (table_name) DO NOTHING;
 ALTER TABLE mcp_approvals DROP CONSTRAINT IF EXISTS mcp_approvals_universe_id_fkey;
+
+-- A move runs these conditions as the owner of the tables, and a departure lets
+-- it delete a universe here. Only the owner writes them; the services read.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'universus_app') THEN
+        REVOKE INSERT, UPDATE, DELETE ON universe_move_exceptions, universe_departures
+            FROM universus_app;
+    END IF;
+END $$;

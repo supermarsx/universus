@@ -132,19 +132,26 @@ impl Database {
     /// Whether this database has the target with that number. The entry that
     /// stands for a person of another shard is not one.
     pub async fn has_mcp_target(&self, target: McpTarget, id: i64) -> Result<bool, StaffError> {
-        let known = match target {
-            McpTarget::Player => "users WHERE universe_id <> 0 AND id",
-            McpTarget::Planet => "planets WHERE id",
-            McpTarget::Fleet => "fleets WHERE id",
-            McpTarget::ChatLine => "chat_messages WHERE id",
-            McpTarget::Case => "moderation_cases WHERE id",
-            McpTarget::Finding => "antiabuse_findings WHERE id",
-            McpTarget::Appeal => "ban_appeals WHERE id",
-            McpTarget::Bot => "bots WHERE id",
+        let question = match target {
+            McpTarget::Player => {
+                "SELECT EXISTS (SELECT 1 FROM users WHERE universe_id <> 0 AND id = $1::BIGINT)"
+            }
+            McpTarget::Planet => "SELECT EXISTS (SELECT 1 FROM planets WHERE id = $1::BIGINT)",
+            McpTarget::Fleet => "SELECT EXISTS (SELECT 1 FROM fleets WHERE id = $1::BIGINT)",
+            McpTarget::ChatLine => {
+                "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Case => {
+                "SELECT EXISTS (SELECT 1 FROM moderation_cases WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Finding => {
+                "SELECT EXISTS (SELECT 1 FROM antiabuse_findings WHERE id = $1::BIGINT)"
+            }
+            McpTarget::Appeal => "SELECT EXISTS (SELECT 1 FROM ban_appeals WHERE id = $1::BIGINT)",
+            McpTarget::Bot => "SELECT EXISTS (SELECT 1 FROM bots WHERE user_id = $1::BIGINT)",
         };
-        let question = format!("SELECT EXISTS (SELECT 1 FROM {known} = $1::BIGINT)");
         let client = self.pool.get().await?;
-        Ok(client.query_one(&question, &[&id]).await?.get(0))
+        Ok(client.query_one(question, &[&id]).await?.get(0))
     }
 
     /// The request with this id of the client's choice, if there is one.

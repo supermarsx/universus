@@ -35,8 +35,12 @@ adapter-provider-llm = { path = "../adapter-provider-llm", features = ["fake"] }
 app-admin-web = { path = "../app-admin-web" }
 app-api-gateway = { path = "../app-api-gateway" }
 app-bot-api = { path = "../app-bot-api" }
+app-mcp-gateway = { path = "../app-mcp-gateway" }
 app-realtime-gateway = { path = "../app-realtime-gateway" }
+axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio-tungstenite = "0.20"
 tokio-postgres = "0.7"
 reqwest = { version = "0.12", default-features = false }
+platform-messages = { path = "../platform-messages" }
 platform-testkit = { path = "../platform-testkit" }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth"] }

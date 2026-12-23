@@ -394,11 +394,13 @@ impl Database {
     }
 
     /// Records how the service answered an admitted request of this person: the
-    /// HTTP status. Only the first outcome counts.
+    /// HTTP status. Only the first outcome counts. `service` is what the path
+    /// begins with, so that no service reports for another one.
     pub async fn record_staff_outcome(
         &self,
         user_id: i32,
         request_id: i64,
+        service: &str,
         status: u16,
     ) -> Result<(), StaffError> {
         let result = match status {
@@ -417,8 +419,9 @@ impl Database {
                         universe_id, client_address, $3, $4, id
                  FROM staff_audit_log
                  WHERE id = $1 AND actor_user_id = $2 AND result = 'requested'
+                   AND starts_with(target_id, $5)
                  ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO NOTHING",
-                &[&request_id, &user_id, &result, &refusal],
+                &[&request_id, &user_id, &result, &refusal, &service],
             )
             .await?;
         Ok(())

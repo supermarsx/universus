@@ -315,6 +315,7 @@
   "account.privacy.restrict_confirm": "You are logged out everywhere and cannot play. After logging in you see only this page.",
   "account.privacy.erase": "Erase your account",
   "account.privacy.erase_text": "We delete your account and what we hold about you. You have a waiting time in which you can cancel. After that nobody can bring it back. Messages you sent stay with the players who received them and are shown as from a deleted player. Records of payments are kept as long as the law requires.",
+  "account.privacy.backups": "Our encrypted backups still contain your data until they are deleted, {days} days after they were made. If we ever have to restore one, we erase your account again.",
   "account.privacy.erase_provider": "You confirm this by logging in at your provider once more.",
   "account.privacy.erase_do": "Erase account",
   "account.privacy.erase_title": "Erase your account?",

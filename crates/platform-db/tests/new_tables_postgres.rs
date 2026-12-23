@@ -11,6 +11,26 @@ use platform_db::{
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
 
+/// A program that compares a moment gets the second it is in, never the next.
+#[tokio::test]
+async fn the_second_of_a_moment_is_rounded_down() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    for (moment, second) in [
+        ("1970-01-01 00:01:00+00", 60),
+        ("1970-01-01 00:01:00.5+00", 60),
+        ("1970-01-01 00:01:00.999999+00", 60),
+        ("1969-12-31 23:59:59.5+00", -1),
+    ] {
+        let found: i64 = client
+            .query_one("SELECT unix_seconds($1::TEXT::TIMESTAMPTZ)", &[&moment])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(found, second, "{moment}");
+    }
+}
+
 /// Gone with the account, whoever the row belonged to.
 const ERASED: &[&str] = &[
     "acs_invitations",
@@ -20,6 +40,8 @@ const ERASED: &[&str] = &[
     "antiabuse_access",
     "antiabuse_findings",
     "antiabuse_opinions",
+    "antiabuse_passages",
+    "antiabuse_request_days",
     "household_declarations",
     "matrix_claims",
     "matrix_progress",
@@ -232,6 +254,9 @@ fn assistants_and_cases(universe: i64, own: i32, other: i32) -> String {
          SELECT id, 'opinion-{own}', 'x', 'x', '{{}}' FROM moderation_cases WHERE accused_id = {own};
          INSERT INTO antiabuse_access (user_id, universe_id, day, network_digest, device_digest)
          VALUES ({own}, {universe}, current_date, {network}, '');
+         INSERT INTO antiabuse_passages (from_id, to_id, way, at, value)
+         VALUES ({own}, {other}, 'trade', now(), 5);
+         INSERT INTO antiabuse_request_days (user_id, day, orders) VALUES ({own}, current_date, 5);
          INSERT INTO household_declarations (user_id, universe_id, declared_name)
          SELECT {own}, {universe}, lower(username) FROM users WHERE id = {other};
          INSERT INTO account_suspensions (user_id, reason, suspended_by, is_active)
@@ -484,6 +509,7 @@ async fn an_erasure_reaches_the_rows_of_every_table() {
         "mcp_tokens",
         "mcp_calls",
         "antiabuse_access",
+        "antiabuse_request_days",
         "player_statistics",
         "player_events",
         "player_cosmetics",

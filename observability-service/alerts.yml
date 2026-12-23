@@ -178,9 +178,25 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations:
-          summary: "Old data of {{ $labels.shard }} was last deleted {{ $value | humanizeDuration }} ago."
+          summary: "Old exports and evidence of {{ $labels.shard }} were last deleted {{ $value | humanizeDuration }} ago."
           meaning: "Personal data is kept longer than promised."
           action: "docker compose logs rust-privacy-worker and look for retention."
+      - alert: DeletionBehind
+        expr: max by (shard) (universus_deletion_age_seconds) > 26 * 3600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The daily deletion of old records of {{ $labels.shard }} last ended {{ $value | humanizeDuration }} ago."
+          meaning: "Personal data is kept longer than promised."
+          action: "docker compose logs rust-privacy-worker and look for retention. The page Retention of the admin site shows the last runs."
+      - alert: DeletionFails
+        expr: max by (shard) (universus_deletion_failures) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The daily deletion could not work off {{ $value }} tables of {{ $labels.shard }}."
+          meaning: "Old records stay in these tables. The next run tries them again tomorrow."
+          action: "docker compose logs rust-privacy-worker names each table with the reason."
       - alert: PlanetPicturesFail
         # They have failed three times already. The worker forgets an order after an hour
         # in which nobody asked for the picture, so this must be told well before.

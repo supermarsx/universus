@@ -165,6 +165,8 @@ impl World {
     /// Every row of the game, without times, chance and what only MCP writes.
     async fn state(&self) -> Vec<String> {
         const NOT_COMPARED: &[&str] = &[
+            // Orders through MCP are not counted, on purpose (MCP-022).
+            "antiabuse_request_days",
             "applied_migrations",
             "auth_refresh_tokens",
             "auth_sessions",

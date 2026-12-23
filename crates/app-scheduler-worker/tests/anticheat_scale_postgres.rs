@@ -5,6 +5,7 @@
 #[path = "../../platform-db/tests/fleet_support/mod.rs"]
 mod fleet_support;
 
+use std::collections::BTreeMap;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -305,15 +306,20 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
          CROSS JOIN LATERAL jsonb_populate_record(template, jsonb_build_object(
             'id', nextval('fleets_id_seq'), 'user_id', crowd.id,
             'command_id', 'copy-' || crowd.n || '-' || i, 'origin_planet_id', home.id,
-            'mission_type', CASE WHEN i % 10 = 0 THEN 'transport' ELSE 'expedition' END,
+            'mission_type', CASE i % 10 WHEN 0 THEN 'transport' WHEN 5 THEN 'harvest'
+                                        ELSE 'expedition' END,
             'target_owner_id', CASE WHEN i % 10 = 0 THEN friend.id END,
-            'target_kind', CASE WHEN i % 10 = 0 THEN 'planet' ELSE 'expedition_slot' END,
+            'target_kind', CASE i % 10 WHEN 0 THEN 'planet' WHEN 5 THEN 'debris'
+                                       ELSE 'expedition_slot' END,
+            'target_galaxy', there.galaxy, 'target_system', there.system,
+            'target_position', there.position,
             'target_planet_id', CASE WHEN i % 10 = 0 THEN there.id END,
             'departed_at', at, 'arrives_at', at + INTERVAL '10 minutes',
             'unadjusted_arrives_at', at + INTERVAL '10 minutes',
             'phase_due_at', at + INTERVAL '20 minutes',
             'arrival_resolved_at', at + INTERVAL '10 minutes',
-            'result', jsonb_build_object('delivered', jsonb_build_object(
+            'result', jsonb_build_object(
+                CASE i % 10 WHEN 5 THEN 'collected' ELSE 'delivered' END, jsonb_build_object(
                 'metal', 1000 * i, 'crystal', 500, 'deuterium', 0)))) AS copy;
          ALTER TABLE fleets ENABLE TRIGGER USER;",
     )
@@ -362,6 +368,37 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
          ANALYZE;",
     )
     .await;
+    // Two battles a day each, and half a month of what was kept before.
+    run(
+        &world,
+        "battles and passages",
+        "WITH battle AS (
+            INSERT INTO combat_reports (universe_id, attacker_id, defender_id, planet_galaxy,
+                    planet_system, planet_position, rounds, winner, attacker_losses,
+                    defender_losses, fought_at)
+            SELECT 1, crowd.id, victim.id, there.galaxy, there.system, there.position, '[]',
+                   'attacker', '{}', '{}', now() - i * INTERVAL '12 hours'
+            FROM crowd CROSS JOIN generate_series(1, 14) AS i
+            JOIN crowd AS victim ON victim.n = 1 + (crowd.n + i) % (SELECT COUNT(*) FROM crowd)
+            JOIN planets AS there ON there.user_id = victim.id
+            RETURNING id, attacker_id, defender_id)
+         INSERT INTO combat_report_participants (report_id, side, slot, user_id, technology, forces,
+                losses, cargo_capacity, cargo_kept, loot_metal)
+         SELECT battle.id, side, 0, CASE side WHEN 'attacker' THEN attacker_id ELSE defender_id END,
+                '{}', '{\"cruiser\": 50}', '{\"cruiser\": 1}', 40000, 0,
+                CASE side WHEN 'attacker' THEN 20000 ELSE 0 END
+         FROM battle CROSS JOIN (VALUES ('attacker'), ('defender')) AS part (side);
+         INSERT INTO antiabuse_passages (from_id, to_id, way, at, value)
+         SELECT crowd.id, friend.id, (ARRAY['transport', 'trade', 'depot'])[1 + i % 3],
+                now() - i * INTERVAL '9 hours', 20000
+         FROM crowd CROSS JOIN generate_series(1, 40) AS i
+         JOIN crowd AS friend ON friend.n = 1 + (crowd.n + i % 7) % (SELECT COUNT(*) FROM crowd)
+         WHERE crowd.id <> friend.id;
+         INSERT INTO antiabuse_request_days (user_id, day, orders, ordered, opened)
+         SELECT id, current_date - day, 40, 1, 1 FROM crowd CROSS JOIN generate_series(0, 20) AS day;
+         ANALYZE;",
+    )
+    .await;
     // The first pass looks at seven days. Later ones, every five minutes, at what
     // is new, with the overlap of fifteen.
     for (name, limit) in [
@@ -380,7 +417,18 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
         }
         let start = Instant::now();
         let (mut slices, mut longest, mut found) = (0, 0.0_f64, 0);
+        // By the stage in which a slice began.
+        let mut stages = BTreeMap::<String, f64>::new();
         loop {
+            let stage: String = world
+                .client
+                .query_one(
+                    "SELECT COALESCE(MAX(stage), 'access') FROM antiabuse_scan_state",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
             let slice_start = Instant::now();
             let slice = world
                 .database
@@ -402,11 +450,12 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
             slices += 1;
             found += slice.pass.findings;
             longest = longest.max(slice_start.elapsed().as_secs_f64());
+            *stages.entry(stage).or_default() += slice_start.elapsed().as_secs_f64();
         }
         let took = start.elapsed().as_secs_f64();
         println!(
             "{name}: {took:.2} s of work in {slices} slices, the longest {longest:.2} s, \
-             {found} findings"
+             {found} findings; seconds by stage: {stages:.1?}"
         );
         assert!(took < limit, "{name}: {took} s");
         assert!(longest < 1.5, "{name}: a slice of {longest} s");
@@ -415,7 +464,7 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
     // makes two arrivals and returns.
     for load in [(2, 1), (5, 1), (2, 10)] {
         let alone = lateness(&world, seconds, load, None, false).await;
-        for stage in ["transports", "automation"] {
+        for stage in ["transports", "battles", "detours", "automation", "hidden"] {
             let during = lateness(&world, seconds, load, Some(stage), false).await;
             assert!(
                 during < alone.max(f64::from(load.1)) + 2.0,
@@ -424,7 +473,7 @@ async fn a_scan_of_a_whole_shard_is_short_and_fleets_stay_on_time() {
         }
     }
     for round in 1..=setting("ANTIABUSE_SCALE_ROUNDS", 1) {
-        let stage = ["transports", "automation"][round as usize % 2];
+        let stage = ["transports", "automation", "battles", "detours"][round as usize % 4];
         println!("round {round}");
         let late = lateness(&world, seconds, (15, 1), Some(stage), true).await;
         assert!(late < 25.0, "a fleet was put aside for {late} s");
