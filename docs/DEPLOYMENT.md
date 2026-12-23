@@ -20,7 +20,9 @@ supply](before-launch.md); daily work is in [operations.md](operations.md). All 
 ## Installing
 
 You need Linux with Docker Engine and Docker Compose 2.24.4 or later, a domain
-name, and a reverse proxy that adds TLS.
+name, and a reverse proxy that adds TLS. If that proxy runs in a container, next to
+other apps, one script does all of the following: see
+[Behind a reverse proxy](../deploy/behind-proxy/README.md).
 
 1. **Get the source**, and enter its directory.
 

@@ -35,6 +35,10 @@ RUN set -eu; \
     find /skeleton -exec touch -d @0 {} +
 
 FROM base AS builder
+# How many processors the compiler uses, for a machine that has other work too, for
+# example --build-arg CARGO_BUILD_JOBS=4. "default" means all. Another number compiles
+# everything again.
+ARG CARGO_BUILD_JOBS=default
 COPY --from=manifests /skeleton ./
 RUN cargo build --release --locked --workspace --bins
 

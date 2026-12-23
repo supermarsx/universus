@@ -1,0 +1,194 @@
+# For a server that already has a reverse proxy in a container, and perhaps other apps.
+# Used on top of docker-compose.yml by scripts/deploy/deploy.sh, which sets the DEPLOY_
+# values from .deploy.local/deploy.env. README.md next to this file explains it.
+#
+# No port of the machine is used, and no name that another project could have. Only the
+# player site is on the network of the proxy, under DEPLOY_SITE_ALIAS, port 3005.
+#
+# The two !reset lines stand at every service, because Compose ignores them without a
+# word when they come from an anchor. A new service in the main file needs an entry
+# here; deploy.sh refuses to start while one publishes a port or has a fixed name.
+
+# So that a fault here cannot take the machine from the other apps.
+x-limits: &limits
+  cpus: ${DEPLOY_SERVICE_CPUS:?use scripts/deploy/deploy.sh}
+  pids_limit: 1024
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "3"}
+
+x-rust: &rust
+  <<: *limits
+  build:
+    args:
+      CARGO_BUILD_JOBS: ${DEPLOY_BUILD_JOBS:?use scripts/deploy/deploy.sh}
+
+services:
+  database:
+    <<: *limits
+    image: ${COMPOSE_PROJECT_NAME}-database:local
+    container_name: !reset null
+    ports: !reset []
+    restart: unless-stopped
+    cpus: ${DEPLOY_DATABASE_CPUS:?use scripts/deploy/deploy.sh}
+    mem_limit: ${DEPLOY_DATABASE_MEMORY:?use scripts/deploy/deploy.sh}
+    shm_size: 256m
+
+  database-migrate:
+    <<: *limits
+    image: ${COMPOSE_PROJECT_NAME}-database:local
+    container_name: !reset null
+    ports: !reset []
+
+  backup:
+    <<: *limits
+    image: ${COMPOSE_PROJECT_NAME}-database:local
+    container_name: !reset null
+    ports: !reset []
+    mem_limit: 1g
+
+  redis:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 512m
+
+  rabbitmq:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 1g
+    # Its data belongs to this name. Without one each new container starts empty.
+    hostname: rabbitmq
+
+  rust-web-frontend:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+    environment:
+      # Everybody on the network of the proxy could read it.
+      METRICS_PORT: ""
+    networks:
+      default:
+      proxy:
+        aliases: ["${DEPLOY_SITE_ALIAS:?use scripts/deploy/deploy.sh}"]
+
+  rust-api-gateway:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-admin-web:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-admin-api:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-mcp-gateway:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-bot-api:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-bot-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-sms-api:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-email-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-analytics-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-realtime-gateway:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-notifications-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-chat-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-scheduler-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-privacy-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-planet-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  rust-sharding-worker:
+    <<: *rust
+    container_name: !reset null
+    ports: !reset []
+
+  # Only with a profile. Here so that a profile publishes nothing either.
+  database-shard-2:
+    <<: *limits
+    image: ${COMPOSE_PROJECT_NAME}-database:local
+    container_name: !reset null
+    ports: !reset []
+
+  database-shard-2-migrate:
+    <<: *limits
+    image: ${COMPOSE_PROJECT_NAME}-database:local
+    container_name: !reset null
+    ports: !reset []
+
+  prometheus:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+
+  grafana:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+
+  alertmanager:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+
+  node-exporter:
+    <<: *limits
+    container_name: !reset null
+    ports: !reset []
+
+networks:
+  proxy:
+    name: ${DEPLOY_PROXY_NETWORK:?use scripts/deploy/deploy.sh}
+    external: true

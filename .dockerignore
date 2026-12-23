@@ -12,5 +12,6 @@
 **/.env
 **/.env.*
 **/secrets
+**/.deploy.local
 **/*.log
 **/*.pdb
