@@ -267,6 +267,8 @@ fn only_known_routes_need_no_permission() {
             "POST /api/admin/session",
             "DELETE /api/admin/session",
             "POST /api/admin/session/activation",
+            // Every open staff session needs it, whatever its role.
+            "GET /api/admin/revision",
             // Counts only what the roles allow.
             "GET /api/admin/waiting",
         ]

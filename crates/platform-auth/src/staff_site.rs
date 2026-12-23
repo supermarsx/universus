@@ -9,6 +9,9 @@ pub const STAFF_COOKIE: &str = "universus_staff";
 /// Set by the admin site on a sign-in at the API gateway, which then demands a
 /// staff role and issues a token for the staff audiences.
 pub const STAFF_SITE_HEADER: &str = "x-universus-staff-site";
+/// The state of the data on which a page of the admin site was built. The admin
+/// API refuses a change of something that somebody else changed after it.
+pub const SEEN_REVISION_HEADER: &str = "x-universus-seen-revision";
 /// Audiences of tokens issued at the admin site.
 pub const STAFF_TOKEN_AUDIENCES_ENV: &str = "AUTH_STAFF_TOKEN_AUDIENCES";
 

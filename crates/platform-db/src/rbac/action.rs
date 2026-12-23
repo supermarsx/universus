@@ -31,6 +31,7 @@ const NEVER_BY_TOKEN: &[Permission] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaffActor {
     identity: Identity,
+    seen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +116,7 @@ impl StaffActor {
                         database: home.clone(),
                     },
                 },
+                seen: self.seen.clone(),
             },
             _ => self.clone(),
         }
@@ -163,7 +165,15 @@ impl StaffActor {
                 session_id: session_id.to_string(),
                 address,
             },
+            seen: None,
         }
+    }
+
+    /// A change is then refused if somebody else changed the same thing after
+    /// this [`Database::staff_revision`], on which the page was built.
+    pub fn having_seen(mut self, revision: Option<String>) -> Self {
+        self.seen = revision;
+        self
     }
 
     /// The holder of a staff MCP token. Changes nothing but what is harmless.
@@ -175,6 +185,7 @@ impl StaffActor {
                 address,
                 purpose: Purpose::AtOnce,
             },
+            seen: None,
         }
     }
 
@@ -192,6 +203,7 @@ impl StaffActor {
                     address: address.clone(),
                     purpose,
                 },
+                seen: self.seen.clone(),
             }),
             _ => None,
         }
@@ -241,12 +253,14 @@ impl StaffActor {
     pub(super) fn host() -> Self {
         Self {
             identity: Identity::Host,
+            seen: None,
         }
     }
 
     pub(crate) fn rule() -> Self {
         Self {
             identity: Identity::Rule,
+            seen: None,
         }
     }
 
@@ -254,6 +268,7 @@ impl StaffActor {
     pub(super) fn provider() -> Self {
         Self {
             identity: Identity::Provider,
+            seen: None,
         }
     }
 
@@ -484,7 +499,7 @@ impl<'a> StaffAction<'a> {
     }
 
     /// For changes of roles and grants: no other action runs meanwhile.
-    pub(super) async fn begin_exclusive(
+    pub(crate) async fn begin_exclusive(
         client: &'a mut deadpool_postgres::Client,
         actor: &'a StaffActor,
         spec: StaffActionSpec,
@@ -777,11 +792,47 @@ impl<'a> StaffAction<'a> {
             // Dropping the transaction undoes everything.
             return Err(StaffError::SessionRequired);
         }
+        if self.changed_meanwhile().await? {
+            return Err(self.refuse(StaffError::Conflict("changed_meanwhile")).await);
+        }
         self.write(before, after, None).await?;
         if let Some((approval_id, by)) = self.actor.approval() {
             self.close_approval(approval_id, by).await?;
         }
         Ok(self.transaction.commit().await?)
+    }
+
+    /// Looks after the change has locked its rows, so that whoever was faster
+    /// has committed and is seen.
+    async fn changed_meanwhile(&self) -> Result<bool, StaffError> {
+        let Some(seen) = &self.actor.seen else {
+            return Ok(false);
+        };
+        if !is_revision(seen) {
+            return Err(StaffError::Invalid("revision"));
+        }
+        Ok(self
+            .transaction
+            .query_one(
+                // A setting also changes with its category. An admin session
+                // lasts a day at most, and so does a page.
+                "SELECT EXISTS (
+                    SELECT 1 FROM staff_audit_log
+                    WHERE result = 'done' AND occurred_at > now() - INTERVAL '25 hours'
+                      AND transaction_id IS NOT NULL
+                      AND NOT pg_visible_in_snapshot(transaction_id, $3::TEXT::pg_snapshot)
+                      AND ((target_type, target_id) = ($1::TEXT, $2::TEXT)
+                           OR $1::TEXT = 'setting' AND target_type = 'setting_category'
+                              AND target_id = (SELECT category.category_name
+                                               FROM config_parameters AS setting
+                                               JOIN config_categories AS category
+                                                 USING (category_id)
+                                               WHERE setting.parameter_key = $2::TEXT))
+                 ) AS changed",
+                &[&self.spec.target.kind, &self.spec.target.id, seen],
+            )
+            .await?
+            .get("changed"))
     }
 
     async fn close_approval(&self, approval_id: i64, by: &StaffActor) -> Result<(), StaffError> {
@@ -874,9 +925,63 @@ impl<'a> StaffAction<'a> {
     }
 }
 
+/// The text form of a snapshot: the oldest running transaction, the next one,
+/// and those running in between.
+fn is_revision(text: &str) -> bool {
+    let mut parts = text.split(':');
+    let number = |part: Option<&str>| {
+        part.filter(|part| part.bytes().all(|byte| byte.is_ascii_digit()))?
+            .parse::<u64>()
+            .ok()
+    };
+    let (Some(first), Some(next)) = (number(parts.next()), number(parts.next())) else {
+        return false;
+    };
+    let (Some(running), None) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let mut earlier = first;
+    0 < first
+        && first <= next
+        && (running.is_empty()
+            || running.split(',').all(|part| {
+                let running = number(Some(part)).filter(|id| (earlier..next).contains(id));
+                earlier = running.map_or(u64::MAX, |id| id + 1);
+                running.is_some()
+            }))
+}
+
 impl Database {
+    /// The state of the database now, for [`StaffActor::having_seen`]. Read it
+    /// before the data of a page.
+    pub async fn staff_revision(&self) -> Result<String, StaffError> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT pg_current_snapshot()::TEXT AS revision", &[])
+            .await?
+            .get("revision"))
+    }
+
     /// A connection for [`StaffAction::begin`].
     pub async fn staff_connection(&self) -> Result<deadpool_postgres::Client, StaffError> {
         Ok(self.pool.get().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_revision_is_a_snapshot() {
+        for good in ["7:7:", "7:10:7", "7:10:7,9"] {
+            assert!(super::is_revision(good), "{good}");
+        }
+        for bad in [
+            "", "7", "7:7", "0:7:", "9:7:", "7:10:10", "7:10:9,8", "7:10:8,8", "7:10:,", "7:7::",
+            "a:7:", "+7:8:", "7:10:6", "7:10:8;",
+        ] {
+            assert!(!super::is_revision(bad), "{bad}");
+        }
     }
 }

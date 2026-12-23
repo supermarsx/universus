@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use adapter_provider_oidc::ProviderKind;
 use game_universe::UniverseState;
 use platform_auth::{
     development_environment, production_like_environment, runtime_environment, ActionTokenKey,
@@ -23,7 +24,7 @@ use platform_db::{
     AuthSessionCreateInput, AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView,
     AuthThrottlePolicy, AuthThrottleStatus, CommunicationEvidenceKey, Database, DirectoryError,
     RegistrationDetails, RegistrationUniverseError, ReservationError, Shard, ShardRouter,
-    ShardSettings, REGISTRATION_TIMEOUT,
+    ShardSettings, SignInProvider, REGISTRATION_TIMEOUT,
 };
 
 /// How long a shard may take to look up a session.
@@ -1262,6 +1263,32 @@ async fn database_ready(database: &Database) -> Result<(), String> {
     database.gameplay_repository_ready().await
 }
 
+/// Tells the admin site which sign-in providers there are. Signing in works
+/// without it, so an outage is only logged.
+async fn report_providers(router: &ShardRouter) {
+    let offered: Vec<SignInProvider> = crate::providers::SignInProviders::shared()
+        .all()
+        .iter()
+        .map(|provider| {
+            let config = provider.config();
+            SignInProvider {
+                id: config.id.to_string(),
+                label: config.label.clone(),
+                has_groups: config.kind == ProviderKind::Oidc,
+                configured: config.roles.clone(),
+            }
+        })
+        .collect();
+    for shard in router.shards() {
+        let report = shard.database().report_sign_in_providers(&offered);
+        match tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, report).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "the sign-in providers were not reported"),
+            Err(_) => tracing::error!("the sign-in providers were not reported in time"),
+        }
+    }
+}
+
 /// The directory and at least one shard work. A single stopped shard must not
 /// take the gateway away from the players of the others.
 async fn shards_ready(router: &ShardRouter) -> Result<(), String> {
@@ -1712,6 +1739,7 @@ pub async fn validate_runtime_configuration() -> Result<(), String> {
             if router.only_shard().is_none() {
                 shards_ready(&router).await?;
             }
+            report_providers(&router).await;
         }
         None if development_environment(&environment) => {}
         None => {

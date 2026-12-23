@@ -125,12 +125,35 @@ fn failed(cause: PurchaseError) -> Response {
     }
 }
 
-fn order_json(order: &PaymentOrderRow) -> Value {
+/// Who placed these orders, where this member of staff may read players.
+async fn buyer_names(
+    state: &AppState,
+    staff: &Staff,
+    orders: &[PaymentOrderRow],
+) -> Result<BTreeMap<i32, String>, Response> {
+    let wanted: Vec<i32> = orders
+        .iter()
+        .filter(|order| {
+            staff
+                .access
+                .allows_in(Permission::UserRead, order.universe_id)
+        })
+        .map(|order| order.user_id)
+        .collect();
+    state
+        .database
+        .player_names(&wanted)
+        .await
+        .map_err(staff_error)
+}
+
+fn order_json(order: &PaymentOrderRow, names: &BTreeMap<i32, String>) -> Value {
     json!({
         "id": order.id,
         "reference": order.reference,
         "universeId": order.universe_id,
         "userId": order.user_id,
+        "username": names.get(&order.user_id),
         "pack": order.pack,
         "darkMatter": order.dark_matter,
         "amountMinor": order.amount_minor,
@@ -181,9 +204,15 @@ async fn orders(
         before: query.before,
         limit: query.limit.unwrap_or(50),
     };
-    match state.database.payment_orders(&filter).await {
-        Ok(orders) => ok(json!({ "orders": orders.iter().map(order_json).collect::<Vec<_>>() })),
-        Err(cause) => failed(cause),
+    let orders = match state.database.payment_orders(&filter).await {
+        Ok(orders) => orders,
+        Err(cause) => return failed(cause),
+    };
+    match buyer_names(&state, &staff, &orders).await {
+        Ok(names) => ok(json!({
+            "orders": orders.iter().map(|order| order_json(order, &names)).collect::<Vec<_>>()
+        })),
+        Err(refused) => refused,
     }
 }
 
@@ -202,7 +231,8 @@ async fn visible_order(
     if !staff.access.allows_in(permission, order.universe_id) {
         return Err(denied());
     }
-    detail["order"] = order_json(&order);
+    let names = buyer_names(state, staff, std::slice::from_ref(&order)).await?;
+    detail["order"] = order_json(&order, &names);
     Ok(detail)
 }
 

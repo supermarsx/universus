@@ -15,5 +15,12 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+adapter-provider-oidc = { path = "../adapter-provider-oidc", features = ["fake"] }
+adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
 platform-testkit = { path = "../platform-testkit" }
 tokio-postgres = "0.7"
+
+# The services for tests/admin-configuration/browser.mjs.
+[[example]]
+name = "admin-configuration"
+path = "../../tests/admin-configuration/stack.rs"

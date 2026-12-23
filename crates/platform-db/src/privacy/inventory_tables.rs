@@ -257,6 +257,9 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["channel", "state", "reason", "provider_key"]),
     table("communication_sms_settings", "Limits for SMS.")
         .codes(&["player_daily_micros", "player_monthly_micros", "allowed_prefixes"]),
+    table("communication_email_settings", "Whether game messages go out by email."),
+    table("sign_in_provider_roles", "Which groups of a sign-in provider give which role.")
+        .codes(&["provider", "label", "configured", "chosen"]),
     table("communication_templates", "The kinds of email and SMS.")
         .codes(&["channel", "template_key", "category", "provider_template_key"]),
     table("sms_service_settings", NOT_IN_USE).staff(&["updated_by"])

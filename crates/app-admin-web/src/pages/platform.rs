@@ -1,5 +1,43 @@
-//! Universes, shards, bots and messages.
+//! Messages, assistants and the rules against cheating.
 
-use super::AdminPage;
+use platform_auth::Permission;
 
-pub(crate) const PAGES: &[AdminPage] = &[];
+use super::{AdminPage, Group};
+
+pub(crate) const PAGES: &[AdminPage] = &[
+    AdminPage {
+        path: "/delivery",
+        title: "configuration.delivery.title",
+        group: Group::System,
+        icon: "messages",
+        needs: &[
+            Permission::ConfigRead,
+            Permission::SmsRead,
+            Permission::SecurityManage,
+        ],
+        in_tab_bar: false,
+        body: r#"<div data-view="delivery" aria-busy="true"></div>"#,
+    },
+    AdminPage {
+        path: "/assistants",
+        title: "configuration.mcp.title",
+        group: Group::System,
+        icon: "chat",
+        needs: &[
+            Permission::SecurityManage,
+            Permission::McpUse,
+            Permission::AuditRead,
+        ],
+        in_tab_bar: false,
+        body: r#"<div data-view="assistants" aria-busy="true"></div>"#,
+    },
+    AdminPage {
+        path: "/anticheat-rules",
+        title: "configuration.anticheat.title",
+        group: Group::System,
+        icon: "warning",
+        needs: &[Permission::ReportsRead],
+        in_tab_bar: false,
+        body: r#"<div data-view="anticheat-rules" aria-busy="true"></div>"#,
+    },
+];

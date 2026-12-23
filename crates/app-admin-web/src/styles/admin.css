@@ -36,6 +36,60 @@
   .admin .tab-bar ul { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 }
 
+/* Configuration, commerce, platform and access: editors that show a change
+   before it is made. */
+dialog.editor { width: min(46rem, 100% - 2rem); }
+.admin [role="tabpanel"] .panel + .panel, .admin [data-view] > .panel + div > .panel { margin-block-start: var(--gap); }
+.admin :is([data-order], [data-turns], [data-compare]) > .panel, .admin [data-view] > div:not([role], :empty) + div:not([role]) > .panel { margin-block-start: var(--gap); }
+.admin .panel > p + :is(p, dl, h3), .admin .panel > :is(dl, .button-row, .table-scroll) + :is(.table-scroll, .empty-state, h3), .admin [data-verdict] > * + *, .admin [data-planned] > * + * { margin-block-start: var(--space-3); }
+.row-title { display: block; font-weight: 600; }
+.row-note { display: block; color: var(--muted); font-size: var(--text-s); }
+.long-text { overflow-wrap: anywhere; }
+.lines, .comparison td { white-space: pre-line; }
+.admin table code { font-size: var(--text-s); overflow-wrap: anywhere; }
+.row-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.admin td .row-note { margin-block-start: .1rem; }
+.admin .toolbar { margin-block-end: var(--space-3); }
+.admin .toolbar label, .admin .toolbar .field { width: 11rem; }
+.admin .toolbar button { min-height: 2.5rem; }
+.admin .panel > .button-row, .admin .panel > .stacked-form + *, .admin .panel table + .button-row, .admin .table-scroll + .button-row { margin-block-start: var(--space-3); }
+.admin .panel-heading { flex-wrap: wrap; }
+.field-group { display: grid; gap: .6rem; }
+.field-group > legend { padding-block-end: .2rem; }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .5rem 1rem; }
+.check-list label { overflow-wrap: anywhere; }
+.field-rows { display: grid; gap: .6rem; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .5rem .75rem; align-items: end; padding: .6rem; border: 1px solid var(--line); }
+.field-row > strong { grid-column: 1 / -1; }
+.field-row > button { justify-self: end; min-height: 2.5rem; }
+.field-group > button { justify-self: start; }
+.comparison { width: 100%; }
+.comparison th[scope="row"] { text-align: start; font-weight: 550; }
+.comparison :is(td, th) { vertical-align: top; overflow-wrap: anywhere; }
+.comparison td { min-width: 5.5rem; }
+.secret { display: inline-block; padding: .4rem .6rem; font-size: var(--text-m); overflow-wrap: anywhere; user-select: all; }
+.rights { display: grid; gap: .25rem; margin-block-start: .4rem; }
+.rights code { margin-inline-start: .5rem; }
+.picture-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--gap); }
+.picture-list li { display: grid; gap: .4rem; justify-items: start; align-content: start; }
+.picture-list img { max-width: 100%; height: auto; max-height: 12rem; border: 1px solid var(--line); }
+.figures progress { display: block; min-width: 8rem; margin-block-start: .3rem; }
+.missing-list { display: grid; gap: .5rem; margin-block-start: .75rem; }
+.missing-list li { display: flex; align-items: center; gap: .6rem; }
+.admin .field-grid { align-items: start; }
+.admin [data-view] td > .status-chip { margin-inline-start: 0; }
+.admin [data-changes]:not(:empty) { margin-block-start: var(--gap); }
+.admin .panel > :is(.button-row, .figures,.table-scroll, table, .empty-state) + :is(.table-scroll, table, p) { margin-block-start: var(--space-3); }
+.admin table .tool-name { overflow-wrap: break-word; }
+.tool-list .row-note code { white-space: nowrap; }
+.tool-list > :is(.toolbar, p) { margin-block-start: var(--space-3); }
+.admin [data-report] .form-feedback:empty { min-height: 0; }
+@media (max-width: 47.9rem) {
+  .admin table.stack td:has(> .row-actions) { grid-column: 1 / -1; }
+  .admin .toolbar label, .admin .toolbar .field { width: 100%; }
+  .admin .panel-heading > .button-row { width: 100%; }
+}
+
 /* --- People and safety --- */
 .sheet-of-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
 .sheet-of-parts > .panel, .sheet-of-parts [data-list] > .panel { margin: 0; }
@@ -97,5 +151,4 @@
 }
 @media (max-width: 40rem) {
   .sheet-of-parts td code { white-space: normal; }
-  .sheet-of-parts table.stack td:has(details) { grid-column: 1 / -1; }
-}
+  .sheet-of-parts table.stack td:has(details) { grid-column: 1 / -1; }}

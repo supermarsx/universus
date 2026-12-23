@@ -262,6 +262,8 @@ dependencies = [
 name = "app-admin-web"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-oidc",
+ "adapter-provider-payments",
  "axum 0.6.20",
  "platform-auth",
  "platform-observability",

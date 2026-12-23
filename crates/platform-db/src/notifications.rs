@@ -138,7 +138,8 @@ pub async fn notify(
                     COALESCE(preferences.enabled, TRUE) AS enabled,
                     COALESCE(preferences.min_priority, 1) AS min_priority,
                     types.outbound_category,
-                    COALESCE(preferences.email_enabled, FALSE) AS by_email,
+                    types.email_allowed AND COALESCE(preferences.email_enabled, FALSE)
+                        AS by_email,
                     types.sms_allowed AND COALESCE(preferences.sms_enabled, FALSE) AS by_sms,
                     EXISTS (SELECT 1 FROM users WHERE users.id = $1) AS user_exists
              FROM notification_types AS types

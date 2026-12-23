@@ -253,6 +253,29 @@ async fn refunds_reviews_and_adjustments() {
         .call("GET /api/admin/payments/orders?review=waiting", &boss, None)
         .await;
     assert_eq!(listed["data"]["orders"][0]["id"], waiting);
+    // The buyer has a name only for staff who may read players.
+    assert_eq!(listed["data"]["orders"][0]["username"], "Buyer");
+    office
+        .sql
+        .batch_execute(
+            "INSERT INTO roles (name, description) VALUES ('bookkeeper', 'test');
+             INSERT INTO role_permissions (role_id, permission_id)
+             SELECT roles.id, permissions.id FROM roles, permissions
+             WHERE roles.name = 'bookkeeper' AND permissions.name = 'payments:read'",
+        )
+        .await
+        .unwrap();
+    let keeper = office.account("Keeper", Some("bookkeeper")).await;
+    let (status, listed) = office
+        .call(
+            "GET /api/admin/payments/orders?review=waiting",
+            &keeper,
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["data"]["orders"][0]["userId"], buyer.id);
+    assert!(listed["data"]["orders"][0]["username"].is_null());
     let review = format!("POST /api/admin/payments/orders/{waiting}/review");
     let (status, answer) = office
         .change(&review, &boss, json!({"approve": true}))
