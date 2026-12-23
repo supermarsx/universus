@@ -31,9 +31,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/universes/:id", patch(update))
 }
 
+/// `servers` is this shard alone. Joined with the others, and named like every
+/// row, it says where a new universe can go.
 async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    let takes_new = crate::shards::takes_universes(&state).await.is_ok();
     match state.database.list_universes().await {
-        Ok(universes) => ok(json!({"universes": universes
+        Ok(universes) => ok(
+            json!({"servers": [{"takesNew": takes_new}], "universes": universes
             .iter()
             .filter(|universe| {
                 staff.access.allows_in(Permission::UniverseManage, universe.id)
@@ -51,7 +55,8 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
                 "maintenanceNotice": universe.maintenance_notice,
                 "mergedInto": universe.merged_into,
             }))
-            .collect::<Vec<_>>()})),
+            .collect::<Vec<_>>()}),
+        ),
         Err(cause) => staff_error(StaffError::Database(cause)),
     }
 }

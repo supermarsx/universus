@@ -343,6 +343,18 @@ async fn staff_drain_a_shard_and_move_a_universe() {
         (status, &body["data"]["state"]),
         (StatusCode::OK, &json!("draining"))
     );
+    // The page offers the servers that take a new universe, by name.
+    let (_, body) = site
+        .call(&token, "GET", "/api/admin/universes", None, None)
+        .await;
+    assert_eq!(
+        body["data"]["servers"],
+        json!([
+            {"shardId": "shard-1", "takesNew": true},
+            {"shardId": "shard-2", "takesNew": false}
+        ]),
+        "{body}"
+    );
     let create = command(
         "create1",
         json!({"name": "New", "speed": 1, "registrationOpen": true}),

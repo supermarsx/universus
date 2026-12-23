@@ -252,7 +252,8 @@
    * at the second step with `rows` of `[name, old, new]`.
    *
    * - `values`: what the fields start with, and what counts as the old state.
-   * - `request(values)`: `{ path, method, body }`. The reason is added.
+   * - `request(values)`: `{ path, method, body }`, and `on`, the headers of
+   *   `shardOf`, if the values say which shard. The reason is added.
    * - `command`: the route wants a `commandId`, the same for every retry.
    * - `seen`: the revision the page was built on.
    * - `shard`: the headers of `shardOf`.
@@ -355,11 +356,11 @@
         if (!validateForm(review)) return;
         submitForm(review, t('admin.saving'), async () => {
           commandId ||= crypto.randomUUID();
-          const { path, method = 'POST', body = {} } = request(chosen);
+          const { path, method = 'POST', body = {}, on = shard } = request(chosen);
           try {
             result = await staffApi(path, {
               method,
-              headers: { ...shard, ...(revision ? { 'X-Universus-Seen-Revision': revision } : {}) },
+              headers: { ...on, ...(revision ? { 'X-Universus-Seen-Revision': revision } : {}) },
               body: jsonBody({ ...body, [reasonCodes ? 'reasonCode' : 'reason']: review.elements.reason.value.trim(), ...(command ? { commandId } : {}) })
             }) ?? {};
           } catch (error) {

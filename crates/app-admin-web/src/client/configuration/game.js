@@ -184,7 +184,8 @@
   ]));
 
   function showUniverses(target) {
-    return loadPanel(target, readUniverses, (universes, seen, reload) => {
+    return loadPanel(target, () => staffApi('/api/admin/universes'), ({ universes, servers }, seen, reload) => {
+      const takers = servers.filter(({ takesNew }) => takesNew);
       target.innerHTML = `${section(t('configuration.universes.title'), '', {
         text: t('configuration.universes.text'),
         action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
@@ -232,10 +233,11 @@
             { name: 'name', label: t('configuration.name'), max: 100 },
             { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
             { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
-            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
+            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') },
+            ...(takers.length > 1 ? [{ name: 'shardId', label: t('configuration.shards.shard'), type: 'choice', options: takers.map(({ shardId }) => [shardId, shardId]) }] : [])
           ],
           values: { speed: 1, registrationOpen: false },
-          request: ({ seed, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed } })
+          request: ({ seed, shardId = takers[0]?.shardId, ...values }) => ({ path: '/api/admin/universes', on: shardOf({ shardId }), body: seed === null ? values : { ...values, seed } })
         }),
         'state-online': toState('online'),
         'state-maintenance': toState('maintenance'),
