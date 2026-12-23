@@ -1,0 +1,145 @@
+# Used by run.mjs together with docker-compose.yml, docker-compose.local.yml and the
+# profile second-shard. Only names, ports, imitations of outside providers and how
+# often the services look differ from what an operator starts.
+#
+# The names of containers and images follow the Compose project, so that nothing of
+# another stack on this machine is touched.
+# `!reset` works only where it is written, not through an anchor.
+
+# Outside production only: payment and text messages at addresses of this machine,
+# and links in mails and for assistants without https.
+x-imitated-payments: &imitated-payments
+  UNIVERSUS_ENV: development
+  STRIPE_TEST_BASE_URL: http://outside
+  # Everybody here has the same address; 5 sign-ups an hour are the default.
+  AUTH_REGISTRATION_IP_ATTEMPT_LIMIT: "100"
+
+x-sign-in: &sign-in
+  image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+  environment:
+    AUTHENTIK_SECRET_KEY: ${ID2_AUTHENTIK_KEY}
+    AUTHENTIK_POSTGRESQL__HOST: sign-in-database
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${ID2_DATABASE_PASSWORD}
+    AUTHENTIK_WEB__BASE_URL: http://signin.localhost:9000
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    ID2_CLIENT_SECRET: ${OAUTH_AUTHENTIK_CLIENT_SECRET}
+    ID2_CERTIFICATE: ${ID2_CERTIFICATE}
+    ID2_CERTIFICATE_KEY: ${ID2_CERTIFICATE_KEY}
+    ID2_PASSWORD: ${ID2_PASSWORD}
+    ID2_RETURN_ADDRESS: ${PUBLIC_SITE_URL}/oauth/callback/authentik
+  volumes:
+    - ./scripts/test/authentik/blueprint.yaml:/blueprints/universus/blueprint.yaml:ro
+  healthcheck:
+    test: [CMD, ak, healthcheck]
+    interval: 5s
+    timeout: 30s
+    start_period: 600s
+    start_interval: 5s
+  depends_on:
+    sign-in-database:
+      condition: service_healthy
+
+x-imitations: &imitations
+  image: node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+  volumes:
+    - ./tests/e2e/imitations.mjs:/imitations.mjs:ro
+    - ${E2E_WORK}/certificates:/certificates:ro
+  init: true
+
+services:
+  database: {container_name: !reset null, image: "${E2E_PROJECT:?run.mjs sets it}-database"}
+  database-migrate: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
+  database-shard-2: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
+  database-shard-2-migrate: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
+  backup: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
+  redis: {container_name: !reset null}
+  rabbitmq: {container_name: !reset null}
+  rust-web-frontend: {container_name: !reset null}
+  rust-admin-web: {container_name: !reset null}
+  rust-bot-api: {container_name: !reset null}
+  rust-bot-worker: {container_name: !reset null}
+  rust-analytics-worker: {container_name: !reset null}
+  rust-realtime-gateway: {container_name: !reset null}
+  rust-notifications-worker: {container_name: !reset null}
+  rust-chat-worker: {container_name: !reset null}
+  rust-privacy-worker: {container_name: !reset null}
+  rust-planet-worker: {container_name: !reset null}
+  rust-sharding-worker: {container_name: !reset null}
+  rust-api-gateway:
+    container_name: !reset null
+    environment: *imitated-payments
+    extra_hosts: ["signin.localhost:127.0.0.1"]
+  rust-admin-api:
+    container_name: !reset null
+    environment: *imitated-payments
+  rust-scheduler-worker:
+    container_name: !reset null
+    environment: *imitated-payments
+  rust-mcp-gateway:
+    container_name: !reset null
+    environment:
+      UNIVERSUS_ENV: development
+  rust-sms-api:
+    container_name: !reset null
+    environment:
+      UNIVERSUS_ENV: development
+  rust-email-worker:
+    container_name: !reset null
+    environment:
+      UNIVERSUS_ENV: development
+    volumes:
+      - ${E2E_WORK}/certificates/ca.crt:/ca.crt:ro
+
+  outside:
+    <<: *imitations
+    command: [node, /imitations.mjs]
+    volumes:
+      - ./tests/e2e/imitations.mjs:/imitations.mjs:ro
+      - ${E2E_WORK}/certificates:/certificates:ro
+      - outside:/kept
+    environment:
+      STRIPE_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRETS}
+      NOTICE_ADDRESS: http://rust-web-frontend:3005/game-api/api/webhooks/payments/stripe
+    ports:
+      - "127.0.0.1:${E2E_PAY_PORT}:80"
+      - "127.0.0.1:${E2E_ADS_PORT}:443"
+      - "127.0.0.1:${E2E_CONTROL_PORT}:8090"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8090/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 20
+  sms-relay:
+    <<: *imitations
+    network_mode: service:rust-sms-api
+    command: [node, /imitations.mjs, relay, "8099", outside, "80"]
+  sign-in-relay:
+    <<: *imitations
+    network_mode: service:rust-api-gateway
+    command: [node, /imitations.mjs, relay, "9000", sign-in, "9000"]
+
+  sign-in-database:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${ID2_DATABASE_PASSWORD}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authentik"]
+      interval: 2s
+      retries: 30
+  sign-in:
+    <<: *sign-in
+    command: server
+    ports: ["127.0.0.1:${E2E_SIGN_IN_PORT}:9000"]
+  sign-in-worker:
+    <<: *sign-in
+    command: worker
+
+volumes:
+  outside:
