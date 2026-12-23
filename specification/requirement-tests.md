@@ -329,7 +329,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | DLV-005 | `mail/delivery::notices_need_consent_and_one_click_ends_them_but_not_security_mail`, `mail/delivery::a_signed_complaint_stops_notices_but_not_security_mail` |
 | DLV-006 | `mail/delivery::a_receipt_needs_no_consent_but_other_purchase_notices_do` |
 | DLV-007 | `mail/delivery::sms_needs_a_verified_number_and_stays_within_its_limits` |
-| DLV-008 | `crates/platform-messages/src/email.rs::dlv_008_every_message_renders_in_all_six_languages` (part: only the English texts are written) |
+| DLV-008 | `crates/platform-messages/src/email.rs::dlv_008_every_message_renders_in_all_six_languages` |
 | DLV-009 | `mail/delivery::a_dead_message_is_queued_again_once_and_dead_links_are_not_sent`, `adm/deliveries::staff_see_dead_messages_and_queue_each_again_once` |
 | DLV-010 | `mail/delivery::without_a_provider_the_channel_is_off_and_says_so` |
 
@@ -481,23 +481,23 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-014 | By hand: lists come in pages, and ads load when they are seen; read only |
 | UIX-015 | `db/messaging::msg_002_a_retried_send_stores_one_message`, `crates/app-web-frontend/tests/client/commands.test.mjs` |
 | UIX-016 | By hand: each action of the list asks first; read only |
-| I18-001 | `site/i18n::translations_match_the_english_texts` (part: the player site) |
-| I18-002 | `site/i18n::the_shell_has_no_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` (part: the player site) |
+| I18-001 | `site/i18n::no_text_is_missing_in_any_language`, `crates/app-admin-web/src/locale.rs::every_language_has_every_text_with_its_placeholders_and_plural_forms`, `crates/platform-messages/src/catalogue.rs::no_message_text_is_missing_in_any_language` |
+| I18-002 | `site/i18n::no_page_has_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` |
 | I18-003 | `site/i18n::keys_belong_to_their_area_and_appear_once` |
 | I18-004 | `site/i18n::a_missing_translation_is_shown_in_english` |
 | I18-005 | `site/i18n::the_search_for_hardcoded_text_finds_it`, `site/i18n::translations_match_the_english_texts` |
 | I18-006 | `site/i18n::plurals_have_the_categories_of_their_language` |
 | I18-007 | Open: the time of the server is shown nowhere |
 | I18-008 | `site/layout::the_address_in_the_footer_is_escaped` (part: the player site) |
-| I18-009 | `site/language::a_choice_is_saved_and_used_for_the_next_page`, `site/i18n::the_saved_choice_wins_over_the_browser` (part: the browser keeps it, the account does not) |
-| I18-010 | Open: the translations are being written |
-| I18-011 | Open: the translations are being written |
-| I18-012 | Open: the translations are being written |
-| I18-013 | Open: the translations are being written |
+| I18-009 | `site/language::a_choice_is_saved_and_used_for_the_next_page`, `site/i18n::the_saved_choice_wins_over_the_browser`, `gw/identity::the_language_of_the_page_is_that_of_the_first_mail` |
+| I18-010 | `site/i18n::names_are_those_of_the_glossary` |
+| I18-011 | `site/i18n::portuguese_is_that_of_portugal` |
+| I18-012 | By hand: `crates/app-web-frontend/locales/REVIEW.md` lists what awaits a native speaker or a lawyer |
+| I18-013 | By hand: a browser looks for cut and overlapping text (`tests/support/text-layout.mjs`), and the pictures were looked at |
 | I18-014 | `site/styles::layout_has_no_fixed_left_or_right` |
 | I18-015 | By hand: the places that list the languages were read |
 | I18-016 | `crates/app-api-gateway/tests/refusal_codes.rs::every_refusal_has_a_code_and_an_english_text`, `crates/app-web-frontend/tests/client/refusals.test.mjs` |
-| I18-017 | Open: the text about writing translations is missing |
+| I18-017 | By hand: `crates/app-web-frontend/locales/GLOSSARY.md` and `REVIEW.md` beside it |
 | I18-018 | By hand: a rule for checking translations |
 | A11-001 | Open: the pages were not judged against the standard yet |
 | A11-002 | `pages/pages::game_pages_open_after_signing_in` (part: the skip link and labels) |

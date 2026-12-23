@@ -247,7 +247,7 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | IMG-003 | Globes are served at 128 and 512 pixels, not at 64, 256 and 1,024 |
 | PRV-018 | The queue of requests shows no due date, and there is no setting for the time limit |
 | UIX-012 | No link turns custom CSS off. The page that does never uses it |
-| I18-001 to I18-013, I18-017, ACH-013, DLV-008 | The texts exist in English only; the admin site has no choice of language, and the account does not keep it. Work on it was under way |
+| ACH-013 | The names and descriptions of achievements exist in English only |
 | I18-007 | Times are in the zone of the player; the time of the server is shown nowhere |
 | A11-008, A11-012 | An incoming attack is not announced to screen readers; no page warns before it signs out |
 | A11-015, A11-016, A11-018, A11-019, OPS-011 | CI does not check accessibility or compare pictures; there is no text for developers and no link to report a barrier. Work on it was under way |
