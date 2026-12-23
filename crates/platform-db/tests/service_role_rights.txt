@@ -166,6 +166,9 @@ matrix_theme_progress SIUD
 # D: only through retention_forget_evidence.
 mcp_approvals SIU
 mcp_calls SIUD
+# What became of a change for a request on another shard. Written once.
+# D: only through retention_forget_evidence.
+mcp_change_receipts SI
 mcp_clients SIUD
 mcp_commands SIUD
 mcp_connections SIUD

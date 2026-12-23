@@ -1,11 +1,10 @@
 //! Calls that change something: a repeated one acts once, and a staff tool
 //! that needs a second person waits for one.
 
+use app_admin_api::mcp_places::{place_of_call, NoPlace};
 use axum::http::StatusCode;
-use platform_db::{
-    McpApproval, McpApprovalInput, McpCommandClaim, McpCommandStart, McpTarget, StaffError,
-};
-use platform_mcp::{Place, Tool, Wire};
+use platform_db::{McpApproval, McpApprovalInput, McpCommandClaim, McpCommandStart, StaffError};
+use platform_mcp::{Tool, Wire};
 use platform_policy::Server;
 use rmcp::model::CallToolResult;
 use serde_json::{json, Map, Value};
@@ -40,105 +39,44 @@ fn failed(cause: &StaffError) -> Answer {
     }
 }
 
-/// What a change of the staff is about: the table with its number.
-fn target_table(route: &str) -> Option<McpTarget> {
-    let of = |prefix: &str| route.starts_with(prefix);
-    Some(match route {
-        _ if of("/api/admin/users/:id") => McpTarget::Player,
-        _ if of("/api/admin/planets/:id") => McpTarget::Planet,
-        _ if of("/api/admin/fleets/:id") => McpTarget::Fleet,
-        _ if of("/api/admin/chat/lines/:id") => McpTarget::ChatLine,
-        _ if of("/api/admin/cases/:id") => McpTarget::Case,
-        _ if of("/api/admin/anticheat/findings/:id") => McpTarget::Finding,
-        _ if of("/api/admin/anticheat/appeals/:id") => McpTarget::Appeal,
-        _ if of("/api/admin/bots/:id") => McpTarget::Bot,
-        _ => return None,
-    })
-}
-
-const SETTINGS_OF_ALL: &[&str] = &["/api/admin/settings", "/api/admin/status/incidents"];
-
 impl Tools {
-    /// The refusal of a staff change that would be about something on another
-    /// shard than that of the account. Token, request and change are one
-    /// transaction so far, so the assistant cannot do it; the admin pages can.
-    /// It comes before anybody is asked for approval.
-    pub(crate) async fn on_another_shard(&self, calling: &Calling<'_>) -> Option<Answer> {
+    /// The shard that a change of the staff belongs to; `None` for a player's.
+    /// Where that is not certain nothing is done, and nobody is asked.
+    pub(crate) async fn place(&self, calling: &Calling<'_>) -> Result<Option<String>, Answer> {
         let Person::Staff { home, .. } = &calling.visitor.person else {
-            return None;
+            return Ok(None);
         };
         let shards = &self.game().shards;
-        if shards.only_shard().is_some() {
-            return None;
-        }
-        let (route, arguments) = (calling.tool.route, calling.arguments);
-        let refused = |status, code: &str, reason: &str| {
-            Some(Answer {
-                status,
-                body: json!({"error": code, "reason": reason}),
-            })
+        let place = place_of_call(shards, &home.shard_id, calling.tool, calling.arguments).await;
+        let cause = match place {
+            Ok(shard) => return Ok(Some(shard.shard_id().to_string())),
+            Err(cause) => cause,
         };
-        let elsewhere = || {
-            refused(
+        let (status, reason) = match &cause {
+            NoPlace::Ambiguous => (
                 StatusCode::CONFLICT,
-                "on_another_shard",
-                "This is on another database server than your account. An assistant can change \
-                 only what is on the same one. Nothing was done and nobody was asked. Use the \
-                 admin pages for it",
-            )
-        };
-        let unknown = |error: String| {
-            tracing::warn!(%error, "the shard of a change is not known");
-            refused(
+                "Two database servers have something with this number, so it is not known which \
+                 one is meant. Nothing was done and nobody was asked. Use the admin pages for it",
+            ),
+            NoPlace::Moving => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                "shard_unavailable",
-                "A database server does not answer, so it is not known where this belongs. \
-                 Nothing was done. Try again later",
-            )
+                "This universe is being moved to another database server. Nothing was done. Try \
+                 again later",
+            ),
+            NoPlace::Gone => (StatusCode::NOT_FOUND, "This does not exist"),
+            NoPlace::Unavailable(error) => {
+                tracing::warn!(%error, "the shard of a change is not known");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "A database server does not answer, so it is not known where this belongs. \
+                     Nothing was done. Try again later",
+                )
+            }
         };
-        if SETTINGS_OF_ALL
-            .iter()
-            .any(|prefix| route.starts_with(prefix))
-        {
-            if home.shard_id == shards.first_shard().shard_id() {
-                return None;
-            }
-            return refused(
-                StatusCode::CONFLICT,
-                "platform_wide",
-                "This counts for all database servers and is changed on the first one, where \
-                 your account is not. Nothing was done and nobody was asked. Use the admin pages \
-                 for it",
-            );
-        }
-        if let Some(universe_id) = arguments.get("universeId").and_then(Value::as_i64) {
-            return match shards.shard_of_universe(universe_id).await {
-                Ok(Some(shard)) if shard.shard_id() != home.shard_id => elsewhere(),
-                Ok(_) => None,
-                Err(error) => unknown(error.to_string()),
-            };
-        }
-        let target = target_table(route)?;
-        let id = calling
-            .tool
-            .params
-            .iter()
-            .find(|param| matches!(param.place, Place::Path(_)))
-            .and_then(|param| arguments.get(param.name))
-            .and_then(Value::as_i64)?;
-        // Also if the number is there and at home, from before there were shards:
-        // then it is not known which of the two is meant.
-        for shard in shards.shards() {
-            if shard.shard_id() == home.shard_id {
-                continue;
-            }
-            match shard.database().has_mcp_target(target, id).await {
-                Ok(true) => return elsewhere(),
-                Ok(false) => {}
-                Err(error) => return unknown(error.to_string()),
-            }
-        }
-        None
+        Err(Answer {
+            status,
+            body: json!({"error": cause.code(), "reason": reason}),
+        })
     }
 
     /// Whether the command of a call came before. An id that is not valid is
@@ -378,25 +316,5 @@ fn told(claim: McpCommandClaim) -> Answer {
             "It is not known whether this command was carried out. Look at the game first; to do \
              it again, choose a new commandId",
         ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Otherwise a new tool could change something on the wrong shard.
-    #[test]
-    fn the_target_of_every_staff_change_is_known() {
-        for tool in platform_mcp::tools_of(Server::Staff).filter(|tool| tool.writes) {
-            let known = SETTINGS_OF_ALL
-                .iter()
-                .any(|prefix| tool.route.starts_with(prefix))
-                || tool.params.iter().any(|param| param.name == "universeId")
-                || target_table(tool.route).is_some()
-                // A new universe is made on the shard of the account.
-                || tool.name == "create_universe";
-            assert!(known, "{}", tool.name);
-        }
     }
 }

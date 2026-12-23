@@ -4,7 +4,12 @@
 //! approved one through the route of the tool with [`StaffActor::approved`];
 //! [`crate::StaffAction`] then checks both people, and marks the request as
 //! done in the transaction of the change itself.
+//!
+//! A change on another shard cannot be in that transaction. Then the request is
+//! `running` until the receipt that the change left there says how it ended; see
+//! step 284.
 
+use crate::rbac::LOCK_CHANGE;
 use platform_auth::Permission;
 use serde_json::{json, Value};
 
@@ -27,7 +32,11 @@ const COLUMNS: &str = "approval.id, approval.universe_id, approval.user_id,
     EXTRACT(EPOCH FROM approval.expires_at)::BIGINT AS expires_at,
     approval.decided_by, decided.username::TEXT AS decided_by_name,
     EXTRACT(EPOCH FROM approval.decided_at)::BIGINT AS decided_at,
-    approval.decision_reason, approval.outcome, approval.answer";
+    approval.decision_reason, approval.outcome, approval.answer,
+    approval.change_id::TEXT AS change_id, approval.target_shard_id,
+    approval.approver_universe_id, approval.approver_proof_at::TEXT AS approver_proof_at,
+    EXTRACT(EPOCH FROM approval.finished_at)::BIGINT AS finished_at,
+    COALESCE(approval.decided_at < clock_timestamp() - INTERVAL '15 minutes', FALSE) AS late";
 const TABLES: &str = "mcp_approvals AS approval
     LEFT JOIN users AS asked ON asked.id = approval.user_id
     LEFT JOIN users AS decided ON decided.id = approval.decided_by";
@@ -60,7 +69,7 @@ pub struct McpApproval {
     pub permission: String,
     pub command_id: String,
     pub arguments: Value,
-    /// `waiting`, `done`, `failed`, `refused`, `stopped` or `expired`.
+    /// `waiting`, `running`, `done`, `failed`, `refused`, `stopped` or `expired`.
     pub status: String,
     pub created_at_unix: i64,
     pub expires_at_unix: i64,
@@ -70,6 +79,39 @@ pub struct McpApproval {
     pub decision_reason: Option<String>,
     pub outcome: Option<String>,
     pub answer: Option<Value>,
+    /// Only of a change on another shard, from its approval on.
+    pub elsewhere: Option<McpApprovalElsewhere>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpApprovalElsewhere {
+    pub change_id: String,
+    pub target_shard_id: String,
+    pub approver_universe_id: i64,
+    pub approver_proof_at: String,
+    /// The approval is so old that the change must not begin any more.
+    pub late: bool,
+    pub finished_at_unix: Option<i64>,
+}
+
+/// How a change on another shard ended, according to its receipt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpChangeEnd {
+    pub done: bool,
+    /// Why it was not done.
+    pub outcome: Option<String>,
+    pub answer: Option<Value>,
+}
+
+fn read_elsewhere(row: &tokio_postgres::Row) -> Option<McpApprovalElsewhere> {
+    Some(McpApprovalElsewhere {
+        change_id: row.get::<_, Option<String>>("change_id")?,
+        target_shard_id: row.get::<_, Option<String>>("target_shard_id")?,
+        approver_universe_id: row.get::<_, Option<i64>>("approver_universe_id")?,
+        approver_proof_at: row.get::<_, Option<String>>("approver_proof_at")?,
+        late: row.get("late"),
+        finished_at_unix: row.get("finished_at"),
+    })
 }
 
 fn read(row: &tokio_postgres::Row) -> McpApproval {
@@ -94,6 +136,7 @@ fn read(row: &tokio_postgres::Row) -> McpApproval {
         decision_reason: row.get("decision_reason"),
         outcome: row.get("outcome"),
         answer: row.get("answer"),
+        elsewhere: read_elsewhere(row),
     }
 }
 
@@ -233,7 +276,9 @@ impl Database {
         scope: &StaffScope,
         filter: &McpApprovalFilter,
     ) -> Result<Vec<McpApproval>, StaffError> {
-        const STATUSES: [&str; 6] = ["waiting", "done", "failed", "refused", "stopped", "expired"];
+        const STATUSES: [&str; 7] = [
+            "waiting", "running", "done", "failed", "refused", "stopped", "expired",
+        ];
         if !(1..=200).contains(&filter.limit) {
             return Err(StaffError::Invalid("limit"));
         }
@@ -308,6 +353,7 @@ impl Database {
     ) -> Result<(), StaffError> {
         let reason = reason.trim();
         let id = approval.id;
+        let target = self.mcp_approval_target(approval).await?;
         let mut client = self.pool.get().await?;
         let action = StaffAction::begin(
             &mut client,
@@ -316,10 +362,7 @@ impl Database {
                 name: "mcp.approval_refused",
                 permission: Permission::McpApprove,
                 destructive: false,
-                target: match approval.universe_id {
-                    Some(universe) => StaffTarget::in_universe(universe, "mcp_approval", id, None),
-                    None => StaffTarget::platform("mcp_approval", id),
-                },
+                target,
                 reason: (!reason.is_empty()).then(|| reason.to_string()),
             },
         )
@@ -344,6 +387,29 @@ impl Database {
         }
         let about = json!({"tool": approval.tool, "requestedBy": approval.user_id});
         action.finish(None, Some(about)).await
+    }
+
+    /// Whoever decides needs the right for the universe of the change. If that is
+    /// on another shard, the decision is on record in the one of the asker.
+    async fn mcp_approval_target(&self, approval: &McpApproval) -> Result<StaffTarget, StaffError> {
+        let Some(universe_id) = approval.universe_id else {
+            return Ok(StaffTarget::platform("mcp_approval", approval.id));
+        };
+        let recorded_in: Option<i64> = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM universes WHERE id = $1)
+                        THEN (SELECT universe_id FROM users WHERE id = $2) END",
+                &[&universe_id, &approval.user_id],
+            )
+            .await?
+            .get(0);
+        Ok(
+            StaffTarget::in_universe(universe_id, "mcp_approval", approval.id, None)
+                .recorded_in(recorded_in),
+        )
     }
 
     /// A request that somebody approved but that could not be done. Does
@@ -371,4 +437,235 @@ impl Database {
             .await?;
         Ok(())
     }
+
+    // ----- Changes on another shard. Where the request is: ----------------
+
+    /// Puts the approval on record, before the change begins on the shard
+    /// `target_shard_id`. From here on the request does not wait any more.
+    pub async fn start_mcp_change(
+        &self,
+        actor: &StaffActor,
+        approver_universe_id: i64,
+        approval: &McpApproval,
+        permission: Permission,
+        target_shard_id: &str,
+    ) -> Result<(), StaffError> {
+        let id = approval.id;
+        let reason = approval.arguments["reason"]
+            .as_str()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or(&approval.tool);
+        let target = self.mcp_approval_target(approval).await?;
+        let mut client = self.pool.get().await?;
+        let action = StaffAction::begin(
+            &mut client,
+            actor,
+            StaffActionSpec {
+                name: "mcp.approval_approved",
+                permission: Permission::McpApprove,
+                destructive: true,
+                target,
+                reason: Some(reason.chars().take(500).collect()),
+            },
+        )
+        .await?;
+        if !action.also_holds(permission).await? {
+            return Err(action.refuse(StaffError::PermissionDenied).await);
+        }
+        let approver = actor.user_id();
+        if approver == Some(approval.user_id) {
+            return Err(action.refuse(StaffError::Conflict("own_request")).await);
+        }
+        action
+            .transaction()
+            .execute(
+                "SELECT 1 FROM mcp_approvals WHERE id = $1 FOR UPDATE",
+                &[&id],
+            )
+            .await?;
+        // A statement of its own, because the lock may have taken a while.
+        let row = action
+            .transaction()
+            .query_opt(
+                "SELECT status, expires_at <= clock_timestamp() AS expired
+                 FROM mcp_approvals WHERE id = $1 AND user_id = $2",
+                &[&id, &approval.user_id],
+            )
+            .await?;
+        let refusal = match row {
+            None => Some(StaffError::NotFound),
+            Some(row) if row.get::<_, &str>("status") != "waiting" => {
+                Some(StaffError::Conflict("approval_done"))
+            }
+            Some(row) if row.get("expired") => Some(StaffError::Conflict("approval_expired")),
+            Some(_) => None,
+        };
+        if let Some(refusal) = refusal {
+            return Err(action.refuse(refusal).await);
+        }
+        action
+            .transaction()
+            .execute(
+                "UPDATE mcp_approvals
+                 SET status = 'running', decided_by = $2, decided_at = clock_timestamp(),
+                     change_id = gen_random_uuid(), target_shard_id = $3,
+                     approver_universe_id = $4, approver_proof_at = $5::TEXT::TIMESTAMPTZ
+                 WHERE id = $1",
+                &[
+                    &id,
+                    &approver,
+                    &target_shard_id,
+                    &approver_universe_id,
+                    &action.proof_at(),
+                ],
+            )
+            .await?;
+        let about = json!({
+            "tool": approval.tool,
+            "requestedBy": approval.user_id,
+            "targetShardId": target_shard_id,
+            "universeId": approval.universe_id,
+        });
+        action.finish(None, Some(about)).await
+    }
+
+    /// The player is on another shard now. Only after a receipt on the old one
+    /// says that nothing was done there: the change gets a new number.
+    pub async fn move_mcp_change(
+        &self,
+        id: i64,
+        change_id: &str,
+        target_shard_id: &str,
+    ) -> Result<(), StaffError> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "UPDATE mcp_approvals SET change_id = gen_random_uuid(), target_shard_id = $3
+                 WHERE id = $1 AND status = 'running' AND change_id = $2::TEXT::UUID",
+                &[&id, &change_id, &target_shard_id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Writes down what the receipt of the change says. Does nothing if somebody
+    /// else already has.
+    pub async fn finish_mcp_change(
+        &self,
+        id: i64,
+        change_id: &str,
+        end: &McpChangeEnd,
+    ) -> Result<(), StaffError> {
+        let status = match end.outcome.as_deref() {
+            _ if end.done => "done",
+            Some("requester_lost_access" | "approver_lost_access" | "not_done_in_time") => {
+                "stopped"
+            }
+            _ => "failed",
+        };
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "UPDATE mcp_approvals
+                 SET status = $3, outcome = $4, answer = $5, finished_at = clock_timestamp()
+                 WHERE id = $1 AND status = 'running' AND change_id = $2::TEXT::UUID",
+                &[&id, &change_id, &status, &end.outcome, &end.answer],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Changes that were approved a while ago and have not ended: the service
+    /// stopped, or a shard did not answer.
+    pub async fn unfinished_mcp_changes(
+        &self,
+        older_than: std::time::Duration,
+    ) -> Result<Vec<i64>, StaffError> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query(
+                "SELECT id FROM mcp_approvals
+                 WHERE status = 'running'
+                   AND decided_at <= clock_timestamp() - make_interval(secs => $1)
+                 ORDER BY decided_at LIMIT 100",
+                &[&older_than.as_secs_f64()],
+            )
+            .await?
+            .iter()
+            .map(|row| row.get(0))
+            .collect())
+    }
+
+    // ----- Where the change is made: --------------------------------------
+
+    /// How a change ended, or `None` if it has not, as far as anybody can see.
+    pub async fn mcp_change_end(
+        &self,
+        change_id: &str,
+    ) -> Result<Option<McpChangeEnd>, StaffError> {
+        let client = self.pool.get().await?;
+        change_end(&**client, change_id).await
+    }
+
+    /// Makes sure that the change does not happen any more, unless it has. The
+    /// receipt that then exists says which.
+    pub async fn give_up_mcp_change(
+        &self,
+        home_shard_id: &str,
+        approval: &McpApproval,
+        change_id: &str,
+        outcome: &str,
+    ) -> Result<McpChangeEnd, StaffError> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute("SET LOCAL lock_timeout = '5s'")
+            .await?;
+        transaction.execute(LOCK_CHANGE, &[&change_id]).await?;
+        transaction
+            .execute(
+                "INSERT INTO mcp_change_receipts (change_id, home_shard_id, approval_id,
+                    requested_by, approved_by, tool, done, outcome)
+                 VALUES ($1::TEXT::UUID, $2, $3, $4, $5, $6, FALSE, left($7, 100))
+                 ON CONFLICT (change_id) DO NOTHING",
+                &[
+                    &change_id,
+                    &home_shard_id,
+                    &approval.id,
+                    &approval.user_id,
+                    &approval.decided_by,
+                    &approval.tool,
+                    &outcome,
+                ],
+            )
+            .await?;
+        let end = change_end(&*transaction, change_id)
+            .await?
+            .ok_or_else(|| StaffError::Database("a receipt was not kept".to_string()))?;
+        transaction.commit().await?;
+        Ok(end)
+    }
+}
+
+async fn change_end(
+    client: &impl tokio_postgres::GenericClient,
+    change_id: &str,
+) -> Result<Option<McpChangeEnd>, StaffError> {
+    Ok(client
+        .query_opt(
+            "SELECT done, outcome, answer FROM mcp_change_receipts
+             WHERE change_id = $1::TEXT::UUID",
+            &[&change_id],
+        )
+        .await?
+        .map(|row| McpChangeEnd {
+            done: row.get("done"),
+            outcome: row.get("outcome"),
+            answer: row.get("answer"),
+        }))
 }

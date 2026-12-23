@@ -1782,7 +1782,16 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             "Proof of what staff did, for the period of the staff log.",
         )])
         .months(Category::StaffAudit, "created_at")
-        .codes(&["tool", "permission", "command_id", "status", "decision_reason", "outcome"]),
+        .codes(&["tool", "permission", "command_id", "status", "decision_reason", "outcome", "target_shard_id", "change_id", "approver_universe_id"]),
+    table("mcp_change_receipts", "What came of a request of an assistant about another database.")
+        .staff(&["requested_by", "approved_by"])
+        .personal(&["answer"])
+        .not_exported("Work of the staff, with data of other players.")
+        .erase(&[Erase::Kept(
+            "Proof of what staff did, for the period of the staff log.",
+        )])
+        .months(Category::StaffAudit, "created_at")
+        .codes(&["change_id", "home_shard_id", "approval_id", "tool", "outcome"]),
     table("mcp_calls", "What a program did with the access a player gave it.")
         .people(&["user_id"])
         .personal(&["arguments", "client"])

@@ -494,6 +494,7 @@ fn staff_target(universe_id: Option<i64>, user_id: i32) -> StaffTarget {
         id: user_id.to_string(),
         universe_id,
         player_id: None,
+        recorded_in: None,
     }
 }
 

@@ -240,6 +240,7 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("dark_matter_ledger", "kind", "'purchase'"),
     ("premium_effects", "ends_at", "now() + INTERVAL '1 day'"),
     ("matrix_claims", "level", "1"),
+    ("mcp_change_receipts", "done", "TRUE"),
     ("mcp_tokens", "expires_at", "now() + INTERVAL '1 day'"),
     ("mcp_tokens", "scopes", "'{read}'"),
     ("mcp_tokens", "name", "'Quillfeather {n}'"),

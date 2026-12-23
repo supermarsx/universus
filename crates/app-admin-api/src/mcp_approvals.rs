@@ -4,13 +4,14 @@
 //! An approved request goes through the route of its tool, in this process, for
 //! the person who asked. `platform_db::StaffAction` checks both people in the
 //! transaction of the change and marks the request as done there, so that it
-//! happens once.
+//! happens once. A change on another shard goes through [`crate::mcp_changes`].
+//!
+//! `state` is always that of the shard with the request.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, Request, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -23,11 +24,13 @@ use platform_mcp::{find_tool, judge_again, Caller, Tool, Wire};
 use platform_policy::{Effect, Policy, Server};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tower::ServiceExt;
 
 use crate::auth::{AdminPolicy, RoutePolicy, Staff};
+use crate::mcp_changes::{go_on, send};
+use crate::mcp_places::{named_place, place_of_request};
 use crate::mcp_policy::{caller, CallerQuestion};
 use crate::response::{error, ok, staff_error};
+use crate::routing::HomeShard;
 use crate::state::AppState;
 
 const OWN: AdminPolicy = AdminPolicy::requires(Permission::McpUse);
@@ -97,8 +100,10 @@ fn may_use(staff: &Staff, approval: &McpApproval) -> bool {
         )
 }
 
-fn approval_json(approval: &McpApproval, staff: &Staff) -> Value {
+fn approval_json(state: &AppState, approval: &McpApproval, staff: &Staff) -> Value {
     let own = approval.user_id == staff.access.user_id;
+    let (target, answers) =
+        named_place(&state.router, &state.shard_id, tool_of(approval), approval);
     json!({
         "id": approval.id,
         "status": approval.status,
@@ -106,6 +111,13 @@ fn approval_json(approval: &McpApproval, staff: &Staff) -> Value {
         "description": tool_of(approval).map(|tool| tool.description),
         "permission": approval.permission,
         "universeId": approval.universe_id,
+        // Where the change is made, and whether that shard answers.
+        "targetShardId": target,
+        "targetAnswers": answers,
+        "finishedAtUnix": approval
+            .elsewhere
+            .as_ref()
+            .and_then(|change| change.finished_at_unix),
         "arguments": approval.arguments,
         "reason": approval.arguments.get("reason"),
         "requestedBy": approval.user_id,
@@ -149,7 +161,7 @@ async fn list(
     match state.database.mcp_approvals(&scope, &filter).await {
         Ok(approvals) => ok(json!({"approvals": approvals
             .iter()
-            .map(|approval| approval_json(approval, &staff))
+            .map(|approval| approval_json(&state, approval, &staff))
             .collect::<Vec<_>>()})),
         Err(refused) => staff_error(refused),
     }
@@ -163,46 +175,9 @@ async fn found(state: &AppState, staff: &Staff, id: i64) -> Result<McpApproval, 
     state.database.mcp_approval(&scope, id).await
 }
 
-/// What the route of a tool answered.
-struct Answer {
-    status: StatusCode,
-    data: Value,
-    code: String,
-}
-
-/// Sends the request of a tool through this API for the owner of a token.
-async fn send(state: &AppState, actor: StaffActor, wire: &Wire) -> Result<Answer, StaffError> {
-    let broken = |cause: String| StaffError::Database(format!("a tool could not run: {cause}"));
-    let mut request = Request::builder()
-        .method(wire.method)
-        .uri(&wire.target)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(match &wire.body {
-            Some(body) => Body::from(body.to_string()),
-            None => Body::empty(),
-        })
-        .map_err(|cause| broken(cause.to_string()))?;
-    request.extensions_mut().insert(actor);
-    let response = match crate::build_router(state.clone()).oneshot(request).await {
-        Ok(response) => response,
-        Err(never) => match never {},
-    };
-    let status = response.status();
-    let bytes = hyper::body::to_bytes(response.into_body())
-        .await
-        .map_err(|cause| broken(cause.to_string()))?;
-    let mut body: Value =
-        serde_json::from_slice(&bytes).map_err(|cause| broken(cause.to_string()))?;
-    Ok(Answer {
-        status,
-        data: body["data"].take(),
-        code: body["error"].as_str().unwrap_or_default().to_string(),
-    })
-}
-
 /// The token behind a request, and the request to the route. `None` if either
 /// is gone.
-fn requester(approval: &McpApproval) -> Option<(StaffActor, &'static Tool, Wire)> {
+pub(crate) fn requester(approval: &McpApproval) -> Option<(StaffActor, &'static Tool, Wire)> {
     let tool = tool_of(approval).filter(|tool| tool.approvable())?;
     let arguments = approval.arguments.as_object()?;
     let wire = tool.request(arguments, i64::from(approval.user_id)).ok()?;
@@ -224,26 +199,22 @@ async fn detail(
         let (mut preview, mut refusal) = (Value::Null, None);
         if approval.status == "waiting" {
             // It may show what only some staff may see.
-            let rehearsal =
-                requester(&approval).and_then(|(actor, _, wire)| Some((actor.rehearsing()?, wire)));
+            let rehearsal = requester(&approval)
+                .and_then(|(actor, tool, wire)| Some((actor.rehearsing()?, tool, wire)));
             match rehearsal {
                 _ if !may_use(&staff, &approval) => {
                     refusal = Some("permission_denied".to_string());
                 }
                 None => refusal = Some("requester_lost_access".to_string()),
-                Some((actor, wire)) => {
-                    let answer = send(&state, actor, &wire).await?;
-                    if answer.status.is_success() {
-                        preview = answer.data;
-                    } else if answer.status.is_server_error() {
-                        return Err(StaffError::Database(answer.code));
-                    } else {
-                        refusal = Some(answer.code);
+                Some((actor, tool, wire)) => {
+                    match preview_of(&state, &approval, actor, tool, &wire).await? {
+                        Ok(data) => preview = data,
+                        Err(code) => refusal = Some(code),
                     }
                 }
             }
         }
-        let mut shown = approval_json(&approval, &staff);
+        let mut shown = approval_json(&state, &approval, &staff);
         shown["preview"] = preview;
         shown["previewError"] = json!(refusal);
         Ok(shown)
@@ -254,8 +225,50 @@ async fn detail(
     }
 }
 
+/// What the change would do, or why that cannot be shown. The request itself can
+/// be read while the shard of the change does not answer.
+async fn preview_of(
+    state: &AppState,
+    approval: &McpApproval,
+    actor: StaffActor,
+    tool: &Tool,
+    wire: &Wire,
+) -> Result<Result<Value, String>, StaffError> {
+    let place = match place_of_request(&state.router, &state.shard_id, tool, approval).await {
+        Ok(place) => place,
+        Err(cause) => return Ok(Err(cause.code().to_string())),
+    };
+    let here = place.shard_id() == state.shard_id;
+    match send(state, place.shard_id(), actor, wire).await {
+        Ok(answer) if answer.status.is_success() => Ok(Ok(answer.data)),
+        Ok(answer) if !answer.status.is_server_error() => Ok(Err(answer.code)),
+        Ok(answer) if here => Err(StaffError::Database(answer.code)),
+        Err(cause) if here => Err(cause),
+        Ok(_) | Err(_) => Ok(Err("shard_unavailable".to_string())),
+    }
+}
+
+/// The policy in force. The first shard has the original; the copies of the
+/// others count while it does not answer.
+async fn policy_in_force(state: &AppState) -> Result<Policy, StaffError> {
+    let mut problem = StaffError::Database("there is no MCP policy".to_string());
+    for shard in state.router.shards() {
+        if state.router.only_shard().is_none() && state.router.usable(shard).await.is_err() {
+            continue;
+        }
+        match shard.database().mcp_policy().await {
+            Ok(Some(policy)) => {
+                return Policy::read(&policy.document).map_err(StaffError::Database)
+            }
+            Ok(None) => {}
+            Err(cause) => problem = cause,
+        }
+    }
+    Err(problem)
+}
+
 /// Whether the policy still lets the person who asked ask for this.
-async fn still_wanted(
+pub(crate) async fn still_wanted(
     state: &AppState,
     approval: &McpApproval,
     tool: &'static Tool,
@@ -278,12 +291,7 @@ async fn still_wanted(
         Ok(None) | Err(StaffError::NotFound) => return Ok(false),
         Err(cause) => return Err(cause),
     };
-    let policy = state
-        .database
-        .mcp_policy()
-        .await?
-        .ok_or_else(|| StaffError::Database("there is no MCP policy".to_string()))?;
-    let policy = Policy::read(&policy.document).map_err(StaffError::Database)?;
+    let policy = policy_in_force(state).await?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
@@ -300,14 +308,30 @@ struct ApproveBody {}
 async fn approve(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
+    home: Option<Extension<HomeShard>>,
     Path(id): Path<i64>,
     Json(ApproveBody {}): Json<ApproveBody>,
 ) -> Response {
-    match carry_out(&state, &staff, id).await {
-        Ok(Ok((approval, answer))) => ok(json!({
-            "approval": approval_json(&approval, &staff),
-            "answer": answer,
-        })),
+    let home = home.map_or_else(
+        || HomeShard {
+            shard_id: state.shard_id.clone(),
+            database: state.database.clone(),
+        },
+        |Extension(home)| home,
+    );
+    match carry_out(&state, &staff, &home, id).await {
+        Ok(Ok((approval, answer))) => {
+            let running = approval.status == "running";
+            let mut response = ok(json!({
+                "approval": approval_json(&state, &approval, &staff),
+                "answer": answer,
+            }));
+            if running {
+                // Approved, and not known to be done.
+                *response.status_mut() = StatusCode::ACCEPTED;
+            }
+            response
+        }
         Ok(Err((status, code))) => {
             (status, Json(json!({"status": "error", "error": code}))).into_response()
         }
@@ -320,12 +344,17 @@ type Refusal = (StatusCode, String);
 async fn carry_out(
     state: &AppState,
     staff: &Staff,
+    approver_home: &HomeShard,
     id: i64,
 ) -> Result<Result<(McpApproval, Value), Refusal>, StaffError> {
     let approval = found(state, staff, id).await?;
     match approval.status.as_str() {
         "waiting" => {}
         "expired" => return Err(StaffError::Conflict("approval_expired")),
+        "running" if approval.decided_by == Some(staff.access.user_id) => {
+            return Ok(carried_on(state, id).await);
+        }
+        "running" => return Err(StaffError::Conflict("approval_running")),
         _ => return Err(StaffError::Conflict("approval_done")),
     }
     let approver = staff.access.user_id;
@@ -340,26 +369,104 @@ async fn carry_out(
     };
     let lost = || StaffError::Conflict("requester_lost_access");
     let ready = match requester(&approval) {
-        Some((actor, tool, wire)) if still_wanted(state, &approval, tool).await? => {
-            actor.approved(id, staff.actor.clone()).zip(Some(wire))
-        }
+        Some(ready) if still_wanted(state, &approval, ready.1).await? => Some(ready),
         _ => None,
     };
-    let Some((actor, wire)) = ready else {
+    let Some((actor, tool, wire)) = ready else {
         end(McpApprovalEnd::Stopped, lost().code().to_string()).await?;
         return Err(lost());
     };
-    let answer = send(state, actor, &wire).await?;
+    let not_now = |code: &str| Ok(Err((StatusCode::SERVICE_UNAVAILABLE, code.to_string())));
+    let place = match place_of_request(&state.router, &state.shard_id, tool, &approval).await {
+        Ok(place) => place,
+        // It goes on waiting.
+        Err(cause) if cause.may_pass() => return not_now(cause.code()),
+        Err(cause) => {
+            end(McpApprovalEnd::Failed, cause.code().to_string()).await?;
+            return Ok(Err((StatusCode::NOT_FOUND, cause.code().to_string())));
+        }
+    };
+    let here = place.shard_id() == state.shard_id;
+    let actor = if here {
+        actor.approved(id, staff.actor.clone())
+    } else {
+        // Tried out first, with both people: what would be refused is refused
+        // while the request still waits.
+        let mut by = staff.actor.at_home();
+        if approver_home.shard_id != place.shard_id() {
+            by.introduce(&approver_home.database, place.database())
+                .await?;
+            by = by.visiting(&approver_home.shard_id, &approver_home.database);
+        }
+        actor.rehearsing_for(by)
+    };
+    let actor = actor.ok_or_else(lost)?;
+    let answer = match send(state, place.shard_id(), actor, &wire).await {
+        Ok(answer) if here || !answer.status.is_server_error() => answer,
+        Err(cause) if here => return Err(cause),
+        Ok(_) | Err(_) => return not_now("shard_unavailable"),
+    };
     if answer.status.is_success() {
-        return Ok(Ok((found(state, staff, id).await?, answer.data)));
+        if here {
+            return Ok(Ok((found(state, staff, id).await?, answer.data)));
+        }
+        let permission = tool.permission.ok_or(StaffError::PermissionDenied)?;
+        let universe_id = approver_home.database.player_universe(approver).await?;
+        state
+            .database
+            .start_mcp_change(
+                &staff.actor,
+                universe_id,
+                &approval,
+                permission,
+                place.shard_id(),
+            )
+            .await?;
+        return Ok(carried_on(state, id).await);
     }
     if answer.code == lost().code() {
         end(McpApprovalEnd::Stopped, answer.code.clone()).await?;
     } else if answer.status.is_client_error() && !ABOUT_THE_APPROVER.contains(&answer.code.as_str())
     {
-        end(McpApprovalEnd::Failed, answer.code.clone()).await?;
+        // The player may have left this shard a moment ago.
+        match place_of_request(&state.router, &state.shard_id, tool, &approval).await {
+            Ok(now) if now.shard_id() != place.shard_id() => return not_now("universe_moving"),
+            Err(cause) if cause.may_pass() => return not_now(cause.code()),
+            _ => end(McpApprovalEnd::Failed, answer.code.clone()).await?,
+        }
     }
     Ok(Err((answer.status, answer.code)))
+}
+
+/// Goes on with an approved change on another shard. What is not known to have
+/// ended is shown as running; `mcp_changes::watch` looks after it.
+async fn carried_on(state: &AppState, id: i64) -> Result<(McpApproval, Value), Refusal> {
+    let approval = match go_on(state, id).await {
+        Ok(approval) => approval,
+        Err(cause) => {
+            tracing::warn!(%cause, approval = id, "an approved change has not ended yet");
+            state
+                .database
+                .mcp_approval(&StaffScope::Everywhere, id)
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "approval_running".to_string(),
+                    )
+                })?
+        }
+    };
+    match approval.status.as_str() {
+        "done" | "running" => {
+            let answer = approval.answer.clone().unwrap_or(Value::Null);
+            Ok((approval, answer))
+        }
+        _ => Err((
+            StatusCode::CONFLICT,
+            approval.outcome.unwrap_or_else(|| "conflict".to_string()),
+        )),
+    }
 }
 
 #[derive(Deserialize)]
@@ -383,7 +490,7 @@ async fn refuse(
         found(&state, &staff, id).await
     };
     match refused.await {
-        Ok(approval) => ok(json!({"approval": approval_json(&approval, &staff)})),
+        Ok(approval) => ok(json!({"approval": approval_json(&state, &approval, &staff)})),
         Err(refused) => staff_error(refused),
     }
 }

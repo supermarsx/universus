@@ -272,6 +272,8 @@ pub(crate) struct Calling<'a> {
     pub arguments: &'a Map<String, Value>,
     pub call_id: i64,
     pub started: Instant,
+    /// Where a change of the staff belongs.
+    pub shard_id: Option<String>,
 }
 
 /// Whether a command was sent before.
@@ -425,16 +427,23 @@ impl Tools {
         let (Some(tool), true) = (tool, verdict.effect != Effect::Deny) else {
             return refusal(&verdict);
         };
-        let calling = Calling {
+        let mut calling = Calling {
             tool,
             visitor,
             caller,
             arguments,
             call_id,
             started,
+            shard_id: None,
         };
         let barred = match known {
-            Known::New if tool.writes => self.on_another_shard(&calling).await,
+            Known::New if tool.writes => match self.place(&calling).await {
+                Ok(shard_id) => {
+                    calling.shard_id = shard_id;
+                    None
+                }
+                Err(answer) => Some(answer),
+            },
             _ => None,
         };
         let answer = if let Some(answer) = barred {
@@ -467,9 +476,11 @@ impl Tools {
     /// Sends the call to its route, for this person.
     pub(crate) async fn send(&self, calling: &Calling<'_>, person: &Person) -> Answer {
         let tool = calling.tool;
-        let sent = match tool.request(calling.arguments, i64::from(calling.visitor.user_id)) {
-            Ok(wire) => self.game.send(person, &wire).await,
-            Err(problem) => Err(problem),
+        let wire = tool.request(calling.arguments, i64::from(calling.visitor.user_id));
+        let sent = match (wire, &calling.shard_id) {
+            (Ok(wire), Some(shard_id)) => self.game.send_to(shard_id, person, &wire).await,
+            (Ok(wire), None) => self.game.send(person, &wire).await,
+            (Err(problem), _) => Err(problem),
         };
         sent.unwrap_or_else(|error| {
             tracing::error!(%error, tool = tool.name, "an MCP call failed");

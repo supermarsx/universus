@@ -202,7 +202,7 @@ pub(crate) async fn authorize(
     let approved = request
         .extensions()
         .get::<StaffActor>()
-        .is_some_and(|actor| actor.approval().is_some());
+        .is_some_and(|actor| actor.second_person().is_some());
     // The person who approves can do nothing about the rights of the other.
     let refused = |status, code| match approved {
         true => error(StatusCode::CONFLICT, "requester_lost_access"),

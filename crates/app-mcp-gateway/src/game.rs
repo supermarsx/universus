@@ -162,10 +162,8 @@ impl Game {
     /// Sends a request to a route. The person goes along as extensions, which
     /// nothing but this process can set.
     pub(crate) async fn send(&self, person: &Person, wire: &Wire) -> Result<Answer, String> {
-        if let (Person::Staff { home, .. }, false) = (person, wire.method == "GET") {
-            // A change is made together with the request for it and the check of
-            // the token, and both are on the shard of the account.
-            return self.ask(person, wire, Some(&home.shard_id)).await;
+        if matches!(person, Person::Staff { .. }) && wire.method != "GET" {
+            return Err("a change of the staff goes to a named shard".to_string());
         }
         let first = self.ask(person, wire, None).await?;
         let others = match person {
@@ -183,6 +181,16 @@ impl Game {
             }
         }
         Ok(first)
+    }
+
+    /// The same for a change of the staff, on the shard that it belongs to.
+    pub(crate) async fn send_to(
+        &self,
+        shard_id: &str,
+        person: &Person,
+        wire: &Wire,
+    ) -> Result<Answer, String> {
+        self.ask(person, wire, Some(shard_id)).await
     }
 
     async fn ask(

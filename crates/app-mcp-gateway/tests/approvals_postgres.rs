@@ -374,6 +374,51 @@ async fn both_must_have_the_right_when_it_runs() {
     assert_eq!(office.status(own).await, "waiting");
 }
 
+/// Whoever takes a right away while the change runs waits until it is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_keep_the_right_until_the_change_is_over() {
+    let office = Office::open().await;
+    let client = office.client(&office.asker).await;
+    let id = office.ask(&client, "ban-00001").await;
+    let mut other = office.db.client().await;
+    let lock = other.transaction().await.unwrap();
+    lock.execute(
+        "SELECT 1 FROM users WHERE id = $1 FOR UPDATE",
+        &[&office.player.id],
+    )
+    .await
+    .unwrap();
+    let losses = async {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity
+                       WHERE wait_event_type = 'Lock' AND datname = current_database()";
+        for _ in 0..200 {
+            if office.count(waiting).await > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let client = office.db.client().await;
+        client
+            .batch_execute("SET lock_timeout = '200ms'")
+            .await
+            .unwrap();
+        let (asker, boss) = (office.asker.id, office.boss.id);
+        for loss in [
+            format!("UPDATE mcp_tokens SET revoked_at = now() WHERE user_id = {asker}"),
+            format!("UPDATE users SET is_banned = TRUE WHERE id = {asker}"),
+            format!("UPDATE users SET is_banned = TRUE WHERE id = {boss}"),
+            format!("DELETE FROM staff_sessions WHERE user_id = {boss}"),
+        ] {
+            let cause = client.batch_execute(&loss).await.expect_err(&loss);
+            assert_eq!(cause.code().unwrap().code(), "55P03", "{loss}");
+        }
+        lock.rollback().await.unwrap();
+    };
+    let ((status, answer), ()) = tokio::join!(office.approve(&office.boss, id), losses);
+    assert_eq!(status, 200, "{answer}");
+    assert!(office.banned().await);
+}
+
 /// No rule makes such a tool act at once, and nothing gives it to somebody
 /// whose policy, scope or role does not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -915,10 +960,10 @@ async fn prepare(office: &Office, name: &str, ids: &BTreeMap<&'static str, i64>)
     }
 }
 
-/// Token, request and change are one transaction, so an assistant changes only
-/// what is on the shard of its owner. Anything else is refused at once.
+/// What it is about has to be certain before anybody is asked. The changes
+/// themselves are in changes_across_shards_postgres.rs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_change_on_another_shard_is_refused_before_anybody_is_asked() {
+async fn a_change_whose_shard_is_not_certain_is_refused_before_anybody_is_asked() {
     let dbs = [
         TestDatabase::create().await,
         TestServer::start().await.create_database().await,
@@ -965,22 +1010,16 @@ async fn a_change_on_another_shard_is_refused_before_anybody_is_asked() {
             assert!(reason.contains("Nothing was done"), "{reason}");
         }
     };
-    let other = "on_another_shard";
-    refused(0, "ban_player", ban(there.id, "ban-there"), other).await;
-    refused(1, "ban_player", ban(here.id, "ban-here1"), other).await;
-    let stop = |universe: i64, command: &str| json!({"universeId": universe, "reason": "Repairs", "commandId": command});
-    refused(0, "start_maintenance", stop(1_000_001, "stop-0001"), other).await;
-    refused(1, "start_maintenance", stop(1, "stop-0002"), other).await;
-    let setting =
-        json!({"key": "game.speed", "value": "2", "reason": "x", "commandId": "set-00001"});
-    refused(1, "set_setting", setting, "platform_wide").await;
     // Harmless changes that need nobody else are no exception.
     let make_case =
         "INSERT INTO moderation_cases (id, universe_id, subject_kind, subject_id, accused_id)
                      OVERRIDING SYSTEM VALUE
                      SELECT 990001, universe_id, 'player_name', id, id
-                     FROM users WHERE username = 'There'";
-    run(1, make_case.into()).await;
+                     FROM users WHERE username IN ('Here', 'There')";
+    for shard in [0, 1] {
+        run(shard, make_case.into()).await;
+    }
+    let other = "number_on_two_shards";
     let note = json!({"caseId": 990_001, "note": "seen", "commandId": "note-0001"});
     refused(0, "add_case_note", note, other).await;
     // The same number twice, from before there were shards.
