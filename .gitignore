@@ -6,6 +6,8 @@ dist/
 .env.local
 # Service credentials mounted by Compose
 /secrets/
+# Particulars of one server, and words that must not become public (scripts/deploy)
+.deploy.local/
 
 # OS files
 .DS_Store

@@ -1,0 +1,47 @@
+# What check-public.sh finds and may be public all the same: rule, file, value (a regular
+# expression for all of it, or its SHA-256), reason. Two or more spaces between them. An
+# entry counts for this one file. Words of the private list are never allowed here.
+
+# Made for tests, and worth nothing.
+signed token  crates/platform-auth/tests/values_of_older_builds.rs  sha256:12193742be70b2ca24c5571cf3bc7ca1514b617e767af5bb21ba93e90a528e97  signed with a key of one repeated byte
+signed token  crates/platform-auth/tests/values_of_older_builds.rs  sha256:31f6c0d000c90f5ca41769b0cc1253e20f18f8829c69e692f3611369ab1527c4  signed with a key of one repeated byte
+signed token  crates/platform-auth/tests/values_of_older_builds.rs  sha256:69cffe78df10f5c170da05681af70de5decd17c4d28681e9d4d7609b0da032c5  signed with a key of one repeated byte
+provider key  tests/e2e/stack.mjs  sk_test[_]imitation  invented, for the imitation of Stripe
+provider key  crates/adapter-provider-payments/src/fake/stripe.rs  sk_test[_]fake_key  invented, for the imitation of Stripe
+provider key  crates/platform-db/tests/payments_postgres.rs  sk_live[_]not_a_real_key  invented, must be refused
+password in an address  crates/platform-observability/src/redact.rs  ://service:hunter2{1,2}hunter2@  invented, must not reach a log
+file that is kept private  crates/adapter-provider-payments/src/fake/fixtures/paypal-test-cert.pem  .*  certificate without a key, for the imitation of PayPal; only in the history
+
+# Placeholders to be replaced.
+secret setting  .env.example  .*[=:]replace-with-[a-z0-9:-]+  says what belongs there
+password in an address  .env.example  .*:replace-with-[a-z-]+@  says what belongs there
+
+# Addresses that belong to nobody, chosen for examples and tests.
+private IP address  .env.example  10\.0\.0\.5  example of a provider in one's own network
+private IP address  crates/adapter-provider-llm/src/http.rs  10\.0\.0\.1|10\.1\.2\.3|100\.64\.0\.1|172\.20\.0\.5|192\.168\.1\.10|fd00[:]{2}1  each kind must be refused
+private IP address  crates/adapter-provider-oidc/src/http.rs  10\.0\.0\.1|10\.1\.2\.3|100\.64\.0\.1|172\.20\.0\.5|192\.168\.1\.10|fd00[:]{2}1  each kind must be refused
+private IP address  crates/adapter-provider-oidc/src/config.rs  192\.168\.1\.5  value of a test
+private IP address  crates/adapter-provider-payments/src/http.rs  10\.0\.0\.5  value of a test
+private IP address  crates/app-admin-api/src/recovery.rs  10\.0\.0\.7  value of a test
+private IP address  crates/app-admin-api/tests/rbac_postgres.rs  10\.0\.0\.1  value of a test
+private IP address  crates/app-api-gateway/src/client_documents.rs  10\.0\.0\.1|10\.1\.2\.3|100\.64\.0\.1|172\.16\.0\.1|172\.31\.255\.255|192\.168\.1\.1|fc00[:]{2}1|fd12[:]{2}1  each kind must be refused
+private IP address  crates/app-api-gateway/tests/appeals_postgres.rs  10\.9\.0\.2  value of a test
+private IP address  crates/app-api-gateway/tests/identity_postgres.rs  10\.9\.0\.2  value of a test
+private IP address  crates/app-web-frontend/src/session.rs  10\.0\.0\.[29]  value of a test
+private IP address  crates/game-antiabuse/src/facts.rs  10\.0\.0\.12  value of a test
+private IP address  crates/platform-auth/src/client_address.rs  10\.0\.0\.[027]|fd00[:]{2}1  value of a test
+private IP address  crates/platform-common/src/lib.rs  10\.0\.100\.200|192\.168\.1\.42  value of a test
+private IP address  crates/platform-db/src/shards.rs  10\.0\.0\.4  value of a test
+private IP address  crates/platform-db/tests/ads_postgres.rs  10\.0\.0\.1  value of a test
+private IP address  crates/platform-db/tests/schema_contract_postgres.rs  10\.0\.0\.4  value of a test
+private IP address  crates/platform-observability/src/listen.rs  10\.1\.2\.3  value of a test
+private IP address  crates/platform-testkit/tests/loopback.rs  10\.0\.0\.0  value of a test
+
+# Look like paths of somebody's computer.
+path of a computer  crates/platform-testkit/src/report.rs  F:[\\]t[\\]debug[\\]deps[\\]platform_db-0a1b\.exe  invented output of a test
+path of a computer  scripts/backup/recover.ps1  d:[\\]d[\\]d:[\\]d[\\]dZ\$  a pattern for a time
+path of a computer  specification/validation-reports/cutover-validation-2026-02-17T15-50-30.md  C:[\\]Projects[\\]universus[\\]crates[\\][a-z-]+  public since February 2026, names no person
+path of a computer  specification/validation-reports/cutover-validation-2026-03-08T23-15-01.md  C:[\\]Projects[\\]universus[\\]crates[\\][a-z-]+  public since March 2026, names no person
+
+# Read by a person.
+file that this check cannot look into  specification/spec-main.pdf  .*  the first specification, public since the first commit
