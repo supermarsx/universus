@@ -63,12 +63,10 @@ pub(crate) struct Notice<'a> {
     pub(crate) user_id: i32,
     /// A `type_name` of `notification_types`.
     pub(crate) kind: &'a str,
-    pub(crate) title: &'a str,
-    pub(crate) message: &'a str,
     pub(crate) priority: i32,
     pub(crate) subject: NoticeSubject,
-    /// Facts for a translated text. The receiver can read all of it, so it must
-    /// hold nothing the receiver may not know.
+    /// The `event` and its values, from which the text is written. The receiver
+    /// can read all of it, so it must hold nothing the receiver may not know.
     pub(crate) metadata: serde_json::Value,
 }
 
@@ -90,7 +88,7 @@ pub(crate) async fn notify_player(
             priority: Some(notice.priority),
             reference: Some(reference),
             metadata: Some(notice.metadata),
-            ..NotificationInput::new(notice.user_id, notice.kind, notice.title, notice.message)
+            ..NotificationInput::of(notice.user_id, notice.kind)
         },
     )
     .await
@@ -160,8 +158,6 @@ pub(crate) async fn tell_attack_is_over(
             // Whoever was warned, even if the planet has another owner now.
             user_id: row.get("target_owner_id"),
             kind: "fleet_arrived",
-            title: "Attack turned back",
-            message: "A hostile fleet that was on its way to you has turned back.",
             priority: 3,
             subject: NoticeSubject::Fleet(fleet_id),
             metadata: serde_json::json!({
@@ -178,8 +174,6 @@ pub(crate) async fn tell_attack_is_over(
 pub(crate) async fn notify_fleet_owner(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
-    title: &str,
-    message: &str,
     event: &str,
     facts: serde_json::Value,
 ) -> DbResult<()> {
@@ -196,8 +190,6 @@ pub(crate) async fn notify_fleet_owner(
         Notice {
             user_id: mission.user_id,
             kind: "fleet_arrived",
-            title,
-            message,
             priority: 2,
             subject: NoticeSubject::Fleet(mission.id),
             metadata,

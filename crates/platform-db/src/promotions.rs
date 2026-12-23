@@ -12,6 +12,7 @@ use game_premium::{discounted, Discount};
 use serde_json::{json, Value};
 use tokio_postgres::{GenericClient, Transaction};
 
+use crate::admin::is_own_price;
 use crate::cosmetics::give_cosmetic;
 use crate::premium::{start_effect, PremiumItem, ITEM_COLUMNS};
 use crate::{
@@ -257,6 +258,8 @@ enum CodeKind {
 #[derive(Debug, Clone, PartialEq)]
 struct UsableCode {
     id: i64,
+    /// As it is stored.
+    code: String,
     kind: CodeKind,
     ends_at_unix: i64,
 }
@@ -380,6 +383,7 @@ async fn usable_code(
     };
     Ok(UsableCode {
         id,
+        code,
         kind,
         ends_at_unix: row.get("ends"),
     })
@@ -412,11 +416,30 @@ pub(crate) async fn quote(
             .price(priced)
             .ok_or(PremiumShopError::Conflict("code_not_applicable"))?;
         if price < quote.price {
+            refuse_own_price(transaction, user_id, "code", &code.code).await?;
             quote.price = price;
             quote.by = Some(LoweredBy::Code(code.id));
         }
     }
+    if let Some(LoweredBy::Sale(id)) = quote.by {
+        refuse_own_price(transaction, user_id, "sale", &id.to_string()).await?;
+    }
+    refuse_own_price(transaction, user_id, priced.target.key(), priced.code).await?;
     Ok(quote)
+}
+
+/// Staff do not buy at a price that they or their household set (ACT-023).
+pub(crate) async fn refuse_own_price(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    kind: &str,
+    thing: &str,
+) -> Result<(), PremiumShopError> {
+    if is_own_price(transaction, user_id, kind, thing).await? {
+        Err(PremiumShopError::Conflict("own_price"))
+    } else {
+        Ok(())
+    }
 }
 
 /// Writes down that a purchase or order took a code or a sale price.
@@ -671,6 +694,7 @@ impl Database {
             };
         }
         let usable = usable_code(&transaction, user_id, code).await?;
+        refuse_own_price(&transaction, user_id, "code", &usable.code).await?;
         let use_id: i64 = transaction
             .query_one(
                 "INSERT INTO shop_discount_uses (user_id, code_id, command_id, state)

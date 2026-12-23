@@ -319,6 +319,8 @@ staff_activation_codes SIUD
 staff_audit_log SID
 staff_commands SIUD
 staff_factor_approvals SIUD
+staff_grants SIU
+staff_prices SIUD
 staff_refusal_counts SIUD
 staff_role_grants SIUD
 staff_security_settings SIUD

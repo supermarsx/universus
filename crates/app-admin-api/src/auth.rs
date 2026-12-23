@@ -476,6 +476,7 @@ struct SecuritySettingsBody {
     absolute_minutes: i32,
     step_up_seconds: i32,
     allowed_networks: Vec<String>,
+    daily_grant_limit: i32,
     reason: String,
 }
 
@@ -493,6 +494,7 @@ async fn change_security_settings(
         absolute_minutes: body.absolute_minutes,
         step_up_seconds: body.step_up_seconds,
         allowed_networks: body.allowed_networks,
+        daily_grant_limit: body.daily_grant_limit,
     };
     settings_response(
         state
@@ -509,6 +511,7 @@ fn settings_response(result: Result<StaffSecuritySettings, StaffError>) -> Respo
             "absoluteMinutes": settings.absolute_minutes,
             "stepUpSeconds": settings.step_up_seconds,
             "allowedNetworks": settings.allowed_networks,
+            "dailyGrantLimit": settings.daily_grant_limit,
         })
     });
     match body {

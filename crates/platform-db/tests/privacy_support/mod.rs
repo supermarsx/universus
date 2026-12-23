@@ -150,6 +150,10 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("antiabuse_findings", "judged_at", "now()"),
     ("household_declarations", "declared_name", "'quillfeather'"),
     ("shop_gifts", "gift_code", "'gift-{n}'"),
+    // Approved: such a row has a text in every column that can hold one.
+    ("staff_grants", "status", "'approved'"),
+    ("staff_grants", "decided_by", "{n} + 1"),
+    ("staff_grants", "decided_at", "now()"),
     ("staff_audit_log", "result", "'refused'"),
     ("staff_audit_log", "refusal", "'filler'"),
     ("staff_audit_log", "target_type", "'player'"),

@@ -100,13 +100,10 @@ impl Database {
                 "One of you has already proposed this; it waits for an answer",
             ))?
             .get("id");
-        let (event, message) = if kind == PACT {
-            ("pact_proposed", format!("[{}] proposes a pact.", actor.tag))
+        let event = if kind == PACT {
+            "pact_proposed"
         } else {
-            (
-                "peace_proposed",
-                format!("[{}] proposes to end the war.", actor.tag),
-            )
+            "peace_proposed"
         };
         let recipients =
             members_with_right(&transaction, other_id, AllianceRight::ManageDiplomacy).await?;
@@ -116,8 +113,6 @@ impl Database {
             &Notice {
                 kind: "alliance_diplomacy",
                 event,
-                title: "Diplomatic proposal",
-                message: &message,
                 alliance_id: actor.alliance_id,
             },
         )
@@ -168,8 +163,6 @@ impl Database {
                 &Notice {
                     kind: "alliance_diplomacy",
                     event: "proposal_refused",
-                    title: "Proposal refused",
-                    message: &format!("[{}] refused your proposal.", actor.tag),
                     alliance_id: actor.alliance_id,
                 },
             )
@@ -192,15 +185,7 @@ impl Database {
                     &[&low, &high, &user_id],
                 )
                 .await?;
-            tell_both(
-                &transaction,
-                actor.alliance_id,
-                from_id,
-                "pact_started",
-                "New pact",
-                "Your alliances now have a pact.",
-            )
-            .await?;
+            tell_both(&transaction, actor.alliance_id, from_id, "pact_started").await?;
         }
         transaction.commit().await?;
         Ok(())
@@ -223,15 +208,7 @@ impl Database {
             )
             .await?;
         found(changed, "Pact")?;
-        tell_both(
-            &transaction,
-            actor.alliance_id,
-            other_id,
-            "pact_ended",
-            "Pact ended",
-            &format!("[{}] ended the pact.", actor.tag),
-        )
-        .await?;
+        tell_both(&transaction, actor.alliance_id, other_id, "pact_ended").await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -272,15 +249,7 @@ impl Database {
             .await?
             .get("id");
         withdraw_proposals(&transaction, actor.alliance_id, Some(other_id)).await?;
-        tell_both(
-            &transaction,
-            actor.alliance_id,
-            other_id,
-            "war_declared",
-            "War",
-            &format!("[{}] declared war.", actor.tag),
-        )
-        .await?;
+        tell_both(&transaction, actor.alliance_id, other_id, "war_declared").await?;
         transaction.commit().await?;
         Ok(id)
     }
@@ -564,10 +533,10 @@ async fn end_war(transaction: &Transaction<'_>, war: &War, reason: &str) -> Alli
         (war.attacker_id, war.defender_id),
         (war.defender_id, war.attacker_id),
     ] {
-        let (result, message) = match winner {
-            None => ("draw", "The war ended in a draw."),
-            Some(id) if id == alliance_id => ("won", "The war is over. Your alliance won."),
-            Some(_) => ("lost", "The war is over. Your alliance lost."),
+        let result = match winner {
+            None => "draw",
+            Some(id) if id == alliance_id => "won",
+            Some(_) => "lost",
         };
         let members = member_ids(transaction, alliance_id).await?;
         tell_with(
@@ -576,8 +545,6 @@ async fn end_war(transaction: &Transaction<'_>, war: &War, reason: &str) -> Alli
             &Notice {
                 kind: "alliance_diplomacy",
                 event: "war_ended",
-                title: "End of the war",
-                message,
                 alliance_id: other_id,
             },
             serde_json::json!({ "result": result }),
@@ -666,8 +633,6 @@ async fn tell_both(
     alliance_id: i32,
     other_id: i32,
     event: &'static str,
-    title: &str,
-    message: &str,
 ) -> AllianceResult<()> {
     // Each side is pointed to the other.
     for (reader, subject) in [(alliance_id, other_id), (other_id, alliance_id)] {
@@ -678,8 +643,6 @@ async fn tell_both(
             &Notice {
                 kind: "alliance_diplomacy",
                 event,
-                title,
-                message,
                 alliance_id: subject,
             },
         )

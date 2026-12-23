@@ -372,8 +372,6 @@ pub(crate) async fn turn_back(
         Notice {
             user_id,
             kind: "fleet_arrived",
-            title: "Mission not completed",
-            message: "Your fleet could not complete its mission and is returning with its cargo.",
             priority: 3,
             subject: NoticeSubject::Fleet(fleet_id),
             metadata: serde_json::json!({

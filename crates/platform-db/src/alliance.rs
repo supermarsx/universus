@@ -361,19 +361,16 @@ where
 // Notices
 // ---------------------------------------------------------------------------
 
-struct Notice<'a> {
+struct Notice {
     kind: &'static str,
-    /// For pages that write their own text.
     event: &'static str,
-    title: &'a str,
-    message: &'a str,
     alliance_id: i32,
 }
 
 async fn tell(
     transaction: &Transaction<'_>,
     recipients: &[i32],
-    notice: &Notice<'_>,
+    notice: &Notice,
 ) -> AllianceResult<()> {
     tell_with(transaction, recipients, notice, serde_json::json!({})).await
 }
@@ -383,7 +380,7 @@ async fn tell(
 async fn tell_with(
     transaction: &Transaction<'_>,
     recipients: &[i32],
-    notice: &Notice<'_>,
+    notice: &Notice,
     facts: serde_json::Value,
 ) -> AllianceResult<()> {
     if recipients.is_empty() {
@@ -408,7 +405,7 @@ async fn tell_with(
                     "tag": tag,
                     "facts": facts
                 })),
-                ..NotificationInput::new(*user_id, notice.kind, notice.title, notice.message)
+                ..NotificationInput::of(*user_id, notice.kind)
             },
         )
         .await?;

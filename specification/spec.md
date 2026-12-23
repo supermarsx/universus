@@ -143,8 +143,8 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | UD10 Marketplace | MKT-001 to MKT-013 | G6 |
 | UD11 Anti-cheat | ANT-001 to ANT-020 | AC1, W5a |
 | UD12 MCP | MCP-001 to MCP-022 | X1, X2, W5b |
-| UD13 GDPR | PRV-001 to PRV-020 | R5, PR2, W6, W5a |
-| UD14 Admin actions | ACT-001 to ACT-019 | A2, W5a |
+| UD13 GDPR | PRV-001 to PRV-022 | R5, PR2, W6, W5a |
+| UD14 Admin actions | ACT-001 to ACT-023 | A2, W5a |
 | UD15 Specification in Rust | GEN-001, ARC-001 to ARC-012, DAT-001 to DAT-008 | D0, O2 |
 | UD16 Identity | IDN-001 to IDN-033 | R4, I2, W6 |
 | UD17 Six-month retention | RET-001 to RET-010 | PR2 |
@@ -162,13 +162,13 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Combat and joint attacks | CMB-001 to CMB-021, ACS-001 to ACS-012 | R7, G5 |
 | Moons | MOO-001 to MOO-048 | G4, G1 |
 | Alliances | ALL-001 to ALL-014 | S1 |
-| Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-007 | S2, S3, R2 |
+| Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-008 | S2, S3, R2 |
 | Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
 | Pages and themes | UIX-001 to UIX-016 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
 | Accessibility | A11-001 to A11-019 | W1, L2 |
 | Routes and test evidence | API-001 to API-003, TST-001 to TST-007 | O2, Z1 |
-| Security and operations | SEC-001 to SEC-014, WRK-001 to WRK-007, OPS-001 to OPS-014, BKP-001 to BKP-006 | F1, F2, O1, O3, X1, Z2 |
+| Security and operations | SEC-001 to SEC-015, WRK-001 to WRK-007, OPS-001 to OPS-014, BKP-001 to BKP-006 | F1, F2, O1, O3, X1, Z2 |
 
 ## 5. General requirements
 

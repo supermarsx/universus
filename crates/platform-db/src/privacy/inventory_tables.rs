@@ -513,7 +513,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("notifications", MINE, &[])
         .erase(&[
             Erase::Delete(MINE),
-            Erase::BuiltIn("The name is replaced in what others were told about the player."),
+            Erase::Kept("What others were told, which names nobody: a notice holds numbers of accounts, and its text is written when it is read."),
         ])
         .months(Category::Notifications, "created_at")
         .codes(&["action_url", "action_label", "reference_type", "reference_id"]),
@@ -1275,6 +1275,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete(MINE)])
         .keep_with("ladders"),
     table("ladders", "Competitions.").months(Category::Rankings, "end_time")
+        .staff(&["created_by", "approved_by"])
         .codes(&["code", "name", "description", "category", "basis", "rewards"]),
     table("hall_of_fame", "Winners of competitions.")
         .people(&["user_id"])
@@ -1795,6 +1796,36 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         )])
         .months(Category::StaffAudit, "created_at")
         .codes(&["tool", "permission", "command_id", "status", "decision_reason", "outcome", "target_shard_id", "change_id", "approver_universe_id"]),
+    table("staff_grants", "Dark Matter that staff gave or want to give, and who approved it.")
+        .people(&["player_id"])
+        .staff(&["requested_by", "decided_by"])
+        .personal(&["reason", "decision_reason", "change"])
+        .query(
+            "darkMatterFromStaff",
+            "SELECT to_jsonb(given) - ARRAY['requested_by', 'decided_by', 'reason',
+                                             'decision_reason', 'change', 'permission']
+             FROM staff_grants AS given WHERE player_id = $1 ORDER BY id",
+        )
+        .erase(&[
+            // What still waits is needed to refuse it, and holds numbers only.
+            Erase::Change(
+                "reason = '(erased account)',
+                 decision_reason = CASE WHEN decision_reason IS NOT NULL
+                                        THEN '(erased account)' END,
+                 change = CASE WHEN status = 'waiting' THEN change
+                               WHEN change IS NOT NULL THEN '{}'::JSONB END",
+                "player_id = $1",
+            ),
+            Erase::Kept("Proof of what staff did, without texts, for the period of the staff log."),
+        ])
+        .months(Category::StaffAudit, "created_at")
+        .codes(&["action", "permission", "status"]),
+    table("staff_prices", "Which prices and rewards a member of staff set, so that they gain nothing from them.")
+        .people(&["staff_id"])
+        .rows("pricesSetAsStaff", "staff_id = $1", &[])
+        .erase(&[Erase::Delete("staff_id = $1")])
+        .account()
+        .codes(&["kind", "thing"]),
     table("mcp_change_receipts", "What came of a request of an assistant about another database.")
         .staff(&["requested_by", "approved_by"])
         .personal(&["answer"])

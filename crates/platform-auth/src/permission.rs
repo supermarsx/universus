@@ -73,6 +73,7 @@ permissions! {
     SmsRead => "notifications:sms:read",
     SmsWrite => "notifications:sms:write",
     PaymentsRead => "payments:read",
+    PaymentsPrices => "payments:prices",
     PaymentsRefund => "payments:refund",
     PaymentsReconcile => "payments:reconcile",
     PaymentsRetention => "payments:retention",

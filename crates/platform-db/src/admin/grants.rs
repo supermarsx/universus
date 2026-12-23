@@ -1,0 +1,491 @@
+//! What a change of staff is worth to somebody, and the rules that follow from it
+//! (ACT-020 to ACT-023): nothing for one's own account or household, a second
+//! person for much Dark Matter, and nobody gains from a price they set.
+
+use platform_auth::Permission;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_postgres::types::Json;
+use tokio_postgres::GenericClient;
+
+use super::{Done, GameRewardChange, PaymentChange, PromotionChange, PromotionGives, Work};
+use crate::{Database, PromotionCodeInput, StaffChange, StaffError, StaffTarget};
+
+/// A request that nobody decided in this time has to be made again.
+pub(super) const WAITING_DAYS: i32 = 7;
+
+/// Who has something from a change. Every change says so, or the program does not
+/// compile: `StaffChange::worth` names each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Worth {
+    /// Nobody gets anything.
+    Nothing,
+    /// The player it is done to. Never the own account or household.
+    Player,
+    /// Whoever buys or earns it later. Whoever set it does not.
+    Price,
+    /// All players of a universe alike, such as the speed of the game.
+    Everybody,
+}
+
+/// Dark Matter that a change gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Amount {
+    dark_matter: i64,
+    is_open_ended: bool,
+}
+
+impl Amount {
+    pub(super) fn once(dark_matter: i64) -> Option<Self> {
+        (dark_matter > 0).then_some(Self {
+            dark_matter,
+            is_open_ended: false,
+        })
+    }
+
+    /// For everybody who reaches it. That always needs a second person.
+    pub(super) fn for_everybody(dark_matter: i64) -> Option<Self> {
+        Self::once(dark_matter).map(|amount| Self {
+            is_open_ended: true,
+            ..amount
+        })
+    }
+}
+
+/// A change that can wait for a second person, as it is stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum Kept {
+    DarkMatter { user_id: i32, amount: i32 },
+    Reward(GameRewardChange),
+    Code(PromotionCodeInput),
+}
+
+impl Kept {
+    fn of(change: &StaffChange) -> Option<Self> {
+        match change {
+            StaffChange::AdjustDarkMatter { user_id, amount } => Some(Self::DarkMatter {
+                user_id: *user_id,
+                amount: *amount,
+            }),
+            StaffChange::Reward(change) => Some(Self::Reward(change.clone())),
+            StaffChange::Promotion(PromotionChange::Code(input)) => Some(Self::Code(input.clone())),
+            _ => None,
+        }
+    }
+
+    fn into_change(self) -> StaffChange {
+        match self {
+            Self::DarkMatter { user_id, amount } => {
+                StaffChange::AdjustDarkMatter { user_id, amount }
+            }
+            Self::Reward(change) => StaffChange::Reward(change),
+            Self::Code(input) => StaffChange::Promotion(PromotionChange::Code(input)),
+        }
+    }
+}
+
+impl StaffChange {
+    /// Without a wildcard, so that a new change cannot be forgotten.
+    pub const fn worth(&self) -> Worth {
+        match self {
+            Self::AdjustResources { .. }
+            | Self::AdjustUnits { .. }
+            | Self::SetBuilding { .. }
+            | Self::AdjustDarkMatter { .. }
+            | Self::MovePlanet { .. }
+            | Self::RecallFleet { .. }
+            | Self::RetryFleet { .. }
+            | Self::SendFleetHome { .. }
+            | Self::RefundOrder { .. } => Worth::Player,
+            Self::Reward(change) => match change {
+                GameRewardChange::Give { .. } => Worth::Player,
+                GameRewardChange::Achievement { .. } | GameRewardChange::CreateSeason(_) => {
+                    Worth::Price
+                }
+                GameRewardChange::CancelSeason { .. } => Worth::Nothing,
+            },
+            // The one who asked is looked at as well, when it is decided.
+            Self::DecideGrant { .. } => Worth::Player,
+            Self::Payment(change) => match change {
+                PaymentChange::Refund { .. } | PaymentChange::Review { .. } => Worth::Player,
+                PaymentChange::Pack(_) | PaymentChange::PremiumItem { .. } => Worth::Price,
+                PaymentChange::Limit(_) => Worth::Everybody,
+                PaymentChange::ResolveDifference { .. } | PaymentChange::Settings(_) => {
+                    Worth::Nothing
+                }
+            },
+            Self::Promotion(change) => match change {
+                PromotionChange::RefundCosmetic { .. } => Worth::Player,
+                PromotionChange::Code(_)
+                | PromotionChange::Sale { .. }
+                | PromotionChange::Cosmetic(_)
+                | PromotionChange::Matrix { .. } => Worth::Price,
+                PromotionChange::AttemptLimit { .. } => Worth::Nothing,
+            },
+            Self::SetSetting { .. }
+            | Self::ResetSetting { .. }
+            | Self::ResetSettingCategory { .. }
+            | Self::RestoreSetting { .. }
+            | Self::CreateUniverse { .. }
+            | Self::ChangeUniverse { .. }
+            | Self::EndMaintenance { .. } => Worth::Everybody,
+            Self::Ban { .. }
+            | Self::Unban { .. }
+            | Self::Warn { .. }
+            | Self::Mute { .. }
+            | Self::Unmute { .. }
+            | Self::DeleteChatLine { .. }
+            | Self::AssignCase { .. }
+            | Self::NoteCase { .. }
+            | Self::DecideCase { .. }
+            | Self::OpenIncident { .. }
+            | Self::UpdateIncident { .. }
+            | Self::StartView { .. }
+            | Self::EndView { .. }
+            | Self::SetAntiabuseRule { .. }
+            | Self::ResetAntiabuseRule { .. }
+            | Self::JudgeFinding { .. }
+            | Self::ReleaseRuleBan { .. }
+            | Self::DecideAppeal { .. }
+            | Self::Ads(_)
+            | Self::Shards(_)
+            | Self::CreateBots { .. }
+            | Self::ConfigureBot { .. }
+            | Self::PauseBots { .. }
+            | Self::RemoveBots { .. } => Worth::Nothing,
+        }
+    }
+
+    async fn amount(&self, work: &Work<'_>) -> Result<Option<Amount>, StaffError> {
+        Ok(match self {
+            Self::AdjustDarkMatter { amount, .. } => Amount::once((*amount).into()),
+            Self::Reward(change) => change.amount(work).await?,
+            Self::Promotion(PromotionChange::Code(PromotionCodeInput {
+                gives: PromotionGives::DarkMatter(amount),
+                max_uses,
+                active: true,
+                ..
+            })) => match max_uses {
+                Some(uses) => Amount::once(i64::from(*amount) * i64::from(*uses)),
+                None => Amount::for_everybody((*amount).into()),
+            },
+            _ => None,
+        })
+    }
+}
+
+/// Lets a change happen, or stores it until a second person has decided. `None`
+/// for go on.
+pub(super) async fn admit(
+    work: &Work<'_>,
+    change: &StaffChange,
+    target: &StaffTarget,
+) -> Result<Option<Done>, StaffError> {
+    let Some(amount) = change.amount(work).await? else {
+        return Ok(None);
+    };
+    // Two requests of one person at the same moment are counted one after the other.
+    work.transaction
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('staff_grants ' || $1::INTEGER, 0))",
+            &[&work.staff_id],
+        )
+        .await?;
+    let fits: bool = work
+        .transaction
+        .query_one(
+            "SELECT NOT $3::BOOLEAN AND $2::BIGINT + COALESCE((
+                        SELECT SUM(dark_matter)::BIGINT FROM staff_grants
+                        WHERE requested_by = $1 AND status = 'done'
+                          AND created_at > now() - INTERVAL '24 hours'), 0) <= daily_grant_limit
+                    AS fits
+             FROM staff_security_settings",
+            &[&work.staff_id, &amount.dark_matter, &amount.is_open_ended],
+        )
+        .await?
+        .get("fits");
+    let mut preview = Value::Null;
+    if !fits {
+        // Whether they still have the right is only known where their account is.
+        if work.actor.is_visitor() {
+            return Err(StaffError::Conflict("grant_limit_elsewhere"));
+        }
+        // Done and undone, so that nothing waits that could never happen.
+        work.transaction.batch_execute("SAVEPOINT asked").await?;
+        let done = Box::pin(change.apply(work)).await?;
+        work.transaction
+            .batch_execute("ROLLBACK TO SAVEPOINT asked")
+            .await?;
+        preview = json!({ "before": done.before, "after": done.after });
+    }
+    let kept = (!fits).then(|| Kept::of(change)).flatten();
+    if !fits && kept.is_none() {
+        return Err(StaffError::Database(format!(
+            "{} cannot wait for a second person",
+            change.name()
+        )));
+    }
+    let id: i64 = work
+        .transaction
+        .query_one(
+            "INSERT INTO staff_grants (requested_by, universe_id, player_id, action, permission,
+                                       change, dark_matter, is_open_ended, reason, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                     CASE WHEN $6::JSONB IS NULL THEN 'done' ELSE 'waiting' END)
+             RETURNING id",
+            &[
+                &work.staff_id,
+                &target.universe_id(),
+                &target.player_id(),
+                &change.name(),
+                &change.permission().as_str(),
+                &kept.map(Json),
+                &amount.dark_matter,
+                &amount.is_open_ended,
+                &work.reason,
+            ],
+        )
+        .await?
+        .get("id");
+    if fits {
+        return Ok(None);
+    }
+    Ok(Some(Done {
+        before: Value::Null,
+        after: json!({ "grantId": id, "darkMatter": amount.dark_matter, "asked": preview }),
+        answer: json!({ "waiting": true, "grantId": id }),
+    }))
+}
+
+/// What somebody asked for and a second person decides.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct AskedGrant {
+    pub(super) change: StaffChange,
+    requested_by: i32,
+    reason: String,
+}
+
+impl Database {
+    pub(super) async fn asked_grant(&self, grant_id: i64) -> Result<AskedGrant, StaffError> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT requested_by, change, reason FROM staff_grants
+                 WHERE id = $1 AND change IS NOT NULL",
+                &[&grant_id],
+            )
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        let kept: Json<Kept> = row.try_get("change")?;
+        Ok(AskedGrant {
+            change: kept.0.into_change(),
+            requested_by: row.get("requested_by"),
+            reason: row.get("reason"),
+        })
+    }
+
+    /// What waits, and what was given or decided in the last 30 days. The caller
+    /// shows only what the reader may see.
+    pub async fn staff_grants(&self) -> Result<Vec<StaffGrantRow>, StaffError> {
+        let rows = self
+            .pool
+            .get()
+            .await?
+            .query(
+                "SELECT given.id, given.requested_by, asked.username::TEXT AS requested_by_name,
+                        given.universe_id, given.player_id, player.username::TEXT AS player_name,
+                        given.action, given.change, given.dark_matter, given.is_open_ended,
+                        given.reason,
+                        CASE WHEN given.status = 'waiting'
+                                  AND given.created_at < now() - make_interval(days => $1)
+                             THEN 'expired' ELSE given.status END AS state,
+                        unix_seconds(given.created_at) AS created_at,
+                        given.decided_by, second.username::TEXT AS decided_by_name,
+                        unix_seconds(given.decided_at) AS decided_at, given.decision_reason
+                     FROM staff_grants AS given
+                     LEFT JOIN users AS asked ON asked.id = given.requested_by
+                     LEFT JOIN users AS second ON second.id = given.decided_by
+                     LEFT JOIN users AS player ON player.id = given.player_id
+                     WHERE given.created_at > now() - INTERVAL '30 days'
+                     ORDER BY given.status = 'waiting' DESC, given.id DESC LIMIT 200",
+                &[&WAITING_DAYS],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| StaffGrantRow {
+                id: row.get("id"),
+                requested_by: row.get("requested_by"),
+                requested_by_name: row.get("requested_by_name"),
+                universe_id: row.get("universe_id"),
+                player_id: row.get("player_id"),
+                player_name: row.get("player_name"),
+                action: row.get("action"),
+                change: row.get("change"),
+                dark_matter: row.get("dark_matter"),
+                is_open_ended: row.get("is_open_ended"),
+                reason: row.get("reason"),
+                state: row.get("state"),
+                created_at_unix: row.get("created_at"),
+                decided_by: row.get("decided_by"),
+                decided_by_name: row.get("decided_by_name"),
+                decided_at_unix: row.get("decided_at"),
+                decision_reason: row.get("decision_reason"),
+            })
+            .collect())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaffGrantRow {
+    pub id: i64,
+    pub requested_by: i32,
+    pub requested_by_name: Option<String>,
+    pub universe_id: Option<i64>,
+    pub player_id: Option<i32>,
+    pub player_name: Option<String>,
+    pub action: String,
+    /// What was asked for. `None` for what was given at once.
+    pub change: Option<Value>,
+    pub dark_matter: i64,
+    pub is_open_ended: bool,
+    pub reason: String,
+    /// done, waiting, approved, refused or expired.
+    pub state: String,
+    pub created_at_unix: i64,
+    pub decided_by: Option<i32>,
+    pub decided_by_name: Option<String>,
+    pub decided_at_unix: Option<i64>,
+    pub decision_reason: Option<String>,
+}
+
+/// The second person says yes or no. The rules for the target were checked for
+/// them already; here it is about the one who asked, and about the two of them.
+pub(super) async fn decide(
+    work: &Work<'_>,
+    grant_id: i64,
+    asked: &AskedGrant,
+    approve: bool,
+) -> Result<Done, StaffError> {
+    let row = work
+        .transaction
+        .query_opt(
+            "SELECT status, permission, universe_id, player_id, dark_matter,
+                    created_at < now() - make_interval(days => $2) AS is_late
+             FROM staff_grants WHERE id = $1 FOR UPDATE",
+            &[&grant_id, &WAITING_DAYS],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    if row.get::<_, String>("status") != "waiting" {
+        return Err(StaffError::Conflict("grant_decided"));
+    }
+    if row.get("is_late") {
+        return Err(StaffError::Conflict("grant_expired"));
+    }
+    if asked.requested_by == work.staff_id {
+        return Err(StaffError::Conflict("grant_second_person"));
+    }
+    if same_household(work.transaction, work.staff_id, asked.requested_by).await? {
+        return Err(StaffError::Conflict("grant_second_person"));
+    }
+    let mut done = Done::new(
+        json!({ "status": "waiting" }),
+        json!({ "grantId": grant_id, "approved": approve }),
+    );
+    if approve {
+        let player: Option<i32> = row.get("player_id");
+        let state = work
+            .transaction
+            .query_one(
+                "SELECT staff_can($1, $2, $3)
+                        AND ($4::INTEGER IS NULL
+                             OR NOT same_household($1, $4) AND staff_outranks($1, $4, $2))
+                        AS may_still,
+                        EXISTS (SELECT 1 FROM users
+                                WHERE id = $4 AND privacy_erased_at IS NOT NULL) AS is_erased",
+                &[
+                    &asked.requested_by,
+                    &row.get::<_, Option<i64>>("universe_id"),
+                    &row.get::<_, String>("permission"),
+                    &player,
+                ],
+            )
+            .await?;
+        // A ban can be lifted, so a banned player is still there.
+        if state.get("is_erased") {
+            return Err(StaffError::NotFound);
+        }
+        if !state.get::<_, bool>("may_still") {
+            return Err(StaffError::Conflict("requester_lost_access"));
+        }
+        let given = Work {
+            transaction: work.transaction,
+            actor: work.actor,
+            staff_id: asked.requested_by,
+            approved_by: Some(work.staff_id),
+            reason: &asked.reason,
+        };
+        let result = Box::pin(asked.change.apply(&given)).await?;
+        done.before["change"] = result.before;
+        done.after["change"] = result.after;
+    }
+    work.transaction
+        .execute(
+            "UPDATE staff_grants SET status = CASE WHEN $2 THEN 'approved' ELSE 'refused' END,
+                    decided_by = $3, decided_at = now(), decision_reason = $4
+             WHERE id = $1",
+            &[&grant_id, &approve, &work.staff_id, &work.reason],
+        )
+        .await?;
+    Ok(done)
+}
+
+pub(super) const DECIDE: Permission = Permission::PaymentsRefund;
+
+async fn same_household(
+    client: &impl GenericClient,
+    one: i32,
+    other: i32,
+) -> Result<bool, StaffError> {
+    Ok(client
+        .query_one("SELECT same_household($1, $2)", &[&one, &other])
+        .await?
+        .get(0))
+}
+
+/// Writes down who made something cheaper or gave it away.
+pub(super) async fn set_price(work: &Work<'_>, kind: &str, thing: &str) -> Result<(), StaffError> {
+    let people: Vec<i32> = [Some(work.staff_id), work.approved_by]
+        .into_iter()
+        .flatten()
+        .collect();
+    work.transaction
+        .execute(
+            "INSERT INTO staff_prices (kind, thing, staff_id)
+             SELECT $1, $2, person FROM unnest($3::INTEGER[]) AS person
+             ON CONFLICT (kind, thing, staff_id) DO UPDATE SET set_at = now()",
+            &[&kind, &thing, &people],
+        )
+        .await?;
+    Ok(())
+}
+
+/// Whether this player, or somebody of the same household, set the price or the
+/// reward. The shop and the rewards ask before they give anything.
+pub(crate) async fn is_own_price(
+    client: &impl GenericClient,
+    user_id: i32,
+    kind: &str,
+    thing: &str,
+) -> Result<bool, tokio_postgres::Error> {
+    Ok(client
+        .query_one(
+            "SELECT gains_from_own_price($1, $2, $3)",
+            &[&user_id, &kind, &thing],
+        )
+        .await?
+        .get(0))
+}

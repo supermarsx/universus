@@ -146,9 +146,11 @@ const ROLES: &[(&str, &[&str])] = &[
         &[
             "user:read",
             "payments:read",
+            "payments:prices",
             "payments:refund",
             "payments:reconcile",
             "payments:retention",
+            "shop:analytics",
         ],
     ),
     (
@@ -1182,7 +1184,7 @@ async fn adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proo
     let settings = |idle: i32, reason: &str| {
         Some(
             json!({"idleMinutes": idle, "absoluteMinutes": 60, "stepUpSeconds": 120,
-                    "allowedNetworks": [], "reason": reason}),
+                    "dailyGrantLimit": 5000, "allowedNetworks": [], "reason": reason}),
         )
     };
     let change = "PUT /api/admin/security/settings";
@@ -1227,7 +1229,7 @@ async fn adm_010_the_address_list_cannot_lock_out_its_author_and_the_host_can_em
     let settings = |networks: &[&str]| {
         Some(
             json!({"idleMinutes": 15, "absoluteMinutes": 480, "stepUpSeconds": 300,
-                    "allowedNetworks": networks, "reason": "test"}),
+                    "dailyGrantLimit": 10000, "allowedNetworks": networks, "reason": "test"}),
         )
     };
     let read = |peer: &'static str, forwarded: Option<&'static str>| {

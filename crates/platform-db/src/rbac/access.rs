@@ -109,6 +109,8 @@ pub struct StaffSecuritySettings {
     pub step_up_seconds: i32,
     /// Networks such as `203.0.113.0/24`. Empty allows every address.
     pub allowed_networks: Vec<String>,
+    /// Dark Matter that one person gives within 24 hours without a second one.
+    pub daily_grant_limit: i32,
 }
 
 impl Database {
@@ -428,6 +430,9 @@ impl Database {
         {
             return Err(StaffError::Invalid("session_limits"));
         }
+        if !(0..=1_000_000).contains(&settings.daily_grant_limit) {
+            return Err(StaffError::Invalid("daily_grant_limit"));
+        }
         if settings.allowed_networks.len() > 100 {
             return Err(StaffError::Invalid("allowed_networks"));
         }
@@ -450,7 +455,8 @@ impl Database {
             .query_one(
                 "UPDATE staff_security_settings
                  SET idle_minutes = $1, absolute_minutes = $2, step_up_seconds = $3,
-                     allowed_networks = $4::TEXT[]::CIDR[], updated_at = now()
+                     allowed_networks = $4::TEXT[]::CIDR[], daily_grant_limit = $6,
+                     updated_at = now()
                  RETURNING cardinality(allowed_networks) = 0
                     OR COALESCE($5::TEXT::INET <<= ANY (allowed_networks::INET[]), FALSE)
                     AS keeps_access",
@@ -460,6 +466,7 @@ impl Database {
                     &settings.step_up_seconds,
                     &settings.allowed_networks,
                     &actor.address(),
+                    &settings.daily_grant_limit,
                 ],
             )
             .await;
@@ -493,6 +500,7 @@ pub(super) fn settings_json(settings: &StaffSecuritySettings) -> serde_json::Val
         "absoluteMinutes": settings.absolute_minutes,
         "stepUpSeconds": settings.step_up_seconds,
         "allowedNetworks": settings.allowed_networks,
+        "dailyGrantLimit": settings.daily_grant_limit,
     })
 }
 
@@ -501,7 +509,7 @@ pub(super) async fn read_settings(
 ) -> Result<StaffSecuritySettings, StaffError> {
     let row = client
         .query_one(
-            "SELECT idle_minutes, absolute_minutes, step_up_seconds,
+            "SELECT idle_minutes, absolute_minutes, step_up_seconds, daily_grant_limit,
                     allowed_networks::TEXT[] AS allowed_networks
              FROM staff_security_settings",
             &[],
@@ -512,6 +520,7 @@ pub(super) async fn read_settings(
         absolute_minutes: row.get("absolute_minutes"),
         step_up_seconds: row.get("step_up_seconds"),
         allowed_networks: row.get("allowed_networks"),
+        daily_grant_limit: row.get("daily_grant_limit"),
     })
 }
 

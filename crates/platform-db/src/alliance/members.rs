@@ -258,8 +258,6 @@ impl Database {
             &Notice {
                 kind: "alliance_application",
                 event: "application_received",
-                title: "New application",
-                message: &format!("{} wants to join your alliance.", player.username),
                 alliance_id,
             },
         )
@@ -309,16 +307,10 @@ impl Database {
         if accept {
             admit(&transaction, actor.alliance_id, applicant_id).await?;
         }
-        let (event, message) = if accept {
-            (
-                "application_accepted",
-                format!("[{}] accepted your application.", actor.tag),
-            )
+        let event = if accept {
+            "application_accepted"
         } else {
-            (
-                "application_refused",
-                format!("[{}] refused your application.", actor.tag),
-            )
+            "application_refused"
         };
         tell(
             &transaction,
@@ -326,8 +318,6 @@ impl Database {
             &Notice {
                 kind: "alliance_membership",
                 event,
-                title: "Your application",
-                message: &message,
                 alliance_id: actor.alliance_id,
             },
         )
@@ -411,8 +401,6 @@ impl Database {
             &Notice {
                 kind: "alliance_invite",
                 event: "invited",
-                title: "Alliance invitation",
-                message: &format!("[{}] invites you to join.", actor.tag),
                 alliance_id: actor.alliance_id,
             },
         )
@@ -472,7 +460,7 @@ impl Database {
             .await?;
         found(changed, "Invitation")?;
         if accept {
-            let username = admit(&transaction, alliance_id, user_id).await?;
+            admit(&transaction, alliance_id, user_id).await?;
             let reviewers =
                 members_with_right(&transaction, alliance_id, AllianceRight::ManageMembers).await?;
             tell(
@@ -481,8 +469,6 @@ impl Database {
                 &Notice {
                     kind: "alliance_membership",
                     event: "invitation_accepted",
-                    title: "New member",
-                    message: &format!("{username} joined your alliance."),
                     alliance_id,
                 },
             )
@@ -512,8 +498,6 @@ impl Database {
             &Notice {
                 kind: "alliance_membership",
                 event: "kicked",
-                title: "Removed from the alliance",
-                message: &format!("You are no longer a member of [{}].", actor.tag),
                 alliance_id: actor.alliance_id,
             },
         )
@@ -549,8 +533,6 @@ impl Database {
             &Notice {
                 kind: "alliance_membership",
                 event: "rank_changed",
-                title: "New rank",
-                message: &format!("Your rank in [{}] is now: {rank}.", actor.tag),
                 alliance_id: actor.alliance_id,
             },
             serde_json::json!({"rank": rank.to_string()}),
@@ -605,8 +587,6 @@ impl Database {
             &Notice {
                 kind: "alliance_membership",
                 event: "founder_changed",
-                title: "You lead the alliance",
-                message: &format!("You are now the founder of [{}].", actor.tag),
                 alliance_id: actor.alliance_id,
             },
         )
@@ -724,16 +704,15 @@ impl Database {
             .into_iter()
             .filter(|member| *member != user_id)
             .collect::<Vec<_>>();
-        tell(
+        tell_with(
             &transaction,
             &others,
             &Notice {
                 kind: "alliance_message",
                 event: "circular",
-                title: "Alliance circular",
-                message: &subject,
                 alliance_id: actor.alliance_id,
             },
+            serde_json::json!({ "subject": subject }),
         )
         .await?;
         transaction.commit().await?;
@@ -875,8 +854,6 @@ pub(super) async fn replace_departed(
                 &Notice {
                     kind: "alliance_membership",
                     event: "founder_changed",
-                    title: "You lead the alliance",
-                    message: "The founder is gone. You are now the founder of your alliance.",
                     alliance_id,
                 },
             )
@@ -898,10 +875,6 @@ async fn dissolve(
     alliance_id: i32,
     initiator: Option<i32>,
 ) -> AllianceResult<()> {
-    let tag = transaction
-        .query_one("SELECT tag FROM alliances WHERE id = $1", &[&alliance_id])
-        .await?
-        .get::<_, String>("tag");
     let members = member_ids(transaction, alliance_id).await?;
     // Planets before wars, as a battle takes them.
     treasury::pay_out(transaction, alliance_id, &members).await?;
@@ -946,8 +919,6 @@ async fn dissolve(
         &Notice {
             kind: "alliance_membership",
             event: "disbanded",
-            title: "Alliance disbanded",
-            message: &format!("[{tag}] no longer exists."),
             alliance_id,
         },
     )
@@ -955,7 +926,6 @@ async fn dissolve(
 }
 
 struct Player {
-    username: String,
     alliance_id: Option<i32>,
     universe_id: i64,
 }
@@ -964,7 +934,7 @@ async fn lock_player(transaction: &Transaction<'_>, user_id: i32) -> AllianceRes
     // Not FOR UPDATE: rows that refer to the account can still be added.
     let row = transaction
         .query_opt(
-            "SELECT username, alliance_id, universe_id, account_is_gone_for_good(id) AS gone
+            "SELECT alliance_id, universe_id, account_is_gone_for_good(id) AS gone
              FROM users WHERE id = $1 FOR NO KEY UPDATE",
             &[&user_id],
         )
@@ -972,7 +942,6 @@ async fn lock_player(transaction: &Transaction<'_>, user_id: i32) -> AllianceRes
         .filter(|row| !row.get::<_, bool>("gone"))
         .ok_or(AllianceError::NotFound("Player"))?;
     Ok(Player {
-        username: row.get("username"),
         alliance_id: row.get("alliance_id"),
         universe_id: row.get("universe_id"),
     })
@@ -1000,7 +969,7 @@ async fn admit(
     transaction: &Transaction<'_>,
     alliance_id: i32,
     user_id: i32,
-) -> AllianceResult<String> {
+) -> AllianceResult<()> {
     let player = lock_player(transaction, user_id).await?;
     require_same_universe(transaction, alliance_id, player.universe_id).await?;
     if player.alliance_id.is_some() {
@@ -1013,8 +982,7 @@ async fn admit(
     if i64::try_from(members).unwrap_or(i64::MAX) >= limit {
         return Err(AllianceError::Conflict("The alliance is full"));
     }
-    add_member(transaction, alliance_id, user_id, AllianceRank::Recruit).await?;
-    Ok(player.username)
+    add_member(transaction, alliance_id, user_id, AllianceRank::Recruit).await
 }
 
 /// The only place that puts a player into an alliance.

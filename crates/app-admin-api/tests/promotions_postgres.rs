@@ -495,7 +495,10 @@ async fn a_cosmetic_is_refunded_at_the_price_paid() {
         .is_empty());
     assert_eq!(
         office
-            .number("SELECT COUNT(*) FROM notifications WHERE title = 'A purchase was refunded'")
+            .number(
+                "SELECT COUNT(*) FROM notifications
+                 WHERE metadata->>'event' = 'shop_refund' AND metadata->>'darkMatter' = '250'"
+            )
             .await,
         1
     );

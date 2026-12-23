@@ -1421,9 +1421,14 @@ async fn defences_and_missiles_are_built_within_their_limits() {
     let planet = player.planet(&database).await;
     assert_eq!(planet.defences["rocket_launcher"], 3);
     assert_eq!(planet.metal, RICH - 6_000);
+    // Facts only: the reader's language is known when the notice is read (NOT-008).
     assert_eq!(
-        text(&client, "SELECT message FROM notifications").await,
-        "3 x Rocket Launcher finished."
+        text(
+            &client,
+            "SELECT concat(title IS NULL, message IS NULL) FROM notifications"
+        )
+        .await,
+        "tt"
     );
     let facts = "SELECT concat_ws(' ', notice.metadata ->> 'event', notice.metadata ->> 'item',
                        notice.metadata ->> 'quantity',
@@ -3509,13 +3514,11 @@ async fn a_waiting_building_is_paid_when_it_starts() {
     );
     let planet = player.planet(&database).await;
     assert_eq!((planet.metal, planet.crystal), (70, 70));
-    let notices = "SELECT string_agg(message, '|') FROM notifications WHERE title =
-                   'Construction not started'";
+    let notices = "SELECT string_agg(concat_ws(' ', metadata->>'item', metadata->>'level',
+                          metadata->'missing'->>'metal'), '|' ORDER BY id)
+                   FROM notifications WHERE metadata->>'event' = 'order_not_started'";
     let notice = text(&client, notices).await;
-    assert!(
-        notice.starts_with("Crystal Mine level 1 was not started. Missing: 8860 metal."),
-        "{notice}"
-    );
+    assert!(notice.starts_with("crystal_mine 1 8860"), "{notice}");
     let_time_pass(&client, 11.0).await;
     database.process_due_gameplay_queues(10).await.unwrap();
     assert_eq!(player.planet(&database).await.buildings["solar_plant"], 1);

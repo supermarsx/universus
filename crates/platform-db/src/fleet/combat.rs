@@ -317,8 +317,6 @@ pub(crate) async fn resolve_combat_arrival(
             Notice {
                 user_id: *user_id,
                 kind: "combat_report",
-                title: "Battle report",
-                message: "A battle has been fought. The report is ready.",
                 priority: 3,
                 subject: NoticeSubject::CombatReport(report_id),
                 metadata: serde_json::json!({

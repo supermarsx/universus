@@ -634,18 +634,9 @@ async fn turn_back(
     mission: &ClaimedMission,
     reason: TurnBack,
 ) -> DbResult<ArrivalDisposition> {
-    let message = match reason {
-        TurnBack::Gone => "The target no longer exists. Your fleet is returning.",
-        TurnBack::ChangedHands => "The target has a new owner. Your fleet is returning.",
-        TurnBack::Protected => "The target is protected. Your fleet is returning.",
-        TurnBack::Restricted => "Your account cannot take part now. Your fleet is returning.",
-        TurnBack::Allied => "The target is now an ally. Your fleet is returning.",
-    };
     notify_fleet_owner(
         transaction,
         mission,
-        "Mission not completed",
-        message,
         "mission_turned_back",
         serde_json::json!({"reason": reason.as_str()}),
     )
@@ -690,8 +681,6 @@ async fn report_missing_moon(
     notify_fleet_owner(
         transaction,
         mission,
-        "No moon found",
-        "The moon no longer exists. Your fleet is returning.",
         "target_moon_gone",
         serde_json::json!({}),
     )
@@ -734,8 +723,6 @@ async fn resolve_fleet_arrival(
             notify_fleet_owner(
                 transaction,
                 mission,
-                "Transport arrived",
-                "Your transport has unloaded its cargo and is returning.",
                 "transport_arrived",
                 serde_json::json!({"cargo": delivered}),
             )
@@ -746,8 +733,6 @@ async fn resolve_fleet_arrival(
                     Notice {
                         user_id: target.owner_id,
                         kind: "fleet_arrived",
-                        title: "Delivery received",
-                        message: "Another player's transport has unloaded at your position.",
                         priority: 2,
                         subject: NoticeSubject::Fleet(mission.id),
                         metadata: serde_json::json!({
@@ -781,8 +766,6 @@ async fn resolve_fleet_arrival(
             notify_fleet_owner(
                 transaction,
                 mission,
-                "Fleet deployed",
-                "Your fleet has arrived and stays at its target.",
                 "fleet_deployed",
                 serde_json::json!({"cargo": cargo_json(mission)}),
             )
@@ -802,8 +785,6 @@ async fn resolve_fleet_arrival(
                     Notice {
                         user_id: target.owner_id,
                         kind: "fleet_arrived",
-                        title: "An ally holds at your position",
-                        message: "The fleet of an ally has arrived and defends you.",
                         priority: 2,
                         subject: NoticeSubject::Fleet(mission.id),
                         metadata: serde_json::json!({

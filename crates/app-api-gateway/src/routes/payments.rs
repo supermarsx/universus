@@ -21,7 +21,7 @@ use platform_observability::metrics::Counter;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::shop::{code_message, email_unverified, player, Page};
+use super::shop::{code_message, email_unverified, player, Page, OWN_PRICE};
 use crate::accounts::AccountRepository;
 use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -144,6 +144,7 @@ fn failed(error: PurchaseError) -> Rejection {
                 "daily_limit" => "The limit for one day is reached",
                 "monthly_limit" => "The limit for one month is reached",
                 "price_changed" => "The price has changed",
+                "own_price" => OWN_PRICE,
                 other if other.starts_with("code_") => code_message(other),
                 "checkout_expired" => "The time to pay is over; place a new order",
                 _ => "This is not possible for this order",

@@ -220,8 +220,6 @@ struct MissileNotice<'a> {
     attack_id: i32,
     kind: &'a str,
     priority: i32,
-    title: &'a str,
-    message: &'a str,
     /// The receiver can read all of it.
     metadata: serde_json::Value,
 }
@@ -237,7 +235,7 @@ async fn tell_player(
             priority: Some(notice.priority),
             reference: Some(("missile_attack", notice.attack_id)),
             metadata: Some(notice.metadata),
-            ..NotificationInput::new(notice.user_id, notice.kind, notice.title, notice.message)
+            ..NotificationInput::of(notice.user_id, notice.kind)
         },
     )
     .await

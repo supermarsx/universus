@@ -22,8 +22,10 @@ pub struct NotificationRow {
     pub user_id: i32,
     pub type_name: String,
     pub category: String,
-    pub title: String,
-    pub message: String,
+    /// Only what a person has written, and notices from before step 293. For all
+    /// others the reader's page writes the text from `metadata`.
+    pub title: Option<String>,
+    pub message: Option<String>,
     pub priority: i32,
     pub is_read: bool,
     pub reference_type: Option<String>,
@@ -33,32 +35,136 @@ pub struct NotificationRow {
     pub read_at_unix: Option<i64>,
 }
 
-/// A notification to be created. Build it with [`NotificationInput::new`] and
-/// set the optional fields with struct update syntax.
+/// What a notification can tell (NOT-008). The site has a text for each of them in
+/// every language, `social.notice.<event>`; a test compares the two.
+pub const NOTICE_EVENTS: &[&str] = &[
+    "account_banned",
+    "account_unbanned",
+    "account_viewed",
+    "achievement_unlocked",
+    "alliance_renamed",
+    "ally_holding",
+    "appeal_accepted",
+    "appeal_rejected",
+    "application_accepted",
+    "application_received",
+    "application_refused",
+    "attack_turned_back",
+    "building_adjusted",
+    "building_complete",
+    "chat_muted",
+    "chat_unmuted",
+    "circular",
+    "colony_founded",
+    "colony_refused",
+    "combat_report",
+    "dark_matter_adjusted",
+    "delivery_received",
+    "disbanded",
+    "espionage_detected",
+    "espionage_probes_lost",
+    "espionage_report",
+    "expedition_result",
+    "fleet_deployed",
+    "fleet_recalled",
+    "fleet_returned",
+    "founder_changed",
+    "gift_accepted",
+    "gift_declined",
+    "gift_expired",
+    "gift_received",
+    "harvest_collected",
+    "harvest_empty",
+    "hold_extended",
+    "incoming_attack",
+    "incoming_missiles",
+    "invitation_accepted",
+    "invited",
+    "joint_attack_invitation",
+    "kicked",
+    "listing_accepted",
+    "listing_cancelled",
+    "listing_expired",
+    "missile_report",
+    "missiles_lost",
+    "missiles_without_effect",
+    "mission_not_completed",
+    "mission_turned_back",
+    "order_changed",
+    "order_failed",
+    "order_not_started",
+    "order_refunded",
+    "order_reviewed",
+    "pact_ended",
+    "pact_proposed",
+    "pact_started",
+    "peace_proposed",
+    "planet_moved",
+    "planets_relocated",
+    "private_message",
+    "proposal_refused",
+    "purchase_receipt",
+    "rank_changed",
+    "report_decided",
+    "research_complete",
+    "resources_adjusted",
+    "season_reward",
+    "shipyard_complete",
+    "shop_refund",
+    "target_moon_gone",
+    "trade_completed",
+    "trade_delivery_received",
+    "trade_delivery_returned",
+    "transport_arrived",
+    "treasury_deposit_delivered",
+    "treasury_deposit_refused",
+    "treasury_paid_out",
+    "treasury_withdrawal_collected",
+    "treasury_withdrawal_refused",
+    "units_adjusted",
+    "verification_reminder",
+    "war_declared",
+    "war_ended",
+    "warning",
+];
+
+/// A notification to be created. Build it with [`NotificationInput::of`] and set
+/// the optional fields with struct update syntax.
 #[derive(Debug, Clone)]
 pub struct NotificationInput<'a> {
     pub user_id: i32,
     /// `notification_types.type_name`, for example `fleet_returned`.
     pub type_name: &'a str,
-    pub title: &'a str,
-    pub message: &'a str,
+    /// Title and message, only for what a person has written.
+    pub written: Option<(&'a str, &'a str)>,
     /// 1 to 5. `None` uses the default of the type.
     pub priority: Option<i32>,
     /// What the notification is about, for example `("fleet", 17)`.
     pub reference: Option<(&'a str, i32)>,
+    /// `event`, one of [`NOTICE_EVENTS`], and its values. Never the name of
+    /// another player: it would outlive the erasure of that account.
     pub metadata: Option<serde_json::Value>,
 }
 
 impl<'a> NotificationInput<'a> {
-    pub fn new(user_id: i32, type_name: &'a str, title: &'a str, message: &'a str) -> Self {
+    /// Something that happened in the game. `metadata` has to name the event.
+    pub fn of(user_id: i32, type_name: &'a str) -> Self {
         Self {
             user_id,
             type_name,
-            title,
-            message,
+            written: None,
             priority: None,
             reference: None,
             metadata: None,
+        }
+    }
+
+    /// Words of a person, such as an announcement. They are shown as they are, in
+    /// the language they were written in.
+    pub fn new(user_id: i32, type_name: &'a str, title: &'a str, message: &'a str) -> Self {
+        Self {
+            written: Some((title, message)),
+            ..Self::of(user_id, type_name)
         }
     }
 }
@@ -199,8 +305,8 @@ pub async fn notify(
             &[
                 &input.user_id,
                 &setting.get::<_, i32>("id"),
-                &input.title.trim(),
-                &input.message.trim(),
+                &input.written.map(|(title, _)| title.trim()),
+                &input.written.map(|(_, message)| message.trim()),
                 &priority,
                 &reference_type,
                 &reference_id,
@@ -281,18 +387,26 @@ async fn queue_notice(
 }
 
 fn validate(input: &NotificationInput<'_>) -> Result<(), NotifyError> {
-    let title = input.title.trim();
-    let message = input.message.trim();
-    if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
-        return Err(NotifyError::Invalid("title must have 1 to 200 characters"));
-    }
-    if message.is_empty() || message.chars().count() > MESSAGE_MAX_CHARS {
-        return Err(NotifyError::Invalid(
-            "message must have 1 to 4000 characters",
-        ));
-    }
-    if title.contains('\0') || message.contains('\0') {
-        return Err(NotifyError::Invalid("text contains a null character"));
+    if let Some((title, message)) = input.written {
+        let (title, message) = (title.trim(), message.trim());
+        if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
+            return Err(NotifyError::Invalid("title must have 1 to 200 characters"));
+        }
+        if message.is_empty() || message.chars().count() > MESSAGE_MAX_CHARS {
+            return Err(NotifyError::Invalid(
+                "message must have 1 to 4000 characters",
+            ));
+        }
+        if title.contains('\0') || message.contains('\0') {
+            return Err(NotifyError::Invalid("text contains a null character"));
+        }
+    } else if !input
+        .metadata
+        .as_ref()
+        .and_then(|facts| facts["event"].as_str())
+        .is_some_and(|event| NOTICE_EVENTS.contains(&event))
+    {
+        return Err(NotifyError::Invalid("the event has no text"));
     }
     if input
         .priority
@@ -740,5 +854,79 @@ fn map_notification_preference_row(row: &Row) -> NotificationPreferenceRow {
         email: row.get("email_enabled"),
         sms: row.get("sms_enabled"),
         min_priority: row.get("min_priority"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    fn source_files(folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                source_files(&path, found);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// NOT-008: whoever adds an event has to give it a text in every language.
+    #[test]
+    fn every_event_has_a_title_in_every_language() {
+        let locales = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app-web-frontend/locales");
+        for language in ["pt-PT", "en-US", "es-ES", "fr-FR", "de-DE", "it-IT"] {
+            let texts = fs::read_to_string(locales.join(language).join("social.json")).unwrap();
+            let texts: serde_json::Value = serde_json::from_str(&texts).unwrap();
+            for event in NOTICE_EVENTS {
+                assert!(
+                    texts[format!("social.notice.{event}")]
+                        .as_str()
+                        .is_some_and(|text| !text.is_empty()),
+                    "{language}: {event}"
+                );
+            }
+        }
+        assert!(NOTICE_EVENTS.is_sorted(), "the list is in order");
+    }
+
+    /// NOT-008: the game itself never stores a sentence. The announcement of a
+    /// merge is written by staff.
+    #[test]
+    fn only_words_of_a_person_are_stored_as_text() {
+        let mut files = Vec::new();
+        source_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        assert!(files.len() > 50);
+        let writers = files
+            .iter()
+            .filter(|path| !path.ends_with("notifications.rs"))
+            .filter(|path| {
+                fs::read_to_string(path)
+                    .unwrap()
+                    .contains("NotificationInput::new(")
+            })
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(writers, ["landing.rs"]);
+    }
+
+    #[test]
+    fn an_event_without_a_text_is_refused() {
+        let told = |event: &str| {
+            validate(&NotificationInput {
+                metadata: Some(serde_json::json!({ "event": event })),
+                ..NotificationInput::of(1, "fleet_returned")
+            })
+        };
+        assert!(told("fleet_returned").is_ok());
+        assert!(told("something_new").is_err());
+        assert!(validate(&NotificationInput::of(1, "fleet_returned")).is_err());
     }
 }

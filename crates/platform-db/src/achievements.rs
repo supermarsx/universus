@@ -8,17 +8,17 @@
 //! that exists once.
 
 mod seasons;
-mod staff;
 
 pub use seasons::*;
-pub use staff::*;
 
 use std::time::{Duration, Instant};
 
 use game_achievements::{check_shown_badges, shown_progress, SECRET_NAME};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_postgres::{Row, Transaction};
 
+use crate::admin::is_own_price;
 use crate::{
     end_modifier, notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect,
     ModifierScope, NotificationInput,
@@ -39,7 +39,7 @@ pub struct BadgeRow {
     pub display_slot: Option<i16>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AchievementReward {
     DarkMatter(i32),
     /// Raises `effect`, a key of `gameplay_modifiers`, by `percent`.
@@ -293,9 +293,9 @@ impl Database {
         }
     }
 
-    /// Give an achievement by hand, with its badge, reward and notice. Returns
-    /// `None` without such an achievement or player, and `false` if it was
-    /// already earned.
+    /// Give an achievement, with its badge, reward and notice. For services only:
+    /// staff give through [`Database::staff_change`]. Returns `None` without such
+    /// an achievement or player, and `false` if it was already earned.
     pub async fn grant_achievement(
         &self,
         user_id: i32,
@@ -304,81 +304,27 @@ impl Database {
     ) -> DbResult<Option<bool>> {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
-        let Some(universe_id) = lock_account(&transaction, user_id).await? else {
-            return Ok(None);
-        };
-        let known = transaction
-            .query_opt(
-                "SELECT id FROM achievements WHERE id = $1",
-                &[&achievement_id],
-            )
-            .await
-            .map_err(text)?;
-        if known.is_none() {
-            return Ok(None);
-        }
-        let earned = transaction
-            .query_opt(
-                "INSERT INTO user_achievements
-                     (user_id, achievement_id, progress, points, granted_by, unlocked_at)
-                 SELECT $1, id, COALESCE(threshold, 1), points, $3, now()
-                 FROM achievements WHERE id = $2
-                 ON CONFLICT (user_id, achievement_id) DO UPDATE
-                     SET progress = EXCLUDED.progress, points = EXCLUDED.points,
-                         granted_by = EXCLUDED.granted_by, unlocked_at = EXCLUDED.unlocked_at
-                     WHERE user_achievements.unlocked_at IS NULL
-                 RETURNING achievement_id",
-                &[&user_id, &achievement_id, &granted_by],
-            )
-            .await
-            .map_err(text)?;
-        if earned.is_some() {
-            hand_over(&transaction, universe_id, user_id, achievement_id).await?;
-        }
+        let given = give_achievement(&transaction, user_id, achievement_id, granted_by).await?;
         transaction.commit().await.map_err(text)?;
-        Ok(Some(earned.is_some()))
+        Ok(given)
     }
 
     /// `None` without such a badge or player, `false` if the player has it.
     pub async fn grant_badge(&self, user_id: i32, badge_id: i32) -> DbResult<Option<bool>> {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
-        if lock_account(&transaction, user_id).await?.is_none() {
-            return Ok(None);
-        }
-        let known = transaction
-            .query_opt("SELECT id FROM badges WHERE id = $1", &[&badge_id])
-            .await
-            .map_err(text)?;
-        if known.is_none() {
-            return Ok(None);
-        }
-        let given = add_badge(&transaction, user_id, badge_id).await?;
+        let given = give_badge(&transaction, user_id, badge_id).await?;
         transaction.commit().await.map_err(text)?;
-        Ok(Some(given))
+        Ok(given)
     }
 
     /// `None` without such a reward or player, `false` if it was paid before.
     pub async fn grant_reward(&self, user_id: i32, reward_id: i32) -> DbResult<Option<bool>> {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
-        let Some(universe_id) = lock_account(&transaction, user_id).await? else {
-            return Ok(None);
-        };
-        let Some(reward) = transaction
-            .query_opt(
-                "SELECT id AS reward_id, code, reward_type, value AS reward_value, effect,
-                        duration_hours FROM rewards WHERE id = $1",
-                &[&reward_id],
-            )
-            .await
-            .map_err(text)?
-        else {
-            return Ok(None);
-        };
-        let paid = pay_reward(&transaction, universe_id, user_id, &reward).await?;
+        let given = give_reward(&transaction, user_id, reward_id).await?;
         transaction.commit().await.map_err(text)?;
-        Ok(Some(paid))
+        Ok(given)
     }
 
     /// The rewards a player got: code, amount and time.
@@ -598,6 +544,88 @@ async fn lock_account(transaction: &Transaction<'_>, user_id: i32) -> DbResult<O
         .map_err(text)
 }
 
+pub(crate) async fn give_achievement(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    achievement_id: i32,
+    granted_by: &str,
+) -> DbResult<Option<bool>> {
+    let Some(universe_id) = lock_account(transaction, user_id).await? else {
+        return Ok(None);
+    };
+    let known = transaction
+        .query_opt(
+            "SELECT id FROM achievements WHERE id = $1",
+            &[&achievement_id],
+        )
+        .await
+        .map_err(text)?;
+    if known.is_none() {
+        return Ok(None);
+    }
+    let earned = transaction
+        .query_opt(
+            "INSERT INTO user_achievements
+                 (user_id, achievement_id, progress, points, granted_by, unlocked_at)
+             SELECT $1, id, COALESCE(threshold, 1), points, $3, now()
+             FROM achievements WHERE id = $2
+             ON CONFLICT (user_id, achievement_id) DO UPDATE
+                 SET progress = EXCLUDED.progress, points = EXCLUDED.points,
+                     granted_by = EXCLUDED.granted_by, unlocked_at = EXCLUDED.unlocked_at
+                 WHERE user_achievements.unlocked_at IS NULL
+             RETURNING achievement_id",
+            &[&user_id, &achievement_id, &granted_by],
+        )
+        .await
+        .map_err(text)?;
+    if earned.is_some() {
+        hand_over(transaction, universe_id, user_id, achievement_id).await?;
+    }
+    Ok(Some(earned.is_some()))
+}
+
+pub(crate) async fn give_badge(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    badge_id: i32,
+) -> DbResult<Option<bool>> {
+    if lock_account(transaction, user_id).await?.is_none() {
+        return Ok(None);
+    }
+    let known = transaction
+        .query_opt("SELECT id FROM badges WHERE id = $1", &[&badge_id])
+        .await
+        .map_err(text)?;
+    if known.is_none() {
+        return Ok(None);
+    }
+    add_badge(transaction, user_id, badge_id).await.map(Some)
+}
+
+pub(crate) async fn give_reward(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    reward_id: i32,
+) -> DbResult<Option<bool>> {
+    let Some(universe_id) = lock_account(transaction, user_id).await? else {
+        return Ok(None);
+    };
+    let Some(reward) = transaction
+        .query_opt(
+            "SELECT id AS reward_id, code, reward_type, value AS reward_value, effect,
+                    duration_hours FROM rewards WHERE id = $1",
+            &[&reward_id],
+        )
+        .await
+        .map_err(text)?
+    else {
+        return Ok(None);
+    };
+    pay_reward(transaction, universe_id, user_id, &reward)
+        .await
+        .map(Some)
+}
+
 /// Badge, reward and notice of an achievement that was just stored as earned.
 async fn hand_over(
     transaction: &Transaction<'_>,
@@ -621,11 +649,19 @@ async fn hand_over(
     if let Some(badge_id) = entry.get("badge_id") {
         add_badge(transaction, user_id, badge_id).await?;
     }
-    if entry.get::<_, Option<i32>>("reward_id").is_some() {
+    // Whoever set the reward gets the achievement without it (ACT-023).
+    let is_own = is_own_price(
+        transaction,
+        user_id,
+        "achievement",
+        &achievement_id.to_string(),
+    )
+    .await
+    .map_err(text)?;
+    if entry.get::<_, Option<i32>>("reward_id").is_some() && !is_own {
         pay_reward(transaction, universe_id, user_id, &entry).await?;
     }
-    let reward = reward_of(&entry);
-    let name: String = entry.get("name");
+    let reward = reward_of(&entry).filter(|_| !is_own);
     notify(
         transaction,
         &NotificationInput {
@@ -634,6 +670,7 @@ async fn hand_over(
                 "event": "achievement_unlocked",
                 "achievementId": achievement_id,
                 "code": entry.get::<_, String>("code"),
+                "name": entry.get::<_, String>("name"),
                 "tier": entry.get::<_, Option<String>>("tier"),
                 "points": entry.get::<_, i32>("points"),
                 "badge": entry.get::<_, Option<String>>("badge_code"),
@@ -648,12 +685,7 @@ async fn hand_over(
                     _ => None,
                 },
             })),
-            ..NotificationInput::new(
-                user_id,
-                "achievement_unlocked",
-                "Achievement unlocked",
-                &format!("You earned \"{name}\"."),
-            )
+            ..NotificationInput::of(user_id, "achievement_unlocked")
         },
     )
     .await
@@ -733,7 +765,7 @@ async fn pay_reward(
 }
 
 /// From the columns `reward_type`, `reward_value`, `effect`, `duration_hours`.
-fn reward_of(row: &Row) -> Option<AchievementReward> {
+pub(crate) fn reward_of(row: &Row) -> Option<AchievementReward> {
     let value: Option<i32> = row.get("reward_value");
     match row.get::<_, Option<String>>("reward_type")?.as_str() {
         "dark_matter" => value

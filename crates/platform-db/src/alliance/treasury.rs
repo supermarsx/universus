@@ -414,11 +414,6 @@ pub(super) async fn pay_out(
             &Notice {
                 kind: "alliance_membership",
                 event: "treasury_paid_out",
-                title: "Your share of the treasury",
-                message: &format!(
-                    "You received {} metal, {} crystal and {} deuterium.",
-                    amounts[0], amounts[1], amounts[2]
-                ),
                 alliance_id,
             },
             serde_json::json!({
@@ -785,34 +780,18 @@ pub(crate) async fn treasury_fleet_arrived(
     let (order, done) = settle_order(transaction, mission.id)
         .await
         .map_err(|error| error.to_string())?;
-    let (title, message, event) = match (order.is_deposit, done) {
-        (true, true) => (
-            "Deposit delivered",
-            "Your fleet has unloaded its cargo at the treasury and is returning.",
-            "treasury_deposit_delivered",
-        ),
-        (true, false) => (
-            "Deposit refused",
-            "You are no longer in the alliance. Your fleet is returning with its cargo.",
-            "treasury_deposit_refused",
-        ),
-        (false, true) => (
-            "Withdrawal collected",
-            "Your fleet has loaded the resources at the treasury and is returning.",
-            "treasury_withdrawal_collected",
-        ),
-        (false, false) => (
-            "Withdrawal refused",
-            "You may no longer withdraw from this treasury. Your fleet is returning empty.",
-            "treasury_withdrawal_refused",
-        ),
+    let event = match (order.is_deposit, done) {
+        (true, true) => "treasury_deposit_delivered",
+        (true, false) => "treasury_deposit_refused",
+        (false, true) => "treasury_withdrawal_collected",
+        (false, false) => "treasury_withdrawal_refused",
     };
     let [metal, crystal, deuterium] = order.amounts;
     let facts = serde_json::json!({
         "allianceId": order.alliance_id,
         "resources": {"metal": metal, "crystal": crystal, "deuterium": deuterium}
     });
-    notify_fleet_owner(transaction, mission, title, message, event, facts).await?;
+    notify_fleet_owner(transaction, mission, event, facts).await?;
     Ok(ArrivalDisposition::Returning(serde_json::json!({
         "mission": "treasury",
         "direction": if order.is_deposit { "deposit" } else { "withdrawal" },

@@ -116,6 +116,10 @@ const REFUSING: &[&str] = &[
 /// Refusals no player meets, with the reason.
 const NOT_FOR_PLAYERS: &[(&str, &str)] = &[
     (
+        "the event has no text",
+        "Only the game itself names an event; a route takes written words",
+    ),
+    (
         "concurrent change: {error}",
         "A fault of the server, answered with 503",
     ),
@@ -200,7 +204,6 @@ const NOT_FOR_PLAYERS: &[(&str, &str)] = &[
         "For the log; the shop answers with words of its own",
     ),
     ("a checkout is being made", "Said to the payment provider"),
-    ("season_is_over", "Said to the staff"),
     (
         "both moons must belong to the same player",
         "Answered as a moon that does not exist",

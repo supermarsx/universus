@@ -26,7 +26,8 @@ use crate::state::AppState;
 const READ: AdminPolicy = AdminPolicy::requires(Permission::PaymentsRead);
 const REFUND: AdminPolicy = AdminPolicy::destructive(Permission::PaymentsRefund);
 const RECONCILE: AdminPolicy = AdminPolicy::requires(Permission::PaymentsReconcile);
-const CONFIGURE: AdminPolicy = AdminPolicy::destructive(Permission::GameConfig);
+/// What costs real money. Finance and superadmins only (ACT-021).
+const PRICES: AdminPolicy = AdminPolicy::destructive(Permission::PaymentsPrices);
 
 pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("GET", "/api/admin/payments/orders", READ),
@@ -51,9 +52,18 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/payments/settings",
         AdminPolicy::destructive(Permission::PaymentsRetention),
     ),
-    RoutePolicy::new("PUT", "/api/admin/payments/packs/:code", CONFIGURE),
-    RoutePolicy::new("PUT", "/api/admin/payments/limits/:currency", CONFIGURE),
-    RoutePolicy::new("PATCH", "/api/admin/shop/items/:code", CONFIGURE),
+    RoutePolicy::new("PUT", "/api/admin/payments/packs/:code", PRICES),
+    RoutePolicy::new("PUT", "/api/admin/payments/limits/:currency", PRICES),
+    // Codes and sales of the shop have the same form under /promotions. The
+    // change itself asks for the right that belongs to what is lowered.
+    RoutePolicy::new("PUT", "/api/admin/payments/codes/:code", PRICES),
+    RoutePolicy::new("POST", "/api/admin/payments/sales", PRICES),
+    RoutePolicy::new("PUT", "/api/admin/payments/sales/:id", PRICES),
+    RoutePolicy::new(
+        "PATCH",
+        "/api/admin/shop/items/:code",
+        AdminPolicy::destructive(Permission::GameConfig),
+    ),
 ];
 
 pub fn router() -> Router<AppState> {
@@ -80,6 +90,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/admin/payments/limits/:currency",
             axum::routing::put(save_limit),
+        )
+        .route(
+            "/api/admin/payments/codes/:code",
+            axum::routing::put(crate::promotions::save_code),
+        )
+        .route(
+            "/api/admin/payments/sales",
+            post(crate::promotions::create_sale),
+        )
+        .route(
+            "/api/admin/payments/sales/:id",
+            axum::routing::put(crate::promotions::save_sale),
         )
         .route(
             "/api/admin/shop/items/:code",

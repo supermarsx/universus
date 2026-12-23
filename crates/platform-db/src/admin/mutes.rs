@@ -58,8 +58,6 @@ pub(super) async fn mute(
         work.transaction,
         user_id,
         "chat_muted",
-        "You cannot write in the chat for now",
-        work.reason,
         json!({"reason": work.reason, "channelId": channel_id, "endsAtUnix": ends_at_unix}),
     )
     .await?;
@@ -78,8 +76,6 @@ pub(super) async fn unmute(
         work.transaction,
         user_id,
         "chat_unmuted",
-        "You can write in the chat again",
-        "A mute was lifted.",
         json!({"channelId": channel_id}),
     )
     .await?;

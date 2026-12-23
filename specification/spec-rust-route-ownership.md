@@ -12,7 +12,7 @@ Part of the [specification](spec.md): which crate serves each route family, and 
 | `/metrics` | every service, only on port 9464 inside the network | OPS-003 |
 | `/api/auth`, `/api/account` | `app-api-gateway`: `auth`, `account`, `second_factor`, `oauth`, `staff_view` | IDN-001 to IDN-033, ACT-011 |
 | `/api/appeals` | `app-api-gateway`: `appeals` | ANT-010 to ANT-012 |
-| `/api/privacy` | `app-api-gateway`: `privacy` | PRV-001 to PRV-020 |
+| `/api/privacy` | `app-api-gateway`: `privacy` | PRV-001 to PRV-022 |
 | `/api/communications`, `/api/webhooks/email`, `/api/webhooks/sms` | `app-api-gateway`: `communications` | DLV-001 to DLV-010 |
 | `/api/users`, `/api/player-blocks`, `/api/player-reports` | `app-api-gateway`: `users`, `player_blocks` | RNK-009, MSG-005, MSG-007 |
 | `/api/universe`, `/api/galaxy`, `/api/debris` | `app-api-gateway`: `universe`, `galaxy`, `debris` | UNI-001 to UNI-012, DEB-001 to DEB-005 |

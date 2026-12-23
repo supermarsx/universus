@@ -188,8 +188,10 @@ pub struct Notification {
     #[serde(rename = "type")]
     pub type_name: String,
     pub category: String,
-    pub title: String,
-    pub message: String,
+    /// Only words of a person. Otherwise `metadata` says what happened, and the
+    /// reader's program writes the text.
+    pub title: Option<String>,
+    pub message: Option<String>,
     /// 1 to 5.
     pub priority: i32,
     pub is_read: bool,
@@ -618,8 +620,8 @@ mod tests {
         let n = Notification {
             id: 1,
             user_id: 1,
-            title: "T".into(),
-            message: "M".into(),
+            title: Some("T".into()),
+            message: Some("M".into()),
             category: "fleet".into(),
             priority: 4,
             type_name: "combat_report".into(),
@@ -639,8 +641,8 @@ mod tests {
         let n = Notification {
             id: 42,
             user_id: 7,
-            title: "Hello".into(),
-            message: "World".into(),
+            title: Some("Hello".into()),
+            message: Some("World".into()),
             category: "combat".into(),
             priority: 2,
             type_name: "combat_report".into(),

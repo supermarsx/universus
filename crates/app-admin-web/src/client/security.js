@@ -59,16 +59,16 @@
     finish(target);
   }
 
-  const LIMITS = [['idleMinutes', 5, 60], ['absoluteMinutes', 15, 1440], ['stepUpSeconds', 60, 900]];
+  const LIMITS = [['idleMinutes', 5, 60], ['absoluteMinutes', 15, 1440], ['stepUpSeconds', 60, 900], ['dailyGrantLimit', 0, 1000000]];
 
   async function loadLimits(target) {
     loading(target, t('security.limits.loading'));
     let settings;
     try { settings = await staffApi('/api/admin/security/settings'); }
     catch (error) { return failure(target, error, () => loadLimits(target)); }
-    const label = { idleMinutes: t('security.limits.idle'), absoluteMinutes: t('security.limits.absolute'), stepUpSeconds: t('security.limits.step_up') };
+    const label = { idleMinutes: t('security.limits.idle'), absoluteMinutes: t('security.limits.absolute'), stepUpSeconds: t('security.limits.step_up'), dailyGrantLimit: t('security.limits.grants') };
     target.innerHTML = `<form class="stacked-form" method="post" novalidate>
-      ${LIMITS.map(([name, min, max]) => `<div class="field"><label for="limit-${name}">${escapeHtml(label[name])}</label><input id="limit-${name}" name="${name}" type="number" min="${min}" max="${max}" step="1" value="${escapeHtml(settings[name])}" required aria-describedby="limit-${name}-hint limit-${name}-error"><p class="field-hint" id="limit-${name}-hint">${escapeHtml(t('security.limits.range', { min, max }))}</p><p class="field-error" id="limit-${name}-error" hidden></p></div>`).join('')}
+      ${LIMITS.map(([name, min, max]) => `<div class="field"><label for="limit-${name}">${escapeHtml(label[name])}</label><input id="limit-${name}" name="${name}" type="number" min="${min}" max="${max}" step="1" value="${escapeHtml(settings[name])}" required aria-describedby="limit-${name}-hint limit-${name}-error"><p class="field-hint" id="limit-${name}-hint">${escapeHtml(t('security.limits.range', { min: formatNumber(min), max: formatNumber(max) }))}</p><p class="field-error" id="limit-${name}-error" hidden></p></div>`).join('')}
       <div class="field"><label for="networks">${escapeHtml(t('security.limits.networks'))}</label><textarea id="networks" name="networks" rows="3" spellcheck="false" aria-describedby="networks-hint networks-error">${escapeHtml(settings.allowedNetworks.join('\n'))}</textarea><p class="field-hint" id="networks-hint">${escapeHtml(t('security.limits.networks_hint'))}</p><p class="field-error" id="networks-error" hidden></p></div>
       ${reasonField('limits-reason')}
       <div><button type="submit">${escapeHtml(t('security.limits.save'))}</button></div>

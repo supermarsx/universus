@@ -380,8 +380,6 @@ async fn record_launch(
             attack_id: attack.id,
             kind: "under_attack",
             priority: 5,
-            title: "Incoming missiles",
-            message: "Interplanetary missiles are approaching your planet.",
             metadata: serde_json::json!({
                 "event": "incoming_missiles",
                 "origin": position_json("planet", &launch.origin),

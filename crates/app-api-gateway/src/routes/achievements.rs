@@ -52,24 +52,25 @@ pub const POLICIES: &[RouteAuthorization] = &[
             parameter: "user_id"
         }
     ),
+    // Staff give through the admin API, where its rules are (ACT-020).
     rule!(
         "POST",
         "/api/achievements/user/:user_id/achievements/:achievement_id",
-        ActorPolicy::AdminOrService {
+        ActorPolicy::Service {
             scope: "achievements.write"
         }
     ),
     rule!(
         "POST",
         "/api/achievements/user/:user_id/badges/:badge_id",
-        ActorPolicy::AdminOrService {
+        ActorPolicy::Service {
             scope: "achievements.write"
         }
     ),
     rule!(
         "POST",
         "/api/achievements/user/:user_id/rewards/:reward_id",
-        ActorPolicy::AdminOrService {
+        ActorPolicy::Service {
             scope: "achievements.write"
         }
     ),
@@ -310,19 +311,15 @@ async fn hall_of_fame_handler(
 }
 
 async fn grant_achievement_handler(
-    actor: Option<AuthUser>,
     Extension(db): Db,
     Path((user_id, achievement_id)): Path<(String, String)>,
 ) -> Response {
-    let by = actor.map_or("service".to_string(), |AuthUser(user)| {
-        format!("staff:{}", user.user_id)
-    });
     answer(
         async {
             let (user_id, achievement_id) = (number(&user_id)?, number(&achievement_id)?);
             granted(
                 connected(db)?
-                    .grant_achievement(user_id, achievement_id, &by)
+                    .grant_achievement(user_id, achievement_id, "service")
                     .await,
             )
         }

@@ -12,12 +12,14 @@ mod bots;
 mod cases;
 mod figures;
 mod fleets;
+mod grants;
 mod holdings;
 mod mutes;
 mod payments;
 mod platform;
 mod players;
 mod promotions;
+mod rewards;
 mod settings;
 mod shards;
 mod views;
@@ -37,10 +39,13 @@ pub use bans::*;
 pub use bots::*;
 pub use cases::*;
 pub use figures::*;
+pub(crate) use grants::is_own_price;
+pub use grants::{StaffGrantRow, Worth};
 pub use payments::*;
 pub use platform::*;
 pub use players::*;
 pub use promotions::*;
+pub use rewards::*;
 pub use settings::*;
 pub use shards::*;
 pub use views::*;
@@ -250,6 +255,13 @@ pub enum StaffChange {
     },
     /// Codes, sales, cosmetics and the Matrix.
     Promotion(PromotionChange),
+    /// Achievements, their rewards, and seasons.
+    Reward(GameRewardChange),
+    /// Says yes or no to Dark Matter that somebody else asked to give (ACT-022).
+    DecideGrant {
+        grant_id: i64,
+        approve: bool,
+    },
     /// Advertising.
     Ads(AdChange),
     /// Draining shards, moving universes, migrations.
@@ -304,6 +316,8 @@ struct Work<'a> {
     transaction: &'a Transaction<'a>,
     actor: &'a StaffActor,
     staff_id: i32,
+    /// Who looked it over, if a second person had to.
+    approved_by: Option<i32>,
     /// Trimmed. Empty for the few changes that need none.
     reason: &'a str,
 }
@@ -354,6 +368,9 @@ impl StaffChange {
             Self::ReleaseRuleBan { .. } => "case.release_ban",
             Self::DecideAppeal { .. } => "appeal.decide",
             Self::Promotion(change) => change.name(),
+            Self::Reward(change) => change.name(),
+            Self::DecideGrant { approve: true, .. } => "grant.approve",
+            Self::DecideGrant { approve: false, .. } => "grant.refuse",
             Self::Ads(change) => change.name(),
             Self::Shards(change) => change.name(),
             Self::CreateBots { .. } => "bot.create",
@@ -402,6 +419,9 @@ impl StaffChange {
             Self::StartView { .. } | Self::EndView { .. } => Permission::UserImpersonate,
             Self::Payment(change) => change.permission(),
             Self::Promotion(change) => change.permission(),
+            Self::Reward(change) => change.permission(),
+            // Whatever was asked for: it is Dark Matter (ACT-007).
+            Self::DecideGrant { .. } => grants::DECIDE,
             Self::Ads(change) => change.permission(),
             Self::Shards(change) => change.permission(),
             Self::CreateBots { .. } => Permission::UniverseGenerateBots,
@@ -453,7 +473,7 @@ impl StaffChange {
             }
             Self::Payment(change) => change.is_destructive(),
             // Each changes prices or what is given away.
-            Self::Promotion(_) => true,
+            Self::Promotion(_) | Self::Reward(_) | Self::DecideGrant { .. } => true,
             Self::Ads(change) => change.is_destructive(),
             _ => false,
         }
@@ -484,6 +504,7 @@ impl StaffChange {
             | Self::Mute { user_id, .. }
             | Self::Unmute { user_id, .. }
             | Self::AdjustDarkMatter { user_id, .. }
+            | Self::Reward(GameRewardChange::Give { user_id, .. })
             | Self::StartView { user_id } => client
                 .query_opt(
                     "SELECT universe_id FROM users
@@ -657,6 +678,9 @@ impl StaffChange {
                 owned("appeal", appeal_id.to_string(), row)
             }
             Self::Promotion(change) => change.target(&**client).await,
+            Self::Reward(change) => change.target().ok_or(StaffError::NotFound),
+            // The caller asks for the target of what was asked for.
+            Self::DecideGrant { grant_id, .. } => Ok(StaffTarget::platform("grant", grant_id)),
             Self::Ads(change) => Ok(change.target()),
             Self::Shards(change) => Ok(change.target()),
             Self::CreateBots { universe_id, .. } => Ok(StaffTarget::in_universe(
@@ -779,6 +803,9 @@ impl StaffChange {
                 anticheat::decide_appeal(work, *appeal_id, *accept).await
             }
             Self::Promotion(change) => change.apply(work).await,
+            Self::Reward(change) => change.apply(work).await,
+            // `try_staff_change` has read what was asked for and calls `grants::decide`.
+            Self::DecideGrant { .. } => Err(StaffError::NotFound),
             Self::Shards(change) => change.apply(work).await,
             Self::Ads(change) => change.apply(work).await,
             Self::CreateBots {
@@ -826,7 +853,18 @@ impl Database {
         let staff_id = actor.user_id().ok_or(StaffError::SessionRequired)?;
         let change = &request.change;
         let reason = request.reason.as_deref().unwrap_or_default().trim();
-        let target = change.target(self).await?;
+        let asked = match change {
+            StaffChange::DecideGrant { grant_id, approve } => {
+                Some((*grant_id, *approve, self.asked_grant(*grant_id).await?))
+            }
+            _ => None,
+        };
+        // The second person must be allowed to do what they approve.
+        let about = asked.as_ref().map_or(change, |(_, _, asked)| &asked.change);
+        let mut target = about.target(self).await?;
+        if about.worth() == Worth::Player {
+            target = target.giving();
+        }
         let permission = match change.setting() {
             Some(setting) => self.setting_permission(setting).await?,
             None => change.permission(),
@@ -839,7 +877,7 @@ impl Database {
                 name: change.name(),
                 permission,
                 destructive: change.is_destructive(),
-                target,
+                target: target.clone(),
                 reason: Some(reason.to_string()),
             },
         )
@@ -869,9 +907,18 @@ impl Database {
                 transaction,
                 actor,
                 staff_id,
+                approved_by: None,
                 reason,
             };
-            let done = change.apply(&work).await?;
+            let done = match &asked {
+                Some((grant_id, approve, asked)) => {
+                    grants::decide(&work, *grant_id, asked, *approve).await?
+                }
+                None => match grants::admit(&work, change, &target).await? {
+                    Some(waiting) => waiting,
+                    None => change.apply(&work).await?,
+                },
+            };
             transaction
                 .execute(
                     "UPDATE staff_commands SET answer = $3
@@ -908,10 +955,14 @@ impl Database {
                     "adNetworkId",
                     "adImageId",
                     "adCampaignId",
+                    "seasonId",
                 ] {
                     if let Some(id) = done.answer.get(created) {
                         action.set_target_id(id);
                     }
+                }
+                if done.answer["waiting"] == true {
+                    action.set_name("grant.request");
                 }
                 action.set_answer(done.answer.clone());
                 action.finish(Some(done.before), Some(done.after)).await?;
@@ -985,15 +1036,13 @@ async fn tell_player(
     transaction: &Transaction<'_>,
     user_id: i32,
     event: &str,
-    title: &str,
-    message: &str,
     facts: Value,
 ) -> Result<(), StaffError> {
     notify(
         transaction,
         &NotificationInput {
             metadata: Some(json!({"event": event, "facts": facts})),
-            ..NotificationInput::new(user_id, "staff_action", title, message)
+            ..NotificationInput::of(user_id, "staff_action")
         },
     )
     .await

@@ -33,8 +33,6 @@ const TABLE_BOUNDS: GalaxyConfig = GalaxyConfig {
 };
 const MAX_ALLIANCE_TAG: usize = 10;
 const MAX_ALLIANCE_NAME: usize = 100;
-/// Planets named in the text of a notice. Its data has all of them.
-const LISTED_PLANETS: usize = 10;
 
 /// Bounds of one step. A step ends after the first of the two for planets.
 const PLANETS_PER_STEP: i64 = 200;
@@ -1023,8 +1021,7 @@ async fn tell_some(
 ) -> Result<(), UniverseMergeError> {
     let notices = transaction
         .query(
-            "SELECT (notice->>'userId')::INTEGER AS user_id, notice->>'title' AS title,
-                    notice->>'message' AS message, notice->'metadata' AS metadata
+            "SELECT (notice->>'userId')::INTEGER AS user_id, notice->'metadata' AS metadata
              FROM universe_merges,
                     jsonb_array_elements(notices) WITH ORDINALITY AS entry (notice, place)
              WHERE id = $1 AND place > notices_sent ORDER BY place LIMIT $2",
@@ -1039,12 +1036,7 @@ async fn tell_some(
             transaction,
             &NotificationInput {
                 metadata: Some(row.get("metadata")),
-                ..NotificationInput::new(
-                    row.get("user_id"),
-                    "universe_merged",
-                    row.get("title"),
-                    row.get("message"),
-                )
+                ..NotificationInput::of(row.get("user_id"), "universe_merged")
             },
         )
         .await
@@ -1612,8 +1604,8 @@ async fn holdings(
 }
 
 /// Written when the merge starts and sent after the switch.
-fn notice(user_id: i32, title: &str, message: String, metadata: Value) -> Value {
-    json!({"userId": user_id, "title": title, "message": message, "metadata": metadata})
+fn notice(user_id: i32, metadata: Value) -> Value {
+    json!({"userId": user_id, "metadata": metadata})
 }
 
 /// One notice per person who has a planet elsewhere or a renamed alliance.
@@ -1625,27 +1617,8 @@ fn notices(plan: &UniverseMergePlan) -> Vec<Value> {
     let universe = json!({"id": plan.target.id, "name": plan.target.name});
     let mut notices = Vec::new();
     for (owner_id, planets) in moved {
-        let mut list = planets
-            .iter()
-            .take(LISTED_PLANETS)
-            .map(|planet| {
-                format!(
-                    "{} moved from {} to {}",
-                    planet.planet_name, planet.from, planet.to
-                )
-            })
-            .collect::<Vec<_>>();
-        if planets.len() > LISTED_PLANETS {
-            list.push(format!("and {} more", planets.len() - LISTED_PLANETS));
-        }
         notices.push(notice(
             owner_id,
-            "Your planets moved",
-            format!(
-                "Your universe joined {}. Positions there were taken: {}.",
-                plan.target.name,
-                list.join("; ")
-            ),
             json!({"event": "planets_relocated", "universe": universe,
                    "planets": planets.iter().map(|planet| json!({
                        "id": planet.planet_id, "name": planet.planet_name,
@@ -1656,11 +1629,6 @@ fn notices(plan: &UniverseMergePlan) -> Vec<Value> {
     for change in &plan.alliance_changes {
         notices.push(notice(
             change.founder_id,
-            "Your alliance was renamed",
-            format!(
-                "Your universe joined {}, where the name was taken. {} [{}] is now {} [{}].",
-                plan.target.name, change.old_name, change.old_tag, change.new_name, change.new_tag
-            ),
             json!({"event": "alliance_renamed", "universe": universe,
                    "allianceId": change.alliance_id,
                    "oldName": change.old_name, "newName": change.new_name,

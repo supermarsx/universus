@@ -107,6 +107,20 @@ test('a notice says what happened in the language of the player', () => {
   assert.equal(told({ fromUserId: 3 }, 'private_message'), 'A player wrote to you.');
   assert.match(told({ darkMatter: 500, amount: '2.99', currency: 'USD', item: 'x' }, 'purchase_receipt'), /500.* for \$2\.99/);
   assert.equal(noticeTitle({ type: 'private_message', title: 'Title', metadata: {} }), 'New message');
+  // The server sends facts and no sentences (NOT-008): nothing may be missing without them.
+  const fresh = (metadata, type = 'fleet_returned') => ({ type, title: null, message: null, metadata });
+  const target = { kind: 'planet', galaxy: 1, system: 2, position: 3 };
+  assert.equal(noticeText(fresh({ event: 'mission_turned_back', reason: 'target_allied', target })), '[1:2:3]: the target is an ally now. Your fleet is returning.');
+  assert.equal(noticeText(fresh({ event: 'colony_refused', reason: 'position_taken', target })), '[1:2:3]: somebody has already settled there. Your fleet is returning.');
+  assert.equal(noticeText(fresh({ event: 'missiles_lost', outcome: 'target_protected', target })), '[1:2:3]: the target is protected.');
+  assert.equal(noticeText(fresh({ event: 'expedition_result', outcome: 'empty', target })), texts['gameplay.result.empty']);
+  assert.equal(noticeText(fresh({ event: 'fleet_returned', origin: target })), '[1:2:3]');
+  assert.equal(noticeText(fresh({ event: 'circular', facts: { subject: 'Meeting' } })), 'Meeting');
+  for (const event of Object.keys(texts).filter((key) => key.startsWith('social.notice.')).map((key) => key.slice('social.notice.'.length))) {
+    const [title, text] = [noticeTitle(fresh({ event })), noticeText(fresh({ event }))];
+    assert.ok(title && !/null|undefined/.test(title), `${event}: ${title}`);
+    assert.ok(typeof text === 'string' && !/null|undefined/.test(text), `${event}: ${text}`);
+  }
   // Older notices lack the facts, and unknown ones have no text.
   assert.equal(told({ event: 'war_declared' }), 'Server');
   assert.equal(told({ event: 'something_new' }), 'Server');

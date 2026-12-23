@@ -287,6 +287,7 @@ async fn in_a_browser(site_of: fn(&Stack) -> &Site) {
         ("Audrey", "auditor"),
         ("Selma", "support"),
         ("Adele", "ads_manager"),
+        ("Fiona", "finance"),
         ("Boss", "superadmin"),
     ] {
         staff.insert(

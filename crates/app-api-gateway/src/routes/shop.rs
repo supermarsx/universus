@@ -16,6 +16,9 @@ use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, not_found, service_unavailable, success, Rejection};
 
 const UNAVAILABLE: &str = "The shop is unavailable";
+/// Staff only (ACT-023).
+pub(super) const OWN_PRICE: &str =
+    "You or somebody of your household set this price, so you cannot use it";
 const PAGE: i64 = 50;
 
 pub const POLICIES: &[RouteAuthorization] = &[
@@ -95,6 +98,7 @@ pub(super) fn failed(error: PremiumShopError) -> Rejection {
                 "already_owned" => "You own this already",
                 "matrix_level_too_low" => "Your Matrix level is too low for this",
                 "level_not_reached" => "This level is not reached yet",
+                "own_price" => OWN_PRICE,
                 other if other.starts_with("code_") => code_message(other),
                 "discount_needs_a_purchase" => "Enter this code when you buy something",
                 "gift_closed" => "This gift was already answered or has expired",

@@ -215,7 +215,11 @@ async function connect(address) {
         fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}-${device}.png`), Buffer.from(data, 'base64'));
       }
     }
+    // The next click is measured in the wide page and has to land in it, so the
+    // wide page must have been drawn.
     await page.size(1440, 900);
+    check(`${name}: the page is wide again`, await page.until('innerWidth===1440'));
+    await page.js('Promise.race([new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done))),new Promise((done)=>setTimeout(done,1000))]).then(()=>true)');
   };
   /** Fills one field, whatever it held. */
   page.set = async (selector, value) => {

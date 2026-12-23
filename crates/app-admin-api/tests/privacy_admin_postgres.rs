@@ -206,6 +206,44 @@ async fn privacy_admin_requires_live_tenant_admin_and_preserves_dual_control() {
             "expectedVersion": version
         })
     };
+    // Nobody decides on their own request, whatever its state, and the log says who tried.
+    let mut own = privacy_request(1, admin_one, "admin-own-export");
+    own.request_type = PrivacyRequestType::Export;
+    own.erasure_cooling_off_seconds = None;
+    let own = database.create_privacy_request(own).await.unwrap();
+    let own_path = format!("/api/admin/privacy/requests/{}/decisions", own.id);
+    for (decision, version) in [
+        ("approve", own.version),
+        ("reject", own.version),
+        ("apply_legal_hold", own.version),
+        ("release_legal_hold", own.version + 7),
+    ] {
+        let mut body = approve(version);
+        body["decision"] = json!(decision);
+        let (status, refused) = call(
+            app.clone(),
+            Method::POST,
+            &own_path,
+            Some(&admin_one_token),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{decision}: {refused}");
+        assert_eq!(refused["code"], "privacy_own_request");
+    }
+    let row = client
+        .query_one(
+            "SELECT (SELECT COUNT(*) FROM staff_audit_log
+                     WHERE actor_user_id = $1 AND result = 'refused'
+                       AND refusal = 'privacy_own_request') AS logged,
+                    (SELECT COUNT(*) FROM privacy_admin_decisions WHERE request_id = $2) AS decided",
+            &[&admin_one, &own.id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, i64>("logged"), 4);
+    assert_eq!(row.get::<_, i64>("decided"), 0);
+
     let (status, first) = call(
         app.clone(),
         Method::POST,

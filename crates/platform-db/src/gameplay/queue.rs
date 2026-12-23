@@ -25,7 +25,6 @@ use std::time::SystemTime;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, Transaction};
 
-use super::defenses::rules_display_name;
 use super::research::complete_research;
 use super::settle::LockedPlanet;
 use super::shipyard::deliver_units;
@@ -171,14 +170,6 @@ impl Order {
     }
 
     /// The item with its level or quantity, for the player.
-    fn describe_item(&self) -> String {
-        let name = rules_display_name(&self.item);
-        match self.level {
-            Some(level) => format!("{name} level {level}"),
-            None => format!("{} x {name}", self.quantity),
-        }
-    }
-
     fn resources_between(&self, from: i64, to: i64) -> i128 {
         let sum = |units| self.cost_of(units).map(i128::from).iter().sum::<i128>();
         sum(to) - sum(from)
@@ -1257,16 +1248,10 @@ async fn drop_unpaid_building(
     )
     .await?;
     drop_later_levels(transaction, order, true).await?;
-    let message = format!(
-        "{} was not started. Missing: {missing}. It and any higher levels of it were removed from the queue. Nothing was charged for it.",
-        order.describe_item()
-    );
     store_notice(
         transaction,
         order,
         "order_failed",
-        "Construction not started",
-        &message,
         serde_json::json!({ "event": "order_not_started", "missing": lacks }),
     )
     .await
@@ -1409,31 +1394,14 @@ async fn notify_player(
     order: &Order,
     completed: bool,
 ) -> Result<(), GameplayWriteError> {
-    let what = order.describe_item();
-    let (notice_type, title, message) = match (completed, order.kind) {
-        (false, _) => (
-            "order_failed",
-            "Order failed",
-            format!("{what} could not be completed. The cost of what is missing is returned."),
-        ),
-        (true, GameplayCompletionKind::Building) => (
-            "building_complete",
-            "Construction completed",
-            format!("{what} is finished."),
-        ),
-        (true, GameplayCompletionKind::Research) => (
-            "research_complete",
-            "Research completed",
-            format!("{what} is finished."),
-        ),
-        (true, GameplayCompletionKind::Shipyard) => (
-            "shipyard_complete",
-            "Production completed",
-            format!("{what} finished."),
-        ),
+    let notice_type = match (completed, order.kind) {
+        (false, _) => "order_failed",
+        (true, GameplayCompletionKind::Building) => "building_complete",
+        (true, GameplayCompletionKind::Research) => "research_complete",
+        (true, GameplayCompletionKind::Shipyard) => "shipyard_complete",
     };
     let facts = serde_json::json!({ "event": notice_type });
-    store_notice(transaction, order, notice_type, title, &message, facts).await
+    store_notice(transaction, order, notice_type, facts).await
 }
 
 /// What the order was and where, for a text in the player's language.
@@ -1477,8 +1445,6 @@ async fn store_notice(
     transaction: &Transaction<'_>,
     order: &Order,
     notice_type: &str,
-    title: &str,
-    message: &str,
     facts: serde_json::Value,
 ) -> Result<(), GameplayWriteError> {
     let savepoint = |command: &'static str| async move {
@@ -1495,7 +1461,7 @@ async fn store_notice(
             &NotificationInput {
                 reference: Some((order.kind.table(), order.id)),
                 metadata: Some(facts),
-                ..NotificationInput::new(order.user_id, notice_type, title, message)
+                ..NotificationInput::of(order.user_id, notice_type)
             },
         )
         .await

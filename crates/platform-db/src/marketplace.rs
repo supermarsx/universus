@@ -607,8 +607,6 @@ impl Database {
             listing.id,
             "trade_offer",
             "listing_accepted",
-            "Listing accepted",
-            "Your goods are on their way, and so is the payment.",
         )
         .await?;
         let trade = read_listing(&transaction, listing.id).await?;
@@ -1080,8 +1078,6 @@ async fn end_listing(
             } else {
                 "listing_cancelled"
             },
-            "Listing ended",
-            "Your listing has ended. Goods, fee, fuel and ships are back on your planet.",
         )
         .await?;
     }
@@ -1110,14 +1106,12 @@ async fn tell_trader(
     listing_id: i64,
     kind: &str,
     event: &str,
-    title: &str,
-    message: &str,
 ) -> MarketResult<()> {
     notify(
         transaction,
         &NotificationInput {
             metadata: Some(serde_json::json!({"event": event, "listingId": listing_id})),
-            ..NotificationInput::new(user_id, kind, title, message)
+            ..NotificationInput::of(user_id, kind)
         },
     )
     .await
@@ -1204,8 +1198,6 @@ pub(crate) async fn trade_fleet_arrived(
             listing_id,
             "fleet_arrived",
             "trade_delivery_received",
-            "Trade delivery received",
-            "A trade delivery has been unloaded on your planet.",
         )
         .await
         .map_err(|error| error.to_string())?;
@@ -1213,8 +1205,6 @@ pub(crate) async fn trade_fleet_arrived(
         notify_fleet_owner(
             transaction,
             mission,
-            "Trade delivery returning",
-            "The receiver has no planet left. Your fleet is returning with its cargo.",
             "trade_delivery_returned",
             serde_json::json!({"listingId": listing_id}),
         )
@@ -1259,8 +1249,6 @@ pub(crate) async fn trade_fleet_arrived(
                     listing_id,
                     "trade_complete",
                     "trade_completed",
-                    "Trade complete",
-                    "Both deliveries of your trade have arrived.",
                 )
                 .await
                 .map_err(|error| error.to_string())?;

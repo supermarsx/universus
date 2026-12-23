@@ -669,6 +669,57 @@ mod tests {
         );
     }
 
+    /// SEC-015: whatever a mail may hold of a player, in every language: the
+    /// receiver's name, the sender's, a planet's, and any fact of a notice.
+    #[test]
+    fn no_mail_has_markup_of_a_player() {
+        const ATTACK: &str = "'\"><i data-owned>";
+        let hostile = json!({
+            "from": ATTACK, "item": ATTACK, "code": ATTACK, "reason": ATTACK, "tag": ATTACK,
+            "name": ATTACK, "event": ATTACK, "arrivesAt": 1_798_000_000_i64, "order": ATTACK,
+            "amount": ATTACK, "currency": ATTACK, "paidAt": 0,
+            "target": {"galaxy": 1, "system": 2, "position": 3},
+        });
+        let mut contents = contents();
+        for notice_type in [
+            "under_attack",
+            "private_message",
+            "achievement_unlocked",
+            "alliance_message",
+            "alliance_application",
+            "staff_action",
+            "universe_merged",
+            "unheard_of",
+        ] {
+            contents.push(DeliveryContent::Notice {
+                notice_type: notice_type.into(),
+                facts: hostile.clone(),
+                place_name: Some(ATTACK.into()),
+            });
+        }
+        contents.push(DeliveryContent::Receipt { facts: hostile });
+        let mut shown = 0;
+        for tag in LANGUAGES {
+            for content in &contents {
+                let Ok(mail) = write_email(
+                    &delivery(tag, ATTACK, content.clone()),
+                    ("shard-1", 9),
+                    SITE,
+                    &key(),
+                ) else {
+                    // A receipt that makes no sense is not sent at all.
+                    assert!(matches!(content, DeliveryContent::Receipt { .. }));
+                    continue;
+                };
+                assert!(!mail.html.contains("<i"), "{tag}: {}", *mail.html);
+                assert!(!mail.subject.contains(['\r', '\n']));
+                shown += mail.html.matches("&lt;i data-owned&gt;").count();
+            }
+        }
+        // At least the greeting of every mail shows the name as text.
+        assert!(shown >= LANGUAGES.len() * (contents.len() - 1), "{shown}");
+    }
+
     #[test]
     fn times_are_civil_dates() {
         assert_eq!(format_time(0), "1970-01-01 00:00 UTC");

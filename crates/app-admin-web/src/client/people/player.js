@@ -262,7 +262,12 @@
         ], tab)}</section>`;
       wireTabs($('[role="tablist"]', root), (chosen) => { tab = chosen.dataset.tab; });
       const site = (pressed) => (pressed.dataset.value === 'moon' ? row.moons : row.planets).find((item) => String(item.id) === pressed.dataset.id);
-      const after = async (changed, text) => { if (changed) { done(text); await load(); } };
+      const after = async (changed, text) => {
+        if (!changed) return;
+        if (changed.waiting === true) notify({ tone: 'warn', text: t('shell.grant_waiting') });
+        else done(text);
+        await load();
+      };
       wireActions(root, {
         view: () => viewGame(row),
         warn: async () => after(await warnPlayer(row), t('people.warn.done')),

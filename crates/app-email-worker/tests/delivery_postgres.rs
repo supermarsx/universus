@@ -1050,7 +1050,9 @@ async fn an_unverified_player_is_warned_once_before_the_limit() {
         let rows = site
             .sql
             .query(
-                "SELECT message FROM notifications AS entry
+                "SELECT to_char(to_timestamp((metadata->>'dueAt')::BIGINT) AT TIME ZONE 'UTC',
+                                'YYYY-MM-DD HH24:MI') || ' UTC', metadata->>'event'
+                 FROM notifications AS entry
                  JOIN notification_types AS types ON types.id = entry.notification_type_id
                  WHERE user_id = $1 AND type_name = 'verification_reminder'",
                 &[id],
@@ -1059,7 +1061,8 @@ async fn an_unverified_player_is_warned_once_before_the_limit() {
             .unwrap();
         notices.push(rows.len());
         if *id == ids[0] {
-            assert!(rows[0].get::<_, String>(0).contains(&due));
+            assert_eq!(rows[0].get::<_, String>(0), due);
+            assert_eq!(rows[0].get::<_, String>(1), "verification_reminder");
         }
     }
     assert_eq!(notices, [1, 0, 0, 0, 1]);

@@ -83,6 +83,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **SEC-012** [PLAN] PostgreSQL, Redis, RabbitMQ and monitoring listen only on the internal network or the local machine. A service listens on 127.0.0.1, with its port for metrics too, unless `LISTEN_ADDRESS` names another address; the images set 0.0.0.0. Nothing that tests start listens on more than 127.0.0.1. (The last two sentences are `NEW`.)
 - **SEC-013** [PLAN] Containers run without root rights, with pinned images and memory limits. A service has a read-only file system, no special rights and 512 MB. (The last sentence is `NEW`.)
 - **SEC-014** [OLD, NEW] Dependencies are checked for known faults in CI.
+- **SEC-015** [NEW] What a player writes is shown as text on both sites and in mails, whatever it holds: names, alliance texts, messages, chat, reports, appeals and notes on a case. The pages do not rely on the rules for names.
 
 ## 6. Workers
 

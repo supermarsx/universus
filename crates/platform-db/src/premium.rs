@@ -1134,7 +1134,6 @@ async fn send_gift(
     tell(
         transaction,
         recipient,
-        "You received a gift",
         json!({"giftId": gift, "item": item.code, "event": "gift_received"}),
     )
     .await?;
@@ -1178,10 +1177,6 @@ async fn close_gift(
     tell(
         transaction,
         sender,
-        match state {
-            "accepted" => "Your gift was accepted",
-            _ => "Your gift came back, and its price was returned",
-        },
         json!({
             "giftId": gift_id,
             "item": gift.get::<_, String>("item_code"),
@@ -1194,12 +1189,11 @@ async fn close_gift(
 pub(crate) async fn tell(
     transaction: &Transaction<'_>,
     user_id: i32,
-    title: &str,
     metadata: Value,
 ) -> Result<(), PremiumShopError> {
     let input = NotificationInput {
         metadata: Some(metadata),
-        ..NotificationInput::new(user_id, "purchase_notice", title, title)
+        ..NotificationInput::of(user_id, "purchase_notice")
     };
     notify(transaction, &input).await?;
     Ok(())

@@ -84,9 +84,7 @@ impl Database {
                           AND privacy_erased_at IS NULL
                           AND NOT EXISTS (SELECT 1 FROM bot_profiles WHERE user_id = users.id)
                         ORDER BY verification_due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-                     RETURNING id, unix_seconds(verification_due_at) AS due_at,
-                               to_char(verification_due_at AT TIME ZONE 'UTC',
-                                       'YYYY-MM-DD HH24:MI') || ' UTC' AS due",
+                     RETURNING id, unix_seconds(verification_due_at) AS due_at",
                     &[&days],
                 )
                 .await
@@ -95,19 +93,9 @@ impl Database {
                 break;
             };
             let (user_id, due_at): (i32, i64) = (account.get("id"), account.get("due_at"));
-            let message = format!(
-                "Confirm your email address by {}. After that you cannot play until you confirm \
-                 it. Under Account, Email address, you can ask for a new link.",
-                account.get::<_, &str>("due")
-            );
             let notice = NotificationInput {
-                metadata: Some(json!({ "dueAt": due_at })),
-                ..NotificationInput::new(
-                    user_id,
-                    "verification_reminder",
-                    "Confirm your email address",
-                    &message,
-                )
+                metadata: Some(json!({ "event": "verification_reminder", "dueAt": due_at })),
+                ..NotificationInput::of(user_id, "verification_reminder")
             };
             notify(&transaction, &notice)
                 .await

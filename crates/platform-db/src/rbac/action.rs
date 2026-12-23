@@ -23,6 +23,7 @@ const AT_ONCE: &[&str] = &["chat.search", "case.assign", "case.note", "fleet.ret
 const NEVER_BY_TOKEN: &[Permission] = &[
     Permission::AdminManage,
     Permission::SecurityManage,
+    Permission::PaymentsPrices,
     Permission::PaymentsRefund,
     Permission::UserImpersonate,
     Permission::McpApprove,
@@ -457,9 +458,26 @@ pub struct StaffTarget {
     /// The universe for the audit entry, if the one above is on another shard.
     /// Such an entry would be in the way when that universe moves here.
     pub(super) recorded_in: Option<i64>,
+    /// The player gets something of value, so the household counts as well.
+    pub(super) gets_something: bool,
 }
 
 impl StaffTarget {
+    pub(crate) fn giving(self) -> Self {
+        Self {
+            gets_something: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn universe_id(&self) -> Option<i64> {
+        self.universe_id
+    }
+
+    pub(crate) fn player_id(&self) -> Option<i32> {
+        self.player_id
+    }
+
     pub(crate) fn recorded_in(self, universe_id: Option<i64>) -> Self {
         Self {
             recorded_in: universe_id,
@@ -474,6 +492,7 @@ impl StaffTarget {
             universe_id: Some(universe_id),
             player_id: Some(user_id),
             recorded_in: None,
+            gets_something: false,
         }
     }
 
@@ -491,6 +510,7 @@ impl StaffTarget {
             universe_id: Some(universe_id),
             player_id: owner,
             recorded_in: None,
+            gets_something: false,
         }
     }
 
@@ -502,6 +522,7 @@ impl StaffTarget {
             universe_id: None,
             player_id: None,
             recorded_in: None,
+            gets_something: false,
         }
     }
 }
@@ -850,6 +871,9 @@ impl<'a> StaffAction<'a> {
         if player_id == user_id {
             return Err(StaffError::OwnAccount);
         }
+        if self.spec.target.gets_something && self.shares_household(user_id, player_id).await? {
+            return Err(StaffError::OwnHousehold);
+        }
         // Roles have their own rule: nobody gives or takes what they do not hold.
         if self.spec.target.kind == STAFF_KIND {
             return Ok(());
@@ -867,6 +891,33 @@ impl<'a> StaffAction<'a> {
         } else {
             Err(StaffError::Outranked)
         }
+    }
+
+    /// `user_id` is the one who acts or the one who approves.
+    async fn shares_household(&self, user_id: i32, player_id: i32) -> Result<bool, StaffError> {
+        let home = [Some(self.actor), self.actor.second_person()]
+            .into_iter()
+            .flatten()
+            .find(|person| person.user_id() == Some(user_id))
+            .and_then(StaffActor::home);
+        let email: Option<String> = match home {
+            Some(home) => home
+                .pool
+                .get()
+                .await?
+                .query_opt("SELECT email::TEXT FROM users WHERE id = $1", &[&user_id])
+                .await?
+                .and_then(|row| row.get(0)),
+            None => None,
+        };
+        Ok(self
+            .transaction
+            .query_one(
+                "SELECT same_household($1, $2, $3)",
+                &[&user_id, &player_id, &email],
+            )
+            .await?
+            .get(0))
     }
 
     /// Whether this person holds another right as well where the target is.
@@ -944,7 +995,11 @@ impl<'a> StaffAction<'a> {
             return Err(lost(StaffError::PermissionDenied));
         }
         match self.check_rank(user_id).await {
-            Err(refusal @ (StaffError::OwnAccount | StaffError::Outranked)) => Err(lost(refusal)),
+            Err(
+                refusal @ (StaffError::OwnAccount
+                | StaffError::OwnHousehold
+                | StaffError::Outranked),
+            ) => Err(lost(refusal)),
             result => result,
         }
     }
@@ -1090,6 +1145,11 @@ impl<'a> StaffAction<'a> {
     /// Names the target once it is known, for example a row just created.
     pub fn set_target_id(&mut self, id: impl ToString) {
         self.spec.target.id = id.to_string();
+    }
+
+    /// For the entry, if something else came of it than was asked for.
+    pub(crate) fn set_name(&mut self, name: &'static str) {
+        self.spec.name = name;
     }
 
     /// What an approved request answers, for the person who asked.

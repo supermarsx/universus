@@ -278,7 +278,8 @@ async fn a_worker_may_die_at_any_step() {
     }
     let sent = client
         .query_one(
-            "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM notifications WHERE title = 'Your planets moved'",
+            "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM notifications
+             WHERE metadata->>'event' = 'planets_relocated'",
             &[],
         )
         .await

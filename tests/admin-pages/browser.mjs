@@ -186,7 +186,11 @@ async function connect(address, isRoot = false) {
         fs.writeFileSync(path.join(SHOTS, `${`${MODE.split(' ')[0]}-${name}`.replaceAll(' ', '-')}-${device}.png`), Buffer.from(data, 'base64'));
       }
     }
+    // The next click is measured in the wide page and has to land in it, so the
+    // wide page must have been drawn.
     await page.size(1440, 900);
+    check(`${name}: the page is wide again`, await page.until('innerWidth===1440'));
+    await js('Promise.race([new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done))),new Promise((done)=>setTimeout(done,1000))]).then(()=>true)');
   };
   page.close = () => cdp('Page.close');
   await page.size(1440, 900);
@@ -207,7 +211,7 @@ function hands(page) {
     dialog: () => page.js("document.querySelector('dialog[open]')?.innerText||''"),
     /** Sends the dialog. A proof that has become too old is given again. */
     async send() {
-      await page.click('dialog[open] form [type="submit"]');
+      await page.click('dialog[open] form:not([hidden]) [type="submit"]');
       const over = "!document.querySelector('dialog[open]')||!!document.querySelector('#step-up-title')||!!document.querySelector('dialog[open] .form-feedback.is-error')";
       await page.until(over);
       if (await p.has('#step-up-title')) {
@@ -562,6 +566,50 @@ scene('erasure', async () => {
   check('two approve an erasure', ['approved', 'queued', 'processing', 'completed'].includes(await state()), [await state(), await two.text()]);
   await two.open(`/privacy?request=${request}`);
   await two.look('privacy request');
+});
+
+// ACT-020, ACT-021
+scene('dark matter from staff', async () => {
+  const balance = () => sql(`SELECT COALESCE(SUM(amount), 0) FROM dark_matter_ledger WHERE user_id = ${id.Emil}`).then(number);
+  const before = await balance();
+  const boss = await as('Boss');
+  const give = async (amount) => {
+    await boss.open(`/players?id=${id.Emil}`);
+    await boss.act('dark-matter');
+    await boss.write('amount', String(amount));
+    await boss.write('reason', 'Lost in a fault');
+    await boss.send();
+  };
+  await give(400);
+  check('a small amount is given at once', await balance() === before + 400, [await balance(), await boss.text()]);
+  await give(15000);
+  check('a large one says that it waits', await boss.says('It happens once somebody else approves it'), await boss.text());
+  check('and nothing is given yet', await balance() === before + 400);
+  await boss.open('/payments?tab=given');
+  check('who asked sees it and cannot approve it', await boss.says('Somebody else has to decide on your request.') && !await boss.has('[data-act="approve"]'), await boss.text());
+  await boss.look('dark matter given');
+
+  const finance = await as('Fiona');
+  await finance.open('');
+  check('the overview tells the second person', await finance.has('a[href$="/payments?tab=given"]'), await finance.text());
+  await finance.open('/payments?tab=given');
+  await finance.act('approve');
+  await finance.write('reason', 'I looked at the fault');
+  await finance.look('dark matter approve');
+  await finance.send();
+  check('the second person approves', await finance.says('Approved') && !await finance.has('[data-act="approve"]'), await finance.text());
+  check('and then it is given', await balance() === before + 15400, await balance());
+  check('finance may change prices', (await finance.open('/payments?tab=packs'), await finance.has('[data-act="pack"]')), await finance.text());
+
+  // The own account
+  await boss.open(`/players?id=${PEOPLE.Boss.id}`);
+  check('nobody gives anything to themselves', !await boss.has('[data-act="dark-matter"]'));
+  const own = await boss.call('POST', `users/${PEOPLE.Boss.id}/dark-matter`, { ...command(), amount: 5 });
+  check('nor by a direct request', own.status === 403 && own.answer.code === 'own_account', own);
+  const gm = await as('Gamma');
+  await gm.open('/players');
+  const price = await gm.call('PUT', 'payments/packs/dm-500', { ...command(), prices: { USD: 1 } });
+  check('a game master changes no price', price.status === 403, price);
 });
 
 scene('repairs', async () => {

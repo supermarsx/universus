@@ -441,7 +441,7 @@
     }
     const answer = await openEditor(options);
     if (!answer) return null;
-    notify({ tone: 'good', text: saved });
+    notify(answer.waiting === true ? { tone: 'warn', text: t('shell.grant_waiting') } : { tone: 'good', text: saved });
     if (options.reload) await options.reload(answer);
     return answer;
   }

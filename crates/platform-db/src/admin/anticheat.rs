@@ -225,17 +225,15 @@ pub(super) async fn decide_appeal(
             &[&appeal_id, &status, &work.staff_id, &work.reason],
         )
         .await?;
-    let (event, title) = if accept {
-        ("appeal_accepted", "Your appeal was accepted")
+    let event = if accept {
+        "appeal_accepted"
     } else {
-        ("appeal_rejected", "Your appeal was rejected")
+        "appeal_rejected"
     };
     tell_player(
         work.transaction,
         user_id,
         event,
-        title,
-        &format!("Reason: {}", work.reason),
         json!({"banId": ban_id, "reason": work.reason}),
     )
     .await?;

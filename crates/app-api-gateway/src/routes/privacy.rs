@@ -1387,9 +1387,10 @@ fn canonical_request_ip(peer: Option<SocketAddr>, _headers: &HeaderMap) -> Optio
 fn repository_error(error: PrivacyError) -> Response {
     match error {
         PrivacyError::InvalidInput(_) => invalid_payload(),
-        PrivacyError::NotFound | PrivacyError::Forbidden | PrivacyError::DeliveryDenied => {
-            not_found()
-        }
+        PrivacyError::NotFound
+        | PrivacyError::Forbidden
+        | PrivacyError::OwnRequest
+        | PrivacyError::DeliveryDenied => not_found(),
         PrivacyError::Conflict(
             "privacy request version changed"
             | "consent version changed"

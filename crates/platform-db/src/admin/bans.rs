@@ -239,8 +239,6 @@ async fn store_ban(
         transaction,
         user_id,
         "account_banned",
-        "Your account is banned",
-        &format!("Reason: {}", notice.reason),
         json!({"reason": notice.reason, "endsAtUnix": notice.ends_at_unix}),
     )
     .await?;
@@ -295,15 +293,7 @@ pub(super) async fn unban(work: &Work<'_>, user_id: i32) -> Result<Done, StaffEr
         None,
     )
     .await?;
-    tell_player(
-        work.transaction,
-        user_id,
-        "account_unbanned",
-        "Your ban was lifted",
-        "You can play again.",
-        json!({}),
-    )
-    .await?;
+    tell_player(work.transaction, user_id, "account_unbanned", json!({})).await?;
     Ok(Done::new(before, json!({"banned": false})))
 }
 

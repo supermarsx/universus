@@ -278,8 +278,6 @@ impl Database {
             Notice {
                 user_id: guest,
                 kind: "fleet_arrived",
-                title: "Your fleet was supplied",
-                message: "An ally gave your holding fleet deuterium for a longer stay.",
                 priority: 2,
                 subject: NoticeSubject::Fleet(fleet_id),
                 metadata: serde_json::json!({
