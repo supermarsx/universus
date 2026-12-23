@@ -1632,7 +1632,20 @@ async fn a_single_database_becomes_the_first_of_two_shards() {
     };
     let early = several.register("Old7", UNIVERSES[1]).await;
     assert_eq!(early.status, StatusCode::SERVICE_UNAVAILABLE);
-    maintain(&router).await;
+    // A round of maintenance waits for another instance that is at it, instead of
+    // leaving accounts out.
+    let elsewhere = several.dbs[0].client().await;
+    elsewhere
+        .batch_execute(
+            "BEGIN; SELECT pg_advisory_xact_lock(
+                hashtextextended('universus:directory-sync:shard-1', 0))",
+        )
+        .await
+        .unwrap();
+    tokio::join!(maintain(&router), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        elsewhere.batch_execute("COMMIT").await.unwrap();
+    });
     for name in ["old7", "OLD1200", "single"] {
         let refused = several
             .register_as(name, &format!("new-{name}@example.test"), UNIVERSES[1])

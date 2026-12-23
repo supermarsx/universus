@@ -419,11 +419,16 @@ impl ShardRouter {
         }
     }
 
-    /// One round of maintenance for one shard.
+    /// One round of maintenance for one shard. If another instance is entering
+    /// accounts, this waits for it, so afterwards all that were there are entered.
     pub async fn maintain_shard(&self, shard: &Arc<Shard>) -> DirectoryResult<()> {
+        self.maintain_once(shard, true).await
+    }
+
+    async fn maintain_once(&self, shard: &Arc<Shard>, wait: bool) -> DirectoryResult<()> {
         self.prepare(shard).await?;
         self.reload_placements().await?;
-        self.sync_shard(shard).await?;
+        self.sync_accounts(shard, wait).await?;
         self.settle_reservations(shard).await?;
         self.forget_erased_names(shard).await
     }
@@ -1231,11 +1236,16 @@ impl ShardRouter {
         .await
     }
 
-    /// Brings the entries of changed, new and removed accounts up to date.
+    /// Brings the entries of changed, new and removed accounts up to date, unless
+    /// another instance is doing that right now.
     pub async fn sync_shard(&self, shard: &Arc<Shard>) -> DirectoryResult<()> {
+        self.sync_accounts(shard, false).await
+    }
+
+    async fn sync_accounts(&self, shard: &Arc<Shard>, wait: bool) -> DirectoryResult<()> {
         self.ready(shard).await?;
         loop {
-            let more = within(SYNC_TIMEOUT, self.sync_batch(shard)).await;
+            let more = within(SYNC_TIMEOUT, self.sync_batch(shard, wait)).await;
             match more {
                 Ok(true) => {}
                 Ok(false) => return Ok(()),
@@ -1249,9 +1259,20 @@ impl ShardRouter {
 
     /// The lock makes one instance at a time read accounts and write entries,
     /// so an older reading can never overwrite a newer one.
-    async fn sync_batch(&self, shard: &Shard) -> DirectoryResult<bool> {
+    async fn sync_batch(&self, shard: &Shard, wait: bool) -> DirectoryResult<bool> {
         let mut client = self.inner.directory.pool.get().await.map_err(fault)?;
         let mut transaction = client.transaction().await.map_err(fault)?;
+        if wait {
+            transaction
+                .execute(
+                    "SELECT pg_advisory_xact_lock(
+                        hashtextextended('universus:directory-sync:' || $1::TEXT, 0))",
+                    &[&shard.shard_id],
+                )
+                .await
+                .map_err(fault)?;
+        }
+        // A transaction gets a lock that it already holds.
         let locked: bool = transaction
             .query_one(
                 "SELECT pg_try_advisory_xact_lock(
@@ -1766,7 +1787,8 @@ async fn maintain(router: Weak<Inner>, index: usize) {
         };
         let router = ShardRouter { inner };
         let shard = router.shards()[index].clone();
-        match router.maintain_shard(&shard).await {
+        // While another instance enters accounts there is nothing to do here.
+        match router.maintain_once(&shard, false).await {
             Ok(()) => failing = false,
             Err(error) if !failing => {
                 failing = true;

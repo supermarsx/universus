@@ -3,7 +3,7 @@
 //! `service_role_rights.txt` names them all. A new table, or another right on an
 //! old one, fails here until somebody has decided about it and written it down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use platform_testkit::TestDatabase;
 use tokio_postgres::error::SqlState;
@@ -141,6 +141,75 @@ async fn an_existing_database_takes_the_right_away() {
     assert_eq!(rights(&owner).await[MIGRATIONS], "S");
     let found = differences(&rights(&owner).await, &expected());
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Everybody's rights on everything, as the database has written them down.
+async fn all_rights(client: &Client) -> BTreeSet<String> {
+    client
+        .query(
+            "SELECT format('%s: %s may %s%s', thing.name,
+                 CASE given.grantee WHEN 0 THEN 'everybody' ELSE given.grantee::REGROLE::TEXT END,
+                 given.privilege_type, CASE WHEN given.is_grantable THEN ' and pass it on' END) AS line
+             FROM (
+                 SELECT 'function ' || oid::REGPROCEDURE::TEXT AS name,
+                        COALESCE(proacl, acldefault('f', proowner)) AS acl
+                 FROM pg_proc WHERE pronamespace = 'public'::REGNAMESPACE
+                 UNION ALL
+                 SELECT 'relation ' || relname, COALESCE(relacl,
+                        acldefault(CASE relkind WHEN 'S' THEN 's' ELSE 'r' END::\"char\", relowner))
+                 FROM pg_class WHERE relnamespace = 'public'::REGNAMESPACE
+                   AND relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+                 UNION ALL
+                 SELECT 'column ' || pg_class.relname || '.' || attname, attacl
+                 FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
+                 WHERE relnamespace = 'public'::REGNAMESPACE AND attacl IS NOT NULL
+                 UNION ALL
+                 SELECT 'schema public', nspacl FROM pg_namespace WHERE nspname = 'public'
+                 UNION ALL
+                 SELECT 'new ones of kind ' || defaclobjtype::TEXT, defaclacl FROM pg_default_acl
+             ) AS thing, aclexplode(thing.acl) AS given",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("line"))
+        .collect()
+}
+
+/// Databases of before the role had step 222 already, but none of 140 to 221, so
+/// step 157 found functions there that it does not find in a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rights_do_not_depend_on_the_history_of_a_database() {
+    let fresh = TestDatabase::create().await;
+    let old = TestDatabase::create_empty().await;
+    old.migrate_through(139).await;
+    let owner = old.client().await;
+    owner
+        .batch_execute(include_str!(
+            "../../../database/sql/steps/222_production_history_and_payment_at_start.sql"
+        ))
+        .await
+        .unwrap();
+    let named = "SELECT COUNT(*) FROM pg_proc, aclexplode(proacl) AS given
+                 WHERE proname = 'record_universe_speed'
+                   AND given.grantee = 'universus_app'::REGROLE";
+    old.migrate_through(287).await;
+    let additional: i64 = owner.query_one(named, &[]).await.unwrap().get(0);
+    assert_eq!(additional, 1, "the history that this is about");
+    old.migrate().await;
+
+    let (new, upgraded) = (
+        all_rights(&fresh.client().await).await,
+        all_rights(&owner).await,
+    );
+    let more: Vec<_> = upgraded.difference(&new).collect();
+    let fewer: Vec<_> = new.difference(&upgraded).collect();
+    assert!(
+        more.is_empty() && fewer.is_empty(),
+        "{more:#?}\n{fewer:#?}"
+    );
+    assert!(new.len() > 5_000);
 }
 
 /// The one way for old records, and it does not open the tables (RET-001).
