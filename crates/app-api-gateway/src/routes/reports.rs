@@ -1,19 +1,19 @@
 //! Combat and espionage reports. Someone else's report answers 404, like one
-//! that does not exist.
+//! that does not exist, unless somebody who fought shows it to the alliance.
 
 use axum::extract::{Path, Query};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{delete, get, put};
 use axum::{Extension, Router};
 use platform_db::{
     CombatReportParticipant, CombatReportRow, CombatReportSide, CombatReportSummaryRow, Database,
-    EspionageReportRow,
+    EspionageReportRow, ReportSharing, ShareOutcome,
 };
 use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::response::{bad_request, not_found, service_unavailable, success};
+use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 const DEFAULT_PAGE: i64 = 25;
 
@@ -26,7 +26,18 @@ struct PageQuery {
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/reports/combat", ActorPolicy::Player),
+    rule!("GET", "/api/reports/combat/shared", ActorPolicy::Player),
     rule!("GET", "/api/reports/combat/:report_id", ActorPolicy::Player),
+    rule!(
+        "PUT",
+        "/api/reports/combat/:report_id/share",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "DELETE",
+        "/api/reports/combat/:report_id/share",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/reports/espionage", ActorPolicy::Player),
     rule!(
         "GET",
@@ -38,7 +49,13 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/reports/combat", get(list_combat_handler))
+        .route("/api/reports/combat/shared", get(list_shared_handler))
         .route("/api/reports/combat/:report_id", get(get_combat_handler))
+        .route("/api/reports/combat/:report_id/share", put(share_handler))
+        .route(
+            "/api/reports/combat/:report_id/share",
+            delete(stop_sharing_handler),
+        )
         .route("/api/reports/espionage", get(list_espionage_handler))
         .route(
             "/api/reports/espionage/:report_id",
@@ -88,6 +105,80 @@ async fn get_combat_handler(
     {
         Ok(Some(report)) => success(combat_payload(&report)),
         Ok(None) => not_found("Report not found"),
+        Err(error) => failed(&error),
+    }
+}
+
+/// What members show to the alliance of the player (CMB-018).
+async fn list_shared_handler(
+    AuthUser(user): AuthUser,
+    Query(page): Query<PageQuery>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    match database
+        .shared_combat_reports_for_user(
+            &user.user_id,
+            universe_id,
+            page.before,
+            page.limit.unwrap_or(DEFAULT_PAGE),
+        )
+        .await
+    {
+        Ok(reports) => success(
+            reports
+                .iter()
+                .map(|report| {
+                    let mut payload = combat_summary(&report.summary);
+                    payload["sharedBy"] = report.shared_by.as_str().into();
+                    payload
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Err(error) => failed(&error),
+    }
+}
+
+async fn share_handler(
+    AuthUser(user): AuthUser,
+    Path(report_id): Path<String>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let (Ok(user_id), Ok(report_id)) = (user.user_id.parse(), report_id.parse()) else {
+        return not_found("Report not found");
+    };
+    match database.share_combat_report(user_id, report_id).await {
+        Ok(ShareOutcome::Done) => success(serde_json::json!({ "shared": true })),
+        Ok(ShareOutcome::NotFound) => not_found("Report not found"),
+        Ok(ShareOutcome::NoAlliance) => conflict("You are not in an alliance"),
+        Err(error) => failed(&error),
+    }
+}
+
+async fn stop_sharing_handler(
+    AuthUser(user): AuthUser,
+    Path(report_id): Path<String>,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let (Ok(user_id), Ok(report_id)) = (user.user_id.parse(), report_id.parse()) else {
+        return not_found("Report not found");
+    };
+    match database
+        .stop_sharing_combat_report(user_id, report_id)
+        .await
+    {
+        Ok(()) => success(serde_json::json!({ "shared": false })),
         Err(error) => failed(&error),
     }
 }
@@ -173,6 +264,15 @@ fn combat_payload(report: &CombatReportRow) -> serde_json::Value {
     payload["defensesRebuilt"] = serde_json::json!(report.defense_rebuilt);
     payload["moonCreation"] = serde_json::json!(report.moon_creation);
     payload["moonDestruction"] = serde_json::json!(report.moon_destruction);
+    match &report.sharing {
+        ReportSharing::By(member) => payload["sharedBy"] = member.as_str().into(),
+        ReportSharing::Own {
+            in_alliance,
+            shared,
+        } => {
+            payload["sharing"] = serde_json::json!({ "inAlliance": in_alliance, "shared": shared })
+        }
+    }
     payload
 }
 

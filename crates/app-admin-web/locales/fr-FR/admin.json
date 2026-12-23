@@ -148,6 +148,7 @@
   "admin.gone.title": "Cette adresse ne fonctionne plus",
   "admin.gone.text": "Le site d’administration a une nouvelle adresse et tout le monde a été déconnecté. L’exploitant peut la consulter sur le serveur.",
   "shell.nav.main": "Administration",
+  "shell.session.continue": "Rester connecté",
   "shell.error.gateway_timeout": "Le serveur a mis trop de temps à répondre. Réessayez.",
   "shell.error.gateway_unavailable": "Le serveur est injoignable pour le moment. Réessayez dans un instant.",
   "shell.error.timeout_change": "Le serveur a mis trop de temps à répondre. La modification a peut-être quand même été faite\u00a0: vérifiez avant de recommencer.",

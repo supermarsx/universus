@@ -134,12 +134,27 @@ impl IssuedTokens {
         })
     }
 
-    fn cookies(&self, secure: bool) -> [String; 2] {
+    fn cookies(&self, secure: bool) -> [String; 3] {
         [
             cookie(ACCESS_COOKIE, &self.access, self.max_age, secure),
             cookie(REFRESH_COOKIE, &self.refresh, self.max_age, secure),
+            end_cookie(self.max_age, secure),
         ]
     }
+}
+
+/// When the session ends, in seconds since 1970. Scripts read it to warn the
+/// player in time (A11-012), so it is the one cookie of the session they may
+/// see. It decides nothing.
+const END_COOKIE: &str = "universus_session_ends";
+
+fn end_cookie(max_age: i64, secure: bool) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let end = if max_age > 0 { now + max_age } else { 0 };
+    cookie(END_COOKIE, &end.to_string(), max_age, secure).replace("; HttpOnly", "")
 }
 
 pub(crate) fn cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String {
@@ -162,8 +177,12 @@ pub(crate) fn session_cookies_for_response(
         .unwrap_or_default()
 }
 
-pub(crate) fn expired_session_cookies(secure: bool) -> [String; 2] {
-    [ACCESS_COOKIE, REFRESH_COOKIE].map(|name| cookie(name, "", 0, secure))
+pub(crate) fn expired_session_cookies(secure: bool) -> [String; 3] {
+    [
+        cookie(ACCESS_COOKIE, "", 0, secure),
+        cookie(REFRESH_COOKIE, "", 0, secure),
+        end_cookie(0, secure),
+    ]
 }
 
 pub(crate) fn add_cookies(response: &mut Response, cookies: impl IntoIterator<Item = String>) {
@@ -502,10 +521,17 @@ mod tests {
             ISSUED_BODY.as_bytes(),
             true,
         );
-        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies.len(), 3);
         assert!(cookies[0].starts_with("universus_token=signed.jwt.token;"));
         assert!(cookies[1].starts_with("universus_refresh=refresh_token;"));
-        for cookie in &cookies {
+        // A11-012: scripts read the end, and nothing but the end.
+        let (name, end) = cookies[2].split_once('=').unwrap();
+        assert_eq!(name, "universus_session_ends");
+        let end: u64 = end.split(';').next().unwrap().parse().unwrap();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        assert!((now + 7_190..=now + 7_200).contains(&end));
+        assert!(!cookies[2].contains("HttpOnly") && cookies[2].contains("Max-Age=7200; Secure"));
+        for cookie in &cookies[..2] {
             for attribute in [
                 "HttpOnly",
                 "SameSite=Lax",
@@ -570,7 +596,9 @@ mod tests {
         let cookies = session_cookies_for_response("api/auth/logout", &headers, b"{}", false);
         assert!(cookies[0].starts_with("universus_token=;"));
         assert!(cookies[1].starts_with("universus_refresh=;"));
-        for cookie in &cookies {
+        assert!(cookies[2].starts_with("universus_session_ends=0;"));
+        assert!(cookies[2].contains("Max-Age=0"));
+        for cookie in &cookies[..2] {
             for attribute in ["HttpOnly", "SameSite=Lax", "Max-Age=0"] {
                 assert!(cookie.contains(attribute), "{cookie}");
             }
@@ -736,7 +764,16 @@ mod tests {
                 let response = open(&offline, path, cookies).await;
                 let (parts, body) = response.into_parts();
                 let body = hyper::body::to_bytes(body).await.unwrap();
-                let page = String::from_utf8_lossy(&body).replace(path, "");
+                let mut page = String::from_utf8_lossy(&body).replace(path, "");
+                // The time of the answer is all that may differ.
+                for (before, after) in [
+                    (r#"name="server-time" content=""#, "\""),
+                    ("<time data-server-clock>", "</time>"),
+                ] {
+                    let from = page.find(before).expect("a time") + before.len();
+                    let to = from + page[from..].find(after).unwrap();
+                    page.replace_range(from..to, "");
+                }
                 let mut headers = parts.headers;
                 headers.remove("content-length");
                 answers.push((parts.status, headers, page));

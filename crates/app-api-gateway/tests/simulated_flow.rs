@@ -116,29 +116,6 @@ async fn simulated_player_flow_respects_durable_gameplay_boundary() {
     assert_eq!(build_body["success"], false);
     assert_eq!(build_body["error"], "Gameplay repository is unavailable");
 
-    let movement_payload = json!({
-        "origin": { "galaxy": 1, "system": 1, "position": 1 },
-        "target": { "galaxy": 1, "system": 2, "position": 1 },
-        "ships": { "lightFighter": 5 }
-    });
-
-    let movement_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/fleet/helpers/movement")
-                .header(header::AUTHORIZATION, format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(movement_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(movement_response.status(), StatusCode::OK);
-    let movement_body = json_body(movement_response).await;
-    assert_eq!(movement_body["data"]["distance"], 2795);
-
     let send_response = app
         .clone()
         .oneshot(

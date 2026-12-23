@@ -4,7 +4,7 @@
 use axum::extract::{Path, Query};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
 use platform_db::{
     Database, FleetWriteError, MissileAttackRow, MissileLaunchInput, MissileReportRow,
 };
@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::order_body::OrderBody;
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 const DEFAULT_PAGE: i64 = 25;
@@ -81,7 +82,7 @@ async fn in_flight_handler(
 async fn preview_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
-    Json(request): Json<MissileRequest>,
+    OrderBody(request): OrderBody<MissileRequest>,
 ) -> Response {
     let Some(database) = database else {
         return unavailable();
@@ -108,7 +109,7 @@ async fn preview_handler(
 async fn launch_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
-    Json(request): Json<MissileRequest>,
+    OrderBody(request): OrderBody<MissileRequest>,
 ) -> Response {
     let Some(database) = database else {
         return unavailable();

@@ -89,6 +89,7 @@
   "mail.notice.trade_complete.text": "A trade is finished.",
   "mail.notice.achievement_unlocked.subject": "Achievement unlocked",
   "mail.notice.achievement_unlocked.text": "You unlocked an achievement.",
+  "mail.notice.achievement_unlocked.detail": "You unlocked the achievement “{name}”.",
   "mail.notice.system_announcement.subject": "Announcement",
   "mail.notice.system_announcement.text": "There is a new announcement about the game.",
   "mail.notice.universe_merged.subject": "Universes were merged",

@@ -417,6 +417,8 @@ services:
       CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
       # The privacy page tells how long erased people are still in the backups.
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      # Where players report a barrier. Every page links to it.
+      ACCESSIBILITY_EMAIL: ${ACCESSIBILITY_EMAIL:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
     ports:

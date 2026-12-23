@@ -275,6 +275,8 @@ main { flex: 1; min-width: 0; width: 100%; }
   color: var(--muted);
   font-size: .8125rem;
 }
+.own-css-off { display: none; }
+.site-footer time { font-variant-numeric: tabular-nums; }
 .languages ul { display: flex; flex-wrap: wrap; gap: .1rem; }
 .languages button { min-height: 1.75rem; padding: .15rem .55rem; background: none; border: 0; color: var(--muted); font-weight: 450; }
 .languages button:hover { color: var(--text); background: var(--raised); }

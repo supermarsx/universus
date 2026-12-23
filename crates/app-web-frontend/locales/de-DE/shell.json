@@ -159,5 +159,13 @@
   "shell.staff_view.opening": "Spiel wird geöffnet",
   "shell.staff_view.no_code": "Diese Seite funktioniert nur über den Link auf der Admin-Seite.",
   "shell.error.view_code_invalid": "Dieser Link wurde schon benutzt oder ist älter als eine Minute. Starte die Ansicht auf der Admin-Seite neu.",
-  "shell.error.read_only_view": "Das Team kann dies weder sehen noch ändern, während es das Spiel aus Sicht eines Spielers ansieht."
+  "shell.error.read_only_view": "Das Team kann dies weder sehen noch ändern, während es das Spiel aus Sicht eines Spielers ansieht.",
+  "shell.server_time": "Serverzeit",
+  "shell.own_css.off": "Eigenes CSS ausschalten",
+  "shell.barrier.report": "Barriere melden",
+  "shell.barrier.subject": "Barriere: {page}",
+  "shell.barrier.body": "Was wolltest du tun?\r\n\r\n\r\nWas hat dich daran gehindert?\r\n\r\n\r\nWelches Gerät, welchen Browser und welche Hilfstechnik benutzt du?\r\n",
+  "shell.session.ending.title": "Deine Sitzung endet gleich",
+  "shell.session.ending.text": "Sie endet um {time}. Was du eingegeben und nicht gespeichert hast, geht verloren.",
+  "shell.session.again": "Neu anmelden (neuer Tab)"
 }

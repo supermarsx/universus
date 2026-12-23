@@ -544,7 +544,7 @@ fn public_document(
         "{}\n{}\n{}",
         locale.render(header).replace("@brand", &brand("/")),
         locale.render(template),
-        footer(locale, path, state.developer_pages),
+        footer(locale, path, state.developer_pages, ""),
     );
     Document {
         locale,

@@ -210,7 +210,7 @@ This section states what the product does. Whether that satisfies the GDPR or ot
 - **PRV-015** [PLAN] Placing, releasing and placing a hold again by one admin leaves it active. An action that changes nothing answers 409.
 - **PRV-016** [PLAN] Consent for ads, email, SMS and optional analytics is recorded with version and time, and is as easy to withdraw as to give.
 - **PRV-017** [CODE] Privacy jobs fail closed: without a key, a decision or a complete inventory, nothing is delivered or deleted.
-- **PRV-018** [PLAN] Requests appear in an admin queue with type, state and due date. The time limit is a setting that needs legal advice.
+- **PRV-018** [PLAN] Requests appear in an admin queue with type, state and due date. The time limit is a setting that needs legal advice: one month, and at most three. It is fixed when the request is made. A late request is marked and raises an alert, unless a legal hold stops it. (The numbers are `NEW`.)
 - **PRV-019** [PLAN] Logs, metrics and events contain no password, token, full address, email or message text.
 - **PRV-020** [NEW] The privacy page lists in plain words which data is kept, why, and for how long, and is generated from the inventory (`/api/privacy/data-use`). The operator supplies the legal text.
 

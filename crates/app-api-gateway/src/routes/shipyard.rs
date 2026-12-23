@@ -6,12 +6,14 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use game_economy::{Unit, UnitClass};
-use platform_db::{Database, GameplayCompletionKind, GameplayOrderContext};
+use platform_db::{
+    Database, GameplayCompletionKind, GameplayOrderContext, GameplayQueueRow, OrderPlace,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    camel_case, catalog_error, map_order_error, map_write_error, parse_unit, unit_options,
-    unit_quote, CancelledOrderPayload, GatewayGameplayError,
+    camel_case, catalog_error, map_order_error, map_write_error, new_order, parse_unit, stored,
+    unit_options, unit_quote, CancelledOrderPayload, GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -102,6 +104,9 @@ struct ShipyardBuildRequest {
     ship_type: String,
     #[serde(alias = "count")]
     quantity: i64,
+    /// The same order sent again with the same key is carried out once.
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -304,6 +309,18 @@ async fn shipyard_build_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
+    let quantity = input.quantity.to_string();
+    let command = match new_order(
+        &database,
+        &user.user_id,
+        input.command_id.as_deref(),
+        &["units", &planet_id, unit.key(), &quantity],
+    )
+    .await
+    {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     let context = match load_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
@@ -312,15 +329,22 @@ async fn shipyard_build_handler(
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
-    match database.gameplay_enqueue_ships(&quote.input).await {
-        Ok(item) => success(ShipyardBuildResponse {
+    // Given to every request with this key.
+    let answer = |item: GameplayQueueRow| {
+        stored(ShipyardBuildResponse {
             order_id: item.id,
             planet_id: item.planet_id,
-            ship_type: quote.api_id,
+            ship_type: quote.api_id.clone(),
             quantity: item.quantity.unwrap_or_default(),
             completes_in_seconds: item.finishes_in_seconds,
             queued: true,
-        }),
+        })
+    };
+    match database
+        .order_once(OrderPlace::Units, &quote.input, command.as_ref(), &answer)
+        .await
+    {
+        Ok(order) => success(order),
         Err(error) => gameplay_error(
             map_order_error(error, &context.planet, &quote.input),
             "Planet not found",

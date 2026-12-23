@@ -91,6 +91,7 @@
   "mail.notice.trade_complete.text": "Uno scambio è completato.",
   "mail.notice.achievement_unlocked.subject": "Traguardo sbloccato",
   "mail.notice.achievement_unlocked.text": "Hai sbloccato un traguardo.",
+  "mail.notice.achievement_unlocked.detail": "Hai sbloccato il traguardo «{name}».",
   "mail.notice.system_announcement.subject": "Annuncio",
   "mail.notice.system_announcement.text": "C’è un nuovo annuncio sul gioco.",
   "mail.notice.universe_merged.subject": "Fusione di universi completata",

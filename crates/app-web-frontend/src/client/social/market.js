@@ -18,7 +18,7 @@
     if (!delivery) return '';
     const state = delivery.delivered === true ? statusChip(t('social.market.delivered'), 'good')
       : delivery.delivered === false ? statusChip(t('social.market.went_back'), 'warn') : countdown(delivery.arrivesAt);
-    const back = delivery.returnsAt && numeric(delivery.returnsAt) * 1000 > Date.now() ? `<small>${escapeHtml(t('social.market.ships_back', { time: shortMoment(delivery.returnsAt) }))}</small>` : '';
+    const back = delivery.returnsAt && numeric(delivery.returnsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('social.market.ships_back', { time: shortMoment(delivery.returnsAt) }))}</small>` : '';
     return `<li>${icon('m-transport')}<span><strong>${escapeHtml(label)}</strong> ${amountOf(goods)}${back}</span>${state}</li>`;
   }
 

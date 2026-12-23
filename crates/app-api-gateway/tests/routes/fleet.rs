@@ -5,88 +5,31 @@ use tower::ServiceExt;
 
 use super::*;
 
+/// API-002, API-003: flights are planned from the player's own planets and
+/// ships, never from what a client says about speeds and results.
 #[tokio::test]
-async fn helper_movement_invalid_payload_returns_400_and_error_envelope() {
+async fn the_routes_that_calculated_with_the_clients_numbers_are_gone() {
     let app = build_router(TEST_SERVICE_NAME);
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/fleet/helpers/movement")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"origin":{}}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], false);
-    assert!(body["error"].is_string());
-}
-
-#[tokio::test]
-async fn helper_movement_valid_payload_returns_200_and_distance_data() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let payload = json!({
-        "origin": { "galaxy": 1, "system": 1, "position": 1 },
-        "target": { "galaxy": 1, "system": 2, "position": 1 },
-        "ships": { "lightFighter": 10 }
-    });
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/fleet/helpers/movement")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response_json(response).await;
-    assert_eq!(body["success"], true);
-    assert!(body["data"]["distance"].is_number());
-    assert_eq!(body["data"]["distance"], 2795);
-}
-
-#[tokio::test]
-async fn fleet_move_alias_matches_movement_response_shape() {
-    let app = build_router(TEST_SERVICE_NAME);
-    let payload = json!({
-        "origin_galaxy": 1,
-        "origin_system": 1,
-        "origin_position": 1,
-        "target_galaxy": 1,
-        "target_system": 2,
-        "target_position": 1,
-        "ships": [
-          { "count": 10, "base_speed": 1000.0, "fuel_consumption": 2.0, "cargo": 50.0 }
-        ]
-    });
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/fleet/move")
-                .method("POST")
-                .header("authorization", format!("Bearer {}", dev_token()))
-                .header("content-type", "application/json")
-                .body(Body::from(payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response_json(response).await;
-    assert_eq!(body["distance"], 2795);
+    for path in [
+        "movement",
+        "move",
+        "helpers/movement",
+        "helpers/combat/attacker-distribution",
+        "helpers/combat/defense-rebuild",
+        "helpers/espionage-outcome",
+        "helpers/harvest-collection",
+        "helpers/mission-cargo-transfer",
+    ] {
+        let response =
+            post_as_commander(app.clone(), &format!("/api/fleet/{path}"), json!({})).await;
+        // `GET /api/fleet/:fleet_id` has the first two names now.
+        let expected = if path.contains('/') {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::METHOD_NOT_ALLOWED
+        };
+        assert_eq!(response.status(), expected, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -181,7 +124,7 @@ async fn fleet_send_rejects_the_legacy_implicit_command_contract() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -196,7 +139,7 @@ async fn combat_simulation_refuses_an_unknown_unit_and_never_guesses_the_setting
     let app = build_router(TEST_SERVICE_NAME);
     let refused =
         post_as_commander(app.clone(), "/api/combat/simulate", battle("time_machine")).await;
-    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     let body = response_json(refused).await;
     assert_eq!(body["success"], false);
     assert!(body["error"].as_str().unwrap().contains("time_machine"));

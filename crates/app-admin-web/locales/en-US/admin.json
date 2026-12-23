@@ -148,6 +148,7 @@
   "admin.gone.title": "This address no longer works",
   "admin.gone.text": "The admin site has a new address, and everybody was logged out. The operator can look it up on the server.",
   "shell.nav.main": "Administration",
+  "shell.session.continue": "Stay logged in",
   "shell.error.gateway_timeout": "The server took too long to answer. Try again.",
   "shell.error.gateway_unavailable": "The server cannot be reached right now. Try again in a moment.",
   "shell.error.timeout_change": "The server took too long to answer. The change may still have been made, so check before you repeat it.",

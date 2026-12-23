@@ -4,7 +4,7 @@ pub mod authorization;
 pub mod challenge;
 pub mod client_documents;
 mod custom_css;
-pub mod helpers;
+mod order_body;
 pub mod providers;
 pub mod rate_limit;
 pub mod refusals;

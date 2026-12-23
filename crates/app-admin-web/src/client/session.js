@@ -43,17 +43,62 @@
   // A page from the browser's memory may be older than the session.
   window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
 
+  /** The server notes the use of a session only every so often. */
+  const USE_NOTED = 15000;
+  /**
+   * When the admin session ends: some time after its last use, and at the
+   * latest at a fixed time. Another tab may have used it since, so this can be
+   * too early but never too late.
+   */
+  const sessionTimes = (() => {
+    let idle = 0;
+    let last = 0;
+    let used = 0;
+    const learn = (idleSeconds, endsInSeconds) => {
+      idle = numeric(idleSeconds) * 1000;
+      used = serverNow();
+      last = used + numeric(endsInSeconds) * 1000;
+    };
+    learn(meta('session-idle'), meta('session-ends'));
+    return {
+      learn,
+      used: () => { used = serverNow(); },
+      end: () => (idle ? Math.min(used + idle - USE_NOTED, last) : 0),
+      /** Whether using the session is not enough to go on. */
+      isLast: () => last - serverNow() <= SESSION_WARNING
+    };
+  })();
+
+  /** Goes on with the admin session. At its fixed end that takes password and code. */
+  async function continueSession() {
+    try {
+      if (sessionTimes.isLast()) {
+        if (!await stepUp()) return;
+        await api('/api/admin/session', { method: 'POST' });
+      }
+      const state = await staffApi('/api/admin/session');
+      if (!state.open) return sessionEnded();
+      sessionTimes.learn(state.idleSeconds, state.endsInSeconds);
+    } catch (error) { if (!signedOut) notify({ tone: 'danger', text: error.message }); }
+  }
+
   /**
    * Calls the API with the rights of a staff member. If the action needs a
    * fresh confirmation, asks for it and tries once more. Do not call it on a
    * timer: every call counts as use of the admin session.
    */
   async function staffApi(path, options = {}) {
-    try { return await api(path, options); }
+    try {
+      const answer = await api(path, options);
+      sessionTimes.used();
+      return answer;
+    }
     catch (error) {
       if (error.code === 'step_up_required') {
         if (!await stepUp()) throw new Error(t('admin.step_up.cancelled'));
-        return api(path, options);
+        const answer = await api(path, options);
+        sessionTimes.used();
+        return answer;
       }
       if (STEP_CODES.has(error.code)) sessionEnded();
       else if (error.status === 404 && error.code === 'request_failed') await checkAddress();

@@ -1173,8 +1173,12 @@ async fn adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proo
         "403 admin_session_expired"
     );
 
-    // The limits are settings.
+    // The limits are settings, and the page is told when its session ends (A11-012).
     site.db.open_staff_session(&owner.session).await;
+    let (_, state) = site.call("GET /api/admin/session", &owner, None).await;
+    assert_eq!(state["data"]["idleSeconds"], 15 * 60, "{state}");
+    let ends = state["data"]["endsInSeconds"].as_i64().unwrap();
+    assert!((8 * 3_600 - 60..=8 * 3_600).contains(&ends), "{ends}");
     let settings = |idle: i32, reason: &str| {
         Some(
             json!({"idleMinutes": idle, "absoluteMinutes": 60, "stepUpSeconds": 120,

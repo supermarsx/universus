@@ -137,6 +137,10 @@ impl Stack {
             ("PUBLIC_SITE_URL", format!("http://localhost:{shared}")),
             ("ADMIN_SITE_SHARED_PORT", "true".to_string()),
             ("COOKIE_SECURE", "false".to_string()),
+            (
+                "ACCESSIBILITY_EMAIL",
+                "access@universus.example".to_string(),
+            ),
             ("RUST_LOG", "debug".to_string()),
         ] {
             environment.push((name.to_string(), value));

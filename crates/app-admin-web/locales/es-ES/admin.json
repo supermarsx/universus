@@ -148,6 +148,7 @@
   "admin.gone.title": "Esta dirección ya no funciona",
   "admin.gone.text": "El sitio de administración tiene una dirección nueva y se han cerrado todas las sesiones. El operador puede consultarla en el servidor.",
   "shell.nav.main": "Administración",
+  "shell.session.continue": "Mantener la sesión",
   "shell.error.gateway_timeout": "El servidor ha tardado demasiado en responder. Inténtalo de nuevo.",
   "shell.error.gateway_unavailable": "Ahora mismo no se puede acceder al servidor. Inténtalo de nuevo en un momento.",
   "shell.error.timeout_change": "El servidor ha tardado demasiado en responder. Puede que el cambio se haya hecho, así que compruébalo antes de repetirlo.",

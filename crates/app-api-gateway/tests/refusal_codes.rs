@@ -60,7 +60,7 @@ const RULES: &[&str] = &[
     "app-api-gateway/src/challenge",
     "app-api-gateway/src/client_documents",
     "app-api-gateway/src/custom_css",
-    "app-api-gateway/src/helpers",
+    "app-api-gateway/src/order_body",
     "app-api-gateway/src/providers",
     "app-api-gateway/src/rate_limit",
     "app-api-gateway/src/response",

@@ -24,6 +24,23 @@ function functions(files, names, given = {}) {
   return new Function(...Object.keys(known), `return (() => {\n${files.map((file) => read(`src/client/${file}`)).join('\n')}\nreturn { ${names.join(', ')} };\n})();`)(...Object.values(known));
 }
 
+test('a description knows a small markup and no HTML (ALL-013)', () => {
+  const { markupHtml } = functions(['social/alliance.js'], ['markupHtml'], { registerView() {}, URL });
+  assert.equal(markupHtml('We **win** and *share*.\nSecond line\n\n- one\n- **two**'),
+    '<p>We <strong>win</strong> and <em>share</em>.\nSecond line</p><ul><li>one</li><li><strong>two</strong></li></ul>');
+  assert.equal(markupHtml('[Our rules](https://example.test/a?b=1&c=2)'),
+    '<p><a href="https://example.test/a?b=1&amp;c=2" rel="nofollow ugc noopener noreferrer">Our rules</a> (example.test)</p>');
+  // What is no markup stays as it was written.
+  assert.equal(markupHtml('2 * 3 * 4 ** 5'), '<p>2 * 3 * 4 ** 5</p>');
+  for (const address of ['javascript:alert`1`', 'data:text/html,x', '//example.test', 'https://bank.test@evil.test/', '/account', 'ftp://example.test']) {
+    assert.ok(!markupHtml(`[here](${address})`).includes('<a'), address);
+  }
+  for (const attack of ['<img src=x onerror=alert(1)>', '**<script>x</script>**', '- <b>x</b>', '[<i>x</i>](https://example.test/"onclick="x)', '[x](https://example.test/<svg>)']) {
+    const html = markupHtml(attack).replace(/<\/?(?:p|ul|li|strong|em)>|<a href="[^"<>]*" rel="nofollow ugc noopener noreferrer">|<\/a>/g, '');
+    assert.ok(!html.includes('<'), `${attack}: ${html}`);
+  }
+});
+
 test('an order that is sent again keeps its key until it is done', () => {
   const { orderKeys } = functions(['social/shared.js'], ['orderKeys']);
   const keys = orderKeys();
@@ -171,6 +188,18 @@ test('a joint battle shows everyone who fought, and all that is left', () => {
   assert.deepEqual(partiesOf(report, 'attacker').map((party) => party.username), ['A', 'B']);
   assert.deepEqual(partiesOf({ ...report, participants: undefined }, 'attacker'), [report.attacker]);
   assert.deepEqual(partiesOf({}, 'defender'), [{}]);
+});
+
+test('who fought can share a battle, and the alliance sees who did (CMB-018)', () => {
+  const { sharingHtml, battleRow } = functions(['gameplay/reports.js'], ['sharingHtml', 'battleRow'], { markBots: (value) => value, shortMoment: String });
+  assert.equal(sharingHtml({ sharing: { inAlliance: false, shared: false } }), '');
+  assert.match(sharingHtml({ sharing: { inAlliance: true, shared: false } }), /data-share>Share with the alliance</);
+  assert.match(sharingHtml({ sharing: { inAlliance: true, shared: true } }), /data-share>Stop sharing</);
+  const report = { reportId: 7, role: 'attacker', winner: 'attacker', sharedBy: 'Raider', opponent: 'Settler', target: { galaxy: 1, system: 2, position: 3 } };
+  assert.equal(sharingHtml(report), '<p>Shared by Raider</p>');
+  const row = battleRow(report);
+  assert.match(row, /Raider – Settler/);
+  assert.doesNotMatch(row, /You attacked/);
 });
 
 test('tabs that share one panel keep it in sight', () => {

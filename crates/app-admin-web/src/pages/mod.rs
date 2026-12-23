@@ -152,6 +152,10 @@ mod tests {
             username: "<Ada>@body".to_string(),
             roles: vec!["support".to_string()],
             permissions: permissions.iter().map(|name| name.to_string()).collect(),
+            times: crate::session::Times {
+                idle_seconds: 900,
+                ends_in_seconds: 28_800,
+            },
         }
     }
 

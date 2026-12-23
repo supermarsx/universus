@@ -10,6 +10,7 @@ use game_acs::{latest_arrival, latest_departure};
 use tokio_postgres::Transaction;
 
 use super::launch::{alliance_rule_error, AccountState};
+use super::notices::tell_attack_is_over;
 use super::types::{
     db_error_text, map_fleet_db_error, parse_i32, ClaimedMission, FleetLaunchInput,
     FleetMissionClaim, FleetWriteError,
@@ -528,7 +529,31 @@ pub(crate) async fn cancel_empty_groups(transaction: &Transaction<'_>) -> DbResu
     if groups.is_empty() {
         return Ok(());
     }
+    // Only here is it certain that no other fleet of the group still comes.
+    let attacks = transaction
+        .query(
+            "SELECT MIN(id) AS id FROM fleets WHERE acs_group_id = ANY($1) GROUP BY acs_group_id",
+            &[&groups],
+        )
+        .await
+        .map_err(db_error_text)?;
+    for attack in &attacks {
+        tell_attack_is_over(transaction, attack.get("id")).await?;
+    }
     withdraw_open_invitations(transaction, &groups).await
+}
+
+/// Whether the fleet belongs to a joint attack, whose end [`cancel_empty_groups`]
+/// reports to the target.
+pub(crate) async fn in_group(transaction: &Transaction<'_>, fleet_id: i32) -> DbResult<bool> {
+    transaction
+        .query_one(
+            "SELECT acs_group_id IS NOT NULL FROM fleets WHERE id = $1",
+            &[&fleet_id],
+        )
+        .await
+        .map(|row| row.get(0))
+        .map_err(db_error_text)
 }
 
 pub(crate) fn group_id_from(value: &str) -> Result<i32, FleetWriteError> {

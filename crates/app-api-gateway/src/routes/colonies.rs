@@ -11,11 +11,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use platform_db::{AbandonBlocker, AbandonError, AbandonPreview, Database};
+use platform_db::{
+    AbandonBlocker, AbandonError, AbandonPreview, Database, GameplayWriteError, OrderCommand,
+};
 use serde::{Deserialize, Serialize};
 
 use super::auth::{confirm_password, session_security};
-use super::gameplay::camel_case;
+use super::gameplay::{camel_case, stored};
 use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -43,8 +45,12 @@ pub(super) fn router() -> Router {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AbandonRequest {
     password: String,
+    /// The same request sent again with the same key gets the same answer.
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -137,11 +143,22 @@ async fn abandon_handler(
     if let Err(refused) = confirmed {
         return refused.into_response();
     }
+    let planet_id = planet_id.to_string();
+    let command = match OrderCommand::new(
+        &user.user_id,
+        input.command_id.as_deref(),
+        &["abandon", &planet_id],
+    ) {
+        Ok(command) => command,
+        Err(GameplayWriteError::Invalid(message)) => return bad_request(&message),
+        Err(_) => return repository_unavailable(),
+    };
+    let answer = |colony| stored(colony_payload(colony));
     match database
-        .abandon_colony(&user.user_id, &planet_id.to_string())
+        .abandon_colony_once(&user.user_id, &planet_id, command.as_ref(), &answer)
         .await
     {
-        Ok(colony) => success(colony_payload(colony)),
+        Ok(colony) => success(colony),
         Err(error) => abandon_error(error),
     }
 }
@@ -222,6 +239,7 @@ fn abandon_error(error: AbandonError) -> Response {
         AbandonError::NotFound => not_found("Planet not found"),
         AbandonError::Restricted => unauthorized("This account cannot play now"),
         AbandonError::Vacation => conflict("Vacation mode is on"),
+        AbandonError::BadKey(message) => conflict(&message),
         AbandonError::Blocked(blockers) => {
             let blockers = blockers
                 .into_iter()

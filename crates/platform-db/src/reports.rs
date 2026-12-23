@@ -2,8 +2,9 @@
 //!
 //! Every query is bound to the reader. A report that belongs to someone else is
 //! the same as one that does not exist. Who may read a battle is decided by the
-//! database function `combat_reports_readable_by`, for the inbox as well. Two things stay in the database: the
-//! battle seed (CMB-013), and the counter-espionage chance of a spy report,
+//! database function `combat_reports_readable_by`, for the inbox as well. What
+//! somebody who fought shows to the alliance (CMB-018) is decided by
+//! `combat_reports_shared_with`. Two things stay in the database: the battle seed (CMB-013), and the counter-espionage chance of a spy report,
 //! from which the spy could work out the target's espionage level.
 
 use crate::{Database, DbResult};
@@ -53,12 +54,38 @@ pub struct CombatReportRow {
     /// The roll for a new moon. `None` if there was none.
     pub moon_creation: Option<serde_json::Value>,
     pub moon_destruction: Option<serde_json::Value>,
+    pub sharing: ReportSharing,
+}
+
+/// How a battle report stands to the alliance of its reader (CMB-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportSharing {
+    /// The reader fought. `in_alliance` says whether there is one to share with.
+    Own { in_alliance: bool, shared: bool },
+    /// The reader sees it because this member shared it.
+    By(String),
+}
+
+/// A report that a member shows to the alliance, seen from the side of that member.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedReportRow {
+    pub summary: CombatReportSummaryRow,
+    pub shared_by: String,
+}
+
+/// What came of an order to share a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareOutcome {
+    Done,
+    /// It does not exist, or this player did not fight in it.
+    NotFound,
+    NoAlliance,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CombatReportSummaryRow {
     pub id: i32,
-    /// `attacker` or `defender`: the side of the reader.
+    /// `attacker` or `defender`: the side of the reader, or of who shared it.
     pub role: String,
     pub winner: String,
     pub opponent: Option<String>,
@@ -105,13 +132,16 @@ const COMBAT_SUMMARY: &str = "report.id, report.winner,
     COALESCE(report.debris_metal, 0) AS debris_metal,
     COALESCE(report.debris_crystal, 0) AS debris_crystal";
 
-const COMBAT_SOURCE: &str = "FROM combat_reports AS report
-    CROSS JOIN LATERAL (SELECT combat_report_side(report.id, $2) AS side) AS reader
+/// Each statement says before it which reports are `seen`, and whose eyes they are
+/// seen with: `viewer` is the reader, or the member who shared the report.
+const COMBAT_SOURCE: &str = "FROM seen
+    JOIN combat_reports AS report ON report.id = seen.report_id
+    CROSS JOIN LATERAL (SELECT combat_report_side(report.id, seen.viewer) AS side) AS reader
     LEFT JOIN users AS attacker
         ON attacker.id = report.attacker_id AND attacker.privacy_erased_at IS NULL
     LEFT JOIN users AS defender
         ON defender.id = report.defender_id AND defender.privacy_erased_at IS NULL
-    WHERE report.universe_id = $1 AND report.id IN (SELECT combat_reports_readable_by($2))";
+    WHERE report.universe_id = $1";
 
 const ESPIONAGE_SELECT: &str = "SELECT report.id, target.username, report.target_kind,
         EXTRACT(EPOCH FROM report.created_at)::BIGINT AS created_at_unix,
@@ -139,7 +169,11 @@ impl Database {
         client
             .query(
                 &format!(
-                    "SELECT {COMBAT_SUMMARY} {COMBAT_SOURCE}
+                    "WITH seen AS (
+                        SELECT own.id AS report_id, $2::INTEGER AS viewer
+                        FROM combat_reports_readable_by($2) AS own (id)
+                     )
+                     SELECT {COMBAT_SUMMARY} {COMBAT_SOURCE}
                        AND ($3::INTEGER IS NULL OR report.id < $3)
                      ORDER BY report.id DESC LIMIT $4"
                 ),
@@ -155,7 +189,102 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
-    /// One battle, if the player took part in it.
+    /// Battles that members show to the alliance of the player, newest first.
+    pub async fn shared_combat_reports_for_user(
+        &self,
+        user_id: &str,
+        universe_id: i64,
+        before: Option<i32>,
+        limit: i64,
+    ) -> DbResult<Vec<SharedReportRow>> {
+        let Ok(user_id) = user_id.parse::<i32>() else {
+            return Ok(Vec::new());
+        };
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .query(
+                &format!(
+                    "WITH seen AS (
+                        SELECT shared.report_id, shared.shared_by AS viewer
+                        FROM combat_reports_shared_with($2) AS shared
+                     )
+                     SELECT {COMBAT_SUMMARY},
+                            (SELECT username FROM users WHERE id = seen.viewer) AS shared_by
+                     {COMBAT_SOURCE}
+                       AND ($3::INTEGER IS NULL OR report.id < $3)
+                     ORDER BY report.id DESC LIMIT $4"
+                ),
+                &[
+                    &universe_id,
+                    &user_id,
+                    &before,
+                    &limit.clamp(1, MAX_REPORT_PAGE),
+                ],
+            )
+            .await
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| SharedReportRow {
+                        summary: map_combat_summary(row),
+                        shared_by: row.get("shared_by"),
+                    })
+                    .collect()
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// Shows a battle to the alliance the player is in now. Once more changes nothing.
+    pub async fn share_combat_report(
+        &self,
+        user_id: i32,
+        report_id: i32,
+    ) -> DbResult<ShareOutcome> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let row = client
+            // A share from the time in another alliance moves to this one.
+            .query_one(
+                "WITH battle AS (
+                    SELECT report.id, report.universe_id
+                    FROM combat_reports_readable_by($1) AS own (id)
+                    JOIN combat_reports AS report ON report.id = own.id
+                    WHERE own.id = $2
+                 ), added AS (
+                    INSERT INTO combat_report_shares (report_id, shared_by, alliance_id, universe_id)
+                    SELECT battle.id, $1, member.alliance_id, battle.universe_id
+                    FROM battle JOIN alliance_members AS member ON member.user_id = $1
+                    ON CONFLICT (report_id, shared_by) DO UPDATE
+                        SET alliance_id = EXCLUDED.alliance_id, shared_at = now()
+                        WHERE combat_report_shares.alliance_id <> EXCLUDED.alliance_id
+                 )
+                 SELECT EXISTS (SELECT 1 FROM battle) AS found,
+                        EXISTS (SELECT 1 FROM alliance_members WHERE user_id = $1) AS in_alliance",
+                &[&user_id, &report_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(if !row.get::<_, bool>("found") {
+            ShareOutcome::NotFound
+        } else if row.get("in_alliance") {
+            ShareOutcome::Done
+        } else {
+            ShareOutcome::NoAlliance
+        })
+    }
+
+    /// Takes back what the player shared. What others shared stays.
+    pub async fn stop_sharing_combat_report(&self, user_id: i32, report_id: i32) -> DbResult<()> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .execute(
+                "DELETE FROM combat_report_shares WHERE report_id = $1 AND shared_by = $2",
+                &[&report_id, &user_id],
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// One battle, if the player took part in it or the alliance shows it.
     pub async fn combat_report_for_user(
         &self,
         user_id: &str,
@@ -168,9 +297,27 @@ impl Database {
         };
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
+            // Who fought sees it with the own eyes, also if somebody shared it.
             .query_opt(
                 &format!(
-                    "SELECT {COMBAT_SUMMARY},
+                    "WITH seen AS (
+                        SELECT own.id AS report_id, $2::INTEGER AS viewer
+                        FROM combat_reports_readable_by($2) AS own (id) WHERE own.id = $3
+                        UNION ALL
+                        SELECT shared.report_id, shared.shared_by
+                        FROM combat_reports_shared_with($2) AS shared
+                        WHERE shared.report_id = $3
+                     )
+                     SELECT {COMBAT_SUMMARY}, seen.viewer,
+                            (SELECT username FROM users WHERE id = seen.viewer) AS viewer_name,
+                            EXISTS (SELECT 1 FROM alliance_members WHERE user_id = $2)
+                                AS in_alliance,
+                            EXISTS (SELECT 1 FROM combat_report_shares AS share
+                                    JOIN alliance_members AS member
+                                        ON member.alliance_id = share.alliance_id
+                                       AND member.user_id = share.shared_by
+                                    WHERE share.report_id = report.id AND share.shared_by = $2)
+                                AS shared,
                             attacker.id AS attacker_id, attacker.username AS attacker_name,
                             defender.id AS defender_id, defender.username AS defender_name,
                             report.attacker_technology, report.defender_technology,
@@ -178,7 +325,8 @@ impl Database {
                             report.attacker_losses, report.defender_losses,
                             report.rounds, report.defense_rebuilt,
                             report.moon_creation, report.moon_destruction
-                     {COMBAT_SOURCE} AND report.id = $3"
+                     {COMBAT_SOURCE}
+                     ORDER BY seen.viewer <> $2 LIMIT 1"
                 ),
                 &[&universe_id, &user_id, &report_id],
             )
@@ -205,7 +353,17 @@ impl Database {
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(Some(CombatReportRow {
+        let viewer: i32 = row.get("viewer");
+        let shared = viewer != user_id;
+        let mut report = CombatReportRow {
+            sharing: if shared {
+                ReportSharing::By(row.get("viewer_name"))
+            } else {
+                ReportSharing::Own {
+                    in_alliance: row.get("in_alliance"),
+                    shared: row.get("shared"),
+                }
+            },
             summary: map_combat_summary(&row),
             attacker: CombatReportSide {
                 user_id: row.get("attacker_id"),
@@ -226,7 +384,11 @@ impl Database {
             defense_rebuilt: row.get("defense_rebuilt"),
             moon_creation: row.get("moon_creation"),
             moon_destruction: row.get("moon_destruction"),
-        }))
+        };
+        if shared {
+            report.keep_research_private(viewer);
+        }
+        Ok(Some(report))
     }
 
     /// Reports the player's own probes sent back, newest first.
@@ -279,6 +441,32 @@ impl Database {
             .await
             .map(|row| row.as_ref().map(map_espionage_report))
             .map_err(|error| error.to_string())
+    }
+}
+
+impl CombatReportRow {
+    /// For somebody who did not fight. The research of the others is their own
+    /// matter, and only `sharer` decided to show the report. Without the strength
+    /// of the shots and the shields, which give the levels away as well.
+    fn keep_research_private(&mut self, sharer: i32) {
+        for side in [&mut self.attacker, &mut self.defender] {
+            if side.user_id != Some(sharer) {
+                side.technology = None;
+            }
+        }
+        for part in &mut self.participants {
+            if part.user_id != Some(sharer) {
+                part.technology = serde_json::json!({});
+            }
+        }
+        for round in self.rounds.as_array_mut().into_iter().flatten() {
+            for side in ["attackers", "defenders"] {
+                if let Some(figures) = round.get_mut(side).and_then(|side| side.as_object_mut()) {
+                    figures.remove("firepower");
+                    figures.remove("absorbed");
+                }
+            }
+        }
     }
 }
 

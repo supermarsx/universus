@@ -6,9 +6,9 @@ use super::jobs::{cancel_active_jobs, set_actor};
 use super::requests::{map_request_event, map_request_row};
 use super::types::{
     database_error, validate_reason_code, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    PrivacyAdminDecisionRow, PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyError,
-    PrivacyExecutionEventRow, PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType,
-    PrivacyRetentionSettings, PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS,
+    PrivacyAdminDecisionRow, PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyDueDate,
+    PrivacyError, PrivacyExecutionEventRow, PrivacyRequestRow, PrivacyRequestStatus,
+    PrivacyRequestType, PrivacyRetentionSettings, PRIVACY_EVIDENCE_RETENTION_DEFAULT_MONTHS,
 };
 use crate::rbac::refuse_last_superadmin;
 use crate::Database;
@@ -68,7 +68,7 @@ impl Database {
     pub async fn list_privacy_requests_for_admin(
         &self,
         filter: PrivacyAdminRequestFilter,
-    ) -> Result<Vec<PrivacyRequestRow>, PrivacyError> {
+    ) -> Result<Vec<(PrivacyRequestRow, PrivacyDueDate)>, PrivacyError> {
         validate_admin_filter(&filter)?;
         let request_type = filter.request_type.map(PrivacyRequestType::as_str);
         let status = filter.status.map(PrivacyRequestStatus::as_str);
@@ -81,7 +81,8 @@ impl Database {
                     EXTRACT(EPOCH FROM completed_at)::BIGINT,
                     EXTRACT(EPOCH FROM cancelled_at)::BIGINT,
                     legal_hold_active, EXTRACT(EPOCH FROM retention_until)::BIGINT,
-                    version
+                    version, unix_seconds(due_at) AS due_at_unix,
+                    privacy_request_is_overdue(due_at, status, legal_hold_active) AS overdue
                  FROM gdpr_requests
                  WHERE universe_id = $1
                    AND ($2::TEXT IS NULL OR request_type = $2)
@@ -101,7 +102,9 @@ impl Database {
             )
             .await
             .map_err(database_error)?;
-        rows.iter().map(map_request_row).collect()
+        rows.iter()
+            .map(|row| Ok((map_request_row(row)?, map_due_date(row))))
+            .collect()
     }
 
     pub async fn privacy_request_detail_for_admin(
@@ -115,7 +118,7 @@ impl Database {
             ));
         }
         let client = self.pool.get().await.map_err(database_error)?;
-        let request = client
+        let row = client
             .query_opt(
                 "SELECT id, universe_id, user_id, request_type, status,
                     idempotency_key, EXTRACT(EPOCH FROM requested_at)::BIGINT,
@@ -123,15 +126,17 @@ impl Database {
                     EXTRACT(EPOCH FROM completed_at)::BIGINT,
                     EXTRACT(EPOCH FROM cancelled_at)::BIGINT,
                     legal_hold_active, EXTRACT(EPOCH FROM retention_until)::BIGINT,
-                    version
+                    version, unix_seconds(due_at) AS due_at_unix,
+                    privacy_request_is_overdue(due_at, status, legal_hold_active) AS overdue
                  FROM gdpr_requests
                  WHERE universe_id = $1 AND id = $2",
                 &[&universe_id, &request_id],
             )
             .await
             .map_err(database_error)?
-            .ok_or(PrivacyError::NotFound)
-            .and_then(|row| map_request_row(&row))?;
+            .ok_or(PrivacyError::NotFound)?;
+        let request = map_request_row(&row)?;
+        let due = map_due_date(&row);
         let timeline_rows = client
             .query(
                 "SELECT id, event_type, from_status, to_status, actor_type,
@@ -168,6 +173,7 @@ impl Database {
             .map_err(database_error)?;
         Ok(PrivacyAdminRequestDetail {
             request,
+            due,
             timeline: timeline_rows
                 .iter()
                 .map(map_request_event)
@@ -206,6 +212,7 @@ impl Database {
         let row = client
             .query_one(
                 "SELECT privacy_evidence_retention_months($1) AS months,
+                    privacy_request_due_months($1) AS due_months,
                     latest.changed_by_admin_id,
                     EXTRACT(EPOCH FROM latest.created_at)::BIGINT AS changed_at_unix
                  FROM (SELECT 1) AS always
@@ -220,6 +227,7 @@ impl Database {
             .map_err(database_error)?;
         Ok(PrivacyRetentionSettings {
             evidence_retention_months: row.get("months"),
+            request_due_months: row.get("due_months"),
             changed_by_admin_id: row.get("changed_by_admin_id"),
             changed_at_unix: row.get("changed_at_unix"),
         })
@@ -228,11 +236,15 @@ impl Database {
     /// Changes the period for requests created from now on. More than six
     /// months needs the privacy right and step-up (RET-009), which do not exist
     /// yet, so it is refused here.
+    ///
+    /// `due_months` is the time in which a request must be answered: one month by
+    /// law, and at most the two more that it allows (PRV-018). `None` leaves it.
     pub async fn set_privacy_evidence_retention(
         &self,
         universe_id: i64,
         admin_user_id: i32,
         months: i32,
+        due_months: Option<i32>,
         reason_code: &str,
     ) -> Result<PrivacyRetentionSettings, PrivacyError> {
         validate_reason_code(reason_code)?;
@@ -241,17 +253,30 @@ impl Database {
                 "evidence retention must be between one and six months",
             ));
         }
+        if due_months.is_some_and(|due| !(1..=3).contains(&due)) {
+            return Err(PrivacyError::InvalidInput(
+                "a request must be answered within one to three months",
+            ));
+        }
         let client = self.pool.get().await.map_err(database_error)?;
         let inserted = client
             .execute(
                 "INSERT INTO privacy_retention_settings (
-                    universe_id, evidence_retention_months, changed_by_admin_id, reason_code
+                    universe_id, evidence_retention_months, changed_by_admin_id, reason_code,
+                    request_due_months
                  )
-                 SELECT $1, $2, id, $4 FROM users
+                 SELECT $1, $2, id, $4, COALESCE($5, privacy_request_due_months($1)) FROM users
                  WHERE universe_id = $1 AND id = $3
                    AND staff_can(id, universe_id, 'privacy:retention')
-                   AND privacy_evidence_retention_months($1) <> $2",
-                &[&universe_id, &months, &admin_user_id, &reason_code.trim()],
+                   AND (privacy_evidence_retention_months($1) <> $2
+                        OR privacy_request_due_months($1) <> $5)",
+                &[
+                    &universe_id,
+                    &months,
+                    &admin_user_id,
+                    &reason_code.trim(),
+                    &due_months,
+                ],
             )
             .await
             .map_err(database_error)?;
@@ -259,8 +284,10 @@ impl Database {
         let settings = self.privacy_retention_settings(universe_id).await?;
         if inserted == 1 {
             Ok(settings)
-        } else if settings.evidence_retention_months == months {
-            Err(PrivacyError::Conflict("the retention period is unchanged"))
+        } else if settings.evidence_retention_months == months
+            && due_months.is_none_or(|due| due == settings.request_due_months)
+        {
+            Err(PrivacyError::Conflict("the periods are unchanged"))
         } else {
             Err(PrivacyError::Forbidden)
         }
@@ -698,6 +725,13 @@ async fn request_row_by_id(
         .map_err(database_error)?
         .ok_or(PrivacyError::NotFound)?;
     map_request_row(&row)
+}
+
+fn map_due_date(row: &tokio_postgres::Row) -> PrivacyDueDate {
+    PrivacyDueDate {
+        due_at_unix: row.get("due_at_unix"),
+        overdue: row.get("overdue"),
+    }
 }
 
 fn validate_admin_filter(filter: &PrivacyAdminRequestFilter) -> Result<(), PrivacyError> {

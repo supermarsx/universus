@@ -159,5 +159,13 @@
   "shell.staff_view.opening": "Opening the game",
   "shell.staff_view.no_code": "This page works only from the link on the admin site.",
   "shell.error.view_code_invalid": "This link was used already or is older than a minute. Start the view again on the admin site.",
-  "shell.error.read_only_view": "Staff cannot see or change this while they look at the game as a player."
+  "shell.error.read_only_view": "Staff cannot see or change this while they look at the game as a player.",
+  "shell.server_time": "Server time",
+  "shell.own_css.off": "Turn off my own CSS",
+  "shell.barrier.report": "Report an accessibility problem",
+  "shell.barrier.subject": "Accessibility problem: {page}",
+  "shell.barrier.body": "What did you want to do?\r\n\r\n\r\nWhat got in the way?\r\n\r\n\r\nWhich device, browser and assistive technology do you use?\r\n",
+  "shell.session.ending.title": "Your session is about to end",
+  "shell.session.ending.text": "It ends at {time}. Anything you have typed and not saved would be lost.",
+  "shell.session.again": "Log in again (new tab)"
 }

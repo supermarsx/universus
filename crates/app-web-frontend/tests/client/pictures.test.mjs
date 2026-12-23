@@ -67,6 +67,20 @@ test('the picture replaces the stand-in, and later drawings use it at once', asy
   assert.match(pictures.html(planet, 'iconUrl', { width: 40, height: 40 }), /icon\.webp\?drawn"/);
 });
 
+test('an icon offers the small globe where there is one, and only that is waited for', async () => {
+  const { seen, pictures, show, tick } = page();
+  const own = { iconUrl: '/assets/planets/icon.webp', globe64Url: '/assets/planets/tiny.webp', picturesPending: ['globe64Url'] };
+  const options = { width: 40, height: 40, small: 'globe64Url' };
+  const html = pictures.html(own, 'iconUrl', options);
+  assert.match(html, /src="\/assets\/planets\/icon\.webp" srcset="\/assets\/planets\/tiny\.webp 64w, \/assets\/planets\/icon\.webp 128w" sizes="40px"/);
+  const icon = show(html, own.globe64Url);
+  seen.drawn = ['tiny.webp'];
+  await tick();
+  assert.deepEqual(seen.asked, ['/api/planet-images?names=tiny.webp']);
+  assert.equal(icon.attributes.srcset, '/assets/planets/tiny.webp?drawn 64w, /assets/planets/icon.webp 128w');
+  assert.doesNotMatch(pictures.html({ iconUrl: own.iconUrl }, 'iconUrl', options), /srcset/);
+});
+
 test('it asks less and less often while nothing comes, also after an error', async () => {
   const { seen, pictures, show, tick } = page();
   show(pictures.html(planet, 'iconUrl', { width: 40, height: 40 }), planet.iconUrl);

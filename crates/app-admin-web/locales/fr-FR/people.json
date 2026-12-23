@@ -454,6 +454,8 @@
   "privacy.type": "Type",
   "privacy.user": "Numéro du joueur",
   "privacy.asked": "Demandé le",
+  "privacy.due": "Réponse avant le",
+  "privacy.overdue": "En retard",
   "privacy.cooling_until": "Fin du délai d’attente",
   "privacy.completed": "Terminé le",
   "privacy.kept_until": "Trace conservée jusqu’au",

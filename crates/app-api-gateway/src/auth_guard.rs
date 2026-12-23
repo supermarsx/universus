@@ -142,6 +142,19 @@ pub fn require_recent_proof(session: Option<&LiveSession>) -> Result<(), Rejecti
         .map_err(|rejection| session_rejection_response(&rejection).into())
 }
 
+/// For changes that ask for the password themselves (IDN-022): whoever has a
+/// second factor gives that as well. The password alone would let a stolen one
+/// change the address, or remove the account, that the factor protects.
+///
+/// `POST /api/auth/step-up` takes a code or a recovery code; somebody without a
+/// password confirms at their provider.
+pub fn require_second_factor(session: Option<&LiveSession>) -> Result<(), Rejection> {
+    match session {
+        Some(session) if !session.second_factor_enrolled => Ok(()),
+        session => require_recent_proof(session),
+    }
+}
+
 pub fn session_rejection_response(rejection: &SessionRejection) -> Response {
     if let SessionRejection::Unavailable(cause) = rejection {
         if let Some(moving) = universe_is_moving(cause) {

@@ -56,7 +56,7 @@
       drawTree($('#panel-tree', root), nodes);
       wireTabs($('.tabs', root), (chosen) => { researchTab = chosen.dataset.tab; });
       wireOrder(root, '[data-research]', async (button) => {
-        const answer = await send('/api/research/start', { technologyType: button.dataset.research });
+        const answer = await sendOnce('/api/research/start', { technologyType: button.dataset.research }, button.getAttribute('aria-label'));
         return t('gameplay.research.started', { name: techName(answer.technologyType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) });
       }, reload);
       wireCancel(root, (order) => `/api/research/queue/${id(order)}/cancel`, reload);

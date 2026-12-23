@@ -305,7 +305,6 @@ dependencies = [
  "game-alliance",
  "game-combat",
  "game-economy",
- "game-fleet",
  "game-galaxy",
  "game-leaderboard",
  "game-messaging",

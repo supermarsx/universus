@@ -3,6 +3,8 @@
 
   const REPORT_TABS = {
     battle: { path: '/api/reports/combat', title: () => t('gameplay.reports.battles'), empty: () => t('gameplay.reports.no_battles'), row: battleRow, show: showBattle },
+    // What members show to the own alliance (CMB-018).
+    shared: { path: '/api/reports/combat/shared', title: () => t('gameplay.reports.shared'), empty: () => t('gameplay.reports.no_shared'), row: battleRow },
     spy: { path: '/api/reports/espionage', title: () => t('gameplay.reports.spying'), empty: () => t('gameplay.reports.no_spying'), row: (report) => spyRow(report), show: showSpying },
     missile: { path: '/api/missiles/reports', title: () => t('gameplay.missiles.attacks'), empty: () => t('gameplay.missiles.no_reports'), row: missileRow, show: showMissiles }
   };
@@ -15,6 +17,12 @@
   const END_TONE = { won: 'is-good', lost: 'is-bad', draw: '' };
   function battleRow(report) {
     const end = battleEnd(report);
+    if (report.sharedBy) {
+      return reportRow({
+        kind: 'battle', report: report.reportId, symbol: 'm-attack', tone: END_TONE[end], at: report.foughtAt,
+        title: `${t(`gameplay.battle.${end}`)} · ${report.sharedBy} – ${report.opponent ?? t('gameplay.reports.unknown_player')}`, text: place(report.target)
+      });
+    }
     return reportRow({
       kind: 'battle', report: report.reportId, symbol: 'm-attack', tone: END_TONE[end], at: report.foughtAt,
       title: `${t(`gameplay.battle.${end}`)} · ${report.opponent ?? t('gameplay.reports.unknown_player')}`,
@@ -41,10 +49,10 @@
     loading(root, t('gameplay.loading'));
     try {
       const wanted = query();
-      const kind = Object.keys(REPORT_TABS).find((name) => wanted.get(name));
+      const kind = Object.keys(REPORT_TABS).find((name) => REPORT_TABS[name].show && wanted.get(name));
       if (kind) {
         const report = await api(`${REPORT_TABS[kind].path}/${id(wanted.get(kind))}`);
-        root.innerHTML = `<p class="back-link"><a href="/reports?tab=${kind}">${escapeHtml(t('gameplay.reports.back'))}</a></p><div id="report"></div>`;
+        root.innerHTML = `<p class="back-link"><a href="/reports?tab=${report.sharedBy ? 'shared' : kind}">${escapeHtml(t('gameplay.reports.back'))}</a></p><div id="report"></div>`;
         REPORT_TABS[kind].show($('#report', root), report, root);
         return finish(root);
       }
@@ -75,6 +83,26 @@
     return parts.length ? parts : [report[name] || {}];
   }
 
+  /** Who showed it, or the button to show it to the own alliance. */
+  function sharingHtml(report) {
+    if (report.sharedBy) return `<p>${markBots(t('gameplay.battle.shared_by', { name: report.sharedBy }))}</p>`;
+    if (!report.sharing?.inAlliance) return '';
+    const { shared } = report.sharing;
+    return `<div class="button-row"><button type="button" class="secondary" data-share>${escapeHtml(t(shared ? 'gameplay.battle.stop_sharing' : 'gameplay.battle.share'))}</button></div><p class="field-hint">${escapeHtml(t(shared ? 'gameplay.battle.is_shared' : 'gameplay.battle.share_text'))}</p>`;
+  }
+  function wireSharing(target, report, root) {
+    const button = $('[data-share]', target);
+    button?.addEventListener('click', () => withButtonLock(button, async () => {
+      const { shared } = report.sharing;
+      try {
+        await api(`/api/reports/combat/${id(report.reportId)}/share`, { method: shared ? 'DELETE' : 'PUT' });
+        notify({ tone: 'good', id: 'reports', text: t(shared ? 'gameplay.battle.sharing_ended' : 'gameplay.battle.is_shared') });
+        await loadReports(root);
+        $('[data-share]', root)?.focus();
+      } catch (error) { notify({ tone: 'danger', id: 'reports', text: error.message }); }
+    }));
+  }
+
   function showBattle(target, report, root) {
     const end = battleEnd(report);
     const mine = report.role;
@@ -83,7 +111,7 @@
     const share = (report.participants || []).map((party) => party.ownLoot).find((loot) => sum(loot));
     const moon = report.moonCreation;
     const facts = [
-      sum(report.loot) ? [t(mine === 'attacker' ? 'gameplay.battle.loot_won' : 'gameplay.battle.loot_lost'), costList(report.loot)] : null,
+      sum(report.loot) ? [t(mine === 'attacker' || report.sharedBy ? 'gameplay.battle.loot_won' : 'gameplay.battle.loot_lost'), costList(report.loot)] : null,
       share && partiesOf(report, 'attacker').length > 1 ? [t('gameplay.battle.loot_share'), costList(share)] : null,
       sum(report.debris) ? [t('gameplay.battle.debris'), `${costList(report.debris)}<a href="/fleet?mission=harvest&to=${placeKey(report.target)}">${escapeHtml(missionName('harvest'))}</a>`] : null,
       report.moonDestruction ? [t('gameplay.battle.moon'), escapeHtml(t(report.moonDestruction.moonDestroyed ? 'gameplay.battle.moon_destroyed' : 'gameplay.battle.moon_survived', { percent: numeric(report.moonDestruction.destroyChancePercent) }))] : null,
@@ -91,10 +119,11 @@
       moon && numeric(moon.chancePercent) > 0 ? [t('gameplay.battle.moon'), escapeHtml(moon.created ? t('gameplay.battle.moon_made') : t('gameplay.battle.moon_not_made', { percent: numeric(moon.chancePercent) }))] : null,
       sum(report.defensesRebuilt) ? [t('gameplay.battle.rebuilt'), escapeHtml(t('gameplay.battle.rebuilt_count', { count: sum(report.defensesRebuilt) }))] : null
     ].filter(Boolean);
-    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${names('attacker')}</span> ${icon('m-attack')} <span dir="auto">${names('defender')}</span></p></section>
+    target.innerHTML = `<section class="battle-head ${END_TONE[end]}"><p>${moment(report.foughtAt)} · ${galaxyLink(report.target)}${report.target.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</p><h2>${escapeHtml(t(`gameplay.battle.${end}`))}</h2><p class="versus"><span dir="auto">${names('attacker')}</span> ${icon('m-attack')} <span dir="auto">${names('defender')}</span></p>${sharingHtml(report)}</section>
       ${facts.length ? `<dl class="battle-facts">${facts.map(([label, value]) => `<div class="panel"><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
       ${report.rounds.length ? `<section class="panel replay" aria-labelledby="replay-title"><div class="panel-heading"><h2 id="replay-title">${escapeHtml(t('gameplay.battle.replay'))}</h2><div class="button-row"><button type="button" class="secondary compact-button" data-step="-1">${escapeHtml(t('gameplay.battle.previous'))}</button><button type="button" class="compact-button" data-play>${escapeHtml(t('gameplay.battle.play'))}</button><button type="button" class="secondary compact-button" data-step="1">${escapeHtml(t('gameplay.battle.next'))}</button></div></div><label class="sr-only" for="round-range">${escapeHtml(t('gameplay.battle.round_choice'))}</label><input type="range" id="round-range" min="1" max="${report.rounds.length + 1}" step="1" value="1"><div id="round" aria-live="polite"></div></section>` : ''}
       <div class="columns">${['attacker', 'defender'].map((name) => `<div class="battle-side">${partiesOf(report, name).map((party, index) => `<section class="panel"><h2 dir="auto">${markBots(t(`gameplay.battle.${name}_named`, { name: nameOf(party) }))}</h2>${technologyLine(party.technology)}${lossTable(party, name === 'defender' && !index ? report.defensesRebuilt : null)}</section>`).join('')}</div>`).join('')}</div>`;
+    wireSharing(target, report, root);
     if (report.rounds.length) wireReplay(target, report, root);
   }
 
@@ -142,7 +171,7 @@
         const count = now[key] || 0;
         const fallen = count - (next[key] || 0);
         return `<li class="${count ? '' : 'is-gone'}">${icon(`u-${key}`)}<span>${escapeHtml(unitName(key))}</span><progress max="${start}" value="${count}" aria-hidden="true"></progress><strong>${formatNumber(count)}</strong><span class="negative">${fallen > 0 ? `<span aria-hidden="true">−${formatNumber(fallen)}</span><span class="sr-only">${escapeHtml(t('gameplay.battle.falls', { count: fallen }))}</span>` : ''}</span></li>`;
-      }).join('')}</ul>${round ? `<p class="field-hint">${escapeHtml(t('gameplay.battle.shots', { shots: numeric(round.shots), power: formatCompact(round.firepower), absorbed: formatCompact(round.absorbed) }))}</p>` : ''}</div>`;
+      }).join('')}</ul>${round && round.firepower !== undefined ? `<p class="field-hint">${escapeHtml(t('gameplay.battle.shots', { shots: numeric(round.shots), power: formatCompact(round.firepower), absorbed: formatCompact(round.absorbed) }))}</p>` : ''}</div>`;
     }
     function draw() {
       const number = Number(range.value);

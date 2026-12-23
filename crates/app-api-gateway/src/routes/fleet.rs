@@ -7,7 +7,6 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_fleet::{calculate_movement, FleetMovementInput, FleetMovementResult};
 use platform_db::{
     Database, FleetLaunchInput, FleetMissionEventRow, FleetMissionRow, FleetPlace, FleetPreview,
     FleetSourceKind, FleetWriteError, IncomingAttack,
@@ -16,10 +15,7 @@ use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
-use crate::helpers::{
-    attacker_distribution_handler, defense_rebuild_handler, espionage_outcome_handler,
-    harvest_collection_handler, helper_movement_handler, mission_cargo_transfer_handler,
-};
+use crate::order_body::OrderBody;
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
 /// Entries on one page of past flights.
@@ -84,81 +80,20 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/fleet/:fleet_id", ActorPolicy::Player),
     rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
     rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/combat/attacker-distribution",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/combat/defense-rebuild",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/espionage-outcome",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/harvest-collection",
-        ActorPolicy::Player
-    ),
-    rule!(
-        "POST",
-        "/api/fleet/helpers/mission-cargo-transfer",
-        ActorPolicy::Player
-    ),
-    rule!("POST", "/api/fleet/helpers/movement", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/move", ActorPolicy::Player),
-    rule!("POST", "/api/fleet/movement", ActorPolicy::Player),
     rule!("POST", "/api/fleet/preview", ActorPolicy::Player),
     rule!("POST", "/api/fleet/send", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
-        .route("/api/fleet/movement", post(fleet_movement_handler))
-        .route("/api/fleet/move", post(fleet_move_handler))
         .route("/api/fleet", get(list_fleets_handler))
         .route("/api/fleet/incoming", get(incoming_handler))
         .route("/api/fleet/past", get(past_fleets_handler))
         .route("/api/fleet/:fleet_id", get(get_fleet_handler))
         .route("/api/fleet/:fleet_id/events", get(get_fleet_events_handler))
         .route("/api/fleet/:fleet_id/recall", post(recall_fleet_handler))
-        .route("/api/fleet/helpers/movement", post(helper_movement_handler))
-        .route(
-            "/api/fleet/helpers/combat/defense-rebuild",
-            post(defense_rebuild_handler),
-        )
-        .route(
-            "/api/fleet/helpers/combat/attacker-distribution",
-            post(attacker_distribution_handler),
-        )
-        .route(
-            "/api/fleet/helpers/espionage-outcome",
-            post(espionage_outcome_handler),
-        )
-        .route(
-            "/api/fleet/helpers/mission-cargo-transfer",
-            post(mission_cargo_transfer_handler),
-        )
-        .route(
-            "/api/fleet/helpers/harvest-collection",
-            post(harvest_collection_handler),
-        )
         .route("/api/fleet/preview", post(preview_fleet_handler))
         .route("/api/fleet/send", post(send_fleet_handler))
-}
-
-async fn fleet_movement_handler(
-    Json(input): Json<FleetMovementInput>,
-) -> Json<FleetMovementResult> {
-    Json(calculate_movement(&input))
-}
-
-async fn fleet_move_handler(Json(input): Json<FleetMovementInput>) -> Json<FleetMovementResult> {
-    Json(calculate_movement(&input))
 }
 
 /// Fleets under way. The others are at `/api/fleet/past`.
@@ -346,7 +281,7 @@ async fn recall_fleet_handler(
 async fn send_fleet_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<FleetSendRequest>,
+    OrderBody(input): OrderBody<FleetSendRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
@@ -371,7 +306,7 @@ async fn send_fleet_handler(
 async fn preview_fleet_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<FleetSendRequest>,
+    OrderBody(input): OrderBody<FleetSendRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();

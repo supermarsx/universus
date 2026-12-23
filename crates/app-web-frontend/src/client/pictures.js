@@ -58,15 +58,18 @@
 
     /**
      * The `<img>` for a field of a planet or moon, or nothing without an
-     * address. `wide` is the field with the 1920 pixel version.
+     * address. `wide` is the field with the 1920 pixel version. `small` is the
+     * globe of 64 pixels, enough for an icon on most screens; only a sharper
+     * one loads that of 128. Planets of others have no small one.
      */
-    function html(place, field, { alt = '', width, height, className = '', wide = '', sizes = '100vw', lazy = false }) {
-      const fields = [field, wide].filter((name) => name && safeAssetPath(place?.[name]));
+    function html(place, field, { alt = '', width, height, className = '', wide = '', small = '', sizes = '100vw', lazy = false }) {
+      const fields = [field, wide || small].filter((name) => name && safeAssetPath(place?.[name]));
       if (!fields.includes(field)) return '';
       const waiting = fields.filter((name) => (place.picturesPending || []).includes(name)).map((name) => nameOf(place[name])).filter((name) => !ready.has(name));
       if (waiting.length) schedule(true);
-      const [path, widePath] = fields.map((name) => escapeHtml(addressOf(place[name])));
-      return `<img src="${path}"${widePath ? ` srcset="${path} ${width}w, ${widePath} 1920w" sizes="${sizes}"` : ''} alt="${escapeHtml(alt)}" width="${width}" height="${height}"${className ? ` class="${className}"` : ''}${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture${waiting.length ? ` data-waiting="${escapeHtml(waiting.join(' '))}"` : ''}>`;
+      const [path, other] = fields.map((name) => escapeHtml(addressOf(place[name])));
+      const choice = wide ? `${path} ${width}w, ${other} 1920w` : `${other} 64w, ${path} 128w`;
+      return `<img src="${path}"${other ? ` srcset="${choice}" sizes="${wide ? sizes : `${width}px`}"` : ''} alt="${escapeHtml(alt)}" width="${width}" height="${height}"${className ? ` class="${className}"` : ''}${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture${waiting.length ? ` data-waiting="${escapeHtml(waiting.join(' '))}"` : ''}>`;
     }
 
     return { html };

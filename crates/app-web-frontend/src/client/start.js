@@ -103,9 +103,21 @@
     view.load(root);
   }
 
+  /** The end of the player's session, from the cookie that a new login in any tab replaces. */
+  const sessionEnd = () => numeric(/(?:^|; )universus_session_ends=(\d+)/.exec(document.cookie)?.[1]) * 1000;
+  const logInAgain = () => {
+    const here = `${window.location.pathname}${window.location.search}`;
+    // In a new tab, so that nothing on this page is lost.
+    window.open(`/login?next=${encodeURIComponent(here)}`, '_blank', 'noopener');
+  };
+
   function start() {
+    startServerClock();
     wireAuthentication();
     shell.start();
+    if (document.body.classList.contains('app') && !meta('staff-view')) {
+      watchSession(sessionEnd, { label: t('shell.session.again'), run: logInAgain });
+    }
     if ($('#resource-bar')) noticeAlerts.start();
     languageSync.watch();
     // Staff look at the game in their own language.

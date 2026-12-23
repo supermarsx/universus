@@ -343,6 +343,7 @@
   "social.alliance.tag": "Kürzel",
   "social.alliance.tag_hint": "2 bis 8 Buchstaben oder Ziffern. Es steht vor den Namen eurer Mitglieder.",
   "social.alliance.description": "Beschreibung",
+  "social.alliance.markup": "**fett**, *kursiv*, Zeilen mit „- “ am Anfang als Liste und [Text](https://example.com) als Link.",
   "social.alliance.paid_from": "Bezahlt von",
   "social.alliance.found": "Allianz gründen",
   "social.pact.title": "Pakte",

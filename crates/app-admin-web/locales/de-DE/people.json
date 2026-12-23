@@ -443,6 +443,8 @@
   "privacy.type": "Art",
   "privacy.user": "Spielernummer",
   "privacy.asked": "Beantragt",
+  "privacy.due": "Antwort bis",
+  "privacy.overdue": "Überfällig",
   "privacy.cooling_until": "Wartezeit endet",
   "privacy.completed": "Abgeschlossen",
   "privacy.kept_until": "Nachweis aufbewahrt bis",

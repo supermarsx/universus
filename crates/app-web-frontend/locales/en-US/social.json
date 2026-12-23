@@ -343,6 +343,7 @@
   "social.alliance.tag": "Tag",
   "social.alliance.tag_hint": "2 to 8 letters or digits. It stands in front of your members' names.",
   "social.alliance.description": "Description",
+  "social.alliance.markup": "**bold**, *italic*, a line with \"- \" in front for a list, and [text](https://example.com) for a link.",
   "social.alliance.paid_from": "Paid by",
   "social.alliance.found": "Found alliance",
   "social.pact.title": "Pacts",

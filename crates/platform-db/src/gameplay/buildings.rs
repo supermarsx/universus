@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use game_economy::{Building, Location};
 use tokio_postgres::Transaction;
 
+use super::commands::{keep_answer, take_key, Remember};
 use super::defenses::rules_display_name;
 use super::moon::{moon_building_levels, moon_building_refusal};
 use super::queue::{
@@ -91,7 +92,7 @@ impl Database {
         input: &GameplayQueueInput,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
         let site = Site::Planet(parse_id(&input.planet_id)?);
-        self.enqueue_building(input, site).await
+        self.enqueue_building(input, site, None).await
     }
 
     /// Order a building on a moon. The planet of `input` is not looked at.
@@ -101,13 +102,14 @@ impl Database {
         input: &GameplayQueueInput,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
         let site = Site::Moon(parse_id(moon_id)?);
-        self.enqueue_building(input, site).await
+        self.enqueue_building(input, site, None).await
     }
 
-    async fn enqueue_building(
+    pub(super) async fn enqueue_building(
         &self,
         input: &GameplayQueueInput,
         site: Site,
+        remember: Remember<'_>,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
         validate_queue_input(input)?;
         let user_id = parse_id(&input.user_id)?;
@@ -133,6 +135,7 @@ impl Database {
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        take_key(&transaction, remember.map(|(command, _)| command)).await?;
         let stock = lock_site(&transaction, user_id, site, Some(column)).await?;
         stock.refuse_vacation()?;
         let open = transaction
@@ -253,6 +256,9 @@ impl Database {
             .find(|order| order.id == id)
             // It was next in the queue and could not be paid.
             .ok_or(GameplayWriteError::InsufficientResources)?;
+        if let Some((command, answer)) = remember {
+            keep_answer(&transaction, command, answer(queued.clone())).await?;
+        }
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(queued)
     }

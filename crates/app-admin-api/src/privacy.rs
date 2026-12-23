@@ -10,10 +10,11 @@ use axum::{
 use platform_auth::Permission;
 use platform_db::{
     Category, LegalHoldSource, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyError, PrivacyExecutionEventRow,
-    PrivacyRequestEventRow, PrivacyRequestRow, PrivacyRequestStatus, PrivacyRequestType,
-    PrivacyRestrictionReleaseActor, PrivacyRestrictionState, PrivacyRetentionAudit,
-    PrivacyRetentionSettings, StaffActor, StaffError, LAST_SUPERADMIN_PRIVACY_CONFLICT,
+    PrivacyAdminRequestDetail, PrivacyAdminRequestFilter, PrivacyDueDate, PrivacyError,
+    PrivacyExecutionEventRow, PrivacyRequestEventRow, PrivacyRequestRow, PrivacyRequestStatus,
+    PrivacyRequestType, PrivacyRestrictionReleaseActor, PrivacyRestrictionState,
+    PrivacyRetentionAudit, PrivacyRetentionSettings, StaffActor, StaffError,
+    LAST_SUPERADMIN_PRIVACY_CONFLICT,
 };
 use serde::{Deserialize, Serialize};
 
@@ -260,7 +261,10 @@ async fn list_requests(
         .await
     {
         Ok(requests) => success(&serde_json::json!({
-            "requests": requests.iter().map(request_payload).collect::<Vec<_>>()
+            "requests": requests
+                .iter()
+                .map(|(request, due)| with_due_date(request, *due))
+                .collect::<Vec<_>>()
         })),
         Err(error_value) => repository_error(error_value),
     }
@@ -369,6 +373,8 @@ async fn retention_settings(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RetentionSettingsBody {
     evidence_retention_months: i32,
+    /// Left as it is without this.
+    request_due_months: Option<i32>,
     reason_code: String,
 }
 
@@ -383,6 +389,7 @@ async fn update_retention_settings(
             admin.universe_id,
             admin.user_id,
             body.evidence_retention_months,
+            body.request_due_months,
             &body.reason_code,
         )
         .await
@@ -618,6 +625,7 @@ async fn release_restriction(
 fn retention_settings_payload(settings: PrivacyRetentionSettings) -> serde_json::Value {
     serde_json::json!({
         "evidenceRetentionMonths": settings.evidence_retention_months,
+        "requestDueMonths": settings.request_due_months,
         "changedByAdminId": settings.changed_by_admin_id,
         "changedAtUnix": settings.changed_at_unix
     })
@@ -657,9 +665,17 @@ fn request_payload(request: &PrivacyRequestRow) -> serde_json::Value {
     })
 }
 
+/// By when the request must be answered, and whether that day has passed (PRV-018).
+fn with_due_date(request: &PrivacyRequestRow, due: PrivacyDueDate) -> serde_json::Value {
+    let mut payload = request_payload(request);
+    payload["dueAtUnix"] = due.due_at_unix.into();
+    payload["overdue"] = due.overdue.into();
+    payload
+}
+
 fn detail_payload(detail: PrivacyAdminRequestDetail) -> serde_json::Value {
     serde_json::json!({
-        "request": request_payload(&detail.request),
+        "request": with_due_date(&detail.request, detail.due),
         "timeline": detail.timeline.iter().map(timeline_payload).collect::<Vec<_>>(),
         "decisions": detail.decisions.iter().map(|decision| serde_json::json!({
             "id": decision.id,

@@ -2547,26 +2547,26 @@ async fn evidence_of_new_requests_is_kept_for_the_configured_months() {
     for refused in [0, 7, 72] {
         assert!(matches!(
             database
-                .set_privacy_evidence_retention(1, actors.admin_one, refused, "policy")
+                .set_privacy_evidence_retention(1, actors.admin_one, refused, None, "policy")
                 .await,
             Err(PrivacyError::InvalidInput(_))
         ));
     }
     assert!(matches!(
         database
-            .set_privacy_evidence_retention(1, actors.subject, 3, "policy")
+            .set_privacy_evidence_retention(1, actors.subject, 3, None, "policy")
             .await,
         Err(PrivacyError::Forbidden)
     ));
     let changed = database
-        .set_privacy_evidence_retention(1, actors.admin_one, 3, "policy")
+        .set_privacy_evidence_retention(1, actors.admin_one, 3, None, "policy")
         .await
         .unwrap();
     assert_eq!(changed.evidence_retention_months, 3);
     assert_eq!(changed.changed_by_admin_id, Some(actors.admin_one));
     assert!(matches!(
         database
-            .set_privacy_evidence_retention(1, actors.admin_one, 3, "policy")
+            .set_privacy_evidence_retention(1, actors.admin_one, 3, None, "policy")
             .await,
         Err(PrivacyError::Conflict(_))
     ));
@@ -2579,6 +2579,126 @@ async fn evidence_of_new_requests_is_kept_for_the_configured_months() {
     assert!(retained_for_months(&client, first.id, "cancelled_at", 6).await);
     let second = create("retention-changed").await;
     assert!(retained_for_months(&client, second.id, "requested_at", 3).await);
+}
+
+/// PRV-018: one month to answer without a setting, fixed when the request is made.
+/// What is past it is marked and counted for the alert, until somebody answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_have_a_due_date_and_say_when_it_is_past() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actors = seed_hold_actors(&client).await;
+    let create = |request_type, key: &'static str| {
+        let input = request_input(1, actors.subject, request_type, key);
+        let database = database.clone();
+        async move { database.create_privacy_request(input).await.unwrap() }
+    };
+    let queue = || async {
+        database
+            .list_privacy_requests_for_admin(platform_db::PrivacyAdminRequestFilter {
+                universe_id: 1,
+                request_type: None,
+                status: None,
+                user_id: None,
+                before_request_id: None,
+                limit: 10,
+            })
+            .await
+            .unwrap()
+    };
+    let overdue = || async {
+        database
+            .operation_figures()
+            .await
+            .unwrap()
+            .privacy_requests_overdue
+    };
+    let due_in = |id: i32, months: i32| {
+        let client = &client;
+        async move {
+            client
+                .query_one(
+                    "SELECT due_at = requested_at + make_interval(months => $2)
+                     FROM gdpr_requests WHERE id = $1",
+                    &[&id, &months],
+                )
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+        }
+    };
+
+    let settings = database.privacy_retention_settings(1).await.unwrap();
+    assert_eq!(settings.request_due_months, 1);
+    let first = create(PrivacyRequestType::Erasure, "due-by-default").await;
+    assert!(due_in(first.id, 1).await);
+    for refused in [0, 4] {
+        assert!(matches!(
+            database
+                .set_privacy_evidence_retention(1, actors.admin_one, 6, Some(refused), "policy")
+                .await,
+            Err(PrivacyError::InvalidInput(_))
+        ));
+    }
+    let changed = database
+        .set_privacy_evidence_retention(1, actors.admin_one, 6, Some(2), "policy")
+        .await
+        .unwrap();
+    assert_eq!(changed.request_due_months, 2);
+    // Another change of the evidence alone does not take the limit back.
+    let changed = database
+        .set_privacy_evidence_retention(1, actors.admin_one, 3, None, "policy")
+        .await
+        .unwrap();
+    assert_eq!(changed.request_due_months, 2);
+    let second = create(PrivacyRequestType::Export, "due-by-setting").await;
+    assert!(due_in(second.id, 2).await);
+    assert!(due_in(first.id, 1).await, "a promised day does not move");
+
+    assert_eq!(overdue().await, 0);
+    assert!(queue().await.iter().all(|(_, due)| !due.overdue));
+    client
+        .execute(
+            "UPDATE gdpr_requests SET due_at = now() - interval '1 minute' WHERE id = $1",
+            &[&first.id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(overdue().await, 1);
+    for (request, due) in queue().await {
+        assert_eq!(due.overdue, request.id == first.id);
+    }
+    let detail = database
+        .privacy_request_detail_for_admin(1, first.id)
+        .await
+        .unwrap();
+    assert!(detail.due.overdue);
+
+    // On hold it waits for the court, not for the staff.
+    decide(
+        &database,
+        first.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ApplyLegalHold,
+    )
+    .await
+    .unwrap();
+    assert_eq!(overdue().await, 0);
+    decide(
+        &database,
+        first.id,
+        actors.admin_one,
+        PrivacyAdminDecision::ReleaseLegalHold,
+    )
+    .await
+    .unwrap();
+    assert_eq!(overdue().await, 1);
+    database
+        .cancel_privacy_request(1, actors.subject, first.id, "changed_mind")
+        .await
+        .unwrap();
+    assert_eq!(overdue().await, 0, "an answered request is not late");
 }
 
 /// Steps 117 and 118 on a database that already holds decisions and evidence.

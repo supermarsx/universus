@@ -8,12 +8,14 @@ use game_economy::Building;
 use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
+    GameplayQueueRow, OrderPlace,
 };
 use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
-    building_quote, camel_case, catalog_error, map_order_error, map_write_error, parse_building,
-    planet_buildings, CancelledOrderPayload, CanonicalQuote, GatewayGameplayError,
+    building_quote, camel_case, catalog_error, map_order_error, map_write_error, new_order,
+    parse_building, planet_buildings, stored, CancelledOrderPayload, CanonicalQuote,
+    GatewayGameplayError,
 };
 use super::planet_images::{planet_development, OwnPictures, Pictures, Subject};
 use crate::accounts::AccountRepository;
@@ -112,6 +114,9 @@ struct RenamePlanetPayload {
 struct BuildPlanetRequest {
     #[serde(alias = "building_type")]
     building_type: String,
+    /// The same order sent again with the same key is carried out once.
+    #[serde(default)]
+    command_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -517,6 +522,18 @@ async fn build_planet_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
+    let order = ["building", &planet_id, building.key()];
+    let command = match new_order(
+        &database,
+        &user.user_id,
+        input.command_id.as_deref(),
+        &order,
+    )
+    .await
+    {
+        Ok(command) => command,
+        Err(response) => return response,
+    };
     let context = match building_state(&database, &user.user_id, &planet_id).await {
         Ok(state) => state,
         Err(response) => return response,
@@ -525,8 +542,8 @@ async fn build_planet_handler(
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
-    match database.gameplay_enqueue_building(&quote.input).await {
-        Ok(item) => success(BuildPlanetResponse {
+    let answer = |item: GameplayQueueRow| {
+        stored(BuildPlanetResponse {
             queue_id: item.id,
             planet_id: item.planet_id,
             building_type: quote.api_id.to_string(),
@@ -534,7 +551,18 @@ async fn build_planet_handler(
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,
             status: item.status,
-        }),
+        })
+    };
+    match database
+        .order_once(
+            OrderPlace::Building,
+            &quote.input,
+            command.as_ref(),
+            &answer,
+        )
+        .await
+    {
+        Ok(order) => success(order),
         Err(error) => gameplay_error(
             map_order_error(error, &context.planet, &quote.input),
             "Planet not found",

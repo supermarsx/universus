@@ -8,12 +8,13 @@ use axum::response::Response;
 use game_economy::{Building, Location, Technology, Unit};
 pub(super) use platform_db::quotes::{current_level, unit_options, CatalogError};
 use platform_db::{
-    quotes, GameplayCancelledOrder, GameplayOrderContext, GameplayPlanetRow, GameplayQueueInput,
-    GameplayWriteError,
+    quotes, Database, GameplayCancelledOrder, GameplayOrderContext, GameplayPlanetRow,
+    GameplayQueueInput, GameplayWriteError, OrderCommand,
 };
 use serde::Serialize;
+use serde_json::Value;
 
-use crate::response::{bad_request, conflict};
+use crate::response::{bad_request, conflict, service_unavailable, success};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CanonicalQuote {
@@ -143,12 +144,45 @@ pub(super) fn map_write_error(error: GameplayWriteError) -> GatewayGameplayError
     }
 }
 
+/// The key of an order that is still to be given (ARC-009). `Err` is the whole
+/// response: the answer that an earlier request with this key got, or a refusal.
+///
+/// `order` is everything the player chose, so that a key is not used for
+/// something else. Requests without a key are carried out each time.
+pub(super) async fn new_order(
+    database: &Database,
+    user_id: &str,
+    key: Option<&str>,
+    order: &[&str],
+) -> Result<Option<OrderCommand>, Response> {
+    let known = async {
+        let command = OrderCommand::new(user_id, key, order)?;
+        let answer = database.order_answer(command.as_ref()).await?;
+        Ok((command, answer))
+    };
+    match known.await.map_err(map_write_error) {
+        Ok((command, None)) => Ok(command),
+        Ok((_, Some(answer))) => Err(success(answer)),
+        Err(GatewayGameplayError::BadRequest(message)) => Err(bad_request(&message)),
+        Err(GatewayGameplayError::Conflict(message)) => Err(conflict(&message)),
+        Err(_) => Err(service_unavailable("Gameplay repository is unavailable")),
+    }
+}
+
+/// The payload of an order as [`Database::order_once`] stores it.
+pub(super) fn stored(payload: impl Serialize) -> Value {
+    serde_json::to_value(payload).expect("payloads have text keys")
+}
+
 /// As [`map_write_error`], and says what is short of the price.
 pub(super) fn map_order_error(
     error: GameplayWriteError,
     planet: &GameplayPlanetRow,
     order: &GameplayQueueInput,
 ) -> GatewayGameplayError {
+    if error != GameplayWriteError::InsufficientResources {
+        return map_write_error(error);
+    }
     let missing = [
         (order.metal_cost - planet.metal, "metal"),
         (order.crystal_cost - planet.crystal, "crystal"),
@@ -160,7 +194,7 @@ pub(super) fn map_order_error(
     .map(|(amount, name)| format!("{amount} {name}"))
     .collect::<Vec<_>>()
     .join(", ");
-    if error == GameplayWriteError::InsufficientResources && !missing.is_empty() {
+    if !missing.is_empty() {
         return GatewayGameplayError::BadRequest(format!(
             "Insufficient resources or available energy. Missing: {missing}"
         ));

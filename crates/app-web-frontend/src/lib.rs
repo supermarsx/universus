@@ -242,6 +242,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/privacy-policy", get(pages::public::draft_page))
         .route("/appeal", get(pages::public::appeal_page))
         .route(look::ROUTE, get(look::style_sheet))
+        .route(look::OWN_OFF, post(look::turn_own_off))
         .route("/language", post(language::choose_language));
     #[cfg(debug_assertions)]
     let public_routes = if shared.developer_pages {
@@ -332,6 +333,7 @@ pub async fn serve() {
         .validate_runtime()
         .expect("invalid authentication runtime configuration");
     monitor(&state).start().expect("invalid METRICS_PORT");
+    layout::check_settings();
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let site = platform_observability::http::observe(build_router_with_state(state));

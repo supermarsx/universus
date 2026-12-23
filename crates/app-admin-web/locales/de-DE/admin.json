@@ -148,6 +148,7 @@
   "admin.gone.title": "Diese Adresse funktioniert nicht mehr",
   "admin.gone.text": "Die Admin-Seite hat eine neue Adresse, und alle wurden abgemeldet. Der Betreiber kann sie auf dem Server nachsehen.",
   "shell.nav.main": "Verwaltung",
+  "shell.session.continue": "Angemeldet bleiben",
   "shell.error.gateway_timeout": "Der Server hat zu lange nicht geantwortet. Versuche es erneut.",
   "shell.error.gateway_unavailable": "Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
   "shell.error.timeout_change": "Der Server hat zu lange nicht geantwortet. Die Änderung kann trotzdem ausgeführt worden sein. Sieh nach, bevor du sie wiederholst.",

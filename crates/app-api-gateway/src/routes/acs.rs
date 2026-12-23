@@ -5,7 +5,7 @@
 use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
 use platform_db::{
     AcsGroupView, Database, DepotSupplyInput, DepotView, FleetLaunchInput, FleetWriteError,
 };
@@ -18,6 +18,7 @@ use super::fleet::{
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::order_body::OrderBody;
 use crate::response::{bad_request, not_found, success};
 
 #[derive(Debug, Deserialize)]
@@ -111,7 +112,7 @@ async fn list_groups_handler(
 async fn open_group_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<OpenRequest>,
+    OrderBody(input): OrderBody<OpenRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
@@ -149,7 +150,7 @@ async fn invite_handler(
     AuthUser(user): AuthUser,
     Path(group_id): Path<String>,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<InviteRequest>,
+    OrderBody(input): OrderBody<InviteRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
@@ -190,7 +191,7 @@ async fn preview_join_handler(
     AuthUser(user): AuthUser,
     Path(group_id): Path<String>,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<JoinRequest>,
+    OrderBody(input): OrderBody<JoinRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
@@ -212,7 +213,7 @@ async fn join_handler(
     AuthUser(user): AuthUser,
     Path(group_id): Path<String>,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<JoinRequest>,
+    OrderBody(input): OrderBody<JoinRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
@@ -259,7 +260,7 @@ async fn supply_handler(
     AuthUser(user): AuthUser,
     Path(planet_id): Path<String>,
     Extension(database): Extension<Option<Database>>,
-    Json(input): Json<SupplyRequest>,
+    OrderBody(input): OrderBody<SupplyRequest>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();

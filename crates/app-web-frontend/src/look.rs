@@ -14,15 +14,22 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Extension, Path};
+use axum::extract::{Extension, Form, Path};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
+use crate::i18n::{Language, Locale};
+use crate::layout::escape;
+use crate::pages::public::local_path;
+use crate::proxy::mutation_origin_allowed;
 use crate::{session, AppState};
 
 pub(crate) const ROUTE: &str = "/look/:name";
+pub(crate) const OWN_OFF: &str = "/look/own/off";
+/// More weight than the rule of the site's own sheet.
+const SHOW_OFF_BUTTON: &str = "html:root .own-css-off{display:block}\n";
 /// The class around what a player's own CSS can change.
 const SKIN: &str = "game-skin";
 /// A page waits for its style sheets, so not for long.
@@ -209,6 +216,78 @@ pub(crate) fn link(section: &str) -> String {
     format!(r#"<link rel="stylesheet" href="/look/{name}.css">"#)
 }
 
+/// Turns the player's own CSS off (UIX-012). It works without scripts, and
+/// stands outside of [`SKIN`], so that no CSS of theirs can hide it. The site
+/// hides it until `/look/game.css` brings such CSS.
+pub(crate) fn own_off_button(locale: &Locale, section: &str, path: &str) -> String {
+    if !has_skin(section) {
+        return String::new();
+    }
+    format!(
+        r#"<form method="post" action="{OWN_OFF}" class="own-css-off"><input type="hidden" name="next" value="{}"><button type="submit" class="link-button">{}</button></form>"#,
+        escape(path),
+        escape(locale.text("shell.own_css.off")),
+    )
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Back {
+    #[serde(default)]
+    next: String,
+}
+
+#[derive(Deserialize)]
+struct OwnAnswer {
+    data: Own,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Own {
+    custom_css: String,
+}
+
+/// Changes the setting of the player, who can turn it on again under
+/// Appearance. The CSS itself stays.
+pub(crate) async fn turn_own_off(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    headers: HeaderMap,
+    Form(back): Form<Back>,
+) -> Response {
+    if !mutation_origin_allowed(&Method::POST, &headers, state.secure_cookies) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let next = local_path(&back.next).unwrap_or("/overview");
+    let Some(token) = session::bearer_value(&headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let address = format!("{}/api/themes/user/custom-css", state.api_gateway_url);
+    let request = |method| {
+        state
+            .http_client
+            .request(method, &address)
+            .bearer_auth(token)
+            .timeout(PATIENCE)
+    };
+    let changed = async {
+        let own = request(reqwest::Method::GET).send().await?;
+        let own: OwnAnswer = own.error_for_status()?.json().await?;
+        request(reqwest::Method::PUT)
+            .json(&serde_json::json!({ "css": own.data.custom_css, "enabled": false }))
+            .send()
+            .await?
+            .error_for_status()
+    };
+    match changed.await {
+        Ok(_) => Redirect::to(next).into_response(),
+        Err(error) => {
+            tracing::warn!(error = %error.without_url(), "own CSS could not be turned off");
+            crate::pages::errors::busy_page(locale, state.developer_pages)
+        }
+    }
+}
+
 /// The contents of a page, inside what the player's own CSS can change if the
 /// page allows that.
 pub(crate) fn skin(section: &str, body: &str) -> String {
@@ -249,8 +328,9 @@ impl Look {
         if self.reduce_motion {
             css.push_str(CALM);
         }
-        if with_own && is_filtered(&self.custom_css) {
+        if with_own && !self.custom_css.trim().is_empty() && is_filtered(&self.custom_css) {
             css.push_str(&self.custom_css);
+            css.push_str(SHOW_OFF_BUTTON);
         }
         css
     }
@@ -472,11 +552,79 @@ mod tests {
         assert!(page.contains("--sun:#ffa36b") && page.contains("--void:#000000"));
         assert!(page.contains("animation-duration") && !page.contains(SKIN));
         let (_, _, game) = open(&site, "/look/game.css", true).await;
-        assert_eq!(game, format!("{page}{OWN}"));
+        assert_eq!(game, format!("{page}{OWN}{SHOW_OFF_BUTTON}"));
         // Nobody's look without a session, and no other names.
         assert_eq!(open(&site, "/look/game.css", false).await.2, "");
         let (status, _, _) = open(&site, "/look/7.css", true).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        server.abort();
+    }
+
+    /// UIX-012: where the player's CSS cannot reach it, and without a script.
+    #[tokio::test]
+    async fn own_css_can_be_turned_off_from_every_page_that_shows_it() {
+        type Saved = Arc<std::sync::Mutex<Option<serde_json::Value>>>;
+        let saved = Saved::default();
+        let keep = saved.clone();
+        let gateway = Router::new().route(
+            "/api/themes/user/custom-css",
+            get(|| async {
+                Json(json!({"success": true, "data": {"customCss": OWN, "enabled": true}}))
+            })
+            .put(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                    assert!(headers.contains_key("authorization"));
+                    *keep.lock().unwrap() = Some(body);
+                    Json(json!({"success": true, "data": {}}))
+                },
+            ),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = axum::Server::from_tcp(listener)
+            .unwrap()
+            .serve(gateway.into_make_service());
+        let server = tokio::spawn(async move { server.await.unwrap() });
+        let site = crate::build_router_with_state(state);
+
+        let button = r#"action="/look/own/off""#;
+        let (_, _, page) = open(&site, "/fleet", true).await;
+        let (before, after) = page.split_once(button).unwrap();
+        assert!(after.contains(r#"name="next" value="/fleet""#));
+        // After the end of what the CSS can change, in the footer.
+        assert!(before.rfind(r#"<footer class="site-footer""#) > before.find(SKIN));
+        assert!(!open(&site, "/account/settings", true)
+            .await
+            .2
+            .contains(button));
+
+        let post = |origin: &'static str, body: &'static str| {
+            let site = site.clone();
+            async move {
+                let request = Request::post(OWN_OFF)
+                    .header("Host", "universus.test")
+                    .header("Origin", origin)
+                    .header("Cookie", format!("universus_token={}", user_token()))
+                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .unwrap();
+                site.oneshot(request).await.unwrap()
+            }
+        };
+        let refused = post("https://evil.example", "next=%2Ffleet").await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(saved.lock().unwrap().is_none());
+        let done = post("http://universus.test", "next=%2Ffleet").await;
+        assert_eq!(done.status(), StatusCode::SEE_OTHER);
+        assert_eq!(done.headers()["location"], "/fleet");
+        assert_eq!(
+            saved.lock().unwrap().take(),
+            Some(json!({"css": OWN, "enabled": false}))
+        );
+        let elsewhere = post("http://universus.test", "next=%2F%2Fevil.example").await;
+        assert_eq!(elsewhere.headers()["location"], "/overview");
         server.abort();
     }
 

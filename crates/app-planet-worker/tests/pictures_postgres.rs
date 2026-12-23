@@ -152,8 +152,12 @@ async fn every_address_answers_first_with_a_stand_in_and_then_with_the_picture()
     let planet_id = planets[0]["id"].as_str().unwrap().to_string();
     let moons = data(&app, "/api/moons", &ada).await;
     let galaxy = data(&app, "/api/galaxy/1/1", &ada).await;
-    assert_eq!(addresses(&planets).len(), 8);
-    assert_eq!(addresses(&moons).len(), 8);
+    // Five sizes of the globe, its night, and six banners (IMG-003).
+    assert_eq!(addresses(&planets).len(), 11);
+    assert_eq!(addresses(&moons).len(), 11);
+    for size in [64, 256, 1024] {
+        assert!(planets[0][format!("globe{size}Url")].is_string(), "{size}");
+    }
     // Two planets and two moons, two sizes each.
     assert_eq!(addresses(&galaxy).len(), 8);
     // What everybody sees is the same for everybody, and for the owner.
@@ -191,7 +195,7 @@ async fn every_address_answers_first_with_a_stand_in_and_then_with_the_picture()
         assert_eq!(picture.header("cache-control"), "no-store");
         assert_eq!(&picture.bytes[8..12], b"WEBP");
     }
-    assert_eq!(planets[0]["picturesPending"].as_array().unwrap().len(), 8);
+    assert_eq!(planets[0]["picturesPending"].as_array().unwrap().len(), 11);
     let ordered = count(&client, "TRUE").await;
     assert_eq!(ordered, all.len() as i64, "each picture is ordered once");
 

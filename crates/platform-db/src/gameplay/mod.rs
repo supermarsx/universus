@@ -10,6 +10,7 @@
 
 mod abandon;
 pub(crate) mod buildings;
+mod commands;
 mod defenses;
 mod effects;
 mod moon;
@@ -28,6 +29,7 @@ pub(crate) mod vacation;
 
 pub use abandon::*;
 pub use buildings::*;
+pub use commands::{OrderAnswer, OrderCommand, OrderPlace};
 pub use moon::*;
 pub use registration::*;
 pub use research::*;

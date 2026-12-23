@@ -31,6 +31,7 @@ fn document(visit: &Visit, title: &str, meta: &str, attributes: &str, body: &str
   <meta name="referrer" content="no-referrer">
   <meta name="api-prefix" content="{base}">
   <meta name="icons" content="{base}/assets/icons.svg">
+  <meta name="server-time" content="{now}">
   {meta}
   <title>{title} - {site}</title>
   <link rel="icon" type="image/webp" href="{base}/assets/world-0.webp">
@@ -42,6 +43,10 @@ fn document(visit: &Visit, title: &str, meta: &str, attributes: &str, body: &str
 {body}
 </body>
 </html>"#,
+        now = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_millis(),
         theme = crate::styles::BACKGROUND,
         title = escape(title),
         site = escape(visit.locale.text("admin.site")),
@@ -227,9 +232,13 @@ pub(crate) fn shell(
         // For scripts that leave out what the API would refuse.
         &format!(
             r#"<meta name="permissions" content="{}">
-  <meta name="game-url" content="{}">"#,
+  <meta name="game-url" content="{}">
+  <meta name="session-idle" content="{}">
+  <meta name="session-ends" content="{}">"#,
             escape(&staff.permissions.join(" ")),
-            escape(visit.game_url.as_deref().unwrap_or_default())
+            escape(visit.game_url.as_deref().unwrap_or_default()),
+            staff.times.idle_seconds,
+            staff.times.ends_in_seconds,
         ),
         r#"class="app admin""#,
         &[&before, body, &after].concat(),

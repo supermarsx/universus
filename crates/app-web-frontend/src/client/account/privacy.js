@@ -82,7 +82,7 @@
     const { hasPassword } = links;
     const policyVersion = consents.currentPolicyVersion;
     const consentOf = (purpose, channel) => consents.consents.find((consent) => consent.purpose === purpose && consent.channel === channel);
-    const isGiven = (consent) => consent?.status === 'granted' && consent.policyVersion === policyVersion && (!consent.expiresAtUnix || consent.expiresAtUnix > Date.now() / 1000);
+    const isGiven = (consent) => consent?.status === 'granted' && consent.policyVersion === policyVersion && (!consent.expiresAtUnix || consent.expiresAtUnix > serverNow() / 1000);
     const analytics = consentOf('analytics', 'all');
     const communication = (channel, category) => communications.find((item) => item.channel === channel && item.category === category);
     const channelName = (channel) => t(`account.privacy.channel.${channel}`);

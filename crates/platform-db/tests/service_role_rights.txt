@@ -92,6 +92,7 @@ combat_alerts SIUD
 combat_debris SIUD
 combat_events_precise SIUD
 combat_report_participants SIUD
+combat_report_shares SIUD
 combat_reports SIUD
 combat_rounds_precise SIUD
 combats_precise SIUD
@@ -144,6 +145,7 @@ fleets SIUD
 galaxy_seeds SIUD
 game_events SIUD
 game_settings SIUD
+gameplay_commands SIUD
 gameplay_modifiers SIUD
 # U: its state, and a trigger allows only the next one. D: only through
 # retention_forget_requests, when closed, past its date and not held.

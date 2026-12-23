@@ -768,6 +768,78 @@ async fn sensitive_actions_need_a_recent_proof_of_this_session() {
     assert_eq!(renew().await.status, StatusCode::CONFLICT);
 }
 
+/// IDN-022 and PRV-006: the password alone changes nothing that the second
+/// factor protects. A code or a recovery code opens it, for ten minutes.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_has_a_second_factor_needs_it_for_password_address_and_erasure() {
+    let site = Site::open().await;
+    let session = site.register("Alice").await.access();
+    let post = |path: &'static str, body: Value| site.post(path, Some(&session), body);
+    let enrolment = post(
+        "/api/auth/second-factor/enrolment",
+        json!({"password": PASSWORD}),
+    )
+    .await;
+    let secret = enrolment.body["data"]["secret"].as_str().unwrap();
+    let confirmed = post(
+        "/api/auth/second-factor/confirmation",
+        json!({"code": totp(secret, 0)}),
+    )
+    .await;
+    let codes: Vec<String> =
+        serde_json::from_value(confirmed.body["data"]["recoveryCodes"].clone()).unwrap();
+    let later = || async {
+        site.sql
+            .batch_execute(
+                "UPDATE auth_sessions SET authenticated_at = now() - interval '11 minutes'",
+            )
+            .await
+            .unwrap();
+    };
+    let email = |to: &str| {
+        post(
+            "/api/auth/email/change",
+            json!({"email": to, "password": PASSWORD}),
+        )
+    };
+    let erase = |key: &str| {
+        post(
+            "/api/privacy/requests",
+            json!({"requestType": "erasure", "idempotencyKey": key,
+                   "confirmation": "ERASE MY ACCOUNT", "password": PASSWORD}),
+        )
+    };
+    let password = || {
+        post(
+            "/api/auth/password/change",
+            json!({"currentPassword": PASSWORD, "newPassword": NEW_PASSWORD}),
+        )
+    };
+
+    later().await;
+    assert_eq!(email("new@example.test").await.code(), "step_up_required");
+    assert_eq!(password().await.code(), "step_up_required");
+    assert_eq!(erase("two-factor-0001").await.code(), "step_up_required");
+    let changed = "SELECT (SELECT COUNT(*) FROM gdpr_requests)
+        + (SELECT COUNT(*) FROM auth_action_tokens WHERE purpose = 'email_change')";
+    assert_eq!(site.count(changed).await, 0);
+    // The password again is no second factor.
+    let step_up = |body: Value| post("/api/auth/step-up", body);
+    assert_eq!(
+        step_up(json!({"password": PASSWORD})).await.code(),
+        "second_factor_required"
+    );
+    assert_eq!(email("new@example.test").await.code(), "step_up_required");
+
+    // Whoever lost the device has the recovery codes.
+    let proved = step_up(json!({"password": PASSWORD, "code": codes[0]})).await;
+    assert_eq!(proved.status, StatusCode::OK, "{}", proved.body);
+    assert_eq!(email("new@example.test").await.status, StatusCode::ACCEPTED);
+    let erased = erase("two-factor-0002").await;
+    assert_eq!(erased.status, StatusCode::OK, "{}", erased.body);
+    assert_eq!(password().await.status, StatusCode::OK);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn restricted_players_reach_their_privacy_functions_only() {
     let site = Site::open().await;

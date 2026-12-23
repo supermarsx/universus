@@ -135,6 +135,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("command id was already used with a different launch request", "command_reused"),
     ("This commandId was used for another transfer", "command_reused"),
     ("This commandId was used for another listing", "command_reused"),
+    ("This commandId was used for another order", "command_reused"),
     ("This account is restricted", "account_restricted"),
     ("account is restricted from fleet actions", "account_restricted"),
     ("This account cannot play now", "account_restricted"),

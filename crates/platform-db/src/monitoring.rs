@@ -14,7 +14,7 @@ use crate::{Database, DbResult};
 pub const SCHEMA_VERSION: i32 = 288;
 /// How many steps there are. A step with a lower number may arrive after a higher
 /// one, so a database can have the newest step and still lack another.
-pub const SCHEMA_STEPS: i64 = 185;
+pub const SCHEMA_STEPS: i64 = 187;
 
 /// Something that waits to be done at a certain time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +56,8 @@ pub struct OperationFigures {
     pub deletion_seconds_ago: Option<i64>,
     /// Tables that its newest run could not work off.
     pub deletion_failures: i64,
+    /// Privacy requests without an answer after their due date (PRV-018).
+    pub privacy_requests_overdue: i64,
     pub connections: i64,
     pub connections_allowed: i64,
     pub size_bytes: i64,
@@ -200,6 +202,10 @@ const REST: &str = "SELECT
         (SELECT COUNT(*) FROM retention_run_counts
          WHERE run_on = (SELECT MAX(run_on) FROM retention_runs) AND last_error IS NOT NULL)
             AS deletion_failures,
+        (SELECT COUNT(*) FROM gdpr_requests
+         WHERE status NOT IN ('completed', 'cancelled', 'rejected')
+           AND privacy_request_is_overdue(due_at, status, legal_hold_active))
+            AS privacy_requests_overdue,
         (SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database())
             AS connections,
         current_setting('max_connections')::BIGINT AS connections_allowed,
@@ -314,6 +320,7 @@ impl Database {
             retention_seconds_ago: rest.get("retention_seconds_ago"),
             deletion_seconds_ago: rest.get("deletion_seconds_ago"),
             deletion_failures: rest.get("deletion_failures"),
+            privacy_requests_overdue: rest.get("privacy_requests_overdue"),
             connections: rest.get("connections"),
             connections_allowed: rest.get("connections_allowed"),
             size_bytes: rest.get("size_bytes"),
@@ -409,6 +416,11 @@ impl OperationFigures {
                 Some(self.deletion_failures),
             ),
             (
+                "universus_privacy_requests_overdue",
+                "Privacy requests without an answer after their due date",
+                Some(self.privacy_requests_overdue),
+            ),
+            (
                 "universus_database_connections",
                 "Open connections to the database, of all programs",
                 Some(self.connections),
@@ -463,6 +475,7 @@ impl OperationFigures {
                 "secondsAgo": self.deletion_seconds_ago,
                 "failures": self.deletion_failures,
             },
+            "privacyRequestsOverdue": self.privacy_requests_overdue,
             "database": {
                 "connections": self.connections,
                 "connectionsAllowed": self.connections_allowed,

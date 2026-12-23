@@ -317,9 +317,18 @@ pub struct PrivacyExecutionEventRow {
     pub created_at_unix: i64,
 }
 
+/// By when a request must be answered (PRV-018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyDueDate {
+    pub due_at_unix: i64,
+    /// It is past and nobody has answered. Not while a legal hold stops the request.
+    pub overdue: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivacyAdminRequestDetail {
     pub request: PrivacyRequestRow,
+    pub due: PrivacyDueDate,
     pub timeline: Vec<PrivacyRequestEventRow>,
     pub decisions: Vec<PrivacyAdminDecisionRow>,
     pub executions: Vec<PrivacyExecutionEventRow>,
@@ -443,6 +452,8 @@ pub struct PrivacyRestrictionState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivacyRetentionSettings {
     pub evidence_retention_months: i32,
+    /// In how many months a request must be answered (PRV-018).
+    pub request_due_months: i32,
     /// None while the default applies.
     pub changed_by_admin_id: Option<i32>,
     pub changed_at_unix: Option<i64>,

@@ -205,6 +205,50 @@ async fn hostile_missions_sent_over_http_give_readable_private_reports() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
 
+    // CMB-018: the raider shows it to the alliance, and takes it back.
+    let share = format!("{}/share", details[0]);
+    let (status, refused) = call(&app, raider, "PUT", &share, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "not_member");
+    assert_eq!(
+        call(&app, bystander, "PUT", &share, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    client
+        .batch_execute(
+            "INSERT INTO alliances (name, tag, founder_id)
+             SELECT 'Raiders', 'RAID', id FROM users WHERE username = 'Raider';
+             INSERT INTO alliance_members (alliance_id, user_id)
+             SELECT alliances.id, users.id FROM alliances, users
+             WHERE tag = 'RAID' AND username IN ('Raider', 'Bystander') ON CONFLICT DO NOTHING;",
+        )
+        .await
+        .unwrap();
+    let shared = "/api/reports/combat/shared";
+    assert_eq!(
+        call(&app, raider, "PUT", &share, None).await.0,
+        StatusCode::OK
+    );
+    let (_, list) = call(&app, bystander, "GET", shared, None).await;
+    assert_eq!(list["data"][0]["sharedBy"], "Raider");
+    let (status, seen) = call(&app, bystander, "GET", &details[0], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seen["data"]["sharedBy"], "Raider");
+    assert!(seen["data"]["defender"]["technology"].is_null());
+    let (_, own) = call(&app, raider, "GET", &details[0], None).await;
+    assert_eq!(
+        own["data"]["sharing"],
+        json!({"inAlliance": true, "shared": true})
+    );
+    assert_eq!(
+        call(&app, raider, "DELETE", &share, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&app, bystander, "GET", &details[0], None).await.0,
+        StatusCode::NOT_FOUND
+    );
+
     // A database error is reported, never shown as an empty inbox.
     client
         .batch_execute("ALTER TABLE combat_reports RENAME TO combat_reports_away")

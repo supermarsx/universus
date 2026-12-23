@@ -183,7 +183,7 @@ async fn a_preview_refuses_what_a_launch_would_refuse() {
             scene.order("x", "transport", "timeMachine", 1),
             StatusCode::BAD_REQUEST,
         ),
-        (unknown_field, StatusCode::UNPROCESSABLE_ENTITY),
+        (unknown_field, StatusCode::BAD_REQUEST),
         (own_planet, StatusCode::NOT_FOUND),
     ] {
         for path in ["/api/fleet/preview", "/api/fleet/send"] {

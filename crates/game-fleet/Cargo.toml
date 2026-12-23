@@ -9,4 +9,6 @@ path = "src/lib.rs"
 [dependencies]
 game-economy = { path = "../game-economy" }
 serde = { workspace = true }
+
+[dev-dependencies]
 serde_json = "1"

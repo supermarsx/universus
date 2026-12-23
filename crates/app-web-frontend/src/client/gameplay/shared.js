@@ -38,7 +38,7 @@
   /** The time alone if it is today, otherwise with the date. */
   const shortMoment = (unix) => {
     const date = new Date(numeric(unix) * 1000);
-    return date.toDateString() === new Date().toDateString() ? clockFormat.format(date) : formatDateTime(date);
+    return date.toDateString() === new Date(serverNow()).toDateString() ? clockFormat.format(date) : formatDateTime(date);
   };
   const send = (path, body = {}) => api(path, { method: 'POST', body: jsonBody(body) });
 
