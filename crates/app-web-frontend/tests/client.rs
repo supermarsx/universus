@@ -22,6 +22,8 @@ fn browser_script_tests_pass() {
             "email.test.mjs",
             "account.test.mjs",
             "social.test.mjs",
+            "texts.test.mjs",
+            "language.test.mjs",
             "ads.test.mjs",
             "view.test.mjs",
             "forms.test.mjs",
