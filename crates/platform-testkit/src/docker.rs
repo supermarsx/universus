@@ -97,9 +97,12 @@ impl Container {
         Ok(Self { name, child, log })
     }
 
-    /// Wait for Docker to publish the port.
+    /// Wait for Docker to publish the port. A Docker that builds images at the
+    /// same time can take more than a minute just to create the container. If
+    /// `docker run` gives up, this ends at once.
     pub fn address(&mut self) -> Result<SocketAddr> {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        const PATIENCE: Duration = Duration::from_secs(300);
+        let deadline = Instant::now() + PATIENCE;
         loop {
             if let Some(status) = self.child.try_wait().map_err(|error| error.to_string())? {
                 return Err(format!(
@@ -110,7 +113,10 @@ impl Container {
             match published_address(&self.name) {
                 Ok(address) => return Ok(address),
                 Err(error) if Instant::now() > deadline => {
-                    return Err(format!("{error}\n{}", self.log()))
+                    return Err(format!(
+                        "no container after {PATIENCE:?}: {error}\n{}",
+                        self.log()
+                    ))
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
