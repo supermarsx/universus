@@ -1,3 +1,5 @@
+mod recovery;
+
 use std::net::SocketAddr;
 
 use anyhow::{bail, Context, Result};
@@ -37,7 +39,8 @@ async fn main() -> Result<()> {
     match arguments.as_slice() {
         [] => serve().await,
         ["staff", command @ ..] => staff(command).await,
-        _ => bail!("{STAFF_USAGE}"),
+        ["recovery", command @ ..] => recovery::run(command).await,
+        _ => bail!("{STAFF_USAGE}\n\n{}", recovery::USAGE),
     }
 }
 

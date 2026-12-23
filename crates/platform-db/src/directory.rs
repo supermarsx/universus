@@ -13,11 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
-use deadpool_postgres::{ManagerConfig, Pool, RecyclingMethod, Runtime, Transaction};
+use deadpool_postgres::{Pool, Runtime, Transaction};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use tokio_postgres::error::SqlState;
-use tokio_postgres::NoTls;
 
 use crate::{normalize_account_email, Database, DbResult};
 
@@ -1492,23 +1491,15 @@ async fn maintain(router: Weak<Inner>, index: usize) {
 
 /// A pool that gives up on a server that does not answer.
 fn bounded_pool(database_url: &str, connections: usize) -> DbResult<Database> {
-    // The error could quote the URL, which holds a password.
-    let mut config = database_url
-        .parse::<tokio_postgres::Config>()
-        .map_err(|_| "invalid database URL".to_string())?;
-    config
-        .connect_timeout(CONNECT_TIMEOUT)
-        .keepalives_idle(Duration::from_secs(10))
-        .keepalives_interval(Duration::from_secs(5))
-        .keepalives_retries(3)
-        .tcp_user_timeout(Duration::from_secs(15));
-    let manager = deadpool_postgres::Manager::from_config(
-        config,
-        NoTls,
-        ManagerConfig {
-            recycling_method: RecyclingMethod::Fast,
-        },
-    );
+    let manager = crate::connection::manager(database_url, |config| {
+        config
+            .connect_timeout(CONNECT_TIMEOUT)
+            .keepalives_idle(Duration::from_secs(10))
+            .keepalives_interval(Duration::from_secs(5))
+            .keepalives_retries(3)
+            .tcp_user_timeout(Duration::from_secs(15));
+    })
+    .map_err(|error| format!("invalid database URL: {error}"))?;
     let pool = Pool::builder(manager)
         .max_size(connections)
         .wait_timeout(Some(DIRECTORY_TIMEOUT))

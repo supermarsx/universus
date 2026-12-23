@@ -1,224 +1,132 @@
-# SpaceEmpire Deployment Guide
+# Running Universus
 
-## Quick Start
+For trying the game on your own machine, follow [readme.md](../readme.md). This
+guide is for a server with real players. All commands run in the directory with
+`docker-compose.yml`. Those for `sh` have a PowerShell twin where one is named.
 
-### Using Docker (Recommended)
+- [Installing](#installing)
+- [First administrator](#first-administrator)
+- [Upgrading](#upgrading) and [going back](#going-back-after-a-failed-upgrade)
+- [Backups](#backups)
+- [Restoring](#restoring)
+- [Replacing passwords, keys and tokens](#replacing-passwords-keys-and-tokens)
+- [Secret files](#secret-files)
+- [TLS inside the installation](#tls-inside-the-installation)
+- [Reference](#reference): database roles, signing keys, admin site, privacy worker,
+  several databases
+- [Looking after it](#looking-after-it)
 
-1. **Prerequisites**:
-   - Docker Engine 20.10+
-   - Docker Compose 2.0+
+## Installing
 
-2. **Start the application**:
+You need Linux with Docker Engine and Docker Compose 2.24.4 or later, a domain
+name, and a reverse proxy that adds TLS.
+
+1. **Get the source**, and enter its directory.
+
+2. **Make the settings.** This writes `.env` and `secrets/` with new random
+   passwords, keys and worker tokens, and refuses to overwrite either. The first run
+   compiles everything, which takes several minutes.
+
    ```bash
-   cd /workspace/universus-rpg
-   cp .env.example .env
-   # Provision the Ed25519 keys and scoped service credentials described below.
-   docker compose up --build -d
-   ```
-   PostgreSQL becomes healthy only after its final server process is running.
-   The one-shot `database-migrate` service then upgrades both fresh and
-   existing volumes before any database-backed Rust service can start.
-
-3. **Access the game**:
-   The Rust web frontend is available at `http://localhost:8080` (the Rust API gateway sits behind it on `http://localhost:3300`).
-
-4. **Stop the application**:
-   ```bash
-   docker compose down
-   ```
-
-### Manual Setup (Development)
-
-1. **Prerequisites**:
-   - Rust toolchain (stable)
-   - PostgreSQL 16+
-   - Redis 7+
-   - Docker Compose 2.x
-
-2. **Database Setup**:
-   ```bash
-   createdb universus_rpg
-   export PGDATABASE=universus_rpg
-   export PGUSER=postgres
-   export PGPASSWORD='<database-password>'
-   database/scripts/migrate-db.sh
-   ```
-   Do not apply individual SQL files. The runner owns semantic numeric order,
-   per-step atomic transactions, advisory locking, immutable checksums, and
-   migration history.
-
-3. **Start Redis**:
-   ```bash
-   redis-server
+   docker build -f crates/Dockerfile.service --target local-env -t universus-local-env .
+   docker run --rm -v "$PWD:/out" universus-local-env
    ```
 
-4. **Configure Environment**:
+3. **Change these lines of `.env`.** Everything else in it can stay; `.env.example`
+   explains every setting.
+
+   | Setting | Value |
+   | --- | --- |
+   | `MIGRATE_WITHOUT_BACKUP` | remove the line |
+   | `PUBLIC_SITE_URL` | `https://` and your domain, without a path |
+   | `REALTIME_ALLOWED_ORIGINS` | the same |
+   | `ADMIN_SITE_URL` | the https address of the admin site, see [below](#the-admin-site) |
+   | `TRUSTED_PROXIES` | the address the reverse proxy comes from. For a proxy on this machine that is the gateway of the Compose network: `docker network inspect <project>_default` |
+   | `EMAIL_PROVIDER_URL`, `EMAIL_FROM` ... | your mail server; without it nobody can reset a password |
+   | `TERMS_VERSION`, `MINIMUM_AGE`, `TERMS_URL`, `PRIVACY_POLICY_URL` | decide these with legal advice first |
+
+4. **Make the keys of the backups.** Do this on another machine if you can. Whoever
+   has a private key can read every backup, and without one no backup can be opened.
+
    ```bash
-   cp .env.example .env
-   # Edit DATABASE_URL, REDIS_URL, RUST_LOG, and other settings as needed
-   # For loopback-only HTTP Compose testing, also set:
-   # COOKIE_SECURE=false
-   # UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE=true
+   docker compose build database
+   umask 077
+   docker run --rm --entrypoint /opt/universus/database/scripts/backup/keys.sh universus-database:local > backup-key.txt
+   docker run --rm --entrypoint /opt/universus/database/scripts/backup/keys.sh universus-database:local > backup-check-key.txt
    ```
 
-5. **Build and run Rust services**:
-   ```bash
-   cargo build --workspace
-   docker compose up -d rust-api-gateway rust-realtime-gateway rust-web-frontend rust-admin-api rust-admin-web rust-bot-api rust-sms-api
+   Keep `backup-key.txt` in two safe places away from this server, and delete it
+   here. The check key stays: with it the server restores every new backup on trial.
+   It can read the backups too, so without it a thief of the server has only the
+   database, and with it also the last 30 days. If you do not want that, leave it out
+   and try a restore by hand every month.
+
+   Add to `.env`, with both public keys, which are in the files:
+
+   ```env
+   BACKUP_ENCRYPTION_RECIPIENT=age1...,age1...
+   BACKUP_DATABASE_PASSWORD=<openssl rand -hex 24>
+   BACKUP_VERIFY_IDENTITY_FILE=./backup-check-key.txt
+   BACKUP_LOCATION=/srv/universus-backups
    ```
 
-6. **Access the game**:
-   Visit `http://localhost:8080` for the Rust web frontend and `http://localhost:3300` for the Rust API gateway.
+   `BACKUP_LOCATION` should be another disk than the one of the database. Create it
+   for the user of the database, and protect the check key:
 
-## Configuration
+   ```bash
+   sudo install -d -o 70 -g 70 -m 700 /srv/universus-backups
+   sh scripts/deploy/protect-secrets.sh --backup backup-check-key.txt
+   ```
 
-### Environment Variables
+   Without `BACKUP_LOCATION` the backups go to the volume `backup_data`.
 
-Edit the top-level `.env` (or the service-specific `.env` files `crates/app-api-gateway/.env`, etc.):
+5. **Start.** The databases are created, and then every service.
 
-```env
-# Database
-DATABASE_URL=postgres://postgres:<url-encoded-password>@localhost:5432/universus_rpg
-POSTGRES_DB=universus_rpg
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=<long-random-password>
-DATABASE_SERVICE_PASSWORD=<openssl rand -hex 24>
+   ```bash
+   docker compose up -d --build --wait
+   ```
 
-# Redis
-REDIS_URL=redis://localhost:6379
+6. **Reverse proxy.** Only port 8080 (`WEB_PORT`) needs to be reachable for players;
+   pages, API and live updates all go through it. For nginx:
 
-# Observability
-RUST_LOG=info
+   ```nginx
+   map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+   server {
+       listen 443 ssl;
+       server_name play.example.com;
+       # ssl_certificate and ssl_certificate_key, for example from certbot
+       location / {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header Host $host;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $connection_upgrade;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto https;
+           proxy_read_timeout 120s;
+       }
+   }
+   ```
 
-# Web/API ports
-API_PORT=3300
-WEB_PORT=8080
+   Compose publishes 8080 and the ports of the gateways (3300, 4301, 4303, 4304) on
+   every address of the machine, and Docker goes around the usual firewall tools.
+   Close them in the firewall in front of the machine.
 
-# Browser session cookie. Production/staging defaults to true when omitted.
-COOKIE_SECURE=true
-```
+7. **Check.** Both must say that all is well:
 
-The password in `DATABASE_URL` must be the URL-encoded form of
-`POSTGRES_PASSWORD`.
+   ```bash
+   docker compose ps
+   docker compose exec backup /opt/universus/database/scripts/backup/check.sh
+   ```
 
-### Database roles
+Then keep a copy of `.env` in the same safe place as `backup-key.txt`, now and after
+every change. A backup does not contain it. Without its keys players with a second
+factor cannot sign in, and stored privacy exports cannot be read.
 
-`POSTGRES_USER` owns the tables. Only `database-migrate` and your own tools use
-it. The services sign in as `universus_service`, a member of `universus_app`:
-they can read and write rows, but cannot change tables, migration records or
-existing entries of the staff audit log. `database-migrate` creates that role
-after the migrations, and sets its password to `DATABASE_SERVICE_PASSWORD` at
-every start. To change the password, change the setting and run
-`docker compose up -d`.
+## First administrator
 
-An installation from before this setting needs one step: add
-`DATABASE_SERVICE_PASSWORD` to `.env`, with letters and digits only, before the
-next `docker compose up -d`. Compose does not start without it. The old
-`DATABASE_URL_INTERNAL` is no longer read; remove it. No data moves.
-
-If your database is not the one from the Compose file, run
-`database/scripts/migrate-db.sh` and then `database/scripts/service-role.sh` as
-the owner, and give the services a `DATABASE_URL` with `universus_service`.
-
-The frontend rejects `COOKIE_SECURE=false` in production or staging unless
-`UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE=true` is also set. That override is
-only for an isolated loopback HTTP test of the production-mode Compose stack;
-never use it on a shared network or deployment. Development and test processes
-default to non-Secure cookies so direct `http://localhost` workflows continue
-to work. Production traffic must terminate TLS before reaching the frontend.
-
-### Signing keys, audiences, and service identities
-
-Production and staging use Ed25519 (`alg=EdDSA`) JWTs. The API gateway is the
-only online issuer and the only container that receives the private seed.
-Frontend, admin, bot, realtime, privacy-worker delivery, and gateway request
-validators receive only the public verification-key map and their own
-`AUTH_EXPECTED_AUDIENCE`.
-`JWT_SECRET`/HS256 is rejected in production-like environments.
-
-Generate a key pair on a trusted provisioning host:
-
-```bash
-cargo run -p platform-auth --bin auth-keygen -- primary-2026-07
-```
-
-The command intentionally prints the private seed once. Send it directly to a
-secret manager, do not paste it into tickets or logs, and do not provision it
-to workers or verifier-only services. Configure:
-
-```env
-AUTH_JWT_ISSUER=https://auth.universus.internal
-AUTH_JWT_SIGNING_KEY_ID=primary-2026-07
-AUTH_JWT_PRIVATE_KEY_BASE64=<private-seed> # API gateway only
-AUTH_JWT_VERIFICATION_KEYS=primary-2026-07:<public-key>
-```
-
-The gateway issues two kinds of access tokens. Those of players carry
-`AUTH_TOKEN_AUDIENCES`: `app-api-gateway`, `app-web-frontend`, `app-bot-api`,
-`app-realtime-gateway` and `app-privacy-worker` (for the gateway-forwarded export
-delivery flow). Those of the admin site carry `AUTH_STAFF_TOKEN_AUDIENCES`:
-`app-api-gateway`, `app-admin-api`, `app-admin-web` and `app-bot-api`. A player's
-token therefore opens nothing at the admin API, and the gateway refuses a token
-of the admin site on the routes of the game. Every verifier still requires its
-own audience.
-Refresh tokens have `purpose=refresh` and are accepted only by the refresh
-flow; API, admin, bot, and realtime authorization reject them.
-
-Workers do not mint tokens. Provision a distinct `role=service`,
-`purpose=service` credential for each worker with one target audience and the
-minimum scope. With the issuer variables loaded into the provisioning shell,
-set `AUTH_TOKEN_ISSUER=true`, `AUTH_EXPECTED_AUDIENCE=app-api-gateway`, and run:
-
-```bash
-cargo run -p platform-auth --bin issue-service-token -- app-bot-worker app-bot-api bot.process 86400
-cargo run -p platform-auth --bin issue-service-token -- app-bot-worker-events app-realtime-gateway realtime.publish 86400
-```
-
-Store each output directly in the corresponding secret named in
-`.env.example`. Generate separate `realtime.publish` credentials for the API
-gateway and the email, analytics, core-engine, notifications, chat, scheduler,
-sharding, and privacy workers. A realtime publisher cannot call realtime moderation or
-read recent events; the bot worker's `bot.process` credential cannot manage
-bot accounts.
-
-For zero-downtime key rotation:
-
-1. Generate a new key with a new `kid`.
-2. Deploy `AUTH_JWT_VERIFICATION_KEYS=old:<old-public>,new:<new-public>` to all verifiers.
-3. Switch only the gateway's signing key ID/private seed and reissue service credentials.
-4. After every access, refresh, and service token signed by the old key has expired, remove the old public key.
-
-For direct local `cargo` development only, explicit HS256 compatibility remains
-available with `UNIVERSUS_ENV=development`, `AUTH_ALLOW_LEGACY_HS256=true`, and
-a local-only `JWT_SECRET`. Never reuse that secret or mode in staging or
-production.
-
-### Account security keys
-
-The API gateway does not start in production or staging without these, and
-Compose refuses to start when one is missing:
-
-| Variable | Value | Provision to |
-| --- | --- | --- |
-| `AUTH_ACTION_TOKEN_KEY` | `openssl rand -base64 48`; signs the links in password reset and address messages | API gateway and email worker, with the same value |
-| `AUTH_SECOND_FACTOR_KEYS` | `id:<key>` with a key from `openssl rand -base64 32`; encrypts stored second factor secrets | API gateway |
-| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | the value the email, SMS and privacy workers already use | API gateway as well |
-
-Generate the first two independently of every other key. To replace a second
-factor key, put the new one first and keep the old one:
-`new:<key>,old:<key>`. Back these keys up apart from the database: without them,
-players who use a second factor cannot sign in.
-
-`TRUSTED_PROXIES` is optional. Set it to the address, network or host name of
-the reverse proxy in front of the web frontend, which must append the browser's
-address to `X-Forwarded-For`. If it stays empty behind a proxy, all players share
-one login limit. `ADMIN_TRUSTED_PROXIES` is the same for a proxy in front of the
-admin API.
-
-### First administrator
-
-Staff rights come from roles, not from the old `users.is_admin` column, which
-now only follows the superadmin role. Create the first superadmin on the server:
+Register as a player first. Staff rights come from roles; create the first superadmin
+on the server:
 
 ```bash
 docker compose exec rust-admin-api service staff superadmin <username>
@@ -243,21 +151,385 @@ Later, `service staff list` shows all staff,
 authenticator, and `service staff allow-all-addresses` undoes an address list
 that locks everyone out.
 
-### Users of the containers
+## Upgrading
 
-The services run as user 10001 without any privileges, on a read-only file
-system. They keep nothing in files: planet pictures and the secret address of the
-admin site are in the database, so no volume of theirs needs a new owner.
+1. Read the notes for the version, and compare your `.env` with the new
+   `.env.example`. Two settings that older installations lack:
+   - `DATABASE_SERVICE_PASSWORD` (`openssl rand -hex 24`). Compose does not start
+     without it. The old `DATABASE_URL_INTERNAL` is no longer read; remove it.
+   - The `BACKUP_` settings [above](#installing). Without them an upgrade that changes
+     the database is refused. If this very upgrade brings the backups, make one by
+     hand first: `docker compose exec database pg_dump -Fc -U postgres universus_rpg > before.dump`,
+     and set `MIGRATE_WITHOUT_BACKUP=yes` for this one time.
+2. Remember the version you have, with `git rev-parse HEAD`, and get the new one.
+3. Build while the game still runs:
 
-The token files of the email and SMS workers must be readable for that user.
-Compose mounts them with the owner and mode they have on the host. On Linux,
-also when you upgrade, run this once:
+   ```bash
+   docker compose build
+   ```
+
+4. Stop the services, then start the new ones. Old and new versions must never run
+   side by side.
+
+   ```bash
+   docker compose down
+   docker compose up -d --wait
+   ```
+
+`database-migrate` first stores an encrypted dump of the database, and only then
+applies the new steps, each one completely or not at all. If the dump fails, nothing
+is changed. If a step fails, the services do not start, and
+`docker compose logs database-migrate` says why.
+
+Since a version with secret files for one user only, run
+`sh scripts/deploy/protect-secrets.sh secrets/*.jwt` once; see [Secret files](#secret-files).
+
+### Going back after a failed upgrade
+
+If a step fails, the steps before it stay. The earlier version may not work with them,
+so the dump from before the upgrade goes back in place:
+
+1. Get the earlier version again: `git checkout <version>` and `docker compose build`.
+2. Put the dump in place, and open the game:
+
+   ```bash
+   sh scripts/backup/recover.sh rollback --identity backup-key.txt
+   sh scripts/backup/recover.sh settle
+   sh scripts/backup/recover.sh release
+   docker compose up -d --wait
+   ```
+
+   In PowerShell: `./scripts/backup/recover.ps1 rollback -Identity backup-key.txt`, and
+   then the same words.
+
+This uses the dump from before the first try, even if you tried the upgrade more than
+once. The database as the upgrade left it stays as `universus_rpg_before_rollback`. If
+people played on the new version already, `settle` reads from it what happened
+since, as it does after a [restore](#restoring). Delete it with `recover.sh clean`.
+
+If the rollback itself fails, nothing was changed. Restore to a moment just before the
+upgrade instead.
+
+## Backups
+
+The service `backup` and the databases themselves do this once
+`BACKUP_ENCRYPTION_RECIPIENT` is set:
+
+| What | When | Where below `BACKUP_LOCATION` |
+| --- | --- | --- |
+| Every change (the log of PostgreSQL) | after a minute at the latest | `<server>/<id>/wal` |
+| A whole copy of each server, with a dump per database | every 24 hours, and after a restore | `<server>/<id>/base` |
+| The list of erased accounts | within a minute of an erasure | `<server>/<id>/erasures` |
+| A dump | before each upgrade that changes the database | `<server>/<id>/before-migration` |
+
+With the check key, each new copy is restored on trial, every table is read, and the
+dump is loaded into an empty database.
+
+Everything is encrypted before it is written. After `BACKUP_KEEP_DAYS` days (30) it is
+deleted; the newest copy stays in any case. Erased people are in the backups for that
+long, so the privacy page must name the number, and more than 180 is refused.
+
+**Keep a copy somewhere else.** A backup on the machine it protects does not survive a
+fire or a thief. Nothing here sends anything anywhere: copy the directory with a tool of
+your choice, for example `rsync -a --delete` started from the other machine every few
+minutes. The files are encrypted, and a file without `.partial` in its name is complete.
+
+Settings: `BACKUP_ARCHIVE_SECONDS` (60) is the most that a loss of the whole machine
+costs, `BACKUP_INTERVAL_HOURS` (24), `BACKUP_KEEP_DAYS` (30). `BACKUP_SERVERS` names every
+server, `main=database` if empty. With a second shard:
+`main=database,shard-2=database-shard-2`. Never rename one.
+
+**Is all well?** This says so, or what is wrong, and ends with 1 then:
 
 ```bash
-chmod 0700 secrets && chmod 0444 secrets/*.jwt
+docker compose exec backup /opt/universus/database/scripts/backup/check.sh
 ```
 
-Only you can enter the directory then, so the files stay private on the host.
+The container is `unhealthy` in the same cases. With `--profile monitoring`, Prometheus
+collects the same as metrics, and `observability-service/backup-alerts.yml` has the
+alerts:
+
+| Alert | What to do |
+| --- | --- |
+| `BackupsAreOff` | set `BACKUP_ENCRYPTION_RECIPIENT` |
+| `BackupServiceDown` | `docker compose up -d backup`, then its log |
+| `BackupMissingOrOld`, `BackupFailed` | the log of `backup`; usually the disk is full. It tries again every ten minutes |
+| `BackupDoesNotRestore`, `BackupNotTried` | the newest backup is not to be relied on. See `/backup/status/<server>.verify.log`; a new copy: `docker compose exec backup sh -c 'echo 0 > /backup/status/main.success'` |
+| `ArchiveBehind` | the log of the database names the reason. PostgreSQL keeps the changes until they can be stored, so its disk fills up |
+| `BackupCannotReachDatabase` | the database is down, or `docker compose up database-migrate` has to set the password again |
+| `ErasureListNotStored` | the log of `backup`. Do not restore before it is in order |
+
+## Restoring
+
+For a lost machine, a broken database, or a mistake that has to be undone. You need
+`.env`, the directory with the backups, and `backup-key.txt`. On a new machine, first do
+steps 1 and 2 of [Installing](#installing) with your old `.env` and `secrets/`
+instead of new ones, put the backups at `BACKUP_LOCATION`, and run
+`docker compose build`.
+
+```bash
+sh scripts/backup/recover.sh restore --to newest --identity backup-key.txt
+sh scripts/backup/recover.sh settle
+sh scripts/backup/recover.sh release
+docker compose up -d --wait
+```
+
+In PowerShell: `./scripts/backup/recover.ps1 restore -To newest -Identity backup-key.txt`,
+then the same words.
+
+- **`restore`** stops everything and restores the directory and all shards to one and the
+  same moment. That is the newest one that all of them have, or yours:
+  `--to 2026-12-22T18:30:00Z`, always in UTC. A moment that one of them does not reach any
+  more is refused before a database is changed, with the newest possible one. What was there before is kept in the volume
+  `<project>_recovery_scratch`, which needs room for all databases twice.
+- **`settle`** takes care of what happened after that moment, see below. It can be
+  repeated.
+- **`release`** compares the directory with the shards, repairs what differs, and lets the
+  services in. Until then the databases refuse them, so an early `docker compose up` does no
+  harm.
+- **`recover.sh clean`** deletes the old databases. Do it when you are sure that you do not
+  need to go back further, and within 30 days: erased people may be in them.
+
+In a drill with two shards and 40 players on one machine, `restore` took 38 seconds,
+`settle` 17, `release` 21, and the start 43. A large database takes longer, mostly for
+copying it. The loss was the last 11 to 31 seconds of play, with the whole machine gone.
+Right after the start many people sign in at once; some read "busy" and get in at the next
+try.
+
+### What happened after the chosen moment
+
+A second copy of the databases is restored up to the last change and only read. From it
+and from the payment gateways, `settle` makes sure that nothing happens twice:
+
+| | |
+| --- | --- |
+| Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
+| Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`). What is due later goes out |
+| Sign-ins | Everybody signs in again. Links from mails, codes and tokens for assistants stop working |
+| Security | New passwords, second factors, blocked addresses, legal holds and withdrawn consents stay. Staff rights that were taken away stay away; new ones are not given |
+| Erased accounts | Erased again, also from the list kept with the backups |
+| Numbers | Ids of orders, accounts and so on continue above the last one used |
+
+The game itself is as it was at the chosen moment.
+
+### What is left for you
+
+`settle` prints a report. Its list `todo` names what only a person can do. An entry with
+`"blocks": true` must be solved before `release`; then repeat `settle`.
+
+| `what` | What to do |
+| --- | --- |
+| `accounts_lost` | They signed up too late to be in the backup. Announce that they have to sign up again |
+| `payments_without_account` | Their orders. Refund what was paid on the pages of the gateway |
+| `order_not_settled` (blocks) | The text says why; usually a gateway does not answer |
+| `payments_not_compared` | Make no refunds until the page Payments of the admin site shows today's comparison as finished |
+| `bans_to_repeat` | Ban them again on the admin site |
+| `addresses_changed` | Their old mail address is back. Correct it if it is no longer theirs |
+| `privacy_requests_lost` | Do what they asked, or have them ask again. The legal deadline runs from the first time |
+| `staff_rights` (blocks) | Name a superadmin as the text says |
+| `erasure_failed` (blocks) | The text says why |
+| `erasure_unclear` | The list of erasures names the number of an account that is younger than the erasure. Usually that is somebody else. If it is the same person, for example because a clock was wrong, erase the account on the admin site |
+| `universe_not_here_yet` | A universe was moved to this shard after the chosen moment. Choose a moment after the move, or compare by hand |
+| `no_lost_database` | There was no second copy (`--without-lost`). Compare payments, refunds, bans and staff rights since then by hand |
+
+Then tell the players which time was lost.
+
+### Practising
+
+Try this every few months, on another machine, with a copy of the backups and `.env`. Leave
+the mail, SMS and payment settings empty there, so that it cannot reach anybody.
+
+## Replacing passwords, keys and tokens
+
+Change the setting in `.env`, then do what is in the table. `up` means
+`docker compose up -d --wait`; the game is away for about a minute. If it names a service as
+unhealthy that only waited for another one, repeat it once. Keep the copy of `.env` up to date.
+
+| Setting | How, and what it does |
+| --- | --- |
+| `DATABASE_SERVICE_PASSWORD` | `up`. The services are down for a moment. Also change it in `SHARD_DATABASES` and `DIRECTORY_DATABASE_URL` |
+| `BACKUP_DATABASE_PASSWORD` | `up` |
+| `POSTGRES_PASSWORD` | See [below](#password-of-the-database-owner) |
+| `RABBITMQ_PASSWORD` | First `docker compose exec rabbitmq rabbitmqctl change_password universus <new>`, then `.env` and `up` |
+| `GRAFANA_ADMIN_PASSWORD` | `docker compose exec grafana grafana cli admin reset-admin-password <new>`; the setting counts only at the first start |
+| Worker tokens (`..._TOKEN`, `secrets/*.jwt`) | They end after 90 days, so do this **every two months**: `docker run --rm -v "$PWD:/out" universus-local-env renew`, then `docker compose up -d --force-recreate --wait` |
+| `AUTH_JWT_...` (signing key) | See [below](#signing-key) |
+| `AUTH_ACTION_TOKEN_KEY` | `up`. Links in mails that are on their way stop working |
+| `AUTH_SECOND_FACTOR_KEYS` | Put the new key first and keep the old one: `new:<key>,old:<key>`, then `up`. An old key can go when nobody uses it any more |
+| `AUTH_SESSION_DIGEST_KEY` | Only if it is known to somebody. `up`. All recovery codes of second factors stop working, and the counts of failed sign-ins start again |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | Only if it is known to somebody. `up`. Addresses that must not get mail any more are recognised by it, so they are forgotten |
+| `COMMUNICATION_PHONE_CODE_KEY` | `up`. Codes that are on their way stop working |
+| `PRIVACY_EXPORT_KEYRING_JSON` | Add the new key, `up`, then change `PRIVACY_EXPORT_ACTIVE_KEY_ID`, `up`. Remove the old key when all exports made with it have expired (7 days) |
+| `PRIVACY_REQUEST_IP_PEPPER` | `up`. Older requests can no longer be compared by address |
+| Keys of payment gateways, mail, SMS, sign-in providers | Make the new one there, change `.env`, `up`, then delete the old one there. `STRIPE_WEBHOOK_SECRETS`, `PAYPAL_WEBHOOK_IDS` and `ADYEN_HMAC_KEYS` take several values, so the old and the new one can both count for a while |
+| `BACKUP_ENCRYPTION_RECIPIENT` | Make new keys as in [Installing](#installing), change `.env`, `up`. Keep the old private key as long as backups made with it exist (30 days). If the old key is known to somebody, delete the old backups once a new one is made |
+| Certificates inside the installation | See [TLS](#tls-inside-the-installation) |
+| Address of the admin site | `docker compose exec rust-admin-api service staff rotate-address` |
+
+If somebody may have read the whole `.env`, stop the game, replace all of them, and then the
+password of the database owner.
+
+### Password of the database owner
+
+PostgreSQL reads `POSTGRES_PASSWORD` only when a database is created. Change it in `.env`,
+in `DATABASE_URL` and in `SHARD_OWNER_DATABASES`, then:
+
+```bash
+docker compose up -d --no-deps --wait database
+docker compose exec database sh -c 'echo "ALTER ROLE CURRENT_USER PASSWORD :'"'p'"'" | psql -U "$POSTGRES_USER" -d postgres -v p="$POSTGRES_PASSWORD"'
+docker compose up -d --wait
+```
+
+Do the first two for `database-shard-2` as well, if you have one.
+
+### Signing key
+
+1. `docker run --rm --entrypoint auth-keygen universus-local-env 2027-01` prints a new pair,
+   named after the month.
+2. In `.env`, put the new public key behind the old one:
+   `AUTH_JWT_VERIFICATION_KEYS=<old entry>,2027-01:<public key>`, and `up`.
+3. Set `AUTH_JWT_SIGNING_KEY_ID` and `AUTH_JWT_PRIVATE_KEY_BASE64` to the new values, and
+   renew the worker tokens as in the table.
+4. After 30 days, when no token of the old key is left, remove its entry, and `up`. If the old
+   key is known to somebody, do this at once; everybody has to sign in again.
+
+## Secret files
+
+The services run as user 10001 without any privileges, on a read-only file
+system. Compose mounts a secret file with the owner and mode it has on the host; the entries
+`mode:` and `uid:` in `docker-compose.yml` count only in Swarm. So on Linux a secret file
+belongs to the user who reads it, and nobody else can read it:
+
+| File | Owner | Mode |
+| --- | --- | --- |
+| `secrets/*.jwt`, and files named by a setting that ends with `_FILE` | 10001 | 0400 |
+| `backup-check-key.txt` | 70 | 0400 |
+| `.env`, `secrets/internal-tls/*.key` | you | 0600 |
+
+`local-env` sets that. After you wrote a file yourself, and once after an upgrade from a
+version that had them at 0444:
+
+```bash
+sh scripts/deploy/protect-secrets.sh secrets/*.jwt
+sh scripts/deploy/protect-secrets.sh --backup backup-check-key.txt
+```
+
+It needs no `sudo`, only the right to use Docker, and it tries whether the service can read the
+file. You cannot read the files yourself any more. To change one, delete it and write a new one.
+Docker Desktop on Windows and macOS shows every file to every container; there is nothing
+to do.
+
+## TLS inside the installation
+
+PostgreSQL, Redis and RabbitMQ talk to the services without encryption, inside the network of
+Compose, which nobody else is on. If they run on other machines, or you want it anyway:
+
+```bash
+sh scripts/deploy/internal-tls.sh secrets/internal-tls
+```
+
+makes an authority of your own and a certificate for each. Move `ca.key` to a safe place.
+Then in `.env`:
+
+```env
+COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+INTERNAL_TLS_DIR=./secrets/internal-tls
+DATABASE_URL_OPTIONS=?sslmode=verify-full
+```
+
+(on Windows with `;` between the files), and add `?sslmode=verify-full` to every address in
+`SHARD_DATABASES`, `DIRECTORY_DATABASE_URL` and `SHARD_OWNER_DATABASES`. After
+`docker compose up -d --force-recreate --wait` the three refuse connections without TLS, and every service checks
+certificate and name. With a wrong one it does not start, and says so. The certificates last two
+years; run the script again before that, with `ca.key` in place, and then
+`docker compose up -d --force-recreate --wait`.
+
+For servers elsewhere, use their addresses (`postgres://...?sslmode=verify-full`, `rediss://`,
+`amqps://`) and set `DATABASE_CA_FILE`, `REDIS_CA_FILE` and `RABBITMQ_CA_FILE` to their authority,
+or leave these empty if a public one signed the certificates.
+
+`sh scripts/test/tls-stack.sh` checks all of this on servers of its own.
+
+## Reference
+
+### Database roles
+
+`POSTGRES_USER` owns the tables. Only `database-migrate`, the sharding worker and your own tools
+use it. The services sign in as `universus_service`, a member of `universus_app`:
+they can read and write rows, but cannot change tables, migration records or
+existing entries of the staff audit log. `universus_backup` can read everything and change
+nothing. `database-migrate` creates both roles after the migrations, and sets their
+passwords at every start.
+
+If your database is not the one from the Compose file, run
+`database/scripts/migrate-db.sh` and then `database/scripts/service-role.sh` as
+the owner, and give the services a `DATABASE_URL` with `universus_service`. Do not apply SQL
+files one by one: the runner keeps their order, checksums and history.
+
+The backups and `recover.sh` need the PostgreSQL image of this repository. With a managed
+database, use the backups of its provider. Restoring one of those has not been tried with this
+game: before the services start again, the steps `settle`, `check` and `release` of
+`app-admin-api recovery` are still needed, and before them
+`database/scripts/backup/mark-restored.sql` on every database.
+
+### Signing keys, audiences, and service identities
+
+Production and staging use Ed25519 (`alg=EdDSA`) JWTs. The API gateway is the
+only online issuer and the only container that receives the private seed.
+Frontend, admin, bot, realtime, privacy-worker delivery, and gateway request
+validators receive only the public verification-key map and their own
+`AUTH_EXPECTED_AUDIENCE`.
+`JWT_SECRET`/HS256 is rejected in production-like environments.
+
+The gateway issues two kinds of access tokens. Those of players carry
+`AUTH_TOKEN_AUDIENCES`: `app-api-gateway`, `app-web-frontend`, `app-bot-api`,
+`app-realtime-gateway` and `app-privacy-worker` (for the gateway-forwarded export
+delivery flow). Those of the admin site carry `AUTH_STAFF_TOKEN_AUDIENCES`:
+`app-api-gateway`, `app-admin-api`, `app-admin-web` and `app-bot-api`. A player's
+token therefore opens nothing at the admin API, and the gateway refuses a token
+of the admin site on the routes of the game. Every verifier still requires its
+own audience.
+Refresh tokens have `purpose=refresh` and are accepted only by the refresh
+flow; API, admin, bot, and realtime authorization reject them.
+
+Workers do not mint tokens. Each has its own `role=service`, `purpose=service`
+credential with one target audience and the minimum scope; `local-env` makes all
+of them. A realtime publisher cannot call realtime moderation or
+read recent events; the bot worker's `bot.process` credential cannot manage
+bot accounts. For one more, for example for a caller of the SMS API:
+
+```bash
+docker run --rm --env-file .env -e AUTH_TOKEN_ISSUER=true -e AUTH_EXPECTED_AUDIENCE=app-api-gateway \
+    -e UNIVERSUS_ENV=production --entrypoint issue-service-token universus-local-env \
+    my-caller app-sms-api communications.enqueue 7776000
+```
+
+For direct local `cargo` development only, explicit HS256 compatibility remains
+available with `UNIVERSUS_ENV=development`, `AUTH_ALLOW_LEGACY_HS256=true`, and
+a local-only `JWT_SECRET`. Never reuse that secret or mode in staging or
+production.
+
+The frontend rejects `COOKIE_SECURE=false` in production or staging unless
+`UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE=true` is also set. That override is
+only for an isolated loopback HTTP test of the production-mode Compose stack;
+never use it on a shared network or deployment.
+
+### Account security keys
+
+The API gateway does not start in production or staging without these, and
+Compose refuses to start when one is missing:
+
+| Variable | Value | Goes to |
+| --- | --- | --- |
+| `AUTH_ACTION_TOKEN_KEY` | `openssl rand -base64 48`; signs the links in password reset and address messages | API gateway and email worker, with the same value |
+| `AUTH_SECOND_FACTOR_KEYS` | `id:<key>` with a key from `openssl rand -base64 32`; encrypts stored second factor secrets | API gateway |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | `openssl rand -base64 32`; recognises addresses without storing them | API gateway, admin API, email, SMS and privacy workers, with the same value |
+
+`TRUSTED_PROXIES` is the address, network or host name of
+the reverse proxy in front of the web frontend, which must append the browser's
+address to `X-Forwarded-For`. If it stays empty behind a proxy, all players share
+one login limit. `ADMIN_TRUSTED_PROXIES` is the same for a proxy in front of the
+admin API.
 
 ### The admin site
 
@@ -288,243 +560,59 @@ docker compose exec rust-admin-api service staff rotate-address
 
 The old address stops working at once, and all staff are signed out.
 
-### Upgrading to migration 117
+### Several databases
 
-Migration 117 must ship together with the new binaries. It replaces the unique
-constraint that older binaries name when they record an administrator's decision
-on a privacy request, so they fail on every approval, rejection and legal hold
-once it has run. Stop the old services, let `database-migrate` finish, then start the
-new ones. Do not run old and new versions side by side, and do not go back to an
-older binary after the migration.
+The settings are under "Several databases" in `.env.example`. For backups and restores, name every
+server in `BACKUP_SERVERS`, and every database with its owner in `SHARD_OWNER_DATABASES`, the
+first one too.
 
 ### Privacy export encryption and worker health
 
-`rust-privacy-worker` starts only after PostgreSQL is healthy and
-`database-migrate` has completed successfully. It claims the durable
-`privacy_outbox` with expiring PostgreSQL leases, so another uniquely named
-replica can recover jobs after a crash. Set a distinct `PRIVACY_WORKER_ID` for
-every replica; reusing an ID weakens stale-owner protection.
+`rust-privacy-worker` claims the durable `privacy_outbox` with expiring PostgreSQL leases, so
+another uniquely named replica can recover jobs after a crash. Set a distinct `PRIVACY_WORKER_ID`
+for every replica; reusing an ID weakens stale-owner protection.
 
-Subject-access JSON is never stored as plaintext. The worker bounds serialized
-exports, calculates a SHA-256 plaintext digest, and encrypts them with
-AES-256-GCM using a random 96-bit nonce and authenticated envelope version
-`v1`. Provision the active key on a trusted host:
+Subject-access JSON is never stored as plaintext. The worker encrypts it with
+AES-256-GCM, a random 96-bit nonce and the authenticated envelope version
+`v1`. `PRIVACY_EXPORT_KEYRING_JSON` holds the keys, for example
+`{"v1:2026-06":"<old-key>","v1:2026-07":"<active-key>"}`, each from
+`openssl rand -base64 32`, and `PRIVACY_EXPORT_ACTIVE_KEY_ID` names the one in use. Missing or
+malformed values fail closed. The gateway needs the identical values for encrypted correction
+requests.
 
-```bash
-openssl rand -base64 32
-```
-
-Store each output directly in a secret manager and provision a JSON keyring,
-for example `{"v1:2026-06":"<old-key>","v1:2026-07":"<active-key>"}` through
-`PRIVACY_EXPORT_KEYRING_JSON`. Set `PRIVACY_EXPORT_ACTIVE_KEY_ID=v1:2026-07`.
-The active ID must exist in the keyring and every value must decode to exactly
-32 bytes; missing or malformed values fail closed. Provision the identical
-keyring and active ID to the API gateway for encrypted correction requests and
-to the privacy worker for export encryption and delivery. During rotation, add
-the new key before switching the active ID and retain old keys until every
-artifact bearing the old ID has expired. The database stores the key ID, nonce,
-ciphertext, digest, and size—not the encryption key or plaintext.
-
-The production API gateway also requires an independently generated
-`AUTH_SESSION_DIGEST_KEY` and `PRIVACY_REQUEST_IP_PEPPER`, each containing at
-least 32 random bytes. Never reuse either value as an export or communications
-key. Compose connects the gateway to the worker with
-`PRIVACY_WORKER_INTERNAL_URL=http://rust-privacy-worker:3010` and does not start
-the gateway until worker readiness succeeds. The worker validates forwarded
+`AUTH_SESSION_DIGEST_KEY` and `PRIVACY_REQUEST_IP_PEPPER` contain at
+least 32 random bytes each. Never reuse either value as an export or communications
+key. The worker validates forwarded
 access tokens with `AUTH_EXPECTED_AUDIENCE=app-privacy-worker` and checks the
 live PostgreSQL session before issuing or consuming one-time delivery grants.
-The admin API validates `app-admin-api` tokens and live sessions against the
-same migrated database; its container listens on port 3001 and Compose maps
-`${ADMIN_PORT:-4302}` to that port.
 
-Relevant operational settings are documented in `.env.example`. Keep both
-`PRIVACY_WORKER_CLAIM_TIMEOUT_SECS` and `PRIVACY_WORKER_JOB_TIMEOUT_SECS`
+Keep both `PRIVACY_WORKER_CLAIM_TIMEOUT_SECS` and `PRIVACY_WORKER_JOB_TIMEOUT_SECS`
 below `PRIVACY_WORKER_LEASE_SECS`; Compose uses 5, 55, and 60 seconds so a
 stalled claim is bounded and a timed-out handler can record its retry before
 the lease expires. `PRIVACY_WORKER_RUN_ONCE=true` claims one
-bounded batch, waits for those handlers, then exits. Normal shutdown stops new
-claims and lets the current bounded batch finish.
+bounded batch, waits for those handlers, then exits.
 
-The worker serves unauthenticated, non-sensitive container-local probes on
-port 3010:
+Port 3010 serves, inside the network only, `/health` (the process runs) and `/ready` (the schema is
+right and the database answers).
 
-- `/health` reports process liveness.
-- `/ready` is fail-closed until the privacy schema is verified, becomes
-  unavailable after database/lease-recording failures, and rejects stale
-  database-success state.
+### Migration 117
 
-Compose probes readiness by executing
-`/usr/local/bin/app-privacy-worker healthcheck` inside the container; the
-health image needs no shell HTTP client. Operational realtime events contain
-only job kinds, attempt numbers, stable error codes, and aggregate counts—no
-user, request, tenant, token, export, or payload values.
+It replaces the unique constraint that older binaries name when they record an administrator's
+decision on a privacy request, so they fail on every approval, rejection and legal hold
+once it has run. Upgrade as [above](#upgrading), and do not go back to an
+older binary without the rollback.
 
-## Production Deployment
-
-### Cloud Deployment (AWS/GCP/Azure)
-
-1. **Setup VM instance** with Docker installed
-
-2. **Clone repository**:
-   ```bash
-   git clone <repository>
-   cd universus-rpg
-   ```
-
-3. **Configure production environment**:
-   ```bash
-   cp .env.example .env
-   # Provision Ed25519 keys, per-worker scoped service tokens, database
-   # passwords, trusted realtime origins, and the remaining production values.
-   ```
-
-4. **Deploy**:
-   ```bash
-   docker-compose up -d
-   ```
-
-5. **Setup reverse proxy** (nginx):
-   ```nginx
-   server {
-       listen 80;
-       server_name yourdomain.com;
-
-       location / {
-           proxy_pass http://localhost:3000;
-           proxy_http_version 1.1;
-           proxy_set_header Upgrade $http_upgrade;
-           proxy_set_header Connection 'upgrade';
-           proxy_set_header Host $host;
-           proxy_cache_bypass $http_upgrade;
-       }
-   }
-   ```
-
-6. **SSL Setup** (Let's Encrypt):
-   ```bash
-   certbot --nginx -d yourdomain.com
-   ```
-
-### Database Backup
+## Looking after it
 
 ```bash
-# Create backup
-docker exec universus_database pg_dump -U postgres -d universus_rpg > backup.sql
-
-# Restore backup
-docker exec -i universus_database psql -U postgres -d universus_rpg < backup.sql
+docker compose ps                        # all "healthy"
+docker compose logs -f rust-api-gateway  # one service; without a name, all
+docker compose exec backup /opt/universus/database/scripts/backup/check.sh
 ```
 
-## Monitoring
-
-### View Logs
-
-```bash
-# All services
-docker compose logs -f
-
-# Rust services
-docker compose logs -f rust-api-gateway
-docker compose logs -f rust-web-frontend
-docker compose logs -f rust-bot-api
-docker compose logs -f rust-realtime-gateway
-docker compose logs -f postgres
-docker compose logs -f redis
-```
-
-### Check Service Status
-
-```bash
-docker-compose ps
-```
-
-## Troubleshooting
-
-### Database Connection Issues
-
-1. Check if PostgreSQL is running:
-   ```bash
-   docker-compose ps postgres
-   ```
-
-2. Verify credentials in `.env`
-
-3. Check logs:
-   ```bash
-   docker-compose logs postgres
-   ```
-
-### Redis Connection Issues
-
-1. Test Redis connection:
-   ```bash
-   docker exec universus_redis redis-cli ping
-   ```
-
-2. Check logs:
-   ```bash
-   docker-compose logs redis
-   ```
-
-### Application Errors
-
-1. Check Rust gateway logs:
-   ```bash
-   docker compose logs -f rust-api-gateway
-   ```
-
-2. Restart services:
-   ```bash
-   docker compose restart rust-api-gateway rust-realtime-gateway
-   ```
-
-## Scaling
-
-### Horizontal Scaling
-
-To scale the Rust API gateway:
-
-1. Update `docker-compose.yml`:
-   ```yaml
-   rust-api-gateway:
-     deploy:
-       replicas: 3
-   ```
-
-2. Add load balancer (nginx/HAProxy)
-
-3. Redis adapter handles WebSocket session sharing
-
-### Database Optimization
-
-1. **Connection Pooling**: Already configured (max: 20 connections)
-
-2. **Indexes**: All critical queries indexed in schema
-
-3. **Read Replicas**: For high read loads
-
-## Security Checklist
-
-- [ ] Change default passwords
-- [ ] Keep the Ed25519 private seed only on the API gateway issuer
-- [ ] Give every worker a distinct, short-lived, audience-bound service token
-- [ ] Keep old and new public `kid` entries during key rotation
-- [ ] Enable HTTPS
-- [ ] Set up firewall rules
-- [ ] Regular database backups
-- [ ] Keep dependencies updated
-- [ ] Monitor logs for suspicious activity
-
-## Performance Tuning
-
-1. **Game Speed**: Adjust `GAME_SPEED` in .env (1-10)
-
-2. **Resource Production**: Modify `RESOURCE_PRODUCTION_MULTIPLIER`
-
-3. **Database**: Tune PostgreSQL settings based on load
-
-4. **Redis**: Configure maxmemory and eviction policy
-
-## Support
-
-For issues or questions, please refer to the README.md or check the game logs.
+- **A service does not start:** its log names the setting that is missing or wrong.
+- **`database-migrate` failed:** see [Going back](#going-back-after-a-failed-upgrade).
+- **"This database was restored and is not settled yet":** go on with
+  [Restoring](#restoring).
+- **Every two months:** renew the worker tokens. **Every few months:** practise a restore.
+- **Every week:** updates of the operating system and of Docker.

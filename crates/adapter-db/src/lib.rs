@@ -22,7 +22,7 @@ use tokio::{
     sync::Mutex,
     task,
 };
-use tokio_postgres::{Config as PgConfig, NoTls};
+use tokio_postgres::{tls::TlsStream, Client, Connection as PgConnection, NoTls, Socket};
 
 #[async_trait]
 pub trait DatabaseAdapter: Send + Sync {
@@ -41,25 +41,25 @@ pub enum AdapterDriver {
     Postgres {
         url: String,
         tenant: String,
-        #[serde(default)]
+        #[serde(default, alias = "logPath")]
         log_path: Option<String>,
     },
     Mysql {
         url: String,
         tenant: String,
-        #[serde(default)]
+        #[serde(default, alias = "logPath")]
         log_path: Option<String>,
     },
     JsonFile {
         path: String,
         tenant: String,
-        #[serde(default)]
+        #[serde(default, alias = "logPath")]
         log_path: Option<String>,
     },
     Sqlite {
         path: String,
         tenant: String,
-        #[serde(default)]
+        #[serde(default, alias = "logPath")]
         log_path: Option<String>,
     },
 }
@@ -110,6 +110,18 @@ impl AdapterRegistry {
     }
 }
 
+fn connected<T>((client, connection): (Client, PgConnection<Socket, T>)) -> Client
+where
+    T: TlsStream + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        if let Err(err) = connection.await {
+            error!("postgres connection error: {err}");
+        }
+    });
+    client
+}
+
 pub async fn bootstrap_from_json(config_json: &str) -> Result<AdapterRegistry> {
     let entries: Vec<AdapterEntry> = serde_json::from_str(config_json)?;
     let registry = AdapterRegistry::new();
@@ -120,14 +132,11 @@ pub async fn bootstrap_from_json(config_json: &str) -> Result<AdapterRegistry> {
                 tenant,
                 log_path,
             } => {
-                let mut cfg = PgConfig::new();
-                cfg.host(&url);
-                let (client, connection) = cfg.connect(NoTls).await?;
-                tokio::spawn(async move {
-                    if let Err(err) = connection.await {
-                        error!("postgres connection error: {err}");
-                    }
-                });
+                let target = platform_tls::postgres(&url).map_err(|error| anyhow!(error))?;
+                let client = match target.tls {
+                    None => connected(target.config.connect(NoTls).await?),
+                    Some(tls) => connected(target.config.connect(tls).await?),
+                };
                 let log_pathbuf = log_path
                     .map(PathBuf::from)
                     .unwrap_or_else(|| default_log_path("postgres", &tenant));

@@ -11,6 +11,7 @@ mod bots;
 mod chat;
 mod communication;
 mod config;
+mod connection;
 mod cosmetics;
 mod directory;
 mod fleet;
@@ -33,6 +34,7 @@ mod premium;
 mod privacy;
 mod promotions;
 mod rbac;
+mod recovery;
 mod reports;
 mod rips;
 mod scheduler_tasks;
@@ -106,14 +108,15 @@ pub use promotions::*;
 #[allow(unused_imports)]
 pub use rbac::*;
 #[allow(unused_imports)]
+pub use recovery::*;
+#[allow(unused_imports)]
 pub use reports::*;
 #[allow(unused_imports)]
 pub use schema::*;
 #[allow(unused_imports)]
 pub use themes::*;
 
-use deadpool_postgres::{ManagerConfig, Pool, RecyclingMethod, Runtime};
-use tokio_postgres::NoTls;
+use deadpool_postgres::{Pool, Runtime};
 
 #[derive(Clone)]
 pub struct Database {
@@ -143,13 +146,8 @@ impl Database {
     /// for dependency injection and isolated integration tests; production
     /// callers should normally use [`Database::try_from_env`].
     pub fn from_database_url(database_url: &str) -> DbResult<Self> {
-        let config = database_url
-            .parse::<tokio_postgres::Config>()
+        let manager = connection::manager(database_url, |_| {})
             .map_err(|error| format!("invalid DATABASE_URL: {error}"))?;
-        let mgr_config = ManagerConfig {
-            recycling_method: RecyclingMethod::Fast,
-        };
-        let manager = deadpool_postgres::Manager::from_config(config, NoTls, mgr_config);
         let pool = Pool::builder(manager)
             .max_size(16)
             .runtime(Runtime::Tokio1)

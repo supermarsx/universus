@@ -1,0 +1,115 @@
+# TLS from the services to PostgreSQL, Redis and RabbitMQ, for when they run on
+# other machines or share a network with something you do not trust. Together with:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# In INTERNAL_TLS_DIR: ca.crt, and database.crt/.key, redis.crt/.key, rabbitmq.crt/.key
+# with the names database, redis and rabbitmq in them; a second shard uses the
+# database files, so those need database-shard-2 too. scripts/deploy/internal-tls.sh
+# makes all of them. Certificate and name are always checked: with a wrong one
+# nothing starts. In .env:
+#
+#   INTERNAL_TLS_DIR=./secrets/internal-tls
+#   DATABASE_URL_OPTIONS=?sslmode=verify-full
+#
+# The addresses in SHARD_DATABASES, DIRECTORY_DATABASE_URL and SHARD_OWNER_DATABASES
+# need ?sslmode=verify-full too; the databases refuse connections without TLS.
+x-authority: &authority
+  volumes:
+    - ${INTERNAL_TLS_DIR:?INTERNAL_TLS_DIR must name the directory with ca.crt}/ca.crt:/run/internal-tls/ca.crt:ro
+x-checks: &checks
+  DATABASE_CA_FILE: /run/internal-tls/ca.crt
+  REDIS_CA_FILE: /run/internal-tls/ca.crt
+  RABBITMQ_CA_FILE: /run/internal-tls/ca.crt
+x-rabbitmq-url: &rabbitmq-url "amqps://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5671"
+x-service: &service
+  <<: *authority
+  environment: *checks
+x-service-with-redis: &service-with-redis
+  <<: *authority
+  environment:
+    <<: *checks
+    REDIS_URL: rediss://redis:6379
+x-psql: &psql-checks
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /run/internal-tls/ca.crt
+
+services:
+  database: &database
+    environment:
+      DATABASE_TLS_CERT_FILE: /run/internal-tls/server.crt
+      DATABASE_TLS_KEY_FILE: /run/internal-tls/server.key
+    volumes:
+      - ${INTERNAL_TLS_DIR}/database.crt:/run/internal-tls/server.crt:ro
+      - ${INTERNAL_TLS_DIR}/database.key:/run/internal-tls/server.key:ro
+      - ${INTERNAL_TLS_DIR}/ca.crt:/run/internal-tls/ca.crt:ro
+  database-shard-2: *database
+  database-migrate: &migrate
+    <<: *authority
+    environment: *psql-checks
+  database-shard-2-migrate: *migrate
+  backup: *migrate
+
+  redis:
+    # The stock entrypoint gives up root, so it reads the key first.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        install -d -o redis -g redis -m 700 /run/redis-tls
+        install -o redis -g redis -m 600 /run/internal-tls/server.key /run/redis-tls/server.key
+        exec docker-entrypoint.sh redis-server /usr/local/etc/redis/redis.conf --protected-mode no \
+          --port 0 --tls-port 6379 --tls-auth-clients no --tls-ca-cert-file /run/internal-tls/ca.crt \
+          --tls-cert-file /run/internal-tls/server.crt --tls-key-file /run/redis-tls/server.key
+    command: !reset null
+    volumes:
+      - ${INTERNAL_TLS_DIR}/redis.crt:/run/internal-tls/server.crt:ro
+      - ${INTERNAL_TLS_DIR}/redis.key:/run/internal-tls/server.key:ro
+      - ${INTERNAL_TLS_DIR}/ca.crt:/run/internal-tls/ca.crt:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cacert", "/run/internal-tls/ca.crt", "-h", "redis", "ping"]
+
+  rabbitmq:
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        install -d -o rabbitmq -g rabbitmq -m 700 /run/rabbitmq-tls
+        install -o rabbitmq -g rabbitmq -m 600 /run/internal-tls/server.key /run/rabbitmq-tls/server.key
+        printf '%s\n' 'listeners.tcp = none' 'listeners.ssl.default = 5671' \
+          'ssl_options.cacertfile = /run/internal-tls/ca.crt' \
+          'ssl_options.certfile = /run/internal-tls/server.crt' \
+          'ssl_options.keyfile = /run/rabbitmq-tls/server.key' \
+          'ssl_options.verify = verify_none' 'ssl_options.fail_if_no_peer_cert = false' \
+          >/etc/rabbitmq/conf.d/20-universus-tls.conf
+        exec docker-entrypoint.sh rabbitmq-server
+    volumes:
+      - ${INTERNAL_TLS_DIR}/rabbitmq.crt:/run/internal-tls/server.crt:ro
+      - ${INTERNAL_TLS_DIR}/rabbitmq.key:/run/internal-tls/server.key:ro
+      - ${INTERNAL_TLS_DIR}/ca.crt:/run/internal-tls/ca.crt:ro
+
+  rust-api-gateway:
+    <<: *authority
+    environment:
+      <<: *checks
+      REDIS_URL: rediss://redis:6379
+      RABBITMQ_URL: *rabbitmq-url
+  rust-analytics-worker:
+    <<: *authority
+    environment:
+      <<: *checks
+      RABBITMQ_URL: *rabbitmq-url
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5671"]
+  rust-admin-api: *service-with-redis
+  rust-mcp-gateway: *service-with-redis
+  rust-realtime-gateway: *service-with-redis
+  rust-bot-api: *service
+  rust-sms-api: *service
+  rust-email-worker: *service
+  rust-notifications-worker: *service
+  rust-chat-worker: *service
+  rust-scheduler-worker: *service
+  rust-privacy-worker: *service
+  rust-planet-worker: *service
+  rust-sharding-worker: *service

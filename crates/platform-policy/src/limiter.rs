@@ -113,9 +113,8 @@ impl RateLimiter {
     }
 
     pub fn with_redis(url: &str) -> Result<Self, String> {
-        // The address may hold a password: say only what kind of error it is.
-        let client = redis::Client::open(url)
-            .map_err(|error| format!("REDIS_URL is not valid: {:?}", error.kind()))?;
+        let client =
+            platform_tls::redis_client(url).map_err(|error| format!("REDIS_URL: {error}"))?;
         Ok(Self {
             redis: Some(Arc::new(RedisCounter {
                 client,

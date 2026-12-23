@@ -3,7 +3,7 @@
 #
 #   docker build -f crates/Dockerfile.service --build-arg BIN_NAME=app-api-gateway .
 #
-# The `local-env` target creates throw-away credentials for local use; see readme.md.
+# The `local-env` target creates new credentials; see readme.md and docs/DEPLOYMENT.md.
 
 # Must match rust-toolchain.toml. That file is not copied in, because rustup
 # would then download rustfmt and clippy into the image build.
@@ -50,53 +50,45 @@ FROM debian:bookworm-slim AS local-env
 COPY --from=builder /out/auth-keygen /out/issue-service-token /usr/local/bin/
 COPY <<'SCRIPT' /usr/local/bin/local-env
 #!/bin/bash
-# Writes .env and secrets/ into the directory mounted at /out. Local use only.
+# Writes .env and secrets/ with new random values into the directory mounted at /out:
+# complete for a local stack, and the start of an installation (docs/DEPLOYMENT.md
+# says what to change for that).
+#
+# `local-env renew` replaces only the tokens of the workers in both, signed with the
+# key that .env names.
 set -euo pipefail
 umask 077
 cd /out
-for path in .env secrets; do
-    if [ -e "$path" ]; then
-        echo "refusing to overwrite existing $path" >&2
-        exit 1
-    fi
-done
+mode=${1:-new}
+case "$mode" in
+    new)
+        for path in .env secrets; do
+            if [ -e "$path" ]; then
+                echo "refusing to overwrite existing $path" >&2
+                exit 1
+            fi
+        done
+        ;;
+    renew) test -s .env && test -d secrets || { echo "no .env and secrets/ here" >&2; exit 1; } ;;
+    *) echo "usage: local-env [renew]" >&2; exit 2 ;;
+esac
 hex() { od -An -tx1 -N"$1" /dev/urandom | tr -d ' \n'; }
 b64() { head -c "$1" /dev/urandom | base64 -w0; }
 
 export UNIVERSUS_ENV=production AUTH_ALLOW_LEGACY_HS256=false AUTH_TOKEN_ISSUER=true
 export AUTH_JWT_ISSUER=https://auth.universus.internal
 export AUTH_EXPECTED_AUDIENCE=app-api-gateway AUTH_TOKEN_AUDIENCES=app-api-gateway
-keys=$(auth-keygen local)
+if [ "$mode" = new ]; then
+    keys=$(auth-keygen local)
+else
+    keys=$(grep -E '^AUTH_JWT_(ISSUER|SIGNING_KEY_ID|PRIVATE_KEY_BASE64|VERIFICATION_KEYS)=' .env | tr -d '\r')
+fi
 while IFS='=' read -r name value; do export "$name=$value"; done <<< "$keys"
 
 days=${LOCAL_TOKEN_DAYS:-90}
 token() { issue-service-token "$1" "$2" "$3" $((days * 86400)); }
 publish() { echo "$1=$(token "$2" app-realtime-gateway realtime.publish)"; }
-
-database_password=$(hex 24)
-work=$(mktemp -d /out/.local-env.XXXXXX)
-trap 'rm -rf "$work"' EXIT
-mkdir "$work/secrets"
-token email-worker app-email-worker communications.dispatch,communications.global \
-    > "$work/secrets/email-worker-communications.jwt"
-token sms-worker app-sms-api communications.dispatch,communications.global \
-    > "$work/secrets/sms-worker-communications.jwt"
-{
-    echo "# Generated for local use. Worker tokens expire after $days days."
-    echo "POSTGRES_DB=universus_rpg"
-    echo "POSTGRES_USER=postgres"
-    echo "POSTGRES_PASSWORD=$database_password"
-    echo "DATABASE_URL=postgres://postgres:$database_password@localhost:5432/universus_rpg"
-    echo "DATABASE_SERVICE_PASSWORD=$(hex 24)"
-    echo "RABBITMQ_USER=universus"
-    echo "RABBITMQ_PASSWORD=$(hex 24)"
-    echo "GRAFANA_ADMIN_PASSWORD=$(hex 24)"
-    echo "REALTIME_ALLOWED_ORIGINS=http://localhost:8080"
-    echo "AUTH_JWT_ISSUER=$AUTH_JWT_ISSUER"
-    echo "$keys"
-    echo "AUTH_SESSION_DIGEST_KEY=$(b64 48)"
-    echo "AUTH_ACTION_TOKEN_KEY=$(b64 48)"
-    echo "AUTH_SECOND_FACTOR_KEYS=local:$(b64 32)"
+tokens() {
     publish API_GATEWAY_REALTIME_PUBLISH_TOKEN api-gateway
     echo "BOT_WORKER_SERVICE_TOKEN=$(token bot-worker app-bot-api bot.process)"
     publish BOT_WORKER_REALTIME_PUBLISH_TOKEN bot-worker
@@ -106,6 +98,56 @@ token sms-worker app-sms-api communications.dispatch,communications.global \
     publish SCHEDULER_WORKER_REALTIME_PUBLISH_TOKEN scheduler-worker
     publish SHARDING_WORKER_REALTIME_PUBLISH_TOKEN sharding-worker
     publish PRIVACY_WORKER_REALTIME_PUBLISH_TOKEN privacy-worker
+}
+# Compose mounts each token file with its owner and mode as they are. Only the
+# services, user 10001, can read these; who owns secrets/ can still replace them.
+protect() {
+    if chown 10001:10001 "$@" 2>/dev/null; then
+        chmod 0400 "$@"
+    else
+        echo "warning: cannot give the token files to user 10001; run scripts/deploy/protect-secrets.sh" >&2
+    fi
+}
+
+database_password=$(hex 24)
+work=$(mktemp -d /out/.local-env.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/secrets"
+token email-worker app-email-worker communications.dispatch,communications.global \
+    > "$work/secrets/email-worker-communications.jwt"
+token sms-worker app-sms-api communications.dispatch,communications.global \
+    > "$work/secrets/sms-worker-communications.jwt"
+if [ "$mode" = renew ]; then
+    tokens > "$work/tokens"
+    cut -d= -f1 "$work/tokens" | sed 's/.*/^&=/' > "$work/names"
+    grep -v -f "$work/names" .env > "$work/.env"
+    cat "$work/tokens" >> "$work/.env"
+    chown "$(stat -c '%u:%g' .env)" "$work/.env" 2>/dev/null || true
+    protect "$work"/secrets/*.jwt
+    mv -f "$work"/secrets/*.jwt secrets/
+    mv -f "$work/.env" .env
+    echo "Wrote new tokens for $days days. Next: docker compose up -d --force-recreate"
+    exit 0
+fi
+{
+    echo "# Worker tokens expire after $days days; \`local-env renew\` makes new ones."
+    echo "POSTGRES_DB=universus_rpg"
+    echo "POSTGRES_USER=postgres"
+    echo "POSTGRES_PASSWORD=$database_password"
+    echo "DATABASE_URL=postgres://postgres:$database_password@localhost:5432/universus_rpg"
+    echo "DATABASE_SERVICE_PASSWORD=$(hex 24)"
+    echo "# A local database is not worth a backup. Remove this line on a real server."
+    echo "MIGRATE_WITHOUT_BACKUP=yes"
+    echo "RABBITMQ_USER=universus"
+    echo "RABBITMQ_PASSWORD=$(hex 24)"
+    echo "GRAFANA_ADMIN_PASSWORD=$(hex 24)"
+    echo "REALTIME_ALLOWED_ORIGINS=http://localhost:8080"
+    echo "AUTH_JWT_ISSUER=$AUTH_JWT_ISSUER"
+    echo "$keys"
+    echo "AUTH_SESSION_DIGEST_KEY=$(b64 48)"
+    echo "AUTH_ACTION_TOKEN_KEY=$(b64 48)"
+    echo "AUTH_SECOND_FACTOR_KEYS=local:$(b64 32)"
+    tokens
     echo "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64=$(b64 32)"
     echo "EMAIL_WORKER_COMMUNICATION_TOKEN_FILE=./secrets/email-worker-communications.jwt"
     echo "SMS_WORKER_COMMUNICATION_TOKEN_FILE=./secrets/sms-worker-communications.jwt"
@@ -119,16 +161,14 @@ token sms-worker app-sms-api communications.dispatch,communications.global \
     echo "PRIVACY_EXPORT_KEYRING_JSON={\"v1:local\":\"$(b64 32)\"}"
     echo "PRIVACY_REQUEST_IP_PEPPER=$(b64 48)"
 } > "$work/.env"
-# Compose mounts each token file as it is, and the workers are not root. Others on
-# this machine cannot reach the files, because only the owner may enter secrets/.
-chmod 0444 "$work"/secrets/*.jwt
-# On Linux, hand the files to whoever owns the directory, not to root.
+# On Linux, hand everything to whoever owns the directory, not to root.
 chown -R "$(stat -c '%u:%g' /out)" "$work" 2>/dev/null || true
+protect "$work"/secrets/*.jwt
 mv "$work/secrets" "$work/.env" /out/
-echo "Wrote .env and secrets/. Both are gitignored; do not deploy them."
+echo "Wrote .env and secrets/. Both are gitignored; keep them private."
 SCRIPT
 RUN sed -i 's/\r$//' /usr/local/bin/local-env && chmod 0755 /usr/local/bin/local-env
-CMD ["/usr/local/bin/local-env"]
+ENTRYPOINT ["/usr/local/bin/local-env"]
 
 FROM debian:bookworm-slim AS runtime
 

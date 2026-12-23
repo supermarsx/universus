@@ -24,6 +24,7 @@ game-moon = { path = "../game-moon" }
 game-premium = { path = "../game-premium" }
 game-universe = { path = "../game-universe" }
 platform-auth = { path = "../platform-auth" }
+platform-tls = { path = "../platform-tls" }
 adapter-provider-payments = { path = "../adapter-provider-payments" }
 adapter-provider-bot = { path = "../adapter-provider-bot" }
 base64 = "0.22"

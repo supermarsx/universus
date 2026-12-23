@@ -1,0 +1,60 @@
+# Alerts of the backup service (container "backup", port 9187). What to do about each
+# is in docs/DEPLOYMENT.md, "Backups".
+groups:
+  - name: backups
+    rules:
+      - alert: BackupsAreOff
+        expr: universus_backup_enabled == 0
+        for: 1h
+        labels: {severity: critical}
+        annotations:
+          summary: Nothing is backed up. BACKUP_ENCRYPTION_RECIPIENT is empty.
+      - alert: BackupServiceDown
+        expr: up{job="backup"} == 0 or absent(up{job="backup"})
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: The backup service does not answer, so nobody watches the backups.
+      - alert: BackupMissingOrOld
+        # Never made counts as made in 1970. Change 26 hours with BACKUP_INTERVAL_HOURS.
+        expr: time() - universus_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.server }} has no backup from the last 26 hours."
+      - alert: BackupFailed
+        expr: universus_backup_last_failure_timestamp_seconds > universus_backup_last_success_timestamp_seconds
+        labels: {severity: critical}
+        annotations:
+          summary: "The last backup of {{ $labels.server }} failed."
+      - alert: BackupDoesNotRestore
+        expr: universus_backup_last_verify_failure_timestamp_seconds > universus_backup_last_verified_timestamp_seconds
+        labels: {severity: critical}
+        annotations:
+          summary: "The trial restore of {{ $labels.server }} failed."
+      - alert: BackupNotTried
+        expr: >-
+          time() - universus_backup_last_verified_timestamp_seconds > 50 * 3600
+          and on() universus_backup_verify_enabled == 1
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "No trial restore of {{ $labels.server }} worked in the last two days."
+      - alert: ArchiveBehind
+        expr: universus_backup_archive_failing == 1 or universus_backup_archive_waiting_segments >= 3
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Changes of {{ $labels.server }} do not reach the archive; a loss now would cost more than a minute, and the disk of the database fills up."
+      - alert: BackupCannotReachDatabase
+        expr: universus_backup_reachable == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "The backup service cannot sign in to {{ $labels.server }}."
+      - alert: ErasureListNotStored
+        expr: universus_backup_erasure_list_ok == 0 and universus_backup_reachable == 1
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "The list of erased accounts of {{ $labels.server }} is out of date; a restore could bring somebody back."

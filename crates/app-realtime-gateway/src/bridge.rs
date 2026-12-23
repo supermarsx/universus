@@ -70,7 +70,7 @@ impl RealtimeRuntime {
 
     /// Keeps trying to connect, so a broker that is down now is used later.
     pub(crate) async fn redis(url: &str) -> Result<Self, String> {
-        let client = redis::Client::open(url).map_err(|error| error.to_string())?;
+        let client = platform_tls::redis_client(url)?;
         let initial = prepare_pubsub(&client).await;
         let runtime = Self::with_backend(FanoutBackend::Redis(client.clone()), initial.is_ok());
         let hub = runtime.inner.hub.clone();

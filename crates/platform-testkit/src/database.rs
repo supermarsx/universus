@@ -67,6 +67,11 @@ impl TestDatabase {
         }
     }
 
+    /// As the owner of the tables, for commands that an operator runs.
+    pub fn owner_url(&self) -> String {
+        self.server.url(&self.name)
+    }
+
     /// Apply every step that is not applied yet, with `migrate-db.sh`.
     pub async fn migrate(&self) {
         self.migrate_with(None).await;

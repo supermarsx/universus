@@ -158,7 +158,11 @@ impl AnalyticsPublisher {
     }
 
     async fn connect(&self) -> lapin::Result<Link> {
-        let connection = Connection::connect(&self.url, ConnectionProperties::default()).await?;
+        let tls = platform_tls::amqp_config()
+            .map_err(|error| lapin::Error::IOError(Arc::new(std::io::Error::other(error))))?;
+        let connection =
+            Connection::connect_with_config(&self.url, ConnectionProperties::default(), tls)
+                .await?;
         let channel = connection.create_channel().await?;
         channel
             .queue_declare(

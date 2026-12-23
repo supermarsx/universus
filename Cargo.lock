@@ -10,6 +10,7 @@ dependencies = [
  "async-trait",
  "log",
  "mysql_async",
+ "platform-tls",
  "rusqlite",
  "serde",
  "serde_json",
@@ -327,6 +328,7 @@ dependencies = [
  "platform-events",
  "platform-observability",
  "platform-testkit",
+ "platform-tls",
  "serde_json",
  "tokio",
  "tracing",
@@ -370,6 +372,7 @@ dependencies = [
  "platform-observability",
  "platform-policy",
  "platform-testkit",
+ "platform-tls",
  "redis",
  "reqwest 0.11.27",
  "serde",
@@ -570,6 +573,7 @@ dependencies = [
  "platform-db",
  "platform-events",
  "platform-testkit",
+ "platform-tls",
  "redis",
  "serde",
  "serde_json",
@@ -4122,6 +4126,7 @@ dependencies = [
  "hmac",
  "platform-auth",
  "platform-testkit",
+ "platform-tls",
  "rand 0.8.5",
  "serde_json",
  "sha2",
@@ -4213,6 +4218,7 @@ name = "platform-policy"
 version = "0.1.0"
 dependencies = [
  "platform-testkit",
+ "platform-tls",
  "redis",
  "serde",
  "serde_json",
@@ -4292,6 +4298,21 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "platform-tls"
+version = "0.1.0"
+dependencies = [
+ "lapin",
+ "rcgen",
+ "redis",
+ "rustls 0.23.36",
+ "rustls-native-certs",
+ "rustls-pemfile 2.2.0",
+ "tokio",
+ "tokio-postgres",
+ "tokio-rustls 0.26.4",
 ]
 
 [[package]]
@@ -4885,9 +4906,14 @@ dependencies = [
  "num-bigint",
  "percent-encoding",
  "pin-project-lite",
+ "rustls 0.23.36",
+ "rustls-native-certs",
+ "rustls-pemfile 2.2.0",
+ "rustls-pki-types",
  "ryu",
  "sha1_smol",
  "tokio",
+ "tokio-rustls 0.26.4",
  "tokio-util",
  "url",
 ]

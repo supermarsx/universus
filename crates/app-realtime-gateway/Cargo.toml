@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+platform-tls = { path = "../platform-tls", features = ["redis"] }
 axum = { workspace = true, features = ["ws"] }
 futures-util = { version = "0.3", features = ["sink"] }
 platform-auth = { path = "../platform-auth" }

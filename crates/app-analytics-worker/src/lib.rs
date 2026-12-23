@@ -166,8 +166,12 @@ async fn consume(
 }
 
 async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Consumer)> {
+    let tls = platform_tls::amqp_config().map_err(|error| {
+        lapin::Error::IOError(std::sync::Arc::new(std::io::Error::other(error)))
+    })?;
     let connection =
-        Connection::connect(&config.rabbitmq_url, ConnectionProperties::default()).await?;
+        Connection::connect_with_config(&config.rabbitmq_url, ConnectionProperties::default(), tls)
+            .await?;
     let channel = connection.create_channel().await?;
     channel
         .basic_qos(
