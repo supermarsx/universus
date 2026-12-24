@@ -41,7 +41,9 @@ If a step fails, the steps before it stay. The earlier version may not work with
 
    In PowerShell: `./scripts/backup/recover.ps1 rollback -Identity backup-key.txt`, and then the same words.
 
-This uses the dump from before the first try, even if you tried the upgrade more than once. The database as the upgrade left it stays as `universus_rpg_before_rollback`. If people played on the new version already, `settle` reads from it what happened since, as it does after a [restore](backups.md#restoring). Delete it with `recover.sh clean`.
+This uses the dump from before the first try, even if you tried the upgrade more than once. The database as the upgrade left it stays as `universus_rpg_before_rollback`. Delete it with `recover.sh clean`.
+
+If people played on the new version already, what they did there is lost, and who signed up there has to sign up again. Payments, messages, erasures and changes of security are not: `settle` reads them from that database, as it does after a [restore](backups.md#restoring), and its report names who is affected.
 
 If the rollback itself fails, nothing was changed. [Restore](backups.md#restoring) to a moment just before the upgrade instead.
 
