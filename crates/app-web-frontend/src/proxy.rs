@@ -21,7 +21,7 @@ use crate::session::{
     add_cookies, bearer_value, client_address, expired_session_cookies,
     session_cookies_for_response,
 };
-use crate::AppState;
+use crate::{page_changes, static_files, AppState};
 
 /// How long an API request may take. The browser waits a little longer, so
 /// that it gets this answer rather than its own.
@@ -230,7 +230,18 @@ pub(crate) async fn gateway_proxy_handler(
         bytes.as_ref(),
         state.secure_cookies,
     );
-    let mut response = (status, bytes.to_vec()).into_response();
+    let is_json = upstream_headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+    let mut response = match page_changes::pack_answer(&path, &headers, is_json, &bytes) {
+        Some(packed) => (status, page_changes::packed(packed)).into_response(),
+        None => (status, bytes.to_vec()).into_response(),
+    };
+    // An open page learns here that the site has another version (UIX-017).
+    response.headers_mut().insert(
+        "x-site-version",
+        HeaderValue::from_static(&static_files::VERSION),
+    );
     for name in [
         CONTENT_TYPE,
         CACHE_CONTROL,

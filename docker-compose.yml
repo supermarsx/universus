@@ -442,6 +442,8 @@ services:
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
       # Where players report a barrier. Every page links to it.
       ACCESSIBILITY_EMAIL: ${ACCESSIBILITY_EMAIL:-}
+      # off takes the service worker out of every browser.
+      SERVICE_WORKER: ${SERVICE_WORKER:-on}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE: ${UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE:-false}
     ports:

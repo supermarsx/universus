@@ -53,6 +53,20 @@ body.app::before {
 }
 .deck > .brand { width: 11.5rem; }
 
+/* The window of an installed app reaches under a notch and rounded corners. */
+body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+.deck, .public-header { margin-block-start: env(safe-area-inset-top); }
+.deck { inset-block-start: env(safe-area-inset-top); }
+.back { align-self: center; }
+.public-header .back:not([hidden]) + .brand { margin-inline-end: auto; }
+/* No room for both beside the links on a phone. The sign stays. */
+@media (max-width: 30rem) {
+  .public-header .back:not([hidden]) + .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.back .icon { transform: rotate(90deg); }
+.install-steps { padding-inline-start: 1.5rem; margin-block: .75rem; list-style: decimal; }
+.install-steps li { margin-block: .4rem; }
+
 .colony-switcher, .menu { position: relative; display: flex; align-items: center; }
 .colony-button {
   display: flex;
@@ -352,6 +366,7 @@ main { flex: 1; min-width: 0; width: 100%; }
 
 .public-page { flex: 0 1 auto; width: min(27rem, 100% - 2rem); margin: clamp(1rem, 7vh, 5rem) auto auto clamp(1rem, 9vw, 11rem); padding: clamp(1.25rem, 4vw, 1.9rem); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--sun); border-radius: var(--radius); box-shadow: 0 1.5rem 4rem var(--shade); }
 .public-page h1 { margin-block-end: 1.25rem; }
+.public-page p + p:has(> [data-retry]) { margin-block-start: 1.25rem; }
 .lead { color: var(--muted); margin-block-end: 1.1rem; }
 .auth-form { display: grid; gap: .9rem; }
 .auth-form [data-step], .auth-form [data-method] { display: grid; gap: .9rem; }

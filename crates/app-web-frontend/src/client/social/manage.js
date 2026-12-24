@@ -125,7 +125,7 @@
     on('#disband-form', async (fields) => {
       if (!await confirmAction({ title: t('social.manage.disband_title', { name: alliance.name }), text: t('social.manage.disband_sure'), confirm: t('social.manage.disband'), danger: true })) return;
       await send('/api/alliance/disband', { tag: fields.tag.value.trim() });
-      window.location.assign('/alliance');
+      openPage('/alliance');
     });
   });
 

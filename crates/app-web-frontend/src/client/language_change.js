@@ -12,7 +12,8 @@
     const PRIVATE_PAGES = /^\/(account|shop|matrix-shop)(\/|$)/;
     const PRIVATE_FIELDS = /password|passwort|code|token|secret|cc-/i;
     const typed = new Set();
-    let changing = false;
+    /** The button of the choice that is on its way. */
+    let wanted = null;
 
     const mayKeep = (field) => !PRIVATE_PAGES.test(window.location.pathname)
       && !['password', 'file', 'hidden'].includes(field.type)
@@ -39,27 +40,36 @@
       window.location.reload();
     }
 
+    /** The last choice counts, also one made while the one before is on its way. */
     async function choose(button) {
-      if (changing) return;
-      changing = true;
+      const isSending = wanted !== null;
+      wanted = button;
+      if (isSending) return;
+      let sent = null;
       try {
-        // The answer leads to a page, which is loaded below and not here.
-        const answer = await fetch('/language', { method: 'POST', body: new URLSearchParams({ lang: button.value }), credentials: 'same-origin', redirect: 'manual' });
-        if (answer.type !== 'opaqueredirect' && !answer.ok) throw new Error('refused');
+        while (sent !== wanted) {
+          sent = wanted;
+          // The answer leads to a page, which is loaded below and not here.
+          const answer = await fetch('/language', { method: 'POST', body: new URLSearchParams({ lang: sent.value }), credentials: 'same-origin', redirect: 'manual' });
+          if (answer.type !== 'opaqueredirect' && !answer.ok) throw new Error('refused');
+        }
       } catch (_) {
         // The form as it works without scripts, which shows what is wrong.
-        changing = false;
-        button.form.dataset.plain = 'true';
-        button.click();
+        const last = wanted;
+        wanted = null;
+        last.form.dataset.plain = 'true';
+        last.click();
         return;
       }
-      languageMenu.tell(button.value);
+      languageMenu.tell(sent.value);
       reload();
     }
 
     /** Another window has the new language already. What would be lost here decides the player. */
     function follow(tag) {
       languageSync.choose(tag);
+      // Whatever the player decides: the next page is a new document (`visits.js`).
+      languageChanged = true;
       const isLost = $('dialog[open]') || inUse().some((field) => !mayKeep(field) && (field.checked || field.value));
       if (!isLost || !$('#notices')) return reload();
       notify({ id: 'language', text: t('shell.language.changed'), action: { label: t('shell.language.reload'), run: reload } });

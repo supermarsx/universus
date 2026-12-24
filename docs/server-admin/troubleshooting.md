@@ -36,6 +36,7 @@ Begin with `docker compose ps`. The log of the service that is not healthy usual
 | New planets keep a stand-in picture | `rust-planet-worker` | Its log; is the disk full? |
 | Bought, but no Dark Matter | "Payments" on the admin site: was the notice refused? | [Payments](providers.md#payments). Never credit by hand before you know why |
 | All answers are slow | [Capacity](capacity.md) | The table there |
+| Players see a broken or old site, and reloading does not help | Does a private window show it right? | `SERVICE_WORKER=off` in `.env`, then `docker compose up -d rust-web-frontend`. Each browser drops the worker and every file it kept when it opens the next page. Only the page for the time without a connection and the kept help pages are missing then. Set it to `on` again after the repair, but wait a day, so that players who come seldom get it too |
 
 ## The admin site
 

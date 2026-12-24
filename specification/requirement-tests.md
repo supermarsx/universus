@@ -125,6 +125,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | RES-004 | `db/gameplay::linked_laboratories_take_part_in_research`, `db/live_events::every_completion_reaches_its_player_once` (part) |
 | RES-005 | `db/gameplay::linked_laboratories_take_part_in_research`, `dbsrc/gameplay/research::the_network_adds_the_best_laboratories_that_qualify` |
 | RES-006 | `gw/gameplay_routes::the_tech_tree_agrees_with_the_order_check`, `econ/unit_table::requirements_follow_the_specification_and_the_classic_tree` |
+| RES-007 | `gw/gameplay_routes::all_research_costs_together_are_those_of_each_technology_alone` |
 | SHP-001 | `econ/unit_table::every_unit_matches_the_published_data_sheet`, `econ/unit_table::rapid_fire_matches_the_published_table` |
 | SHP-002 | `crates/game-economy/src/lib.rs::test_shipyard_construction_time_light_fighter` |
 | SHP-003 | `db/gameplay::units_arrive_one_by_one_and_a_cancel_refunds_the_rest` |
@@ -486,6 +487,13 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-014 | By hand: lists come in pages, and ads load when they are seen; read only |
 | UIX-015 | `db/messaging::msg_002_a_retried_send_stores_one_message`, `crates/app-web-frontend/tests/client/commands.test.mjs` |
 | UIX-016 | By hand: each action of the list asks first; read only |
+| UIX-017 | `tests/speed/budgets.mjs` (part: not the frames of advertisers) |
+| UIX-018 | `tests/speed/budgets.mjs`, `crates/app-web-frontend/tests/client/answers.test.mjs` |
+| UIX-019 | `tests/speed/budgets.mjs` (part: not a ban), `crates/app-web-frontend/tests/client/answers.test.mjs` |
+| UIX-020 | `tests/app/run.mjs` (part: what a browser asks for; no device was tried), `site/install::every_language_has_a_manifest_that_browsers_can_install`, `site/install::icons_have_their_size_and_stay_small` |
+| UIX-021 | `tests/app/run.mjs`, `site/install::the_offline_page_exists_in_every_language_and_names_nobody` |
+| UIX-022 | `tests/app/run.mjs` (part: not the help pages), `site/install::the_worker_names_public_files_only_and_can_be_switched_off` |
+| UIX-023 | `tests/app/run.mjs` |
 | UIX-030 | `crates/app-web-frontend/src/pages/help.rs::every_chapter_opens_in_every_language`, `crates/app-web-frontend/src/pages/help.rs::every_link_leads_somewhere`, `crates/app-web-frontend/src/pages/help.rs::every_page_of_the_game_leads_to_its_chapter`, `crates/app-web-frontend/src/pages/help.rs::the_repository_has_the_guide`, `crates/game-guide/src/lib.rs::a_translation_leaves_nothing_out` |
 | UIX-031 | `db/guide::the_player_guide_shows_the_shipped_settings`, `db/guide::the_player_guide_shows_the_planets_of_the_database`, `crates/game-guide/src/lib.rs::no_text_has_a_number_of_its_own`, `crates/game-guide/src/lib.rs::the_guide_tells_no_threshold_of_the_checks` |
 | UIX-032 | `crates/game-guide/tests/search.test.mjs`, `site/look::the_light_guides_can_be_read`, `tests/a11y/guides.mjs` |

@@ -77,7 +77,7 @@
   function joinJointAttack(group) {
     const joinIn = page?.root._fleet?.joinIn;
     if (joinIn) joinIn(group);
-    else window.location.assign(`/fleet?join=${id(group)}`);
+    else openPage(`/fleet?join=${id(group)}`);
   }
 
   document.addEventListener('click', (event) => {

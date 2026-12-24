@@ -293,6 +293,12 @@ See [Privacy](privacy.md).
 | `REALTIME_WS_HEARTBEAT_INTERVAL_SECS` | `30` | Seconds between two signs of life |
 | `REALTIME_WS_IDLE_TIMEOUT_SECS` | `90` | After this time without an answer a window is closed. Your proxy must wait at least as long |
 
+## Site as an app
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `SERVICE_WORKER` | `on` | The worker in the browsers of players keeps files of the site and shows a page while there is no connection. `off` takes it out of every browser again; see [When something is broken](troubleshooting.md#the-game-behaves-oddly) |
+
 ## Monitoring
 
 Only with `--profile monitoring`; see [Watching](monitoring.md).

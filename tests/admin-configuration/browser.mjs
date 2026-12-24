@@ -1038,6 +1038,8 @@ await part('retention', async () => {
     check('retention: and never asked again', !await page.has('Approve deletion') && await page.has('Approved'), await page.text());
     check('retention: the numbers are kept with the approval', (await one("SELECT counted->>'notifications' FROM retention_approvals")) === '1');
     await soon('retention: the old record goes, the one on hold stays', left, (ids) => ids === String(kept), 100000, 1000);
+    // Late, or given up for today: the tables that the job has closed tell.
+    console.log(`     closed tables: ${await one("SELECT string_agg(rule || ' ' || COALESCE(last_error, 'done'), ', ' ORDER BY finished_at) FROM retention_run_counts WHERE finished_at IS NOT NULL")}`);
     await show('retention');
     await page.look('retention-approved');
 

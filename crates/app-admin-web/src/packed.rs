@@ -25,6 +25,7 @@ impl PackedFile {
             "css" => ("text/css; charset=utf-8", true),
             "js" => ("text/javascript; charset=utf-8", true),
             "svg" => ("image/svg+xml", true),
+            "png" => ("image/png", false),
             "webp" => ("image/webp", false),
             "woff2" => ("font/woff2", false),
             other => panic!("no content type for .{other}"),
@@ -55,7 +56,8 @@ impl PackedFile {
     }
 }
 
-fn takes_gzip(asked: &HeaderMap) -> bool {
+/// Whether the browser takes answers packed with gzip.
+pub fn takes_gzip(asked: &HeaderMap) -> bool {
     asked
         .get_all(ACCEPT_ENCODING)
         .iter()

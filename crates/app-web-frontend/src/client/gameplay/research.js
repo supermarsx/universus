@@ -15,12 +15,12 @@
     loading(root, t('gameplay.loading'));
     try {
       const { planet, planets } = await chosenPlanet(root);
-      const [levels, queue, tree] = await Promise.all([
-        api('/api/research'), api('/api/research/queue'), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
+      const [levels, queue, tree, costs] = await Promise.all([
+        api('/api/research'), api('/api/research/queue'), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), api('/api/research/costs')
       ]);
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
-      const quotes = new Map(await Promise.all(levels.filter(isOpen).map(async (tech) => [ruleKey(tech.techId), await captureApi(`/api/research/${id(tech.techId)}/cost`, { method: 'POST' })])));
+      const quotes = new Map(costs.map((cost) => [ruleKey(cost.techId), cost]));
       const wanted = query().get('for');
       if (wanted && !treeChoice) { treeChoice = ruleKey(wanted); researchTab = 'tree'; }
       const grouped = TECH_GROUPS.flatMap(([, keys]) => keys || []);
@@ -29,14 +29,14 @@
         const quote = quotes.get(key);
         const node = nodes.get(key);
         if (!isOpen(tech)) return lockedCard(`t-${key}`, node, techName(key), aboutTech(key));
-        if (!quote.ok) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, locked: true, badge: levelChip(tech.level), body: `<p class="order-reason">${icon('info')}${escapeHtml(quote.error)}</p>` });
-        const payer = planets.find((item) => String(item.id) === String(quote.value.planetId)) || planet;
-        const cost = priceOf(quote.value);
+        if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, locked: true, badge: levelChip(tech.level), body: `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
+        const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
+        const cost = priceOf(quote);
         const enough = affordable(cost, payer);
         return orderCard({
-          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, badge: levelChip(tech.level), cost, stock: stockOf(payer), seconds: quote.value.timeSeconds,
+          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, badge: levelChip(tech.level), cost, stock: stockOf(payer), seconds: quote.timeSeconds,
           body: payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`,
-          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.value.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.value.nextLevel) }))}</button>`
+          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;

@@ -27,11 +27,13 @@ use platform_observability::Monitor;
 
 mod client;
 mod i18n;
+mod install;
 mod language;
 mod layout;
 mod look;
 mod mcp_relay;
 mod nav;
+mod page_changes;
 mod pages;
 mod planet_images;
 mod provider_sign_in;
@@ -77,6 +79,8 @@ pub struct AppState {
     pub secure_cookies: bool,
     /// The optional third-party check is on, so the forms may load it.
     pub captcha: bool,
+    /// Browsers may use the service worker of the player site.
+    pub service_worker: bool,
     /// How long backups are kept, which the privacy page tells (RET-010).
     pub backup_keep_days: u16,
     /// Machines whose `X-Forwarded-For` names the browser. None by default.
@@ -144,6 +148,7 @@ impl AppState {
             secure_cookies,
             captcha: std::env::var("CAPTCHA_PROVIDER")
                 .is_ok_and(|provider| provider.trim() == "turnstile"),
+            service_worker: install::worker_wanted(std::env::var(install::SETTING).ok().as_deref()),
             backup_keep_days: backup_keep_days(std::env::var("BACKUP_KEEP_DAYS").ok().as_deref()),
             trusted_proxies: TrustedProxies::from_env()
                 .map_err(CookieSecurityError::InvalidTrustedProxies)?,
@@ -254,6 +259,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
 
     let mut authenticated_routes = Router::new()
         .route("/api/nav", get(nav::navigation_handler))
+        .route("/api/page-ads", get(pages::ads::places_of_a_page))
         .route(pages::assistant::CONNECT, get(pages::assistant::connect));
 
     for entry in pages::routes() {
@@ -263,8 +269,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         if entry.access == AccessLevel::Authenticated {
             authenticated_routes = authenticated_routes.route(
                 entry.path,
-                get(move |state, language, uri, claims, headers| {
-                    nav::template_page(title, section, state, language, uri, claims, headers)
+                get(move |state, language, uri, claims, visitor| {
+                    nav::template_page(title, section, state, language, uri, claims, visitor)
                 }),
             );
         }
@@ -285,6 +291,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route(planet_images::ROUTE, get(planet_images::planet_image))
         .nest_service("/assets", ServeDir::new(assets_dir))
         .route(static_files::ROUTE, get(static_files::serve))
+        .merge(install::routes())
         .merge(mcp_relay::routes())
         .merge(staff_view::routes())
         .merge(pages::help::routes())

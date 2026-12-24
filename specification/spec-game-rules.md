@@ -114,6 +114,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **RES-004** [PLAN] Cancel, refund, completion and failure follow BLD-005 to BLD-008.
 - **RES-005** [PLAN, NEW] With Intergalactic Research Network level n, the laboratory level in RES-003 is the sum of the researching planet's laboratory and the n highest other laboratories that meet the technology's own laboratory requirement. A laboratory that is being upgraded does not take part.
 - **RES-006** [OLD, PLAN] The whole tree of prerequisites is data in the rules crate. The page, the order check and the tooltip must read the same data.
+- **RES-007** [NEW] `GET /api/research/costs` answers for every technology, in the order of `GET /api/research`, what `POST /api/research/:tech_id/cost` answers for one: its next level, price and time, or the code and text of the refusal. All come from one look at the planet.
 
 <!-- table:technologies -->
 | Technology | Metal | Crystal | Deuterium | Energy | Factor | Requires |

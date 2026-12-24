@@ -1,5 +1,8 @@
 //! Script parts of the account pages.
 
+/// What a page without a session needs.
+pub(super) const PUBLIC: &str = concat!(include_str!("fields.js"), include_str!("appeal.js"));
+
 pub(super) const VIEWS: &str = concat!(
     include_str!("fields.js"),
     include_str!("sign_in.js"),

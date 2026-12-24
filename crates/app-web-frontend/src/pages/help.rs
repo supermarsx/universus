@@ -17,7 +17,9 @@ use game_guide::Guide;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{self, Language, Locale};
-use crate::layout::{brand, escape, foot_line, icon, language_menu, Document};
+use crate::layout::{
+    back_button, brand, escape, foot_line, icon, install_line, language_menu, Document,
+};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -224,8 +226,9 @@ fn document(
     let header = locale
         .render(
             r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
-<header class="public-header">@brand@languages<nav aria-label="{{shell.nav.main}}"><a href="/help">{{page.help}}</a><a class="button secondary" href="/overview">{{help.to_game}}</a></nav></header>"##,
+<header class="public-header">@back@brand@languages<nav aria-label="{{shell.nav.main}}"><a href="/help">{{page.help}}</a><a class="button secondary" href="/overview">{{help.to_game}}</a></nav></header>"##,
         )
+        .replace("@back", &back_button(locale))
         .replace("@brand", &brand("/"))
         .replace(
             "@languages",
@@ -234,12 +237,12 @@ fn document(
     // The contents are finished HTML and may hold words of a reader.
     let body = format!(
         "{header}\n<main id=\"content\" tabindex=\"-1\">{contents}</main>\n{}",
-        foot_line(locale, path, "")
+        foot_line(locale, path, &install_line(locale))
     );
     Document {
         locale,
         title,
-        meta: "",
+        meta: &crate::install::head(state, locale),
         attributes: r#"class="public""#,
         body: &body,
         script: "site.js",

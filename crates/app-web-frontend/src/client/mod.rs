@@ -15,6 +15,7 @@ mod social;
 fn script(gallery: &str) -> String {
     [
         include_str!("core.js"),
+        include_str!("answers.js"),
         include_str!("pictures.js"),
         include_str!("components.js"),
         include_str!("tooltip.js"),
@@ -33,6 +34,9 @@ fn script(gallery: &str) -> String {
         include_str!("language.js"),
         include_str!("language_menu.js"),
         include_str!("language_change.js"),
+        include_str!("install.js"),
+        include_str!("visits.js"),
+        include_str!("views.js"),
         gallery,
         include_str!("start.js"),
     ]
@@ -40,6 +44,37 @@ fn script(gallery: &str) -> String {
 }
 
 pub(crate) static CLIENT_JS: LazyLock<String> = LazyLock::new(|| script(""));
+
+/// What pages without a session need: a quarter of the whole. The rest is
+/// loaded once such a page can be used, see `start.js`.
+pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
+    [
+        include_str!("core.js"),
+        include_str!("answers.js"),
+        include_str!("pictures.js"),
+        include_str!("components.js"),
+        include_str!("tooltip.js"),
+        gameplay::SHARED,
+        include_str!("realtime.js"),
+        include_str!("shell.js"),
+        include_str!("auth.js"),
+        account::PUBLIC,
+        include_str!("status.js"),
+        include_str!("staff_view.js"),
+        include_str!("language.js"),
+        include_str!("language_menu.js"),
+        include_str!("language_change.js"),
+        include_str!("install.js"),
+        include_str!("visits.js"),
+        include_str!("start.js"),
+    ]
+    .concat()
+});
+
+/// Scripts of their own, outside of the scope above. The first one is put
+/// together by `install.rs`, the other belongs to the page without a connection.
+pub(crate) const WORKER_JS: &str = include_str!("worker.js");
+pub(crate) const OFFLINE_JS: &str = include_str!("offline.js");
 
 /// The script with the component gallery, for development. Not in a release build.
 #[cfg(debug_assertions)]
@@ -66,7 +101,8 @@ mod tests {
     fn the_assembled_scripts_are_valid() {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        for script in [&*CLIENT_JS, &*GALLERY_JS] {
+        assert!(PUBLIC_JS.len() * 2 < CLIENT_JS.len());
+        for script in [&*CLIENT_JS, &*PUBLIC_JS, &*GALLERY_JS] {
             let mut node = Command::new("node")
                 .args(["--check", "-"])
                 .stdin(Stdio::piped())

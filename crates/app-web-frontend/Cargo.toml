@@ -7,6 +7,7 @@ edition = "2021"
 platform-observability = { path = "../platform-observability" }
 app-admin-web = { path = "../app-admin-web" }
 axum = { workspace = true }
+flate2 = "1"
 game-guide = { path = "../game-guide" }
 hyper = { version = "0.14", features = ["server", "http1"] }
 platform-auth = { path = "../platform-auth", features = ["gateway-lookup"] }

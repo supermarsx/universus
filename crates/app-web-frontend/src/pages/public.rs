@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{Language, Locale};
-use crate::layout::{brand, escape, foot_line, icon, language_menu, Document};
+use crate::layout::{
+    back_button, brand, escape, foot_line, icon, install_line, language_menu, Document,
+};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -550,26 +552,38 @@ fn public_document(
     template: &str,
 ) -> String {
     let header = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
-<header class="public-header">@brand@languages<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
+<header class="public-header">@back@brand@languages<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
+    // A tab for staff is no app.
+    let is_app = path != "/staff-view";
+    let install = if is_app {
+        install_line(locale)
+    } else {
+        String::new()
+    };
     let body = format!(
         "{}\n{}\n{}",
         locale
             .render(header)
+            .replace("@back", &back_button(locale))
             .replace("@brand", &brand("/"))
             .replace(
                 "@languages",
                 &language_menu(locale, path, state.developer_pages)
             ),
         locale.render(template),
-        foot_line(locale, path, ""),
+        foot_line(locale, path, &install),
     );
     Document {
         locale,
         title: locale.page_title(path),
-        meta: "",
+        meta: &if is_app {
+            crate::install::head(state, locale)
+        } else {
+            String::new()
+        },
         attributes: &format!(r#"class="public {class}""#),
         body: &body,
-        script: "site.js",
+        script: "public.js",
     }
     .render()
 }

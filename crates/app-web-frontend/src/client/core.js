@@ -84,18 +84,40 @@
 
   /** Longer than the site waits for the gateway, so its answer comes first. */
   const REQUEST_TIMEOUT = 25000;
+  /** Refusals of a question that are an answer: there is none, or the rules of the game say no. */
+  const KEPT_REFUSALS = [400, 404, 409, 422];
   /** 401 on these means wrong input, not a session that ended. */
   const SIGN_IN_PATHS = /^\/api\/auth\/(login|register|password\/(forgot|reset)|email\/(verify|confirm|undo))$/;
   /** Told once when the session is over: stops timers and connections. */
   const signedOutHandlers = new Set();
   let signedOut = false;
 
-  function leaveSession(address) {
+  /** Ends everything that belongs to the session. Without an address the page is loaded again. */
+  function leaveSession(address = '') {
     if (signedOut) return;
     signedOut = true;
     signedOutHandlers.forEach((handler) => handler());
-    window.location.assign(address);
+    if (address) window.location.assign(address); else window.location.reload();
   }
+
+  // The page and a cookie carry the same mark of the session, which is no
+  // secret and opens nothing. Every tab sees the cookie change at once.
+  const pageMark = meta('session-mark');
+  const cookieMark = () => /(?:^|; )universus_session_mark=([0-9a-f]+)/.exec(document.cookie)?.[1] || '';
+  /** Somebody else is signed in now than when this document was made. */
+  const sessionChanged = () => pageMark !== '' && cookieMark() !== '' && cookieMark() !== pageMark;
+  /** Loads the page as what it is for the session of now. Nothing after it goes on. */
+  function startAgain() {
+    document.body.hidden = true;
+    leaveSession();
+    return new Promise(() => {});
+  }
+
+  /** Who answers a plain question: the server. `answers.js`, which the admin site does not have, remembers. */
+  let answers = { read: (path) => request(path, {}), changed() {} };
+
+  /** The scripts the server has now. Other ones than ours: the next page is loaded whole. */
+  let siteVersion = meta('site-version');
 
   /** Refusals of play until the player has done something about the account. */
   const CONDITION_CODES = ['terms_acceptance_required', 'verification_required'];
@@ -193,38 +215,62 @@
    * Calls the game API and returns its data. Throws an Error whose message can
    * be shown, with `status`, `code` and `retryAfter`. `status` is 0 when no
    * answer came. A session that is over leads to the sign-in page.
+   *
+   * While a page is drawn, a plain question may get the last answer at once
+   * (`answers.js`). With `fresh: true` it never does.
    */
-  async function api(path, options = {}) {
-    const { timeout = REQUEST_TIMEOUT, ...request } = options;
-    const headers = new Headers(request.headers || {});
+  async function api(path, { fresh = false, ...options } = {}) {
+    if (!changesSomething(options)) return Object.keys(options).length ? request(path, options) : answers.read(path, fresh);
+    try { return await request(path, options); } finally { answers.changed(); }
+  }
+
+  const changesSomething = ({ method = 'GET' }) => !['GET', 'HEAD'].includes(method.toUpperCase());
+
+  /** The data of an answer, or its refusal as an Error. */
+  function readAnswer({ ok, status, wait = 0 }, payload, changes = false) {
+    if (ok && payload?.success !== false) {
+      return payload && Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
+    }
+    const code = status === 504 && changes ? 'timeout_change' : payload?.code;
+    // Other pages than those of the account make no sense until it opens.
+    if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
+    if (CONDITION_CODES.includes(code)) openConditions();
+    const error = requestError(status, code, payload?.error, wait, payload);
+    error.challenge = payload?.challenge;
+    throw error;
+  }
+
+  /** Asks the server. `heard` gets the text of an answer that may be shown again. */
+  async function request(path, options, heard = () => {}) {
+    // Another tab signed in as somebody else: nothing of theirs belongs here.
+    if (sessionChanged()) return startAgain();
+    const { timeout = REQUEST_TIMEOUT, ...init } = options;
+    const headers = new Headers(init.headers || {});
     headers.set('Accept', 'application/json');
-    if (request.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    const changes = !['GET', 'HEAD'].includes((request.method || 'GET').toUpperCase());
+    if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    const changes = changesSomething(init);
     const releaseForm = changes ? holdSubmittedForm() : () => {};
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeout);
     try {
       const asked = performance.now();
       const response = await fetch(`${apiPrefix}${path}`, {
-        ...request, headers, credentials: 'same-origin', signal: controller.signal
+        ...init, headers, credentials: 'same-origin', signal: controller.signal
       });
       clock.heard(response.headers.get('date'), asked);
-      const type = response.headers.get('content-type') || '';
-      const payload = type.includes('application/json') ? await response.json() : null;
+      const known = siteVersion;
+      siteVersion = response.headers.get('x-site-version') || siteVersion;
+      if (known && siteVersion !== known) document.dispatchEvent(new Event('universus:version'));
+      const isJson = (response.headers.get('content-type') || '').includes('application/json');
+      const text = isJson ? await response.text() : '';
+      const payload = isJson ? JSON.parse(text) : null;
       if (!changes && press) await press.over;
+      if (sessionChanged()) return startAgain();
       if (response.status === 401 && !SIGN_IN_PATHS.test(path) && document.body.classList.contains('app')) {
         sessionEnded();
       }
-      if (!response.ok || payload?.success === false) {
-        const code = response.status === 504 && changes ? 'timeout_change' : payload?.code;
-        // Other pages than those of the account make no sense until it opens.
-        if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
-        if (CONDITION_CODES.includes(code)) openConditions();
-        const error = requestError(response.status, code, payload?.error, numeric(response.headers.get('retry-after')), payload);
-        error.challenge = payload?.challenge;
-        throw error;
-      }
-      return payload && Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
+      if (isJson && (KEPT_REFUSALS.includes(response.status) || (response.ok && payload?.success !== false))) heard(text, response.status, asked);
+      return readAnswer({ ok: response.ok, status: response.status, wait: numeric(response.headers.get('retry-after')) }, payload, changes);
     } catch (error) {
       if (error.status !== undefined) throw error;
       const code = controller.signal.aborted

@@ -247,6 +247,7 @@
       const form = $('#fleet-form', root);
       const state = { places, groups: movements.groups, group: null, suggests: wanted.has('mission') && !wanted.get('join'), outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
       root._fleet = state;
+      whenLeft(root, () => state.stop());
       wireFleetForm(root, form, state);
       startCountdowns($('#fleet-movements', root), soon(() => refreshFleet(root)));
       finish(root);

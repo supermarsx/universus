@@ -1,6 +1,7 @@
 //! Every page: status, title, language, landmarks, and who may open it.
 
 use std::collections::BTreeSet;
+use std::net::TcpListener;
 
 use app_web_frontend::{build_router_with_state, AppState, NavigationItem};
 use axum::body::Body;
@@ -104,8 +105,19 @@ fn config() -> AuthConfig {
     }
 }
 
+/// The site with a gateway that knows nothing. Without any, each signed-in page
+/// waits a second for its first answers.
 fn site() -> Router {
-    build_router_with_state(AppState::new(config()))
+    let gateway = TcpListener::bind("127.0.0.1:0").unwrap();
+    gateway.set_nonblocking(true).unwrap();
+    let mut state = AppState::new(config());
+    state.api_gateway_url = format!("http://{}", gateway.local_addr().unwrap());
+    tokio::spawn(
+        axum::Server::from_tcp(gateway)
+            .unwrap()
+            .serve(Router::new().into_make_service()),
+    );
+    build_router_with_state(state)
 }
 
 struct Answer {

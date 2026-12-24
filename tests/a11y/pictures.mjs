@@ -23,6 +23,8 @@ const INSIDE = ['/buildings', '/research', '/shipyard', '/fleet', '/simulator', 
  *  waiting time ends at a time of the day, which may need a line more or less. */
 const STILL = `.deck,.site-footer,.notices,canvas,img,time{visibility:hidden!important}
   .order-wait [data-text]{font-size:0!important}
+  /* Shown when the browser offers to install the site, which it does when it likes. */
+  .site-footer .install{display:none!important}
   input:not([type=radio],[type=checkbox]),select{color:transparent!important}
   *,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 /** Of the points of a small picture, so many may differ by so much of 255. */

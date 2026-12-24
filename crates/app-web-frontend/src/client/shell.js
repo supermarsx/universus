@@ -160,18 +160,20 @@
     }
 
     async function load() {
-      captureApi('/api/notifications/unread-count').then((answer) => {
+      // Amounts count on from now, so an old answer would be wrong here.
+      const now = { fresh: true };
+      captureApi('/api/notifications/unread-count', now).then((answer) => {
         if (answer.ok) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
       });
       try {
-        const [planets, account] = await Promise.all([api('/api/planets'), captureApi('/api/account/resources')]);
+        const [planets, account] = await Promise.all([api('/api/planets', now), captureApi('/api/account/resources', now)]);
         colony.update(planets);
         drawColonies();
         const planet = colony.current;
         if (planet) {
           learnColonies(planets);
           // The list has the figures of every colony; a gateway before that is asked for one.
-          const projection = planet.resources ?? await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`);
+          const projection = planet.resources ?? await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`, now);
           if (!planet.resources) learnColony(planet, projection);
           snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
           drawResources();

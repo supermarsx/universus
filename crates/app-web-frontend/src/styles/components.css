@@ -227,6 +227,9 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .error-state span { color: var(--text); }
 .error-state button { margin-block-start: var(--space-2); }
 .loading-state { color: var(--text); }
+/* What is shown is old, because the server cannot be reached. */
+.old-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); border-inline-start-color: var(--warn); }
+.old-state p { margin: 0; }
 /* While something loads for the first time, what comes after it waits, so that
    nothing appears only to be pushed down. */
 [data-view] [aria-busy="true"]:not([data-loaded]) ~ :is(.panel, [data-loaded]),

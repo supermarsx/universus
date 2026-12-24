@@ -6,13 +6,18 @@
 //! page without one has no place, no script to load and no word about ads, so
 //! paying players notice nothing.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::{Extension, Query};
+use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue};
+use axum::response::IntoResponse;
+use axum::Json;
 use serde::Deserialize;
 
 use super::RouteEntry;
-use crate::i18n::{page_key, Locale};
+use crate::i18n::{page_key, Language, Locale};
 use crate::layout::escape;
 use crate::{session, AppState};
 
@@ -27,7 +32,7 @@ const PATIENCE: Duration = Duration::from_millis(250);
 const MOST_FRAME_HOSTS: usize = 10;
 
 /// The name under which campaigns know a page. No other page asks for ads.
-fn ad_page(path: &str) -> Option<&'static str> {
+pub(crate) fn ad_page(path: &str) -> Option<&'static str> {
     Some(match page_key(path).as_str() {
         "page.overview" => "overview",
         "page.buildings" => "buildings",
@@ -93,6 +98,10 @@ impl FrameHosts {
                 .take(MOST_FRAME_HOSTS)
                 .collect(),
         )
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The policy with these hosts added, or `None` if there are none.
@@ -188,6 +197,30 @@ impl PageAds {
     pub(crate) fn around(&self, body: &str) -> String {
         [&self.before, body, &self.after].concat()
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Wanted {
+    #[serde(default)]
+    path: String,
+}
+
+/// The places of a page that is shown without a new document (UIX-017).
+/// `framed`: it needs a content policy of its own, so a document.
+pub(crate) async fn places_of_a_page(
+    Extension(state): Extension<Arc<AppState>>,
+    Language(locale): Language,
+    Query(wanted): Query<Wanted>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let ads = PageAds::find(&state, &headers, &wanted.path, locale).await;
+    let places = serde_json::json!({
+        "before": ads.before,
+        "after": ads.after,
+        "sidebar": ads.sidebar,
+        "framed": !ads.frames.is_empty(),
+    });
+    ([(CACHE_CONTROL, "no-store")], Json(places))
 }
 
 #[cfg(test)]

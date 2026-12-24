@@ -13,10 +13,11 @@ use crate::pages::ads::FrameHosts;
 
 /// Only files of this site, and nothing inline: no `<script>` or `<style>`
 /// with contents, no `style` attributes and no `on...` attributes.
-/// `connect-src 'self'` includes the WebSocket of the same address.
+/// `connect-src 'self'` includes the WebSocket of the same address. The worker
+/// and the manifest are those of `install.rs`.
 pub(crate) const CONTENT_POLICY: &str = "default-src 'none'; script-src 'self'; \
     style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; \
-    base-uri 'none'; frame-ancestors 'none'";
+    worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// The same for forms that may ask for a challenge, where the operator has
 /// turned on the third-party check. Its script is loaded only after consent.
@@ -24,7 +25,7 @@ const CAPTCHA_POLICY: &str = "default-src 'none'; \
     script-src 'self' https://challenges.cloudflare.com; \
     frame-src https://challenges.cloudflare.com; \
     style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; \
-    base-uri 'none'; frame-ancestors 'none'";
+    worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 const CAPTCHA_PAGES: [&str; 4] = ["/login", "/register", "/forgot-password", "/oauth/register"];
 
 const HEADERS: [(HeaderName, &str); 7] = [

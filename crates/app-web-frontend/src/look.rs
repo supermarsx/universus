@@ -206,7 +206,7 @@ pub(crate) fn swatches() -> String {
 }
 
 /// Whether pages of this section show the player's own CSS.
-fn has_skin(section: &str) -> bool {
+pub(crate) fn has_skin(section: &str) -> bool {
     matches!(section, "game" | "alliance" | "social")
 }
 
