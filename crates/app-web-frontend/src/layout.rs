@@ -46,7 +46,8 @@ pub(crate) struct Document<'a> {
     /// Attributes of `<body>`.
     pub(crate) attributes: &'a str,
     pub(crate) body: &'a str,
-    /// `site.js`, or the variant with the component gallery.
+    /// `site.js`, `public.js` for pages without a session, or the variant with
+    /// the component gallery.
     pub(crate) script: &'static str,
 }
 
@@ -84,7 +85,15 @@ impl Document<'_> {
             favicon = url("world-0.webp"),
             font = url("archivo.woff2"),
             css = url("site.css"),
-            text = url(&format!("text-{}.js", self.locale.tag)),
+            text = url(&format!(
+                "text-{}.{}js",
+                self.locale.tag,
+                if self.script == "public.js" {
+                    "public."
+                } else {
+                    ""
+                }
+            )),
             script = url(self.script),
             attributes = self.attributes,
             body = self.body,

@@ -104,7 +104,7 @@ pub(crate) fn render_error_page(
         meta: "",
         attributes: r#"class="public""#,
         body: &body,
-        script: "site.js",
+        script: "public.js",
     }
     .render()
 }

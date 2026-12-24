@@ -605,6 +605,7 @@ version = "0.1.0"
 dependencies = [
  "app-admin-web",
  "axum 0.6.20",
+ "flate2",
  "game-economy",
  "hyper 0.14.32",
  "platform-auth",

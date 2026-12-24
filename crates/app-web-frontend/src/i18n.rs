@@ -242,6 +242,23 @@ impl Locale {
         let texts = serde_json::to_string(&self.texts).expect("texts are plain strings");
         format!("globalThis.universusText={texts};\n")
     }
+
+    /// The same for pages without a session: what `script`, their own one,
+    /// names, and what it puts together from a code of the server.
+    pub(crate) fn script_for(&self, script: &str) -> String {
+        const BY_CODE: [&str; 3] = ["shell.", "public.", "refusals."];
+        // Read once: looking for each key in the whole script takes seconds.
+        let named: std::collections::HashSet<_> = script.split('\'').collect();
+        let texts: BTreeMap<_, _> = self
+            .texts
+            .iter()
+            .filter(|(key, _)| {
+                BY_CODE.iter().any(|area| key.starts_with(area)) || named.contains(key.as_str())
+            })
+            .collect();
+        let texts = serde_json::to_string(&texts).expect("texts are plain strings");
+        format!("globalThis.universusText={texts};\n")
+    }
 }
 
 /// `/account/2fa` is `page.account.2fa`; `/` is `page.home`.
@@ -314,11 +331,19 @@ impl<S: Send + Sync> FromRequestParts<S> for Language {
     }
 }
 
-/// Script address by language.
-pub(crate) fn scripts() -> HashMap<&'static str, String> {
+/// The scripts with the texts of each language, by file name: for the game with
+/// all of its pages, and for pages without a session.
+pub(crate) fn scripts() -> HashMap<String, String> {
     all()
         .iter()
-        .map(|locale| (locale.tag, locale.script()))
+        .flat_map(|locale| {
+            let game = [locale.script(), crate::page_changes::script(locale)].concat();
+            let public = locale.script_for(&crate::client::PUBLIC_JS);
+            [
+                (format!("text-{}.js", locale.tag), game),
+                (format!("text-{}.public.js", locale.tag), public),
+            ]
+        })
         .collect()
 }
 

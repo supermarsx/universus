@@ -44,7 +44,7 @@ mod steps;
 mod styles;
 
 pub use guard::SiteUrl;
-pub use packed::PackedFile;
+pub use packed::{takes_gzip, PackedFile};
 pub use site::{AdminSite, AdminSiteConfig};
 
 pub const SERVICE_NAME: &str = "app-admin-web";

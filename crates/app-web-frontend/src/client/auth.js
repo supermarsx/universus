@@ -4,6 +4,7 @@
   const sessionChannel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('universus.session') : null;
   sessionChannel?.addEventListener('message', (event) => {
     if (event.data === 'signed-out' && document.body.classList.contains('app')) leaveSession('/login');
+    if (event.data === 'language') languageChanged = true;
   });
 
   async function logOut() {

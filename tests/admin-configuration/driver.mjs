@@ -140,6 +140,7 @@ async function connect(address) {
   socket.onmessage = ({ data }) => {
     const { id, method, params, result, error } = JSON.parse(data);
     if (id) return waiting.get(id)(result || { error });
+    page.heard?.(method, params);
     if (method === 'Runtime.exceptionThrown') page.errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') page.errors.push(params.args.map((arg) => arg.value || arg.description).join(' '));
     // Chrome logs every answer from 400 on. Those are checked one by one.

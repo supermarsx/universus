@@ -164,7 +164,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Alliances | ALL-001 to ALL-014 | S1 |
 | Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-008 | S2, S3, R2 |
 | Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
-| Pages and themes | UIX-001 to UIX-016 | W1, W2, W3, W6, W7 |
+| Pages and themes | UIX-001 to UIX-019 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
 | Accessibility | A11-001 to A11-019 | W1, L2 |
 | Routes and test evidence | API-001 to API-003, TST-001 to TST-007 | O2, Z1 |

@@ -2,12 +2,13 @@
 
   /** Takes the new look at once. The browser loads the sheet again, as it may not keep it. */
   function refreshLook() {
-    const sheet = $('link[href^="/look/"]');
-    if (!sheet) return;
-    const fresh = sheet.cloneNode();
-    fresh.href = `${sheet.getAttribute('href').split('?')[0]}?${Date.now()}`;
-    fresh.addEventListener('load', () => sheet.remove(), { once: true });
-    sheet.after(fresh);
+    // That of the game too, which waits for its pages.
+    $$('link[href^="/look/"]').forEach((sheet) => {
+      const fresh = sheet.cloneNode();
+      fresh.href = `${sheet.getAttribute('href').split('?')[0]}?${Date.now()}`;
+      fresh.addEventListener('load', () => { fresh.media = sheet.media; sheet.remove(); }, { once: true });
+      sheet.after(fresh);
+    });
   }
 
   async function loadAppearance(root) {

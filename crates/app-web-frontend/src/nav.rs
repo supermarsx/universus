@@ -4,9 +4,12 @@
 //! The navigation of player pages never contains the address of the admin
 //! site, whoever is signed in. Only admin pages link to each other.
 
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use axum::extract::{Extension, OriginalUri};
+use axum::extract::{ConnectInfo, Extension, FromRequestParts, OriginalUri};
+use axum::http::request::Parts;
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
@@ -17,7 +20,8 @@ use crate::i18n::{page_key, Language, Locale};
 use crate::layout::{brand, escape, footer, icon, Document};
 use crate::look;
 use crate::pages::{self, page_body_for, AccessLevel, RouteEntry};
-use crate::AppState;
+use crate::session::client_address;
+use crate::{page_changes, staff_view, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NavigationItem {
@@ -68,6 +72,14 @@ fn is_current(entry: &RouteEntry, path: &str) -> bool {
         || pages::routes()
             .iter()
             .any(|other| other.path == path && other.title == entry.title)
+}
+
+/// The link that is marked while a page is shown.
+pub(crate) fn current_link(path: &str) -> &'static str {
+    nav_entries()
+        .into_iter()
+        .find(|entry| is_current(entry, path))
+        .map_or("", |entry| entry.path)
 }
 
 fn nav_icon(path: &str) -> &'static str {
@@ -136,30 +148,94 @@ pub(crate) async fn template_page(
     Language(locale): Language,
     OriginalUri(uri): OriginalUri,
     Extension(claims): Extension<Claims>,
-    headers: HeaderMap,
+    visitor: Visitor,
 ) -> Response {
+    let Visitor {
+        headers,
+        client,
+        by_staff,
+    } = visitor;
+    // Asked for at the same time as the ads; the page is sent before they are here.
+    let answers = (!by_staff).then(|| {
+        let planet = uri
+            .query()
+            .and_then(|query| {
+                query
+                    .split('&')
+                    .find_map(|part| part.strip_prefix("planet="))
+            })
+            .map(str::to_string);
+        page_changes::first_answers(&state, &headers, client, uri.path(), planet)
+    });
     let ads = pages::ads::PageAds::find(&state, &headers, uri.path(), locale).await;
     let body = page_body_for(title).replace("@backup-days", &state.backup_keep_days.to_string());
-    let html = Html(
-        Shell {
-            locale,
-            developer: state.developer_pages,
-            title: locale.page_title(uri.path()),
-            view: title,
-            section,
-            path: uri.path(),
-            username: &claims.username,
-            admin_links: None,
-            // Ads and questions about them stay outside of what a player's CSS
-            // can change.
-            body: &ads.around(&look::skin(section, &locale.render(&body))),
-            sidebar: &ads.sidebar,
-            script: "site.js",
-        }
-        .render(),
-    );
+    let html = Shell {
+        locale,
+        developer: state.developer_pages,
+        title: locale.page_title(uri.path()),
+        view: title,
+        section,
+        path: uri.path(),
+        username: &claims.username,
+        admin_links: None,
+        // Ads and questions about them stay outside of what a player's CSS
+        // can change.
+        body: &ads.around(&look::skin(section, &locale.render(&body))),
+        sidebar: &ads.sidebar,
+        script: "site.js",
+    }
+    .render();
+    let html = match &answers {
+        // Staff who look at a player get each page from the server.
+        None => html,
+        Some(_) => html.replacen("</head>", &marks(&claims, &ads), 1),
+    };
+    let page = match answers {
+        None => Html(html).into_response(),
+        Some(answers) => page_changes::document(&headers, html, answers),
+    };
     // Tells `security.rs` which frames this page may show.
-    (Extension(ads.frames), html).into_response()
+    (Extension(ads.frames), page).into_response()
+}
+
+/// What `client/visits.js` needs to know of a document: whose it is, which
+/// version of the site made it, and whether other pages may be shown in it.
+/// Those would inherit its content policy, so not if that is open for ads.
+fn marks(claims: &Claims, ads: &pages::ads::PageAds) -> String {
+    format!(
+        r#"  <meta name="session-mark" content="{}">
+  <meta name="site-version" content="{}">
+  <meta name="page-changes" content="{}">
+</head>"#,
+        crate::session::mark(&claims.sub),
+        *crate::static_files::VERSION,
+        if ads.frames.is_empty() { "on" } else { "off" },
+    )
+}
+
+/// Who asks for a page.
+pub(crate) struct Visitor {
+    headers: HeaderMap,
+    client: Option<IpAddr>,
+    by_staff: bool,
+}
+
+#[axum::async_trait]
+impl<S: Send + Sync> FromRequestParts<S> for Visitor {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().copied();
+        let client = match parts.extensions.get::<Arc<AppState>>().cloned() {
+            Some(state) => client_address(&state, peer.as_ref(), &parts.headers).await,
+            None => None,
+        };
+        Ok(Self {
+            headers: parts.headers.clone(),
+            client,
+            by_staff: parts.extensions.get::<staff_view::Look>().is_some(),
+        })
+    }
 }
 
 /// The document around every signed-in page, admin pages included.

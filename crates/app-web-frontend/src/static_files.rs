@@ -44,8 +44,8 @@ impl StaticFiles {
         self.urls
             .insert(name.to_string(), format!("{PREFIX}{file}"));
         #[cfg(debug_assertions)]
-        let developer =
-            name == "gallery.js" || name == format!("text-{}.js", i18n::PSEUDO_TAG).as_str();
+        let developer = name == "gallery.js"
+            || name.starts_with(format!("text-{}.", i18n::PSEUDO_TAG).as_str());
         #[cfg(not(debug_assertions))]
         let developer = false;
         let contents = PackedFile::new(extension, bytes);
@@ -82,12 +82,23 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
     files.add("site.js", client::CLIENT_JS.as_bytes());
+    files.add("public.js", client::PUBLIC_JS.as_bytes());
     #[cfg(debug_assertions)]
     files.add("gallery.js", client::GALLERY_JS.as_bytes());
-    for (tag, script) in i18n::scripts() {
-        files.add(&format!("text-{tag}.js"), script.into_bytes());
+    for (name, script) in i18n::scripts() {
+        files.add(&name, script.into_bytes());
     }
     files
+});
+
+/// Changes with any of the files that make up a page. An open page that learns
+/// of another version loads its next page whole (UIX-017).
+pub(crate) static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let mut names: Vec<_> = FILES.files.keys().collect();
+    names.sort();
+    let mut hasher = DefaultHasher::new();
+    names.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 });
 
 /// Packs the files, so that the first visitor does not wait for it.

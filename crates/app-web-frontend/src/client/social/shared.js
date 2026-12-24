@@ -34,7 +34,7 @@
   function tellRefusal(error, topic = 'order') {
     notify({
       tone: 'danger', id: topic, text: reasonOf(error),
-      action: error.code === 'email_unverified' ? { label: t('social.confirm_email'), run: () => window.location.assign('/account/email') } : null
+      action: error.code === 'email_unverified' ? { label: t('social.confirm_email'), run: () => openPage('/account/email') } : null
     });
   }
 

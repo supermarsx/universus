@@ -123,6 +123,7 @@
     const CHECKS = 60;
     let checks = 0;
     window.clearTimeout(root._orderTimer);
+    whenLeft(root, () => { checks = CHECKS; window.clearTimeout(root._orderTimer); });
     loading(root, t('gameplay.loading'));
 
     async function look(isFirst) {

@@ -107,6 +107,8 @@ struct IssuedTokens {
     /// Lifetime of the session, which both cookies share: an expired access
     /// token must still be there to show that somebody was signed in.
     max_age: i64,
+    /// Of whom the session is, see [`mark`].
+    mark: Option<String>,
 }
 
 impl IssuedTokens {
@@ -123,24 +125,46 @@ impl IssuedTokens {
                 })
                 .map(str::to_string)
         };
-        let max_age = serde_json::from_slice::<serde_json::Value>(body)
-            .ok()?
-            .pointer("/data/refreshExpiresInSeconds")?
-            .as_i64()?;
+        let body = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+        let max_age = body.pointer("/data/refreshExpiresInSeconds")?.as_i64()?;
         Some(Self {
             access: token(ACCESS_TOKEN_HEADER)?,
             refresh: token(REFRESH_TOKEN_HEADER)?,
             max_age,
+            mark: body
+                .pointer("/data/user/id")
+                .and_then(|id| id.as_str())
+                .map(mark),
         })
     }
 
-    fn cookies(&self, secure: bool) -> [String; 3] {
-        [
+    fn cookies(&self, secure: bool) -> Vec<String> {
+        let mut cookies = vec![
             cookie(ACCESS_COOKIE, &self.access, self.max_age, secure),
             cookie(REFRESH_COOKIE, &self.refresh, self.max_age, secure),
             end_cookie(self.max_age, secure),
-        ]
+        ];
+        cookies.extend(
+            self.mark.as_ref().map(|mark| {
+                cookie(MARK_COOKIE, mark, self.max_age, secure).replace("; HttpOnly", "")
+            }),
+        );
+        cookies
     }
+}
+
+/// Tells an open page whose session the browser has now, so that it shows
+/// nothing of a player after somebody else signed in (UIX-019). Like the end of
+/// the session, scripts may read it, and it decides nothing.
+const MARK_COOKIE: &str = "universus_session_mark";
+
+/// A digest, so that the cookie names nobody.
+pub(crate) fn mark(player: &str) -> String {
+    let digest = platform_auth::refresh_token_digest(&format!("page of {player}"));
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// When the session ends, in seconds since 1970. Scripts read it to warn the
@@ -173,7 +197,7 @@ pub(crate) fn session_cookies_for_response(
         return expired_session_cookies(secure).into();
     }
     IssuedTokens::from_answer(headers, body)
-        .map(|tokens| tokens.cookies(secure).into())
+        .map(|tokens| tokens.cookies(secure))
         .unwrap_or_default()
 }
 
@@ -339,7 +363,7 @@ pub(crate) async fn renew_session(
         Renewal::Refused => {
             replace_access_cookie(request.headers_mut(), None);
             request.extensions_mut().insert(SessionEnded);
-            expired_session_cookies(state.secure_cookies)
+            expired_session_cookies(state.secure_cookies).into()
         }
         // The API relay reports an outage itself, and must still log out.
         Renewal::Unavailable

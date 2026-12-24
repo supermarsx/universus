@@ -45,6 +45,7 @@
         <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
       const map = galaxyPage(root, { planets, moons, galaxies, here: { ...here } });
       root._map = map;
+      whenLeft(root, () => map.stop());
       await map.open();
       finish(root);
     } catch (error) { failure(root, error, reload); }
@@ -118,7 +119,7 @@
       systemField.value = here.system;
       systemField.max = most();
       const next = await api(`/api/galaxy/${here.galaxy}/${here.system}`);
-      if (mine !== round) return;
+      if (mine !== round || !root.isConnected) return;
       const moved = !view || view.system !== next.system || view.galaxy !== next.galaxy;
       view = next;
       root._place = here;

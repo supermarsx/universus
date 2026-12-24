@@ -55,7 +55,8 @@ impl PackedFile {
     }
 }
 
-fn takes_gzip(asked: &HeaderMap) -> bool {
+/// Whether the browser takes answers packed with gzip.
+pub fn takes_gzip(asked: &HeaderMap) -> bool {
     asked
         .get_all(ACCEPT_ENCODING)
         .iter()

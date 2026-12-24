@@ -266,7 +266,7 @@
       const address = noticeAddress(notice);
       notify({
         tone: 'danger', id: `attack-${id(notice.id)}`, title: noticeTitle(notice), text: noticeText(notice),
-        action: window.location.pathname === address ? null : { label: t('page.overview'), run: () => window.location.assign(address) }
+        action: window.location.pathname === address ? null : { label: t('page.overview'), run: () => openPage(address) }
       });
     };
     async function tell() {
@@ -284,7 +284,7 @@
       if (!alerts.length || document.visibilityState === 'visible' || globalThis.Notification?.permission !== 'granted') return;
       const [first] = alerts;
       const alert = new Notification(alerts.length === 1 ? noticeTitle(first) : t('social.notices.several', { count: alerts.length }), { body: alerts.length === 1 ? noticeText(first) : '', tag: `universus-${first.id}` });
-      alert.onclick = () => { window.focus(); window.location.assign(alerts.length === 1 ? noticeAddress(first) || '/notifications' : '/notifications'); };
+      alert.onclick = () => { window.focus(); openPage(alerts.length === 1 ? noticeAddress(first) || '/notifications' : '/notifications'); };
     }
     return {
       start() {

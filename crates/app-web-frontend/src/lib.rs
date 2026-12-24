@@ -32,6 +32,7 @@ mod layout;
 mod look;
 mod mcp_relay;
 mod nav;
+mod page_changes;
 mod pages;
 mod planet_images;
 mod provider_sign_in;
@@ -253,6 +254,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
 
     let mut authenticated_routes = Router::new()
         .route("/api/nav", get(nav::navigation_handler))
+        .route("/api/page-ads", get(pages::ads::places_of_a_page))
         .route(pages::assistant::CONNECT, get(pages::assistant::connect));
 
     for entry in pages::routes() {
@@ -262,8 +264,8 @@ pub fn build_router_with_state(state: AppState) -> Router {
         if entry.access == AccessLevel::Authenticated {
             authenticated_routes = authenticated_routes.route(
                 entry.path,
-                get(move |state, language, uri, claims, headers| {
-                    nav::template_page(title, section, state, language, uri, claims, headers)
+                get(move |state, language, uri, claims, visitor| {
+                    nav::template_page(title, section, state, language, uri, claims, visitor)
                 }),
             );
         }

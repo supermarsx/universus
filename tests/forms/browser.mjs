@@ -191,12 +191,17 @@ async function walk(page, target) {
   await page.cdp('Emulation.setScriptExecutionDisabled', { value: false });
 }
 
+const gone = new Promise((resolve) => { chrome.once('exit', resolve); });
+let page;
 try {
-  const page = await connect();
+  page = await connect();
   for (const target of PAGES) await walk(page, target);
 } catch (error) {
   check('the script came to its end', false, String(error.stack));
 } finally {
+  // Asked to close, it ends its other processes first; killed, they still hold the profile.
+  page?.cdp('Browser.close').catch(() => {});
+  await Promise.race([gone, sleep(10000)]);
   chrome.kill();
   await sleep(700);
   try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }

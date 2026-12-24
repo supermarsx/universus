@@ -552,7 +552,7 @@ fn public_document(
         meta: "",
         attributes: &format!(r#"class="public {class}""#),
         body: &body,
-        script: "site.js",
+        script: "public.js",
     }
     .render()
 }

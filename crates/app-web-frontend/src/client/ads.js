@@ -153,28 +153,85 @@
     adConsentControl($('[data-ad-consent]', dialog));
   }
 
+  let adsInView = null;
+  /** Fills the places of the page that is shown now. */
   function startAds() {
-    const slots = $$('[data-ad-slot]');
-    slots.forEach((slot) => $('[data-ad-choices]', slot).addEventListener('click', openAdChoices));
-    const question = $('.ad-question');
-    if (question) {
-      adConsentControl($('[data-ad-consent]', question));
-      // Answered in the dialog meanwhile.
-      document.addEventListener('universus:ad-consent', (event) => {
-        if (!question.contains(event.detail.source)) question.remove();
-      });
-    }
+    adsInView?.disconnect();
+    const slots = $$('[data-ad-slot]').filter((slot) => !slot.dataset.adStarted);
+    slots.forEach((slot) => {
+      slot.dataset.adStarted = 'true';
+      $('[data-ad-choices]', slot).addEventListener('click', openAdChoices);
+    });
+    const question = $('.ad-question [data-ad-consent]');
+    if (question) adConsentControl(question);
     const seen = new IntersectionObserver((entries) => {
       entries.filter((entry) => entry.isIntersecting).forEach(({ target }) => {
         seen.unobserve(target);
         fillAdSlot(target);
       });
     });
+    adsInView = seen;
     slots.forEach((slot) => seen.observe(slot));
   }
+
+  // Answered in the dialog, not in the question itself.
+  document.addEventListener('universus:ad-consent', (event) => {
+    $$('.ad-question').filter((question) => !question.contains(event.detail.source)).forEach((question) => question.remove());
+  });
 
   if ($('[data-ad-slot], .ad-question')) {
     if (document.readyState === 'complete') startAds();
     else window.addEventListener('load', startAds, { once: true });
   }
+
+  /**
+   * Places for ads on a page that is shown without a new document (UIX-017).
+   * The server says which; it is remembered, so that nothing moves when the page
+   * is opened again. Whether there is an ad is asked anew each time.
+   */
+  const pageAds = (() => {
+    const known = new Map();
+    let shown = '';
+    document.addEventListener('universus:ad-consent', () => known.clear());
+
+    async function ask(path) {
+      try {
+        const response = await fetch(`/api/page-ads?path=${encodeURIComponent(path)}`, { credentials: 'same-origin', signal: AbortSignal.timeout(10000) });
+        if (!response.ok || signedOut) return null;
+        const places = await response.json();
+        known.set(path, places);
+        return places;
+      } catch { return null; }
+    }
+
+    function put({ before, after, sidebar }) {
+      const content = $('#content');
+      content.insertAdjacentHTML('afterbegin', before);
+      content.insertAdjacentHTML('beforeend', after);
+      $('.frame').insertAdjacentHTML('beforeend', sidebar);
+      if (before || after || sidebar) startAds();
+    }
+
+    return {
+      /** The content policy of this document has no place for the frames of that page. */
+      needsDocument: (path) => Boolean(known.get(path)?.framed),
+      /** The places that came with the document. */
+      noteFirst(path) {
+        const html = (selector) => $$(selector).map((node) => node.outerHTML).join('');
+        known.set(path, { before: html('#content > .ad-rankings'), after: html('#content > .ad-overview, #content > .ad-footer, #content > .ad-question'), sidebar: html('.frame > .ad-slot'), framed: false });
+      },
+      show(path, hasAds) {
+        shown = path;
+        adsInView?.disconnect();
+        $$('.frame > .ad-slot').forEach((slot) => slot.remove());
+        if (!hasAds) return;
+        const places = known.get(path);
+        if (places) put(places);
+        ask(path).then((found) => {
+          // Above and beside what is read already, nothing appears late.
+          if (found && !places && shown === path) put({ before: '', after: found.after, sidebar: '' });
+        });
+      }
+    };
+  })();
 
