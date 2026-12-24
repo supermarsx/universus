@@ -33,7 +33,7 @@ This analysis is based on the current repository state across:
 | Tenant isolation validation depth | Route-level pieces exist across crates, and scheduler/tenant-routing lease failover is now covered in `platform-scheduler` tests. | End-to-end HTTP + queue isolation and reroute/failover automation across live workers remains incomplete. |
 
 ## Documentation gaps
-- ~~`TODO.md` status markers are stale in several places~~ — updated to reflect all completed stub implementations and CI fixes.
+- ~~Status markers of the to-do list (since deleted) are stale in several places~~ — updated to reflect all completed stub implementations and CI fixes.
 - ~~`docs/architecture.md` TODO section still describes crates as pending~~ — updated with full game/platform/adapter crate documentation.
 - `specification/test-scenarios.md` exists, but command coverage for newer consensus/runtime suites should be kept in sync with actual executable tests.
 
@@ -46,7 +46,7 @@ This analysis is based on the current repository state across:
 6. Extend consensus/tenant-routing tests from crate-level unit coverage into integration scenarios.
 
 ## Recently completed
-- All 16 stub crates fully implemented with 433 tests (see `TODO.md` for per-crate details).
+- All 16 stub crates fully implemented with 433 tests.
 - CI workflow cleaned up (Node/frontend references removed, Rust toolchain fixed).
 - Root `package.json` removed, `.env.example` created.
 - `platform-adapter` build error fixed (pattern matching for `log_path` and `Sqlite` variant).

@@ -29,4 +29,4 @@
 
 - Link these scenarios from `docs/spec-gap-analysis.md`, `specification/test-scenarios.md`, and `docs/architecture.md` so the status tracker highlights the runtime coverage.  
 - Once automation scripts exist, publish the command list in `specification/validation-reports/worker-runtime-2026-02-XX.md` (or merge into the canonical status page).  
-- Note any required instrumentation additions in `TODO.md` under the Runtime & sharding section so the work stays tracked.
+- Note any required instrumentation in [section 8 of the specification](../specification/spec.md#8-where-the-program-differs) so the work stays tracked.

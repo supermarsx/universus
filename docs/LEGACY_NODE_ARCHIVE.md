@@ -38,6 +38,6 @@ These guides reference the original Node/Express backend, deployment playbooks, 
 ## What's supported
 - **Rust-first documentation**: `docs/rust-backend-plan.md` (crate partitioning/testing plan), `docs/architecture.md` (infra overview), and `specification/spec-rust-backend.md` (detailed runtime/spec references).
 - **Validation reports**: `specification/validation-reports/` now captures benchmarks, migration validations, and consensus/sharding proofs.
-- **TODO backlog**: `TODO.md` tracks the remaining integration steps; legacy docs are not part of the backlog beyond their archival status.
+- **What is still missing**: [section 8 of the specification](../specification/spec.md#8-where-the-program-differs). The former to-do lists were checked against the code and deleted.
 
-Reminder: Please do not edit the archived Node-era files directly. Instead, update the Rust docs listed above, and add new content to `docs/`, `specification/`, or `TODO.md` as appropriate.
+Reminder: Please do not edit the archived Node-era files directly. Instead, update the Rust docs listed above, and add new content to `docs/` or `specification/` as appropriate.

@@ -237,4 +237,5 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | --- | --- |
 | A11-015, A11-016, A11-018, OPS-011 | CI has a job that checks accessibility and compares pictures, but it has not run yet, and the kept pictures were made on Windows |
 | A11-019 | There is no text for developers |
+| OPS-005 | Only the API gateway writes the universe into the log lines of a request. The admin API and the workers do not |
 | OPS-014, REL-003, REL-004, TST-007 | The load run and the final journey do not exist yet |

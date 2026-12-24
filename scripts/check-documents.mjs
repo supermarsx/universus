@@ -25,9 +25,6 @@ import { fileURLToPath } from 'node:url';
 /** Notes of the owner about earlier plans. Like historical documents, until the owner
  *  decides what becomes of them. Do not add documents that describe the program. */
 const NOTES = new Set([
-  'TODO.md',
-  'crates/platform-consensus/TODO.md',
-  'crates/platform-tenancy/TODO.md',
   'docs/consensus-tests.md',
   'docs/spec-gap-analysis.md',
   'docs/tenant-routing.md',

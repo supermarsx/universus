@@ -791,7 +791,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-002 | `db/monitoring::ops_002_an_old_schema_and_a_stopped_database_are_not_ready` |
 | OPS-003 | `db/monitoring::ops_003_figures_count_what_is_late_and_stop_when_it_is_done`, `crates/app-api-gateway/tests/routes.rs::ops_003_the_public_port_shows_no_metrics` |
 | OPS-004 | `observability-service/tests/alerts.test.yml` (part: not the alerts for backups) |
-| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` |
+| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` (part: only the API gateway names the universe of a request) |
 | OPS-006 | By hand: CI only checks that Compose accepts the files |
 | OPS-007 | By hand: `scripts/deploy/staging.ps1` upgrades a filled database |
 | OPS-008 | By hand: `scripts/deploy/staging.ps1` returns to the former images |
