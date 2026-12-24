@@ -226,7 +226,8 @@ body:has([data-view] [aria-busy="true"]:not([data-loaded]), [data-view] > .loadi
 [data-view] .panel:empty { min-height: 100vh; visibility: hidden; }
 .map-frame:has(~ .panel:empty) { visibility: hidden; }
 /* As high as the window, or the footer would jump away when the page arrives. */
-[data-view] > .loading-state:only-child { align-items: start; min-height: 100vh; padding-block-start: 4rem; }
+[data-view] > .loading-state:only-child,
+[data-view] > [data-panel][aria-busy="true"]:last-child:not([data-loaded]) > .loading-state:only-child { align-items: start; min-height: 100vh; padding-block-start: 4rem; }
 /* A planet on its way round. */
 .spinner { position: relative; flex: none; width: 1.75rem; height: 1.75rem; border: 1.5px solid var(--line-strong); border-radius: 50%; animation: spin 1.4s linear infinite; }
 .spinner::after { content: ""; position: absolute; inset-block-start: -.3rem; inset-inline-start: calc(50% - .25rem); width: .5rem; height: .5rem; border-radius: 50%; background: var(--sun); }
