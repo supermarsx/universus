@@ -1,0 +1,49 @@
+
+  // --- One window about a thing: building, technology, unit, officer, resource ---
+
+  /** The part before the dash of a symbol: how a thing of that kind is described. */
+  const THING_TEXTS = {
+    b: aboutBuilding, t: aboutTech, u: aboutUnit, o: () => '',
+    r: (key) => described(`gameplay.resource_about.${key}`)
+  };
+  /** `b-metal_mine` is a thing; `research` and `l-shield` are only signs. */
+  const isThing = (symbol) => /^[btuor]-/.test(symbol);
+
+  /** The name of a thing as a button that opens its window. */
+  const thingLink = (symbol, name) => (isThing(symbol)
+    ? `<button type="button" class="thing-link" data-thing="${escapeHtml(symbol)}" aria-haspopup="dialog">${escapeHtml(name)}</button>`
+    : escapeHtml(name));
+
+  /** The parts of a card that are worth repeating. They have no ids and no controls. */
+  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost';
+
+  /**
+   * The large picture once there is one, and until then the small design, only
+   * as large as it is sharp. It is made here and not with the page, so nothing
+   * is loaded for a window that nobody opens.
+   */
+  function thingPicture(symbol, { level = 0, place = null } = {}) {
+    const key = symbol === 'r-darkMatter' ? 'dark_matter' : symbol.slice(2);
+    return art.html(key, { size: 320, level, place, lazy: false })
+      || `<span class="thing-design">${icon(symbol[0] === 'r' ? key : symbol)}</span>`;
+  }
+
+  function openThing(button) {
+    const symbol = button.dataset.thing;
+    const source = button.closest('.order-card, li, tr');
+    const { level, planetType, moon } = source?.dataset ?? {};
+    const facts = source ? $$(THING_FACTS, source).map((node) => node.outerHTML).join('') : '';
+    const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
+    const dialog = document.createElement('dialog');
+    dialog.className = 'thing-window';
+    dialog.setAttribute('aria-labelledby', 'thing-title');
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    openDialog(dialog);
+  }
+
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button[data-thing]');
+    if (button) openThing(button);
+  });

@@ -38,6 +38,8 @@ fn browser_script_tests_pass() {
             "motion.test.mjs",
             "homeworld.test.mjs",
             "world_kind.test.mjs",
+            "art.test.mjs",
+            "details.test.mjs",
         ])
         .current_dir(folder)
         .output()

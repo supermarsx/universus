@@ -235,6 +235,9 @@ export async function tabThrough(page, limit = 260) {
   for (; stops < limit; stops += 1) {
     await page.key('Tab');
     let at = await page.js(`(${inFocus})()`);
+    // Tab goes on from the last focus. Behind the only stop of a window it
+    // first leaves the page, and comes back with the next one.
+    if (!at && !stops) { await page.key('Tab'); at = await page.js(`(${inFocus})()`); }
     if (!at || at.again) break;
     // Scrolling to it may still be going on.
     if (!at.seen || !at.inside) { await sleep(120); at = { ...await page.js(`(${inFocus})()`), again: false }; }

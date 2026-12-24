@@ -89,7 +89,7 @@
   /** Where production comes from. The amounts in stock are in the bar at the top. */
   function productionPanel(projection) {
     const { productionPerHour: rate, productionBreakdown: parts, storageCap: cap, energy } = projection;
-    const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${shortNumber(cap[name])}</td></tr>`;
+    const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${thingLink(`r-${name}`, RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${shortNumber(cap[name])}</td></tr>`;
     const notes = [];
     if (numeric(parts.fusionFuelPerHour) > 0) notes.push(t('gameplay.production.fusion', { amount: numeric(parts.fusionFuelPerHour) }));
     if (projection.onVacation) notes.push(t('gameplay.production.vacation'));

@@ -1,0 +1,76 @@
+// The window about a building, technology, unit, officer or resource in
+// src/client/gameplay/details.js. Run by tests/client.rs, or with
+// `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const texts = Object.assign({}, ...['gameplay', 'shell'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+
+/** The scripts of the page over a small document; `drawn` says which things have a large picture. */
+function page(drawn = '') {
+  const opened = [];
+  let press;
+  const document = {
+    addEventListener: (_, run) => { press = run; }, body: { append() {} },
+    createElement: () => ({ setAttribute() {}, addEventListener() {}, innerHTML: '' })
+  };
+  const known = {
+    document, window: {}, texts, language: 'en-US',
+    t: (key, values = {}) => {
+      assert.ok(key in texts, key);
+      const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+      return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+    },
+    numeric: (value) => Number(value) || 0, escapeHtml: (value) => String(value).replaceAll('<', '&lt;'),
+    pretty: String, formatNumber: String, icon: (name) => `<i ${name}></i>`, costList: () => '<ul class="cost"></ul>', formatDuration: String,
+    openDialog: (dialog) => opened.push(dialog.innerHTML),
+    $: () => null, $$: (_, source) => source.facts ?? []
+  };
+  const parts = ['art', 'shared', 'details'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink };`)(...Object.values(known));
+  /** Presses the name of a thing on a card with this data and these parts. */
+  made.open = (thing, name, source = { dataset: {} }) => {
+    const button = { dataset: { thing }, textContent: name, closest: () => source };
+    press({ target: { closest: (selector) => (selector === 'button[data-thing]' ? button : null) } });
+    return opened.at(-1);
+  };
+  return made;
+}
+
+test('every name on a card or line is a button, and only the name of a thing', () => {
+  const { orderCard, unitTiles } = page();
+  const card = orderCard({ symbol: 'b-metal_mine', title: 'Metal mine', key: 'metal_mine', level: 7, stock: { place: { planetType: 'ice', isMoon: false } } });
+  assert.match(card, /<h3><button type="button" class="thing-link" data-thing="b-metal_mine" aria-haspopup="dialog">Metal mine<\/button><\/h3>/);
+  assert.match(card, /data-card="metal_mine" data-level="7" data-planet-type="ice">/);
+  assert.match(unitTiles({ smallCargo: 2 }, ''), /data-thing="u-small_cargo"/);
+  // A booster has the sign of a mine and is not one.
+  assert.ok(!orderCard({ symbol: 'b-metal_mine', thing: '', title: 'Booster', key: 'booster' }).includes('data-thing'));
+  assert.ok(!orderCard({ symbol: 'research', title: 'Booster', key: 'booster' }).includes('data-thing'));
+});
+
+test('every kind of thing says what it is', () => {
+  const { open } = page();
+  assert.ok(open('b-metal_mine', 'Metal mine').includes(texts['gameplay.building_about.metal_mine']));
+  assert.ok(open('t-laser_technology', 'Laser').includes(texts['gameplay.tech_about.laser_technology']));
+  assert.ok(open('u-cruiser', 'Cruiser').includes(texts['gameplay.unit_about.cruiser']));
+  for (const name of ['metal', 'crystal', 'deuterium']) assert.ok(open(`r-${name}`, name).includes(texts[`gameplay.resource_about.${name}`]), name);
+  const officer = open('o-admiral', 'Admiral', { dataset: {}, facts: [{ outerHTML: '<ul class="effects"></ul>' }] });
+  assert.ok(officer.includes('<i o-admiral>') && officer.includes('<ul class="effects">'));
+});
+
+test('the large picture is shown once there is one, on the ground and in the stage of the card', () => {
+  const without = page().open('b-shipyard', 'Shipyard');
+  assert.ok(without.includes('<span class="thing-design"><i b-shipyard>') && !without.includes('<img'));
+  const { open } = page('00c0ffee|cruiser:p ground_ice:l ground_moon:l ground_rock:l shipyard:s');
+  const shown = open('b-shipyard', 'Shipyard', { dataset: { level: '7', planetType: 'ice' } });
+  assert.ok(shown.includes('object-ground_ice-day-256') && shown.includes('object-shipyard-2-day-256') && !shown.includes('thing-design'));
+  assert.ok(open('b-shipyard', 'Shipyard', { dataset: { moon: 'true' } }).includes('object-ground_moon-day-256'));
+  assert.ok(open('u-cruiser', 'Cruiser').includes('object-cruiser-256'));
+});
+
+test('a name cannot bring markup into the window', () => {
+  assert.ok(page().open('u-cruiser', '<img src=x>').includes('&lt;img src=x>'));
+});

@@ -139,6 +139,18 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
   .order-card.has-art > .art { grid-row: 1; }
 }
 .order-card.is-locked .art { opacity: .55; filter: saturate(.5); }
+/* The name of a thing opens its window. It looks like the text it was; the margin keeps the line as high. */
+button.thing-link { display: inline; min-height: 1.5rem; margin-block: -.2rem; padding: 0; background: none; border: 0; color: inherit; font-weight: inherit; line-height: inherit; text-align: start; overflow-wrap: inherit; }
+button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; text-underline-offset: .2em; }
+.thing-window > * + * { margin-block-start: var(--space-3); }
+.thing-window > .art { width: min(20rem, 100%); margin-inline: auto; }
+.thing-window > .art img { width: 100%; height: auto; }
+/* The small design is drawn at 128 pixels: that is how far it can grow. */
+.thing-design { display: grid; place-items: center; padding: var(--space-4); border-radius: var(--radius); background: radial-gradient(circle at 50% 35%, var(--hover), var(--deck)); color: var(--sun); }
+.thing-design > .icon { width: 8rem; height: 8rem; }
+@media (min-resolution: 1.01dppx) { .thing-design > .icon { width: 4rem; height: 4rem; } }
+@media not (forced-colors: active) { .thing-design > .icon.icon { background-image: var(--large); } }
+.thing-facts { display: grid; justify-items: start; gap: var(--space-2); }
 .order-head { display: flex; align-items: start; justify-content: space-between; gap: var(--space-2); }
 .order-head h3 { margin: 0; }
 .order-head > span { flex: none; }

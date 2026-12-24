@@ -21,7 +21,7 @@ const MORE = ['/messages?to=OdoKray', '/account/2fa', '/account/password', '/acc
 /** What the gateway keeps from staff: texts of others, purchases, and what has no route for them. */
 const HIDDEN = ['/reports', '/messages', '/notifications', '/chat', '/shop', '/matrix-shop', '/achievements', '/alliance/', '/alliance-', '/leaderboard', '/players'];
 /** Buttons that show something else or fill in a form nobody can send, by their data and id. */
-const HARMLESS = /^(details|pick|node|load|moon|page|filter|open|channel|fill|add|play|step|show|more|section|mine|own|dismiss) |^#(fleet-(all|none)|galaxy-(prev|next)) |^ $/;
+const HARMLESS = /^(details|pick|node|load|moon|page|filter|open|channel|fill|add|play|step|show|more|section|mine|own|dismiss|thing) |^#(fleet-(all|none)|galaxy-(prev|next)) |^ $/;
 const nameOf =(address) => address === '/' ? 'home' : address.slice(1).replace(/[/?=]+/g, '-');
 
 export async function walk(world) {
@@ -121,7 +121,15 @@ export async function walk(world) {
 
   async function rich(page) {
     await comeIn(page, RICH);
-    for (const address of player) await look(page, 'rich', nameOf(address), GAME + address, address === '/overview' ? (label) => facts(page, label) : undefined);
+    /** The window about the first thing on the page. */
+    const thing = (name) => async (label) => {
+      await page.js("(document.querySelector('main button[data-thing]').click(),1)");
+      if (!check(`${label}: the name opens its window`, await page.until("!!document.querySelector('dialog.thing-window[open]')"))) return;
+      await inspect(page, 'rich', `${name}-thing`);
+      await page.js("(document.querySelector('dialog[open]').close(),1)");
+      if (name === 'overview') await facts(page, label);
+    };
+    for (const address of player) await look(page, 'rich', nameOf(address), GAME + address, ['/buildings', '/overview'].includes(address) ? thing(nameOf(address)) : null);
     const own = world.ids[RICH];
     for (const [name, table, address] of [['battle', `combat_reports WHERE ${own} IN (attacker_id, defender_id)`, '/reports?battle='], ['message', `messages WHERE ${own} IN (from_user_id, to_user_id)`, '/messages?id=']]) {
       const [[newest]] = await sql(`SELECT MAX(id) FROM ${table}`);

@@ -103,6 +103,14 @@ export async function keyboard(world) {
       await page.until("location.pathname!=='/login'");
     }
 
+    await journey('read about a building', async () => {
+      await open('/buildings');
+      await use(page, '[data-thing=b-metal_mine]');
+      await expect(page, 'the window opens', "!!document.querySelector('dialog.thing-window[open] h2')");
+      await press(page, 'Escape');
+      await expect(page, 'Escape closes it', "!document.querySelector('dialog.thing-window')");
+      if (!await page.js("document.activeElement.matches('[data-thing=b-metal_mine]')")) throw Error('the focus does not go back to the name');
+    });
     await journey('build', async () => {
       await open('/buildings');
       await use(page, '[data-card=metal_mine] [data-build]');

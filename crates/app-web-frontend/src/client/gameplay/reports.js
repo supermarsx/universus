@@ -202,7 +202,7 @@
     const part = (title, contents, hidden) => `<section class="panel"><h2>${escapeHtml(title)}</h2>${hidden ? `<p class="plan-hint">${icon('lock')}<span>${escapeHtml(t('gameplay.reports.not_seen'))}</span></p>` : contents}</section>`;
     const levels = (values, prefix, nameOf) => {
       const entries = presentUnits(values);
-      return entries.length ? `<ul class="unit-tiles">${entries.map(([key, level]) => `<li>${icon(`${prefix}-${key}`)}<span>${escapeHtml(nameOf(key))}</span><strong>${formatNumber(level)}</strong></li>`).join('')}</ul>` : emptyState(t('gameplay.reports.nothing'));
+      return entries.length ? `<ul class="unit-tiles">${entries.map(([key, level]) => `<li>${icon(`${prefix}-${key}`)}<span>${thingLink(`${prefix}-${key}`, nameOf(key))}</span><strong>${formatNumber(level)}</strong></li>`).join('')}</ul>` : emptyState(t('gameplay.reports.nothing'));
     };
     const at = report.target;
     const hides = (name) => report.unknown.includes(name);
