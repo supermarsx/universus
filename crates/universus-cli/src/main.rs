@@ -371,12 +371,12 @@ fn update(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
         .head()
         .ok_or_else(|| failed("git does not know which version this is"))?;
     let new = git.newer(call.value("--to"))?;
-    // After a stopped build the checkout is ahead of what runs.
+    // After a stopped build, or a git pull by hand, the checkout is ahead of what runs.
+    let runs = memory["version"].as_str().unwrap_or(&old);
     let from = memory["under_way"]["from"]
         .as_str()
-        .unwrap_or(&old)
+        .unwrap_or(runs)
         .to_string();
-    let runs = memory["version"].as_str().unwrap_or(&old);
     if new == old && runs == new && memory["under_way"].is_null() {
         screen.step("This is the newest version already");
         return Ok((json!({ "ok": true, "version": new, "changed": false }), 0));
