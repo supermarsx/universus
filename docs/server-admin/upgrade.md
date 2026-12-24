@@ -39,7 +39,13 @@ A large database takes longer. In the first 25 of the 83 seconds players got an 
 
 Seven usage events that still waited in RabbitMQ were all stored once. A fleet and a building that came due while the site was closed were booked once, before it opened again.
 
-> Not tried yet: this one update with [TLS inside the installation](keys.md#tls-inside-the-installation) switched on. Try it with a copy first if you have that.
+With [TLS inside the installation](keys.md#tls-inside-the-installation) this one update wants certificates with new names. `deploy` stops at the beginning and names the missing files. Put `ca.key` back, and make them with the same authority while the game runs:
+
+```bash
+sh scripts/deploy/internal-tls.sh secrets/internal-tls
+```
+
+Then run `./universus deploy` again. In the test this worked too: the site was closed for 55 seconds, and afterwards everything spoke TLS.
 
 ## Step by step
 

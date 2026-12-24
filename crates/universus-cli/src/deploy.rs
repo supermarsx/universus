@@ -706,7 +706,25 @@ impl Deploy<'_> {
         Ok(())
     }
 
-    fn close(&self) -> Result<()> {
+    /// Whether players see the page that says that the game comes back.
+    pub fn is_closed(&self) -> bool {
+        self.compose.exists("container", &self.closed_name())
+    }
+
+    /// After a restore, or after one that left the databases as they were.
+    pub fn start_and_open(&self) -> Result<()> {
+        self.say("Starting");
+        self.start_inside()?;
+        self.open()?;
+        if self.dry() {
+            return Ok(());
+        }
+        self.compose
+            .place
+            .remember(|memory| memory["restore"] = Value::Null)
+    }
+
+    pub fn close(&self) -> Result<()> {
         self.say("Closing the site and stopping the game. Its data stays");
         self.compose
             .compose_act("stopping the old version", &["down", "--remove-orphans"])?;
@@ -911,6 +929,10 @@ impl Deploy<'_> {
                 .screen
                 .say("   would then build, start and check every service");
             return Ok(json!({ "ok": true, "dryRun": true }));
+        }
+        if c.place.memory()["restore"].is_object() {
+            return Err(failed("a restore did not come to its end")
+                .next("universus backup restore --continue goes on. If it left the databases unchanged, universus start opens the game as it was"));
         }
         c.check_config()?;
         let config = c.config()?;

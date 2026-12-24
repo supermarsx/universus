@@ -232,10 +232,17 @@ fn restore(compose: &Compose, call: &Call) -> Result<Value> {
         screen.say("What players did after that moment is lost. Payments, sent mail and erased accounts are carried over.");
         screen.say("The databases of now are kept until: universus backup clean");
         screen.confirm("Restore now?")?;
+        if !compose.runner.dry {
+            compose.place.make_private()?;
+            compose
+                .place
+                .remember(|memory| memory["restore"] = json!({ "to": to, "since": now_unix() }))?;
+        }
+        deploy.close()?;
         let mut arguments = vec!["restore", "--to", to, "--identity", &identity];
         arguments.extend(&only);
         deploy.recover(&arguments).map_err(|failure| {
-            failure.next("The messages above say in what state the databases are. The same command can be run again")
+            failure.next("The messages above say in what state the databases are. The same command can be run again. If they are unchanged, universus start opens the game as it was")
         })?;
     }
     for step in ["settle", "release"] {
@@ -253,7 +260,12 @@ fn restore(compose: &Compose, call: &Call) -> Result<Value> {
             ..failure
         })?;
     }
-    crate::engine::Engine::start(compose, &[])?;
+    if !compose.runner.dry {
+        compose
+            .place
+            .remember(|memory| memory["old_database_kept"] = json!(true))?;
+    }
+    deploy.start_and_open()?;
     screen.step("The game runs on the restored database");
     screen.say("Read \"todo\" above. Then take the private key off this machine, and within 30 days run: universus backup clean");
     Ok(json!({ "ok": true, "dryRun": compose.runner.dry, "to": to }))

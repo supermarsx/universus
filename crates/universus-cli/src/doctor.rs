@@ -17,6 +17,12 @@ use crate::settings::{EnvFile, Site};
 
 /// The message about a run that did not come to its end.
 fn unfinished(memory: &Value) -> Option<String> {
+    if let Some(since) = memory["restore"]["since"].as_i64() {
+        return Some(format!(
+            "`universus backup restore` of {} did not come to its end; the site is closed. `universus backup restore --continue` goes on; if it left the databases unchanged, `universus start` opens the game as it was",
+            utc(since)
+        ));
+    }
     let run = &memory["under_way"];
     let command = run["command"].as_str()?;
     let since = run["since"].as_i64().map(utc).unwrap_or_default();
@@ -635,14 +641,18 @@ pub fn doctor(compose: &Compose) -> Result<(Value, i32)> {
             Finding::Bad,
             "last run",
             what,
-            "universus deploy goes on, universus rollback goes back",
+            if memory["restore"].is_object() {
+                ""
+            } else {
+                "universus deploy goes on, universus rollback goes back"
+            },
         );
     }
     if memory["old_database_kept"] == true {
         report.add(
             Finding::Warn,
             "last run",
-            "the database from before the rollback is still kept; it holds personal data",
+            "the database from before the last rollback or restore is still kept; it holds personal data",
             "universus backup clean, within 30 days",
         );
     }
@@ -769,5 +779,7 @@ mod tests {
             unfinished(&json!({"under_way": {"command": "update", "step": "start", "since": 0}}))
                 .unwrap();
         assert!(text.contains("universus update") && text.contains("data is safe"));
+        let text = unfinished(&json!({"restore": {"to": "newest", "since": 0}})).unwrap();
+        assert!(text.contains("restore --continue") && text.contains("universus start"));
     }
 }
