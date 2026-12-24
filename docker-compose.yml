@@ -1029,6 +1029,8 @@ services:
       - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability-service/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
       - ./observability-service/backup-alerts.yml:/etc/prometheus/rules/backup-alerts.yml:ro
+      - ./observability-service/site-alerts.yml:/etc/prometheus/rules/site-alerts.yml:ro
+      - ./observability-service/site-metrics.yml:/etc/prometheus/scrape/site-metrics.yml:ro
       - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]

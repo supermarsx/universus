@@ -1,0 +1,2 @@
+# Empty on purpose. Stands in Prometheus in the place of site-metrics.yml and
+# site-alerts.yml, because the site has no figures here; see compose.yml.

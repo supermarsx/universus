@@ -15,7 +15,7 @@ All services must be healthy, and the check must be content with the backups. Wi
 docker compose --profile monitoring up -d
 ```
 
-starts Prometheus, Alertmanager and Grafana, on this machine only. Set `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO` so that somebody is told, and let something outside the machine ask for `/ready` of the site, because nobody is told if the whole machine stops. Pages, addresses and files are in [Monitoring](../../observability-service/README.md). With `scripts/deploy/deploy.sh` these pages have no port of the machine; reach them [like the admin site](staff.md#installed-with-deploysh).
+starts Prometheus, Alertmanager and Grafana, on this machine only. Set `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO` so that somebody is told, and let something outside the machine ask for `/ready` of the site, because nobody is told if the whole machine stops. Pages, addresses and files are in [Monitoring](../../observability-service/README.md). With `scripts/deploy/deploy.sh` these pages have no port of the machine; reach them [like the admin site](staff.md#installed-with-deploysh). There Prometheus also has no figures of the player site, because others on the network of the proxy could read them, and it does not tell you when that site alone stops: what asks for `/ready` from outside does.
 
 Each rule in `observability-service/alerts.yml` says what it means and what to do; so does the message.
 

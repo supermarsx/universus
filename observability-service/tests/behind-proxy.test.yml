@@ -1,0 +1,19 @@
+# Behind a proxy in a container the site has no figures, so site-alerts.yml is not there.
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 15s
+
+tests:
+  - name: nobody misses the site, and every other service is still missed
+    interval: 15s
+    input_series:
+      - {series: 'up{job="rust-api-gateway", instance="a"}', values: '1x80'}
+      - {series: 'up{job="rust-admin-web", instance="a"}', values: '1x40 _x40'}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job=~"rust-web-frontend|rust-api-gateway|rust-admin-web"})
+        eval_time: 9m
+        exp_samples: []
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job=~"rust-web-frontend|rust-api-gateway|rust-admin-web"})
+        eval_time: 17m
+        exp_samples:
+          - {labels: '{job="rust-admin-web"}', value: 1}

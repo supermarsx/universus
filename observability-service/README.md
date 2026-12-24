@@ -33,13 +33,15 @@ site's `/ready`.
 - `prometheus.yml`: whom to ask.
 - `alerts.yml`: the rules. Each says what it means and what to do. `backup-alerts.yml`
   has those about backups.
+- `site-metrics.yml`, `site-alerts.yml`: the same for the player site. Behind a proxy in
+  a container its figures are switched off, and an empty file takes the place of both.
 - `alertmanager.sh`: turns the settings into the configuration of Alertmanager.
 - `grafana-provisioning/`: the data source and the dashboards.
-- `tests/alerts.test.yml`: when the rules fire and when not. To run it:
+- `tests/`: when the rules fire and when not. To run them:
 
 ```sh
 docker run --rm -v "$PWD/observability-service:/w:ro" --entrypoint promtool \
-  prom/prometheus:v3.17.0 test rules /w/tests/alerts.test.yml
+  prom/prometheus:v3.17.0 test rules /w/tests/alerts.test.yml /w/tests/behind-proxy.test.yml
 ```
 
 After a change of `prometheus.yml` or a file with rules, restart Prometheus. `up -d`
