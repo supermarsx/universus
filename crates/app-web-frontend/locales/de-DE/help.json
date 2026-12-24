@@ -1,0 +1,23 @@
+{
+  "page.help": "Hilfe",
+  "help.lead": "Alles, was du zum Spielen brauchst, Kapitel für Kapitel. Die Zahlen kommen aus den Regeln des Spiels selbst.",
+  "help.all": "Alle Kapitel",
+  "help.search": "Im Handbuch suchen",
+  "help.guide": "Spielerhandbuch",
+  "help.search_hint": "Die Treffer erscheinen beim Tippen. Wähle mit den Pfeiltasten und Enter.",
+  "help.loading": "Suche wird geladen",
+  "help.failed": "Das hat nicht geklappt. Prüfe deine Verbindung und versuche es noch einmal.",
+  "help.results": "Treffer: {count}",
+  "help.here": "Wo du bist",
+  "help.copy_link": "Link kopieren",
+  "help.copy_code": "Kopieren",
+  "help.copied": "Kopiert.",
+  "help.nothing_found": "Nichts gefunden. Diese Kapitel kommen am nächsten.",
+  "help.sections": "Auf dieser Seite",
+  "help.beside": "Kapitel davor und danach",
+  "help.previous": "Zurück",
+  "help.next": "Weiter",
+  "help.setting": "Eine Einstellung deines Universums. Das ist der übliche Wert; der Betreiber kann ihn ändern.",
+  "help.about": "Hilfe: {chapter}",
+  "help.to_game": "Zum Spiel"
+}

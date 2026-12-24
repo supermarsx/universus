@@ -1,0 +1,26 @@
+# Mercado e entregas
+> Trocar recursos com outros jogadores, quanto custa e como viajam os bens.
+
+No [<page.marketplace>](/marketplace) trocas um recurso por outro. Nada aparece do nada: são naves que levam os bens nos dois sentidos.
+
+## #sell Fazer uma oferta
+1. Escolhe <social.market.sell>, a colónia, o que ofereces e o que queres.
+2. Escolhe os cargueiros que levam os bens.
+3. Lê <social.market.costs> e depois carrega em <social.market.offer>.
+
+Os bens, as naves, o seu combustível e a taxa ficam reservados até alguém aceitar. Entretanto, não os podes usar. Se ninguém aceitar no prazo de {market_hours} horas, ou se retirares a oferta, recebes tudo de volta.
+
+## #buy Aceitar uma oferta
+Carrega em <social.market.accept>. Precisas dos bens que o vendedor quer, de cargueiros e de um lugar de frota livre. As duas entregas partem então ao mesmo tempo. O que chega pode ser logo usado, mesmo que a outra entrega ainda vá a caminho.
+
+## #price Preços e taxa
+- O preço habitual é três de metal por dois de cristal por um de deutério. Uma oferta pode pedir, no máximo, {market_factor} vezes mais ou menos do que isso.
+- O vendedor paga ainda uma taxa de {market_fee} dos bens. Só é cobrada se a troca se fizer.
+
+## #rules Bom saber
+- As naves que levam uma troca não podem ser atacadas nem chamadas de volta. Regressam vazias.
+- Podes ter {market_open} ofertas em aberto e fazer {market_per_hour} por hora.
+- Precisas de um endereço de e-mail confirmado.
+- Não podes fazer trocas durante as férias, nem com alguém que tenhas bloqueado.
+
+! Troca apenas por um preço justo para os dois. As trocas que favorecem sempre o mesmo lado são verificadas. Vê [Jogo limpo](fair-play).

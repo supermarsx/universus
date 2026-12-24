@@ -287,6 +287,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route(static_files::ROUTE, get(static_files::serve))
         .merge(mcp_relay::routes())
         .merge(staff_view::routes())
+        .merge(pages::help::routes())
         // Renews and asks like the admin pages do, which would differ otherwise.
         .fallback(get(pages::errors::unknown_page).layer(renew_session))
         .layer(middleware::from_fn(move |request, next| {
@@ -337,6 +338,7 @@ pub async fn serve() {
     monitor(&state).start().expect("invalid METRICS_PORT");
     layout::check_settings();
     static_files::prepare();
+    pages::help::prepare();
     tracing::info!(service = SERVICE_NAME, %addr, "startup");
 
     let site = platform_observability::http::observe(build_router_with_state(state));

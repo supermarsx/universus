@@ -1,0 +1,29 @@
+# Glosario
+> Las palabras del juego en un solo sitio, de la A a la Z.
+
+- **Alianza**: jugadores que se ayudan y no se atacan entre sí. Consulta [Alianzas](alliances).
+- **Ataque conjunto**: varios jugadores atacan en el mismo momento. Consulta [Luchar juntos](joint-attacks).
+- **Bot**: un jugador que maneja el ordenador. Cumple las mismas reglas y lleva una marca detrás del nombre.
+- **Botín**: lo que se lleva un atacante que gana.
+- **Campo**: sitio para un nivel de un edificio. Consulta [Los campos](buildings#fields).
+- **Campo de escombros**: metal y cristal que quedan de las naves destruidas. Consulta [Los escombros](battles#debris).
+- **Casco**: lo que aguanta una unidad antes de quedar destruida.
+- **Cola**: órdenes que se cumplen una tras otra.
+- **Colonia**: cada planeta tuyo después del primero. Consulta [Colonias](colonies).
+- **Coordenadas**: la dirección de un planeta: galaxia, sistema y posición.
+- **Energía**: lo que necesitan las minas para trabajar. Es un equilibrio y no se puede almacenar. Consulta [La energía](resources#energy).
+- **Escudo**: recibe el primer daño y vuelve a estar completo en cada ronda.
+- **Espacio de carga**: el sitio para la carga en una nave. El combustible también lo ocupa.
+- **Espacio profundo**: el lugar más allá del último planeta, al que van las [expediciones](expeditions).
+- **Falange**: un edificio de una luna que muestra flotas. Consulta [Lunas](moons#phalanx).
+- **Flota**: naves que vuelan juntas.
+- **Fuego rápido**: la posibilidad de volver a disparar después de un impacto. Consulta [Fuego rápido](battles#rapid-fire).
+- **Materia Oscura**: la moneda especial de la tienda. Consulta [La Materia Oscura](dark-matter).
+- **Protección**: la regla que separa a los jugadores fuertes de los débiles. Consulta [Protección](protection).
+- **Puntos**: lo que has construido, contado en recursos. Consulta [Los puntos](rankings#points).
+- **Sistema**: un sol con sus planetas.
+- **Sonda**: una nave diminuta que espía.
+- **Token**: un texto secreto que deja entrar a un [asistente](assistants) en tu partida.
+- **Universo**: un mundo aparte. Nada pasa de uno a otro.
+- **Vacaciones**: tu imperio descansa y nadie puede hacerle daño. Consulta [Vacaciones](vacation).
+- **Velocidad de un universo**: lo rápido que va todo. En un universo con velocidad dos, las minas producen el doble y todo tarda la mitad.

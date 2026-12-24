@@ -34,7 +34,7 @@ pub(crate) const COOKIE_NAME: &str = platform_auth::LANGUAGE_COOKIE;
 #[cfg(debug_assertions)]
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
-const AREAS: usize = 10;
+const AREAS: usize = 11;
 
 struct Source {
     tag: &'static str,
@@ -45,7 +45,7 @@ struct Source {
 
 macro_rules! source {
     ($tag:literal, $name:literal) => {
-        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals")
+        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals", "help")
     };
     (@areas $tag:literal, $name:literal, $($area:literal),+) => {
         Source {
@@ -213,6 +213,14 @@ impl Locale {
                 tracing::error!(key, "text does not exist");
                 ""
             }
+        }
+    }
+
+    /// The text of a key that may not exist.
+    pub(crate) fn known_text(&self, key: &str) -> Option<&str> {
+        match self.texts.get(key) {
+            Some(Message::Text(text)) => Some(text),
+            _ => None,
         }
     }
 

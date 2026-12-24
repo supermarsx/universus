@@ -1,6 +1,6 @@
 # Admin guide
 
-For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator).
+For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator). Moderators find their daily work in the [moderator guide](moderator-guide/README.md).
 
 ## Signing in
 

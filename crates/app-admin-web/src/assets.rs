@@ -35,6 +35,9 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
         let script = locale.script().into_bytes();
         (locale.script_name().into(), script.into())
     }));
+    files.extend(
+        crate::pages::guide::files().map(|(name, text)| (name.into(), text.into_bytes().into())),
+    );
     let packed = files.into_iter().map(|(name, bytes)| {
         let (_, extension) = name.rsplit_once('.').expect("file name with extension");
         let file = PackedFile::new(extension, bytes);

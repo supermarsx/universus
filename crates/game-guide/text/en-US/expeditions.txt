@@ -1,0 +1,25 @@
+# Expeditions
+> Flights into the unknown, behind the last planet of a system.
+
+Position {expedition_position} of every system is deep space. A fleet that goes there may find something, or lose something.
+
+## #how How to send one
+1. Research <astrophysics>. Level one is enough for a start.
+2. Open the [galaxy](/galaxy), choose a system and press <gameplay.galaxy.send_expedition>.
+3. Choose the ships and the speed, and press <gameplay.fleet.send>.
+
+The more <astrophysics>, the more expeditions can be under way at once. The [table of colonies](colonies#number) shows how many.
+
+## #find What can happen
+@expeditions
+
+- **Metal** is limited by the free space in your hold, and never more than {expedition_find}. Take cargo ships and leave them empty.
+- **Dark Matter** is found in small amounts, at most {expedition_dark_matter} at a time.
+- **A loss** takes a quarter of one kind of your ships, at least one.
+
+Nobody attacks you out there, and the fleet comes back by itself. The result is in the details of the flight on the page [<page.fleet>](/fleet).
+
+## #tips Good to know
+- The ships turn back as soon as they have looked around. If they should be away for longer, choose a lower speed. It does not change the chances.
+- Do not send ships that you cannot do without.
+- A system next door is as good as one far away.

@@ -1,0 +1,32 @@
+# Cuenta y seguridad
+> Correo, contraseña, inicio de sesión en dos pasos, otras formas de entrar y qué hacer si alguien ha entrado en tu cuenta.
+
+## #email Confirma tu dirección de correo
+Cuando creas tu cuenta te enviamos un enlace. Funciona durante {verify_hours} horas; puedes pedir otro en [<page.account.email>](/account/email). Hasta que confirmes la dirección puedes jugar, pero no escribir, comerciar ni comprar. Pasados {verify_days} días tienes que confirmarla para seguir jugando.
+
+Si cambias la dirección, la anterior recibe un mensaje. Con el enlace que lleva puedes deshacer el cambio durante {undo_days} días.
+
+## #password Una buena contraseña
+Usa una que no uses en ningún otro sitio. Mejor larga que complicada, y un gestor de contraseñas la recuerda por ti. Si la olvidas, pulsa <page.forgot-password> en la página de inicio de sesión y te enviaremos un enlace. Solo funciona durante poco tiempo (en horas: {reset_hours}).
+
+## #two-step Inicio de sesión en dos pasos
+Con él, aunque alguien sepa tu contraseña, no podrá entrar.
+
+1. Abre [<page.account.2fa>](/account/2fa), escribe tu contraseña y pulsa <account.two_step.start>.
+2. Escanea la imagen con una aplicación de autenticación en tu teléfono.
+3. Introduce el código que muestra la aplicación y pulsa <account.two_step.turn_on>.
+4. Guarda los {backup_codes} códigos de reserva en un lugar seguro. Cada uno funciona una vez, por si algún día pierdes el teléfono.
+
+## #providers Entrar con la cuenta de otro sitio
+Si el operador lo ofrece, puedes iniciar sesión con una cuenta que tengas en otro sitio. En [<page.account.security>](/account/security) la vinculas o la desvinculas. La última forma de iniciar sesión no se puede quitar.
+
+## #sessions Dónde tienes la sesión iniciada
+En [<page.account.security>](/account/security) está la lista de tus dispositivos. Puedes tener la sesión iniciada en {sessions} a la vez; si entras en uno más, se cierra la sesión más antigua.
+
+## #stolen Si alguien ha entrado
+1. Cambia tu [contraseña](/account/password). Así se cierra la sesión en todos los demás dispositivos.
+2. Revisa la lista de dispositivos y tu dirección de correo.
+3. Activa el inicio de sesión en dos pasos.
+4. Revoca los [asistentes y aplicaciones](/account/assistants) que no conozcas.
+
+! Entra solo por la dirección web que conoces, y compruébala antes de escribir tu contraseña. El equipo nunca te pide la contraseña ni un código.

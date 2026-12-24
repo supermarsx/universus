@@ -187,7 +187,8 @@ async function connect(address) {
     }
     await page.size(1440, 900);
   };
-  page.close = () => cdp('Page.close');
+  // Chrome may end the connection before it answers.
+  page.close = () => cdp('Page.close').catch(() => {});
   await page.size(1440, 900);
   return page;
 }

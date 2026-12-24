@@ -1,0 +1,44 @@
+# Flottes et missions
+> Comment envoyer des vaisseaux, à quoi sert chaque mission, combien de temps dure un vol et ce qu’il consomme.
+
+## #send Envoyer une flotte
+1. Ouvrez la page [<page.fleet>](/fleet) et choisissez le lieu de départ des vaisseaux.
+2. Indiquez combien de vaisseaux de chaque type partent.
+3. Choisissez une mission et une cible. Si vous venez de la [galaxie](/galaxy), la cible est déjà remplie.
+4. Chargez des ressources et choisissez la vitesse.
+5. Lisez la partie « <gameplay.fleet.summary> » : arrivée, retour, carburant et espace libre.
+6. Cliquez sur « <gameplay.fleet.send> ».
+
+## #missions Les missions
+@missions
+
+Une attaque groupée commence par une attaque ordinaire. Voir [Combattre ensemble](joint-attacks).
+
+Vous ne pouvez pas attaquer vos propres planètes, votre alliance, une alliance liée par un pacte, les joueurs sous [protection](protection) ni les joueurs en [vacances](vacation).
+
+## #time Combien de temps dure un vol
+Trois choses comptent : la distance, votre vaisseau le plus lent et la vitesse que vous choisissez. Une autre position de votre système est tout près, un autre système est loin, une autre galaxie est très loin.
+
+@flights
+
+Le tableau vaut pour dix vaisseaux de type <small_cargo> avec le <combustion_drive> au niveau six, à vitesse normale, pour un aller simple. Un vaisseau lent ralentit toute la flotte : si le temps presse, envoyez les vaisseaux lents à part.
+
+## #fuel Le carburant
+Le carburant, c’est du deutérium. Vous payez l’aller et le retour au départ, et il prend de la place dans l’espace de fret. Un vol plus lent consomme moins : à la moitié de la vitesse, il dure environ deux fois plus longtemps, mais économise près de la moitié du carburant. Si vous rappelez une flotte, le carburant n’est pas remboursé.
+
+## #limits Combien à la fois
+- Une flotte, plus une par niveau de <computer_technology>.
+- Au départ d’un même lieu : {fleets_per_place} en même temps au maximum.
+- Départs par heure : {launches_per_hour} au maximum.
+
+## #recall Rappeler une flotte
+Tant qu’elle n’est pas arrivée, vous pouvez la faire revenir avec « <gameplay.fleet.recall> ». Elle met autant de temps à rentrer qu’elle en a déjà volé, et rapporte tout ce qu’elle transporte. Une flotte arrivée ne peut plus être rappelée.
+
+## #incoming Quand quelqu’un approche
+Une flotte hostile est affichée dès son départ, avec le lieu d’où elle vient, la cible et l’heure d’arrivée. Le jeu ne vous dit pas qui l’envoie ni ce qu’elle transporte. Vous avez maintenant le temps :
+
+- d’envoyer ailleurs vos vaisseaux et vos ressources, par exemple avec la mission <mission.deploy> vers une autre colonie,
+- de dépenser ce qui reste,
+- de demander à votre alliance de tenir la position près de votre planète.
+
+! Ne laissez pas vos vaisseaux au sol parce que l’attaquant « ne viendra pas, de toute façon ». Faire demi-tour à la dernière minute fait partie du jeu, et ne pas le faire en fait partie aussi.

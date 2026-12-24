@@ -16,6 +16,7 @@ pub(crate) mod errors;
 #[cfg(debug_assertions)]
 pub(crate) mod gallery;
 pub(crate) mod gameplay;
+pub(crate) mod help;
 pub(crate) mod public;
 pub(crate) mod social;
 
@@ -45,6 +46,7 @@ pub(crate) fn routes() -> &'static [RouteEntry] {
             commerce::ROUTES,
             account::ROUTES,
             ads::ROUTES,
+            help::ROUTES,
         ]
         .concat();
         routes.sort_by_key(|entry| entry.nav_order);

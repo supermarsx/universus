@@ -1,0 +1,30 @@
+# Messages, chat et blocage
+> Écrire aux autres, les canaux du chat, et que faire quand quelqu’un est désagréable.
+
+Vous pouvez tout lire dès le début. Pour écrire, il vous faut une [adresse e-mail confirmée](account#email).
+
+## #messages Les messages
+Sur la page [<page.messages>](/messages), vous écrivez à un seul joueur. Un message peut avoir {message_length} caractères, et vous pouvez en envoyer {messages_per_minute} par minute. Si vous supprimez un message, il disparaît chez vous, pas chez l’autre joueur.
+
+## #chat Le chat
+Le [<page.chat>](/chat) a plusieurs canaux :
+
+- <social.chat.channel_global>, <social.chat.channel_trade> et <social.chat.channel_help> sont lisibles par tous les joueurs de votre univers. Une ligne peut avoir jusqu’à {chat_length} caractères.
+- <social.chat.channel_alliance> est réservé à votre alliance, avec {chat_alliance_length} caractères au maximum.
+
+Entre deux lignes, il faut attendre un peu : {chat_pause} secondes dans le canal <social.chat.channel_global>, {chat_long_pause} dans les canaux <social.chat.channel_trade> et <social.chat.channel_help>. Certains mots ne sont pas acceptés.
+
+## #block Bloquer
+Avec « <social.block.open> », vous ne voyez plus ce qu’écrit un joueur. Vous choisissez si cela vaut pour le chat, pour les messages ou pour les deux. Le joueur n’en est pas informé. Si vous bloquez les deux, les échanges, les cadeaux et les invitations entre vous s’arrêtent aussi. Un blocage n’empêche pas les attaques, et les circulaires de votre alliance vous parviennent toujours. Vous pouvez bloquer jusqu’à {blocked_players} joueurs.
+
+## #report Signaler
+Avec « <social.report.open> », vous transmettez aux modérateurs un message, une ligne du chat, un nom ou le texte d’une alliance. Choisissez un motif et ajoutez une remarque si elle est utile.
+
+- L’autre joueur n’apprend pas qui l’a signalé.
+- Les modérateurs ne peuvent pas lire vos messages privés. Ils ne voient que ce qui a été signalé, avec au plus {report_messages} messages précédents de la même conversation.
+- Le jeu vous prévient quand la décision est prise.
+
+Signalez ce qui enfreint les [règles](fair-play), pas ce qui est seulement agaçant. Se faire attaquer fait partie du jeu.
+
+## #safe Votre sécurité
+Ne donnez jamais votre mot de passe ni un code à qui que ce soit, même à quelqu’un qui dit faire partie de l’équipe. L’équipe ne les demande jamais. Ne donnez pas à des inconnus votre vrai nom, votre adresse ou votre numéro de téléphone.

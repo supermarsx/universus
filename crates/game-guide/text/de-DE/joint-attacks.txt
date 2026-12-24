@@ -1,0 +1,29 @@
+# Gemeinsam kämpfen
+> Gemeinsame Angriffe, Schiffe bei einem Verbündeten und das Allianzdepot.
+
+Mitglieder einer Allianz und von Allianzen mit einem [Pakt](alliances#diplomacy) können Seite an Seite kämpfen.
+
+## #attack Ein gemeinsamer Angriff
+1. Ein Spieler schickt einen gewöhnlichen Angriff los.
+2. Auf der Seite [<page.fleet>](/fleet) drückt dieser Spieler bei diesem Flug auf <gameplay.joint.open> und lädt dann andere mit ihrem Namen ein.
+3. Die anderen sehen die Einladung auf derselben Seite, wählen <gameplay.joint.join> und schicken ihre Flotte los.
+4. Alle Flotten kommen im selben Moment an und kämpfen als eine.
+
+Das solltest du wissen:
+
+- Bis zu {joint_players} Spieler können mitmachen, jeder mit einer Flotte.
+- Die Seite sagt dir, wann du spätestens starten musst.
+- Eine langsamere Flotte lässt die anderen warten, aber um höchstens {joint_delay} der Zeit, die noch bleibt. Braucht sie länger, kann sie nicht mitmachen.
+- Die Beute wird nach dem freien Platz in den Frachträumen geteilt.
+- Alle bekommen denselben Bericht.
+- Deine eigene Flotte kannst du zurückrufen. Die anderen fliegen weiter.
+
+Ein Flug mit der Mission <mission.destroy> kann kein gemeinsamer Angriff sein.
+
+## #hold Einen Verbündeten verteidigen
+Wähle die Mission <mission.acs_defend> und den Planeten oder Mond deines Verbündeten. Deine Schiffe halten dort so lange Position, wie du angibst, bis zu {hold_hours} Stunden, und kämpfen mit, wenn jemand angreift. Was dabei verloren geht, verlierst du und nicht dein Verbündeter. An einem Ort ist Platz für bis zu {holding_fleets} solcher Flotten.
+
+Du kannst sie jederzeit zurückrufen. Position zu halten kostet etwas Deuterium.
+
+## #depot Das Allianzdepot
+Ein <alliance_depot> gibt verbündeten Schiffen Deuterium, damit sie länger bleiben können: {depot_supply} pro Stunde für jede Stufe. Der Besitzer des Planeten entscheidet das unter [<page.alliance.depot>](/alliance/depot) und bezahlt aus dem Vorrat des Planeten.

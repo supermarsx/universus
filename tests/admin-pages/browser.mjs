@@ -201,7 +201,8 @@ async function connect(address, isRoot = false) {
     check(`${name}: the page is wide again`, await page.until('innerWidth===1440'));
     await js('Promise.race([new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(done))),new Promise((done)=>setTimeout(done,1000))]).then(()=>true)');
   };
-  page.close = () => cdp('Page.close');
+  // Chrome may end the connection before it answers.
+  page.close = () => cdp('Page.close').catch(() => {});
   await page.size(1440, 900);
   return page;
 }

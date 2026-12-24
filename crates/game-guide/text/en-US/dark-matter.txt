@@ -1,0 +1,28 @@
+# Dark Matter and the shop
+> What the special currency buys, and how to get it without paying.
+
+Dark Matter is a currency beside the resources. It belongs to your account, not to a planet, and nobody can steal it.
+
+## #get How to get it
+- You start with {start_dark_matter}.
+- [Achievements](rankings#achievements) and seasons give some.
+- [Expeditions](expeditions) find some.
+- Where the operator offers it, you can buy it with money. You never have to.
+
+## #use What it buys
+Prices stand in the [<page.shop>](/shop). The operator can change them.
+
+- **<commerce.category.booster>** make something faster or stronger for some time.
+- **<commerce.category.officer>** help for some days: more orders in the queue, more fleets, more energy, more from the mines or faster research.
+- **<commerce.category.resource_pack>** bring resources to a colony, each kind once a day.
+- **<commerce.tab.cosmetics>** change how things look, never how strong they are.
+
+If you buy something again while it is still running, it lasts longer. Two boosters of the same kind do not add up: the stronger one counts.
+
+## #gifts Gifts and codes
+You can give boosters and officers to another player. If the gift is not accepted, your Dark Matter comes back. Codes are entered in the [<page.matrix-shop>](/matrix-shop), where you also find your collection and the Matrix. The Matrix is a track that rises as you play and brings cosmetics.
+
+## #history Where it went
+The shop has a list of every change of your balance. If something you paid for did not arrive, look there first and then write to the operator.
+
+! Never buy Dark Matter, resources or accounts from other players for real money. It is against the [rules](fair-play), and often a fraud.

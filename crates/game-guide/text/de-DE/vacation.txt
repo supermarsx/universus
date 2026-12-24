@@ -1,0 +1,19 @@
+# Urlaubsmodus
+> Wie dein Reich ruht, während du nicht spielen kannst.
+
+Wenn du ein paar Tage nicht spielen kannst, geh in den [Urlaub](/vacation). Dann kann dir niemand etwas tun.
+
+## #what Was passiert
+- Niemand kann dich angreifen, ausspionieren oder scannen. Feindliche Flotten, die schon zu dir unterwegs sind, kehren bei der Ankunft um.
+- Deine Planeten verdienen nichts und verbrauchen nichts.
+- Aufträge für Gebäude, Forschung und Werft halten an. Wenn du zurück bist, laufen sie mit derselben Restzeit weiter.
+- Du kannst keine Flotten schicken, nicht bauen, nicht forschen und nicht handeln.
+- Andere sehen in der Galaxie, dass du im Urlaub bist.
+
+## #start Beginnen
+Öffne [<page.vacation>](/vacation) und drücke auf <gameplay.vacation.start>. Das geht nicht, solange Flotten, Raketen oder Lieferungen von dir unterwegs sind. Warte, bis alles angekommen ist, oder ruf deine Flotten zurück.
+
+! Der Urlaub dauert mindestens {vacation_hours} Stunden. Früher beenden kannst du ihn nicht, nimm ihn also nicht für eine einzelne Nacht.
+
+## #end Zurückkommen
+Nach dieser Zeit drückst du auf <gameplay.vacation.end>, wann immer du willst. Der Urlaub beginnt und endet nie von selbst.

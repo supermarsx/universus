@@ -1,0 +1,25 @@
+# Expéditions
+> Des vols vers l’inconnu, au-delà de la dernière planète d’un système.
+
+La position {expedition_position} de chaque système est l’espace lointain. Une flotte qui s’y rend peut trouver quelque chose, ou perdre quelque chose.
+
+## #how Comment en envoyer une
+1. Recherchez l’<astrophysics>. Le niveau un suffit pour commencer.
+2. Ouvrez la [galaxie](/galaxy), choisissez un système et cliquez sur « <gameplay.galaxy.send_expedition> ».
+3. Choisissez les vaisseaux et la vitesse, puis cliquez sur « <gameplay.fleet.send> ».
+
+Plus votre niveau d’<astrophysics> est élevé, plus vous pouvez avoir d’expéditions en route à la fois. Le [tableau des colonies](colonies#number) indique combien.
+
+## #find Ce qui peut arriver
+@expeditions
+
+- **Le métal** trouvé est limité par l’espace de fret libre, et ne dépasse jamais {expedition_find} unités. Emmenez des cargos et laissez-les vides.
+- **La Matière noire** se trouve en petites quantités, {expedition_dark_matter} unités au maximum à la fois.
+- **Une perte** touche un quart de vos vaisseaux d’un seul type, et au moins un vaisseau.
+
+Personne ne vous attaque là-bas, et la flotte revient toute seule. Le résultat figure dans les détails du vol, sur la page [<page.fleet>](/fleet).
+
+## #tips Bon à savoir
+- Les vaisseaux font demi-tour dès qu’ils ont fini d’explorer. S’ils doivent rester absents plus longtemps, choisissez une vitesse plus basse. Cela ne change pas les chances.
+- N’envoyez pas de vaisseaux dont vous ne pouvez pas vous passer.
+- Un système voisin vaut autant qu’un système lointain.

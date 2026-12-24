@@ -1,0 +1,44 @@
+# Flotte e missioni
+> Come inviare navi, che cosa fa ogni missione, quanto dura e quanto consuma.
+
+## #send Inviare una flotta
+1. Apri [<page.fleet>](/fleet) e scegli il luogo da cui partono le navi.
+2. Inserisci quante navi di ogni tipo partono.
+3. Scegli una missione e una destinazione. Se parti dalla [galassia](/galaxy), la destinazione è già compilata.
+4. Carica le risorse e scegli la velocità.
+5. Leggi «<gameplay.fleet.summary>»: arrivo, rientro, carburante e spazio libero.
+6. Premi «<gameplay.fleet.send>».
+
+## #missions Le missioni
+@missions
+
+Gli attacchi congiunti cominciano con un normale attacco. Vedi [Combattere insieme](joint-attacks).
+
+Non puoi attaccare ciò che è tuo, la tua alleanza o un’alleanza con cui c’è un patto, né giocatori sotto [protezione](protection) o in [vacanza](vacation).
+
+## #time Quanto dura un volo
+Contano tre cose: la distanza, la tua nave più lenta e la velocità che scegli. Un’altra posizione del tuo sistema è vicina, un altro sistema è lontano, un’altra galassia è lontanissima.
+
+@flights
+
+La tabella vale per dieci navi «<small_cargo>» con il <combustion_drive> al livello sei, a velocità normale, sola andata. Una nave lenta rallenta tutta la flotta: se hai fretta, manda le navi lente a parte.
+
+## #fuel Carburante
+Il carburante è deuterio. Paghi andata e ritorno alla partenza, e il carburante occupa spazio di carico. I voli più lenti consumano meno: a metà velocità ci metti circa il doppio, ma risparmi quasi metà del carburante. Se richiami una flotta, il carburante non ti viene restituito.
+
+## #limits Quante insieme
+- Una flotta, più un’altra per ogni livello della <computer_technology>.
+- Al massimo {fleets_per_place} contemporaneamente dallo stesso luogo.
+- Al massimo {launches_per_hour} partenze in un’ora.
+
+## #recall Richiamare una flotta
+Finché non è arrivata, puoi farla tornare con «<gameplay.fleet.recall>». Per rientrare impiega tanto tempo quanto ha già volato, e riporta tutto ciò che trasporta. Una flotta già arrivata non si può richiamare.
+
+## #incoming Quando arriva qualcuno
+Una flotta ostile compare appena parte, con il luogo da cui viene, il bersaglio e l’ora di arrivo. Non ti viene detto chi la manda né che cosa porta. Ora hai tempo per:
+
+- mandare via navi e risorse, per esempio con la missione «<mission.deploy>» verso un’altra colonia,
+- spendere ciò che resta,
+- chiedere alla tua alleanza di tenere delle navi presso il tuo pianeta.
+
+! Non lasciare le navi a terra perché «tanto l’attaccante non arriva». Tornare indietro all’ultimo minuto fa parte del gioco, e anche non tornare indietro.

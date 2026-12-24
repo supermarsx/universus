@@ -1,0 +1,28 @@
+# La Materia Oscura y la tienda
+> Qué se compra con la moneda especial y cómo conseguirla sin pagar.
+
+La Materia Oscura es una moneda aparte de los recursos. Pertenece a tu cuenta, no a un planeta, y nadie puede robártela.
+
+## #get Cómo conseguirla
+- Empiezas con {start_dark_matter}.
+- Los [logros](rankings#achievements) y las temporadas dan un poco.
+- Las [expediciones](expeditions) a veces encuentran un poco.
+- Si el operador lo ofrece, puedes comprarla con dinero. Nunca es obligatorio.
+
+## #use Qué se compra con ella
+Los precios están en la [<page.shop>](/shop). El operador puede cambiarlos.
+
+- **<commerce.category.booster>**: hacen que algo sea más rápido o más fuerte durante un tiempo.
+- **<commerce.category.officer>**: ayudan durante unos días, con más órdenes en la cola, más flotas, más energía, más producción en las minas o una investigación más rápida.
+- **<commerce.category.resource_pack>**: llevan recursos a una colonia, cada tipo una vez al día.
+- **<commerce.tab.cosmetics>**: cambian el aspecto de las cosas, nunca su fuerza.
+
+Si vuelves a comprar algo que sigue activo, dura más. Dos potenciadores del mismo tipo no se suman: cuenta el más fuerte.
+
+## #gifts Regalos y códigos
+Puedes regalar potenciadores y oficiales a otro jugador. Si no acepta el regalo, recuperas tu Materia Oscura. Los códigos se introducen en la [<page.matrix-shop>](/matrix-shop), donde también están tu colección y Matrix. Matrix es un recorrido que avanza mientras juegas y te da cosméticos.
+
+## #history En qué se ha ido
+En la tienda hay una lista con todos los cambios de tu saldo. Si algo que has pagado no ha llegado, mira primero ahí y después escribe al operador.
+
+! Nunca compres Materia Oscura, recursos ni cuentas a otros jugadores con dinero real. Va contra las [normas](fair-play) y muchas veces es una estafa.

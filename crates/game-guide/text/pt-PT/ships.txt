@@ -1,0 +1,28 @@
+# Naves
+> Todas as naves, com preço, força, espaço de carga, velocidade e utilidade.
+
+As naves são construídas na página [<page.shipyard>](/shipyard). Encomendas uma quantidade, pagas todas de uma vez e recebe-las uma a uma. Se cancelares a ordem, recebes de volta o que pagaste pelas que ainda não estão prontas.
+
+## #list Para que servem
+@ships
+
+## #costs Quanto custam
+@ship_costs
+
+Uma ordem pode ter até {units_per_order} unidades, e num mesmo local podem ficar em espera até {waiting_unit_orders} ordens.
+
+## #strength Que força têm
+Estes são os valores sem investigação. Cada nível de <weapons_technology>, <shielding_technology> e <armour_technology> acrescenta {tech_bonus} por cento às armas, aos escudos e ao casco. A tabela inclui as [defesas](defences), para poderes comparar. Como os valores jogam entre si está explicado em [Batalhas](battles).
+
+@strength
+
+## #engines Que velocidade têm
+@engines
+
+Cada nível do motor certo torna a nave mais rápida: {combustion_bonus} por cada nível de <combustion_drive>, {impulse_bonus} de <impulse_drive> e {hyperspace_bonus} de <hyperspace_drive>. Algumas naves mudam sozinhas para um motor melhor assim que a tua investigação atinge o nível indicado na tabela. Passam então a consumir mais combustível. Quanto tempo demora um voo está em [Frotas e missões](fleets#time).
+
+## #choose Qual construir primeiro
+- Para transportar: <small_cargo>, mais tarde <large_cargo>, que leva cinco vezes mais e gasta menos combustível para isso.
+- Para observar: <espionage_probe>.
+- Para recolher destroços: <recycler>. Nenhuma outra nave o pode fazer.
+- Para combater cedo: <light_fighter> em grande número. Depois <cruiser>, que foi feito para os abater.

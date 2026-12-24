@@ -1,0 +1,40 @@
+# Resources, energy and storage
+> What mines earn, how much energy they need, and when a storage is full.
+
+There are three resources: metal, crystal and deuterium. Metal builds almost everything, crystal is for technology, and deuterium is fuel and pays for research. As a rule of thumb, one deuterium is worth two crystal or three metal. The [market](market) uses the same rate.
+
+## #production What mines earn
+Every planet earns {base_metal} metal and {base_crystal} crystal an hour by itself. Mines add to that. Each level earns more than the one before, and costs more too.
+
+@mines
+
+The table is for a universe at normal speed and a planet whose highest temperature is {plan_temperature} °C. The temperature does not matter to the metal and crystal mine. The <deuterium_synthesizer> does: the colder the planet, the more it earns.
+
+Officers and boosters from the [shop](dark-matter) can raise production. The page [<page.overview>](/overview) shows what you really earn, everything included.
+
+## #energy Energy
+Energy is not stored. It is a balance: your plants supply it, your mines use it. Each planet has its own.
+
+@energy
+
+- The <solar_plant> is cheap and needs nothing. It is enough for a long time.
+- The <fusion_reactor> burns deuterium. In the table it runs with <energy_technology> level three; more levels make it stronger. When the deuterium is gone it stops.
+- A <solar_satellite> supplies more the closer the planet is to its sun. See [Colonies](colonies#positions). It is cheap, but it counts as a ship: an attacker can shoot it down, and it leaves debris.
+
+## #shortage Too little energy
+If your mines need more energy than there is, all of them slow down by the same share. With half of the energy they need, they earn half. The income of the planet itself does not change. More energy than needed brings nothing extra.
+
+So look at the energy before you raise a mine, because the next level needs more. If you are short already, this helps:
+
+- Raise the <solar_plant>. Early in the game that is nearly always right.
+- Build a <solar_satellite> or several, best on a warm planet.
+- Build or raise a <fusion_reactor>, if you can spare the deuterium.
+
+## #storage Storage
+Without a storage building a planet has room for {room_without_storage} of each resource. When a storage is full, that mine stops. What a fleet delivers is always kept, even above the limit, but nothing more is produced until there is room again.
+
+@storage
+
+A good size holds what you earn while you sleep. Larger ones are only needed when you save for something expensive.
+
+! A storage does not protect anything. A winner takes up to {loot} of what lies on the planet, wherever it is stored.

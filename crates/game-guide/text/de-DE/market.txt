@@ -1,0 +1,26 @@
+# Markt und Lieferung
+> Rohstoffe mit anderen Spielern tauschen, was es kostet und wie die Waren ans Ziel kommen.
+
+Auf dem [<page.marketplace>](/marketplace) tauschst du einen Rohstoff gegen einen anderen. Nichts taucht aus dem Nichts auf: Schiffe bringen die Waren in beide Richtungen.
+
+## #sell Ein Angebot machen
+1. Wähle <social.market.sell>, die Kolonie, was du anbietest und was du dafür willst.
+2. Wähle die Frachter, die es transportieren.
+3. Lies <social.market.costs> und drücke dann auf <social.market.offer>.
+
+Die Waren, die Schiffe, ihr Treibstoff und die Gebühr werden zurückgelegt, bis jemand annimmt. So lange kannst du sie nicht benutzen. Nimmt innerhalb von {market_hours} Stunden niemand an oder ziehst du das Angebot zurück, bekommst du alles wieder.
+
+## #buy Ein Angebot annehmen
+Drücke auf <social.market.accept>. Du brauchst die Waren, die der Verkäufer haben will, Frachter und einen freien Flottenplatz. Dann starten beide Lieferungen sofort. Was ankommt, kannst du gleich verwenden, auch wenn die andere Lieferung noch unterwegs ist.
+
+## #price Preise und Gebühr
+- Der übliche Preis ist drei Metall für zwei Kristall für ein Deuterium. Ein Angebot darf höchstens {market_factor}-mal so viel oder so wenig verlangen.
+- Der Verkäufer zahlt zusätzlich eine Gebühr von {market_fee} der Waren. Sie wird nur fällig, wenn ein Handel zustande kommt.
+
+## #rules Gut zu wissen
+- Schiffe, die für einen Handel unterwegs sind, können weder angegriffen noch zurückgerufen werden. Sie kommen leer zurück.
+- Du kannst {market_open} Angebote offen haben und {market_per_hour} in einer Stunde machen.
+- Du brauchst eine bestätigte E-Mail-Adresse.
+- Du kannst nicht handeln, während du im Urlaub bist, und auch nicht mit jemandem, den du blockiert hast.
+
+! Tausche nur zu einem Preis, der für beide fair ist. Handel, bei dem immer dieselbe Seite im Vorteil ist, wird geprüft. Siehe [Faires Spiel](fair-play).

@@ -1,0 +1,26 @@
+# Vos données
+> Obtenir une copie de vos données, les rectifier, les limiter, les effacer, et savoir combien de temps elles sont conservées.
+
+Tout se trouve sur la page [<page.account.privacy>](/account/privacy). Elle indique aussi quelles données le jeu conserve, pourquoi et combien de temps. Cette liste vient du programme lui-même : elle est donc complète pour votre univers.
+
+## #copy Une copie de vos données
+Cliquez sur « <account.privacy.export_do> ». Nous réunissons dans un fichier tout ce que nous détenons à votre sujet. Une fois prêt, il peut être téléchargé pendant {export_days} jours. Par sécurité, chaque lien ne fonctionne que {export_minutes} minutes, et vous devez confirmer que c’est bien vous.
+
+## #correct Rectifier
+Si quelque chose est inexact, dites-le sous « <account.privacy.correct> ». Un membre de l’équipe vérifie d’abord la modification et vous donne le motif en cas de refus.
+
+## #restrict Limiter
+Avec « <account.privacy.restrict_do> », nous conservons vos données mais ne les utilisons plus. Vous ne pouvez pas jouer tant que vous n’avez pas levé la limitation, ce que vous pouvez faire sur la même page.
+
+## #erase Effacer votre compte
+Avec « <account.privacy.erase_do> », votre compte et ce qui lui appartient sont supprimés définitivement.
+
+- Il y a d’abord un délai d’attente de {erasure_days} jours. Jusqu’au bout, vous pouvez changer d’avis sur la même page.
+- Ensuite, l’équipe donne son accord et les données sont supprimées.
+- Les messages que vous avez envoyés restent chez ceux qui les ont reçus, comme provenant d’un joueur supprimé.
+- La loi oblige à conserver certaines choses plus longtemps, comme les justificatifs de paiement. La page les indique.
+
+! Si vous avez seulement besoin d’une pause, les vacances suffisent. Un compte effacé ne peut pas être rétabli.
+
+## #choices Ce que vous pouvez choisir
+Sur la même page, vous décidez des statistiques, des publicités d’autres entreprises et des messages que nous pouvons vous envoyer. Le jeu reste le même, quel que soit votre choix.

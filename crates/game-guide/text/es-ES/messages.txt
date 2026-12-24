@@ -1,0 +1,30 @@
+# Mensajes, chat y bloqueos
+> Escribir a otros, los canales del chat y qué hacer cuando alguien es desagradable.
+
+Desde el principio puedes leerlo todo. Para escribir necesitas una [dirección de correo confirmada](account#email).
+
+## #messages Mensajes
+En la página [<page.messages>](/messages) escribes a un jugador. Un mensaje puede tener {message_length} caracteres, y puedes enviar {messages_per_minute} por minuto. Si borras un mensaje, desaparece para ti, no para el otro jugador.
+
+## #chat Chat
+El [<page.chat>](/chat) tiene varios canales:
+
+- <social.chat.channel_global>, <social.chat.channel_trade> y <social.chat.channel_help> los pueden leer todos los jugadores de tu universo. Una línea tiene hasta {chat_length} caracteres.
+- <social.chat.channel_alliance> es solo para tu alianza, con hasta {chat_alliance_length} caracteres.
+
+Entre dos líneas hay que esperar un momento: {chat_pause} segundos en el canal <social.chat.channel_global> y {chat_long_pause} en <social.chat.channel_trade> y <social.chat.channel_help>. Algunas palabras no se aceptan.
+
+## #block Bloquear
+Con <social.block.open> dejas de ver lo que escribe un jugador. Eliges si vale para el chat, para los mensajes o para ambos. Al jugador no se le avisa. Si bloqueas ambos, tampoco hay ya intercambios, regalos ni invitaciones entre vosotros. Un bloqueo no detiene los ataques, y las circulares de tu alianza te siguen llegando. Puedes bloquear hasta {blocked_players} jugadores.
+
+## #report Denunciar
+Con <social.report.open> envías a los moderadores un mensaje, una línea del chat, un nombre o el texto de una alianza. Elige un motivo y añade una nota si ayuda.
+
+- Al otro jugador no se le dice quién lo ha denunciado.
+- Los moderadores no pueden leer tus mensajes privados. Solo ven lo denunciado, con hasta {report_messages} mensajes anteriores de la misma conversación.
+- Te avisamos cuando haya una decisión.
+
+Denuncia lo que va contra las [normas](fair-play), no lo que solo molesta. Que te ataquen forma parte del juego.
+
+## #safe Protégete
+Nunca le digas a nadie tu contraseña ni un código, tampoco a quien diga que es del equipo. El equipo nunca los pide. No des a desconocidos tu nombre real, tu dirección ni tu número de teléfono.

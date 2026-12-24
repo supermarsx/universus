@@ -1,0 +1,40 @@
+# Risorse, energia e depositi
+> Quanto producono le miniere, quanta energia richiedono e quando un deposito è pieno.
+
+Le risorse sono tre: metallo, cristallo e deuterio. Con il metallo si costruisce quasi tutto, il cristallo serve per la tecnologia, e il deuterio è carburante e paga la ricerca. Come regola pratica, uno di deuterio vale due di cristallo o tre di metallo. Il [mercato](market) usa lo stesso rapporto.
+
+## #production Quanto producono le miniere
+Ogni pianeta guadagna da solo {base_metal} di metallo e {base_crystal} di cristallo all’ora. Le miniere si aggiungono a questo. Ogni livello produce più del precedente, e costa anche di più.
+
+@mines
+
+La tabella vale per un universo a velocità normale e per un pianeta con una temperatura massima di {plan_temperature} °C. Per le miniere di metallo e di cristallo la temperatura non conta. Per il <deuterium_synthesizer> sì: più freddo è il pianeta, più produce.
+
+Gli ufficiali e i potenziamenti del [negozio](dark-matter) possono aumentare la produzione. La pagina [<page.overview>](/overview) mostra quanto guadagni davvero, tutto compreso.
+
+## #energy Energia
+L’energia non si accumula. È un bilancio: le tue centrali la forniscono, le tue miniere la usano. Ogni pianeta ha la sua.
+
+@energy
+
+- La <solar_plant> costa poco e non consuma nulla. Basta per molto tempo.
+- Il <fusion_reactor> brucia deuterio. Nella tabella lavora con la <energy_technology> al livello tre; con più livelli diventa più potente. Quando il deuterio finisce, si ferma.
+- Un <solar_satellite> fornisce più energia quanto più il pianeta è vicino al suo sole. Vedi [Colonie](colonies#positions). Costa poco, ma conta come nave: un attaccante può abbatterlo, e lascia detriti.
+
+## #shortage Quando manca energia
+Se le tue miniere richiedono più energia di quella che c’è, rallentano tutte nella stessa misura. Con metà dell’energia che serve, producono la metà. Ciò che il pianeta guadagna da solo non cambia. L’energia in più non porta nulla.
+
+Guarda quindi l’energia prima di migliorare una miniera, perché il livello successivo ne richiede di più. Se ti manca già, ecco cosa aiuta:
+
+- Migliora la <solar_plant>. All’inizio del gioco è quasi sempre la scelta giusta.
+- Costruisci un <solar_satellite> o più di uno, meglio su un pianeta caldo.
+- Costruisci o migliora un <fusion_reactor>, se hai deuterio da spendere.
+
+## #storage Depositi
+Senza depositi un pianeta ha spazio per {room_without_storage} di ogni risorsa. Quando un deposito è pieno, la sua miniera si ferma. Ciò che consegna una flotta viene sempre conservato, anche oltre il limite, ma non si produce altro finché non c’è di nuovo spazio.
+
+@storage
+
+La dimensione giusta contiene ciò che guadagni mentre dormi. Depositi più grandi servono solo quando risparmi per qualcosa di costoso.
+
+! Un deposito non protegge nulla. Chi vince prende fino a {loot} di ciò che si trova sul pianeta, ovunque sia conservato.

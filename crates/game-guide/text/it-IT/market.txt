@@ -1,0 +1,26 @@
+# Mercato e consegne
+> Scambiare risorse con altri giocatori, quanto costa e come viaggiano le merci.
+
+Nel [<page.marketplace>](/marketplace) scambi una risorsa con un’altra. Nulla appare dal nulla: le navi portano le merci in entrambe le direzioni.
+
+## #sell Fare un’offerta
+1. Scegli «<social.market.sell>», la colonia, che cosa offri e che cosa vuoi.
+2. Scegli le navi cargo per il trasporto.
+3. Leggi «<social.market.costs>», poi premi «<social.market.offer>».
+
+Le merci, le navi, il loro carburante e la commissione vengono messi da parte finché qualcuno non accetta. Nel frattempo non puoi usarli. Se nessuno accetta entro {market_hours} ore, o se ritiri l’offerta, riavrai tutto.
+
+## #buy Accettare un’offerta
+Premi «<social.market.accept>». Ti servono le merci che vuole il venditore, navi cargo e uno slot flotta libero. Poi le due consegne partono subito. Ciò che arriva si può usare subito, anche se l’altra consegna è ancora in viaggio.
+
+## #price Prezzi e commissione
+- Il prezzo abituale: tre di metallo valgono due di cristallo o uno di deuterio. Un’offerta può chiedere al massimo {market_factor} volte tanto, o altrettante volte meno.
+- Il venditore paga in più una commissione sulle merci ({market_fee}). Viene riscossa solo se lo scambio va in porto.
+
+## #rules Buono a sapersi
+- Le navi che trasportano uno scambio non possono essere attaccate né richiamate. Tornano vuote.
+- Puoi avere {market_open} offerte aperte e farne {market_per_hour} in un’ora.
+- Ti serve un indirizzo e-mail confermato.
+- Non puoi commerciare durante la vacanza, né con chi hai bloccato.
+
+! Scambia solo a un prezzo giusto per entrambi. Gli scambi che favoriscono sempre la stessa parte vengono controllati. Vedi [Gioco leale](fair-play).

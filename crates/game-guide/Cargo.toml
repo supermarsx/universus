@@ -1,0 +1,18 @@
+[package]
+name = "game-guide"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+game-acs = { path = "../game-acs" }
+game-alliance = { path = "../game-alliance" }
+game-combat = { path = "../game-combat" }
+game-economy = { path = "../game-economy" }
+game-espionage = { path = "../game-espionage" }
+game-fleet = { path = "../game-fleet" }
+game-leaderboard = { path = "../game-leaderboard" }
+game-messaging = { path = "../game-messaging" }
+game-moon = { path = "../game-moon" }
+
+[dev-dependencies]
+serde_json = "1"

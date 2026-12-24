@@ -1,0 +1,29 @@
+# Luchar juntos
+> Ataques conjuntos, naves que defienden el planeta de un aliado y el depósito de la alianza.
+
+Los miembros de una alianza, y los de alianzas con un [pacto](alliances#diplomacy), pueden luchar codo con codo.
+
+## #attack Un ataque conjunto
+1. Un jugador envía un ataque normal.
+2. En la página [<page.fleet>](/fleet), ese jugador pulsa <gameplay.joint.open> en ese vuelo y después invita a los demás por su nombre.
+3. Los demás ven la invitación en la misma página, eligen <gameplay.joint.join> y envían su flota.
+4. Todas las flotas llegan en el mismo momento y luchan como una sola.
+
+Conviene saber:
+
+- Pueden participar hasta {joint_players} jugadores, cada uno con una flota.
+- La página te dice a qué hora tienes que salir como muy tarde.
+- Una flota más lenta hace esperar a las demás, pero como máximo un {joint_delay} del tiempo que queda. Si necesita más, no puede unirse.
+- El botín se reparte según el espacio de carga libre.
+- Todos reciben el mismo informe.
+- Puedes hacer regresar tu propia flota. Las demás siguen volando.
+
+Un vuelo con la misión <mission.destroy> no puede ser un ataque conjunto.
+
+## #hold Defender a un aliado
+Elige la misión <mission.acs_defend> y el planeta o la luna de tu aliado. Tus naves se quedan allí el tiempo que digas, hasta {hold_hours} horas, y luchan si alguien ataca. Lo que se pierde lo pierdes tú, no tu aliado. En un mismo lugar caben hasta {holding_fleets} de estas flotas.
+
+Puedes hacerlas regresar en cualquier momento. La estancia cuesta algo de deuterio.
+
+## #depot El depósito de la alianza
+Un <alliance_depot> da deuterio a las naves aliadas para que puedan quedarse más tiempo: {depot_supply} por hora y por nivel. Lo decide el dueño del planeta, en [<page.alliance.depot>](/alliance/depot), y se paga con las reservas del planeta.

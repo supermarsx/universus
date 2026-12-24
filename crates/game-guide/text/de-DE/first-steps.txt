@@ -1,0 +1,42 @@
+# Erste Schritte
+> Dein erster Tag: was du baust, in welcher Reihenfolge und was du tust, bevor du gehst.
+
+Du herrschst über einen Planeten und willst mehr. Minen bringen Rohstoffe. Aus Rohstoffen werden Gebäude, Forschung und Schiffe. Schiffe bringen Waren ans Ziel, finden Dinge, kämpfen und besiedeln neue Welten. Das Spiel läuft weiter, während du weg bist, deshalb reichen ein paar Minuten am Tag.
+
+## #start Womit du beginnst
+Dein Heimatplanet hat {start_metal} Metall, {start_crystal} Kristall und kein Deuterium. Auch ohne Minen verdient er {base_metal} Metall und {base_crystal} Kristall pro Stunde. Außerdem beginnt dein Konto mit {start_dark_matter} [Dunkler Materie](dark-matter).
+
+Am Anfang bist du vor viel stärkeren Spielern [geschützt](protection). Nutze diese Zeit zum Bauen, nicht zum Sparen.
+
+## #screen So findest du dich zurecht
+- [<page.overview>](/overview) zeigt, was gerade läuft und wer unterwegs zu dir ist.
+- [<page.buildings>](/buildings), [<page.research>](/research) und [<page.shipyard>](/shipyard) sind die Seiten, auf denen du Rohstoffe ausgibst.
+- Unter [<page.fleet>](/fleet) schickst du Schiffe los, und unter [<page.galaxy>](/galaxy) siehst du deine Nachbarn.
+- Deine Rohstoffe stehen oben auf jeder Seite, zusammen mit dem, was du pro Stunde verdienst.
+
+Wenn du mehrere Kolonien hast, wählst du ebenfalls oben aus, welche du sehen willst.
+
+## #first-day Ein Plan für den ersten Tag
+Diese Reihenfolge wurde mit den Regeln des Spiels bei normaler Geschwindigkeit durchgespielt. Jeder Schritt beginnt, sobald er bezahlt werden kann. Bei dir wird es etwas später werden, weil du nicht jede Minute zusiehst.
+
+@first_day
+
+Dahinter stecken drei Ideen:
+
+- **Die Energie hält Schritt.** Minen ohne Energie arbeiten langsam. Sobald sie knapp wird, baue dein <solar_plant> um eine Stufe aus.
+- **Metall vor Kristall.** Fast alles kostet am Anfang mehr Metall als Kristall.
+- **Rechtzeitig Deuterium.** Du beginnst ohne, und das Labor, die <robotics_factory> und jeder Flug brauchen es.
+
+! Ein wartender Auftrag wird bezahlt, wenn er an der Reihe ist. Kannst du ihn dann nicht bezahlen, verschwindet er aus der Liste. Reihe vor einer langen Pause nur ein, was du dir dann auch leisten kannst.
+
+## #leave Bevor du gehst
+1. Stell den längsten Auftrag ans Ende, damit immer etwas gebaut wird.
+2. Sieh nach den Lagern. Ist eines voll, verdienst du dafür nichts mehr.
+3. Gib aus, was du kannst. Was nicht da ist, kann niemand stehlen.
+4. Später, wenn du Schiffe hast: Schick sie auf einen Flug, der dauert, bis du zurück bist.
+
+## #next Was danach kommt
+- Eine <robotics_factory>, <combustion_drive>, eine <shipyard> und dann ein <small_cargo> oder zwei, um Waren zu bewegen. Spare dafür Deuterium.
+- <espionage_technology> und eine <espionage_probe>, um nachzusehen, bevor du losfliegst. Siehe [Spionage](espionage).
+- <astrophysics>, für [Expeditionen](expeditions) und einen zweiten Planeten. Siehe [Kolonien](colonies).
+- Eine [Allianz](alliances). Spieler, die einander helfen, wachsen schneller und werden seltener angegriffen.

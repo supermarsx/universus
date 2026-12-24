@@ -1,0 +1,32 @@
+# Account and safety
+> Email, password, two-step login, other ways to log in, and what to do if somebody got in.
+
+## #email Confirm your email address
+After you register we send you a link. It works for {verify_hours} hours; you can ask for a new one under [<page.account.email>](/account/email). Until you confirm the address you can play, but not write, trade or buy. After {verify_days} days you have to confirm it to go on.
+
+If you change the address, the old one gets a message. With the link in it you can undo the change for {undo_days} days.
+
+## #password A good password
+Use one that you use nowhere else. A long one is better than a complicated one, and a password manager remembers it for you. If you forget it, <page.forgot-password> on the login page sends you a link. It works only for a short time (in hours: {reset_hours}).
+
+## #two-step Two-step login
+With it, somebody who knows your password still cannot get in.
+
+1. Open [<page.account.2fa>](/account/2fa), enter your password and press <account.two_step.start>.
+2. Scan the picture with an authenticator app on your phone.
+3. Enter the code that the app shows, and press <account.two_step.turn_on>.
+4. Keep the {backup_codes} backup codes in a safe place. Each works once, for the day you lose your phone.
+
+## #providers Logging in with another site
+If the operator offers it, you can log in with an account you have elsewhere. Under [<page.account.security>](/account/security) you link it or remove it again. The last way to log in cannot be removed.
+
+## #sessions Where you are logged in
+[<page.account.security>](/account/security) lists your devices. You can be logged in on {sessions} at the same time; one more logs out the oldest.
+
+## #stolen If somebody got in
+1. Change your [password](/account/password). That logs out all other devices.
+2. Look at the list of devices and at your email address.
+3. Turn on two-step login.
+4. End [assistants and apps](/account/assistants) that you do not know.
+
+! Use only the address you know, and check it before you enter your password. Staff never ask for your password or a code.

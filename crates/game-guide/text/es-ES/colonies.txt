@@ -1,0 +1,35 @@
+# Colonias y campos
+> Cuántos planetas puedes tener, dónde instalarte y cómo abandonar un planeta.
+
+Tener más planetas es la mejor forma de crecer. Cada uno tiene sus propias minas, su cola y su astillero.
+
+## #number Cuántos
+El número depende de la <astrophysics>. Cada dos niveles tienes derecho a un planeta más.
+
+@colonies
+
+## #found Fundar una colonia
+1. Construye una <colony_ship>.
+2. Busca una posición libre en la [galaxia](/galaxy) y elige <mission.colonize>.
+3. Carga algunos recursos. El planeta nuevo empieza vacío, y se descargan allí.
+
+La <colony_ship> se consume. Las demás naves de la flota vuelven. Si alguien se te ha adelantado, o si ya tienes todos los planetas que puedes tener, regresa todo y te avisamos.
+
+## #positions Dónde instalarte
+Un universo tiene {galaxies} galaxias con {systems} sistemas cada una, y {positions} posiciones por sistema. La posición uno es la más cercana al sol.
+
+@positions
+
+- Las posiciones centrales son las que tienen más campos. Ahí están los planetas grandes.
+- Cerca del sol, un <solar_satellite> da más energía que en ningún otro sitio.
+- Lejos del sol hace frío, y eso es bueno para el deuterio.
+
+La temperatura de la tabla es la máxima del planeta. El valor exacto dentro del margen lo decide la propia posición, no el momento en que llegas. Los [campos](buildings#fields) deciden cuánto puedes construir.
+
+## #new Los primeros días de una colonia
+Una colonia nueva necesita lo mismo que tu planeta natal al principio: energía y después minas. Llévale metal y cristal con la misión <mission.transport>, para que no tenga que esperar. Una <robotics_factory> compensa enseguida.
+
+## #name Cambiar de nombre y abandonar
+Las dos cosas están en la página [<page.overview>](/overview). Un nombre tiene hasta {name_length} caracteres.
+
+Con <gameplay.abandon.open> dejas una colonia para siempre, con todo lo que hay en ella. Necesitas tu contraseña. No es posible con tu planeta natal, ni mientras haya flotas, intercambios o investigaciones que dependan de la colonia. Después puedes fundar otra en su lugar al momento.

@@ -264,6 +264,7 @@ dependencies = [
  "adapter-provider-payments",
  "axum 0.6.20",
  "flate2",
+ "game-guide",
  "platform-auth",
  "platform-observability",
  "platform-testkit",
@@ -606,6 +607,7 @@ dependencies = [
  "app-admin-web",
  "axum 0.6.20",
  "game-economy",
+ "game-guide",
  "hyper 0.14.32",
  "platform-auth",
  "platform-observability",
@@ -1866,6 +1868,22 @@ name = "game-galaxy"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "game-guide"
+version = "0.1.0"
+dependencies = [
+ "game-acs",
+ "game-alliance",
+ "game-combat",
+ "game-economy",
+ "game-espionage",
+ "game-fleet",
+ "game-leaderboard",
+ "game-messaging",
+ "game-moon",
+ "serde_json",
 ]
 
 [[package]]
@@ -3300,6 +3318,7 @@ dependencies = [
  "game-espionage",
  "game-fleet",
  "game-galaxy",
+ "game-guide",
  "game-leaderboard",
  "game-marketplace",
  "game-messaging",

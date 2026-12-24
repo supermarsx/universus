@@ -1,0 +1,26 @@
+# Mercado y entregas
+> Cambiar recursos con otros jugadores, cuánto cuesta y cómo viajan las mercancías.
+
+En el [<page.marketplace>](/marketplace) cambias un recurso por otro. Nada sale de la nada: las naves llevan las mercancías en los dos sentidos.
+
+## #sell Hacer una oferta
+1. Elige <social.market.sell>, la colonia, lo que ofreces y lo que quieres.
+2. Elige las naves de carga que lo llevan.
+3. Lee <social.market.costs> y después pulsa <social.market.offer>.
+
+Las mercancías, las naves, su combustible y la comisión quedan reservados hasta que alguien acepte. Mientras tanto no puedes usarlos. Si nadie acepta en {market_hours} horas, o si retiras la oferta, lo recuperas todo.
+
+## #buy Aceptar una oferta
+Pulsa <social.market.accept>. Necesitas las mercancías que quiere el vendedor, naves de carga y un espacio de flota libre. Entonces salen las dos entregas a la vez. Lo que llega se puede usar al momento, aunque la otra entrega siga en camino.
+
+## #price Precios y comisión
+- El precio habitual es tres de metal por dos de cristal por uno de deuterio. Una oferta puede, como máximo, multiplicar o dividir ese precio por {market_factor}.
+- El vendedor paga además una comisión del {market_fee} de las mercancías. Solo se cobra si el intercambio se lleva a cabo.
+
+## #rules Conviene saber
+- Las naves que llevan un intercambio no se pueden atacar ni hacer regresar. Vuelven vacías.
+- Puedes tener {market_open} ofertas abiertas y hacer {market_per_hour} por hora.
+- Necesitas una dirección de correo confirmada.
+- No puedes comerciar durante tus vacaciones ni con alguien a quien hayas bloqueado.
+
+! Cambia solo a un precio justo para los dos. Los intercambios que siempre favorecen a la misma parte se revisan. Consulta [Juego limpio](fair-play).

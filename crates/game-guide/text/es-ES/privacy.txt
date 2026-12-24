@@ -1,0 +1,26 @@
+# Tus datos
+> Obtener una copia de tus datos, rectificarlos, limitarlos y suprimirlos, y cuánto tiempo se conservan.
+
+Todo está en la página [<page.account.privacy>](/account/privacy). La página también indica qué datos guarda el juego, por qué y durante cuánto tiempo. Esa lista sale del propio programa, así que está completa para tu universo.
+
+## #copy Una copia de tus datos
+Pulsa <account.privacy.export_do>. Reunimos en un archivo todo lo que tenemos sobre ti. Cuando está listo, puedes descargarlo durante {export_days} días. Por seguridad, cada enlace funciona solo {export_minutes} minutos, y tienes que confirmar que eres tú.
+
+## #correct Rectificar
+Si algo está mal, dilo en <account.privacy.correct>. Alguien del equipo comprueba antes el cambio y, si lo rechaza, te da un motivo.
+
+## #restrict Limitar
+Con <account.privacy.restrict_do> conservamos tus datos, pero dejamos de usarlos. No puedes jugar hasta que levantes la limitación, lo que puedes hacer en la misma página.
+
+## #erase Suprimir tu cuenta
+Con <account.privacy.erase_do>, tu cuenta y lo que le pertenece se borran para siempre.
+
+- Primero hay un plazo de espera de {erasure_days} días. Hasta que termine puedes cambiar de idea en la misma página.
+- Después, el equipo lo aprueba y se borran los datos.
+- Los mensajes que has enviado se quedan con quienes los recibieron, como de un jugador eliminado.
+- La ley obliga a conservar algunas cosas más tiempo, como los registros de pagos. La página dice cuáles.
+
+! Si solo necesitas un descanso, te bastan las vacaciones. Una cuenta suprimida no se puede recuperar.
+
+## #choices Qué puedes elegir
+En la misma página decides sobre las estadísticas, la publicidad de otras empresas y qué mensajes podemos enviarte. El juego es el mismo elijas lo que elijas.

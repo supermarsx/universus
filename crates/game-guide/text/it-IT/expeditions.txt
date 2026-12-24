@@ -1,0 +1,25 @@
+# Spedizioni
+> Voli verso l’ignoto, oltre l’ultimo pianeta di un sistema.
+
+La posizione {expedition_position} di ogni sistema è spazio profondo. Una flotta che ci va può trovare qualcosa, o perdere qualcosa.
+
+## #how Come inviarne una
+1. Ricerca l’<astrophysics>. Per cominciare basta il livello uno.
+2. Apri la [galassia](/galaxy), scegli un sistema e premi «<gameplay.galaxy.send_expedition>».
+3. Scegli le navi e la velocità, poi premi «<gameplay.fleet.send>».
+
+Più alto è il livello di <astrophysics>, più spedizioni possono essere in viaggio contemporaneamente. La [tabella delle colonie](colonies#number) mostra quante.
+
+## #find Che cosa può succedere
+@expeditions
+
+- **Metallo**: ne trovi quanto ne entra nello spazio di carico libero, e mai più di {expedition_find}. Porta navi cargo e lasciale vuote.
+- **Materia Oscura**: se ne trova poca, al massimo {expedition_dark_matter} alla volta.
+- **Una perdita**: ti costa un quarto delle navi di un solo tipo, almeno una.
+
+Là fuori nessuno ti attacca, e la flotta torna da sola. Il risultato è nei dettagli del volo, nella pagina [<page.fleet>](/fleet).
+
+## #tips Buono a sapersi
+- Le navi tornano indietro appena hanno finito di esplorare. Se devono restare fuori più a lungo, scegli una velocità più bassa. Le probabilità non cambiano.
+- Non mandare navi di cui non puoi fare a meno.
+- Un sistema vicino va bene quanto uno lontano.

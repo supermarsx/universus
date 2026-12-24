@@ -1,0 +1,41 @@
+# Monde, Phalanx und Sprungtor
+> Wie du einen Mond bekommst, was du dort bauen kannst und wie du ihn verlieren kannst.
+
+Ein Mond verdient nichts. Trotzdem ist er viel wert: Er kann Flotten beobachten, Schiffe in einem Augenblick versetzen und deine eigenen Flüge verbergen. Deine findest du unter [<page.moons>](/moons).
+
+## #get So bekommst du einen
+Ein Mond kann entstehen, wenn ein großer Kampf über deinem Planeten viele Trümmer hinterlässt. Je {moon_unit} Metall und Kristall in den Trümmern dieses Kampfes bringen ein Prozent Chance, bis zu {moon_most}. Ein Kampf mit {moon_debris_for_most} Trümmern oder mehr hat also die beste Chance, die es gibt.
+
+@moon_chance
+
+Ältere Trümmer am selben Ort zählen nicht mit. Ein Planet hat höchstens einen Mond, und der belegt keinen deiner Plätze für Kolonien.
+
+## #build Bauen auf dem Mond
+Ein Mond beginnt mit einem einzigen Baufeld, fang also mit der <lunar_base> an. Jede Stufe bringt {lunar_base_fields} Baufelder und belegt selbst eines. Ihre höchste Stufe ist {lunar_base_most}. Rohstoffe musst du einfliegen.
+
+Auf einen Mond passen auch eine <robotics_factory>, eine <nanite_factory>, eine <shipyard>, eine <sensor_phalanx> und ein <jump_gate>. Raketen und Solarsatelliten können dort nicht gebaut werden.
+
+## #phalanx Die Phalanx
+Eine <sensor_phalanx> zeigt die Flotten, die zu einem Planeten in der Nähe und von dort weg fliegen, mit Mission und Zeiten, aber ohne die Schiffe.
+
+@phalanx
+
+- Die Reichweite gilt nach beiden Seiten, in derselben Galaxie. Stufe eins sieht nur das eigene System.
+- Ein Scan kostet {scan_cost} Deuterium, und das muss auf dem Mond liegen. Danach ruht die Phalanx {scan_pause}.
+- Sie sieht nur Flüge zwischen zwei Planeten. Was auf einem Mond startet oder landet, bleibt verborgen.
+- Der andere Spieler erfährt nichts davon.
+
+Deshalb lassen vorsichtige Spieler ihre Flotten von Monden starten.
+
+## #gate Das Sprungtor
+Zwei deiner Monde, die beide ein <jump_gate> haben, können Schiffe sofort und ohne Treibstoff austauschen. Rohstoffe bleiben zurück. Nach einem Sprung ruhen beide Tore {gate_pause}.
+
+## #destroy Einen Mond zerstören
+Eine <deathstar> kann einen Mond zerbrechen, mit der Mission <mission.destroy>. Zuerst muss sie den Kampf gegen alles gewinnen, was den Mond verteidigt. Dann folgt der Versuch. Schlägt er fehl, kann jede <deathstar> verloren gehen.
+
+@moon_destruction
+
+- Der Flug dauert mindestens {destroy_flight} in eine Richtung.
+- Bei demselben Mond kannst du es nur einmal in {destroy_pause} versuchen.
+- Mit dem Mond verschwinden seine Gebäude, Schiffe, Verteidigungsanlagen und Rohstoffe. Dem Planeten darunter passiert nichts.
+- Flotten, die zum Mond zurückkehren wollten, landen auf dem Planeten.

@@ -1,0 +1,50 @@
+# Battles
+> How a battle is fought, round by round, with an example, and what is left afterwards.
+
+A battle begins when an attack arrives. Nobody has to be online, and nobody can step in any more. What counts is what is there at that moment. If nothing defends the planet, the attacker wins at once.
+
+## #round One round
+1. Every unit fires once at an enemy chosen by chance. Both sides fire at the same time, so what is destroyed in a round has still fired in it.
+2. The shield takes the shot first. What it cannot hold damages the hull.
+3. A shot that is weaker than a hundredth of the shield bounces off. That is why very small ships do nothing against very large ones.
+4. When a hull is badly damaged it can explode. The more damage, the more likely.
+5. Then all shields are full again. Damage to the hull stays until the end.
+
+There are at most {rounds} rounds. The battle ends earlier when one side has nothing left. After it, whatever survived is whole again.
+
+## #rapid-fire Rapid fire
+Some units are good against others: after hitting them they may fire again, and again. A <cruiser> has {cruiser_shots} against a <light_fighter>. After each hit it fires once more with a chance of {cruiser_again}, which makes about {cruiser_shots} shots a round.
+
+@rapid_fire
+
+## #example An example
+An attacker sends twelve cruisers and four large cargo ships to a planet with sixty light fighters, twenty rocket launchers and ten light lasers. Both have level three in all three combat technologies. The game fights this battle like that:
+
+@battle
+
+Rounds fought: {example_rounds}. This is what is left:
+
+@battle_losses
+
+The attacker wins because the <cruiser> has rapid fire against both of the units that the defender has most of. The numbers on paper were on the side of the defender.
+
+Chance plays a part, so the same battle can end a little differently.
+
+## #loot Loot
+Only an attacker who wins takes something: at most {loot} of each resource on the planet, and never more than the surviving ships can carry. In the example that is {example_metal} metal, {example_crystal} crystal and {example_deuterium} deuterium.
+
+So take cargo ships with you, and keep them out of harm by bringing enough warships.
+
+## #debris Debris
+Of each destroyed ship, {debris} of the metal and crystal stay as a debris field. Defenses leave nothing. In the example {example_debris_metal} metal and {example_debris_crystal} crystal float in space. Ships of the kind <recycler> collect it with the mission <mission.harvest>; here it takes {example_recyclers}. Anybody can do it, so be quick.
+
+A very large debris field can become a [moon](moons).
+
+## #draw A draw
+If both sides still have units after the last round, or if both lose everything at the same time, it is a draw. Nobody takes loot, the debris stays, and the attacker flies home with what is left.
+
+## #simulator Try it first
+The [<page.simulator>](/simulator) fights a battle without risk, with the real rules of your universe. Fill in your ships and what your [probes](espionage) have seen, and press <gameplay.simulator.fight>. Do it several times: if you win only sometimes, you do not have enough. A side can have up to {simulator_fleets} fleets and {simulator_units} units.
+
+## #report The report
+Everybody who took part finds a report under [<page.reports>](/reports). You can replay it round by round, and share it with your alliance.

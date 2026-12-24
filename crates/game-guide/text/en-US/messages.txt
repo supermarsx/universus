@@ -1,0 +1,30 @@
+# Messages, chat and blocking
+> Writing to others, the chat channels, and what to do when somebody is unpleasant.
+
+You can read everything from the start. To write you need a [confirmed email address](account#email).
+
+## #messages Messages
+On the page [<page.messages>](/messages) you write to one player. A message can have {message_length} characters, and you can send {messages_per_minute} in a minute. If you delete a message, it is gone for you, not for the other player.
+
+## #chat Chat
+The [<page.chat>](/chat) has channels:
+
+- <social.chat.channel_global>, <social.chat.channel_trade> and <social.chat.channel_help> can be read by all players of your universe. A line has up to {chat_length} characters.
+- <social.chat.channel_alliance> is only for your alliance, with up to {chat_alliance_length} characters.
+
+Between two lines you wait a moment: {chat_pause} seconds in <social.chat.channel_global>, {chat_long_pause} in <social.chat.channel_trade> and <social.chat.channel_help>. Some words are not accepted.
+
+## #block Blocking
+With <social.block.open> you no longer see what a player writes. You choose whether that counts for the chat, for messages or for both. The player is not told. If you block both, trades, gifts and invitations between you stop too. A block does not stop attacks, and circulars of your alliance still reach you. You can block up to {blocked_players} players.
+
+## #report Reporting
+With <social.report.open> you send a message, a line in the chat, a name or the text of an alliance to the moderators. Choose a reason and add a note if it helps.
+
+- The other player is not told who reported.
+- Moderators cannot read your private messages. They see only what was reported, with up to {report_messages} earlier messages of the same conversation.
+- You are told when it has been decided.
+
+Report what breaks the [rules](fair-play), not what is only annoying. Being attacked is part of the game.
+
+## #safe Stay safe
+Never tell anybody your password or a code, not even somebody who says they are staff. Staff never ask for it. Do not give strangers your real name, address or phone number.

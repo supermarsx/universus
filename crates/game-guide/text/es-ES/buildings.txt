@@ -1,0 +1,33 @@
+# Edificios
+> Qué hace y cuánto cuesta cada edificio, cómo funciona la cola y qué son los campos.
+
+Construyes en la página [<page.buildings>](/buildings). De cada edificio hay uno por planeta, y sube de nivel en nivel.
+
+## #list Qué hacen
+@buildings
+
+Los tres últimos solo existen en las [lunas](moons).
+
+## #costs Cuánto cuestan
+La tabla muestra el nivel uno. En la mayoría de los edificios, cada nivel cuesta entre una vez y media y el doble que el anterior. El juego siempre muestra el precio del siguiente nivel. Si el precio incluye energía, tienes que disponer de ella, pero no se gasta.
+
+@building_costs
+
+## #queue La cola
+- En un planeta se construye un edificio cada vez. Una luna tiene su propia cola.
+- En la lista caben hasta {building_queue} órdenes, contando la que está en curso.
+- La orden en curso se paga al momento. Una que espera se paga cuando empieza. Si entonces falta algo, se elimina, no cuesta nada y te avisamos.
+- Puedes detener una orden en curso y recuperarlo todo. Los niveles superiores del mismo edificio que esperan detrás también se eliminan.
+- Mientras se amplía el <shipyard> o el <research_lab>, no acepta órdenes. Mientras trabaja, no se puede ampliar.
+
+## #time Cuánto tarda
+El tiempo depende del metal y el cristal que cuesta. Cada nivel de la <robotics_factory> acelera la construcción, y cada nivel de la <nanite_factory> reduce el tiempo a la mitad. Las dos funcionan también en la luna en la que estén, pero solo allí.
+
+## #fields Los campos
+Cada nivel de cada edificio ocupa un campo. Tu planeta natal tiene {home_fields}. Los que tiene una colonia dependen de su [posición](colonies#positions). Cuando están todos ocupados, solo ayuda un <terraformer>: cada nivel añade {fields_per_terraformer} campos y ocupa uno de ellos.
+
+! Piénsalo bien antes de llenar un planeta. Un edificio no se puede derribar.
+
+## #dock Dos que se pasan por alto
+- El <space_dock> salva parte de las naves que pierdes cuando te atacan en casa: el {dock_base} por ciento, y un poco más con cada nivel, hasta el {dock_most} por ciento. Recógelas en la página [<page.overview>](/overview) antes de que pasen {dock_hours} horas.
+- El <missile_silo> guarda [misiles](defences#missiles), con {silo_slots} espacios por nivel.

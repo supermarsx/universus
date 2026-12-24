@@ -1,0 +1,29 @@
+# Le parole del gioco
+> Tutti i termini del gioco in un solo posto, dalla A alla Z.
+
+- **Alleanza**: giocatori che si aiutano e non si attaccano tra loro. Vedi [Alleanze](alliances).
+- **Attacco congiunto**: più giocatori attaccano nello stesso momento. Vedi [Combattere insieme](joint-attacks).
+- **Bot**: un giocatore gestito dal computer. Segue le stesse regole e ha un contrassegno dopo il nome.
+- **Bottino**: ciò che porta via un attaccante che vince.
+- **Campo**: lo spazio per un livello di un edificio. Vedi [Campi](buildings#fields).
+- **Campo di detriti**: metallo e cristallo rimasti dalle navi distrutte. Vedi [Detriti](battles#debris).
+- **Coda**: ordini che vengono eseguiti uno dopo l’altro.
+- **Colonia**: ogni tuo pianeta dopo il primo. Vedi [Colonie](colonies).
+- **Coordinate**: l’indirizzo di un pianeta: galassia, sistema, posizione.
+- **Energia**: ciò che serve alle miniere per lavorare. È un bilancio e non si può accumulare. Vedi [Energia](resources#energy).
+- **Falange**: un edificio su una luna che mostra le flotte. Vedi [Lune](moons#phalanx).
+- **Flotta**: navi che volano insieme.
+- **Fuoco rapido**: la possibilità di sparare ancora dopo un colpo a segno. Vedi [Fuoco rapido](battles#rapid-fire).
+- **Materia Oscura**: la valuta speciale del negozio. Vedi [Materia Oscura](dark-matter).
+- **Protezione**: la regola che tiene lontani tra loro i giocatori forti e quelli deboli. Vedi [Protezione](protection).
+- **Punti**: ciò che hai costruito, contato in risorse. Vedi [Punti](rankings#points).
+- **Scafo**: quanto può sopportare un’unità prima di essere distrutta.
+- **Scudo**: prende i primi danni e torna pieno a ogni round.
+- **Sistema**: un sole con i suoi pianeti.
+- **Sonda**: una nave minuscola che spia.
+- **Spazio di carico**: il posto per le merci in una nave. Anche il carburante ne occupa una parte.
+- **Spazio profondo**: il luogo oltre l’ultimo pianeta, dove vanno le [spedizioni](expeditions).
+- **Token**: un testo segreto che permette a un [assistente](assistants) di entrare nel tuo gioco.
+- **Universo**: un mondo a sé. Nulla passa da uno all’altro.
+- **Vacanza**: il tuo impero riposa e nessuno può fargli del male. Vedi [Vacanza](vacation).
+- **Velocità di un universo**: quanto va veloce ogni cosa. In un universo a velocità due le miniere producono il doppio e tutto richiede metà del tempo.

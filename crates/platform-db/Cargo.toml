@@ -41,6 +41,7 @@ zeroize = "1.8"
 
 [dev-dependencies]
 adapter-provider-payments = { path = "../adapter-provider-payments", features = ["fakes"] }
+game-guide = { path = "../game-guide" }
 tokio = { workspace = true }
 platform-testkit = { path = "../platform-testkit" }
 tracing-subscriber = { workspace = true }

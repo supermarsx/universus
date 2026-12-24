@@ -1,0 +1,33 @@
+# Spionaggio
+> Come osservare un altro pianeta, quanto riesci a vedere e di che cosa si accorge l’altro giocatore.
+
+Guarda prima di attaccare. Una sonda non costa quasi nulla, una flotta perduta costa molto.
+
+## #how Come spiare
+1. Costruisci una <espionage_probe>. Serve il <shipyard> al livello {shipyard_for_probe}.
+2. Apri la [galassia](/galaxy), trova il giocatore e scegli la missione «<mission.espionage>».
+3. Leggi il risultato in [<page.reports>](/reports), «<gameplay.reports.spying>».
+
+## #detail Che cosa vedi
+Le risorse le vedi sempre. Tutto il resto dipende dalla tua <espionage_technology>, da quella dell’altro giocatore e dal numero di sonde. Il gioco fa questo calcolo: il tuo livello per la radice quadrata del numero di sonde, meno il livello dell’altro.
+
+@spy_detail
+
+Le tre colonne a destra dicono quante sonde ti servono: con il livello sei contro sei, con quattro contro sei e con otto contro sei. La ricerca conta più del numero.
+
+Ciò che le sonde non hanno visto è indicato come non visto. Non vuol dire che non ci sia nulla.
+
+## #risk Farsi scoprire
+L’altro giocatore viene sempre a sapere che c’è stata una spia e da quale pianeta è partita, ma non che cosa hai visto. Le tue sonde possono anche essere abbattute. In quel caso non ricevi nessun rapporto.
+
+@spy_risk
+
+Le colonne si riferiscono agli stessi tre casi. Più sonde vedono di più, ma vengono abbattute più spesso. Comincia con poche e mandane altre solo se manca qualcosa.
+
+## #limits Limiti
+- Al massimo {spy_per_minute} voli di spionaggio in un minuto.
+- Al massimo {spy_per_target} al giorno contro lo stesso giocatore, contando insieme tutti i suoi pianeti e le sue lune.
+
+## #protect Contro le spie
+- Non restare indietro con la <espionage_technology>. Così gli altri vedono di meno e perdono più sonde.
+- Se qualcuno ti spia, può seguire un attacco. Svuota il pianeta o sposta le navi.

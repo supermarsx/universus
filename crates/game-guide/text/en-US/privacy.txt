@@ -1,0 +1,26 @@
+# Your data
+> Getting a copy, correcting, restricting and erasing your data, and how long it is kept.
+
+Everything is on the page [<page.account.privacy>](/account/privacy). The page also lists which data the game keeps, why, and for how long. That list comes from the program itself, so it is complete for your universe.
+
+## #copy A copy of your data
+Press <account.privacy.export_do>. We put everything we hold about you into a file. When it is ready you can download it for {export_days} days. For safety each link works for {export_minutes} minutes only, and you confirm that it is you.
+
+## #correct Correcting
+If something is wrong, say so under <account.privacy.correct>. Somebody of the staff checks the change first and gives a reason if it is refused.
+
+## #restrict Restricting
+With <account.privacy.restrict_do> we keep your data but no longer use it. You cannot play until you lift the restriction, which you can do on the same page.
+
+## #erase Erasing your account
+With <account.privacy.erase_do> your account and what belongs to it are deleted for good.
+
+- First there is a waiting time of {erasure_days} days. Until it ends you can change your mind on the same page.
+- Then the staff approve it and the data is deleted.
+- Messages you sent stay with those who received them, as from a deleted player.
+- Some things have to be kept for longer by law, such as records of payments. The page names them.
+
+! Vacation is enough if you only need a break. An erased account cannot be brought back.
+
+## #choices What you can choose
+On the same page you decide about statistics, ads of other companies, and which messages we may send you. The game stays the same whatever you choose.

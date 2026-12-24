@@ -1,0 +1,41 @@
+# Lune, falange e portale di balzo
+> Come si ottiene una luna, che cosa ci puoi costruire e come puoi perderla.
+
+Una luna non produce nulla. Vale comunque molto: può sorvegliare le flotte, spostare navi all’istante e nascondere i tuoi voli. Trovi le tue in [<page.moons>](/moons).
+
+## #get Come ottenerne una
+Una luna può formarsi quando una grande battaglia sopra il tuo pianeta lascia molti detriti. Per ogni {moon_unit} di metallo e cristallo nei detriti di quella battaglia la probabilità sale di un punto percentuale, fino a {moon_most}. Quindi una battaglia con almeno {moon_debris_for_most} di detriti offre la probabilità massima.
+
+@moon_chance
+
+I detriti che erano già lì non contano. Un pianeta può avere al massimo una luna, che non occupa nessuno dei tuoi posti per le colonie.
+
+## #build Costruire su una luna
+Una luna parte con un solo campo, quindi comincia con la <lunar_base>. Ogni livello aggiunge {lunar_base_fields} campi e ne occupa uno. Il livello massimo è {lunar_base_most}. Le risorse vanno portate con le navi.
+
+Su una luna puoi costruire anche una <robotics_factory>, una <nanite_factory>, un <shipyard>, una <sensor_phalanx> e un <jump_gate>. Missili e satelliti solari non si possono costruire lì.
+
+## #phalanx La falange
+Una <sensor_phalanx> mostra le flotte che volano da e verso un pianeta vicino, con missione e orari, ma non le navi.
+
+@phalanx
+
+- La portata si conta in entrambe le direzioni, nella stessa galassia. Il livello uno vede solo il proprio sistema.
+- Una scansione costa {scan_cost} di deuterio, che deve trovarsi sulla luna. Poi la falange si ferma per {scan_pause}.
+- Vede solo i voli tra due pianeti. Ciò che parte da una luna o ci atterra resta nascosto.
+- L’altro giocatore non viene avvisato.
+
+Ecco perché i giocatori prudenti fanno partire le flotte dalle lune.
+
+## #gate Il portale di balzo
+Due tue lune che hanno entrambe un <jump_gate> possono scambiarsi navi all’istante e senza carburante. Le risorse restano indietro. Dopo un balzo entrambi i portali si fermano per {gate_pause}.
+
+## #destroy Distruggere una luna
+Una <deathstar> può frantumare una luna, con la missione «<mission.destroy>». Prima deve vincere la battaglia contro ciò che difende la luna. Poi si fa il tentativo. Se fallisce, ogni <deathstar> può andare perduta.
+
+@moon_destruction
+
+- L’andata dura almeno {destroy_flight}.
+- Puoi tentare con la stessa luna una volta ogni {destroy_pause}.
+- Insieme alla luna spariscono i suoi edifici, le navi, le difese e le risorse. Al pianeta sotto non succede nulla.
+- Le flotte che dovevano tornare sulla luna atterrano sul pianeta.

@@ -1,0 +1,28 @@
+# Investigación
+> Qué aporta cada tecnología, qué necesita y un orden sensato.
+
+Investigas en la página [<page.research>](/research). Lo que aprendes vale al momento para todos tus planetas y flotas.
+
+## #list Qué aporta
+@technologies
+
+## #costs Cuánto cuesta
+La tabla muestra el nivel uno. La mayoría de las tecnologías doblan su precio con cada nivel.
+
+@technology_costs
+
+## #rules Cómo funciona
+- Puedes investigar una sola cosa a la vez, no una en cada planeta.
+- Paga el planeta con el mejor laboratorio. La página dice cuál es.
+- Un <research_lab> de nivel más alto es más rápido y abre más tecnologías.
+- La <intergalactic_research_network> hace que los laboratorios trabajen juntos: cada nivel añade el mejor de los que aún no participan.
+- Puedes detener la investigación y recuperarlo todo.
+
+## #order Un orden sensato
+1. <energy_technology> y <combustion_drive>, para tus primeras naves de carga.
+2. <computer_technology>. Cada nivel te permite enviar una flota más a la vez.
+3. <espionage_technology>, para que tú veas a los demás y ellos vean menos de ti.
+4. <impulse_drive> y después <astrophysics>, para expediciones y colonias.
+5. <weapons_technology>, <shielding_technology> y <armour_technology>, cuando luches o te ataquen.
+
+En la página, elige <gameplay.research.tree> para ver qué necesita cada cosa y qué falta todavía.

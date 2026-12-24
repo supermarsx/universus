@@ -1,0 +1,30 @@
+# Mensagens, chat e bloqueios
+> Escrever aos outros, os canais do chat e o que fazer quando alguém é desagradável.
+
+Podes ler tudo desde o início. Para escrever, precisas de um [endereço de e-mail confirmado](account#email).
+
+## #messages Mensagens
+Na página [<page.messages>](/messages) escreves a um jogador. Uma mensagem pode ter {message_length} caracteres, e podes enviar {messages_per_minute} por minuto. Se apagares uma mensagem, ela desaparece para ti, não para o outro jogador.
+
+## #chat Chat
+O [<page.chat>](/chat) tem canais:
+
+- <social.chat.channel_global>, <social.chat.channel_trade> e <social.chat.channel_help> podem ser lidos por todos os jogadores do teu universo. Uma linha tem até {chat_length} caracteres.
+- <social.chat.channel_alliance> é só para a tua aliança, com até {chat_alliance_length} caracteres.
+
+Entre duas linhas esperas um momento: {chat_pause} segundos no canal <social.chat.channel_global>, {chat_long_pause} nos canais <social.chat.channel_trade> e <social.chat.channel_help>. Algumas palavras não são aceites.
+
+## #block Bloquear
+Com <social.block.open> deixas de ver o que um jogador escreve. Escolhes se isso vale para o chat, para as mensagens ou para ambos. O jogador não fica a saber. Se bloqueares ambos, acabam também as trocas, os presentes e os convites entre os dois. Um bloqueio não impede ataques, e as circulares da tua aliança continuam a chegar-te. Podes bloquear até {blocked_players} jogadores.
+
+## #report Denunciar
+Com <social.report.open> envias aos moderadores uma mensagem, uma linha do chat, um nome ou o texto de uma aliança. Escolhe um motivo e junta uma nota, se ajudar.
+
+- O outro jogador não fica a saber quem o denunciou.
+- Os moderadores não podem ler as tuas mensagens privadas. Veem apenas o que foi denunciado, com até {report_messages} mensagens anteriores da mesma conversa.
+- Ficas a saber quando houver uma decisão.
+
+Denuncia o que quebra as [regras](fair-play), não o que só aborrece. Ser alvo de ataques faz parte do jogo.
+
+## #safe Protege-te
+Nunca digas a ninguém a tua palavra-passe nem um código, nem sequer a quem diga ser da equipa. A equipa nunca os pede. Não dês a estranhos o teu nome verdadeiro, a tua morada ou o teu número de telefone.

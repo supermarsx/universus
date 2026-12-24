@@ -1,0 +1,42 @@
+# Primeros pasos
+> Tu primer día: qué construir, en qué orden y qué hacer antes de irte.
+
+Gobiernas un planeta y quieres más. Las minas dan recursos. Con los recursos haces edificios, investigación y naves. Las naves llevan mercancías, encuentran cosas, luchan y colonizan mundos nuevos. El juego sigue mientras no estás, así que basta con unos minutos al día.
+
+## #start Con qué empiezas
+Tu planeta natal tiene {start_metal} de metal, {start_crystal} de cristal y nada de deuterio. Incluso sin minas produce {base_metal} de metal y {base_crystal} de cristal por hora. Tu cuenta empieza además con {start_dark_matter} de [Materia Oscura](dark-matter).
+
+Al principio tienes [protección](protection) contra jugadores mucho más fuertes. Aprovecha ese tiempo para construir, no para ahorrar.
+
+## #screen Dónde está cada cosa
+- [<page.overview>](/overview) muestra lo que está en curso y quién se acerca.
+- En [<page.buildings>](/buildings), [<page.research>](/research) y [<page.shipyard>](/shipyard) gastas los recursos.
+- Desde [<page.fleet>](/fleet) envías naves, y [<page.galaxy>](/galaxy) te muestra a tus vecinos.
+- Tus recursos aparecen arriba en todas las páginas, con lo que produces por hora.
+
+Si tienes varias colonias, también eliges arriba la que quieres ver.
+
+## #first-day Un plan para el primer día
+Hemos probado este orden con las reglas del juego a velocidad normal. Cada paso empieza en cuanto se puede pagar. Tú irás un poco más tarde, porque no vas a estar pendiente cada minuto.
+
+@first_day
+
+Detrás hay tres ideas:
+
+- **La energía va al día.** Sin energía, las minas trabajan despacio. En cuanto empiece a faltar, construye el siguiente nivel de la <solar_plant>.
+- **Metal antes que cristal.** Al principio, casi todo cuesta más metal que cristal.
+- **Deuterio a tiempo.** Empiezas sin nada, y lo necesitan el laboratorio, la <robotics_factory> y todos los vuelos.
+
+! Una orden en espera se paga cuando le llega el turno. Si entonces no puedes pagarla, desaparece de la lista. Antes de una pausa larga, pon en la cola solo lo que vayas a poder pagar.
+
+## #leave Antes de irte
+1. Pon la orden más larga al final, para que siempre se esté construyendo algo.
+2. Mira los almacenes. Si uno está lleno, ya no entra nada más.
+3. Gasta lo que puedas. Lo que no está no te lo pueden robar.
+4. Más adelante, cuando tengas naves, envíalas a un vuelo que dure hasta que vuelvas.
+
+## #next Qué viene después
+- Una <robotics_factory>, el <combustion_drive>, un <shipyard> y después una <small_cargo>, o dos, para mover mercancías. Ahorra deuterio para ello.
+- <espionage_technology> y una <espionage_probe>, para mirar antes de volar. Consulta [Espionaje](espionage).
+- <astrophysics>, para las [expediciones](expeditions) y un segundo planeta. Consulta [Colonias](colonies).
+- Una [alianza](alliances). Los jugadores que se ayudan crecen más rápido y reciben menos ataques.

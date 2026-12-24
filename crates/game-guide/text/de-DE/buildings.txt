@@ -1,0 +1,33 @@
+# Gebäude
+> Was jedes Gebäude tut und kostet, wie die Warteschlange funktioniert und was Baufelder sind.
+
+Gebaut wird auf der Seite [<page.buildings>](/buildings). Jedes Gebäude gibt es auf einem Planeten nur einmal, und es wächst Stufe für Stufe.
+
+## #list Was sie tun
+@buildings
+
+Die letzten drei stehen nur auf [Monden](moons).
+
+## #costs Was sie kosten
+Die Tabelle zeigt Stufe eins. Bei den meisten Gebäuden kostet jede weitere Stufe das Anderthalbfache bis Doppelte der vorigen. Das Spiel zeigt immer den Preis der nächsten Stufe. Steht Energie im Preis, muss sie vorhanden sein, wird aber nicht verbraucht.
+
+@building_costs
+
+## #queue Die Warteschlange
+- Auf einem Planeten wird immer nur ein Gebäude gleichzeitig gebaut. Ein Mond hat seine eigene Warteschlange.
+- In die Liste passen bis zu {building_queue} Aufträge, der laufende mitgezählt.
+- Der laufende Auftrag wird sofort bezahlt. Ein wartender wird bezahlt, wenn er beginnt. Fehlt dann etwas, fällt er weg, kostet nichts, und du bekommst Bescheid.
+- Du kannst einen laufenden Auftrag abbrechen und bekommst alles zurück. Höhere Stufen desselben Gebäudes, die dahinter warten, fallen dann auch weg.
+- Solange eine <shipyard> oder ein <research_lab> ausgebaut wird, sind dort keine Aufträge möglich. Solange dort gearbeitet wird, ist kein Ausbau möglich.
+
+## #time Wie lange es dauert
+Die Zeit ergibt sich aus dem Metall und dem Kristall im Preis. Jede Stufe der <robotics_factory> macht das Bauen schneller, und jede Stufe der <nanite_factory> halbiert die Zeit. Beide wirken auch auf dem Mond, auf dem sie stehen, aber nur dort.
+
+## #fields Baufelder
+Jede Stufe jedes Gebäudes belegt ein Baufeld. Dein Heimatplanet hat {home_fields}. Wie viele eine Kolonie hat, hängt von ihrer [Position](colonies#positions) ab. Sind alle belegt, hilft nur ein <terraformer>: Jede Stufe bringt {fields_per_terraformer} Baufelder und belegt selbst eines davon.
+
+! Überleg gut, bevor du einen Planeten vollbaust. Ein Gebäude lässt sich nicht abreißen.
+
+## #dock Zwei, die man leicht übersieht
+- Das <space_dock> rettet einen Teil der Schiffe, die du verlierst, wenn du zu Hause angegriffen wirst: {dock_base} Prozent und mit jeder Stufe etwas mehr, bis zu {dock_most} Prozent. Hol sie innerhalb von {dock_hours} Stunden auf der Seite [<page.overview>](/overview) ab.
+- Das <missile_silo> lagert [Raketen](defences#missiles), mit {silo_slots} Plätzen pro Stufe.

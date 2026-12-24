@@ -1,0 +1,19 @@
+# Mode vacances
+> Comment mettre votre empire au repos quand vous ne pouvez pas jouer.
+
+Si vous ne pouvez pas jouer pendant quelques jours, prenez des [vacances](/vacation). Personne ne pourra alors vous nuire.
+
+## #what Ce qui se passe
+- Personne ne peut vous attaquer, vous espionner ni vous scanner. Les flottes ennemies déjà en route vers vous font demi-tour à leur arrivée.
+- Vos planètes ne produisent rien et ne consomment rien.
+- Les constructions, les recherches et les ordres du chantier spatial s’arrêtent. À votre retour, ils reprennent avec le temps qu’il leur restait.
+- Vous ne pouvez pas envoyer de flottes, construire, faire de recherches ni d’échanges.
+- Les autres voient dans la galaxie que vous êtes en vacances.
+
+## #start Commencer
+Ouvrez la page [<page.vacation>](/vacation) et cliquez sur « <gameplay.vacation.start> ». C’est impossible tant que vous avez des flottes, des missiles ou des livraisons en route. Attendez qu’ils soient arrivés, ou rappelez vos flottes.
+
+! Les vacances durent au moins {vacation_hours} heures. Vous ne pouvez pas y mettre fin plus tôt : ne les utilisez donc pas pour une seule nuit.
+
+## #end Revenir
+Passé ce délai, cliquez sur « <gameplay.vacation.end> » quand vous voulez. Les vacances ne commencent et ne se terminent jamais toutes seules.

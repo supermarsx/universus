@@ -1,0 +1,25 @@
+# Expediciones
+> Vuelos a lo desconocido, más allá del último planeta de un sistema.
+
+La posición {expedition_position} de cada sistema es espacio profundo. Una flota que va allí puede encontrar algo, o perder algo.
+
+## #how Cómo enviar una
+1. Investiga <astrophysics>. Para empezar basta con el nivel uno.
+2. Abre la [galaxia](/galaxy), elige un sistema y pulsa <gameplay.galaxy.send_expedition>.
+3. Elige las naves y la velocidad, y pulsa <gameplay.fleet.send>.
+
+Cuanta más <astrophysics> tengas, más expediciones puedes tener en camino a la vez. La [tabla de colonias](colonies#number) muestra cuántas.
+
+## #find Qué puede pasar
+@expeditions
+
+- **Metal**: hasta lo que quepa en el espacio de carga libre, y nunca más de {expedition_find}. Lleva naves de carga y déjalas vacías.
+- **Materia Oscura**: aparece en pequeñas cantidades, como máximo {expedition_dark_matter} cada vez.
+- **Una pérdida**: te cuesta la cuarta parte de las naves de uno de tus tipos, y al menos una.
+
+Allí nadie te ataca, y la flota vuelve sola. El resultado está en los detalles del vuelo, en la página [<page.fleet>](/fleet).
+
+## #tips Conviene saber
+- Las naves regresan en cuanto terminan de explorar. Si quieres que estén fuera más tiempo, elige una velocidad más baja. Eso no cambia las probabilidades.
+- No envíes naves de las que no puedas prescindir.
+- Un sistema vecino es tan bueno como uno lejano.

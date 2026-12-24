@@ -1,0 +1,32 @@
+# Compte et sécurité
+> E-mail, mot de passe, connexion en deux étapes, autres moyens de se connecter, et que faire si quelqu’un est entré dans votre compte.
+
+## #email Confirmer votre adresse e-mail
+Après votre inscription, nous vous envoyons un lien. Il fonctionne pendant {verify_hours} heures ; vous pouvez en demander un autre sur la page [<page.account.email>](/account/email). Tant que l’adresse n’est pas confirmée, vous pouvez jouer, mais pas écrire, faire du commerce ni acheter. Au bout de {verify_days} jours, il faut la confirmer pour continuer.
+
+Si vous changez d’adresse, l’ancienne reçoit un message. Le lien qu’il contient permet d’annuler le changement pendant {undo_days} jours.
+
+## #password Un bon mot de passe
+Prenez-en un que vous n’utilisez nulle part ailleurs. Mieux vaut un mot de passe long qu’un mot de passe compliqué, et un gestionnaire de mots de passe le retient pour vous. En cas d’oubli, « <page.forgot-password> » sur la page de connexion vous envoie un lien. Il ne fonctionne que peu de temps (en heures : {reset_hours}).
+
+## #two-step La connexion en deux étapes
+Grâce à elle, même quelqu’un qui connaît votre mot de passe ne peut pas entrer.
+
+1. Ouvrez la page [<page.account.2fa>](/account/2fa), saisissez votre mot de passe et cliquez sur « <account.two_step.start> ».
+2. Scannez l’image avec une application d’authentification sur votre téléphone.
+3. Saisissez le code affiché par l’application, puis cliquez sur « <account.two_step.turn_on> ».
+4. Gardez les {backup_codes} codes de secours en lieu sûr. Chacun sert une seule fois, pour le jour où vous perdez votre téléphone.
+
+## #providers Se connecter avec un autre site
+Si l’exploitant le propose, vous pouvez vous connecter avec un compte que vous avez ailleurs. La page [<page.account.security>](/account/security) permet de l’associer ou de le dissocier. Votre dernier moyen de connexion ne peut pas être retiré.
+
+## #sessions Vos appareils connectés
+La page [<page.account.security>](/account/security) montre la liste de vos appareils. Vous pouvez en connecter {sessions} en même temps ; un de plus, et le plus ancien est déconnecté.
+
+## #stolen Si quelqu’un est entré dans votre compte
+1. Changez de [mot de passe](/account/password). Cela déconnecte tous les autres appareils.
+2. Vérifiez la liste des appareils et votre adresse e-mail.
+3. Activez la connexion en deux étapes.
+4. Révoquez les [assistants et applications](/account/assistants) que vous ne connaissez pas.
+
+! N’utilisez que l’adresse du site que vous connaissez, et vérifiez-la avant de saisir votre mot de passe. L’équipe ne demande jamais votre mot de passe ni un code.

@@ -1,0 +1,26 @@
+# Deine Daten
+> Wie du eine Kopie deiner Daten bekommst, sie berichtigst, einschränkst und löschst und wie lange sie aufbewahrt werden.
+
+Alles steht auf der Seite [<page.account.privacy>](/account/privacy). Dort ist auch aufgeführt, welche Daten das Spiel speichert, warum und wie lange. Diese Liste kommt aus dem Programm selbst und ist deshalb für dein Universum vollständig.
+
+## #copy Eine Kopie deiner Daten
+Drücke auf <account.privacy.export_do>. Wir packen alles, was wir über dich gespeichert haben, in eine Datei. Sobald sie fertig ist, kannst du sie {export_days} Tage lang herunterladen. Zur Sicherheit gilt jeder Link nur {export_minutes} Minuten, und du bestätigst, dass du es wirklich bist.
+
+## #correct Berichtigen
+Wenn etwas falsch ist, sag es unter <account.privacy.correct>. Jemand aus dem Team prüft die Änderung zuerst und nennt einen Grund, falls sie abgelehnt wird.
+
+## #restrict Einschränken
+Mit <account.privacy.restrict_do> bewahren wir deine Daten auf, verwenden sie aber nicht mehr. Du kannst nicht spielen, bis du die Einschränkung aufhebst. Das geht auf derselben Seite.
+
+## #erase Dein Konto löschen
+Mit <account.privacy.erase_do> werden dein Konto und alles, was dazugehört, endgültig gelöscht.
+
+- Zuerst gibt es eine Wartezeit von {erasure_days} Tagen. Bis sie abläuft, kannst du es dir auf derselben Seite anders überlegen.
+- Dann gibt das Team die Löschung frei, und die Daten werden gelöscht.
+- Nachrichten, die du gesendet hast, bleiben bei denen, die sie bekommen haben, als Nachrichten von einem gelöschten Spieler.
+- Einige Dinge müssen wir nach dem Gesetz länger aufbewahren, zum Beispiel Belege über Zahlungen. Die Seite nennt sie.
+
+! Wenn du nur eine Pause brauchst, reicht der Urlaub. Ein gelöschtes Konto lässt sich nicht zurückholen.
+
+## #choices Was du wählen kannst
+Auf derselben Seite entscheidest du über Statistiken, Werbung anderer Unternehmen und darüber, welche Nachrichten wir dir schicken dürfen. Das Spiel bleibt gleich, egal, was du wählst.

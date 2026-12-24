@@ -1,0 +1,28 @@
+# Assistants IA
+> Comment laisser un assistant lire votre partie, et ce qu’il ne pourra jamais faire.
+
+Un assistant IA qui parle le Model Context Protocol (MCP) peut consulter votre partie et répondre à des questions comme « quand atterrit ma prochaine flotte ? ». C’est vous qui décidez de ce qu’il peut voir. Le jeu se joue très bien sans, et n’en a pas à lui.
+
+## #connect En connecter un
+1. Ouvrez la page [<page.account.assistants>](/account/assistants).
+2. Donnez un nom au jeton, cochez ce que l’assistant a le droit de faire et choisissez pour combien de jours : {token_days} au maximum.
+3. Copiez le jeton. Il n’est affiché qu’une seule fois.
+4. Indiquez à votre assistant l’adresse qui figure sur cette page, ainsi que le jeton.
+
+Certains assistants n’ont pas besoin de jeton. Ils ouvrent une page du jeu où vous autorisez ou refusez ce qu’ils demandent. Vous pouvez avoir {tokens} jetons et applications en tout.
+
+## #may Ce qu’il peut faire
+Un assistant ne peut faire que ce que vous avez coché, et seulement ce que l’exploitant permet. Au début, les exploitants ne permettent que la lecture.
+
+Il ne peut jamais acheter quoi que ce soit, dépenser de la Matière noire, écrire dans le chat, commencer des vacances, ni modifier votre compte, votre mot de passe ou vos réglages de confidentialité. Il a les mêmes limites que vous.
+
+## #careful Quelques précautions
+- Ce qu’il lit est transmis à l’entreprise qui l’exploite.
+- Les messages d’autres joueurs peuvent contenir du texte destiné à le tromper. Lisez vous-même avant de suivre ses conseils.
+- Traitez un jeton comme un mot de passe.
+
+## #fair Est-ce permis ?
+Oui. Utiliser un assistant de cette façon n’est pas tricher, et ce qu’il fait porte une marque dans votre historique. En revanche, un programme qui joue sur le site à votre place, c’est de la triche. Voir [Fair-play](fair-play#programs).
+
+## #end Y mettre fin
+Sur la même page, cliquez sur « <account.assistants.revoke> ». Sa prochaine requête échouera. Un nouveau mot de passe met fin à tous les accès.

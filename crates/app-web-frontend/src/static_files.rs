@@ -87,6 +87,10 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     for (tag, script) in i18n::scripts() {
         files.add(&format!("text-{tag}.js"), script.into_bytes());
     }
+    files.add("guide.js", game_guide::site::SCRIPT.as_bytes());
+    for (name, index) in crate::pages::help::indexes() {
+        files.add(&name, index.into_bytes());
+    }
     files
 });
 

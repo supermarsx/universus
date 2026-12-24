@@ -1,0 +1,35 @@
+# Colonie e campi dei pianeti
+> Quanti pianeti puoi avere, dove stabilirti e come abbandonare un pianeta.
+
+Avere più pianeti è il modo migliore per crescere. Ognuno ha le sue miniere, la sua coda e il suo cantiere.
+
+## #number Quanti pianeti
+Il numero dipende dall’<astrophysics>. Ogni due livelli ottieni un pianeta in più.
+
+@colonies
+
+## #found Fondare una colonia
+1. Costruisci una <colony_ship>.
+2. Trova una posizione libera nella [galassia](/galaxy) e scegli la missione «<mission.colonize>».
+3. Carica un po’ di risorse. Il nuovo pianeta parte vuoto, e verranno scaricate lì.
+
+La <colony_ship> si consuma. Le altre navi della flotta tornano indietro. Se qualcuno è arrivato prima di te, o se hai già il massimo di pianeti possibile, torna indietro tutto e ricevi un avviso.
+
+## #positions Dove stabilirsi
+In un universo ci sono {galaxies} galassie con {systems} sistemi ciascuna, e {positions} posizioni per sistema. La posizione uno è quella più vicina al sole.
+
+@positions
+
+- Le posizioni centrali hanno più campi. È lì che si trovano i pianeti grandi.
+- Vicino al sole un <solar_satellite> fornisce più energia.
+- Lontano dal sole fa freddo, e questo è un bene per il deuterio.
+
+La temperatura nella tabella è la massima del pianeta. Quale valore ottieni all’interno dell’intervallo dipende solo dalla posizione, non da quando arrivi. I [campi](buildings#fields) decidono quanto puoi costruire.
+
+## #new I primi giorni di una colonia
+A una nuova colonia serve ciò che è servito al tuo pianeta natale: prima energia, poi miniere. Porta metallo e cristallo con la missione «<mission.transport>», così non deve aspettare. Una <robotics_factory> ripaga presto la spesa.
+
+## #name Rinominare e abbandonare
+Puoi fare entrambe le cose nella pagina [<page.overview>](/overview). Un nome può avere fino a {name_length} caratteri.
+
+Con «<gameplay.abandon.open>» rinunci per sempre a una colonia e a tutto ciò che contiene. Ti serve la password. Non puoi farlo con il tuo pianeta natale, né finché flotte, scambi o ricerche dipendono ancora dalla colonia. Il posto per un’altra colonia si libera subito.

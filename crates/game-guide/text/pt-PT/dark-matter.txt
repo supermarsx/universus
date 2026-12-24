@@ -1,0 +1,28 @@
+# Matéria Negra e a loja
+> O que compra a moeda especial e como a conseguir sem pagar.
+
+A Matéria Negra é uma moeda à parte dos recursos. Pertence à tua conta, não a um planeta, e ninguém a pode roubar.
+
+## #get Como a conseguir
+- Começas com {start_dark_matter}.
+- As [conquistas](rankings#achievements) e as temporadas dão alguma.
+- As [expedições](expeditions) encontram alguma.
+- Onde o operador o permitir, podes comprá-la com dinheiro. Nunca tens de o fazer.
+
+## #use O que compra
+Os preços estão na [<page.shop>](/shop). O operador pode mudá-los.
+
+- **<commerce.category.booster>** tornam algo mais rápido ou mais forte durante algum tempo.
+- **<commerce.category.officer>** ajudam durante alguns dias: mais ordens na fila, mais frotas, mais energia, minas que rendem mais ou investigação mais rápida.
+- **<commerce.category.resource_pack>** levam recursos a uma colónia, cada tipo uma vez por dia.
+- **<commerce.tab.cosmetics>** mudam o aspeto das coisas, nunca a sua força.
+
+Se comprares algo de novo enquanto ainda está ativo, dura mais tempo. Dois potenciadores do mesmo tipo não se somam: conta o mais forte.
+
+## #gifts Presentes e códigos
+Podes oferecer potenciadores e oficiais a outro jogador. Se o presente não for aceite, recebes a tua Matéria Negra de volta. Os códigos introduzem-se na [<page.matrix-shop>](/matrix-shop), onde também encontras a tua coleção e a Matrix. A Matrix é um percurso em que avanças à medida que jogas e que te dá cosméticos.
+
+## #history Para onde foi
+A loja tem uma lista de todos os movimentos do teu saldo. Se algo que pagaste não chegou, procura primeiro lá e depois escreve ao operador.
+
+! Nunca compres Matéria Negra, recursos ou contas a outros jogadores com dinheiro real. É contra as [regras](fair-play) e muitas vezes é uma burla.

@@ -1,0 +1,35 @@
+# Colónias e campos dos planetas
+> Quantos planetas podes ter, onde te deves instalar e como abandonar um planeta.
+
+Ter mais planetas é a melhor forma de crescer. Cada um tem as suas próprias minas, a sua fila e o seu estaleiro.
+
+## #number Quantos
+O número depende da <astrophysics>. De dois em dois níveis, ganhas mais um planeta.
+
+@colonies
+
+## #found Fundar uma colónia
+1. Constrói uma <colony_ship>.
+2. Procura uma posição livre na [galáxia](/galaxy) e escolhe <mission.colonize>.
+3. Carrega alguns recursos. O novo planeta começa vazio, e eles são descarregados lá.
+
+A <colony_ship> gasta-se. As outras naves da frota regressam. Se alguém foi mais rápido, ou se já tens todos os planetas que podes ter, tudo volta para trás e ficas a saber.
+
+## #positions Onde te instalar
+Um universo tem {galaxies} galáxias com {systems} sistemas cada uma, e {positions} posições por sistema. A posição um é a mais próxima do sol.
+
+@positions
+
+- As posições do meio têm mais campos. É lá que estão os planetas grandes.
+- Perto do sol, um <solar_satellite> fornece mais energia.
+- Longe do sol faz frio, o que é bom para o deutério.
+
+A temperatura na tabela é a mais alta do planeta. O valor que te calha dentro do intervalo é decidido pela própria posição, não pelo momento em que chegas. Os [campos](buildings#fields) decidem quanto podes construir.
+
+## #new Os primeiros dias de uma colónia
+Uma colónia nova precisa do mesmo que o teu planeta natal precisou: energia, depois minas. Leva-lhe metal e cristal com a missão <mission.transport>, para não ter de esperar. Uma <robotics_factory> compensa depressa.
+
+## #name Mudar o nome e abandonar
+As duas coisas estão na página [<page.overview>](/overview). Um nome tem até {name_length} caracteres.
+
+Com <gameplay.abandon.open> perdes uma colónia para sempre, com tudo o que lá está. Precisas da tua palavra-passe. Não é possível abandonar o teu planeta natal, nem uma colónia da qual ainda dependam frotas, trocas ou investigação. O lugar para uma colónia fica logo livre outra vez.

@@ -1,0 +1,28 @@
+# Forschung
+> Was jede Technologie bringt, was sie braucht und eine sinnvolle Reihenfolge.
+
+Du forschst auf der Seite [<page.research>](/research). Was du lernst, gilt sofort für alle deine Planeten und Flotten.
+
+## #list Was sie bringt
+@technologies
+
+## #costs Was sie kostet
+Die Tabelle zeigt Stufe eins. Bei den meisten Technologien verdoppelt sich der Preis mit jeder Stufe.
+
+@technology_costs
+
+## #rules So funktioniert sie
+- Du kannst immer nur eine Sache erforschen, nicht eine auf jedem Planeten.
+- Bezahlt wird auf dem Planeten mit dem besten Labor. Die Seite nennt ihn.
+- Ein höheres <research_lab> ist schneller und öffnet mehr Technologien.
+- Ein <intergalactic_research_network> lässt Labore zusammenarbeiten: Mit jeder Stufe kommt das beste dazu, das noch nicht dabei war.
+- Du kannst eine Forschung abbrechen und bekommst alles zurück.
+
+## #order Eine sinnvolle Reihenfolge
+1. <energy_technology> und <combustion_drive>, für deine ersten Frachter.
+2. <computer_technology>. Mit jeder Stufe kannst du eine Flotte mehr gleichzeitig losschicken.
+3. <espionage_technology>, damit du andere siehst und sie weniger von dir.
+4. <impulse_drive> und dann <astrophysics>, für Expeditionen und Kolonien.
+5. <weapons_technology>, <shielding_technology> und <armour_technology>, sobald du kämpfst oder angegriffen wirst.
+
+Wähle auf der Seite <gameplay.research.tree>, um zu sehen, was etwas voraussetzt und was dir noch fehlt.

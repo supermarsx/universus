@@ -1,0 +1,50 @@
+# Battaglie
+> Come si svolge una battaglia, round per round, con un esempio, e che cosa resta alla fine.
+
+Una battaglia comincia quando arriva un attacco. Non serve che qualcuno sia online, e nessuno può più intervenire. Conta ciò che c’è in quel momento. Se niente difende il pianeta, l’attaccante vince subito.
+
+## #round Un round
+1. Ogni unità spara una volta a un nemico scelto a caso. Le due parti sparano nello stesso momento, quindi anche ciò che viene distrutto in un round ha fatto in tempo a sparare.
+2. Il colpo lo prende prima lo scudo. Ciò che lo scudo non regge danneggia lo scafo.
+3. Un colpo più debole di un centesimo dello scudo rimbalza. Per questo le navi molto piccole non fanno nulla a quelle molto grandi.
+4. Uno scafo molto danneggiato può esplodere. Più danni ha, più è probabile.
+5. Poi tutti gli scudi tornano pieni. I danni allo scafo restano fino alla fine.
+
+I round sono al massimo {rounds}. La battaglia finisce prima se a una parte non resta più nulla. Dopo, ciò che è sopravvissuto torna come nuovo.
+
+## #rapid-fire Fuoco rapido
+Alcune unità sono forti contro altre: dopo aver colpito possono sparare ancora, e poi ancora. Un <cruiser> ha un fuoco rapido di {cruiser_shots} contro il <light_fighter>. Dopo ogni colpo a segno può spararne un altro (probabilità: {cruiser_again}), quindi in media spara circa {cruiser_shots} colpi per round.
+
+@rapid_fire
+
+## #example Un esempio
+Un attaccante manda dodici incrociatori e quattro cargo pesanti contro un pianeta con sessanta caccia leggeri, venti lanciarazzi e dieci laser leggeri. Entrambi hanno il livello tre in tutte e tre le tecnologie di combattimento. Ecco come il gioco svolge questa battaglia:
+
+@battle
+
+Round combattuti: {example_rounds}. Ecco che cosa resta:
+
+@battle_losses
+
+L’attaccante vince perché l’<cruiser> ha il fuoco rapido contro le due unità più numerose del difensore. Sulla carta i numeri erano dalla parte del difensore.
+
+Conta anche il caso, quindi la stessa battaglia può finire in modo un po’ diverso.
+
+## #loot Bottino
+Solo un attaccante che vince porta via qualcosa: al massimo {loot} di ogni risorsa presente sul pianeta, e mai più di quanto le navi sopravvissute possono trasportare. Nell’esempio sono {example_metal} di metallo, {example_crystal} di cristallo e {example_deuterium} di deuterio.
+
+Quindi porta con te navi cargo, e proteggile portando abbastanza navi da guerra.
+
+## #debris Detriti
+Una parte del metallo e del cristallo di ogni nave distrutta ({debris}) resta come campo di detriti. Le difese non lasciano nulla. Nell’esempio restano nello spazio {example_debris_metal} di metallo e {example_debris_crystal} di cristallo. Li raccogli con la nave «<recycler>» e la missione «<mission.harvest>»; qui ne servono {example_recyclers}. Può farlo chiunque, quindi sbrigati.
+
+Un campo di detriti molto grande può diventare una [luna](moons).
+
+## #draw Un pareggio
+Se dopo l’ultimo round entrambe le parti hanno ancora unità, o se entrambe perdono tutto nello stesso momento, è un pareggio. Nessuno prende bottino, i detriti restano e l’attaccante torna a casa con ciò che gli rimane.
+
+## #simulator Prima prova
+Il [<page.simulator>](/simulator) svolge una battaglia senza rischi, con le vere regole del tuo universo. Inserisci le tue navi e ciò che hanno visto le tue [sonde](espionage), poi premi «<gameplay.simulator.fight>». Fallo più volte: se vinci solo ogni tanto, non hai abbastanza navi. Ogni parte può avere al massimo {simulator_fleets} flotte; il limite di unità è {simulator_units}.
+
+## #report Il rapporto
+Chi ha partecipato trova un rapporto in [<page.reports>](/reports). Puoi rivederlo round per round e condividerlo con la tua alleanza.

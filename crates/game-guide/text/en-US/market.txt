@@ -1,0 +1,26 @@
+# Market and delivery
+> Swapping resources with other players, what it costs, and how the goods travel.
+
+On the [<page.marketplace>](/marketplace) you swap one resource for another. Nothing appears from nowhere: ships carry the goods in both directions.
+
+## #sell Making an offer
+1. Choose <social.market.sell>, the colony, what you offer and what you want.
+2. Choose the cargo ships that carry it.
+3. Read <social.market.costs>, then press <social.market.offer>.
+
+The goods, the ships, their fuel and the fee are set aside until somebody accepts. You cannot use them meanwhile. If nobody accepts within {market_hours} hours, or if you withdraw the offer, you get all of it back.
+
+## #buy Accepting an offer
+Press <social.market.accept>. You need the goods the seller wants, cargo ships and a free place for a fleet. Then both deliveries leave at once. What arrives can be used at once, even if the other delivery is still on its way.
+
+## #price Prices and fee
+- The usual price is three metal for two crystal for one deuterium. An offer can ask for at most {market_factor} times as much or as little.
+- The seller pays a fee of {market_fee} of the goods on top. It is only taken if a trade comes about.
+
+## #rules Good to know
+- Ships that carry a trade cannot be attacked or called back. They return empty.
+- You can have {market_open} offers open and make {market_per_hour} in an hour.
+- You need a confirmed email address.
+- You cannot trade on vacation, or with somebody you have blocked.
+
+! Only swap at a price that is fair for both. Trades that always favor one side are looked at. See [Fair play](fair-play).

@@ -1,0 +1,28 @@
+# KI-Assistenten
+> Wie ein Assistent dein Spiel lesen kann und was er niemals tun kann.
+
+Ein KI-Assistent, der das Model Context Protocol (MCP) beherrscht, kann sich dein Spiel ansehen und Fragen beantworten wie „Wann landet meine nächste Flotte?“. Du entscheidest, was er sehen darf. Das Spiel braucht keinen und bringt auch keinen eigenen mit.
+
+## #connect Einen Assistenten verbinden
+1. Öffne [<page.account.assistants>](/account/assistants).
+2. Gib dem Token einen Namen, kreuze an, was der Assistent darf, und wähle, für wie viele Tage: höchstens {token_days}.
+3. Kopiere den Token. Er wird nur einmal angezeigt.
+4. Trag die Adresse von dieser Seite und den Token in deinem Assistenten ein.
+
+Manche Assistenten brauchen keinen Token. Sie öffnen eine Seite des Spiels, auf der du erlaubst oder ablehnst, worum sie bitten. Du kannst zusammen {tokens} Token und Apps haben.
+
+## #may Was er kann
+Ein Assistent kann nur, was du angekreuzt hast, und nur, was der Betreiber erlaubt. Am Anfang erlauben Betreiber nur das Lesen.
+
+Er kann nie etwas kaufen, Dunkle Materie ausgeben, chatten, einen Urlaub beginnen oder dein Konto, dein Passwort oder deine Datenschutzeinstellungen ändern. Für ihn gelten dieselben Grenzen wie für dich.
+
+## #careful Sei vorsichtig
+- Was er liest, geht an das Unternehmen, das ihn betreibt.
+- Nachrichten anderer Spieler können Text enthalten, der ihn hereinlegen soll. Lies selbst nach, bevor du seinem Rat folgst.
+- Behandle einen Token wie ein Passwort.
+
+## #fair Ist das erlaubt?
+Ja. Einen Assistenten so zu benutzen ist kein Betrug, und was er tut, wird in deinem Verlauf gekennzeichnet. Ein Programm, das an deiner Stelle auf der Website spielt, ist Betrug. Siehe [Faires Spiel](fair-play#programs).
+
+## #end Den Zugriff beenden
+Drücke auf derselben Seite auf <account.assistants.revoke>. Schon seine nächste Anfrage schlägt fehl. Ein neues Passwort beendet den Zugriff für alle.

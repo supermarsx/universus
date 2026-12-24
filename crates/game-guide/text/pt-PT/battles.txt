@@ -1,0 +1,50 @@
+# Batalhas
+> Como se trava uma batalha, ronda a ronda, com um exemplo, e o que fica depois.
+
+Uma batalha começa quando um ataque chega. Ninguém precisa de estar em linha, e já ninguém pode intervir. Conta o que lá estiver nesse momento. Se nada defender o planeta, o atacante vence de imediato.
+
+## #round Uma ronda
+1. Cada unidade dispara uma vez contra um inimigo escolhido ao acaso. Os dois lados disparam ao mesmo tempo, por isso o que é destruído numa ronda ainda disparou nela.
+2. O escudo é o primeiro a receber o tiro. O que ele não conseguir absorver danifica o casco.
+3. Um tiro mais fraco do que um centésimo do escudo faz ricochete. É por isso que naves muito pequenas não fazem nada às muito grandes.
+4. Quando um casco está muito danificado, pode explodir. Quanto mais danos, mais provável.
+5. Depois, todos os escudos voltam a estar cheios. Os danos no casco mantêm-se até ao fim.
+
+Há, no máximo, {rounds} rondas. A batalha acaba mais cedo quando um dos lados fica sem nada. No fim, tudo o que sobreviveu volta a estar inteiro.
+
+## #rapid-fire Fogo rápido
+Algumas unidades são boas contra outras: depois de lhes acertarem, podem disparar de novo, e outra vez ainda. O <cruiser> tem fogo rápido {cruiser_shots} contra o <light_fighter>. Depois de cada tiro certeiro, dispara mais uma vez com uma probabilidade de {cruiser_again}, o que dá cerca de {cruiser_shots} tiros por ronda.
+
+@rapid_fire
+
+## #example Um exemplo
+Um atacante envia doze cruzadores e quatro cargueiros grandes contra um planeta com sessenta caças ligeiros, vinte lança-foguetes e dez lasers ligeiros. Ambos têm nível três nas três tecnologias de combate. O jogo trava esta batalha assim:
+
+@battle
+
+Rondas travadas: {example_rounds}. É isto que resta:
+
+@battle_losses
+
+O atacante vence porque o <cruiser> tem fogo rápido contra as duas unidades que o defensor tem em maior número. No papel, os números estavam do lado do defensor.
+
+O acaso também conta, por isso a mesma batalha pode acabar de forma um pouco diferente.
+
+## #loot Saque
+Só um atacante que vence leva alguma coisa: no máximo, {loot} de cada recurso que está no planeta, e nunca mais do que as naves sobreviventes conseguem carregar. No exemplo são {example_metal} de metal, {example_crystal} de cristal e {example_deuterium} de deutério.
+
+Por isso, leva cargueiros contigo e protege-os com naves de guerra suficientes.
+
+## #debris Destroços
+De cada nave destruída, {debris} do metal e do cristal ficam no espaço como campo de destroços. As defesas não deixam nada. No exemplo ficam a flutuar {example_debris_metal} de metal e {example_debris_crystal} de cristal. As naves do tipo <recycler> recolhem-nos com a missão <mission.harvest>; aqui, o número de naves necessário é {example_recyclers}. Qualquer jogador o pode fazer, por isso despacha-te.
+
+Um campo de destroços muito grande pode dar origem a uma [lua](moons).
+
+## #draw Empate
+Se os dois lados ainda tiverem unidades depois da última ronda, ou se ambos perderem tudo ao mesmo tempo, há empate. Ninguém leva saque, os destroços ficam e o atacante volta para casa com o que lhe resta.
+
+## #simulator Experimenta primeiro
+O [<page.simulator>](/simulator) trava uma batalha sem risco, com as regras reais do teu universo. Preenche as tuas naves e o que as tuas [sondas](espionage) viram, e carrega em <gameplay.simulator.fight>. Repete várias vezes: se só ganhas às vezes, não tens força suficiente. Cada lado pode ter até {simulator_fleets} frotas. Limite de unidades por lado: {simulator_units}.
+
+## #report O relatório
+Quem participou encontra um relatório em [<page.reports>](/reports). Podes revê-lo ronda a ronda e partilhá-lo com a tua aliança.

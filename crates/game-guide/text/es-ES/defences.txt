@@ -1,0 +1,34 @@
+# Defensas y misiles
+> Qué protege un planeta mientras no estás, y la única arma que ignora las flotas.
+
+Las defensas las construye el astillero, en la página [<page.defences>](/defences). No pueden volar. A cambio, son más baratas que las naves de la misma fuerza, y la mayor parte de lo que te destruyen se recupera.
+
+## #list Para qué sirven
+@defences
+
+## #costs Cuánto cuestan
+@defence_costs
+
+En un planeta cabe una <small_shield_dome> y una <large_shield_dome>.
+
+## #good Cómo defenderse bien
+Ninguna defensa es segura contra todo el mundo. Es buena cuando atacarte cuesta más de lo que da.
+
+- Combínalas. Muchas baratas reciben los disparos y unas pocas fuertes hacen el daño.
+- Después de una batalla, cada defensa destruida se reconstruye gratis con una probabilidad del {rebuild}.
+- Las defensas destruidas no dejan escombros, así que nadie ataca para recogerlos.
+- Gasta tus recursos antes de irte. La mejor defensa es un almacén vacío.
+- Saca las naves antes de que llegue un ataque. A una flota en vuelo no se la puede atacar.
+
+La fuerza de cada una está en la [tabla de fuerzas](ships#strength).
+
+## #missiles Misiles
+Los misiles se guardan en un <missile_silo> y se lanzan en la página [<page.missiles>](/missiles). Un <interplanetary_missile> solo daña defensas, nunca naves, edificios ni recursos, y los escudos no sirven contra él. Las defensas que destruye no se reconstruyen.
+
+- Cada nivel del silo tiene {silo_slots} espacios. Un <anti_ballistic_missile> ocupa uno; un <interplanetary_missile>, dos.
+- Un <anti_ballistic_missile> necesita un silo de nivel {silo_for_interceptor}; un <interplanetary_missile>, de nivel {silo_for_missile}.
+- Cada <anti_ballistic_missile> detiene un misil, sin que tengas que hacer nada.
+- El alcance es de {missile_range} sistemas por cada nivel de <impulse_drive>, menos {missile_range_less}, dentro de tu propia galaxia.
+- El vuelo dura {missile_base}, más {missile_per_system} por cada sistema.
+- Tú eliges a qué apuntar. Cuando todo eso está destruido, el resto de los misiles da en las otras defensas.
+- Los misiles no se pueden hacer regresar y no pueden alcanzar lunas.

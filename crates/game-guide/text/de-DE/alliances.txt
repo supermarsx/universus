@@ -1,0 +1,31 @@
+# Allianzen
+> Einer Allianz beitreten oder eine gründen, Ränge und Rechte, die Allianzkasse, Pakte und Kriege.
+
+Eine Allianz ist eine Gruppe von Spielern, die einander nicht angreifen und sich gegenseitig helfen. Sie hat einen Chat, eine Allianzkasse und einen Platz in der Rangliste.
+
+## #join Beitreten
+Öffne [<page.alliance.find>](/alliance/find), sieh dir einige an und drücke auf <social.alliance.apply>. Ein paar freundliche Worte helfen. Du kannst {open_applications} Bewerbungen gleichzeitig offen haben. Eine Allianz kann dich auch einladen; die Einladung findest du auf derselben Seite.
+
+Du beginnst als <social.rank_name.recruit>.
+
+## #found Selbst eine gründen
+Die Gründung kostet {alliance_cost} Kristall von einer Kolonie. Du brauchst einen Namen mit {alliance_name_min} bis {alliance_name_max} Zeichen und ein Kürzel aus {alliance_tag_min} bis {alliance_tag_max} Buchstaben oder Ziffern. Das Kürzel steht vor den Namen deiner Mitglieder. Eine Allianz kann bis zu {alliance_members} Mitglieder haben.
+
+## #ranks Ränge und Rechte
+@alliance_rights
+
+So beginnt eine neue Allianz. Der Gründer kann unter [<page.alliance.manage>](/alliance/manage) ändern, was Offiziere, Mitglieder und Rekruten dürfen. Niemand hat Macht über jemanden mit gleichem oder höherem Rang.
+
+Will der Gründer gehen, muss er die Allianz zuerst übergeben.
+
+## #treasury Die Allianzkasse
+Einzahlen können alle, unter [<page.alliance.treasury>](/alliance/treasury). Zum Entnehmen brauchst du das Recht dazu. Schiffe bringen die Waren in beide Richtungen, und niemand kann die Allianzkasse angreifen. An einem Tag kann ein Spieler {treasury_in} einzahlen und {treasury_out} entnehmen, alle Rohstoffe zusammengerechnet.
+
+## #diplomacy Pakte und Kriege
+- Ein **Pakt** braucht die Zustimmung beider Seiten. Verbündete mit einem Pakt können einander nicht angreifen und können gemeinsam kämpfen. Jede Seite kann ihn sofort beenden.
+- Einen **Krieg** erklärt eine Seite allein. Gezählt wird, was die Mitglieder der anderen Seite zerstören. Er endet durch Frieden oder nach {war_days} Tagen, und wer mehr zerstört hat, gewinnt.
+
+Beides findest du unter [<page.alliance.diplomacy>](/alliance/diplomacy) und [<page.alliance.wars>](/alliance/wars).
+
+## #good Ein gutes Mitglied sein
+Sag Bescheid, wenn du weg bist. Frag, bevor du etwas nimmst. Und denk daran, dass [Hilfe Grenzen hat](fair-play#pushing): Eine Allianz ist nicht dazu da, einen einzelnen Spieler zu füttern.

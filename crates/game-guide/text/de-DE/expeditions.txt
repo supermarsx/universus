@@ -1,0 +1,25 @@
+# Expeditionen
+> Flüge ins Unbekannte, hinter den letzten Planeten eines Systems.
+
+Position {expedition_position} jedes Systems ist tiefer Weltraum. Eine Flotte, die dorthin fliegt, findet vielleicht etwas oder verliert etwas.
+
+## #how So schickst du eine los
+1. Erforsche <astrophysics>. Stufe eins reicht für den Anfang.
+2. Öffne die [Galaxie](/galaxy), wähle ein System und drücke auf <gameplay.galaxy.send_expedition>.
+3. Wähle die Schiffe und die Geschwindigkeit und drücke auf <gameplay.fleet.send>.
+
+Je weiter du in <astrophysics> bist, desto mehr Expeditionen können gleichzeitig unterwegs sein. Wie viele, zeigt die [Tabelle der Kolonien](colonies#number).
+
+## #find Was passieren kann
+@expeditions
+
+- **Metall** findest du nur so viel, wie in deinem Frachtraum frei ist, und nie mehr als {expedition_find}. Nimm Frachter mit und lass sie leer.
+- **Dunkle Materie** findest du in kleinen Mengen, höchstens {expedition_dark_matter} auf einmal.
+- **Ein Verlust** kostet dich ein Viertel der Schiffe einer Art, mindestens eines.
+
+Dort draußen greift dich niemand an, und die Flotte kommt von selbst zurück. Das Ergebnis steht in den Einzelheiten des Fluges auf der Seite [<page.fleet>](/fleet).
+
+## #tips Gut zu wissen
+- Die Schiffe kehren um, sobald sie sich umgesehen haben. Sollen sie länger fort sein, wähle eine niedrigere Geschwindigkeit. An den Chancen ändert das nichts.
+- Schick keine Schiffe los, auf die du nicht verzichten kannst.
+- Ein System nebenan ist genauso gut wie ein weit entferntes.

@@ -7,6 +7,7 @@ edition = "2021"
 platform-observability = { path = "../platform-observability" }
 axum = { workspace = true }
 flate2 = "1"
+game-guide = { path = "../game-guide" }
 platform-auth = { path = "../platform-auth" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { workspace = true }

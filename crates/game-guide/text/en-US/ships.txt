@@ -1,0 +1,28 @@
+# Ships
+> Every ship with its price, strength, hold, speed and purpose.
+
+Ships are built on the page [<page.shipyard>](/shipyard). You order a number, pay for all of them at once, and get them one after another. If you stop the order, you are paid back for the ones that are not finished.
+
+## #list What they are for
+@ships
+
+## #costs What they cost
+@ship_costs
+
+One order can hold up to {units_per_order} units, and up to {waiting_unit_orders} orders can wait at one place.
+
+## #strength How strong they are
+These are the values without research. Each level of <weapons_technology>, <shielding_technology> and <armour_technology> adds {tech_bonus} percent to weapons, shields and hull. The table includes the [defenses](defences), so that you can compare. How the values work together is told in [Battles](battles).
+
+@strength
+
+## #engines How fast they are
+@engines
+
+Each level of the right drive makes the ship faster: {combustion_bonus} for each level of <combustion_drive>, {impulse_bonus} for <impulse_drive> and {hyperspace_bonus} for <hyperspace_drive>. Some ships change to a better engine by themselves once your research has the level in the table. They then burn more fuel. How long a flight takes is in [Fleets and missions](fleets#time).
+
+## #choose Which to build first
+- To carry things: <small_cargo>, later <large_cargo>, which carries five times as much and needs less fuel for it.
+- To look: <espionage_probe>.
+- To collect debris: <recycler>. No other ship can.
+- To fight early: <light_fighter> in numbers. Then <cruiser>, which is made to shoot them down.

@@ -274,3 +274,8 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 - **UIX-014** [OLD] Long lists are loaded in pages, and images only when needed.
 - **UIX-015** [PLAN] Retrying a failed send stores one message.
 - **UIX-016** [NEW] Actions that lose something (abandon, disband, delete, destroy) ask for confirmation and name what will be lost.
+- **UIX-030** [NEW] The player guide is at `/help` without signing in, in all six languages. Each page of the game leads to its chapter, and every link leads to a chapter or section that exists. The same text is in `docs/player-guide` in English.
+- **UIX-031** [NEW] Numbers and tables of the player guide come from the rules of the program. A value that an operator can change is marked as a setting with its shipped value. The guides tell players nothing about how the anti-cheat judges.
+- **UIX-032** [NEW] All guides share one layout: sidebar, place on the page, previous and next, light or dark as the device asks, print. The search answers while typing and forgives missing accents and small typing errors. Sections with all words come first, then pages with all words, then those with most of them. If nothing fits, it says so and offers the nearest chapters. It loads its index only when opened, and works with the keyboard alone and with a screen reader. Without a script everything can still be read.
+- **UIX-033** [NEW] The admin site shows the guide for moderators, for staff and for servers to those whose rights need it.
+- **UIX-034** [NEW] The same guides can be built as plain files for any web server. They load nothing from another address. A broken link or a missing page stops the build.

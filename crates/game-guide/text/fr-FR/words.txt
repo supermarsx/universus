@@ -1,0 +1,29 @@
+# Lexique
+> Les mots du jeu réunis au même endroit, de A à Z.
+
+- **Alliance** : des joueurs qui s’entraident et ne s’attaquent pas. Voir [Alliances](alliances).
+- **Attaque groupée** : plusieurs joueurs attaquent au même moment. Voir [Combattre ensemble](joint-attacks).
+- **Bot** : un joueur dirigé par l’ordinateur. Il respecte les mêmes règles et porte une marque derrière son nom.
+- **Bouclier** : il encaisse les premiers dégâts et est de nouveau plein à chaque round.
+- **Butin** : ce qu’emporte un attaquant victorieux.
+- **Case** : la place pour un niveau de bâtiment. Voir [Cases](buildings#fields).
+- **Champ de débris** : le métal et le cristal qui restent des vaisseaux détruits. Voir [Débris](battles#debris).
+- **Colonie** : chacune de vos planètes après la première. Voir [Colonies](colonies).
+- **Coordonnées** : l’adresse d’une planète : galaxie, système, position.
+- **Coque** : ce qu’une unité peut encaisser avant d’être détruite.
+- **Énergie** : ce qu’il faut aux mines pour travailler. C’est un équilibre, elle ne se stocke pas. Voir [Énergie](resources#energy).
+- **Espace de fret** : la place pour la cargaison dans un vaisseau. Le carburant y prend aussi de la place.
+- **Espace lointain** : l’endroit au-delà de la dernière planète, où vont les [expéditions](expeditions).
+- **File d’attente** : des ordres exécutés l’un après l’autre.
+- **Flotte** : des vaisseaux qui volent ensemble.
+- **Jeton** : un texte secret qui donne à un [assistant](assistants) l’accès à votre partie.
+- **Matière noire** : la monnaie spéciale de la boutique. Voir [Matière noire](dark-matter).
+- **Phalange** : un bâtiment lunaire qui montre les flottes. Voir [Lunes](moons#phalanx).
+- **Points** : ce que vous avez construit, compté en ressources. Voir [Points](rankings#points).
+- **Protection** : la règle qui sépare les joueurs forts et les joueurs faibles. Voir [Protection](protection).
+- **Sonde** : un minuscule vaisseau espion.
+- **Système** : un soleil et ses planètes.
+- **Tir rapide** : la possibilité de tirer encore après avoir touché. Voir [Tir rapide](battles#rapid-fire).
+- **Univers** : un monde à part entière. Rien ne passe de l’un à l’autre.
+- **Vacances** : votre empire se repose, et personne ne peut lui nuire. Voir [Vacances](vacation).
+- **Vitesse d’un univers** : le rythme auquel tout avance. Dans un univers de vitesse deux, les mines rapportent deux fois plus et tout prend deux fois moins de temps.

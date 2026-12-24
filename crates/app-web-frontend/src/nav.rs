@@ -213,6 +213,7 @@ impl Shell<'_> {
             .replace("@icon-user", &icon("account"))
             .replace("@route", &escape(self.path))
             .replace("@title", &escape(self.title))
+            .replace("@help", &pages::help::link(locale, self.path))
             // Last, so that nothing in it is mistaken for a marker.
             .replace("@username", &escape(self.username));
         let after = locale
@@ -399,7 +400,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
     <div id="notices" class="notices" aria-live="polite"></div>
     <p id="incident-notice" class="callout" role="status" hidden></p>
     <noscript><p class="callout">{{public.needs_script}}</p></noscript>
-    <h1>@title</h1>
+    <h1>@title</h1><span id="page-help">@help</span>
     <div id="content" data-route="@route" tabindex="-1">
       @body
     </div>

@@ -1,0 +1,22 @@
+# Recours
+> Que faire si votre compte a été banni et que vous pensez que c’est une erreur.
+
+## #how Déposer un recours
+1. Allez sur la [page de connexion](/login) et connectez-vous comme d’habitude. Vous voyez alors le motif du bannissement et sa date de fin.
+2. Sur cette page, suivez le chemin vers le recours.
+3. Expliquez pourquoi le bannissement devrait être levé, en {appeal_length} caractères au maximum, et cliquez sur « <public.appeal.send> ».
+
+Vous ne pouvez déposer qu’un recours par bannissement : prenez donc votre temps.
+
+## #write Ce qui aide
+- Racontez ce qui s’est passé, dans l’ordre, avec le jour et l’heure si vous les connaissez.
+- Expliquez ce qui a pu sembler étrange : un ordinateur partagé, un prêt, un coup de main à un ami.
+- Si vous avez enfreint une règle, dites-le. Cela vaut mieux qu’une histoire inventée.
+- Laissez de côté les insultes et les menaces. Elles n’aident pas.
+
+Un exemple : « Ma sœur et moi jouons sur le même ordinateur. Dimanche, je lui ai envoyé du métal parce qu’elle avait été attaquée. Elle m’en a déjà rendu la plus grande partie. Je ne savais pas que nous devions nous indiquer mutuellement dans les réglages ; c’est fait maintenant. »
+
+## #then Ce qui se passe ensuite
+Une personne lit votre recours, et ce n’est pas celle qui a prononcé le bannissement. La décision est motivée : reconnectez-vous pour la voir. Si votre recours est accepté, vous pouvez rejouer tout de suite et vous retrouvez tout comme vous l’aviez laissé. S’il est refusé, le bannissement court jusqu’à son terme.
+
+Une mise en sourdine ou un avertissement n’ouvre pas droit à un recours. Si vous pensez que c’était une erreur, écrivez à l’exploitant.

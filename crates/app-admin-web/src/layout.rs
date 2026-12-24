@@ -11,7 +11,7 @@ use crate::site::Visit;
 use crate::steps;
 
 /// A decorative icon from `static/icons.svg` of the player site.
-fn icon(base: &str, name: &str) -> String {
+pub(crate) fn icon(base: &str, name: &str) -> String {
     format!(
         r##"<svg class="icon" aria-hidden="true" focusable="false"><use href="{base}/assets/icons.svg#{name}"/></svg>"##
     )
@@ -215,7 +215,15 @@ pub(crate) fn shell(
         .replace("@icon-lock", &icon("lock"))
         .replace("@icon-user", &icon("account"))
         .replace("@nav", &nav)
-        .replace("@title", &escape(title))
+        // A guide has its title in its text.
+        .replace(
+            "@heading",
+            &if body.contains("<h1>") {
+                String::new()
+            } else {
+                format!("<h1>{}</h1>", escape(title))
+            },
+        )
         // Last, so that nothing in it is mistaken for a marker.
         .replace("@roles", &roles.collect::<Vec<_>>().join(", "))
         .replace("@username", &escape(&staff.username));
@@ -264,7 +272,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   <main id="main">
     <div id="notices" class="notices" aria-live="polite"></div>
     <noscript><p class="callout">{{admin.needs_script}}</p></noscript>
-    <h1>@title</h1>
+    @heading
     <div id="content" tabindex="-1">
       @body
     </div>

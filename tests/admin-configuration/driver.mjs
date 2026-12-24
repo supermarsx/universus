@@ -261,7 +261,8 @@ async function connect(address) {
     await js("(document.querySelector('[data-test-target]')?.removeAttribute('data-test-target'),1)");
   };
   page.has = (text, ms) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, ms);
-  page.close = () => cdp('Page.close');
+  // Chrome may end the connection before it answers.
+  page.close = () => cdp('Page.close').catch(() => {});
   await page.size(1440, 900);
   return page;
 }

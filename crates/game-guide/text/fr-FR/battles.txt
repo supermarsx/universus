@@ -1,0 +1,50 @@
+# Batailles
+> Comment se déroule une bataille, round par round, avec un exemple, et ce qu’il en reste ensuite.
+
+Une bataille commence à l’arrivée d’une attaque. Personne n’a besoin d’être en ligne, et personne ne peut plus intervenir. Seul compte ce qui se trouve là à ce moment précis. Si rien ne défend la planète, l’attaquant gagne tout de suite.
+
+## #round Un round
+1. Chaque unité tire une fois sur un ennemi choisi au hasard. Les deux camps tirent en même temps : ce qui est détruit pendant un round a donc quand même tiré.
+2. Le bouclier encaisse d’abord. Ce qu’il ne peut pas absorber abîme la coque.
+3. Un tir plus faible qu’un centième du bouclier rebondit. Voilà pourquoi les tout petits vaisseaux ne font rien aux très gros.
+4. Une coque très abîmée peut exploser. Plus il y a de dégâts, plus c’est probable.
+5. Ensuite, tous les boucliers sont de nouveau pleins. Les dégâts à la coque restent jusqu’à la fin.
+
+Il y a {rounds} rounds au maximum. La bataille s’arrête plus tôt quand un camp n’a plus rien. Après, tout ce qui a survécu est de nouveau intact.
+
+## #rapid-fire Le tir rapide
+Certaines unités sont efficaces contre d’autres : après les avoir touchées, elles peuvent tirer encore, et encore. Contre un <light_fighter>, un <cruiser> a une valeur de {cruiser_shots}. Après chaque tir au but, il tire encore une fois avec une probabilité de {cruiser_again}, ce qui donne environ {cruiser_shots} tirs par round.
+
+@rapid_fire
+
+## #example Un exemple
+Un attaquant envoie douze croiseurs et quatre grands cargos vers une planète qui a soixante chasseurs légers, vingt lance-roquettes et dix lasers légers. Les deux joueurs sont au niveau trois dans les trois technologies de combat. Voici comment le jeu livre cette bataille :
+
+@battle
+
+Nombre de rounds : {example_rounds}. Voici ce qui reste :
+
+@battle_losses
+
+L’attaquant gagne parce que le <cruiser> a le tir rapide contre les deux unités les plus nombreuses du défenseur. Sur le papier, les chiffres étaient pourtant du côté du défenseur.
+
+Le hasard joue un rôle : la même bataille peut donc se terminer un peu autrement.
+
+## #loot Le butin
+Seul un attaquant qui gagne emporte quelque chose : au maximum {loot} de chaque ressource présente sur la planète, et jamais plus que ce que les vaisseaux survivants peuvent transporter. Dans l’exemple, cela fait {example_metal} unités de métal, {example_crystal} de cristal et {example_deuterium} de deutérium.
+
+Emmenez donc des cargos, et protégez-les en les entourant d’assez de vaisseaux de guerre.
+
+## #debris Les débris
+Pour chaque vaisseau détruit, {debris} du métal et du cristal restent sur place et forment un champ de débris. Les défenses ne laissent rien. Dans l’exemple, {example_debris_metal} unités de métal et {example_debris_crystal} de cristal flottent dans l’espace. Les vaisseaux de type <recycler> les récoltent avec la mission <mission.harvest> ; nombre nécessaire ici : {example_recyclers}. Tout le monde peut le faire, alors ne traînez pas.
+
+Un très grand champ de débris peut devenir une [lune](moons).
+
+## #draw Le match nul
+Si les deux camps ont encore des unités après le dernier round, ou si tous deux perdent tout en même temps, c’est un match nul. Personne n’emporte de butin, les débris restent, et l’attaquant rentre avec ce qui lui reste.
+
+## #simulator Essayez d’abord
+Le [<page.simulator>](/simulator) livre une bataille sans risque, avec les vraies règles de votre univers. Indiquez vos vaisseaux et ce que vos [sondes](espionage) ont vu, puis cliquez sur « <gameplay.simulator.fight> ». Recommencez plusieurs fois : si vous ne gagnez que de temps en temps, votre flotte est trop faible. Maximum par camp : {simulator_fleets} flottes ; nombre total d’unités : {simulator_units}.
+
+## #report Le rapport
+Tous ceux qui ont participé trouvent un rapport sur la page [<page.reports>](/reports). Vous pouvez y revoir la bataille round par round et la partager avec votre alliance.

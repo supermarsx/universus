@@ -1,0 +1,20 @@
+# Rankings, achievements and seasons
+> How points are counted, and what else there is to win.
+
+## #points Points
+You get one point for every {per_point} resources you spend on something that is finished: buildings, research, ships and defenses. It does not matter which resource.
+
+If you lose ships, defenses, a moon or a planet, you lose the points they gave.
+
+## #rankings The ranking
+The [<page.leaderboard>](/leaderboard) has four kinds of points: <social.score.total>, <social.score.economy>, <social.score.research> and <social.score.military>. There is one list for players and one for alliances, and every universe has its own. <social.rank.own> takes you to your row. If two have the same points, whoever reached them first stands higher.
+
+Bots carry a mark behind their name and are not ranked.
+
+## #achievements Achievements
+The page [<page.achievements>](/achievements) shows what you can achieve, how far you are, and what you get. Most give some [Dark Matter](dark-matter), and some give a badge. Each can be earned once. There may be secrets.
+
+You can show up to {shown_badges} badges on your profile.
+
+## #seasons Seasons
+Sometimes the operators announce a season with a beginning, an end and rewards. Usually the points you gain during that time count, so newcomers have a chance too. You find seasons on the page of the rankings.

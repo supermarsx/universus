@@ -43,6 +43,8 @@ COPY --from=manifests /skeleton ./
 RUN cargo build --release --locked --workspace --bins
 
 COPY crates ./crates
+# The admin site shows the guides for staff (crates/game-guide/src/books.rs).
+COPY docs ./docs
 # Checked-out files can be older than the empty targets just compiled, and cargo
 # decides by timestamp, so mark the real sources as new.
 RUN find crates -name '*.rs' -exec touch {} + \
