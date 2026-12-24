@@ -1,6 +1,6 @@
 # The command `universus`
 
-One command installs the game, updates it, takes it back, and does the daily work. It is the same with Docker, with Podman ([not tested yet](#podman)) and without containers ([not tried yet](#without-containers)), on Linux, macOS and Windows.
+One command installs the game, updates it, takes it back, and does the daily work. It is the same with Docker, with Podman ([not tested yet](#podman)) and [without containers](#without-containers), on Linux, macOS and Windows.
 
 | Where | How to start it |
 | --- | --- |
@@ -196,19 +196,33 @@ Without root, limits for processors and memory work only if systemd hands these 
 
 ## Without containers
 
-Not tried: this way was never run on a machine, neither with Valkey and LavinMQ nor with the services before them. Try it with a copy first.
+For a Linux machine with systemd 247 or later that has PostgreSQL 16, Valkey as the cache and LavinMQ as the message broker of its own. It was tried on Ubuntu 24.04 with Valkey 7.2 and LavinMQ 2.12. The command makes a unit for every service from `docker-compose.yml`, so there is no second list. Every service runs as a user of its own without any rights of root, and reads only its own secrets. Backups, limits of PostgreSQL and updates of those programs are yours.
 
-For a Linux machine with systemd 247 or later that has PostgreSQL 16, Valkey as the cache and LavinMQ as the message broker of its own. The command makes a unit for every service from `docker-compose.yml`, so there is no second list. Backups, limits of PostgreSQL and updates of those programs are yours.
-
-1. Build: `cargo build --release --locked --workspace --bins`.
-2. `sudo ./universus init --engine systemd --project game --programs /srv/universus/target/release --site-url https://play.example.com`
+1. Build: `cargo build --release --locked --workspace --bins`. This also builds the command itself.
+2. `sudo ./universus init --engine systemd --project game --programs $PWD/target/release --site-url https://play.example.com`
 3. `sudo ./universus deploy` makes `.env` and `secrets/` and stops with code 4.
-4. Create what `.env` names: in PostgreSQL the owner `POSTGRES_USER` with `POSTGRES_PASSWORD`, who needs the right CREATEROLE, and the database `POSTGRES_DB`, which belongs to him; in the message broker the user and the password that `.env` has for it. All three programs must listen on 127.0.0.1.
+4. Create the accounts. Their names and passwords are in `.env`, first those of PostgreSQL, then those of the message broker:
+
+   ```bash
+   sudo -u postgres createuser --createrole --pwprompt universus_owner
+   sudo -u postgres createdb --owner universus_owner universus_rpg
+   sudo -u lavinmq lavinmqctl add_user universus PASSWORD
+   sudo -u lavinmq lavinmqctl set_permissions -p / universus '.*' '.*' '.*'
+   sudo -u lavinmq lavinmqctl delete_user guest
+   ```
+
+   All three programs must listen on 127.0.0.1 only. The cache has no password.
 5. `sudo ./universus deploy` again. The proxy forwards to port 3005 of 127.0.0.1.
 
-`sudo ./universus doctor` signs in to the database, the cache and the message broker as the services do, and names the one that is missing or refuses. `deploy` asks the same before it stops the game.
+`sudo ./universus doctor` signs in to the database, the cache and the message broker as the services do, and names the one that is missing or refuses. `deploy` asks the same before it stops the game. After a restart of the machine the game starts by itself.
 
-To update, get the new version with git, build it, and run `deploy`. Before the database is changed, `pg_dump` writes it to `.deploy.local/dumps`; these files are not encrypted, so delete old ones. `rollback` puts back the programs only. The commands for `backup` are for containers; use pgBackRest or a similar tool. A move of a universe between databases that the admin site starts does not work here.
+To update, get the new version with git, build it, and run `deploy`. The site is closed for about half a minute with a small database, and players see an error of the proxy meanwhile. If the new version does not start, programs and database go back by themselves to the version that ran, with exit code 8. The code in the folder stays the new one.
+
+Before every deploy `pg_dump` writes the database to `.deploy.local/dumps`. These files are not encrypted and hold the data of all players, so delete old ones.
+
+`rollback` goes back later, but only if the last deploy did not change the database. Otherwise it refuses and names the file with the old database.
+
+The commands for `backup` are for containers; use pgBackRest or a similar tool. A move of a universe between databases that the admin site starts does not work here.
 
 ## Kubernetes and Swarm
 

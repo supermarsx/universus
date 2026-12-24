@@ -103,9 +103,11 @@ groups:
           meaning: "More than two of a hundred requests fail, and players see it."
           action: "docker compose logs {{ $labels.job }} and look for \"request failed\". The request_id of such a line finds the same request in the logs of the other services."
       - alert: AnswersSlow
+        # Without the health checks: nobody waits for them, and without players there
+        # is nothing else to count.
         expr: |
-          histogram_quantile(0.95, sum by (job, le) (rate(universus_http_request_seconds_bucket[5m]))) > 1
-          and sum by (job) (rate(universus_http_request_seconds_count[5m])) > 5 / 60
+          histogram_quantile(0.95, sum by (job, le) (rate(universus_http_request_seconds_bucket{route!~"/ready|/health"}[5m]))) > 1
+          and sum by (job) (rate(universus_http_request_seconds_count{route!~"/ready|/health"}[5m])) > 5 / 60
         for: 5m
         labels: {severity: warning}
         annotations:

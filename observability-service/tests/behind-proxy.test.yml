@@ -18,6 +18,22 @@ tests:
         exp_samples:
           - {labels: '{job="rust-admin-web"}', value: 1}
 
+  - name: slow answers count, slow health checks do not
+    interval: 15s
+    input_series:
+      - {series: 'universus_http_request_seconds_bucket{job="rust-api-gateway", route="/ready", le="1"}', values: '0x80'}
+      - {series: 'universus_http_request_seconds_bucket{job="rust-api-gateway", route="/ready", le="5"}', values: '0+5x80'}
+      - {series: 'universus_http_request_seconds_bucket{job="rust-api-gateway", route="/ready", le="+Inf"}', values: '0+5x80'}
+      - {series: 'universus_http_request_seconds_count{job="rust-api-gateway", route="/ready"}', values: '0+5x80'}
+      - {series: 'universus_http_request_seconds_bucket{job="rust-admin-api", route="/api/admin/users", le="1"}', values: '0x80'}
+      - {series: 'universus_http_request_seconds_bucket{job="rust-admin-api", route="/api/admin/users", le="5"}', values: '0+5x80'}
+      - {series: 'universus_http_request_seconds_bucket{job="rust-admin-api", route="/api/admin/users", le="+Inf"}', values: '0+5x80'}
+      - {series: 'universus_http_request_seconds_count{job="rust-admin-api", route="/api/admin/users"}', values: '0+5x80'}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname="AnswersSlow", alertstate="firing"})
+        eval_time: 15m
+        exp_samples: [{labels: '{job="rust-admin-api"}', value: 1}]
+
   - name: the player site stops for ten minutes; a short restart wakes nobody
     interval: 15s
     input_series:

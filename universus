@@ -24,8 +24,8 @@ program=$bin/universus-$source$end
 [ ! -x "$program" ] || exec "$program" "$@"
 
 [ ! -L "$root/.deploy.local" ] || fail ".deploy.local must not be a link" "Remove the link"
-mkdir -p "$bin"
-chmod 700 "$root/.deploy.local"
+{ mkdir -p "$bin" && chmod 700 "$root/.deploy.local"; } 2>/dev/null \
+    || fail ".deploy.local belongs to another account" "Use the account that installed the game; without containers that is root, so begin with sudo"
 # Only one that really starts here counts.
 keep() {
     chmod 755 "$1" && "$1" version >/dev/null 2>&1 || { rm -f "$1"; return 1; }
@@ -42,6 +42,12 @@ for each in docker podman; do
 done
 
 if [ "$system" = macos ] || [ -z "$engine" ]; then
+    # Whoever built the whole game has it already. With sudo there is often no cargo.
+    built=$root/target/release/universus$end
+    if [ -x "$built" ] && [ -z "$(find "$root/crates/universus-cli" -newer "$built")" ]; then
+        cp "$built" "$new"
+        ! keep "$new" || exec "$program" "$@"
+    fi
     command -v cargo >/dev/null 2>&1 \
         || fail "neither Docker, Podman nor Rust is there to build the command" "Install Docker or Podman; on macOS install Rust as well" 5
     echo "== Building the command universus, once" >&2

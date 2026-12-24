@@ -11,6 +11,7 @@ mod doctor;
 mod engine;
 mod failure;
 mod git;
+mod installed;
 mod needs;
 mod people;
 mod place;
@@ -221,7 +222,7 @@ fn with_systemd(engine: &Systemd, call: &Call) -> Result<(Value, i32)> {
             return Err(usage(
                     "without containers, rollback only puts the programs of the version before back and takes no options",
                 )
-                .next("Put the database back with pg_restore first, then run: universus rollback"));
+                .next("Run: universus rollback"));
         }
         "deploy" | "update" | "rollback" | "uninstall" | "keys renew" => {
             let _lock = engine.place.lock(call.word.name)?;

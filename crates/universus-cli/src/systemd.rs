@@ -2,25 +2,25 @@
 //! PostgreSQL, cache and message broker.
 //!
 //! There is no second list of services. The units are made from docker-compose.yml,
-//! with the names of other services replaced by 127.0.0.1.
+//! with the names of other services replaced by 127.0.0.1. How they get on the machine
+//! and off it is in installed.rs.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::deploy::answers;
 use crate::engine::{Engine, Kind, Service};
 use crate::failure::{at, failed, Code, Failure, Result};
-use crate::git::Git;
 use crate::needs::{self, Need};
-use crate::place::{close_to_others, write_private, Place};
-use crate::run::{shown, unless_stopped, Output, Runner};
-use crate::screen::{now_unix, utc};
+use crate::place::{write_private, Place};
+use crate::run::{shown, Output, Runner};
 use crate::settings::{EnvFile, Particulars};
 
 /// The first port for health and metrics. In containers every service has the same.
 const FIRST_METRICS_PORT: usize = 9464;
+/// Where the images have the scripts and steps of the database.
+const IN_THE_IMAGE: &str = "/opt/universus/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {
@@ -215,7 +215,8 @@ pub fn units(file: &str, get: &dyn Fn(&str) -> Option<String>, root: &Path) -> R
             let text = filled_in(&text_of(&value).unwrap_or_default(), get)?;
             let text = match name.as_str() {
                 "METRICS_PORT" => metrics_port.to_string(),
-                _ => on_this_machine(&text, &names, &ports),
+                // In a container this means all of its own; here others could reach it.
+                _ => on_this_machine(&text, &names, &ports).replace("0.0.0.0:", "127.0.0.1:"),
             };
             environment.push((name, text));
         }
@@ -228,7 +229,19 @@ pub fn units(file: &str, get: &dyn Fn(&str) -> Option<String>, root: &Path) -> R
             let target = text_of(&field(&parts, "target")).unwrap_or_else(|| source.clone());
             let file =
                 text_of(&field(&merged(&field(&files, &source)), "file")).unwrap_or_default();
-            secrets.push((target, root.join(filled_in(&file, get)?)));
+            // systemd leaves a credential out if its path has a `.` in it.
+            let path = root.join(filled_in(&file, get)?).components().collect();
+            secrets.push((target, path));
+        }
+        // The program looks for the steps where the image has them.
+        if environment
+            .iter()
+            .any(|(name, _)| name == "MIGRATION_COMMAND")
+        {
+            environment.push((
+                "MIGRATION_SQL_DIR".into(),
+                format!("{IN_THE_IMAGE}database/sql/steps"),
+            ));
         }
         units.push(Unit {
             service: service.clone(),
@@ -247,16 +260,18 @@ pub fn units(file: &str, get: &dyn Fn(&str) -> Option<String>, root: &Path) -> R
 // ── Files for systemd ────────────────────────────────────────────
 
 impl Unit {
-    fn name(&self, project: &str) -> String {
+    pub fn name(&self, project: &str) -> String {
         format!("{project}-{}.service", self.service)
     }
 
     /// Only root reads it; systemd hands it to the service.
-    fn environment_file(&self, project: &str) -> String {
+    pub fn environment_file(&self, project: &str) -> String {
         let mut out = String::from("# Made by the command universus; change .env instead.\n");
         let unit = self.name(project);
         for (name, value) in &self.environment {
-            let value = value.replace("/run/secrets/", &format!("/run/credentials/{unit}/"));
+            let value = value
+                .replace("/run/secrets/", &format!("/run/credentials/{unit}/"))
+                .replace(IN_THE_IMAGE, &format!("{}/", home(project)));
             let mut quoted = String::new();
             for c in value.chars() {
                 if "\\\"$`".contains(c) {
@@ -269,7 +284,7 @@ impl Unit {
         out
     }
 
-    fn file(&self, project: &str) -> String {
+    pub fn file(&self, project: &str) -> String {
         let secrets: String = self
             .secrets
             .iter()
@@ -287,7 +302,7 @@ StartLimitIntervalSec=0
 [Service]
 ExecStart={home}/bin/{program}
 WorkingDirectory={home}
-EnvironmentFile=/etc/{project}/{service}.env
+EnvironmentFile={home}/settings/{service}.env
 {secrets}Restart=always
 RestartSec=3
 TimeoutStopSec=30
@@ -315,26 +330,27 @@ WantedBy={project}.target
     }
 }
 
-fn home(project: &str) -> String {
+/// Everything of the version that is in place; see installed.rs.
+pub fn home(project: &str) -> String {
     format!("/usr/local/lib/{project}")
 }
 
 impl Systemd {
-    fn project(&self) -> &str {
+    pub fn project(&self) -> &str {
         self.particulars.get("PROJECT")
     }
 
-    fn target(&self) -> String {
+    pub fn target(&self) -> String {
         format!("{}.target", self.project())
     }
 
-    fn env(&self) -> Result<EnvFile> {
+    pub fn env(&self) -> Result<EnvFile> {
         EnvFile::read(&self.place.env())?.ok_or_else(|| {
             Failure::new(Code::NotSetUp, "there is no .env").next("Run: universus deploy")
         })
     }
 
-    fn units(&self, env: &EnvFile) -> Result<Vec<Unit>> {
+    pub fn units(&self, env: &EnvFile) -> Result<Vec<Unit>> {
         let text = at(
             "reading docker-compose.yml",
             std::fs::read_to_string(self.place.root.join("docker-compose.yml")),
@@ -355,25 +371,12 @@ impl Systemd {
         units(&text, &get, &self.place.root)
     }
 
-    fn act(&self, arguments: &[&str]) -> Result<()> {
+    pub fn act(&self, arguments: &[&str]) -> Result<()> {
         self.runner.act(
             &format!("systemctl {}", arguments[0]),
             "systemctl",
             arguments,
         )
-    }
-
-    fn write(&self, path: &str, text: &str, open: bool) -> Result<()> {
-        if self.runner.dry {
-            self.runner.screen.say(format!("   would write {path}"));
-            return Ok(());
-        }
-        let path = Path::new(path);
-        write_private(path, text)?;
-        if open {
-            close_to_others(path, 0o644)?;
-        }
-        Ok(())
     }
 
     fn names(&self, services: &[String]) -> Vec<String> {
@@ -425,7 +428,7 @@ impl Systemd {
         Ok(vec![first])
     }
 
-    fn must_be_root(&self) -> Result<()> {
+    pub fn must_be_root(&self) -> Result<()> {
         let id = self.runner.look("id", &["-u"])?;
         if id.text.trim() == "0" || self.runner.dry {
             Ok(())
@@ -438,7 +441,7 @@ impl Systemd {
     }
 
     /// The script of the image makes them. So there is one place that knows them all.
-    fn make_secrets(&self) -> Result<()> {
+    pub fn make_secrets(&self) -> Result<()> {
         if self.place.secrets().exists() {
             return Err(
                 Failure::new(Code::NotSetUp, "there is secrets/ but no .env")
@@ -460,6 +463,11 @@ impl Systemd {
                 self.project()
             );
             for line in text.lines() {
+                // On this machine `postgres` is the superuser, also of other databases.
+                let line = match line {
+                    "POSTGRES_USER=postgres" => "POSTGRES_USER=universus_owner",
+                    line => line,
+                };
                 let ours = ["MIGRATE_WITHOUT_BACKUP=", "DATABASE_URL=", "PUBLIC_SITE_URL=", "REALTIME_ALLOWED_ORIGINS=", "#"];
                 if !ours.iter().any(|begin| line.starts_with(begin)) {
                     out.push_str(line);
@@ -500,7 +508,7 @@ impl Systemd {
     }
 
     /// For psql and the scripts of the migrations; the password is in the environment.
-    fn database(&self, env: &EnvFile) -> Runner {
+    pub fn database(&self, env: &EnvFile) -> Runner {
         let mut runner = self.runner.clone();
         let or =
             |name: &str, otherwise: &str| env.filled(name).unwrap_or_else(|| otherwise.to_string());
@@ -517,291 +525,6 @@ impl Systemd {
         ]);
         runner
     }
-
-    fn copy_programs(&self, units: &[Unit]) -> Result<()> {
-        let from = PathBuf::from(self.particulars.get("PROGRAMS"));
-        let missing: Vec<&str> = units
-            .iter()
-            .map(|unit| unit.program.as_str())
-            .filter(|program| !from.join(program).is_file())
-            .collect();
-        if !missing.is_empty() {
-            return Err(
-                failed(format!("{} has no {}", shown(&from), missing.join(", ")))
-                    .next("Build them: cargo build --release --locked --workspace --bins"),
-            );
-        }
-        let home = home(self.project());
-        if self.runner.dry {
-            self.runner.screen.say(format!(
-                "   would copy {} programs to {home}/bin and keep the old ones in {home}/before",
-                units.len()
-            ));
-            return Ok(());
-        }
-        let home = PathBuf::from(home);
-        let next = home.join("next");
-        let _ = std::fs::remove_dir_all(&next);
-        at(
-            "copying the programs",
-            (|| {
-                std::fs::create_dir_all(next.join("bin"))?;
-                for unit in units {
-                    std::fs::copy(
-                        from.join(&unit.program),
-                        next.join("bin").join(&unit.program),
-                    )?;
-                }
-                copy_directory(&self.place.root.join("assets"), &next.join("assets"))
-            })(),
-        )
-    }
-
-    /// The new ones become `bin`, the old ones `before`. Swapped again, that is the
-    /// way back.
-    fn swap(&self, from: &str, old_to: Option<&str>) -> Result<()> {
-        if self.runner.dry {
-            return Ok(());
-        }
-        let home = PathBuf::from(home(self.project()));
-        at(
-            "putting the programs in place",
-            (|| {
-                for part in ["bin", "assets"] {
-                    if let Some(old) = old_to {
-                        let kept = home.join(old).join(part);
-                        let _ = std::fs::remove_dir_all(&kept);
-                        std::fs::create_dir_all(home.join(old))?;
-                        if home.join(part).exists() {
-                            std::fs::rename(home.join(part), kept)?;
-                        }
-                    } else {
-                        let _ = std::fs::remove_dir_all(home.join(part));
-                    }
-                    std::fs::rename(home.join(from).join(part), home.join(part))?;
-                }
-                Ok(())
-            })(),
-        )
-    }
-
-    fn write_units(&self, units: &[Unit]) -> Result<()> {
-        let project = self.project();
-        let directory = format!("/etc/{project}");
-        if !self.runner.dry {
-            at(
-                "making a directory for the settings",
-                std::fs::create_dir_all(&directory),
-            )?;
-            close_to_others(Path::new(&directory), 0o700)?;
-        }
-        for unit in units {
-            self.write(
-                &format!("{directory}/{}.env", unit.service),
-                &unit.environment_file(project),
-                false,
-            )?;
-            self.write(
-                &format!("/etc/systemd/system/{}", unit.name(project)),
-                &unit.file(project),
-                true,
-            )?;
-        }
-        self.write(
-            &format!("/etc/systemd/system/{}", self.target()),
-            &format!("# Made by the command universus.\n[Unit]\nDescription=Universus ({project})\n\n[Install]\nWantedBy=multi-user.target\n"),
-            true,
-        )?;
-        self.act(&["daemon-reload"])
-    }
-
-    fn wait_until_ready(&self, units: &[Unit]) -> Result<()> {
-        if self.runner.dry {
-            return Ok(());
-        }
-        let mut waiting: Vec<&Unit> = units.iter().collect();
-        for _ in 0..120 {
-            waiting.retain(|unit| !answers(unit.metrics_port as u16, "/ready"));
-            if waiting.is_empty() {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            unless_stopped()?;
-        }
-        let names: Vec<&str> = waiting.iter().map(|unit| unit.service.as_str()).collect();
-        Err(
-            failed(format!("not ready after two minutes: {}", names.join(", ")))
-                .next(format!("Run: universus logs {}", names[0])),
-        )
-    }
-
-    pub fn deploy(&self, renew_tokens: bool) -> Result<Value> {
-        let screen = &self.runner.screen;
-        screen.step("Checking the machine");
-        self.check_machine()?;
-        self.must_be_root()?;
-        if EnvFile::read(&self.place.env())?.is_none() {
-            if self.runner.dry {
-                screen.say(
-                    "   would make .env and secrets/, and stop so that you can create the database",
-                );
-                return Ok(json!({ "ok": true, "dryRun": true }));
-            }
-            self.make_secrets()?;
-            return Err(Failure::new(Code::NotSetUp, "made .env and secrets/ with new random passwords. PostgreSQL and the broker must know them now")
-                .next("Create the owner POSTGRES_USER, the database POSTGRES_DB and the user of the broker as docs/server-admin/command.md says, then run: universus deploy"));
-        }
-        if renew_tokens {
-            self.renew_tokens()?;
-        }
-        let env = self.env()?;
-        let units = self.units(&env)?;
-        let database = self.database(&env);
-        if !database
-            .look("psql", &["-X", "-At", "-c", "SELECT 1"])?
-            .worked
-        {
-            return Err(failed("PostgreSQL does not let us in on 127.0.0.1 with POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB from .env")
-                .next("docs/server-admin/command.md says how to create them"));
-        }
-        needs::all_there(&needs::of_units(&units), &self.runner)?;
-        self.copy_programs(&units)?;
-        screen.step("Stopping the game. Its data stays");
-        if Path::new(&format!("/etc/systemd/system/{}", self.target())).exists() {
-            self.act(&["stop", &self.target()])?;
-        }
-        let dumps = self.place.make_private()?.join("dumps");
-        let dump = dumps.join(format!("{}.dump", utc(now_unix()).replace(['-', ':'], "")));
-        screen.step(format!("Storing the database in {}", shown(&dump)));
-        if !self.runner.dry {
-            at(
-                "making .deploy.local/dumps",
-                std::fs::create_dir_all(&dumps),
-            )?;
-            close_to_others(&dumps, 0o700)?;
-        }
-        database.act(
-            "storing the database",
-            "pg_dump",
-            &["-Fc", "-f", &shown(&dump)],
-        )?;
-        screen.step("Changing the database");
-        for script in ["migrate-db.sh", "service-role.sh"] {
-            database.act(script, "sh", &[&format!("database/scripts/{script}")])?;
-        }
-        self.swap("next", Some("before"))?;
-        self.write_units(&units)?;
-        self.act(&["enable", "--quiet", &self.target()])?;
-        let names: Vec<String> = units.iter().map(|unit| unit.name(self.project())).collect();
-        let mut enable = vec!["enable", "--quiet"];
-        enable.extend(names.iter().map(String::as_str));
-        self.act(&enable)?;
-        screen.step("Starting");
-        self.act(&["start", &self.target()])?;
-        let head = Git::new(&self.runner).head();
-        if !self.runner.dry {
-            self.place.remember(|memory| {
-                memory["before"] = json!({ "version": memory["version"], "dump": shown(&dump) });
-                memory["version"] = json!(head);
-            })?;
-        }
-        self.wait_until_ready(&units).map_err(|failure| failure.next(format!(
-            "See: universus logs. universus rollback puts the old programs back; the database from before is in {}",
-            shown(&dump)
-        )))?;
-        screen.step(format!(
-            "The game runs. The proxy must forward {} to http://127.0.0.1:3005, with websockets",
-            self.particulars.get("SITE_URL")
-        ));
-        screen.say(
-            "NOTE: backups are yours without containers; docs/server-admin/command.md says how",
-        );
-        Ok(json!({ "ok": true, "dryRun": self.runner.dry, "version": head, "dump": shown(&dump) }))
-    }
-
-    /// Only the programs. The database is of the person who runs the machine.
-    pub fn rollback(&self) -> Result<Value> {
-        self.must_be_root()?;
-        let before = self.place.memory()["before"].clone();
-        if !Path::new(&home(self.project())).join("before/bin").is_dir() {
-            return Err(Failure::new(
-                Code::NotSetUp,
-                "there are no programs of an earlier version",
-            ));
-        }
-        let screen = &self.runner.screen;
-        screen.say(format!(
-            "The old programs come back. The database stays as it is. If the update changed it, put {} back first with pg_restore.",
-            before["dump"].as_str().unwrap_or("the dump from before")
-        ));
-        screen.confirm("Go back now?")?;
-        self.act(&["stop", &self.target()])?;
-        self.swap("before", None)?;
-        self.act(&["start", &self.target()])?;
-        if !self.runner.dry {
-            self.place.remember(|memory| {
-                memory["version"] = before["version"].clone();
-                memory["before"] = Value::Null;
-            })?;
-        }
-        self.wait_until_ready(&self.units(&self.env()?)?)?;
-        Ok(json!({ "ok": true, "dryRun": self.runner.dry, "version": before["version"] }))
-    }
-
-    pub fn uninstall(&self, name: Option<&str>) -> Result<Value> {
-        self.must_be_root()?;
-        let project = self.project();
-        let screen = &self.runner.screen;
-        let units: Vec<String> = self
-            .services()?
-            .iter()
-            .map(|service| format!("{project}-{}.service", service.name))
-            .collect();
-        if units.is_empty() {
-            return Err(Failure::new(
-                Code::NotSetUp,
-                format!("there is nothing of {project} here"),
-            ));
-        }
-        screen.say(format!(
-            "This deletes the units {}, /etc/{project} and {}.",
-            units.join(", "),
-            home(project)
-        ));
-        screen.say(
-            "It keeps PostgreSQL with all its data, the broker, the checkout, .env and secrets/.",
-        );
-        if self.runner.dry {
-            return Ok(json!({ "ok": true, "dryRun": true, "units": units }));
-        }
-        screen.confirm_name(project, name)?;
-        self.act(&["disable", "--now", &self.target()])?;
-        for unit in &units {
-            self.act(&["disable", "--now", "--quiet", unit])?;
-            let _ = std::fs::remove_file(format!("/etc/systemd/system/{unit}"));
-        }
-        let _ = std::fs::remove_file(format!("/etc/systemd/system/{}", self.target()));
-        for directory in [format!("/etc/{project}"), home(project)] {
-            let _ = std::fs::remove_dir_all(directory);
-        }
-        self.act(&["daemon-reload"])?;
-        screen.step(format!("{project} is gone. Its database is still there"));
-        Ok(json!({ "ok": true, "units": units }))
-    }
-}
-
-fn copy_directory(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_directory(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }
 
 /// What stands in crates/Dockerfile.service between the two lines SCRIPT.
@@ -822,21 +545,18 @@ impl Engine for Systemd {
     }
 
     fn services(&self) -> Result<Vec<Service>> {
-        let pattern = format!("{}-rust-*.service", self.project());
-        let list = self.runner.read(
-            "asking systemd",
-            "systemctl",
-            &[
-                "show",
-                &pattern,
-                "--all",
-                "--property=Id,ActiveState,SubState,ExecMainStatus,ActiveEnterTimestamp",
-            ],
-        )?;
-        let env = self.env().ok();
-        let units = env
-            .and_then(|env| self.units(&env).ok())
-            .unwrap_or_default();
+        // By name: a pattern would find only those that systemd has in mind just now.
+        let names = self.installed();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let units = self.names(&names);
+        let mut question = vec![
+            "show",
+            "--property=Id,ActiveState,SubState,ExecMainStatus,ActiveEnterTimestamp",
+        ];
+        question.extend(units.iter().map(String::as_str));
+        let list = self.runner.read("asking systemd", "systemctl", &question)?;
         let prefix = format!("{}-", self.project());
         let mut found = Vec::new();
         for block in list.split("\n\n") {
@@ -855,7 +575,7 @@ impl Engine for Systemd {
                 continue;
             };
             let running = get("ActiveState") == "active";
-            let unit = units.iter().find(|unit| unit.service == name);
+            let port = self.port_of(name);
             found.push(Service {
                 name: name.to_string(),
                 state: if running {
@@ -863,8 +583,8 @@ impl Engine for Systemd {
                 } else {
                     get("SubState")
                 },
-                health: match unit.filter(|_| running) {
-                    Some(unit) if answers(unit.metrics_port as u16, "/ready") => "healthy".into(),
+                health: match port.filter(|_| running) {
+                    Some(port) if answers(port, "/ready") => "healthy".into(),
                     Some(_) => "unhealthy".into(),
                     None => String::new(),
                 },
@@ -906,7 +626,10 @@ impl Engine for Systemd {
             .find(|unit| unit.service == service)
             .ok_or_else(|| failed(format!("there is no service {service}")))?;
         let project = self.project();
-        let settings = format!("--property=EnvironmentFile=/etc/{project}/{service}.env");
+        let settings = format!(
+            "--property=EnvironmentFile={}/settings/{service}.env",
+            home(project)
+        );
         let directory = format!("--property=WorkingDirectory={}", home(project));
         let program = format!("{}/bin/{}", home(project), unit.program);
         let mut all = vec![
@@ -966,6 +689,11 @@ mod tests {
             assert!(ports.insert(unit.metrics_port), "two with one port");
             for (name, value) in &unit.environment {
                 assert!(!value.contains("${"), "{} {name}: {value}", unit.service);
+                assert!(
+                    !value.contains("0.0.0.0"),
+                    "{} {name}: {value}",
+                    unit.service
+                );
                 for other in &names {
                     for form in [
                         format!("//{other}:"),
@@ -1002,6 +730,15 @@ mod tests {
             .find(|unit| unit.service == "rust-email-worker")
             .unwrap();
         assert_eq!(mail.secrets.len(), 1);
+        // systemd ignores a credential with such a path, and the service then lacks it.
+        assert!(units.iter().all(|unit| !unit.file("game").contains("/./")));
+        let sharding = units
+            .iter()
+            .find(|unit| unit.service == "rust-sharding-worker")
+            .unwrap()
+            .environment_file("game");
+        assert!(!sharding.contains("/opt/universus"));
+        assert!(sharding.contains("MIGRATION_SQL_DIR=\"/usr/local/lib/game/database/sql/steps\""));
         let text = mail.environment_file("game");
         assert!(!text.contains("/run/secrets/"));
         assert!(text.contains("/run/credentials/game-rust-email-worker.service/"));

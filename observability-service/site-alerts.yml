@@ -6,7 +6,9 @@ groups:
       - alert: ServiceDown
         expr: absent(up{job="rust-web-frontend"})
         for: 1m
-        labels: {severity: critical}
+        # `address` keeps the two apart: with the same labels both would write the same
+        # series while one takes over from the other.
+        labels: {severity: critical, address: gone}
         annotations:
           summary: "{{ $labels.job }} does not run."
           meaning: "Nobody can open the site. Orders under way go on."
