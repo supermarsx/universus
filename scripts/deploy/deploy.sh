@@ -6,6 +6,8 @@
 #   bash scripts/deploy/deploy.sh deploy            installs or updates
 #   bash scripts/deploy/deploy.sh deploy --renew-tokens   also replaces the tokens of the
 #                                                   workers, which end after 90 days
+#   bash scripts/deploy/deploy.sh deploy --leave-queue-behind   the first update without
+#                                                   RabbitMQ, although events wait in it
 #   bash scripts/deploy/deploy.sh check             only checks the settings
 #   bash scripts/deploy/deploy.sh compose ps        docker compose for this installation
 #   bash scripts/deploy/deploy.sh with COMMAND ...  any command that calls docker compose
@@ -28,7 +30,7 @@ fi
 
 say() { echo "== $(date -u +%H:%M:%S) $*"; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 command=${1:-}
@@ -306,12 +308,14 @@ make_secrets() {
 
 # ── Build, back up, migrate, start ───────────────────────────────
 deploy() {
-    local renew= old_images image
-    case "${1:-}" in
-        "") ;;
-        --renew-tokens) renew=1 ;;
-        *) fail "unknown option $1" ;;
-    esac
+    local renew= leave= old_images image option
+    for option in "$@"; do
+        case "$option" in
+            --renew-tokens) renew=1 ;;
+            --leave-queue-behind) leave=$option ;;
+            *) fail "unknown option $option" ;;
+        esac
+    done
     [ ! -L .env ] && [ ! -L secrets ] || fail ".env and secrets must not be links"
     exec 9<deploy/behind-proxy/compose.yml
     flock -n 9 || fail "deploy.sh is running already"
@@ -334,6 +338,8 @@ deploy() {
     old_images=$(docker compose images -q | sort -u)
     say "Building with $BUILD_JOBS processors"
     docker compose build
+    # Only the first time after Redis and RabbitMQ were in use; see the script.
+    bash scripts/deploy/replace-services.sh $leave || fail "Redis and RabbitMQ were not replaced, see above. The old version goes on"
     if [ -n "$(docker compose ps -aq)" ]; then
         say "Stopping the old version. Its data stays"
         docker compose down
@@ -360,6 +366,8 @@ migration of an update failed, see \"Going back\" in deploy/behind-proxy/README.
     done
     [ -z "$(find secrets -name '*.jwt' -mtime +60)" ] \
         || echo "NOTE: the tokens of the workers are more than 60 days old and end after 90. Run deploy --renew-tokens."
+    ! grep -qE '^(RABBITMQ|REDIS)_' .env \
+        || echo "NOTE: in .env, rename RABBITMQ_... to MESSAGE_BROKER_... and REDIS_... to CACHE_.... The old names stop working in the next release."
     [ ! -e secrets/backup-key.txt ] \
         || echo "NOTE: move secrets/backup-key.txt to a safe place away from this server, with a copy of .env."
     say "The game runs. The proxy must forward $SITE_URL to http://$SITE_ALIAS:3005, with websockets"

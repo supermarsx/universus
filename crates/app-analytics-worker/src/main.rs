@@ -4,7 +4,7 @@
 //! - `DATABASE_URL` (required), and `SHARD_DATABASES` with `DIRECTORY_DATABASE_URL`
 //!   for further shards. Each has a queue of its own, `<queue name>.<shard>`, so
 //!   the events of a shard that is stopped wait and hold up nobody.
-//! - `RABBITMQ_URL`: without it the worker ends, and the API stores events itself
+//! - `MESSAGE_BROKER_URL`: without it the worker ends, and the API stores events itself
 //! - `ANALYTICS_QUEUE_DISABLED`: `true` ends the worker
 //! - `ANALYTICS_QUEUE_NAME` (default `analytics_events`)
 //! - `ANALYTICS_BATCH_SIZE` (default 100, at most 1000)
@@ -30,9 +30,10 @@ async fn main() -> ExitCode {
             "1" | "true" | "yes" | "on"
         )
     });
-    let rabbitmq_url = match text("RABBITMQ_URL") {
-        Some(url) if !disabled => url,
-        _ => {
+    let broker_url = match platform_tls::message_broker_url() {
+        Err(error) => return fail(&error),
+        Ok(Some(url)) if !disabled => url,
+        Ok(_) => {
             tracing::info!(
                 service = SERVICE_NAME,
                 disabled,
@@ -54,7 +55,7 @@ async fn main() -> ExitCode {
         (Err(error), _) | (_, Err(error)) => return fail(&error),
     };
     let config = ConsumerConfig {
-        rabbitmq_url,
+        broker_url,
         queue_name: text("ANALYTICS_QUEUE_NAME")
             .unwrap_or_else(|| ANALYTICS_QUEUE_NAME.to_string()),
         batch_size,

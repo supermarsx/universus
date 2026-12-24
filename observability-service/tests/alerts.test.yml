@@ -178,6 +178,32 @@ tests:
         exp_samples:
           - {labels: '{job="rust-bot-api"}', value: 1}
 
+  - name: the message broker - a long queue, its disk, events that go around it, and the cache
+    interval: 15s
+    input_series:
+      - {series: 'universus_broker_messages_waiting{queue="shard-1/analytics", instance="a"}', values: '900x40 250000x80'}
+      - {series: 'universus_broker_messages_waiting{queue="shard-2/analytics", instance="a"}', values: '90000x120'}
+      - {series: 'universus_analytics_direct_total{instance="a"}', values: '3x40 4+1x40 44x80'}
+      - {series: 'node_filesystem_avail_bytes{mountpoint="/data/message-broker"}', values: '50x40 14x120'}
+      - {series: 'node_filesystem_size_bytes{mountpoint="/data/message-broker"}', values: '100x160'}
+      - {series: 'universus_dependency_up{job="rust-analytics-worker", dependency="broker", instance="a"}', values: '1x40 0x120'}
+      - {series: 'universus_dependency_up{job="rust-realtime-gateway", dependency="cache", instance="a"}', values: '1x40 0x120'}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"UsageEventsWait|BrokerTakesNothing|DiskFillsUp|DependencyDown"}) or vector(0)
+        eval_time: 9m
+        exp_samples: [{value: 0}]
+      - expr: count by (alertname, queue, mountpoint, dependency) (ALERTS{alertname=~"UsageEventsWait|BrokerTakesNothing|DiskFillsUp|DependencyDown", alertstate="firing"})
+        eval_time: 18m
+        exp_samples:
+          - {labels: '{alertname="UsageEventsWait", queue="shard-1/analytics"}', value: 1}
+          - {labels: '{alertname="BrokerTakesNothing"}', value: 1}
+          - {labels: '{alertname="DiskFillsUp", mountpoint="/data/message-broker"}', value: 1}
+          - {labels: '{alertname="DependencyDown", dependency="broker"}', value: 1}
+          - {labels: '{alertname="DependencyDown", dependency="cache"}', value: 1}
+      - expr: ALERTS{alertname="BrokerTakesNothing"}
+        eval_time: 30m
+        exp_samples: []
+
   - name: a privacy request that nobody answered in time
     interval: 1m
     input_series:

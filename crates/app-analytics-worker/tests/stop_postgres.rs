@@ -1,16 +1,16 @@
 //! The worker is told to stop while it stores events (WRK-005).
 #![cfg(unix)] // the signal exists nowhere else
 
-#[path = "support/rabbitmq.rs"]
-mod rabbitmq;
+#[path = "support/broker.rs"]
+mod broker;
 
 use std::time::Duration;
 
+use broker::TestBroker;
 use platform_db::{
     AnalyticsEvent, ConsentStatus, ConsentUpdate, ANALYTICS_CONSENT_PURPOSE, ANALYTICS_QUEUE_NAME,
 };
 use platform_testkit::{Program, TestDatabase};
-use rabbitmq::RabbitMq;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn wrk_005_the_events_in_hand_are_stored_once() {
@@ -41,7 +41,7 @@ async fn wrk_005_the_events_in_hand_are_stored_once() {
         })
         .await
         .unwrap();
-    let broker = RabbitMq::start().await;
+    let broker = TestBroker::start().await;
     let events: Vec<_> = (0..4)
         .map(|_| {
             AnalyticsEvent::new(1, user_id, "session_start", None)
@@ -56,7 +56,7 @@ async fn wrk_005_the_events_in_hand_are_stored_once() {
         env!("CARGO_BIN_EXE_app-analytics-worker"),
         &[
             ("DATABASE_URL", &url),
-            ("RABBITMQ_URL", &broker_url),
+            ("MESSAGE_BROKER_URL", &broker_url),
             ("ANALYTICS_BATCH_SIZE", "4"),
         ],
     );

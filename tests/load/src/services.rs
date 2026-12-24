@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use platform_testkit::{TestDatabase, TestRedis};
+use platform_testkit::{TestCache, TestDatabase};
 
 /// Below the ports that the system gives to outgoing connections: one of those
 /// can be taken again before the service has started.
@@ -145,7 +145,7 @@ pub struct Services {
     pub workers: Vec<Service>,
     pub binaries: PathBuf,
     pub logs: PathBuf,
-    redis: TestRedis,
+    cache: TestCache,
 }
 
 /// The port in an address like `redis://host:port/`.
@@ -164,7 +164,7 @@ impl Services {
         payments: Vec<(String, String)>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(&logs).map_err(|error| error.to_string())?;
-        let redis = tokio::task::spawn_blocking(TestRedis::start)
+        let cache = tokio::task::spawn_blocking(TestCache::start)
             .await
             .map_err(|error| error.to_string())?;
         let keys = Command::new(binaries.join("auth-keygen"))
@@ -184,7 +184,7 @@ impl Services {
             given("AUTH_ALLOW_LEGACY_HS256", "false"),
             given("AUTH_JWT_ISSUER", "https://auth.test"),
             given("DATABASE_URL", &db.connection_url()),
-            given("REDIS_URL", redis.url()),
+            given("CACHE_URL", cache.url()),
             given("PUBLIC_SITE_URL", "http://localhost:8080"),
             given("TERMS_VERSION", "load-v1"),
             given("MINIMUM_AGE", "16"),
@@ -259,7 +259,7 @@ impl Services {
             workers,
             binaries,
             logs,
-            redis,
+            cache,
         };
         services.wait_until_ready().await?;
         Ok(services)
@@ -297,7 +297,7 @@ impl Services {
     pub fn ports(&self, database: &str, bank: &str) -> Vec<(String, u16)> {
         let mut ports: Vec<(String, u16)> = [
             ("database", database),
-            ("redis", self.redis.url()),
+            ("cache", self.cache.url()),
             ("payment provider", bank),
         ]
         .into_iter()

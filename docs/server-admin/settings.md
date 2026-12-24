@@ -123,8 +123,9 @@ Change one if it is taken.
 | `ADMIN_PORT` | `4302` | Admin API, on 127.0.0.1 |
 | `MCP_PORT`, `MCP_STAFF_PORT` | `3020`, `3021` | MCP servers for players and staff, on 127.0.0.1 |
 | `POSTGRES_PORT` | `5432` | Database, on 127.0.0.1 |
-| `REDIS_PORT` | `6379` | Cache, on 127.0.0.1 |
-| `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | `5672`, `15672` | Message broker and its page, on 127.0.0.1 |
+| `CACHE_PORT` | `6379` | Cache, on 127.0.0.1 |
+| `MESSAGE_BROKER_PORT`, `MESSAGE_BROKER_MANAGEMENT_PORT` | `5672`, `15672` | Message broker and its page, on 127.0.0.1 |
+| `REDIS_PORT`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | empty | Names of before for the three above. They count for one more release, with a warning. Nothing starts if old and new name are set and differ |
 
 Close those that are open on every address in the firewall in front of the machine. Docker goes around the usual firewall tools of the machine itself.
 
@@ -132,7 +133,8 @@ Close those that are open on every address in the firewall in front of the machi
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | required | Name and password. Letters and digits only, because they become part of an address |
+| `MESSAGE_BROKER_USER`, `MESSAGE_BROKER_PASSWORD` | required | Name and password. Letters and digits only, because they become part of an address. The broker has this one account and takes a change at the next `up` |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | empty | Names of before for these two, as [above](#ports-of-the-machine) |
 
 ## Email
 
@@ -328,9 +330,11 @@ With `deploy.sh`, the same goes into `.deploy.local/compose.yml`.
 | `LISTEN_ADDRESS` | `127.0.0.1` | Address on which a service listens; the images set `0.0.0.0`. See [Without containers](install.md#services-without-containers) |
 | `METRICS_PORT` | empty | Port for `/health`, `/ready` and `/metrics`. Compose: 9464. Never publish it |
 | `DATABASE_URL` | none | Address of the database |
-| `REDIS_URL` | none | Address of the cache |
-| `RABBITMQ_URL` | none | Address of the message broker |
-| `DATABASE_CA_FILE`, `REDIS_CA_FILE`, `RABBITMQ_CA_FILE` | none | Authority of each server's certificate. `docker-compose.tls.yml` sets them. Without one, public authorities count |
+| `CACHE_URL` | none | Address of the cache: `redis://host:6379`, or `rediss://` with TLS |
+| `MESSAGE_BROKER_URL` | none | Address of the message broker: `amqp://user:password@host:5672`, or `amqps://` with TLS |
+| `DATABASE_CA_FILE`, `CACHE_CA_FILE`, `MESSAGE_BROKER_CA_FILE` | none | Authority of each server's certificate. `docker-compose.tls.yml` sets them. Without one, public authorities count |
+| `REDIS_URL`, `RABBITMQ_URL`, `REDIS_CA_FILE`, `RABBITMQ_CA_FILE` | none | Names of before for these four. They count for one more release, with a warning. A service does not start if old and new name are set and differ |
+| `CACHE_TLS_CERT_FILE`, `CACHE_TLS_KEY_FILE`, `MESSAGE_BROKER_TLS_CERT_FILE`, `MESSAGE_BROKER_TLS_KEY_FILE` | none | Certificate and key of the two servers themselves. `docker-compose.tls.yml` sets them. With them, both refuse connections without TLS |
 | `API_GATEWAY_URL`, `ADMIN_API_URL`, `REALTIME_GATEWAY_URL`, `BOT_API_URL`, `MCP_GATEWAY_URL`, `PRIVACY_WORKER_INTERNAL_URL`, `SERVER_ENDPOINT` | set by Compose | Where the services find each other |
 | `COMMUNICATION_SERVICE_TOKEN_FILE`, `PLATFORM_EVENTS_SERVICE_TOKEN` | set by Compose | The worker tokens from above, under the name that the program reads |
 | `AUTH_TOKEN_ISSUER`, `AUTH_TOKEN_AUDIENCES`, `AUTH_STAFF_TOKEN_AUDIENCES`, `AUTH_EXPECTED_AUDIENCE` | set by Compose | Who makes tokens, for whom, and which ones a service accepts. See [Signing keys](keys.md#how-the-tokens-work) |

@@ -49,10 +49,15 @@ impl Redis {
             "-d",
             "--rm",
             "--label",
-            "universus.testkit=redis",
+            "universus.testkit=cache",
             "-p",
             "127.0.0.1::6379",
-            "redis:7-alpine",
+            // The image that Compose uses.
+            &docker(&[
+                "build",
+                "-q",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache"),
+            ]),
         ]);
         let redis = Self(id);
         let address = docker(&["port", &redis.0, "6379/tcp"]);
@@ -61,7 +66,7 @@ impl Redis {
     }
 
     fn cli(&self, arguments: &[&str]) -> String {
-        docker(&[&["exec", &self.0, "redis-cli"], arguments].concat())
+        docker(&[&["exec", &self.0, "valkey-cli"], arguments].concat())
     }
 }
 
@@ -92,7 +97,7 @@ fn connection(shard_id: &str, db: &TestDatabase) -> ShardConnection {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn redis_changes_nothing_and_shards_do_not_mix() {
     let (redis, url) = Redis::start();
-    std::env::set_var("REDIS_URL", &url);
+    std::env::set_var("CACHE_URL", &url);
     let first = TestDatabase::create().await;
     let second = TestServer::start().await.create_database().await;
     let shards = ShardRouter::connect(

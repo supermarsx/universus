@@ -206,7 +206,7 @@ This section states what the product does. Whether that satisfies the GDPR or ot
 - **PRV-005** [PLAN] The player can correct their data where the page allows it, or request a correction, which staff decide with a reason.
 - **PRV-006** [PLAN] The player can request erasure with password and step-up. A wrong password is refused.
 - **PRV-007** [CODE] Erasure waits 14 days, during which the player can cancel, and then needs approval by two different admins. Removing bots needs one. (The last sentence is `NEW`.)
-- **PRV-008** [PLAN] After erasure, a search for the name, email, phone or address finds nothing outside the listed exceptions, on the shard, in the directory, in Redis, in queues and in rendered files.
+- **PRV-008** [PLAN] After erasure, a search for the name, email, phone or address finds nothing outside the listed exceptions, on the shard, in the directory, in the cache, in queues and in rendered files.
 - **PRV-009** [CC] What is kept after erasure is limited to a stated reason and is pseudonymised. Battle reports and messages of other players show "deleted player".
 - **PRV-010** [PLAN] An erasure that stops midway continues from where it stopped and never reports success early.
 - **PRV-011** [NEW] Erased data can return from a backup. A list of erased account ids is kept, and erasure is repeated after each restore. A request that was withdrawn stays withdrawn. If a restore cannot know that, the operator is told whom to ask, and an erasure that staff had approved waits 7 more days.

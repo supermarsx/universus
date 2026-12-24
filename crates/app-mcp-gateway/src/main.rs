@@ -32,7 +32,7 @@ async fn main() {
     accounts
         .several_shards()
         .map_or_else(|| database.monitor(), ShardRouter::monitor)
-        .uses("redis", move || {
+        .uses("cache", move || {
             let limiter = limiter.clone();
             async move { limiter.answers().await }
         })

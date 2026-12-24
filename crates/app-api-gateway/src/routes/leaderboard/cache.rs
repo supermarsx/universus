@@ -1,9 +1,9 @@
-//! Orders of rankings in Redis (RNK-006).
+//! Orders of rankings in the cache (RNK-006).
 //!
 //! For each ranking there is a sorted set, whose members are player or alliance
 //! numbers with their rank, and the PostgreSQL snapshot it was read in. Nothing
-//! in Redis is trusted: PostgreSQL decides whether the order is still current,
-//! and supplies names and scores. Without Redis every page is calculated.
+//! in the cache is trusted: PostgreSQL decides whether the order is still current,
+//! and supplies names and scores. Without the cache every page is calculated.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,9 +20,9 @@ const KEEP_SECONDS: i64 = 300;
 /// Reading an order costs as much as a page, so it is not done for every change.
 const REFILL_PAUSE: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_millis(250);
-/// After a failure pages do not wait for Redis for this long.
+/// After a failure pages do not wait for the cache for this long.
 const FAILURE_PAUSE: Duration = Duration::from_secs(5);
-/// Members per command, so that Redis stays responsive for others.
+/// Members per command, so that the cache stays responsive for others.
 const MEMBERS_AT_ONCE: usize = 1_000;
 
 #[derive(Clone)]
@@ -38,15 +38,15 @@ struct Inner {
 }
 
 impl RankingCache {
-    /// `None` without `REDIS_URL`. A wrong one is reported and not used.
+    /// `None` without `CACHE_URL`. A wrong one is reported and not used.
     pub(super) fn from_environment() -> Option<&'static Self> {
         static CACHE: OnceLock<Option<RankingCache>> = OnceLock::new();
         CACHE
             .get_or_init(|| {
-                let url = std::env::var("REDIS_URL")
-                    .ok()
-                    .filter(|url| !url.trim().is_empty())?;
-                match platform_tls::redis_client(&url) {
+                let client = platform_tls::cache_url()
+                    .transpose()?
+                    .and_then(|url| platform_tls::redis_client(&url));
+                match client {
                     Ok(client) => Some(RankingCache {
                         inner: Arc::new(Inner {
                             client,
@@ -56,7 +56,7 @@ impl RankingCache {
                         }),
                     }),
                     Err(error) => {
-                        tracing::error!(%error, "REDIS_URL is not valid; rankings are not cached");
+                        tracing::error!(%error, "CACHE_URL is not valid; rankings are not cached");
                         None
                     }
                 }
@@ -178,7 +178,7 @@ impl RankingCache {
             .is_some_and(|failed| failed.elapsed() < FAILURE_PAUSE)
     }
 
-    /// `None` if Redis does not answer in time. That costs only speed.
+    /// `None` if the cache does not answer in time. That costs only speed.
     async fn ask<T: redis::FromRedisValue>(&self, pipe: &redis::Pipeline) -> Option<T> {
         if self.is_paused() {
             return None;

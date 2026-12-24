@@ -1,6 +1,6 @@
 // Fails when a crate has an advisory that .cargo/audit.toml does not explain,
-// when an explanation is outdated, or when an image or GitHub Action is not
-// pinned to its content.
+// when an explanation is outdated, when an image or GitHub Action is not pinned to
+// its content, or when a crate or image is not free software (scripts/licences.json).
 //
 //   node scripts/check-dependencies.mjs              fetches the newest advisories
 //   node scripts/check-dependencies.mjs --no-fetch   uses those already on disk
@@ -88,6 +88,102 @@ export function unpinned(file, text) {
   return wrong;
 }
 
+/** Whether an SPDX expression leaves a choice of approved licences only. */
+export function isOpen(expression, approved) {
+  const words = expression.replaceAll('/', ' OR ').match(/[()]|[^\s()]+/g) ?? [];
+  let at = 0;
+  // Reads to the end even when the answer is known.
+  const one = () => {
+    if (words[at] === '(') {
+      at += 1;
+      const inner = any();
+      at += 1;
+      return inner;
+    }
+    const name = words[at];
+    at += 1;
+    // An exception only permits more.
+    if (words[at] === 'WITH') at += 2;
+    return approved.has(name);
+  };
+  const all = () => {
+    let good = one();
+    while (words[at] === 'AND') {
+      at += 1;
+      good = one() && good;
+    }
+    return good;
+  };
+  const any = () => {
+    let good = all();
+    while (words[at] === 'OR') {
+      at += 1;
+      good = all() || good;
+    }
+    return good;
+  };
+  return any() && at === words.length;
+}
+
+/** Crates that are neither under an approved licence nor explained. */
+export function closedCrates(packages, { approved, crates }) {
+  const open = new Set(approved);
+  const wrong = [];
+  const used = new Set();
+  for (const { name, version, license } of packages) {
+    if (license && isOpen(license, open)) continue;
+    used.add(name);
+    const known = crates[name];
+    if (known?.licence === license && known.reason?.length > 20) continue;
+    wrong.push(`crate ${name} ${version} has the licence ${license ?? '(none given)'}, which is not in scripts/licences.json`);
+  }
+  for (const name of Object.keys(crates)) {
+    if (!used.has(name)) wrong.push(`scripts/licences.json: the crate ${name} needs no exception`);
+  }
+  return wrong;
+}
+
+/** Images of others that a file names: without tag and digest, and by line. */
+export function imagesIn(file, text) {
+  const found = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const names = [...line.matchAll(/(?<![\w./-])([a-z0-9][\w./-]*):[\w.-]+@sha256:[0-9a-f]{64}/g)].map((one) => one[1]);
+    // What the public knows by a short name and is not free, however it is written.
+    const short = line.match(/(?<![\w./@-])((?:redis|mongo|elasticsearch|redis\/[\w-]+|mongodb\/[\w-]+|elastic\/[\w-]+)):(?:\d|latest\b|alpine\b)/)?.[1];
+    if (short) names.push(short);
+    for (const name of names) found.push({ name: name.replace(/^(?:docker\.io\/)?(?:library\/)?/, ''), at: `${file}:${index + 1}` });
+  }
+  return found;
+}
+
+/** Images whose licence nobody has looked at, or that are not free and not explained. */
+export function closedImages(found, { approved, images }) {
+  const open = new Set(approved);
+  const wrong = [];
+  for (const { name, at } of found) {
+    const known = images[name];
+    if (!known) wrong.push(`${at}: the licence of the image ${name} is not in scripts/licences.json`);
+    else if (!isOpen(known.licence, open) && !(known.reason?.length > 20)) {
+      wrong.push(`${at}: the image ${name} is not free software (${known.licence})`);
+    }
+  }
+  const names = new Set(found.map((one) => one.name));
+  for (const name of Object.keys(images)) {
+    if (!names.has(name)) wrong.push(`scripts/licences.json: nothing uses the image ${name}`);
+  }
+  return wrong;
+}
+
+function crates() {
+  const text = execFileSync('cargo', ['metadata', '--format-version', '1', '--locked'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  // Our own have no source.
+  return JSON.parse(text).packages.filter((one) => one.source);
+}
+
 function audit() {
   // From another directory, so that cargo-audit shows the exceptions as well.
   const args = ['audit', '--json', '--file', path.join(root, 'Cargo.lock')];
@@ -128,7 +224,10 @@ function main() {
     encoding: 'utf8',
   })
     .split('\n')
-    .filter((file) => /(^|\/)Dockerfile[^/]*$|\.ya?ml$/.test(file));
+    .filter((file) => /(^|\/)Dockerfile[^/]*$|\.(ya?ml|rs|mjs|js|sh|ps1)$/.test(file));
+  const licences = JSON.parse(readFileSync(path.join(root, 'scripts/licences.json'), 'utf8'));
+  const images = [];
+  let pinned = 0;
   for (const file of files) {
     let text;
     try {
@@ -137,15 +236,23 @@ function main() {
       if (error.code === 'ENOENT') continue; // deleted, but not yet committed
       throw error;
     }
+    // Its own examples are no images that anybody starts.
+    if (!file.endsWith('check-dependencies.test.mjs')) images.push(...imagesIn(file, text));
+    if (!/Dockerfile[^/]*$|\.ya?ml$/.test(file)) continue;
+    pinned += 1;
     problems.push(...unpinned(file, text));
   }
+  const packages = crates();
+  problems.push(...closedCrates(packages, licences), ...closedImages(images, licences));
 
   if (problems.length > 0) {
     console.error(problems.join('\n'));
-    console.error(`\n${problems.length} problem(s). See the head of .cargo/audit.toml.`);
+    console.error(`\n${problems.length} problem(s). See the heads of .cargo/audit.toml and scripts/licences.json.`);
     process.exit(1);
   }
-  console.log(`dependencies: ok (${found.length} explained, ${files.length} files with pins)`);
+  console.log(
+    `dependencies: ok (${found.length} explained, ${pinned} files with pins, licences of ${packages.length} crates and ${Object.keys(licences.images).length} images)`,
+  );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

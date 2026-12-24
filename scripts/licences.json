@@ -1,0 +1,43 @@
+{
+  "about": "Read by check-dependencies.mjs. Everything we run or build with has a licence that the Open Source Initiative approved. An exception needs a reason, and the word of the owner of the project.",
+  "approved": [
+    "0BSD",
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MPL-2.0",
+    "PostgreSQL",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib"
+  ],
+  "crates": {
+    "webpki-roots": {
+      "licence": "CDLA-Permissive-2.0",
+      "reason": "Data, not a program: the list of public certificate authorities from Mozilla. The licence for data allows any use."
+    }
+  },
+  "images": {
+    "cloudamqp/lavinmq": { "licence": "Apache-2.0" },
+    "debian": { "licence": "many", "reason": "The main section of Debian, which takes only free software, each package with a licence of its own." },
+    "ghcr.io/goauthentik/server": {
+      "licence": "MIT, parts under the licence of authentik Enterprise",
+      "reason": "Only in the tests of signing in through another site. Never part of an installation, and the enterprise parts are not used."
+    },
+    "grafana/grafana": { "licence": "AGPL-3.0-only" },
+    "node": { "licence": "MIT" },
+    "postgres": { "licence": "PostgreSQL" },
+    "prom/alertmanager": { "licence": "Apache-2.0" },
+    "prom/node-exporter": { "licence": "Apache-2.0" },
+    "prom/prometheus": { "licence": "Apache-2.0" },
+    "rust": { "licence": "MIT OR Apache-2.0" },
+    "traefik": { "licence": "MIT" },
+    "valkey/valkey": { "licence": "BSD-3-Clause" }
+  }
+}

@@ -5,7 +5,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 ## 1. Architecture
 
 - **ARC-001** [UD15] All server programs are Rust binaries built from one workspace. The browser client is server-rendered HTML with plain JavaScript modules and canvas.
-- **ARC-002** [PLAN] PostgreSQL holds all lasting state. Redis carries rate-limit counters, caches and what workers report to open pages (RTM-006). RabbitMQ carries analytics events. Losing Redis or RabbitMQ must lose no game state.
+- **ARC-002** [PLAN] PostgreSQL holds all lasting state. The cache (Valkey) carries rate-limit counters, caches and what workers report to open pages (RTM-006). The message broker (LavinMQ) carries analytics events. Losing either must lose no game state.
 - **ARC-003** [PLAN] Services: API gateway, web frontend, admin API, admin web, realtime gateway, MCP gateway, bot API and worker, SMS API, and workers for the scheduler, email, analytics, notifications, chat, privacy, sharding and planet pictures.
 - **ARC-004** [PLAN] Services keep no lasting state in memory, so that two of each can run behind a load balancer.
 - **ARC-005** [PLAN] Game rules are pure functions in the `game-*` crates. They read no clock, database or network.
@@ -57,12 +57,12 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **RTM-003** [PLAN] The socket closes within seconds of logout, ban, expiry or password change.
 - **RTM-004** [CODE] Limits: 32 subscriptions, a queue of 64 events, a heartbeat every 30 s, and closing after 90 s without an answer. A client that is too slow is disconnected and reloads. A player has at most 20 connections; a client may send messages of up to 16 KiB, 60 in 10 seconds, and is disconnected after 3 that make no sense. (The last sentence is `NEW`.)
 - **RTM-005** [OLD, PLAN] The client reconnects with growing pauses and then reloads the current state. Live events are hints; the stored state counts.
-- **RTM-006** [PLAN] A player on any instance gets their events. Events of the game are written to a journal in PostgreSQL together with the change, and every instance reads the journals of all shards about twice a second. Redis only passes on what workers report directly. (The journal is `NEW`.)
-- **RTM-007** [PLAN] With Redis stopped, play and live updates go on; what workers report directly then reaches one instance only.
+- **RTM-006** [PLAN] A player on any instance gets their events. Events of the game are written to a journal in PostgreSQL together with the change, and every instance reads the journals of all shards about twice a second. The cache only passes on what workers report directly. (The journal is `NEW`.)
+- **RTM-007** [PLAN] With the cache stopped, play and live updates go on; what workers report directly then reaches one instance only.
 - **RTM-008** [PLAN] A finished construction reaches the open page without a reload.
 - **RTM-009** [OLD, PLAN] Only connections from the configured origins are accepted.
 - **RTM-010** [NEW] An event contains only what its receiver may see in the matching page.
-- **ANA-001** [OLD, PLAN] Usage events go to RabbitMQ and are stored in batches. If the broker is down they are written directly.
+- **ANA-001** [OLD, PLAN] Usage events go to the message broker and are stored in batches. If the broker is down they are written directly.
 - **ANA-002** [PLAN] A failed write is never reported as recorded.
 - **ANA-003** [NEW] Analytics use pseudonymous ids and contain no message text, email or address. Optional analytics need consent (PRV-016). The pseudonym is a random number for each person, deleted when the consent ends.
 - **ANA-004** [OLD] Admin shows registrations, active players per day and month, retention and feature use from stored events.
@@ -76,11 +76,11 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **SEC-005** [OLD, PLAN] A request that changes something is protected against cross-site use by cookie settings and an origin check.
 - **SEC-006** [OLD] Input is checked for type, length and range. SQL uses parameters only.
 - **SEC-007** [PLAN] Request bodies are limited to 1 MiB unless a route states another limit: an ad picture has up to 1,000,000 bytes, a live message and the registration of an MCP client 16 KiB. (The numbers are `NEW`.)
-- **SEC-008** [PLAN] Rate limits are counted in Redis and shared by all instances and by HTTP and MCP. A refused request gets 429 with `Retry-After`, and other players are unaffected.
+- **SEC-008** [PLAN] Rate limits are counted in the cache and shared by all instances and by HTTP and MCP. A refused request gets 429 with `Retry-After`, and other players are unaffected.
 - **SEC-009** [CODE, NEW] Default limits per player: 30 fleet launches an hour, 10 messages and 30 chat lines a minute, 20 listings an hour, 5 espionage launches in any 60 seconds over all targets (`fleet.espionage_launches_per_minute`) and 10 at one player in 24 hours (`fleet.espionage_launches_per_target`; 0 is no limit). One launch counts once, however many probes it has; repeating an accepted command is not a new launch. The sixth is answered with 429 and Retry-After. All are settings, and a change counts within 10 seconds. A refused launch does not count, a refused message does. Besides, a player can make 600 requests and 120 changes a minute (prices, previews, searches and what a page sends by itself are no changes), and an address 3,000 requests without a sign-in and 60 sign-ins a minute; an IPv6 address counts as its /64 network. Single routes have narrower limits, each beside its route in `crates/app-api-gateway/src/routes`. The simulator takes 10 requests a minute, with up to 10 fleets and 1,000,000 units a side.
-- **SEC-010** [NEW] If Redis is down, login, payment and probe limits use a local counter instead of being switched off.
+- **SEC-010** [NEW] If the cache is down, login, payment and probe limits use a local counter instead of being switched off.
 - **SEC-011** [PLAN] No default password, key or token exists. Secrets do not appear in the repository, images or logs.
-- **SEC-012** [PLAN] PostgreSQL, Redis, RabbitMQ and monitoring listen only on the internal network or the local machine. A service listens on 127.0.0.1, with its port for metrics too, unless `LISTEN_ADDRESS` names another address; the images set 0.0.0.0. Nothing that tests start listens on more than 127.0.0.1. (The last two sentences are `NEW`.)
+- **SEC-012** [PLAN] PostgreSQL, the cache, the message broker and monitoring listen only on the internal network or the local machine. A service listens on 127.0.0.1, with its port for metrics too, unless `LISTEN_ADDRESS` names another address; the images set 0.0.0.0. Nothing that tests start listens on more than 127.0.0.1. (The last two sentences are `NEW`.)
 - **SEC-013** [PLAN] Containers run without root rights, with pinned images and memory limits. A service has a read-only file system, no special rights and 512 MB. (The last sentence is `NEW`.)
 - **SEC-014** [OLD, NEW] Dependencies are checked for known faults in CI.
 - **SEC-015** [NEW] What a player writes is shown as text on both sites and in mails, whatever it holds: names, alliance texts, messages, chat, reports, appeals and notes on a case. The pages do not rely on the rules for names.
@@ -102,7 +102,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **OPS-003** [PLAN] Prometheus sees every service. Metrics are real and include request times, errors, job delay, queue length, sockets and shard state. They are served on port 9464 inside the network only. (The port is `NEW`.)
 - **OPS-004** [PLAN] Alerts exist for a stopped service, late jobs, failed backups, failed payments and a full disk. Stopping the scheduler raises an alert.
 - **OPS-005** [OLD, PLAN] Logs are structured, carry a request id and universe, and follow PRV-019.
-- **OPS-006** [D19] One host runs everything by default. Two of each service behind Traefik are proven on local containers. PostgreSQL, Redis, RabbitMQ and the sharding worker stay single; the work of the last one can wait. (The last sentence is `NEW`.)
+- **OPS-006** [D19] One host runs everything by default. Two of each service behind Traefik are proven on local containers. PostgreSQL, the cache, the message broker and the sharding worker stay single; the work of the last one can wait. (The last sentence is `NEW`.)
 - **OPS-007** [PLAN] Killing one gateway loses no request that was accepted.
 - **OPS-008** [OLD, PLAN] A rolling update keeps the site answering. Old and new versions can run together on the new schema.
 - **OPS-009** [OLD, NEW] Different regions are served by separate universes on shards in that region. A universe is never split across regions.

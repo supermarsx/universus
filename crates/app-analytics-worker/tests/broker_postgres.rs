@@ -1,13 +1,14 @@
-//! The worker against a real RabbitMQ and a real PostgreSQL.
+//! The worker against a real message broker and a real PostgreSQL.
 
-#[path = "support/rabbitmq.rs"]
-mod rabbitmq;
+#[path = "support/broker.rs"]
+mod broker;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use app_analytics_worker::{run, ConsumerConfig, WorkerMetrics};
+use broker::TestBroker;
 use futures_util::StreamExt;
 use lapin::options::BasicConsumeOptions;
 use lapin::types::FieldTable;
@@ -16,7 +17,6 @@ use platform_db::{
     ANALYTICS_CONSENT_PURPOSE,
 };
 use platform_testkit::TestDatabase;
-use rabbitmq::RabbitMq;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -70,9 +70,9 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(broker: &RabbitMq, database: Database) -> Self {
+    fn start(broker: &TestBroker, database: Database) -> Self {
         let config = ConsumerConfig {
-            rabbitmq_url: broker.url(),
+            broker_url: broker.url(),
             queue_name: QUEUE.to_string(),
             batch_size: 10,
             batch_wait: Duration::from_millis(200),
@@ -131,7 +131,7 @@ async fn queued_events_survive_faults_and_are_stored_once() {
     let db = TestDatabase::create().await;
     let database = db.database();
     let user_id = consenting_player(&database).await;
-    let broker = RabbitMq::start().await;
+    let broker = TestBroker::start().await;
 
     // Published before any worker runs: more than one batch, with rubbish in
     // the middle and an event of somebody who never consented.
@@ -233,7 +233,7 @@ async fn queued_events_survive_faults_and_are_stored_once() {
 async fn a_worker_stopped_while_the_database_is_down_leaves_the_events_queued() {
     let db = TestDatabase::create().await;
     let user_id = consenting_player(&db.database()).await;
-    let broker = RabbitMq::start().await;
+    let broker = TestBroker::start().await;
     broker.publish(QUEUE, &events(user_id, 4)).await;
 
     let unreachable =

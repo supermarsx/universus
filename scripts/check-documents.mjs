@@ -260,7 +260,9 @@ export function composeSettings(texts) {
       if (kind === '?') found.get(name).add(undefined);
       if (kind === '-') {
         take(rest);
-        found.get(name).add(rest.replace(variable, (_, __, ___, inner) => inner ?? ''));
+        // An older name that is required in its place makes this one required.
+        if (/^\$\{[A-Z0-9_]+:?\?[^{}]*\}$/.test(rest)) found.get(name).add(undefined);
+        else found.get(name).add(rest.replace(variable, (_, __, ___, inner) => inner ?? ''));
       }
     }
   };
@@ -311,6 +313,10 @@ function settingsOf(known) {
   const asked = new Set();
   const written = new Set();
   for (const file of known.files) {
+    // The two servers that are not programs of ours start with a script of ours.
+    if (/^(cache|message-broker)\/entrypoint\.sh$/.test(file)) {
+      for (const [, name] of known.textOf(file).matchAll(/\$\{([A-Z][A-Z0-9_]+)/g)) written.add(name);
+    }
     if (!/^crates\/(?!platform-testkit\/)[\w-]+\/src\/.*\.rs$/.test(file)) continue;
     const text = known.textOf(file);
     for (const [, name] of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g)) written.add(name);

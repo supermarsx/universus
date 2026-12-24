@@ -49,6 +49,36 @@ Never start an older version on a database that a newer one has changed, without
 
 ## What is new
 
+### Another cache and message broker
+
+Valkey takes the place of Redis (service `cache`), and LavinMQ the place of RabbitMQ (service `message-broker`). Both are free software. This applies to every installation that has a service `redis` or `rabbitmq`.
+
+`scripts/deploy/deploy.sh deploy` does what is needed. Without it, there is one more command, after the new version is built and **while the old one still runs**:
+
+```bash
+docker compose build
+bash scripts/deploy/replace-services.sh
+docker compose up -d --wait
+```
+
+The script stops the services, waits until the usage events in RabbitMQ are stored, copies the counts of the request limits, and removes the two old containers. If something is in the way, it starts the old version again and says what it was. It needs `bash`; on Windows that of Git.
+
+1. **Events that do not get stored.** After five minutes the script gives up, and the log of `rust-analytics-worker` says why they wait. To go on without them: `replace-services.sh --leave-queue-behind`, or `deploy.sh deploy --leave-queue-behind`. The script then says how to read them later.
+2. **Names in `.env`.** `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_PORT` and `RABBITMQ_MANAGEMENT_PORT` now begin with `MESSAGE_BROKER_`, and `REDIS_PORT` is `CACHE_PORT`. The old names work for one more release, with a warning in the log. Rename them, and never keep both: if they differ, nothing starts.
+3. **A Compose file of your own** needs the new names of the services too, and those of `REDIS_URL`, `RABBITMQ_URL` and the two `_CA_FILE` settings; see [Settings](settings.md#not-passed-on-by-compose).
+4. **With TLS inside the installation**, first run `sh scripts/deploy/internal-tls.sh secrets/internal-tls` with `ca.key` in place. It makes `cache` and `message-broker` files. The old ones named `redis` and `rabbitmq` can go afterwards.
+5. **Checks of your own** that read `/ready` of the realtime gateway find `cache_connected` and `cache_configured` instead of `redis_connected` and `redis_configured`. In the metrics, the dependency `redis` is called `cache`.
+
+What was in the cache and is not copied: the order of the rankings, which is made again from the database. Sessions, bans and blocks were never in there.
+
+The volumes `redis_data` and `rabbitmq_data` stay, and nothing uses them. Delete them yourself when the new version has run well for a while: `docker volume rm <project>_redis_data <project>_rabbitmq_data`.
+
+**Going back.**
+
+> Not proven yet. The old Compose file, Redis and RabbitMQ were started again on their volumes and kept what was in them, but not together with the old programs.
+
+Get the earlier version, build it, and start it, as [above](#going-back) (the database has not changed by this alone). The images of before are still there with the tag `before-valkey`; nothing removes them but you. The earlier version finds its old volumes. If you renamed the settings in `.env`, give them their old names again. First let `rust-analytics-worker` empty the new queue: stop `rust-api-gateway`, and wait until `docker compose exec message-broker lavinmqctl list_queues` shows no messages. The counts of the request limits begin again with those that the old volume holds, and most of them have expired by then. `docker compose up -d --wait --remove-orphans` removes the two new containers, and their volumes stay.
+
 ### From a version before December 2026
 
 Practise on a copy of the database first.

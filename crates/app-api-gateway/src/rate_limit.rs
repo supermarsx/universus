@@ -1,12 +1,12 @@
 //! Request rate limits (SEC-008, SEC-009), shared by all instances through
-//! Redis, and with the MCP gateway, which sends its requests through here too.
+//! the cache, and with the MCP gateway, which sends its requests through here too.
 //!
 //! Runs after authorization, so validated claims are in the request extensions,
 //! and before shard selection, so a refused request never touches a shard.
 //!
 //! What must hold even when nothing but PostgreSQL is there is counted in
 //! PostgreSQL: failed logins, registrations, probes, listings and messages that
-//! were sent. The limits here come on top. When Redis is away, each instance
+//! were sent. The limits here come on top. When the cache is away, each instance
 //! goes on with a count of its own (SEC-010).
 
 use std::collections::HashMap;
@@ -152,7 +152,7 @@ impl RateLimits {
         }
     }
 
-    /// Counts in Redis if `REDIS_URL` is set. Does not start with an address
+    /// Counts in the cache if `CACHE_URL` is set. Does not start with an address
     /// that cannot be one.
     pub fn from_environment() -> Self {
         Self::new(RateLimiter::from_env().expect("invalid rate limit configuration"))

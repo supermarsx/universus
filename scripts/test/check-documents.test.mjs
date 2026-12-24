@@ -104,7 +104,7 @@ test('every requirement needs a test or a reason', () => {
 test('the table of settings and what is read must agree in both directions', () => {
   const real = {
     compose: composeSettings([
-      'a: ${WEB_PORT:-8080} ${KEY_ONE:?KEY_ONE must be set} ${KEY_ONE}\nb: ${SITE_URL:-http://localhost:${ADMIN_PORT:-4305}} $${NOT_OURS}',
+      'a: ${WEB_PORT:-8080} ${KEY_ONE:?KEY_ONE must be set} ${KEY_ONE} ${KEY_TWO:-${KEY_ONE:?KEY_TWO must be set}}\nb: ${SITE_URL:-http://localhost:${ADMIN_PORT:-4305}} $${NOT_OURS}',
     ]),
     asked: programSettings(
       'setting("CLIENT_ID"); number("POLL_MS", 5); interval_env: "LOOP_SECS",\nrefused("NOT_FOUND_CODE")\n#[cfg(test)]\nmod tests {\n  var("ONLY_TEST")\n}',
@@ -115,6 +115,7 @@ test('the table of settings and what is read must agree in both directions', () 
   const lines = [
     '| `WEB_PORT`, `ADMIN_PORT` | `8080`, `4305` | Ports |',
     '| `KEY_ONE` | required | Key |',
+    '| `KEY_TWO` | required | Key that had another name before |',
     '| `SITE_URL` | `http://localhost:4305` | Address |',
     '## Not passed on by Compose',
     '| `POLL_MS`, `LOOP_SECS` | `5` | Pauses |',

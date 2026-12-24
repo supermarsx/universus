@@ -1,10 +1,10 @@
-//! What the real gateway leaves of a person outside PostgreSQL: Redis, the
+//! What the real gateway leaves of a person outside PostgreSQL: the cache, the
 //! broker and the log (PRV-010).
 
+#[path = "../../app-analytics-worker/tests/support/broker.rs"]
+mod broker;
 #[path = "../../platform-db/tests/privacy_support/mod.rs"]
 mod privacy_support;
-#[path = "../../app-analytics-worker/tests/support/rabbitmq.rs"]
-mod rabbitmq;
 #[path = "support/signed_in.rs"]
 mod signed_in;
 
@@ -12,11 +12,11 @@ use std::fs::File;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use broker::TestBroker;
 use lapin::options::BasicGetOptions;
 use platform_db::{ConsentStatus, ConsentUpdate, ANALYTICS_CONSENT_PURPOSE};
-use platform_testkit::{TestDatabase, TestRedis};
+use platform_testkit::{TestCache, TestDatabase};
 use privacy_support::{erase, search, ADMINS};
-use rabbitmq::RabbitMq;
 use serde_json::{json, Value};
 use signed_in::sign_in;
 
@@ -39,7 +39,7 @@ impl Drop for Gateway {
 }
 
 impl Gateway {
-    async fn start(db: &TestDatabase, redis: &TestRedis, broker: &RabbitMq, log: &File) -> Self {
+    async fn start(db: &TestDatabase, cache: &TestCache, broker: &TestBroker, log: &File) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -48,8 +48,8 @@ impl Gateway {
         let mut gateway = Self {
             process: Command::new(env!("CARGO_BIN_EXE_app-api-gateway"))
                 .env("DATABASE_URL", db.connection_url())
-                .env("REDIS_URL", redis.url())
-                .env("RABBITMQ_URL", broker.url())
+                .env("CACHE_URL", cache.url())
+                .env("MESSAGE_BROKER_URL", broker.url())
                 // More than the "info" of a deployment. The PostgreSQL library
                 // writes the values of every query at "debug", names included.
                 .env("RUST_LOG", "debug,tokio_postgres=info")
@@ -88,8 +88,8 @@ impl Gateway {
 }
 
 /// Names and values of all keys as they are stored.
-async fn everything_in_redis(redis: &TestRedis) -> Vec<(String, Vec<u8>)> {
-    let mut connection = redis::Client::open(redis.url())
+async fn everything_in_the_cache(cache: &TestCache) -> Vec<(String, Vec<u8>)> {
+    let mut connection = redis::Client::open(cache.url())
         .unwrap()
         .get_multiplexed_async_connection()
         .await
@@ -123,14 +123,14 @@ fn traces_in(text: &[u8]) -> Vec<&'static str> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn nothing_names_an_erased_person_in_redis_the_broker_or_the_log() {
+async fn nothing_names_an_erased_person_in_the_cache_the_broker_or_the_log() {
     let db = TestDatabase::create().await;
     let client = db.client().await;
-    let redis = TestRedis::start();
-    let broker = RabbitMq::start().await;
+    let cache = TestCache::start();
+    let broker = TestBroker::start().await;
     let folder = std::env::temp_dir().join(format!("universus-traces-{}", std::process::id()));
     let log = File::create(&folder).unwrap();
-    let gateway = Gateway::start(&db, &redis, &broker, &log).await;
+    let gateway = Gateway::start(&db, &cache, &broker, &log).await;
 
     let person = sign_in(&db, NAME, "player").await;
     let other = sign_in(&db, "Ravenscroft", "player").await;
@@ -200,11 +200,11 @@ async fn nothing_names_an_erased_person_in_redis_the_broker_or_the_log() {
             .await;
         assert!((200..300).contains(&status), "{status}");
     }
-    let kept = everything_in_redis(&redis).await;
+    let kept = everything_in_the_cache(&cache).await;
     assert!(
         kept.iter()
             .any(|(key, _)| key.starts_with("universus:limit:")),
-        "the limits are in Redis: {kept:?}"
+        "the limits are in the cache: {kept:?}"
     );
 
     erase(&database, &client, person.id).await;
@@ -238,7 +238,7 @@ async fn nothing_names_an_erased_person_in_redis_the_broker_or_the_log() {
     connection.close(200, "".into()).await.unwrap();
     assert_eq!(waiting, 3);
 
-    for (key, value) in everything_in_redis(&redis).await {
+    for (key, value) in everything_in_the_cache(&cache).await {
         let found = traces_in(key.as_bytes());
         assert!(found.is_empty(), "{found:?} in the name of {key}");
         let found = traces_in(&value);

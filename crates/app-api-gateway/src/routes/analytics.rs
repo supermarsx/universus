@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{AnalyticsEvent, AnalyticsUsage, Database, ANALYTICS_USAGE_MAX_DAYS};
+use platform_observability::metrics::Counter;
 use serde::Deserialize;
 
 use crate::auth_guard::AuthUser;
@@ -15,6 +16,12 @@ use crate::shard_route::Places;
 use crate::state::AppState;
 
 const UNAVAILABLE: &str = "Analytics are unavailable";
+
+static AROUND_THE_BROKER: Counter = Counter::new(
+    "universus_analytics_direct_total",
+    "Usage events that the message broker did not take, stored directly in the database",
+    &[],
+);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +88,7 @@ async fn track_event_handler(
         match publisher.publish(&event).await {
             Ok(()) => return outcome(StatusCode::ACCEPTED, "queued", false),
             Err(error) => {
+                AROUND_THE_BROKER.add(&[], 1);
                 tracing::warn!(%error, "analytics queue unavailable, storing the event directly")
             }
         }

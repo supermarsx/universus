@@ -21,21 +21,21 @@
 //! the other end of a pipe and exits when that pipe closes, however the process
 //! ended. Its data is on tmpfs, so no volume is left behind.
 
+mod cache;
 mod database;
 mod docker;
 pub mod migrations;
 mod nesting;
 mod numbers;
 mod program;
-mod redis;
 pub mod report;
 mod server;
 mod sign_up;
 
+pub use cache::TestCache;
 pub use database::{grant_staff_role, TestDatabase};
 pub use nesting::hidden_nesting;
 pub use program::{free_port, listening, request_text, Held, Program, StoppingServer, Upstream};
-pub use redis::TestRedis;
 pub use server::{TestServer, CONTAINER_ENV};
 pub use sign_up::{sign_up_body, solve_challenge, solving_challenges, verify_address};
 

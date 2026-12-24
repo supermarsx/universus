@@ -1,4 +1,4 @@
-//! Moves analytics events from RabbitMQ to PostgreSQL in batches.
+//! Moves analytics events from the message broker to PostgreSQL in batches.
 //!
 //! A message is acknowledged only after its event is committed. While the
 //! database is down the batch is kept and tried again; while the broker is down
@@ -50,7 +50,7 @@ static WAITING: Gauge = Gauge::new(
 
 #[derive(Clone)]
 pub struct ConsumerConfig {
-    pub rabbitmq_url: String,
+    pub broker_url: String,
     pub queue_name: String,
     /// Most events in one insert.
     pub batch_size: u16,
@@ -185,7 +185,7 @@ async fn consume(
         return Ok(());
     };
     let (connection, channel, mut consumer) = opened
-        .map_err(|_| "connecting to rabbitmq took too long".to_string())?
+        .map_err(|_| "connecting to the broker took too long".to_string())?
         .map_err(|error| error.to_string())?;
     backoff.reset();
     CONNECTED.store(true, Ordering::Release);
@@ -214,7 +214,7 @@ async fn consume(
     }
     // Unacknowledged messages go back to the queue.
     if let Err(error) = connection.close(200, "shutdown".into()).await {
-        tracing::debug!(service = SERVICE_NAME, %error, "rabbitmq connection did not close cleanly");
+        tracing::debug!(service = SERVICE_NAME, %error, "the connection to the broker did not close cleanly");
     }
     Ok(())
 }
@@ -223,7 +223,7 @@ async fn open(config: &ConsumerConfig) -> lapin::Result<(Connection, Channel, Co
     let queue = ShortString::try_new(&config.queue_name).map_err(std::io::Error::other)?;
     let tls = platform_tls::amqp_config().map_err(std::io::Error::other)?;
     let connection = Connection::connect_with_config(
-        &config.rabbitmq_url,
+        &config.broker_url,
         ConnectionProperties::default(),
         tls,
         lapin::runtime::default_runtime()?,

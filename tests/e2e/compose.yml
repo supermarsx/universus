@@ -56,8 +56,8 @@ services:
   database-shard-2: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
   database-shard-2-migrate: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
   backup: {container_name: !reset null, image: "${E2E_PROJECT}-database"}
-  redis: {container_name: !reset null}
-  rabbitmq: {container_name: !reset null}
+  cache: {container_name: !reset null}
+  message-broker: {container_name: !reset null}
   rust-web-frontend: {container_name: !reset null}
   rust-admin-web: {container_name: !reset null}
   rust-bot-api: {container_name: !reset null}

@@ -42,7 +42,7 @@ pub(crate) struct RealtimeRuntime {
 pub(crate) struct RuntimeInner {
     pub(crate) hub: ConnectionHub,
     pub(crate) backend: FanoutBackend,
-    pub(crate) redis_connected: Arc<AtomicBool>,
+    pub(crate) cache_connected: Arc<AtomicBool>,
     pub(crate) queue_capacity: usize,
     pub(crate) max_subscriptions: usize,
     pub(crate) heartbeat_interval: Duration,
@@ -94,7 +94,7 @@ impl RedisPublisher {
             connection.publish::<_, _, usize>(REDIS_BUS_CHANNEL, payload),
         )
         .await
-        .map_err(|_| "Redis did not answer in time".to_string())
+        .map_err(|_| "the cache did not answer in time".to_string())
         .and_then(|answer| answer.map_err(|error| error.to_string()));
         if sent.is_err() {
             let mut kept = self.kept.lock().await;
@@ -116,7 +116,7 @@ impl RedisPublisher {
             self.client.get_multiplexed_async_connection(),
         )
         .await
-        .map_err(|_| "Redis publish connection timed out".to_string())?
+        .map_err(|_| "connecting to the cache took too long".to_string())?
         .map_err(|error| error.to_string())?;
         kept.number += 1;
         kept.connection = Some(connection.clone());
@@ -146,7 +146,7 @@ impl RealtimeRuntime {
         let publisher = RedisPublisher::new(client);
         let runtime = Self::with_backend(FanoutBackend::Redis(publisher.clone()), initial.is_ok());
         let hub = runtime.inner.hub.clone();
-        let connected = runtime.inner.redis_connected.clone();
+        let connected = runtime.inner.cache_connected.clone();
         tokio::spawn(redis_listener_loop(publisher, initial.ok(), hub, connected));
         Ok(runtime)
     }
@@ -168,7 +168,7 @@ impl RealtimeRuntime {
             inner: Arc::new(RuntimeInner {
                 hub: ConnectionHub::default(),
                 backend,
-                redis_connected: Arc::new(AtomicBool::new(connected)),
+                cache_connected: Arc::new(AtomicBool::new(connected)),
                 queue_capacity,
                 max_subscriptions,
                 heartbeat_interval,
@@ -184,17 +184,17 @@ impl RealtimeRuntime {
         }
     }
 
-    pub(crate) fn redis_configured(&self) -> bool {
+    pub(crate) fn cache_configured(&self) -> bool {
         !matches!(self.inner.backend, FanoutBackend::Local)
     }
 
-    pub(crate) fn redis_connected(&self) -> bool {
-        self.inner.redis_connected.load(Ordering::Acquire)
+    pub(crate) fn cache_connected(&self) -> bool {
+        self.inner.cache_connected.load(Ordering::Acquire)
     }
 
     /// Whether events of the publishing route reach every instance.
     pub(crate) fn bus_is_ready(&self) -> bool {
-        !self.redis_configured() || self.redis_connected()
+        !self.cache_configured() || self.cache_connected()
     }
 
     pub(crate) fn active_connections(&self) -> usize {
@@ -243,10 +243,12 @@ impl RealtimeRuntime {
                     delivery_scope: "local_process",
                 })
             }
-            FanoutBackend::RedisUnavailable => Err("Redis pub/sub is unavailable".to_string()),
+            FanoutBackend::RedisUnavailable => {
+                Err("the cache, which carries live events, is unavailable".to_string())
+            }
             FanoutBackend::Redis(publisher) => {
-                if !self.redis_connected() {
-                    return Err("Redis pub/sub is unavailable".to_string());
+                if !self.cache_connected() {
+                    return Err("the cache, which carries live events, is unavailable".to_string());
                 }
                 let payload = serde_json::to_string(&event).map_err(|error| error.to_string())?;
                 publisher.publish(payload).await?;
@@ -294,7 +296,7 @@ async fn redis_listener_loop(
                 Ok(new_pubsub) => pubsub = Some(new_pubsub),
                 Err(error) => {
                     connected.store(false, Ordering::Release);
-                    tracing::warn!(service = SERVICE_NAME, error_kind = ?error.kind(), "Redis pub/sub unavailable");
+                    tracing::warn!(service = SERVICE_NAME, error_kind = ?error.kind(), "live events through the cache are unavailable");
                     tokio::time::sleep(REDIS_RECONNECT_DELAY).await;
                     continue;
                 }
@@ -493,7 +495,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn events_share_one_connection_that_comes_back() {
-        let server = platform_testkit::TestRedis::start();
+        let server = platform_testkit::TestCache::start();
         let client = redis::Client::open(server.url()).unwrap();
         let mut heard = client.get_async_pubsub().await.unwrap();
         heard.subscribe(REDIS_BUS_CHANNEL).await.unwrap();

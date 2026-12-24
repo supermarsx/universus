@@ -40,7 +40,7 @@ struct WebSocketInfo {
     idle_timeout_seconds: u64,
     cookie_origin_validation: bool,
     transport: &'static str,
-    redis_connected: Option<bool>,
+    cache_connected: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -48,8 +48,8 @@ struct ReadinessStatus {
     status: &'static str,
     service: &'static str,
     transport: &'static str,
-    redis_configured: bool,
-    redis_connected: Option<bool>,
+    cache_configured: bool,
+    cache_connected: Option<bool>,
     database_configured: bool,
     database_connected: Option<bool>,
     journal_read: Option<bool>,
@@ -375,7 +375,7 @@ pub async fn serve() {
 }
 
 /// What players are told comes from the database, so only that is needed. Without
-/// Redis the reports of workers reach one instance only. With several shards the
+/// the cache the reports of workers reach one instance only. With several shards the
 /// players of one still have their events when another is gone.
 fn monitor(state: &AppState) -> Monitor {
     let monitor = match &state.shards {
@@ -394,9 +394,9 @@ fn monitor(state: &AppState) -> Monitor {
             let (shards, live) = journals.live_journals();
             async move { gone(live == shards, "a journal of live events is not read") }
         })
-        .uses("redis", move || {
+        .uses("cache", move || {
             let ready = bus.runtime.bus_is_ready();
-            async move { gone(ready, "Redis does not answer") }
+            async move { gone(ready, "the cache does not answer") }
         })
         .figures(move || {
             let runtime = &sockets.runtime;
@@ -469,11 +469,11 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<ReadinessStat
             },
             service: SERVICE_NAME,
             transport: state.runtime.transport_name(),
-            redis_configured: state.runtime.redis_configured(),
-            redis_connected: state
+            cache_configured: state.runtime.cache_configured(),
+            cache_connected: state
                 .runtime
-                .redis_configured()
-                .then(|| state.runtime.redis_connected()),
+                .cache_configured()
+                .then(|| state.runtime.cache_connected()),
             database_configured: state.database_configured,
             database_connected,
             journal_read,
@@ -500,10 +500,10 @@ async fn ws_info(State(state): State<AppState>) -> Json<WebSocketInfo> {
         idle_timeout_seconds: state.runtime.idle_timeout_seconds(),
         cookie_origin_validation: true,
         transport: state.runtime.transport_name(),
-        redis_connected: state
+        cache_connected: state
             .runtime
-            .redis_configured()
-            .then(|| state.runtime.redis_connected()),
+            .cache_configured()
+            .then(|| state.runtime.cache_connected()),
     })
 }
 

@@ -210,23 +210,20 @@ pub(crate) async fn app_state_from_env() -> Result<AppState, String> {
         }
     }
 
-    let redis_url = std::env::var("REDIS_URL")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    let runtime = match redis_url {
+    let runtime = match platform_tls::cache_url()? {
         Some(url) => match RealtimeRuntime::redis(&url).await {
             Ok(runtime) => runtime,
             Err(error) if production => return Err(error),
             Err(_) => {
                 tracing::warn!(
                     service = SERVICE_NAME,
-                    "Redis configuration is invalid; readiness will remain unavailable"
+                    "the address of the cache is invalid; readiness will remain unavailable"
                 );
                 RealtimeRuntime::redis_unavailable()
             }
         },
         None if production => {
-            return Err("REDIS_URL is required for realtime fanout in production".to_string())
+            return Err("CACHE_URL is required for realtime fanout in production".to_string())
         }
         None => {
             tracing::warn!(

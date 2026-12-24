@@ -10,7 +10,7 @@ export const REPOSITORY = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 export const PROJECT = process.env.E2E_PROJECT || 'universus-e2e';
 /** The first of a row of ports on 127.0.0.1. */
 const FIRST_PORT = Number(process.env.E2E_PORT || 24100);
-const names = ['WEB', 'API', 'ADMIN', 'BOT', 'SMS', 'REALTIME', 'POSTGRES', 'REDIS', 'RABBITMQ', 'RABBITMQ_MANAGEMENT', 'MCP', 'MCP_STAFF', 'ADMIN_WEB', 'E2E_PAY', 'E2E_ADS', 'E2E_CONTROL', 'E2E_SIGN_IN'];
+const names = ['WEB', 'API', 'ADMIN', 'BOT', 'SMS', 'REALTIME', 'POSTGRES', 'CACHE', 'MESSAGE_BROKER', 'MESSAGE_BROKER_MANAGEMENT', 'MCP', 'MCP_STAFF', 'ADMIN_WEB', 'E2E_PAY', 'E2E_ADS', 'E2E_CONTROL', 'E2E_SIGN_IN'];
 export const PORTS = Object.fromEntries(names.map((name, index) => [name, FIRST_PORT + index]));
 export const SITE = `http://localhost:${PORTS.WEB}`;
 export const ADMIN_SITE = `http://localhost:${PORTS.ADMIN_WEB}`;

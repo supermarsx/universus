@@ -24,7 +24,7 @@ fn monitor(database: Option<&Database>, accounts: &AccountRepository) -> Monitor
             let accounts = accounts.clone();
             async move { accounts.ready().await.map_err(|error| format!("{error:?}")) }
         })
-        .uses("redis", move || {
+        .uses("cache", move || {
             let limiter = limiter.clone();
             async move { limiter.answers().await }
         })
@@ -61,6 +61,7 @@ async fn main() {
         .await
         .expect("invalid authentication/database runtime configuration");
 
+    platform_tls::message_broker_url().expect("unclear message broker configuration");
     let proxies =
         platform_auth::TrustedProxies::from_env().expect("invalid trusted proxy configuration");
     let database = Database::from_env();

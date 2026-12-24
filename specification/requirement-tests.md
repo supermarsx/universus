@@ -661,7 +661,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | MCP-016 | `mcp/servers::the_test_tool_decides_as_the_server_does` |
 | MCP-017 | `mcp/servers::a_denied_tool_is_neither_listed_nor_called` |
 | MCP-018 | `mcp/servers::text_of_other_players_is_marked` |
-| MCP-019 | `mcp/servers::a_rate_of_the_policy_counts_for_one_person`, `crates/platform-policy/tests/redis.rs::instances_share_one_count` (part: no test spends one limit over both ways) |
+| MCP-019 | `mcp/servers::a_rate_of_the_policy_counts_for_one_person`, `crates/platform-policy/tests/cache.rs::instances_share_one_count` (part: no test spends one limit over both ways) |
 | MCP-020 | `db/mcp::calls_are_on_record_from_the_start` |
 | MCP-021 | `mcp/writes::resources_and_prompts_follow_the_policy` |
 | MCP-022 | `db/antiabuse_detours::a_fleet_counts_as_sent_by_an_assistant_only_if_the_server_wrote_that_down` |
@@ -677,7 +677,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PRV-005 | `priv/privacy_worker::privacy_worker_encrypts_recovers_and_dead_letters_without_cross_tenant_claims` |
 | PRV-006 | `gw/privacy_routes::erasure_needs_the_account_password`, `gw/identity::whoever_has_a_second_factor_needs_it_for_password_address_and_erasure` |
 | PRV-007 | `adm/privacy_admin::privacy_admin_requires_live_tenant_admin_and_preserves_dual_control`, `adm/erased_after_restore::nobody_comes_back_with_a_restored_shard` |
-| PRV-008 | `db/privacy_coverage::after_an_erasure_nothing_names_the_person`, `gw/privacy_traces::nothing_names_an_erased_person_in_redis_the_broker_or_the_log` |
+| PRV-008 | `db/privacy_coverage::after_an_erasure_nothing_names_the_person`, `gw/privacy_traces::nothing_names_an_erased_person_in_the_cache_the_broker_or_the_log` |
 | PRV-009 | `db/privacy_flow::the_game_of_the_others_goes_on_after_an_erasure` |
 | PRV-010 | `db/privacy::a_worker_that_lost_its_lease_can_neither_erase_nor_deliver` |
 | PRV-011 | `adm/erased_after_restore::nobody_comes_back_with_a_restored_shard`, `adm/erased_after_restore::nobody_comes_back_when_only_the_list_of_the_backups_is_left`, `db/privacy_flow::an_erasure_is_repeated_after_a_restore`, `db/recovery::what_happened_since_is_neither_repeated_nor_forgotten` |
@@ -774,7 +774,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SEC-007 | `gw/rate_limits::a_body_has_at_most_one_mebibyte` |
 | SEC-008 | `gw/rate_limits::two_processes_share_thirty_launches_an_hour` |
 | SEC-009 | `gw/rate_limits::only_launches_that_happened_count`, `gw/rate_limits::sec_009_looking_at_prices_uses_up_no_changes`, `db/fleet_rules::espionage_launches_are_limited_per_minute_and_per_target` |
-| SEC-010 | `crates/platform-policy/tests/redis.rs::an_outage_neither_lifts_the_limit_nor_stops_the_game` |
+| SEC-010 | `crates/platform-policy/tests/cache.rs::an_outage_neither_lifts_the_limit_nor_stops_the_game`, `crates/platform-policy/tests/cache.rs::a_full_cache_lifts_no_limit` |
 | SEC-011 | `crates/platform-auth/tests/deployment_contract.rs::identity_secrets_are_required_and_only_the_site_may_name_clients` |
 | SEC-012 | `crates/platform-testkit/tests/loopback.rs::no_source_listens_on_all_addresses`, `pages/listens::nobody_else_reaches_a_service_outside_of_a_container` (part: the published ports were read in `docker-compose.yml`) |
 | SEC-013 | `crates/platform-auth/tests/deployment_contract.rs::services_run_without_root_and_without_privileges` |

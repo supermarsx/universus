@@ -1,12 +1,12 @@
-# TLS from the services to PostgreSQL, Redis and RabbitMQ, for when they run on
+# TLS from the services to PostgreSQL, the cache and the message broker, for when they run on
 # other machines or share a network with something you do not trust. Together with:
 #
 #   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 #
-# In INTERNAL_TLS_DIR: ca.crt, and database.crt/.key, redis.crt/.key, rabbitmq.crt/.key
-# with the names database, redis and rabbitmq in them; a second shard uses the
-# database files, so those need database-shard-2 too. scripts/deploy/internal-tls.sh
-# makes all of them. Certificate and name are always checked: with a wrong one
+# In INTERNAL_TLS_DIR: ca.crt, and database.crt/.key, cache.crt/.key,
+# message-broker.crt/.key with the names database, cache and message-broker in them;
+# a second shard uses the database files, so those need database-shard-2 too. The keys
+# of the last two belong to user 10001. scripts/deploy/internal-tls.sh makes all of them. Certificate and name are always checked: with a wrong one
 # nothing starts. In .env:
 #
 #   INTERNAL_TLS_DIR=./secrets/internal-tls
@@ -19,17 +19,17 @@ x-authority: &authority
     - ${INTERNAL_TLS_DIR:?INTERNAL_TLS_DIR must name the directory with ca.crt}/ca.crt:/run/internal-tls/ca.crt:ro
 x-checks: &checks
   DATABASE_CA_FILE: /run/internal-tls/ca.crt
-  REDIS_CA_FILE: /run/internal-tls/ca.crt
-  RABBITMQ_CA_FILE: /run/internal-tls/ca.crt
-x-rabbitmq-url: &rabbitmq-url "amqps://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5671"
+  CACHE_CA_FILE: /run/internal-tls/ca.crt
+  MESSAGE_BROKER_CA_FILE: /run/internal-tls/ca.crt
+x-message-broker-url: &message-broker-url "amqps://${MESSAGE_BROKER_USER:-${RABBITMQ_USER}}:${MESSAGE_BROKER_PASSWORD:-${RABBITMQ_PASSWORD}}@message-broker:5671"
 x-service: &service
   <<: *authority
   environment: *checks
-x-service-with-redis: &service-with-redis
+x-service-with-cache: &service-with-cache
   <<: *authority
   environment:
     <<: *checks
-    REDIS_URL: rediss://redis:6379
+    CACHE_URL: rediss://cache:6379
 x-psql: &psql-checks
   PGSSLMODE: verify-full
   PGSSLROOTCERT: /run/internal-tls/ca.crt
@@ -50,60 +50,44 @@ services:
   database-shard-2-migrate: *migrate
   backup: *migrate
 
-  redis:
-    # The stock entrypoint gives up root, so it reads the key first.
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        install -d -o redis -g redis -m 700 /run/redis-tls
-        install -o redis -g redis -m 600 /run/internal-tls/server.key /run/redis-tls/server.key
-        exec docker-entrypoint.sh redis-server /usr/local/etc/redis/redis.conf --protected-mode no \
-          --port 0 --tls-port 6379 --tls-auth-clients no --tls-ca-cert-file /run/internal-tls/ca.crt \
-          --tls-cert-file /run/internal-tls/server.crt --tls-key-file /run/redis-tls/server.key
-    command: !reset null
+  # With a certificate both refuse every connection without TLS.
+  cache:
+    environment:
+      CACHE_TLS_CERT_FILE: /run/internal-tls/server.crt
+      CACHE_TLS_KEY_FILE: /run/internal-tls/server.key
     volumes:
-      - ${INTERNAL_TLS_DIR}/redis.crt:/run/internal-tls/server.crt:ro
-      - ${INTERNAL_TLS_DIR}/redis.key:/run/internal-tls/server.key:ro
+      - ${INTERNAL_TLS_DIR}/cache.crt:/run/internal-tls/server.crt:ro
+      - ${INTERNAL_TLS_DIR}/cache.key:/run/internal-tls/server.key:ro
       - ${INTERNAL_TLS_DIR}/ca.crt:/run/internal-tls/ca.crt:ro
     healthcheck:
-      test: ["CMD", "redis-cli", "--tls", "--cacert", "/run/internal-tls/ca.crt", "-h", "redis", "ping"]
+      test: ["CMD-SHELL", "[ \"$$(valkey-cli --tls --cacert /run/internal-tls/ca.crt -h cache ping)\" = PONG ]"]
 
-  rabbitmq:
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        install -d -o rabbitmq -g rabbitmq -m 700 /run/rabbitmq-tls
-        install -o rabbitmq -g rabbitmq -m 600 /run/internal-tls/server.key /run/rabbitmq-tls/server.key
-        printf '%s\n' 'listeners.tcp = none' 'listeners.ssl.default = 5671' \
-          'ssl_options.cacertfile = /run/internal-tls/ca.crt' \
-          'ssl_options.certfile = /run/internal-tls/server.crt' \
-          'ssl_options.keyfile = /run/rabbitmq-tls/server.key' \
-          'ssl_options.verify = verify_none' 'ssl_options.fail_if_no_peer_cert = false' \
-          >/etc/rabbitmq/conf.d/20-universus-tls.conf
-        exec docker-entrypoint.sh rabbitmq-server
+  # Its management pages then need https too.
+  message-broker:
+    environment:
+      MESSAGE_BROKER_TLS_CERT_FILE: /run/internal-tls/server.crt
+      MESSAGE_BROKER_TLS_KEY_FILE: /run/internal-tls/server.key
     volumes:
-      - ${INTERNAL_TLS_DIR}/rabbitmq.crt:/run/internal-tls/server.crt:ro
-      - ${INTERNAL_TLS_DIR}/rabbitmq.key:/run/internal-tls/server.key:ro
+      - ${INTERNAL_TLS_DIR}/message-broker.crt:/run/internal-tls/server.crt:ro
+      - ${INTERNAL_TLS_DIR}/message-broker.key:/run/internal-tls/server.key:ro
       - ${INTERNAL_TLS_DIR}/ca.crt:/run/internal-tls/ca.crt:ro
 
   rust-api-gateway:
     <<: *authority
     environment:
       <<: *checks
-      REDIS_URL: rediss://redis:6379
-      RABBITMQ_URL: *rabbitmq-url
+      CACHE_URL: rediss://cache:6379
+      MESSAGE_BROKER_URL: *message-broker-url
   rust-analytics-worker:
     <<: *authority
     environment:
       <<: *checks
-      RABBITMQ_URL: *rabbitmq-url
+      MESSAGE_BROKER_URL: *message-broker-url
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck", "connected", "5671"]
-  rust-admin-api: *service-with-redis
-  rust-mcp-gateway: *service-with-redis
-  rust-realtime-gateway: *service-with-redis
+  rust-admin-api: *service-with-cache
+  rust-mcp-gateway: *service-with-cache
+  rust-realtime-gateway: *service-with-cache
   rust-bot-api: *service
   rust-sms-api: *service
   rust-email-worker: *service
