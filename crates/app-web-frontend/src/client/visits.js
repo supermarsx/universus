@@ -21,6 +21,7 @@
   }
 
   function leavePage() {
+    pagesLeft += 1;
     stopPage();
     page = null;
   }

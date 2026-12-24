@@ -20,8 +20,25 @@ const site = new URL(GAME);
 const LANGUAGES = ['en-US', 'pt-PT', 'es-ES', 'fr-FR', 'de-DE', 'it-IT'];
 const OFF = readFileSync(new URL('../../crates/app-web-frontend/src/client/worker_off.js', import.meta.url));
 /** What the proxy does at the moment. */
-const mode = { isDown: false, password: '', build: '', isOff: false, isSaveSlow: false };
+const mode = { isDown: false, password: '', build: '', isOff: false, isSaveSlow: false, dueFor: 0 };
 const seen = [];
+/** Orders to build while an attack lands for `dueFor` ms from the first of them. Only those that reach the game are `isGiven`. */
+let builds = [];
+const DUE = { success: false, code: 'attack_due', retryAfterSeconds: 1, error: 'An attack is due here.' };
+async function isRefused(request, response) {
+  if (request.method !== 'POST' || !request.url.endsWith('/build')) return false;
+  const parts = [];
+  request.on('data', (part) => parts.push(part));
+  await new Promise((resolve) => request.on('end', resolve));
+  request.whole = Buffer.concat(parts);
+  const at = Date.now();
+  const isGiven = at - (builds[0]?.at ?? at) >= mode.dueFor;
+  builds.push({ at, isGiven, body: String(request.whole) });
+  if (isGiven) return false;
+  response.writeHead(503, { 'content-type': 'application/json', 'retry-after': '1' });
+  response.end(JSON.stringify(DUE));
+  return true;
+}
 /** With `isSaveSlow` the account learns a language only while the next is being chosen. */
 const saving = { next: null, isDone: false };
 const proxy = http.createServer(async (request, response) => {
@@ -39,6 +56,7 @@ const proxy = http.createServer(async (request, response) => {
   }
   seen.push({ method: request.method, url: request.url, mode: request.headers['sec-fetch-mode'], dest: request.headers['sec-fetch-dest'] });
   if (mode.isDown) { request.socket.destroy(); return; }
+  if (mode.dueFor && await isRefused(request, response)) return;
   if (mode.password && request.headers.authorization !== `Basic ${Buffer.from(mode.password).toString('base64')}`) {
     response.writeHead(401, { 'www-authenticate': 'Basic realm="closed"' });
     response.end('A password, please');
@@ -63,7 +81,7 @@ const proxy = http.createServer(async (request, response) => {
     });
   });
   passed.on('error', () => response.destroy());
-  request.pipe(passed);
+  if (request.whole) passed.end(request.whole); else request.pipe(passed);
 });
 // Without the live connection, as behind a proxy that does not know it.
 proxy.on('upgrade', (_, socket) => socket.destroy());
@@ -237,11 +255,50 @@ await page.ready();
 await page.until("sessionStorage.getItem('universus.language-synced')==='de-DE'");
 mode.isSaveSlow = true;
 await pressLanguage(page, 'fr-FR');
-await page.until("document.documentElement.lang==='fr-FR'");
+check('the page is French now', await page.until("document.documentElement.lang==='fr-FR'"));
 for (let step = 0; step < 200 && !saving.next; step += 1) await sleep(50);
 await pressLanguage(page, 'en-US');
-check('a language chosen while the one before is still being saved stays', saving.next !== null && await page.until("document.documentElement.lang==='en-US'&&sessionStorage.getItem('universus.language-synced')==='en-US'") && saving.isDone, await page.js("[document.documentElement.lang,{...sessionStorage}]").catch(String));
+check('a language chosen while the one before is still being saved stays', saving.next !== null && await page.until("document.documentElement.lang==='en-US'&&sessionStorage.getItem('universus.language-synced')==='en-US'") && saving.isDone, [saving.next !== null, saving.isDone, await page.js("[document.documentElement.lang,{...sessionStorage}]").catch(String)]);
 await page.ready();
+
+// --- An order while an attack lands ----------------------------------------------------------
+
+const refusals = JSON.parse(readFileSync(new URL('../../crates/app-web-frontend/locales/en-US/refusals.json', import.meta.url)));
+const queued = () => one(`SELECT COUNT(*) FROM construction_queue WHERE planet_id = ${home}`).then(Number);
+const notices = () => page.js("[...document.querySelectorAll('#notices .notice')].map(n=>[n.className,n.dataset.notice,n.textContent])");
+const orderBuilding = async (dueFor) => {
+  await page.go(`${HERE}/buildings`);
+  await page.ready();
+  Object.assign(mode, { dueFor });
+  builds = [];
+  await page.js("(document.querySelector('[data-build]:not(.secondary):not([disabled])').setAttribute('data-mine',''),1)");
+  await page.click('[data-mine]');
+};
+const first_queue = await queued();
+await orderBuilding(1800);
+await sleep(700);
+check('an order while an attack lands waits', await page.js("document.querySelector('[data-mine]')?.getAttribute('aria-disabled')==='true'") && (await notices()).every(([, id]) => id !== 'order'), await notices());
+check('and is given by itself once it is over', await page.until("!!document.querySelector('#notices .notice.good[data-notice=order]')", 8000), await notices());
+await sleep(1500);
+check('exactly once, each time with the same id', builds.length >= 3 && builds.filter(({ isGiven }) => isGiven).length === 1 && new Set(builds.map(({ body }) => body)).size === 1 && !!JSON.parse(builds[0].body).commandId && await queued() === first_queue + 1, [builds, first_queue, await queued()]);
+check('and the player sees no error', (await notices()).every(([look]) => !look.includes('danger')), await notices());
+
+await orderBuilding(60000);
+const why = refusals['refusals.attack_due'] ?? DUE.error;
+check('after five seconds the player reads why it was not given', await page.until("!!document.querySelector('#notices .notice.danger[data-notice=order]')", 12000) && (await notices()).some(([, id, words]) => id === 'order' && words.includes(why)), await notices());
+const tried = builds.length;
+check('not much earlier, and the button is free again', Date.now() - builds[0].at >= 4900 && await page.js("document.querySelector('[data-mine]').getAttribute('aria-disabled')===null"), Date.now() - builds[0].at);
+await sleep(2500);
+check('nothing was ordered, and nothing is sent later', builds.length === tried && builds.every(({ isGiven }) => !isGiven) && await queued() === first_queue + 1, builds);
+
+await orderBuilding(60000);
+await sleep(300);
+await press(page, '/fleet');
+await page.heading('Fleet');
+const sent = builds.length;
+await sleep(3000);
+check('and not from another page', builds.length === sent && sent <= 2, builds);
+mode.dueFor = 0;
 
 // --- A new version of the site --------------------------------------------------------------------
 
