@@ -1,0 +1,1690 @@
+//! Installing, updating, and the way back.
+//!
+//! The site is closed from before the database is stored until everything is healthy.
+//! So nobody has played on the new version when it is taken back, and nothing is
+//! lost. Once the site was open, the database is never put back by itself.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::compose::{Compose, DOOR, DOOR_PORT};
+use crate::engine::{Engine, Kind};
+use crate::failure::{at, failed, Code, Failure, Result};
+use crate::git::Git;
+use crate::place::close_to_others;
+use crate::reach::{self, ports_of, Container, Port, Reach};
+use crate::run::{go_on, shell, shown, unless_stopped};
+use crate::screen::{now_unix, utc};
+use crate::settings::{EnvFile, Site};
+
+const REPLACE_SCRIPT: &str = "scripts/deploy/replace-services.sh";
+const KEEP_OPTION: &str = "--keep-images";
+
+/// What the migration did to a database that had data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Nothing,
+    /// A dump from before is stored.
+    Stored,
+    /// Changed without one, as `MIGRATE_WITHOUT_BACKUP` says.
+    Unprotected,
+}
+
+pub fn backups_are_off(env: &EnvFile) -> bool {
+    env.filled("BACKUP_ENCRYPTION_RECIPIENT").is_none()
+        || env.get("MIGRATE_WITHOUT_BACKUP").as_deref() == Some("yes")
+}
+
+impl Change {
+    fn read(log: &str) -> Self {
+        if log.contains("steps follow without a dump") {
+            Self::Unprotected
+        } else if log.contains("Stored ") {
+            Self::Stored
+        } else {
+            Self::Nothing
+        }
+    }
+
+    /// A second start finds nothing to do, and the first change still counts.
+    fn or(self, earlier: Self) -> Self {
+        if self == Self::Nothing {
+            earlier
+        } else {
+            self
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Stored => "stored",
+            Self::Unprotected => "unprotected",
+        }
+    }
+
+    fn named(name: &Value) -> Self {
+        match name.as_str() {
+            Some("stored") => Self::Stored,
+            Some("unprotected") => Self::Unprotected,
+            _ => Self::Nothing,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub renew_tokens: bool,
+    pub leave_queue: bool,
+    /// Set by `update`: the commit before, to go back to.
+    pub from: Option<String>,
+    /// Set by `update` without `--yes`: its yes did not count for changes of what can be
+    /// reached, which only the new version knows.
+    pub ask_reach: bool,
+}
+
+/// `name:tag` -> `name:before-update`.
+fn before_name(image: &str) -> String {
+    let (name, _) = image.rsplit_once(':').unwrap_or((image, ""));
+    format!("{name}:before-update")
+}
+
+const CLOSED_PAGE: &str = r#"while read -r line; do [ "${#line}" -gt 1 ] || break; done
+page='<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="30"><meta name="viewport" content="width=device-width"><title>Universus</title><body style="font-family:sans-serif;background:#0b1020;color:#dfe6ff;text-align:center;padding-top:20vh"><h1>Universus is being updated</h1><p>The game is back in a few minutes. This page looks again by itself.</p></body></html>'
+printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 60\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "${#page}" "$page""#;
+
+pub struct Deploy<'a> {
+    pub compose: &'a Compose,
+}
+
+impl Deploy<'_> {
+    fn say(&self, text: impl AsRef<str>) {
+        self.compose.runner.screen.step(text);
+    }
+
+    fn dry(&self) -> bool {
+        self.compose.runner.dry
+    }
+
+    fn engine(&self, what: &str, arguments: &[&str]) -> Result<()> {
+        self.compose
+            .runner
+            .act(what, self.compose.program(), arguments)
+    }
+
+    // ── The machine ──────────────────────────────────────────────
+
+    pub fn check_machine(&self) -> Result<()> {
+        let c = self.compose;
+        c.must_be_here()?;
+        c.versions()?;
+        if c.kind == Kind::Docker {
+            let limits = c.look(&[
+                "info",
+                "--format",
+                "{{.MemoryLimit}} {{.CPUCfsQuota}} {{.PidsLimit}}",
+            ])?;
+            if limits.text.trim() != "true true true" {
+                return Err(failed(
+                    "Docker cannot limit memory, processors or processes on this machine",
+                )
+                .next("Switch the memory, cpu and pids controllers of cgroups on"));
+            }
+        }
+        self.check_neighbours()?;
+        if let Some(free) = self.free_gb() {
+            let least: u64 = c.particulars.or("MIN_FREE_GB", "60").parse().unwrap_or(60);
+            if free < least {
+                return Err(failed(format!(
+                    "only {free} GB are free for {}, less than the {least} GB of MIN_FREE_GB",
+                    c.program()
+                ))
+                .next("Make room, or lower MIN_FREE_GB in .deploy.local/deploy.env"));
+            }
+        }
+        Ok(())
+    }
+
+    /// A project of the same name from another directory is somebody else's, and so
+    /// is a name that is taken on the network of the proxy.
+    pub fn check_neighbours(&self) -> Result<()> {
+        let c = self.compose;
+        let filter = format!("label=com.docker.compose.project={}", c.project());
+        let others = c.look(&[
+            "ps",
+            "--all",
+            "--filter",
+            &filter,
+            "--format",
+            "{{.Label \"com.docker.compose.project.working_dir\"}}",
+        ])?;
+        let here = shown(&c.place.root).to_lowercase().replace('\\', "/");
+        for other in others
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+        {
+            if other.to_lowercase().replace('\\', "/") != here {
+                return Err(failed(format!(
+                    "an installation {} already runs from {other}",
+                    c.project()
+                ))
+                .next("Go there, or choose another PROJECT"));
+            }
+        }
+        if c.particulars.site() != Site::Proxy {
+            return Ok(());
+        }
+        let network = c.particulars.get("PROXY_NETWORK");
+        let proxy = c.particulars.get("PROXY_CONTAINER");
+        let alias = c.particulars.get("SITE_ALIAS");
+        if !c.exists("network", network) {
+            return Err(failed(format!("there is no network {network}"))
+                .next("Correct PROXY_NETWORK in .deploy.local/deploy.env"));
+        }
+        let on_network = format!("network={network}");
+        let names = c.look(&["ps", "--filter", &on_network, "--format", "{{.Names}}"])?;
+        if !names.text.lines().any(|name| name.trim() == proxy) {
+            return Err(failed(format!(
+                "no container {proxy} runs on {network}. With a wrong name all players would share one limit for sign-ins"
+            ))
+            .next("Start the proxy, or correct PROXY_CONTAINER in .deploy.local/deploy.env"));
+        }
+        let ids = c.look(&["ps", "--quiet", "--filter", &on_network])?.text;
+        let mut arguments = vec![
+            "inspect", "--format",
+            "{{index .Config.Labels \"com.docker.compose.project\"}} {{.Name}}{{range .NetworkSettings.Networks}}{{range .Aliases}} {{.}}{{end}}{{end}}",
+        ];
+        arguments.extend(ids.split_whitespace());
+        let closed = self.closed_name();
+        for line in c.look(&arguments)?.text.lines() {
+            let mut words = line.split_whitespace();
+            let ours = words.next() == Some(c.project()) || line.contains(&closed);
+            if !ours && words.any(|word| word.trim_start_matches('/') == alias) {
+                return Err(failed(format!("the name {alias} is taken on {network}"))
+                    .next("Choose another SITE_ALIAS in .deploy.local/deploy.env"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the images and volumes are, if that can be seen.
+    pub fn free_gb(&self) -> Option<u64> {
+        let c = self.compose;
+        let format = if c.kind == Kind::Podman {
+            "{{.Store.GraphRoot}}"
+        } else {
+            "{{.DockerRootDir}}"
+        };
+        let root = c
+            .look(&["info", "--format", format])
+            .ok()?
+            .text
+            .trim()
+            .to_string();
+        let output = if std::path::Path::new(&root).is_dir() {
+            c.runner.look("df", &["-Pk", &root]).ok()?
+        } else {
+            // Docker Desktop: only a container sees that disk.
+            c.look(&[
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--pull",
+                "never",
+                "--entrypoint",
+                "df",
+                &c.database_image(),
+                "-Pk",
+                "/",
+            ])
+            .ok()?
+        };
+        let kilobytes: u64 = output
+            .text
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse()
+            .ok()?;
+        output.worked.then_some(kilobytes / 1_048_576)
+    }
+
+    // ── .env and secrets/ ────────────────────────────────────────
+
+    pub fn check_env(&self, env: &EnvFile) -> Result<()> {
+        let project = self.compose.project();
+        match env.filled("DEPLOY_PROJECT") {
+            Some(made_for) if made_for == project => {}
+            Some(other) => {
+                return Err(Failure::new(
+                    Code::NotSetUp,
+                    format!("this .env belongs to the installation {other}, not to {project}"),
+                )
+                .next("Put the right .env back"))
+            }
+            // `init --adopt` compared it with what runs, and does not write into it.
+            None if self.compose.place.memory()["adopted"] == project => {}
+            None => {
+                return Err(Failure::new(
+                    Code::NotSetUp,
+                    "this .env was not made by universus, so it was not touched",
+                )
+                .next(format!(
+                    "If it belongs to this installation, add the line DEPLOY_PROJECT={project}"
+                )))
+            }
+        }
+        if backups_are_off(env) {
+            return Err(Failure::new(Code::NotSetUp, "backups are switched off in .env, so the database would be changed without one")
+                .next("Set BACKUP_ENCRYPTION_RECIPIENT and remove MIGRATE_WITHOUT_BACKUP; see docs/server-admin/backups.md"));
+        }
+        Ok(())
+    }
+
+    fn build_tools(&self) -> Result<()> {
+        self.say(
+            "Building the tools. The first time this compiles the game, which takes many minutes",
+        );
+        let jobs = self.build_jobs();
+        self.engine(
+            "building the tools",
+            &[
+                "build",
+                "-f",
+                "crates/Dockerfile.service",
+                "--target",
+                "local-env",
+                "--build-arg",
+                &format!("CARGO_BUILD_JOBS={jobs}"),
+                "-t",
+                &self.tools_image(),
+                ".",
+            ],
+        )
+    }
+
+    fn tools_image(&self) -> String {
+        format!("{}-local-env", self.compose.project())
+    }
+
+    fn build_jobs(&self) -> &str {
+        let set = &self.compose.runner.set;
+        set.iter()
+            .find(|(known, _)| known == "DEPLOY_BUILD_JOBS")
+            .map_or("default", |(_, value)| value)
+    }
+
+    fn make_secrets(&self) -> Result<()> {
+        let c = self.compose;
+        if c.place.secrets().exists() {
+            return Err(
+                Failure::new(Code::NotSetUp, "there is secrets/ but no .env")
+                    .next("Put the .env that belongs to it back"),
+            );
+        }
+        if c.has_data() {
+            return Err(Failure::new(
+                Code::NotSetUp,
+                format!(
+                    "there is a database (volume {}_postgres_data) but no .env",
+                    c.project()
+                ),
+            )
+            .next("Put its .env and secrets/ back; without them nobody can open it"));
+        }
+        self.build_tools()?;
+        let database = c.database_image();
+        self.engine(
+            "building the database",
+            &["build", "-t", &database, "database"],
+        )?;
+        self.say("Making .env and secrets/");
+        if self.dry() {
+            return Ok(());
+        }
+        let stage = c
+            .place
+            .make_private()?
+            .join(format!("new.{}", std::process::id()));
+        let made = self.fill_stage(&stage, &database);
+        let _ = std::fs::remove_dir_all(&stage);
+        made?;
+        self.say("Made .env and secrets/. Both are private, and git ignores them");
+        Ok(())
+    }
+
+    fn fill_stage(&self, stage: &std::path::Path, database: &str) -> Result<()> {
+        let c = self.compose;
+        at(
+            "making a directory for the new secrets",
+            std::fs::create_dir(stage),
+        )?;
+        close_to_others(stage, 0o700)?;
+        c.once(
+            "making the secrets",
+            &["-v", &format!("{}:/out", shown(stage)), &self.tools_image()],
+        )?;
+        let mut recipients = Vec::new();
+        for key in ["backup-key", "backup-check-key"] {
+            let text = c.once(
+                "making a key for the backups",
+                &[
+                    "--entrypoint",
+                    "/opt/universus/database/scripts/backup/keys.sh",
+                    database,
+                ],
+            )?;
+            let public = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("# BACKUP_ENCRYPTION_RECIPIENT="))
+                .filter(|public| public.starts_with("age1"))
+                .ok_or_else(|| failed("the keys of the backups could not be made"))?;
+            recipients.push(public.to_string());
+            crate::place::write_private(&stage.join("secrets").join(format!("{key}.txt")), &text)?;
+        }
+        let password = c.once(
+            "making a password",
+            &[
+                "--entrypoint",
+                "sh",
+                database,
+                "-c",
+                "od -An -tx1 -N24 /dev/urandom | tr -d ' \\n'",
+            ],
+        )?;
+        if password.len() != 48 {
+            return Err(failed("the password for the backups could not be made"));
+        }
+        let made = at(
+            "reading the new settings",
+            std::fs::read_to_string(stage.join(".env")),
+        )?;
+        let mut text = format!(
+            "# Made by `universus deploy`. .env.example explains every setting. Names and\n\
+             # addresses come from .deploy.local/deploy.env, which wins over this file.\n\
+             DEPLOY_PROJECT={}\n\
+             BACKUP_ENCRYPTION_RECIPIENT={}\n\
+             BACKUP_DATABASE_PASSWORD={password}\n\
+             BACKUP_VERIFY_IDENTITY_FILE=./secrets/backup-check-key.txt\n\
+             PAYMENTS_LIVE_ENABLED=false\n\
+             # On this machine only; `universus staff open` makes the way there.\n\
+             ADMIN_SITE_URL=http://localhost:{}\n\
+             ADMIN_SITE_SHARED_PORT=false\n",
+            c.project(),
+            recipients.join(","),
+            c.admin_port(),
+        );
+        // What local-env writes for a stack on one's own machine.
+        let not_here = [
+            "MIGRATE_WITHOUT_BACKUP",
+            "DATABASE_URL",
+            "PUBLIC_SITE_URL",
+            "REALTIME_ALLOWED_ORIGINS",
+        ];
+        for line in made.lines().filter(|line| !line.starts_with('#')) {
+            if !not_here
+                .iter()
+                .any(|name| line.split('=').next() == Some(name))
+            {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        if cfg!(unix) {
+            let key = stage.join("secrets/backup-check-key.txt");
+            let script = "scripts/deploy/protect-secrets.sh";
+            c.runner.act_quietly(
+                "protecting the check key",
+                &shell(&c.runner)?,
+                &[script, "--backup", &shown(&key)],
+            )?;
+        }
+        at(
+            "moving secrets/",
+            std::fs::rename(stage.join("secrets"), c.place.secrets()),
+        )?;
+        crate::place::write_private(&c.place.env(), &text)
+    }
+
+    // ── Images ───────────────────────────────────────────────────
+
+    fn build(&self, config: &Value) -> Result<()> {
+        let c = self.compose;
+        self.say(format!("Building with {} processors", self.build_jobs()));
+        if c.kind != Kind::Podman {
+            return c.compose_act("building", &["build"]);
+        }
+        // One after the other, so that all share the layers of the first.
+        let mut built = Vec::new();
+        for (name, image) in c.images(config) {
+            if built.contains(&image) {
+                continue;
+            }
+            let build = &config["services"][&name]["build"];
+            let text = |field: &str| build[field].as_str().unwrap_or_default().to_string();
+            let context = text("context");
+            let file = std::path::Path::new(&context).join(if text("dockerfile").is_empty() {
+                "Dockerfile".to_string()
+            } else {
+                text("dockerfile")
+            });
+            let mut arguments = vec![
+                "build".to_string(),
+                "-f".to_string(),
+                shown(&file),
+                "-t".to_string(),
+                image.clone(),
+            ];
+            if !text("target").is_empty() {
+                arguments.extend(["--target".to_string(), text("target")]);
+            }
+            for (name, value) in build["args"].as_object().into_iter().flatten() {
+                let value = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string);
+                arguments.extend(["--build-arg".to_string(), format!("{name}={value}")]);
+            }
+            arguments.push(context);
+            let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            self.engine(&format!("building {name}"), &arguments)?;
+            built.push(image);
+        }
+        Ok(())
+    }
+
+    /// Gives the images that run now a second name, so that they can come back.
+    fn keep_images(&self, config: &Value) -> Result<bool> {
+        let c = self.compose;
+        let mut kept = false;
+        let mut done = Vec::new();
+        for (service, image) in c.images(config) {
+            if done.contains(&image) {
+                continue;
+            }
+            let label = format!("label=com.docker.compose.service={service}");
+            let project = format!("label=com.docker.compose.project={}", c.project());
+            let container = c
+                .look(&[
+                    "ps",
+                    "--all",
+                    "--quiet",
+                    "--filter",
+                    &project,
+                    "--filter",
+                    &label,
+                    "--filter",
+                    "label=com.docker.compose.oneoff=False",
+                ])?
+                .text;
+            let id = match container.split_whitespace().next() {
+                Some(id) => Some(
+                    c.look(&["inspect", "--format", "{{.Image}}", id])?
+                        .text
+                        .trim()
+                        .to_string(),
+                ),
+                None => c.image_id(&image),
+            };
+            let Some(id) = id.filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let name = before_name(&image);
+            let old = c.image_id(&name);
+            self.engine("keeping an image", &["tag", &id, &name])?;
+            if let Some(old) = old.filter(|old| *old != id && !self.dry()) {
+                self.forget_image(&old);
+            }
+            done.push(image);
+            kept = true;
+        }
+        Ok(kept)
+    }
+
+    /// Only an image that has no name any more. The engine refuses if anybody uses it.
+    fn forget_image(&self, id: &str) {
+        let c = self.compose;
+        let names = c.look(&["image", "inspect", "--format", "{{len .RepoTags}}", id]);
+        if names.is_ok_and(|names| names.worked && names.text.trim() == "0") {
+            let _ = c.look(&["image", "rm", id]);
+        }
+    }
+
+    fn put_images_back(&self, config: &Value) -> Result<()> {
+        let c = self.compose;
+        let mut done = Vec::new();
+        for (_, image) in c.images(config) {
+            let before = before_name(&image);
+            if !done.contains(&image) && c.image_id(&before).is_some() {
+                self.engine("putting an image back", &["tag", &before, &image])?;
+                done.push(image);
+            }
+        }
+        if done.is_empty() && !self.dry() {
+            return Err(
+                failed("the images of the version before are not there any more")
+                    .next("Check that version out with git, and run: universus deploy"),
+            );
+        }
+        Ok(())
+    }
+
+    // ── Closed ───────────────────────────────────────────────────
+
+    fn closed_name(&self) -> String {
+        format!("{}-closed", self.compose.project())
+    }
+
+    /// Players read that the game comes back, instead of an error of the proxy.
+    fn show_closed_page(&self) -> Result<()> {
+        let c = self.compose;
+        self.hide_closed_page()?;
+        let name = self.closed_name();
+        let mut arguments = vec![
+            "run",
+            "--detach",
+            "--name",
+            &name,
+            "--restart",
+            "unless-stopped",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--memory",
+            "64m",
+            "--pids-limit",
+            "64",
+            "--user",
+            "postgres",
+        ];
+        // The page stands wherever the site does: at every port, and under every name.
+        let published: Vec<String> = match c.particulars.ports() {
+            _ if c.particulars.site() == Site::Proxy => Vec::new(),
+            Some(ports) => ports_of(&ports, DOOR)
+                .filter(|port| port.inside == DOOR_PORT)
+                .map(Port::binding)
+                .collect(),
+            None => vec![format!("127.0.0.1:{}:{DOOR_PORT}", c.web_port())],
+        };
+        for binding in &published {
+            arguments.extend(["-p", binding]);
+        }
+        let mut names = std::collections::BTreeMap::new();
+        if c.particulars.site() == Site::Proxy {
+            arguments.extend([
+                "--network",
+                c.particulars.get("PROXY_NETWORK"),
+                "--network-alias",
+                c.particulars.get("SITE_ALIAS"),
+            ]);
+        } else if !self.dry() {
+            names = reach::names_of(&c.config()?, c.project(), DOOR);
+        }
+        let image = c.database_image();
+        let port = DOOR_PORT.to_string();
+        arguments.extend([
+            "--entrypoint",
+            "nc",
+            &image,
+            "-lk",
+            "-p",
+            &port,
+            "-e",
+            "/bin/sh",
+            "-c",
+            CLOSED_PAGE,
+        ]);
+        if self.dry() {
+            c.runner
+                .screen
+                .say("   would show players a page that the game comes back");
+            return Ok(());
+        }
+        // Without the page the game is closed as well.
+        let mut shown = c.look(&arguments)?;
+        for (network, names) in &names {
+            if !shown.worked {
+                break;
+            }
+            let mut join = vec!["network", "connect"];
+            for name in names {
+                join.extend(["--alias", name]);
+            }
+            join.extend([network.as_str(), name.as_str()]);
+            shown = c.look(&join)?;
+        }
+        if !shown.worked {
+            c.runner.screen.say(format!(
+                "NOTE: players see an error of the proxy instead of a page: {}",
+                shown.why()
+            ));
+            self.hide_closed_page()?;
+        }
+        Ok(())
+    }
+
+    fn hide_closed_page(&self) -> Result<()> {
+        let name = self.closed_name();
+        if !self.dry() && self.compose.exists("container", &name) {
+            self.compose.look(&["rm", "--force", &name])?;
+        }
+        Ok(())
+    }
+
+    fn close(&self) -> Result<()> {
+        self.say("Closing the site and stopping the game. Its data stays");
+        self.compose
+            .compose_act("stopping the old version", &["down", "--remove-orphans"])?;
+        self.show_closed_page()
+    }
+
+    /// Everything but the door for the players.
+    fn start_inside(&self) -> Result<()> {
+        let services = self.compose.running_services()?;
+        let mut arguments = vec!["up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"];
+        arguments.extend(
+            services
+                .iter()
+                .map(String::as_str)
+                .filter(|name| *name != DOOR),
+        );
+        self.compose.compose_act("starting", &arguments)
+    }
+
+    fn open(&self) -> Result<()> {
+        self.say("Everything is healthy. Opening the site");
+        self.hide_closed_page()?;
+        self.compose.compose_act(
+            "opening the site",
+            &[
+                "up",
+                "-d",
+                "--no-build",
+                "--no-deps",
+                "--wait",
+                "--wait-timeout",
+                "300",
+                DOOR,
+            ],
+        )
+    }
+
+    /// The site as the proxy sees it.
+    pub fn ask_site(&self) -> Result<()> {
+        let c = self.compose;
+        if self.dry() {
+            return Ok(());
+        }
+        let worked = if c.particulars.site() == Site::Proxy {
+            let address = format!(
+                "http://{}:{DOOR_PORT}/ready",
+                c.particulars.get("SITE_ALIAS")
+            );
+            c.look(&[
+                "run",
+                "--rm",
+                "--network",
+                c.particulars.get("PROXY_NETWORK"),
+                "--entrypoint",
+                "wget",
+                &c.database_image(),
+                "-q",
+                "-T",
+                "10",
+                "-O",
+                "/dev/null",
+                &address,
+            ])?
+            .worked
+        } else {
+            match c.door(DOOR, DOOR_PORT) {
+                Some((address, port)) => answers_at(&address, port, "/ready"),
+                // Only a proxy on its network reaches it. Its own check has passed.
+                None => true,
+            }
+        };
+        if worked {
+            Ok(())
+        } else {
+            Err(failed("the site does not answer").next(format!("Run: universus logs {DOOR}")))
+        }
+    }
+
+    fn database_change(&self) -> Change {
+        let log = self.compose.compose_look(&[
+            "logs",
+            "--no-color",
+            "--no-log-prefix",
+            "database-migrate",
+        ]);
+        log.map_or(Change::Nothing, |log| Change::read(&log.text))
+    }
+
+    /// What a run did that did not come to its end. If it could not note that, the log
+    /// still says it, once the migration does not go on any more.
+    fn change_of_last_run(&self, memory: &Value) -> Change {
+        let noted = if memory["under_way"]["step"] == "open" {
+            &memory["before"]["database"]
+        } else {
+            &memory["under_way"]["database"]
+        };
+        if !noted.is_null() {
+            return Change::named(noted);
+        }
+        if !self.dry() {
+            let _ = self.compose.compose_look(&["stop", "database-migrate"]);
+        }
+        self.database_change()
+    }
+
+    // ── Putting a version in place ───────────────────────────────
+
+    fn note(&self, step: &str, options: &Options) -> Result<()> {
+        if self.dry() {
+            return Ok(());
+        }
+        let command = if options.from.is_some() {
+            "update"
+        } else {
+            "deploy"
+        };
+        self.compose.place.remember(|memory| {
+            let since = memory["under_way"]["since"]
+                .as_i64()
+                .unwrap_or_else(now_unix);
+            let from = match &memory["under_way"]["from"] {
+                Value::Null => json!(options.from),
+                known => known.clone(),
+            };
+            let database = memory["under_way"]["database"].clone();
+            let same = memory["under_way"]["same"].clone();
+            memory["under_way"] = json!({
+                "command": command, "step": step, "from": from, "since": since,
+                "database": database, "same": same,
+            });
+        })
+    }
+
+    /// Names every change of what can be reached from outside, before anything is
+    /// touched, and goes on only after a yes.
+    fn confirm_reach(&self, options: &Options) -> Result<()> {
+        let c = self.compose;
+        let memory = c.place.memory();
+        let after = reach::of_config(&c.config()?, c.project(), &c.running_services()?);
+        let label = format!("project={}", c.project());
+        let found = reach::containers(&c.runner, c.program(), &label)?;
+        let all: Vec<Container> = found
+            .iter()
+            .map(Container)
+            .filter(|one| !one.is_extra())
+            .collect();
+        // Without containers, or with only some after a run that stopped, the last yes
+        // counts.
+        let noted = memory["reach"].as_array().map(|lines| {
+            let lines = lines.iter().filter_map(Value::as_str);
+            lines.map(str::to_string).collect::<Reach>()
+        });
+        let half_way = matches!(memory["under_way"]["step"].as_str(), Some("start" | "open"));
+        let before = match noted {
+            Some(noted) if half_way || all.is_empty() => Some(noted),
+            _ if all.is_empty() => None,
+            _ => Some(reach::of_running(&all)),
+        };
+        let changes = before.map_or_else(Vec::new, |before| reach::changes(&before, &after));
+        if !changes.is_empty() {
+            let mut screen = c.runner.screen.clone();
+            screen.say("This changes what can be reached from outside of the installation:");
+            for change in &changes {
+                screen.say(format!("  {change}"));
+            }
+            if self.dry() {
+                return Ok(());
+            }
+            // `update` said yes to the update, but nobody has seen this list yet.
+            screen.yes = screen.yes && !options.ask_reach;
+            screen.confirm("A proxy or a program may need what goes. Go on?")?;
+        }
+        if self.dry() {
+            return Ok(());
+        }
+        c.place.remember(|memory| memory["reach"] = json!(after))
+    }
+
+    pub fn deploy(&self, options: &Options) -> Result<Value> {
+        let c = self.compose;
+        let git = Git::new(&c.runner);
+        self.say("Checking the machine");
+        self.check_machine()?;
+        c.place.make_private()?;
+        let mut made_now = false;
+        match EnvFile::read(&c.place.env())? {
+            Some(env) => {
+                self.check_env(&env)?;
+                self.confirm_reach(options)?;
+                close_to_others(&c.place.env(), 0o600)?;
+                if options.renew_tokens {
+                    self.renew_tokens()?;
+                }
+            }
+            None => {
+                self.make_secrets()?;
+                made_now = true;
+            }
+        }
+        if made_now && self.dry() {
+            c.runner
+                .screen
+                .say("   would then build, start and check every service");
+            return Ok(json!({ "ok": true, "dryRun": true }));
+        }
+        c.check_config()?;
+        let config = c.config()?;
+
+        // After a run that stopped half way the images from before are kept already.
+        let memory = c.place.memory();
+        let stopped_at = memory["under_way"]["step"].as_str();
+        let half_way = matches!(stopped_at, Some("start" | "open"));
+        // What that run did to the database counts as well, or the way back would
+        // start old programs on a new database.
+        let mut earlier = Change::Nothing;
+        if half_way {
+            if memory["under_way"]["command"] == "rollback" {
+                return Err(failed("going back did not come to its end")
+                    .next("Run universus rollback once more; it goes on where it stopped"));
+            }
+            self.say("Going on with a run that stopped half way");
+            earlier = self.change_of_last_run(&memory);
+            if !self.dry() {
+                c.place
+                    .remember(|memory| memory["under_way"]["database"] = json!(earlier.name()))?;
+            }
+        }
+        // The same version once more, for example after a change of the settings: the
+        // way back still leads to the one before.
+        let same = if memory["under_way"].is_null() {
+            memory["version"].is_string() && memory["version"].as_str() == git.head().as_deref()
+        } else {
+            memory["under_way"]["same"] == true
+        };
+        self.note(if half_way { "start" } else { "build" }, options)?;
+        if !self.dry() {
+            c.place
+                .remember(|memory| memory["under_way"]["same"] = json!(same))?;
+        }
+        // Without data this is the first time, and there is nothing to go back to.
+        let had_version = !same && c.has_data() && (half_way || self.keep_images(&config)?);
+        // Half way the containers may be new ones, and the old images have their names.
+        let named = if half_way {
+            Ok(())
+        } else {
+            self.keep_old_services()
+        };
+        let prepared = named
+            .and_then(|()| self.build(&config))
+            .and_then(|()| self.replace_old_services(options));
+        if let Err(failure) = prepared {
+            let in_part = !half_way && c.place.memory()["under_way"]["step"] == "start";
+            return Err(if in_part && failure.next.is_some() {
+                failure
+            } else if in_part {
+                failure.next("Run universus deploy; it goes on where this run stopped")
+            } else if half_way {
+                self.still_closed(failure)
+            } else {
+                self.undo_build(had_version.then_some(&config), options, failure)
+            });
+        }
+
+        self.note("start", options)?;
+        let started = self.close().and_then(|()| {
+            self.say("Starting. A database with data is stored before it is changed");
+            self.start_inside()
+        });
+        if let Err(failure) = started {
+            return Err(self.after_a_failed_start(failure, options, &config, earlier, had_version));
+        }
+        let change = self.database_change().or(earlier);
+
+        // From here on players may be in, so the database only goes back when somebody
+        // decides that.
+        let before = c.place.memory()["version"].clone();
+        self.note("open", options)?;
+        let now = git.head();
+        if !self.dry() {
+            let was_open = stopped_at == Some("open");
+            c.place.remember(|memory| {
+                let from = match &memory["under_way"]["from"] {
+                    Value::Null => before,
+                    known => known.clone(),
+                };
+                if had_version && !was_open {
+                    memory["before"] =
+                        json!({ "version": from, "database": change.name(), "opened": now_unix() });
+                } else if change != Change::Nothing && memory["before"].is_object() {
+                    memory["before"]["database"] = json!(change.name());
+                }
+                memory["version"] = json!(now);
+            })?;
+        }
+        self.open()
+            .and_then(|()| self.ask_site())
+            .map_err(|failure| {
+                let next =
+                    "Look at the log; universus deploy tries again, universus rollback goes back";
+                failure.next(next)
+            })?;
+        if !self.dry() {
+            c.place
+                .remember(|memory| memory["under_way"] = Value::Null)?;
+        }
+        self.closing_words(made_now);
+        Ok(json!({
+            "ok": true,
+            "dryRun": self.dry(),
+            "version": now,
+            "database": change.name(),
+            "site": c.site_url(),
+        }))
+    }
+
+    fn bash(&self) -> Result<String> {
+        if cfg!(windows) {
+            shell(&self.compose.runner)
+        } else {
+            Ok("bash".to_string())
+        }
+    }
+
+    /// Redis and RabbitMQ are not in the new files, so `keep_images` does not see their
+    /// images, and a build can make the engine delete them while they still run. The
+    /// script gives each a second name that ends in -before-valkey. Only staff remove
+    /// those names.
+    fn keep_old_services(&self) -> Result<()> {
+        let c = self.compose;
+        let text = std::fs::read_to_string(c.place.root.join(REPLACE_SCRIPT)).unwrap_or_default();
+        // An older one would hand the unknown word on to Compose.
+        if !text.contains(KEEP_OPTION) {
+            return Ok(());
+        }
+        c.runner
+            .act(
+                "keeping the images of the old cache and broker",
+                &self.bash()?,
+                &[REPLACE_SCRIPT, KEEP_OPTION],
+            )
+            .map_err(|failure| {
+                failure.next("Nothing was built, because the way back would be lost. Correct what is named above, then run it again")
+            })
+    }
+
+    /// The one update that replaces Redis and RabbitMQ. The script knows whether there
+    /// is anything to do.
+    fn replace_old_services(&self, options: &Options) -> Result<()> {
+        let c = self.compose;
+        if !c.place.root.join(REPLACE_SCRIPT).is_file() {
+            return Ok(());
+        }
+        let bash = self.bash()?;
+        let mut arguments = vec![REPLACE_SCRIPT];
+        if options.leave_queue {
+            arguments.push("--leave-queue-behind");
+        }
+        if self.dry() {
+            c.runner.show(&bash, &arguments);
+            return Ok(());
+        }
+        let code = c.runner.code_of(&bash, &arguments);
+        if matches!(&code, Ok(2))
+            || code
+                .as_ref()
+                .is_err_and(|one| one.code == Code::Interrupted)
+        {
+            // Neither the old state nor the new one, so nothing may be undone here.
+            go_on();
+            self.note("start", options)?;
+        }
+        match code? {
+            0 => Ok(()),
+            3 => Err(failed(
+                "usage events still wait in the old broker, see above; the old version runs on",
+            )
+            .next(
+                "Try again later. Or add --leave-queue-behind: those events are then not stored",
+            )),
+            2 => Err(failed(
+                "the old cache and broker were replaced only in part. No data was deleted",
+            )
+            .next("Run the command that is named above, then: universus deploy")),
+            _ => Err(failed(
+                "the old cache and broker were not replaced, see above; the old version runs on",
+            )),
+        }
+    }
+
+    /// Nothing was stopped yet: the old version runs on, under its own names again.
+    /// `kept`: the configuration, if images from before are kept.
+    fn undo_build(&self, kept: Option<&Value>, options: &Options, failure: Failure) -> Failure {
+        if self.dry() {
+            return failure;
+        }
+        go_on();
+        let c = self.compose;
+        let undone = (|| {
+            if let Some(config) = kept {
+                self.put_images_back(config)?;
+            }
+            if let Some(from) = &options.from {
+                Git::new(&c.runner).back_to(from)?;
+            }
+            c.place.remember(|memory| memory["under_way"] = Value::Null)
+        })();
+        match undone {
+            Ok(()) => Failure {
+                message: format!(
+                    "{}. Nothing was changed; what ran before runs on",
+                    failure.message
+                ),
+                ..failure
+            },
+            Err(also) => failed(format!("{}. Then also: {}", failure.message, also.message))
+                .next("Run: universus rollback"),
+        }
+    }
+
+    fn still_closed(&self, failure: Failure) -> Failure {
+        go_on();
+        Failure {
+            message: format!(
+                "{}. The site is closed, and the data is safe",
+                failure.message
+            ),
+            next: Some(
+                "universus deploy goes on, universus rollback goes back to the version before"
+                    .to_string(),
+            ),
+            ..failure
+        }
+    }
+
+    fn after_a_failed_start(
+        &self,
+        failure: Failure,
+        options: &Options,
+        config: &Value,
+        earlier: Change,
+        had_version: bool,
+    ) -> Failure {
+        if self.dry() {
+            return failure;
+        }
+        go_on();
+        if failure.code == Code::Interrupted {
+            // The migration may still be at work, so what it did is asked for later.
+            return self.still_closed(failure);
+        }
+        let change = self.database_change().or(earlier);
+        let _ = self.compose.place.remember(|memory| {
+            memory["under_way"]["database"] = json!(change.name());
+        });
+        self.show_what_failed();
+        let failure = Failure {
+            message: format!("the new version did not start: {}", failure.message),
+            ..failure
+        };
+        let Some(from) = options.from.as_deref().filter(|_| had_version) else {
+            return if had_version {
+                self.still_closed(failure)
+            } else {
+                failure.next("Correct what the log names, then run: universus deploy")
+            };
+        };
+        self.compose
+            .runner
+            .screen
+            .step("The new version did not start. Going back");
+        match self.go_back(Some(from), change, None, config) {
+            Ok(()) => Failure::new(
+                Code::WentBack,
+                format!(
+                    "{}. The version before runs again, and nothing was lost",
+                    failure.message
+                ),
+            )
+            .next("The log above says why. universus doctor may know more"),
+            Err(also) => {
+                let next = also
+                    .next
+                    .unwrap_or_else(|| "universus rollback tries again".to_string());
+                failed(format!(
+                    "{}\nGoing back did not work either: {}\nThe site is closed, and the data is safe",
+                    failure.message, also.message
+                ))
+                .next(next)
+            }
+        }
+    }
+
+    fn show_what_failed(&self) {
+        let c = self.compose;
+        let services = c.services().unwrap_or_default();
+        for service in services
+            .iter()
+            .filter(|service| !service.is_well() && service.state != "created")
+        {
+            c.runner.screen.say(format!(
+                "-- {} is {} {}",
+                service.name, service.state, service.health
+            ));
+            if let Ok(log) = c.compose_look(&[
+                "logs",
+                "--no-color",
+                "--no-log-prefix",
+                "--tail",
+                "20",
+                &service.name,
+            ]) {
+                c.runner.screen.say(log.text.trim_end());
+            }
+        }
+    }
+
+    // ── The way back ─────────────────────────────────────────────
+
+    /// `from`: the commit to go back to. The site stays closed until it is through.
+    fn go_back(
+        &self,
+        from: Option<&str>,
+        change: Change,
+        identity: Option<&str>,
+        config: &Value,
+    ) -> Result<()> {
+        let c = self.compose;
+        if change == Change::Unprotected {
+            return Err(
+                failed("the database was changed without a dump, so it cannot go back")
+                    .next("Correct the fault and run: universus deploy"),
+            );
+        }
+        // Noted first, so that a second try goes on where this one stopped.
+        let rolled_back = c.place.memory()["under_way"]["rolled_back"] == true;
+        if !self.dry() {
+            c.place.remember(|memory| {
+                memory["under_way"] = json!({
+                    "command": "rollback", "step": "start", "from": from, "since": now_unix(),
+                    "database": change.name(), "rolled_back": rolled_back,
+                });
+            })?;
+        }
+        self.close()?;
+        self.put_images_back(config)?;
+        let git = Git::new(&c.runner);
+        if let Some(from) = from {
+            self.say(format!("Going back to {}", git.describe(from)));
+            git.back_to(from)?;
+        }
+        // The files of that version may name other services.
+        let old = Compose::new(
+            c.runner.clone(),
+            c.kind,
+            c.place.clone(),
+            c.particulars.clone(),
+        )?;
+        let old = Deploy { compose: &old };
+        if change == Change::Stored {
+            let key = match identity {
+                Some(path) => path.to_string(),
+                None => old.check_key()?,
+            };
+            if !rolled_back {
+                old.say("Putting the database back as it was before the update");
+                old.recover(&["rollback", "--identity", &key])?;
+                if !self.dry() {
+                    c.place
+                        .remember(|memory| memory["under_way"]["rolled_back"] = json!(true))?;
+                }
+            }
+            old.recover(&["settle"])?;
+            old.recover(&["release"])?;
+            if !self.dry() {
+                c.place
+                    .remember(|memory| memory["old_database_kept"] = json!(true))?;
+            }
+        }
+        old.say("Starting the version before");
+        old.start_inside()?;
+        old.open()?;
+        old.ask_site()?;
+        if !self.dry() {
+            let version = from.map(str::to_string).or_else(|| git.head());
+            c.place.remember(|memory| {
+                memory["under_way"] = Value::Null;
+                memory["before"] = Value::Null;
+                memory["reach"] = Value::Null;
+                memory["version"] = json!(version);
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The check key opens every backup and is on the server, so the way back does not
+    /// have to wait for the key in the safe.
+    fn check_key(&self) -> Result<String> {
+        let env = EnvFile::read(&self.compose.place.env())?;
+        env.and_then(|env| env.filled("BACKUP_VERIFY_IDENTITY_FILE"))
+            .map(|name| self.compose.place.root.join(name))
+            .filter(|path| crate::compose::is_filled(path))
+            .map(|path| shown(&path))
+            .ok_or_else(|| {
+                failed("the dump cannot be opened: there is no check key on this machine").next(
+                    "Bring your private key here, then run: universus rollback --identity FILE",
+                )
+            })
+    }
+
+    pub fn recover(&self, arguments: &[&str]) -> Result<()> {
+        let runner = &self.compose.runner;
+        let mut all = vec!["scripts/backup/recover.sh"];
+        all.extend(arguments);
+        runner.act(
+            &format!("recover.sh {}", arguments[0]),
+            &shell(runner)?,
+            &all,
+        )
+    }
+
+    pub fn rollback(
+        &self,
+        version: Option<&str>,
+        with_database: bool,
+        identity: Option<&str>,
+    ) -> Result<Value> {
+        let c = self.compose;
+        let screen = &c.runner.screen;
+        let git = Git::new(&c.runner);
+        c.must_be_here()?;
+        let memory = c.place.memory();
+        let under_way = &memory["under_way"];
+        // The version that ran before was only being started anew, so "before" is still
+        // the one of the last update, and people have played since that.
+        let same = under_way["same"] == true;
+        // A run that never opened the site: nobody has played since.
+        let closed = under_way["step"] == "start" && !same;
+        let before = if under_way.is_null() || same {
+            &memory["before"]
+        } else {
+            under_way
+        };
+        if before.is_null() {
+            return Err(
+                Failure::new(Code::NotSetUp, "there is no update to go back from")
+                    .next("For an older state see: universus help backup restore"),
+            );
+        }
+        let config = c.config()?;
+        if under_way["step"] == "build" {
+            let options = Options {
+                from: under_way["from"].as_str().map(str::to_string),
+                ..Options::default()
+            };
+            screen.say("The last run stopped while it was building. What ran before runs on");
+            let kept = (!same).then_some(&config);
+            let result = self.undo_build(kept, &options, failed("undone"));
+            return if c.place.memory()["under_way"].is_null() || self.dry() {
+                Ok(json!({ "ok": true, "version": git.head() }))
+            } else {
+                Err(result)
+            };
+        }
+        let known = if closed {
+            under_way["from"].as_str().or(memory["version"].as_str())
+        } else {
+            memory["before"]["version"].as_str()
+        };
+        let from = match version {
+            Some(name) => Some(
+                git.commit(name)
+                    .ok_or_else(|| failed(format!("there is no version {name}")))?,
+            ),
+            None => known.map(str::to_string),
+        };
+        let change = if closed {
+            self.change_of_last_run(&memory)
+        } else {
+            Change::named(&memory["before"]["database"])
+        };
+        let Some(from) = from else {
+            return Err(failed("the program does not know which version ran before; it was installed in another way")
+                .next("Name it: universus rollback --version COMMIT. `git reflog` shows the last ones"));
+        };
+        // What is noted about the database belongs to the version before. Another one has
+        // to fit the database that is there afterwards.
+        if version.is_some() && known != Some(from.as_str()) {
+            let afterwards = if change == Change::Stored {
+                known
+            } else {
+                Some("HEAD")
+            };
+            if afterwards.is_some_and(|there| !git.same_database(&from, there)) {
+                return Err(failed(format!(
+                    "the version {} needs another database than the one that would be there, so nothing was touched",
+                    git.describe(&from)
+                ))
+                .next("Without --version it goes to the version before the last update. For an older state see: universus help backup restore"));
+            }
+        }
+        if git.head().as_deref() != Some(from.as_str()) {
+            git.must_be_clean()?;
+        }
+        screen.say(format!("Back to:  {}", git.describe(&from)));
+        screen.say(format!("From:      {}", git.describe("HEAD")));
+        let mut change = change;
+        if change == Change::Stored && !closed {
+            let since = memory["before"]["opened"]
+                .as_i64()
+                .map_or_else(|| "the update".to_string(), utc);
+            if !with_database {
+                return Err(Failure::new(
+                    Code::NotConfirmed,
+                    format!("the update changed the database, and people may have played since {since}. The version before cannot work with the new database"),
+                )
+                .next("To put the old database back and lose everything that happened in the game since then: universus rollback --with-database"));
+            }
+            screen.say(format!("Database:  as it was before the update. Everything that players did since {since} is LOST;"));
+            screen.say(
+                "           payments, erasures and security changes since then are carried over",
+            );
+        } else if change != Change::Stored {
+            screen.say("Database:  stays, the update did not change it");
+            change = if change == Change::Unprotected {
+                change
+            } else {
+                Change::Nothing
+            };
+        } else {
+            screen.say("Database:  as it was before the update. Nobody has played since, so nothing is lost");
+        }
+        screen.confirm("Go back now?")?;
+        self.go_back(Some(&from), change, identity, &config)?;
+        screen.step("The version before runs again");
+        Ok(json!({ "ok": true, "dryRun": self.dry(), "version": from, "database": change.name() }))
+    }
+
+    // ── Tokens and last words ────────────────────────────────────
+
+    pub fn renew_tokens(&self) -> Result<()> {
+        let c = self.compose;
+        self.build_tools()?;
+        c.once(
+            "making new tokens",
+            &[
+                "-v",
+                &format!("{}:/out", shown(&c.place.root)),
+                &self.tools_image(),
+                "renew",
+            ],
+        )?;
+        self.say("The workers have new tokens");
+        Ok(())
+    }
+
+    fn closing_words(&self, made_now: bool) {
+        let c = self.compose;
+        let screen = &c.runner.screen;
+        if self.dry() {
+            screen.say("Nothing was changed.");
+            return;
+        }
+        if token_days(c).is_some_and(|days| days > 60) {
+            screen.say("NOTE: the tokens of the workers are more than 60 days old and end after 90. Run: universus keys renew");
+        }
+        if let Ok(Some(env)) = EnvFile::read(&c.place.env()) {
+            let old = ["RABBITMQ_", "REDIS_"];
+            let is_new = c
+                .place
+                .root
+                .join("scripts/deploy/replace-services.sh")
+                .exists();
+            if is_new
+                && env
+                    .names()
+                    .any(|(name, _)| old.iter().any(|old| name.starts_with(old)))
+            {
+                screen.say("NOTE: in .env, rename RABBITMQ_... to MESSAGE_BROKER_... and REDIS_... to CACHE_.... The old names stop working in the next release");
+            }
+        }
+        if c.place.secrets().join("backup-key.txt").exists() {
+            screen.say("NOTE: move secrets/backup-key.txt to a safe place away from this machine, with a copy of .env");
+        }
+        screen.step(format!("The game runs at {}", c.site_url()));
+        match c.particulars.site() {
+            Site::Proxy => screen.say(format!(
+                "The proxy must forward it to http://{}:{DOOR_PORT}, with websockets",
+                c.particulars.get("SITE_ALIAS")
+            )),
+            Site::Ports if c.particulars.ports().is_some() => {
+                screen.say("The proxy reaches it as before");
+            }
+            Site::Ports => screen.say(format!(
+                "The proxy must forward it to http://127.0.0.1:{}, with websockets",
+                c.web_port()
+            )),
+            Site::Local => {}
+        }
+        if made_now {
+            screen.say("Next: register on the site, then run: universus staff first NAME");
+        }
+    }
+
+    // ── Deleting ─────────────────────────────────────────────────
+
+    pub fn uninstall(&self, keep_data: bool, name: Option<&str>) -> Result<Value> {
+        let c = self.compose;
+        let screen = &c.runner.screen;
+        let project = c.project().to_string();
+        let project_label = format!("label=com.docker.compose.project={project}");
+        let list = |arguments: &[&str]| -> Result<Vec<String>> {
+            Ok(c.look(arguments)?
+                .text
+                .split_whitespace()
+                .map(str::to_string)
+                .collect())
+        };
+        let mut containers = list(&[
+            "ps",
+            "--all",
+            "--filter",
+            &project_label,
+            "--format",
+            "{{.Names}}",
+        ])?;
+        if c.exists("container", &self.closed_name()) {
+            containers.push(self.closed_name());
+        }
+        let mut volumes = list(&[
+            "volume",
+            "ls",
+            "--filter",
+            &project_label,
+            "--format",
+            "{{.Name}}",
+        ])?;
+        let scratch = format!("{project}_recovery_scratch");
+        if c.exists("volume", &scratch) && !volumes.contains(&scratch) {
+            volumes.push(scratch);
+        }
+        let config = c.config().ok();
+        let mut images: Vec<String> = config
+            .iter()
+            .flat_map(|config| c.images(config))
+            .map(|(_, image)| image)
+            .collect();
+        images.extend(images.clone().iter().map(|image| before_name(image)));
+        images.push(self.tools_image());
+        images.sort();
+        images.dedup();
+        images.retain(|image| c.image_id(image).is_some());
+        if containers.is_empty() && volumes.is_empty() && images.is_empty() {
+            return Err(Failure::new(
+                Code::NotSetUp,
+                format!("there is nothing of {project} here"),
+            ));
+        }
+        screen.say(format!("This deletes from {}:", c.program()));
+        screen.say(format!("  containers  {}", words_or_none(&containers)));
+        if keep_data {
+            screen.say(format!("  (kept)      volumes {}", words_or_none(&volumes)));
+        } else {
+            screen.say(format!("  volumes     {}", words_or_none(&volumes)));
+            screen.say("              with ALL PLAYERS and every backup in them");
+        }
+        screen.say(format!("  images      {}", words_or_none(&images)));
+        screen.say("It keeps the checkout, .env, secrets/, .deploy.local/, a backup directory of your own, and everything of other apps.");
+        if self.dry() {
+            screen.say("Nothing was changed.");
+            return Ok(
+                json!({ "ok": true, "dryRun": true, "containers": containers, "volumes": volumes, "images": images }),
+            );
+        }
+        screen.confirm_name(&project, name)?;
+        for container in &containers {
+            unless_stopped()?;
+            c.look(&["rm", "--force", container])?;
+        }
+        let networks = list(&[
+            "network",
+            "ls",
+            "--filter",
+            &project_label,
+            "--format",
+            "{{.Name}}",
+        ])?;
+        for network in &networks {
+            c.look(&["network", "rm", network])?;
+        }
+        let mut left = Vec::new();
+        if !keep_data {
+            for volume in &volumes {
+                if !c.look(&["volume", "rm", volume])?.worked {
+                    left.push(volume.clone());
+                }
+            }
+        }
+        for image in &images {
+            if !c.look(&["image", "rm", image])?.worked {
+                left.push(image.clone());
+            }
+        }
+        if !keep_data {
+            let _ = std::fs::remove_file(c.place.private().join("state.json"));
+        }
+        if !left.is_empty() {
+            return Err(failed(format!(
+                "not everything could be deleted: {}",
+                left.join(", ")
+            ))
+            .next("Something else uses it. Stop that, then run the command again"));
+        }
+        screen.step(format!("{project} is gone"));
+        if !keep_data {
+            screen.say("Delete .env, secrets/ and .deploy.local/ too, once you are sure that no backup elsewhere needs them");
+        }
+        Ok(json!({ "ok": true, "containers": containers, "volumes": volumes, "images": images }))
+    }
+}
+
+fn words_or_none(words: &[String]) -> String {
+    if words.is_empty() {
+        "none".to_string()
+    } else {
+        words.join(", ")
+    }
+}
+
+/// Days since the tokens of the workers were made.
+pub fn token_days(compose: &Compose) -> Option<u64> {
+    std::fs::read_dir(compose.place.secrets())
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().is_some_and(|end| end == "jwt"))
+        .filter_map(|entry| entry.metadata().ok()?.modified().ok()?.elapsed().ok())
+        .map(|age| age.as_secs() / 86_400)
+        .max()
+}
+
+/// Whether a port of this machine answers 200.
+pub fn answers(port: u16, path: &str) -> bool {
+    answers_at("127.0.0.1", port, path)
+}
+
+fn answers_at(address: &str, port: u16, path: &str) -> bool {
+    let Ok(address) = address.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let ask = || -> std::io::Result<String> {
+        let mut stream =
+            TcpStream::connect_timeout(&(address, port).into(), Duration::from_secs(5))?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut answer = [0; 32];
+        let count = stream.read(&mut answer)?;
+        Ok(String::from_utf8_lossy(&answer[..count]).into_owned())
+    };
+    ask().is_ok_and(|answer| answer.split_whitespace().nth(1) == Some("200"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words are those of database/scripts/backup/before-migration.sh.
+    #[test]
+    fn the_log_of_the_migration_says_whether_there_is_a_way_back() {
+        let script = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../database/scripts/backup/before-migration.sh"),
+        )
+        .unwrap();
+        assert!(script.contains("say \"Stored ") && script.contains("steps follow without a dump"));
+        for (log, change) in [
+            ("2026 No step is pending", Change::Nothing),
+            ("2026 A new database, nothing to keep", Change::Nothing),
+            (
+                "3 steps are pending. Storing x first\nERROR: the dump failed; nothing was changed",
+                Change::Nothing,
+            ),
+            (
+                "3 steps are pending. Storing x first\nStored /backup/x (5 bytes)\nERROR",
+                Change::Stored,
+            ),
+            (
+                "WARNING: 3 steps follow without a dump, as MIGRATE_WITHOUT_BACKUP says",
+                Change::Unprotected,
+            ),
+            ("", Change::Nothing),
+        ] {
+            assert_eq!(Change::read(log), change, "{log}");
+            assert_eq!(Change::named(&json!(change.name())), change);
+        }
+    }
+
+    #[test]
+    fn images_get_a_second_name() {
+        assert_eq!(
+            before_name("game-database:local"),
+            "game-database:before-update"
+        );
+        assert_eq!(
+            before_name("game-rust-api-gateway"),
+            "game-rust-api-gateway:before-update"
+        );
+    }
+}

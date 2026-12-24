@@ -1,3 +1,4 @@
+mod host;
 mod recovery;
 
 use std::net::SocketAddr;
@@ -40,11 +41,14 @@ fn listen_port(default_port: u16) -> u16 {
 async fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if let Some(result) = host::run(&arguments).await {
+        return result;
+    }
     match arguments.as_slice() {
         [] => serve().await,
         ["staff", command @ ..] => staff(command).await,
         ["recovery", command @ ..] => recovery::run(command).await,
-        _ => bail!("{STAFF_USAGE}\n\n{}", recovery::USAGE),
+        _ => bail!("{STAFF_USAGE}\n\n{}\n\n{}", host::USAGE, recovery::USAGE),
     }
 }
 
@@ -139,22 +143,38 @@ async fn staff(command: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The only place that shows the address.
-fn print_address(slug: &str) {
+/// Where the admin site opens, as far as the settings tell.
+struct Site {
+    own_port: Option<String>,
+    shared_port: Option<String>,
+}
+
+fn site_of(slug: &str) -> Site {
     let setting = |name: &str| {
         std::env::var(name)
             .ok()
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty())
     };
-    println!("The admin site is at this path. Keep it to yourself:\n\n  /{slug}\n");
-    if let Some(site) = setting("ADMIN_SITE_URL") {
-        println!("On its own port:\n\n  {site}/{slug}\n");
+    let shared =
+        setting("ADMIN_SITE_SHARED_PORT").is_some_and(|value| value.eq_ignore_ascii_case("true"));
+    Site {
+        own_port: setting("ADMIN_SITE_URL").map(|site| format!("{site}/{slug}")),
+        shared_port: setting("PUBLIC_SITE_URL")
+            .filter(|_| shared)
+            .map(|site| format!("{site}/{slug}")),
     }
-    if setting("ADMIN_SITE_SHARED_PORT").is_some_and(|value| value.eq_ignore_ascii_case("true")) {
-        if let Some(site) = setting("PUBLIC_SITE_URL") {
-            println!("On the port of the player site:\n\n  {site}/{slug}\n");
-        }
+}
+
+/// With `host.rs`, the only place that shows the address.
+fn print_address(slug: &str) {
+    let site = site_of(slug);
+    println!("The admin site is at this path. Keep it to yourself:\n\n  /{slug}\n");
+    if let Some(address) = site.own_port {
+        println!("On its own port:\n\n  {address}\n");
+    }
+    if let Some(address) = site.shared_port {
+        println!("On the port of the player site:\n\n  {address}\n");
     }
 }
 

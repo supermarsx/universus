@@ -52,6 +52,12 @@ RUN find crates -name '*.rs' -exec touch {} + \
 
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS local-env
 COPY --from=builder /out/auth-keygen /out/issue-service-token /usr/local/bin/
+# For the starter ./universus, so that it need not build the command once more. The
+# number says from which source it is; the starter counts in the same way.
+COPY --from=builder /out/universus /usr/local/bin/
+COPY crates/universus-cli /tmp/universus-cli
+RUN cd /tmp/universus-cli && cat Cargo.toml src/*.rs | tr -d '\r' | LC_ALL=C cksum | cut -d' ' -f1 \
+        > /usr/local/share/universus.source && rm -r /tmp/universus-cli
 COPY <<'SCRIPT' /usr/local/bin/local-env
 #!/bin/bash
 # Writes .env and secrets/ with new random values into the directory mounted at /out:

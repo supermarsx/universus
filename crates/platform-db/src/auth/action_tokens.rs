@@ -308,7 +308,8 @@ impl Database {
             token_digest,
         )
         .await?;
-        mark_email_verified(&transaction, &owner, &owner.current_email, key).await?;
+        let email = &owner.current_email;
+        mark_email_verified(&transaction, &owner, email, key, BY_LINK).await?;
         transaction.commit().await.map_err(database_error)
     }
 
@@ -587,7 +588,7 @@ async fn replace_email(
         .await
         .map_err(database_error)?;
     // The link that brought us here was delivered to this address.
-    mark_email_verified(transaction, owner, &owner.target_email, key).await
+    mark_email_verified(transaction, owner, &owner.target_email, key, BY_LINK).await
 }
 
 async fn email_taken(
@@ -612,13 +613,19 @@ async fn email_taken(
         .get("taken"))
 }
 
-/// For an account whose provider has checked its address.
+/// How an address was checked, as the evidence names it.
+pub(crate) const BY_LINK: &str = "email_link";
+pub(crate) const BY_HOST: &str = "host_command";
+
+/// For an account whose provider has checked its address, or the person at the
+/// server.
 pub(crate) async fn mark_address_verified(
     transaction: &tokio_postgres::Transaction<'_>,
     universe_id: i64,
     user_id: i32,
     email: &str,
     key: &CommunicationEvidenceKey,
+    how: &'static str,
 ) -> Result<(), AuthSessionError> {
     let owner = TokenOwner {
         user_id,
@@ -626,7 +633,7 @@ pub(crate) async fn mark_address_verified(
         current_email: email.to_string(),
         target_email: email.to_string(),
     };
-    mark_email_verified(transaction, &owner, email, key).await
+    mark_email_verified(transaction, &owner, email, key, how).await
 }
 
 /// Marks the address as verified and records the evidence that
@@ -636,6 +643,7 @@ async fn mark_email_verified(
     owner: &TokenOwner,
     email: &str,
     key: &CommunicationEvidenceKey,
+    how: &'static str,
 ) -> Result<(), AuthSessionError> {
     transaction
         .execute(
@@ -662,7 +670,7 @@ async fn mark_email_verified(
             "INSERT INTO communication_verified_contacts (
                 universe_id, user_id, channel, destination_hmac, destination_masked,
                 verification_method, expires_at, retention_until, version
-             ) VALUES ($1, $2, 'email', $3, $4, 'email_link',
+             ) VALUES ($1, $2, 'email', $3, $4, $7,
                 now() + ($5::BIGINT * interval '1 second'),
                 now() + ($5::BIGINT * interval '1 second') + interval '90 days', $6)
              ON CONFLICT (universe_id, user_id, channel) DO UPDATE
@@ -679,6 +687,7 @@ async fn mark_email_verified(
                 &mask_email(email),
                 &VERIFIED_CONTACT_SECONDS,
                 &version,
+                &how,
             ],
         )
         .await
@@ -688,12 +697,13 @@ async fn mark_email_verified(
             "INSERT INTO communication_control_events (
                 universe_id, user_id, control_type, channel, action, reason_code,
                 control_version, actor_subject_hmac
-             ) VALUES ($1, $2, 'verified_contact', 'email', 'verified', 'email_link_used', $3, $4)",
+             ) VALUES ($1, $2, 'verified_contact', 'email', 'verified', $5, $3, $4)",
             &[
                 &owner.universe_id,
                 &owner.user_id,
                 &version,
                 &&actor_hmac(key)[..],
+                &format!("{how}_used"),
             ],
         )
         .await
@@ -756,7 +766,7 @@ fn actor_hmac(key: &CommunicationEvidenceKey) -> [u8; 32] {
 }
 
 /// `p***@e***.c***`, the form `communication.rs` stores.
-fn mask_email(email: &str) -> String {
+pub(crate) fn mask_email(email: &str) -> String {
     let first = |text: &str| {
         text.chars()
             .next()

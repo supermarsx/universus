@@ -16,6 +16,7 @@ Then go through the [going-live list](../before-launch.md) before you let player
 
 **Running it**
 
+- [The command `universus`](command.md): one command for installing, updating, going back and the daily work, with Docker, Podman or without containers.
 - [Staff](staff.md): the admin site, its address, roles, and staff who are locked out.
 - [Universes and databases](universes.md): new universes, several database servers, moving a universe.
 - [Watching](monitoring.md): what to look at, alerts, logs.

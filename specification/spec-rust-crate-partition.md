@@ -28,6 +28,7 @@ Part of the [specification](spec.md). Every crate of the workspace is in the tab
 | `app-analytics-worker` | Usage events |
 | `app-notifications-worker`, `app-chat-worker` | Deleting what is over in those areas |
 | `app-bot-api`, `app-bot-worker` | Bots |
+| `universus-cli` | The command `universus`: installing, updating and managing an installation. It asks the services and holds no rule of the game |
 | `game-economy`, `game-fleet`, `game-combat`, `game-moon`, `game-espionage`, `game-acs`, `game-galaxy`, `game-universe` | Core rules |
 | `game-alliance`, `game-messaging`, `game-chat`, `game-notifications`, `game-leaderboard`, `game-achievements`, `game-marketplace`, `game-premium`, `game-antiabuse` | Rules of features |
 | `game-planet-visuals` | Planet renderer |

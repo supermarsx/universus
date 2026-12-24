@@ -1639,3 +1639,109 @@ async fn the_host_command_makes_the_first_superadmin() {
         .await;
     assert_eq!(recorded, 2);
 }
+
+/// What the command `universus` asks: one line of JSON, the rules of the admin site,
+/// and an entry in the audit log for every change.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_universus_gets_json_and_leaves_a_trace() {
+    let site = Site::open().await;
+    for name in ["FirstOwner", "Helper"] {
+        site.account(name).await;
+    }
+    site.sql
+        .execute(
+            "INSERT INTO users (username, email, password_hash, universe_id)
+             VALUES ('Quiet', '', '!test!', 1)",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ask = |arguments: &str| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_app-admin-api"))
+            .args(arguments.split(' '))
+            .arg("--json")
+            .env("DATABASE_URL", site.db.connection_url())
+            .env("ADMIN_SITE_URL", "http://localhost:4305")
+            .env(
+                "COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64",
+                "dW5pdmVyc3VzLWxvY2FsLWV2aWRlbmNlLWtleS12MDE=",
+            )
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let answer: Value = serde_json::from_str(text.trim())
+            .unwrap_or_else(|_| panic!("{arguments}: {text}{:?}", output.stderr));
+        assert_eq!(
+            output.status.success(),
+            answer["error"].is_null(),
+            "{arguments}"
+        );
+        answer
+    };
+    let traces = "SELECT COUNT(*) FROM staff_audit_log WHERE source = 'host'";
+
+    let made = ask("staff superadmin FirstOwner");
+    assert!(made["code"].as_str().is_some_and(|code| code.len() >= 8));
+    assert_eq!(made["validSeconds"], 3600);
+    ask("staff grant Helper mod 1");
+    let listed = ask("staff list");
+    let helper = listed["staff"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "Helper")
+        .unwrap();
+    assert_eq!(
+        (&helper["role"], &helper["universe"]),
+        (&json!("mod"), &json!(1))
+    );
+    assert_eq!(ask("staff revoke Helper mod")["taken"], 1);
+    assert_eq!(ask("staff revoke Helper mod")["error"], "role_not_held");
+    assert_eq!(ask("staff grant Helper emperor")["error"], "unknown_role");
+    assert_eq!(ask("staff grant Nobody mod")["error"], "not_found");
+    assert_eq!(
+        ask("staff revoke FirstOwner superadmin")["error"],
+        "last_superadmin"
+    );
+    let address = ask("staff address");
+    let path = address["path"].as_str().unwrap();
+    assert_eq!(address["ownPort"], format!("http://localhost:4305{path}"));
+    assert_ne!(ask("staff rotate-address")["path"], path);
+
+    let before = site.count(traces).await;
+    let player = ask("player show Helper");
+    assert_eq!(player["emailVerified"], false);
+    assert!(!player.to_string().contains("Helper@example.test"));
+    assert_eq!(site.count(traces).await, before + 1, "looking is on record");
+    assert_eq!(ask("player verify-email Helper")["changed"], true);
+    assert_eq!(ask("player verify-email Helper")["changed"], false);
+    assert_eq!(ask("player show Helper")["emailVerified"], true);
+    assert_eq!(
+        ask("player verify-email Quiet")["error"],
+        "account_has_no_address"
+    );
+
+    let created = ask("universe create Andromeda 2 closed online");
+    assert_eq!(
+        (&created["state"], &created["registrationOpen"]),
+        (&json!("online"), &json!(false))
+    );
+    assert!(ask("universe create Andromeda 2 closed online")["error"].is_string());
+    assert!(ask("universe create Fast 1000000 open online")["error"].is_string());
+    let universes = ask("universe list");
+    let names: Vec<&Value> = universes["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["name"])
+        .collect();
+    assert_eq!(names.iter().filter(|name| **name == "Andromeda").count(), 1);
+    assert!(!names.contains(&&json!("Fast")));
+    let recorded = site
+        .count(
+            "SELECT COUNT(*) FROM staff_audit_log
+             WHERE source = 'host' AND action = 'universe.create'",
+        )
+        .await;
+    assert!(recorded >= 1);
+}
