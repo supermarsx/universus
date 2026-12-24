@@ -967,6 +967,32 @@ async fn vacation_is_switched_through_the_routes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn all_research_costs_together_are_those_of_each_technology_alone() {
+    let api = Api::create().await;
+    let levels = api.data("GET", "/api/research", None).await;
+    let together = api.data("GET", "/api/research/costs", None).await;
+    let (levels, together) = (levels.as_array().unwrap(), together.as_array().unwrap());
+    assert_eq!(levels.len(), together.len());
+    let mut kinds = [0, 0];
+    for (level, cost) in levels.iter().zip(together) {
+        let id = level["techId"].as_str().unwrap();
+        assert_eq!(cost["techId"], id);
+        let path = format!("/api/research/{id}/cost");
+        let (status, alone) = api.send("POST", &path, None).await;
+        if status == StatusCode::OK {
+            assert_eq!(*cost, alone["data"], "{id}");
+            kinds[0] += 1;
+        } else {
+            assert_eq!(cost["code"], alone["code"], "{id}");
+            assert_eq!(cost["error"], alone["error"], "{id}");
+            assert!(cost["code"].is_string(), "{id}: {cost}");
+            kinds[1] += 1;
+        }
+    }
+    assert!(kinds[0] > 0 && kinds[1] > 0, "both kinds: {kinds:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_tech_tree_agrees_with_the_order_check() {
     let api = Api::create().await;
     let tree = api.data("GET", "/api/research/tech-tree", None).await;

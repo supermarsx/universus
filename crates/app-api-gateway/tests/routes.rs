@@ -197,6 +197,7 @@ async fn personal_gameplay_routes_require_signed_authentication() {
             Some(r#"{"buildingType":"metalMine"}"#),
         ),
         ("GET", "/api/research", None),
+        ("GET", "/api/research/costs", None),
         ("GET", "/api/research/queue", None),
         ("POST", "/api/research/energy_tech/cost", None),
         ("GET", "/api/shipyard/p-001/queue", None),

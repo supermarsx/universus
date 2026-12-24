@@ -11,11 +11,12 @@ use serde::{Deserialize, Serialize};
 
 use super::gameplay::{
     camel_case, catalog_error, current_level, map_order_error, map_write_error, new_order,
-    parse_research, planet_buildings, research_quote, stored, CancelledOrderPayload,
+    parse_research, planet_buildings, research_quote, stored, CancelledOrderPayload, CatalogError,
     GatewayGameplayError,
 };
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
+use crate::refusals;
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success};
 
 #[derive(Debug, Serialize)]
@@ -111,6 +112,7 @@ struct TechTreeRequirement {
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/research", ActorPolicy::Player),
     rule!("POST", "/api/research/:tech_id/cost", ActorPolicy::Player),
+    rule!("GET", "/api/research/costs", ActorPolicy::Player),
     rule!("GET", "/api/research/queue", ActorPolicy::Player),
     rule!(
         "POST",
@@ -130,6 +132,7 @@ pub fn router() -> Router {
             post(cancel_research_handler),
         )
         .route("/api/research/:tech_id/cost", post(research_cost_handler))
+        .route("/api/research/costs", get(research_costs_handler))
         .route("/api/research/start", post(research_start_handler))
         .route("/api/research/tech-tree", get(tech_tree_handler))
 }
@@ -207,20 +210,62 @@ async fn research_cost_handler(
         Ok(context) => context,
         Err(response) => return response,
     };
-    match research_quote(&user.user_id, &context, technology) {
-        Ok(quote) => success(ResearchCost {
-            planet_id: context.planet.id.clone(),
-            tech_id: quote.api_id.to_string(),
-            next_level: quote.input.target_level.unwrap_or_default(),
-            metal: quote.input.metal_cost,
-            crystal: quote.input.crystal_cost,
-            deuterium: quote.input.deuterium_cost,
-            energy_required: quote.input.energy_required,
-            time_seconds: quote.input.duration_seconds,
-            laboratory_level: context.laboratory_level(technology),
-        }),
+    match research_cost(&user.user_id, &context, technology) {
+        Ok(cost) => success(cost),
         Err(error) => catalog_error(error),
     }
+}
+
+/// The answers of [`research_cost_handler`] for every technology, from one look
+/// at the planet (RES-007). A refusal stands in the place of its technology.
+async fn research_costs_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let context = match load_research_context(&database, &user.user_id).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    success(
+        Technology::ALL
+            .iter()
+            .map(
+                |technology| match research_cost(&user.user_id, &context, *technology) {
+                    Ok(cost) => stored(cost),
+                    Err(error) => {
+                        let mut refusal = refusals::body(&error.to_string());
+                        if let Some(fields) = refusal.as_object_mut() {
+                            fields.remove("success");
+                            fields.insert("techId".to_string(), technology.key().into());
+                        }
+                        refusal
+                    }
+                },
+            )
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn research_cost(
+    user_id: &str,
+    context: &GameplayOrderContext,
+    technology: Technology,
+) -> Result<ResearchCost, CatalogError> {
+    let quote = research_quote(user_id, context, technology)?;
+    Ok(ResearchCost {
+        planet_id: context.planet.id.clone(),
+        tech_id: quote.api_id.to_string(),
+        next_level: quote.input.target_level.unwrap_or_default(),
+        metal: quote.input.metal_cost,
+        crystal: quote.input.crystal_cost,
+        deuterium: quote.input.deuterium_cost,
+        energy_required: quote.input.energy_required,
+        time_seconds: quote.input.duration_seconds,
+        laboratory_level: context.laboratory_level(technology),
+    })
 }
 
 async fn research_start_handler(

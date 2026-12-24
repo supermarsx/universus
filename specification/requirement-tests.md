@@ -122,6 +122,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | RES-004 | `db/gameplay::linked_laboratories_take_part_in_research`, `db/live_events::every_completion_reaches_its_player_once` (part) |
 | RES-005 | `db/gameplay::linked_laboratories_take_part_in_research`, `dbsrc/gameplay/research::the_network_adds_the_best_laboratories_that_qualify` |
 | RES-006 | `gw/gameplay_routes::the_tech_tree_agrees_with_the_order_check`, `econ/unit_table::requirements_follow_the_specification_and_the_classic_tree` |
+| RES-007 | `gw/gameplay_routes::all_research_costs_together_are_those_of_each_technology_alone` |
 | SHP-001 | `econ/unit_table::every_unit_matches_the_published_data_sheet`, `econ/unit_table::rapid_fire_matches_the_published_table` |
 | SHP-002 | `crates/game-economy/src/lib.rs::test_shipyard_construction_time_light_fighter` |
 | SHP-003 | `db/gameplay::units_arrive_one_by_one_and_a_cancel_refunds_the_rest` |
