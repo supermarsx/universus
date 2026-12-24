@@ -165,6 +165,20 @@ export async function notices() {
       await page.size(...SIZES.desktop);
     });
 
+    await scene('a warning stays on top of good news', async () => {
+      await page.size(...SIZES.narrow);
+      await room();
+      await fresh();
+      await page.js("(window.oldEnd=/universus_session_ends=(\\d+)/.exec(document.cookie)[1],document.cookie=`universus_session_ends=${Math.floor(Date.now()/1000)+100}; path=/`,1)");
+      must('the end of the session is told', await page.until("!!document.querySelector('[data-notice=session]')", 8000));
+      await build(0);
+      const found = await page.js(`[${shown}.map(n=>n.dataset.notice),document.querySelectorAll('#notices .notice').length]`);
+      must('the newer good news is folded, not the warning', JSON.stringify(found) === '[["session"],2]', found);
+      await shot('grave-narrow');
+      await page.js("(document.cookie=`universus_session_ends=${window.oldEnd}; path=/`,1)");
+      await page.size(...SIZES.desktop);
+    });
+
     await scene('a change of page leaves no fold behind', async () => {
       await page.size(...SIZES.narrow);
       await room();
