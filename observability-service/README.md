@@ -59,7 +59,7 @@ Without the setting a service opens no such port.
   balancer asks this at the public port.
 - `/ready`: it can do its work. It names what is missing: the database, a database
   step, another service, or a loop that hangs. `degraded` means that it works
-  without something, for example Redis.
+  without something, for example the cache.
 - `/metrics`: figures named `universus_*`. The code is in
   `crates/platform-observability`.
 

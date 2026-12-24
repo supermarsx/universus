@@ -201,7 +201,7 @@ async fn serve() -> Result<()> {
     state
         .router
         .monitor()
-        .uses("redis", move || {
+        .uses("cache", move || {
             let limiter = limiter.clone();
             async move { limiter.answers().await }
         })

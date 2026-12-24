@@ -711,7 +711,7 @@ async fn equal_ids_on_two_shards_never_cross() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_program_runs_in_production_without_any_signing_key() {
     let db = TestDatabase::create().await;
-    let redis = platform_testkit::TestRedis::start();
+    let cache = platform_testkit::TestCache::start();
     let anna = sign_in(&db, "Anna", "player").await;
     let secret = player_token(&db.database(), anna.id, 1).await;
     let free = || {
@@ -732,7 +732,7 @@ async fn the_program_runs_in_production_without_any_signing_key() {
     let mut process = command
         .env("UNIVERSUS_ENV", "production")
         .env("DATABASE_URL", db.connection_url())
-        .env("REDIS_URL", redis.url())
+        .env("CACHE_URL", cache.url())
         .env("MCP_PORT", port.to_string())
         .env("MCP_STAFF_PORT", staff_port.to_string())
         .stdout(std::process::Stdio::null())

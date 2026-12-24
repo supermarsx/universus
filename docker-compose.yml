@@ -51,6 +51,7 @@ x-payments-environment: &payments-environment
 # The services sign in as universus_service, which owns no table. Only
 # database-migrate uses POSTGRES_USER, and creates that role.
 x-service-database-url: &service-database-url "postgres://universus_service:${DATABASE_SERVICE_PASSWORD:?DATABASE_SERVICE_PASSWORD must be set, using URL-safe characters}@database:5432/${POSTGRES_DB:-universus_rpg}${DATABASE_URL_OPTIONS:-}"
+x-message-broker-url: &message-broker-url "amqp://${MESSAGE_BROKER_USER:-${RABBITMQ_USER:?MESSAGE_BROKER_USER must be set}}:${MESSAGE_BROKER_PASSWORD:-${RABBITMQ_PASSWORD:?MESSAGE_BROKER_PASSWORD must be set, using URL-safe characters}}@message-broker:5672"
 
 # Backups are off while the public key is empty; see docs/DEPLOYMENT.md. The
 # database writes its changes to the same place as the backup service.
@@ -244,43 +245,63 @@ services:
       start_period: 30m
     restart: unless-stopped
 
-  redis:
+  # Valkey, which speaks the protocol of Redis. cache/README.md says what is in it.
+  # The RABBITMQ_ and REDIS_ names below are those of before. They count for one more
+  # release; both containers warn about them, and end if old and new differ.
+  cache:
+    <<: *hardened-service
     build:
-      context: ./redis
-    container_name: universus_redis
-    # redis.conf keeps protected mode on and sets no password, which refuses
-    # every other container. The port is published on 127.0.0.1 only.
-    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--protected-mode", "no"]
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
-  rabbitmq:
-    # Do not load a definitions file: with one, even an empty one, RabbitMQ does
-    # not create the user below.
-    image: rabbitmq:3.13-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
-    container_name: universus_rabbitmq
+      context: ./cache
+    container_name: universus_cache
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}
+      CACHE_PORT: ${CACHE_PORT:-}
+      REDIS_PORT: ${REDIS_PORT:-}
     ports:
-      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
-      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      - "127.0.0.1:${CACHE_PORT:-${REDIS_PORT:-6379}}:6379"
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - cache_data:/data
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      # The answer counts: valkey-cli also succeeds with an error of the server.
+      test: ["CMD-SHELL", "[ \"$$(valkey-cli ping)\" = PONG ]"]
       interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 2m
+      # On a full machine Docker alone takes some seconds to start the check.
+      timeout: 20s
+      retries: 3
+      # It may have to read its data first.
+      start_period: 1m
+    # Well above maxmemory in cache/valkey.conf: writing its file anew takes more.
+    mem_limit: 640m
 
+  # LavinMQ, which speaks AMQP 0.9.1 like RabbitMQ. The game runs without it, so
+  # services wait until it is started, not until it is healthy.
+  message-broker:
+    <<: *hardened-service
+    build:
+      context: ./message-broker
+    container_name: universus_message_broker
+    # It can end when the disk fills up from one moment to the next.
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    environment:
+      MESSAGE_BROKER_USER: ${MESSAGE_BROKER_USER:-}
+      MESSAGE_BROKER_PASSWORD: ${MESSAGE_BROKER_PASSWORD:-}
+      MESSAGE_BROKER_PORT: ${MESSAGE_BROKER_PORT:-}
+      MESSAGE_BROKER_MANAGEMENT_PORT: ${MESSAGE_BROKER_MANAGEMENT_PORT:-}
+      RABBITMQ_USER: ${RABBITMQ_USER:-}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-}
+      RABBITMQ_PORT: ${RABBITMQ_PORT:-}
+      RABBITMQ_MANAGEMENT_PORT: ${RABBITMQ_MANAGEMENT_PORT:-}
+    ports:
+      - "127.0.0.1:${MESSAGE_BROKER_PORT:-${RABBITMQ_PORT:-5672}}:5672"
+      - "127.0.0.1:${MESSAGE_BROKER_MANAGEMENT_PORT:-${RABBITMQ_MANAGEMENT_PORT:-15672}}:15672"
+    volumes:
+      - message_broker_data:/var/lib/lavinmq
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthy.sh"]
+      interval: 10s
+      timeout: 20s
+      retries: 3
+      start_period: 1m
 
   rust-api-gateway:
     <<: *hardened-service
@@ -292,10 +313,10 @@ services:
     container_name: universus_rust_api_gateway
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      message-broker:
+        condition: service_started
       rust-privacy-worker:
         condition: service_healthy
     environment:
@@ -360,7 +381,7 @@ services:
       PLATFORM_EVENTS_SERVICE_TOKEN: ${API_GATEWAY_REALTIME_PUBLISH_TOKEN:?API_GATEWAY_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       RUST_LOG: info
       # Counts of the request limits, shared by all instances and the MCP servers.
-      REDIS_URL: redis://redis:6379
+      CACHE_URL: redis://cache:6379
       # Address of the player MCP server, shown where players make tokens. Set, it
       # also lets apps ask players for access; the gateway then reads the document
       # that an app publishes about itself, over https from public addresses.
@@ -374,7 +395,7 @@ services:
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       # Analytics events go through the broker. Without it the gateway stores
       # each one itself.
-      RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
+      MESSAGE_BROKER_URL: *message-broker-url
       PRIVACY_POLICY_VERSION: ${PRIVACY_POLICY_VERSION:-privacy-v1}
       PRIVACY_REQUEST_IP_PEPPER: ${PRIVACY_REQUEST_IP_PEPPER:?PRIVACY_REQUEST_IP_PEPPER must contain at least 32 random bytes}
       PRIVACY_EXPORT_ACTIVE_KEY_ID: ${PRIVACY_EXPORT_ACTIVE_KEY_ID:?PRIVACY_EXPORT_ACTIVE_KEY_ID must select a versioned v1 key}
@@ -480,7 +501,7 @@ services:
     container_name: universus_rust_admin_api
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
     environment:
       <<: [*auth-verifier-environment, *payments-environment, *shards-environment]
@@ -492,7 +513,7 @@ services:
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       RUST_LOG: info
       PORT: 3001
-      REDIS_URL: redis://redis:6379
+      CACHE_URL: redis://cache:6379
       MCP_STAFF_PUBLIC_URL: ${MCP_STAFF_PUBLIC_URL:-}
       # The same as for rust-api-gateway. Without it staff cannot queue a message
       # again that could not be delivered.
@@ -530,7 +551,7 @@ services:
     container_name: universus_rust_mcp_gateway
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
     environment:
       <<: [*runtime-environment, *shards-environment]
@@ -538,7 +559,7 @@ services:
       MCP_PORT: 3020
       MCP_STAFF_PORT: 3021
       DATABASE_URL: *service-database-url
-      REDIS_URL: redis://redis:6379
+      CACHE_URL: redis://cache:6379
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       MCP_STAFF_ALLOWED_HOSTS: ${MCP_STAFF_ALLOWED_HOSTS:-}
@@ -575,10 +596,10 @@ services:
     container_name: universus_rust_bot_api
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      message-broker:
+        condition: service_started
     environment:
       <<: [*auth-verifier-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-bot-api
@@ -732,17 +753,17 @@ services:
     container_name: universus_rust_analytics_worker
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      message-broker:
+        condition: service_started
     environment:
       <<: [*runtime-environment, *shards-environment]
       PLATFORM_EVENTS_SERVICE_TOKEN: ${ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN:?ANALYTICS_WORKER_REALTIME_PUBLISH_TOKEN requires aud=app-realtime-gateway and scope=realtime.publish}
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
       RUST_LOG: info
       DATABASE_URL: *service-database-url
-      RABBITMQ_URL: "amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set, using URL-safe characters}@rabbitmq:5672"
+      MESSAGE_BROKER_URL: *message-broker-url
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck", "http", "9464", "/ready"]
       interval: 10s
@@ -761,7 +782,7 @@ services:
     container_name: universus_rust_realtime_gateway
     depends_on:
       <<: *database-dependencies
-      redis:
+      cache:
         condition: service_healthy
     environment:
       <<: [*auth-verifier-environment, *shards-environment]
@@ -772,7 +793,7 @@ services:
       RUST_LOG: info
       PORT: 4004
       DATABASE_URL: *service-database-url
-      REDIS_URL: redis://redis:6379
+      CACHE_URL: redis://cache:6379
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?REALTIME_ALLOWED_ORIGINS must list trusted browser origins}
       REALTIME_WS_QUEUE_CAPACITY: ${REALTIME_WS_QUEUE_CAPACITY:-64}
       REALTIME_WS_MAX_SUBSCRIPTIONS: ${REALTIME_WS_MAX_SUBSCRIPTIONS:-32}
@@ -1112,6 +1133,11 @@ services:
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|etc)($$|/)
     volumes:
       - postgres_data:/data/postgres:ro
+      - message_broker_data:/data/message-broker:ro
+    # A new volume takes its owner from the image of the broker, so that one is first.
+    depends_on:
+      message-broker:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
       interval: 10s
@@ -1124,8 +1150,10 @@ volumes:
   backup_scratch:
   postgres_data:
   postgres_shard_2_data:
-  redis_data:
-  rabbitmq_data:
+  # The volumes redis_data and rabbitmq_data of earlier versions are not used any
+  # more. Nothing here deletes them; see docs/server-admin/upgrade.md.
+  cache_data:
+  message_broker_data:
   prometheus_data:
   grafana_data:
   alertmanager_data:

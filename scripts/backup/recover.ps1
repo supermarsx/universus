@@ -80,8 +80,8 @@ function Invoke-ForEveryServer([string]$Task, [scriptblock]$Arguments) {
 }
 function Remove-Lost { foreach ($server in $servers) { & docker rm -f -v $server.Lost 2>$null | Out-Null } }
 function Clear-Queues {
-    Invoke-Once --user root --entrypoint sh redis -c 'find /data -mindepth 1 -delete'
-    Invoke-Once --user root --entrypoint sh rabbitmq -c 'find /var/lib/rabbitmq -mindepth 1 -delete'
+    Invoke-Once --entrypoint sh cache -c 'find /data -mindepth 1 -delete'
+    Invoke-Once --entrypoint sh message-broker -c 'find /var/lib/lavinmq -mindepth 1 -delete'
 }
 # Those that were not restored too: the settling and the comparison need all.
 function Start-Databases {
@@ -155,7 +155,7 @@ switch ($Command) {
             if ($DiscardOld) { '--discard-old' }
             $more
         }
-        Write-Step 'Emptying Redis and RabbitMQ, which speak of a time that is gone'
+        Write-Step 'Emptying the cache and the message broker, which speak of a time that is gone'
         Clear-Queues
         Start-Databases
         if (-not $WithoutLost) {

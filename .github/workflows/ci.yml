@@ -206,7 +206,7 @@ jobs:
           promtool() {
             docker run --rm -v "$PWD/observability-service:/w:ro" \
               -v "$PWD/observability-service/alerts.yml:/etc/prometheus/rules/alerts.yml:ro" \
-              --entrypoint promtool prom/prometheus:v3.17.0 "$@"
+              --entrypoint promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c "$@"
           }
           promtool check config /w/prometheus.yml
           promtool test rules /w/tests/alerts.test.yml

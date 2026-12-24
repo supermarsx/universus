@@ -59,7 +59,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "{{ $labels.job }} does not reach {{ $labels.dependency }}."
-          meaning: "Without the database nothing works. Without redis limits count per container and events reach players late. Without the broker analytics wait in the gateway."
+          meaning: "Without the database nothing works. Without the cache limits count per container and events reach players late. Without the broker usage events go straight into the database."
           action: "docker compose ps shows whether that service runs. If it does, look at its logs, its password and its connection limit."
       - alert: DatabaseSchemaOld
         expr: |
@@ -310,6 +310,23 @@ groups:
           summary: "The disk under {{ $labels.mountpoint }} has {{ $value | humanize1024 }}B left."
           meaning: "With a full disk the database stops and the game with it."
           action: "Make room or enlarge the disk now. Never delete files in the folder of the database. An archive that does not take the changes fills it too, see ArchiveBehind."
+      - alert: UsageEventsWait
+        # At some millions the queue is full (message-broker/entrypoint.sh).
+        expr: max by (queue) (universus_broker_messages_waiting) > 100000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} usage events wait in the message broker ({{ $labels.queue }})."
+          meaning: "The worker stores them more slowly than they come. At 1 GB the broker takes no more, and the gateway stores them itself."
+          action: "docker compose logs rust-analytics-worker says whether the database is slow or refuses them."
+      - alert: BrokerTakesNothing
+        expr: sum(increase(universus_analytics_direct_total[5m])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The message broker does not take usage events."
+          meaning: "It is away, its queue is full, or less than 1 GB is free on its disk. Nothing is lost: the gateway stores the events in the database, which costs a little time per request."
+          action: "Look at the free disk space first, then at docker compose ps and docker compose logs message-broker."
   - name: monitoring
     rules:
       - alert: AlertsNotDelivered

@@ -19,7 +19,7 @@ Choose what you are.
 - [Before launch](before-launch.md): what only the owner can supply or decide before players come.
 - [Monitoring](../observability-service/README.md): the pages, figures and alerts.
 - [Email and SMS delivery](communications-delivery.md): how messages are sent, repeated and blocked.
-- For a look inside: [restore scripts](../scripts/backup/README.md), [database](../database/README.md), [cache](../redis/README.md), [load balancer](../load-balancer-traefik/README.md).
+- For a look inside: [restore scripts](../scripts/backup/README.md), [database](../database/README.md), [cache](../cache/README.md), [message broker](../message-broker/README.md), [load balancer](../load-balancer-traefik/README.md).
 
 ## Developer
 

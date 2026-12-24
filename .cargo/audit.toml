@@ -10,7 +10,7 @@
 ignore = [
     # chrono 0.4.43 | review 2027-03-31 | Unmaintained, no fault known. Only the tests of app-mcp-gateway: oauth2 of the MCP SDK (rmcp) needs it, also in rmcp 3.17. In no service.
     "RUSTSEC-2026-0543",
-    # rustls-pemfile 2.2.0 | review 2027-03-31 | Unmaintained, no fault known; a thin cover of rustls-pki-types. Tests of adapter-db through testcontainers. TLS to Redis (redis 0.27) also needs it to read the operator's own certificate files.
+    # rustls-pemfile 2.2.0 | review 2027-03-31 | Unmaintained, no fault known; a thin cover of rustls-pki-types. Tests of adapter-db through testcontainers. TLS to the cache (redis 0.27) also needs it to read the operator's own certificate files.
     "RUSTSEC-2025-0134",
 ]
 

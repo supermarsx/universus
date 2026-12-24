@@ -34,7 +34,7 @@ Part of the [specification](spec.md). Every crate of the workspace is in the tab
 | `game-guide` | The guides: texts, tables made from the rules, search and the layout of the reading site |
 | `platform-db` | All SQL |
 | `platform-auth`, `platform-config`, `platform-common`, `platform-errors`, `platform-events`, `platform-observability` | Shared functions |
-| `platform-tls` | TLS to PostgreSQL, Redis and RabbitMQ |
+| `platform-tls` | TLS to PostgreSQL, the cache and the message broker; addresses of the last two |
 | `platform-messages` | Texts of email and SMS |
 | `platform-tenancy`, `platform-tenant-routing`, `platform-sharding`, `platform-consensus`, `platform-scheduler`, `platform-worker-runtime` | Routing, shards and workers. Leases in PostgreSQL decide who works (SHD-013); the election in `platform-consensus` only orders the work inside one process |
 | `platform-policy`, `platform-mcp` | Policy engine, rate limits, and the tools of MCP |

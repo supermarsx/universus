@@ -28,7 +28,6 @@ The going-live list: what only the owner can supply or decide. The game runs wit
 | Does the text of a message stay with its recipient when the sender's account is erased? May staff name a person in the reason of a decision? | It does today. Both belong in the privacy policy |
 | Who answers privacy requests, and within what time? Who decides on legal holds? | The law sets a deadline. The queue shows it and marks late requests, but somebody has to look; see [Privacy](server-admin/privacy.md) |
 | Is there an older installation with real players? | [OPEN-C](../specification/spec.md#3-decisions): then practise the [upgrade](server-admin/upgrade.md) on a copy first |
-| Move to RabbitMQ 4.2? | Version 3.13 gets no more updates. The step cannot be undone. The queue holds only usage events, so an empty new one is acceptable |
 | Which rules of anti-cheat may ban by themselves? | They are in [spec-accounts-admin.md](../specification/spec-accounts-admin.md); each can be put on trial first |
 | What of the optional parts do you want: [payments](server-admin/providers.md#payments), [SMS](server-admin/providers.md#sms), [sign-in through other sites](server-admin/providers.md#sign-in-through-other-sites), [ads](server-admin/providers.md#advertising), [assistants](server-admin/providers.md#assistants-mcp), [a language model for anti-cheat](server-admin/providers.md#a-language-model-for-anti-cheat)? | Each needs an account or contract with a company, and a line in the privacy policy |
 

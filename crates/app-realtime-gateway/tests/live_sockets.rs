@@ -704,7 +704,7 @@ async fn a_broker_outage_does_not_stop_live_updates() {
     let gateway = Gateway::start(world.database.clone(), Some(&url)).await;
     let (_, ready) = gateway.get("/ready").await;
     assert_eq!(ready["status"], "degraded");
-    assert_eq!(ready["redis_connected"], false);
+    assert_eq!(ready["cache_connected"], false);
     let mut socket = gateway.open(&anna).await;
     world.notice(&anna).await;
     let (channel, payload) = socket.event("notification.created").await;

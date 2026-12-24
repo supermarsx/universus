@@ -1,4 +1,4 @@
-//! Publishes analytics events to RabbitMQ.
+//! Publishes analytics events to the message broker.
 //!
 //! The connection is made on first use and remade after a failure, but not more
 //! often than every few seconds: in between, callers get an error at once and
@@ -26,7 +26,8 @@ pub(super) struct AnalyticsState {
 }
 
 impl Default for AnalyticsState {
-    /// Without `RABBITMQ_URL` there is no broker and events are stored directly.
+    /// Without `MESSAGE_BROKER_URL` there is no broker and events are stored
+    /// directly. The program does not start with an unclear one, see `main`.
     fn default() -> Self {
         let text = |name: &str| {
             std::env::var(name)
@@ -34,8 +35,12 @@ impl Default for AnalyticsState {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
         };
+        let url = platform_tls::message_broker_url().unwrap_or_else(|error| {
+            tracing::error!(%error, "events are stored without the message broker");
+            None
+        });
         Self {
-            publisher: text("RABBITMQ_URL").map(|url| {
+            publisher: url.map(|url| {
                 Arc::new(AnalyticsPublisher {
                     url,
                     queue: text("ANALYTICS_QUEUE_NAME")

@@ -32,6 +32,7 @@ Each rule in `observability-service/alerts.yml` says what it means and what to d
 | PaidNotCredited, PaymentDifferences, PaymentsNotCompared, RefundFailed, PaymentNoticesRefused | "Payments" on the admin site and the pages of the provider. Never credit by hand before you know why |
 | ShardDown, ShardMoveStuck, ShardMigrationFailed | "Servers" on the admin site |
 | DiskFillsUp | Backups and pictures are the largest: `BACKUP_KEEP_DAYS`, `PLANET_IMAGES_MAX_MB` |
+| BrokerTakesNothing, UsageEventsWait | Free disk space, then the logs of `message-broker` and `rust-analytics-worker`. With less than 1 GB free, or 1 GB in its queue, the broker takes no more events, and they go straight into the database |
 | AntiCheatBehind, PlanetPicturesFail, AlertsNotDelivered | Log of `rust-scheduler-worker`, `rust-planet-worker`, `alertmanager` |
 
 Those about backups are in [Backups](backups.md#is-all-well).
@@ -53,8 +54,8 @@ Those about backups are in [Backups](backups.md#is-all-well).
 | `rust-analytics-worker` | Usage events wait in the message broker |
 | `rust-notifications-worker`, `rust-chat-worker` | Expired notices and chat lines stay longer |
 | `database` | Nothing works. Everything goes on by itself when it is back |
-| `redis` (cache) | Limits for requests count in each process alone. The game goes on |
-| `rabbitmq` (message broker) | Only usage events wait |
+| `cache` | Limits for requests count in each process alone. The game goes on |
+| `message-broker` | Usage events go straight into the database |
 | `backup` | No new backups |
 
 Every service can be restarted at any time (`docker compose restart rust-api-gateway`). Work that was under way is done again by whoever comes next, and counts once.

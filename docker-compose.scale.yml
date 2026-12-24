@@ -7,8 +7,8 @@
 # See load-balancer-traefik/README.md.
 #
 # Each container can be reached by a name of its own (rust-api-gateway-1, -2) and
-# by the common one, which gives the addresses of both. PostgreSQL, Redis,
-# RabbitMQ and rust-sharding-worker stay single. The last one only moves universes
+# by the common one, which gives the addresses of both. PostgreSQL, the cache, the
+# message broker and rust-sharding-worker stay single. The last one only moves universes
 # and measures the databases, which can wait until it is back.
 
 services:

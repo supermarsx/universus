@@ -1,8 +1,8 @@
-//! Analytics from the API to the usage numbers, with a real RabbitMQ that
+//! Analytics from the API to the usage numbers, with a real message broker that
 //! runs, stops, hangs and comes back.
 
-#[path = "../../app-analytics-worker/tests/support/rabbitmq.rs"]
-mod rabbitmq;
+#[path = "../../app-analytics-worker/tests/support/broker.rs"]
+mod broker;
 #[path = "support/signed_in.rs"]
 mod signed_in;
 
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use app_analytics_worker::{run, ConsumerConfig, WorkerMetrics};
 use axum::http::StatusCode;
+use broker::TestBroker;
 use platform_db::{ConsentStatus, ConsentUpdate, ANALYTICS_CONSENT_PURPOSE, ANALYTICS_QUEUE_NAME};
 use platform_testkit::TestDatabase;
-use rabbitmq::RabbitMq;
 use serde_json::{json, Value};
 use signed_in::{call, router, sign_in, Actor};
 
@@ -62,7 +62,7 @@ async fn total(db: &TestDatabase) -> u64 {
     events as u64 - OTHERS
 }
 
-/// One test, because it sets `RABBITMQ_URL` for the process.
+/// One test, because it sets `MESSAGE_BROKER_URL` for the process.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     let queued = (
@@ -94,8 +94,8 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     assert_eq!(track(&app, &player).await, stored);
     assert_eq!(total(&db).await, 1);
 
-    let broker = RabbitMq::start().await;
-    std::env::set_var("RABBITMQ_URL", broker.url());
+    let broker = TestBroker::start().await;
+    std::env::set_var("MESSAGE_BROKER_URL", broker.url());
     let app = router(&db);
 
     // Broker up, no worker yet: accepted, but not claimed to be recorded.
@@ -142,6 +142,7 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     // Broker hangs: only the first request waits for it. That event was sent
     // and also stored, so it exists twice until the worker sees it.
     broker.freeze();
+    let hung = Instant::now();
     let started = Instant::now();
     assert_eq!(track(&app, &player).await, stored);
     let first = started.elapsed();
@@ -153,10 +154,15 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
     assert!(second < Duration::from_secs(1), "{second:?}");
     let stored_directly = 1 + 3 + direct + 2;
     assert_eq!(total(&db).await, stored_directly);
+    // What the alert BrokerTakesNothing looks at: all of these but the first, which
+    // knew of no broker, and the one that the database did not take either.
+    let metrics = platform_observability::metrics::render(&[]);
+    let line = format!("universus_analytics_direct_total {stored_directly}\n");
+    assert!(metrics.contains(&line), "{metrics}");
 
     // The worker adds what was queued, each event once.
     let config = ConsumerConfig {
-        rabbitmq_url: broker.url(),
+        broker_url: broker.url(),
         queue_name: ANALYTICS_QUEUE_NAME.to_string(),
         batch_size: 100,
         batch_wait: Duration::from_millis(200),
@@ -189,7 +195,18 @@ async fn events_reach_the_usage_numbers_with_and_without_the_broker() {
 
     // The queue disappears while the connection stays: the broker would confirm
     // and drop the event.
-    assert_eq!(track(&app, &player).await.0, StatusCode::OK);
+    // First the pause after the hanging broker has to be over. The gateway leaves it
+    // alone for five seconds, and the worker above may have taken longer than that.
+    let answer = track(&app, &player).await;
+    let since = hung.elapsed();
+    if since < Duration::from_secs(5) {
+        assert_eq!(answer, stored, "{since:?} after the broker hung");
+    } else {
+        assert!(
+            answer == stored || answer == queued,
+            "{answer:?} after {since:?}"
+        );
+    }
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert_eq!(track(&app, &player).await, queued);
     let (connection, channel) = broker.channel().await;

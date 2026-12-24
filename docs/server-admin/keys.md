@@ -22,7 +22,7 @@ Change the setting in `.env`, then do what is in the table. `up` means `docker c
 | `DATABASE_SERVICE_PASSWORD` | `up`. The services are down for a moment. Also change it in `SHARD_DATABASES` and `DIRECTORY_DATABASE_URL` |
 | `BACKUP_DATABASE_PASSWORD` | `up` |
 | `POSTGRES_PASSWORD` | See [below](#password-of-the-database-owner) |
-| `RABBITMQ_PASSWORD` | First `docker compose exec rabbitmq rabbitmqctl change_password universus <new>`, then `.env` and `up` |
+| `MESSAGE_BROKER_PASSWORD` | `up`. Events that wait stay |
 | `GRAFANA_ADMIN_PASSWORD` | `docker compose exec grafana grafana cli admin reset-admin-password <new>`; the setting counts only at the first start |
 | Worker tokens (`..._TOKEN`, `secrets/*.jwt`) | See [above](#every-two-months) |
 | `AUTH_JWT_...` (signing key) | See [below](#signing-key) |
@@ -86,7 +86,7 @@ The database, the cache and the message broker talk to the services without encr
 sh scripts/deploy/internal-tls.sh secrets/internal-tls
 ```
 
-makes an authority of your own and a certificate for each. Move `ca.key` to a safe place. Then in `.env`:
+makes an authority of your own and a certificate for each. `cache.key` and `message-broker.key` belong to the user of those containers, and you cannot read them yourself. Move `ca.key` to a safe place. Then in `.env`:
 
 ```env
 COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
@@ -98,7 +98,7 @@ DATABASE_URL_OPTIONS=?sslmode=verify-full
 
 The certificates last two years; run the script again before that, with `ca.key` in place, and then `docker compose up -d --force-recreate --wait`. `sh scripts/test/tls-stack.sh` checks all of this on servers of its own.
 
-**Servers elsewhere.** The Compose file fixes the addresses of cache and message broker, so a [Compose file of your own](settings.md#not-passed-on-by-compose) has to set the addresses for every service that has them: `postgres://...?sslmode=verify-full`, `rediss://`, `amqps://`. Set `DATABASE_CA_FILE`, `REDIS_CA_FILE` and `RABBITMQ_CA_FILE` there to their authority, or leave these out if a public one signed the certificates.
+**Servers elsewhere.** The Compose file fixes the addresses of cache and message broker, so a [Compose file of your own](settings.md#not-passed-on-by-compose) has to set the addresses for every service that has them: `postgres://...?sslmode=verify-full`, `rediss://`, `amqps://`. Set `DATABASE_CA_FILE`, `CACHE_CA_FILE` and `MESSAGE_BROKER_CA_FILE` there to their authority, or leave these out if a public one signed the certificates.
 
 ## How the tokens work
 

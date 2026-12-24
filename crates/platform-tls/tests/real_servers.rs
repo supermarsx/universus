@@ -40,7 +40,7 @@ async fn redis(url: &str) -> Result<bool, String> {
     Ok(answer == "PONG")
 }
 
-async fn rabbitmq(url: &str) -> Result<bool, String> {
+async fn broker(url: &str) -> Result<bool, String> {
     let connection = lapin::Connection::connect_with_config(
         url,
         lapin::ConnectionProperties::default(),
@@ -54,7 +54,11 @@ async fn rabbitmq(url: &str) -> Result<bool, String> {
 }
 
 fn trust(authority: &str) {
-    for name in ["DATABASE_CA_FILE", "REDIS_CA_FILE", "RABBITMQ_CA_FILE"] {
+    for name in [
+        "DATABASE_CA_FILE",
+        "CACHE_CA_FILE",
+        "MESSAGE_BROKER_CA_FILE",
+    ] {
         std::env::set_var(name, authority);
     }
 }
@@ -65,13 +69,13 @@ async fn the_real_servers_are_reached_only_with_the_right_certificate() {
     let (right, wrong) = (setting("TLS_STACK_CA"), setting("TLS_STACK_WRONG_CA"));
     let urls = [
         setting("TLS_STACK_DATABASE_URL"),
-        setting("TLS_STACK_REDIS_URL"),
-        setting("TLS_STACK_RABBITMQ_URL"),
+        setting("TLS_STACK_CACHE_URL"),
+        setting("TLS_STACK_BROKER_URL"),
     ];
     trust(&right);
     assert_eq!(postgres(&urls[0]).await, Ok(true));
     assert_eq!(redis(&urls[1]).await, Ok(true));
-    assert_eq!(rabbitmq(&urls[2]).await, Ok(true));
+    assert_eq!(broker(&urls[2]).await, Ok(true));
 
     // The right authority, but a name that is not in the certificate.
     let elsewhere = urls.clone().map(|url| {
@@ -83,15 +87,15 @@ async fn the_real_servers_are_reached_only_with_the_right_certificate() {
         trust(authority);
         for (server, refusal) in [
             ("PostgreSQL", postgres(&urls[0]).await),
-            ("Redis", redis(&urls[1]).await),
-            ("RabbitMQ", rabbitmq(&urls[2]).await),
+            ("cache", redis(&urls[1]).await),
+            ("message broker", broker(&urls[2]).await),
         ] {
             let refusal = refusal.expect_err(server);
-            // The Redis client tries every address of a name and reports the last,
+            // The client of the cache tries every address of a name and reports the last,
             // so for "localhost" it may name the one where nobody listens. That
             // the certificate was the reason shows below: only that changes.
             let is_named = refusal.to_lowercase().contains("certificate");
-            assert!(is_named || server == "Redis", "{server}: {refusal}");
+            assert!(is_named || server == "cache", "{server}: {refusal}");
             println!(
                 "{server} refused: {}",
                 refusal.chars().take(140).collect::<String>()
@@ -100,11 +104,11 @@ async fn the_real_servers_are_reached_only_with_the_right_certificate() {
         trust(&right);
         let good = [
             setting("TLS_STACK_DATABASE_URL"),
-            setting("TLS_STACK_REDIS_URL"),
-            setting("TLS_STACK_RABBITMQ_URL"),
+            setting("TLS_STACK_CACHE_URL"),
+            setting("TLS_STACK_BROKER_URL"),
         ];
         assert_eq!(postgres(&good[0]).await, Ok(true));
         assert_eq!(redis(&good[1]).await, Ok(true));
-        assert_eq!(rabbitmq(&good[2]).await, Ok(true));
+        assert_eq!(broker(&good[2]).await, Ok(true));
     }
 }

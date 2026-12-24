@@ -14,7 +14,7 @@ use app_api_gateway::routes::build_router_with_limits;
 use axum::http::StatusCode;
 use platform_db::McpServerKind;
 use platform_policy::RateLimiter;
-use platform_testkit::{TestDatabase, TestRedis};
+use platform_testkit::{TestCache, TestDatabase};
 use serde_json::{json, Value};
 use signed_in::{call, router, sign_in, Actor};
 use tokio_postgres::Client;
@@ -26,7 +26,7 @@ struct Gateway {
 }
 
 impl Gateway {
-    async fn start(db: &TestDatabase, redis: &TestRedis) -> Self {
+    async fn start(db: &TestDatabase, cache: &TestCache) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -35,7 +35,7 @@ impl Gateway {
         let mut gateway = Self {
             process: Command::new(env!("CARGO_BIN_EXE_app-api-gateway"))
                 .env("DATABASE_URL", db.connection_url())
-                .env("REDIS_URL", redis.url())
+                .env("CACHE_URL", cache.url())
                 .env("PORT", port.to_string())
                 .env("APP_ENV", "test")
                 .stdout(Stdio::null())
@@ -144,12 +144,12 @@ async fn set(client: &Client, key: &str, value: &str) {
 async fn two_processes_share_thirty_launches_an_hour() {
     let db = TestDatabase::create().await;
     let client = db.client().await;
-    let redis = TestRedis::start();
+    let cache = TestCache::start();
     let players = players(&db, &client, 2).await;
     set(&client, "fleet.max_active_per_planet", "100").await;
     let gateways = [
-        Gateway::start(&db, &redis).await,
-        Gateway::start(&db, &redis).await,
+        Gateway::start(&db, &cache).await,
+        Gateway::start(&db, &cache).await,
     ];
     for number in 0..30 {
         let order = transport(&players[0], &format!("a-{number}"), 6);
@@ -171,7 +171,7 @@ async fn two_processes_share_thirty_launches_an_hour() {
         assert_eq!(gateway.launch(&players[1].actor, &own).await.0, 200);
     }
     // Nor does a new process begin with a new count.
-    let third = Gateway::start(&db, &redis).await;
+    let third = Gateway::start(&db, &cache).await;
     assert_eq!(third.launch(&players[0].actor, &one_more).await.0, 429);
     let launched: i64 = client
         .query_one(
@@ -190,7 +190,7 @@ async fn only_launches_that_happened_count() {
     let client = db.client().await;
     let players = players(&db, &client, 2).await;
     set(&client, "fleet.launches_per_hour", "6").await;
-    // Nothing answers at this address: the limits must hold without Redis.
+    // Nothing answers at this address: the limits must hold without the cache.
     let app = build_router_with_limits(
         "app-api-gateway",
         Some(db.database()),

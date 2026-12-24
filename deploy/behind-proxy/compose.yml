@@ -47,21 +47,17 @@ services:
     ports: !reset []
     mem_limit: 1g
 
-  redis:
+  cache:
     <<: *limits
     container_name: !reset null
     ports: !reset []
     restart: unless-stopped
-    mem_limit: 512m
 
-  rabbitmq:
+  message-broker:
     <<: *limits
     container_name: !reset null
     ports: !reset []
     restart: unless-stopped
-    mem_limit: 1g
-    # Its data belongs to this name. Without one each new container starts empty.
-    hostname: rabbitmq
 
   rust-web-frontend:
     <<: *rust

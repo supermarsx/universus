@@ -147,9 +147,9 @@ restore)
         || fail "--lost-until must be between --to and now. The databases are unchanged, the services are stopped"
     say "Restoring to $to"
     for_every_server restore
-    say "Emptying Redis and RabbitMQ, which speak of a time that is gone"
-    once --user root --entrypoint sh redis -c 'find /data -mindepth 1 -delete'
-    once --user root --entrypoint sh rabbitmq -c 'find /var/lib/rabbitmq -mindepth 1 -delete'
+    say "Emptying the cache and the message broker, which speak of a time that is gone"
+    once --entrypoint sh cache -c 'find /data -mindepth 1 -delete'
+    once --entrypoint sh message-broker -c 'find /var/lib/lavinmq -mindepth 1 -delete'
     start_databases
     [ -n "$without_lost" ] || for_every_server start_lost
     say "Restored to $to. Next: recover.sh settle${only:+ --only $only}"
@@ -162,8 +162,8 @@ rollback)
     docker compose stop </dev/null
     start_databases
     for_every_server rollback
-    once --user root --entrypoint sh redis -c 'find /data -mindepth 1 -delete'
-    once --user root --entrypoint sh rabbitmq -c 'find /var/lib/rabbitmq -mindepth 1 -delete'
+    once --entrypoint sh cache -c 'find /data -mindepth 1 -delete'
+    once --entrypoint sh message-broker -c 'find /var/lib/lavinmq -mindepth 1 -delete'
     say "Rolled back. Next, with the images of the earlier version: recover.sh settle"
     ;;
 settle)

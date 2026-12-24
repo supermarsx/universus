@@ -1,6 +1,7 @@
-//! Counts calls in a sliding window, in Redis and in this process.
+//! Counts calls in a sliding window, in the cache (which speaks the protocol of
+//! Redis) and in this process.
 //!
-//! Both must agree. While Redis answers, every instance shares one count. When
+//! Both must agree. While it answers, every instance shares one count. When
 //! it does not, each instance goes on with its own count, which already holds
 //! what it let through before: a limit never disappears, it only becomes one
 //! per instance (SEC-010).
@@ -18,22 +19,27 @@ const REDIS_TIMEOUT: Duration = Duration::from_millis(250);
 /// After a failure Redis is left alone for this long, so that an outage does
 /// not slow every request down.
 const REDIS_PAUSE: Duration = Duration::from_secs(1);
+const SAY_FULL_AGAIN: Duration = Duration::from_secs(60);
 const SWEEP_ABOVE: usize = 10_000;
 
 /// Times come from Redis, so the clocks of the instances do not matter.
+///
+/// The new entry has to be the first write: a script that has written before, even if
+/// only to remove nothing, is not held to `maxmemory`. A full cache thus still knows
+/// every count, but takes no entry, and the call is counted in this process.
 const TAKE: &str = r"
 local time = redis.call('TIME')
 local now = time[1] * 1000 + math.floor(time[2] / 1000)
 local window = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
-local used = redis.call('ZCARD', KEYS[1])
+local used = redis.call('ZCOUNT', KEYS[1], '(' .. (now - window), '+inf')
 if used >= limit then
-    local entry = redis.call('ZRANGE', KEYS[1], used - limit, used - limit, 'WITHSCORES')
-    return {0, entry[2] + window - now}
+    local entry = redis.call('ZRANGE', KEYS[1], -limit, -limit, 'WITHSCORES')
+    return {0, (entry[2] or now) + window - now}
 end
 if ARGV[3] ~= '' then
     redis.call('ZADD', KEYS[1], now, ARGV[3])
+    redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
     redis.call('PEXPIRE', KEYS[1], window)
 end
 return {1, 0}
@@ -44,8 +50,7 @@ const SPEND: &str = r"
 local time = redis.call('TIME')
 local now = time[1] * 1000 + math.floor(time[2] / 1000)
 local window = tonumber(ARGV[1])
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
-local entries = redis.call('ZRANGE', KEYS[1], 0, -1, 'WITHSCORES')
+local entries = redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. (now - window), '+inf', 'WITHSCORES')
 local over = tonumber(ARGV[3]) - tonumber(ARGV[2])
 for i = 1, #entries, 2 do
     over = over + tonumber(string.match(entries[i], '^%d+'))
@@ -61,6 +66,7 @@ if over > 0 then
 end
 if ARGV[4] ~= '' then
     redis.call('ZADD', KEYS[1], now, ARGV[4])
+    redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
     redis.call('PEXPIRE', KEYS[1], window)
 end
 return {1, 0}
@@ -111,12 +117,15 @@ struct RedisCounter {
     take: Script,
     spend: Script,
     link: tokio::sync::Mutex<Link>,
+    /// How long a request waits for it, to connect and to answer.
+    patience: Duration,
 }
 
 #[derive(Default)]
 struct Link {
     connection: Option<MultiplexedConnection>,
     paused_until: Option<Instant>,
+    said_full: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -151,26 +160,34 @@ impl RateLimiter {
     }
 
     pub fn with_redis(url: &str) -> Result<Self, String> {
+        Self::with_patience(url, REDIS_TIMEOUT)
+    }
+
+    /// For tests of the shared count: on a busy machine the way to a container can take
+    /// longer than a request may wait, and then every instance counts for itself.
+    #[doc(hidden)]
+    pub fn with_patience(url: &str, patience: Duration) -> Result<Self, String> {
         let client =
-            platform_tls::redis_client(url).map_err(|error| format!("REDIS_URL: {error}"))?;
+            platform_tls::redis_client(url).map_err(|error| format!("CACHE_URL: {error}"))?;
         Ok(Self {
             redis: Some(Arc::new(RedisCounter {
                 client,
                 take: Script::new(TAKE),
                 spend: Script::new(SPEND),
                 link: tokio::sync::Mutex::default(),
+                patience,
             })),
             ..Self::local()
         })
     }
 
-    /// From `REDIS_URL`. A URL that cannot be used is an error at start, not a
+    /// From `CACHE_URL`. A URL that cannot be used is an error at start, not a
     /// silent change to counting per instance.
     pub fn from_env() -> Result<Self, String> {
-        match std::env::var("REDIS_URL") {
-            Ok(url) if !url.trim().is_empty() => Self::with_redis(url.trim()),
-            _ => {
-                tracing::warn!("REDIS_URL is not set: rate limits count in this process only");
+        match platform_tls::cache_url()? {
+            Some(url) => Self::with_redis(&url),
+            None => {
+                tracing::warn!("CACHE_URL is not set: rate limits count in this process only");
                 Ok(Self::local())
             }
         }
@@ -191,7 +208,7 @@ impl RateLimiter {
             )
             .await
             .map(|_| ())
-            .ok_or_else(|| "Redis does not answer".to_string())
+            .ok_or_else(|| "the cache does not answer".to_string())
     }
 
     /// Counts a call before it runs, so that simultaneous ones cannot exceed
@@ -363,25 +380,42 @@ impl RedisCounter {
         F: FnOnce(MultiplexedConnection) -> R,
         R: std::future::Future<Output = redis::RedisResult<T>>,
     {
-        let link = tokio::time::timeout(REDIS_TIMEOUT, self.connection())
+        let link = tokio::time::timeout(self.patience, self.connection())
             .await
             .unwrap_or_else(|_| Err("no connection in time".to_string()));
         let outcome = match link {
             Ok(None) => return None,
-            Ok(Some(link)) => tokio::time::timeout(REDIS_TIMEOUT, work(link))
+            Ok(Some(link)) => tokio::time::timeout(self.patience, work(link))
                 .await
                 .map_err(|_| "no answer in time".to_string())
-                .and_then(|answer| answer.map_err(|error| error.to_string())),
+                .and_then(|answer| match answer {
+                    // It is full, but it answers, and still knows the counts it has.
+                    Err(error) if error.code() == Some("OOM") => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                    Ok(value) => Ok(Some(value)),
+                }),
             Err(error) => Err(error),
         };
         match outcome {
-            Ok(value) => Some(value),
+            Ok(Some(value)) => Some(value),
+            Ok(None) => {
+                let mut link = self.link.lock().await;
+                let now = Instant::now();
+                if link
+                    .said_full
+                    .is_none_or(|said| now - said > SAY_FULL_AGAIN)
+                {
+                    link.said_full = Some(now);
+                    tracing::warn!("the cache is full: new calls count per instance");
+                }
+                None
+            }
             Err(error) => {
                 let mut link = self.link.lock().await;
                 link.connection = None;
                 link.paused_until = Some(Instant::now() + REDIS_PAUSE);
                 drop(link);
-                tracing::warn!(%error, "Redis does not answer: rate limits count per instance");
+                tracing::warn!(%error, "the cache does not answer: rate limits count per instance");
                 None
             }
         }

@@ -13,7 +13,7 @@ The requirements are DAT-001 to DAT-003 in the [backend specification](../specif
 
 ## What to do instead
 
-Run PostgreSQL in a container. Docker Compose starts it together with Redis, RabbitMQ and the migrations; the [readme](../readme.md) has the commands. Then set `DATABASE_URL` for a service that you start with cargo.
+Run PostgreSQL in a container. Docker Compose starts it together with the cache, the message broker and the migrations; the [readme](../readme.md) has the commands. Then set `DATABASE_URL` for a service that you start with cargo.
 
 Tests do not need a prepared database. The harness in `crates/platform-testkit` starts a disposable one and removes it afterwards. It never uses `DATABASE_URL`.
 

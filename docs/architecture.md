@@ -17,12 +17,12 @@ workers: scheduler, privacy, email, SMS, bots, ----+
          planet pictures, analytics,
          notifications, chat, sharding
 
-Redis:    rate-limit counters, order of the rankings
-RabbitMQ: usage events
+cache (Valkey):           rate-limit counters, order of the rankings
+message broker (LavinMQ): usage events
 ```
 
 - **Rust everywhere on the server.** One workspace, one binary per service.
-- **PostgreSQL is the only system of record.** Redis and RabbitMQ can be lost without losing game state.
+- **PostgreSQL is the only system of record.** Cache and message broker can be lost without losing game state.
 - **The server decides everything.** Clients send requests; costs, times and results come from the rules crates and the database.
 - **Time is data.** A finish time is stored before the player gets an answer. The scheduler claims due rows with a lease and settles each in one transaction.
 - **Live events are hints.** A trigger writes each one into a journal in PostgreSQL, in the transaction of the change. The realtime gateway reads the journal and tells the open windows, which load the stored state again.

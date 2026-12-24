@@ -196,8 +196,8 @@ fn compose_provisions_distinct_least_privilege_worker_credentials() {
 
     let realtime = service_block(&compose, "rust-realtime-gateway");
     assert!(
-        realtime.contains("REDIS_URL: redis://redis:6379")
-            && realtime.contains("redis:\n        condition: service_healthy")
+        realtime.contains("CACHE_URL: redis://cache:6379")
+            && realtime.contains("cache:\n        condition: service_healthy")
             && realtime.contains("REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?"),
         "realtime production fanout and browser origins must remain explicit"
     );
@@ -234,6 +234,8 @@ fn compose_runs_durable_communications_without_legacy_queue_dependencies() {
             "{service} must be migration-gated, PostgreSQL-backed, and audience-bound"
         );
         for obsolete in [
+            "CACHE_URL:",
+            "MESSAGE_BROKER_URL:",
             "REDIS_URL:",
             "RABBITMQ_URL:",
             "EMAIL_QUEUE_NAME:",
@@ -575,4 +577,64 @@ fn services_run_without_root_and_without_privileges() {
     let runtime = image.split(" AS runtime\n").nth(1).unwrap();
     let user = runtime.find("\nUSER 10001:10001\n").expect("a user");
     assert!(user < runtime.find("\nENTRYPOINT").unwrap());
+
+    // The cache and the message broker are other people's programs, with the same
+    // rights, and reachable only from this machine.
+    for name in ["cache", "message-broker"] {
+        let block = service_block(services, name);
+        assert!(block.contains("    <<: *hardened-service\n"), "{name}");
+        for undoing in [
+            "user:",
+            "privileged:",
+            "cap_add:",
+            "command:",
+            "entrypoint:",
+        ] {
+            assert!(!block.contains(&format!("\n    {undoing}")), "{name}");
+        }
+        let ports: Vec<_> = block
+            .lines()
+            .filter_map(|line| line.strip_prefix("      - \""))
+            .collect();
+        assert!(!ports.is_empty(), "{name}");
+        assert!(ports.iter().all(|port| port.starts_with("127.0.0.1:")));
+        let image = read_repo_file(&format!("{name}/Dockerfile"));
+        let user = image.find("\nUSER 10001:10001\n").expect("a user");
+        assert!(user < image.find("\nENTRYPOINT").unwrap(), "{name}");
+    }
+}
+
+/// The names of before count for one more release (OPS-013), and both containers
+/// see old and new, so that they can refuse a contradiction.
+#[test]
+fn the_cache_and_the_broker_know_the_names_of_before() {
+    let compose = read_repo_file("docker-compose.yml");
+    let pairs = [
+        ("cache", "CACHE", "REDIS", &["PORT"][..]),
+        (
+            "message-broker",
+            "MESSAGE_BROKER",
+            "RABBITMQ",
+            &["USER", "PASSWORD", "PORT", "MANAGEMENT_PORT"][..],
+        ),
+    ];
+    for (service, new, old, names) in pairs {
+        let block = service_block(&compose, service);
+        let entrypoint = read_repo_file(&format!("{service}/entrypoint.sh"));
+        assert!(entrypoint.contains("both set and differ"), "{service}");
+        for name in names {
+            for setting in [format!("{new}_{name}"), format!("{old}_{name}")] {
+                let line = format!("      {setting}: ${{{setting}:-}}\n");
+                assert!(block.contains(&line), "{service}: {setting}");
+            }
+            assert!(
+                compose.contains(&format!("${{{new}_{name}:-${{{old}_{name}:")),
+                "{new}_{name} falls back to {old}_{name}"
+            );
+        }
+    }
+    let example = read_repo_file(".env.example");
+    for line in example.lines() {
+        assert!(!line.starts_with("RABBITMQ_") && !line.starts_with("REDIS_"));
+    }
 }
