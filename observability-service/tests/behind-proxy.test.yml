@@ -17,3 +17,19 @@ tests:
         eval_time: 17m
         exp_samples:
           - {labels: '{job="rust-admin-web"}', value: 1}
+
+  - name: the player site stops for ten minutes; a short restart wakes nobody
+    interval: 15s
+    input_series:
+      - {series: 'universus_site_ready{job="rust-admin-api", site="player"}', values: '1x20 0x4 1x15 0x40 1x40'}
+      - {series: 'universus_site_ready{job="rust-admin-api", site="admin"}', values: '1x120'}
+    promql_expr_test:
+      - expr: count by (site) (ALERTS{alertname="SiteNotReady", alertstate="firing"})
+        eval_time: 9m
+        exp_samples: []
+      - expr: count by (site) (ALERTS{alertname="SiteNotReady", alertstate="firing"})
+        eval_time: 14m
+        exp_samples: [{labels: '{site="player"}', value: 1}]
+      - expr: count by (site) (ALERTS{alertname="SiteNotReady"})
+        eval_time: 22m
+        exp_samples: []

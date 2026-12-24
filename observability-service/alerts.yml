@@ -45,6 +45,15 @@ groups:
           summary: "{{ $labels.job }} runs in fewer containers than an hour ago."
           meaning: "The others do the work, but there is less in reserve. After you reduced the number on purpose the alert ends within an hour."
           action: "docker compose ps -a and the logs of the container that ended."
+      - alert: SiteNotReady
+        # rust-admin-api asks both sites, also where the player site has no figures.
+        expr: min by (site) (universus_site_ready) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The {{ $labels.site }} site does not answer that it is ready."
+          meaning: "If it is the player site, nobody can play. Orders under way go on. The player site is not ready either while rust-api-gateway is away."
+          action: "docker compose ps rust-web-frontend rust-admin-web rust-api-gateway, then the log of the one that does not run or is unhealthy. Start it with docker compose up -d and its name."
       - alert: ServiceNotReady
         expr: min by (job) (universus_ready) == 0
         for: 1m

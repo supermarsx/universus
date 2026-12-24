@@ -15,13 +15,14 @@ All services must be healthy, and the check must be content with the backups. Wi
 docker compose --profile monitoring up -d
 ```
 
-starts Prometheus, Alertmanager and Grafana, on this machine only. Set `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO` so that somebody is told, and let something outside the machine ask for `/ready` of the site, because nobody is told if the whole machine stops. Pages, addresses and files are in [Monitoring](../../observability-service/README.md). With `scripts/deploy/deploy.sh` these pages have no port of the machine; reach them [like the admin site](staff.md#installed-with-deploysh). There Prometheus also has no figures of the player site, because others on the network of the proxy could read them, and it does not tell you when that site alone stops: what asks for `/ready` from outside does.
+starts Prometheus, Alertmanager and Grafana, on this machine only. Set `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO` so that somebody is told, and let something outside the machine ask for `/ready` of the site, because nobody is told if the whole machine stops. Pages, addresses and files are in [Monitoring](../../observability-service/README.md). With `scripts/deploy/deploy.sh` these pages have no port of the machine; reach them [like the admin site](staff.md#installed-with-deploysh). There Prometheus has no figures of the player site, because others on the network of the proxy could read them. You are still told when that site stops: `rust-admin-api` asks both sites every 30 seconds whether they are ready, and SiteNotReady comes after two minutes.
 
 Each rule in `observability-service/alerts.yml` says what it means and what to do; so does the message.
 
 | Alert | First look |
 | --- | --- |
 | ServiceDown, InstanceMissing, ServiceNotReady, DependencyDown | `docker compose ps`, then the log of the service |
+| SiteNotReady | The same for `rust-web-frontend` (site `player`) or `rust-admin-web` (site `admin`), and for `rust-api-gateway` |
 | DatabaseSchemaOld | `docker compose logs database-migrate` |
 | LoopStopped, JobFails, JobsStartLate, GameWorkLate, OtherWorkLate | Log of `rust-scheduler-worker`; is the database slow? |
 | WorkFails, WorkGivenUp | Admin site, "Repairs" and "Undelivered messages": what gave up, and why |

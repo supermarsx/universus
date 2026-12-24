@@ -234,6 +234,7 @@ async fn serve() -> Result<()> {
         .start()
         .map_err(anyhow::Error::msg)?;
     tokio::spawn(app_admin_api::mcp_changes::watch(state.clone()));
+    app_admin_api::site_watch::start().map_err(anyhow::Error::msg)?;
     let app = platform_observability::http::observe(build_router(state));
 
     let addr = platform_observability::listen_address(listen_port(DEFAULT_PORT))
