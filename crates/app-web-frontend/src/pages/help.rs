@@ -336,7 +336,10 @@ mod tests {
                 continue;
             }
             let (path, section) = link.split_once('#').unwrap_or((link, ""));
-            assert!(ids.contains_key(path) || pages.contains(path), "{link}");
+            if !ids.contains_key(path) && !pages.contains(path) {
+                // Not a page, but a file of the site, like the manifest.
+                assert_eq!(page(path, "").await.0.status, StatusCode::OK, "{link}");
+            }
             if !section.is_empty() {
                 assert!(ids[path].iter().any(|id| id == section), "{link}");
             }

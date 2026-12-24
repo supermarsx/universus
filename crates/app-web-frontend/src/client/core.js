@@ -211,6 +211,44 @@
   // The click follows the release at once: draw after it.
   ['pointerup', 'pointercancel'].forEach((name) => document.addEventListener(name, () => { window.setTimeout(press?.end ?? (() => {}), 0); }, true));
 
+  /** For what moves the page: at once, or after the press that is going on. */
+  const whenReleased = (run) => { if (press) press.over.then(run); else run(); };
+
+  /**
+   * Puts the page to a place in several steps, while it still grows. As soon as
+   * the player begins to use the page, `isLeft` says so, and the steps that
+   * remain are dropped: they would throw the player back, or move a button away
+   * under the finger. Call `stop` after the last step.
+   */
+  function holdPlace() {
+    const page = document.documentElement;
+    const watching = new AbortController();
+    let isUsed = false;
+    let place = window.scrollY;
+    // The browser would move along with what grows above. Without that, only the
+    // player changes the place, also without an event of a hand: a search in the
+    // page, a screen reader.
+    page.style.overflowAnchor = 'none';
+    const stop = () => { watching.abort(); page.style.overflowAnchor = ''; };
+    const use = () => { isUsed = true; stop(); };
+    const how = { capture: true, passive: true, signal: watching.signal };
+    ['wheel', 'touchstart', 'pointerdown', 'keydown', 'focusin'].forEach((type) => document.addEventListener(type, use, how));
+    // A mouse on its way across the page wants nothing yet; one on a control
+    // does. A page that moves below a mouse at rest sends events as well.
+    document.addEventListener('pointermove', (event) => {
+      if ((event.movementX || event.movementY) && event.target.closest?.('a[href], button, input, select, textarea, summary, label')) use();
+    }, how);
+    const isAt = (top) => Math.abs(window.scrollY - top) < 2;
+    // A page that became shorter ends above the place.
+    const isCut = () => window.scrollY < place && isAt(page.scrollHeight - page.clientHeight);
+    return {
+      goTo(top) { window.scrollTo({ top, behavior: 'instant' }); place = window.scrollY; },
+      /** The browser itself may have gone to `expected`. */
+      isLeft: (expected = place) => isUsed || !(isAt(place) || isAt(expected) || isCut()),
+      stop
+    };
+  }
+
   /**
    * Calls the game API and returns its data. Throws an Error whose message can
    * be shown, with `status`, `code` and `retryAfter`. `status` is 0 when no

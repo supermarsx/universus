@@ -186,22 +186,28 @@
   function notify({ tone = 'info', title = '', text, id = text, action = null }) {
     const region = $('#notices');
     if (!region) return () => {};
-    $$('.notice', region).filter((other) => other.dataset.notice === id).forEach((other) => other.remove());
     const notice = document.createElement('div');
     notice.className = `notice ${tone}`;
     notice.dataset.notice = id;
     // An alarm interrupts; everything else waits its turn.
     if (tone === 'danger') notice.setAttribute('role', 'alert');
     notice.innerHTML = `${icon(NOTICE_ICONS[tone] || 'info')}<div>${title ? `<strong>${escapeHtml(title)}</strong>` : ''}<p>${escapeHtml(text)}</p>${action ? `<button type="button" class="secondary compact-button notice-action">${escapeHtml(action.label)}</button>` : ''}</div><button type="button" class="tool" data-dismiss aria-label="${escapeHtml(t('shell.notice.dismiss'))}">${icon('close')}</button>`;
+    let isGone = false;
     const remove = () => {
+      isGone = true;
       const hadFocus = notice.contains(document.activeElement);
       notice.remove();
       if (hadFocus) $('#content')?.focus({ preventScroll: true });
     };
     $('[data-dismiss]', notice).addEventListener('click', remove);
     $('.notice-action', notice)?.addEventListener('click', () => { remove(); action.run(); });
-    region.append(notice);
-    while (region.children.length > 4) region.firstElementChild.remove();
+    // It pushes the page down, but not from under a finger.
+    whenReleased(() => {
+      if (isGone) return;
+      $$('.notice', region).filter((other) => other.dataset.notice === id).forEach((other) => other.remove());
+      region.append(notice);
+      while (region.children.length > 4) region.firstElementChild.remove();
+    });
     return remove;
   }
 

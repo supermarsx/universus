@@ -21,8 +21,11 @@ const paths = (cost, part) => cost.sent.map(({ url }) => url.replace(GAME, '')).
 const shownPage = () => page.js(`({path:location.pathname,title:document.title,h1:document.querySelector('h1').textContent,focus:document.activeElement?.tagName,route:document.querySelector('#content').dataset.route,meta:document.querySelector('meta[name="route-path"]').content,current:[...document.querySelectorAll('.rail [aria-current="page"]')].map(n=>n.getAttribute('href')),next:document.querySelector('.languages input[name="next"]').value,view:!!document.querySelector('[data-view]')?.children.length})`);
 /** What every page asks for, as in `page_changes.rs`. */
 const SHELL = ['/api/planets', '/api/account/resources', '/api/notifications/unread-count', '/api/planets/{planet}/resources'];
-/** Never in a document, or known only from another answer: the first channel, moon or player. */
-const LATER = /^\/api\/(auth|account\/language|ads|payments|planet-images|page-ads|moons\/\d|chat\/channels\/\d|achievements\/user\/\d)/;
+/**
+ * Never in a document, or known only from another answer: the first channel, moon or player.
+ * Nor what a page does not wait for: `status` is asked once for each document, not for each page.
+ */
+const LATER = /^\/api\/(auth|account\/language|status$|ads|payments|planet-images|page-ads|moons\/\d|chat\/channels\/\d|achievements\/user\/\d)/;
 /** Goes to a page as a player does, and waits until it is drawn and renewed. */
 const visit = async (path) => {
   await press(page, path);
@@ -106,7 +109,32 @@ await page.js('(history.back(),1)');
 check('back shows the page before at its place', await page.until("location.pathname==='/fleet'&&document.querySelector('h1').textContent==='Fleet'&&Math.abs(scrollY-300)<60", 5000), await page.js('[location.pathname,scrollY]'));
 await page.js('(history.forward(),1)');
 check('forward the one after it', await page.until("location.pathname==='/research'&&document.querySelector('#content').dataset.route==='/research'", 5000));
+// Whoever goes on reading is not thrown back to that place by a late answer.
+await sleep(3500);
+await spy.delay(1500);
+await page.js('(history.back(),1)');
+await page.until("location.pathname==='/fleet'&&document.querySelector('#content').dataset.route==='/fleet'&&scrollY>200", 5000);
+await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: 500, deltaX: 0, deltaY: -200 });
+await page.until('scrollY<200', 2000);
+await sleep(3500);
+check('a late answer leaves the player where they scrolled to', await page.js("location.pathname==='/fleet'&&scrollY<200"), await page.js('[location.pathname,scrollY]'));
+await spy.delay(0);
 check('still in the same document', await tabNow() === document_);
+
+// --- Between down and up of a press ----------------------------------------------
+
+// Something is told at any moment, above the page. The press still counts for what was under it.
+await page.js('(scrollTo(0,0),1)');
+const [x, y] = await page.js("(()=>{const n=[...document.querySelectorAll('#content button, #content a[href]')].find(n=>{const r=n.getBoundingClientRect();return r.width&&r.top>200&&r.bottom<innerHeight-60&&r.height<60&&n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))});n.setAttribute('data-pressed','');const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
+await page.js("(window.addEventListener('click',(e)=>{window.pressed=!!e.target.closest('[data-pressed]');e.preventDefault();e.stopImmediatePropagation()},{capture:true,once:true}),1)");
+await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+await page.js("(document.dispatchEvent(new Event('universus:version')),1)");
+await sleep(150);
+await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+check('a notice does not take a button away under the finger', await page.until('window.pressed===true', 1000), await page.js('window.pressed'));
+check('and is there after it', await page.until("!!document.querySelector('[data-notice=version]')", 2000));
+await page.js("(document.querySelector('[data-notice=version] [data-dismiss]').click(),1)");
 
 // --- Nothing shown early is used for an order -------------------------------------
 
@@ -169,6 +197,10 @@ check('another player in another tab replaces what this one shows', text.include
 
 // --- Another language -------------------------------------------------------------------
 
+// The tab of the other player lies in front. Nobody presses anything in a hidden
+// tab, whose clocks tick once in a second.
+await page.cdp('Page.bringToFront');
+check('the tab is the one in front', await page.until("document.visibilityState==='visible'"));
 await visit('/fleet');
 await pressLanguage(page, 'de-DE');
 check('a new language keeps the page', await page.until("document.documentElement.lang==='de-DE'&&location.pathname==='/fleet'"));

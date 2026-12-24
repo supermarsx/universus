@@ -296,12 +296,13 @@
       const heading = $('h1');
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
-      window.scrollTo(0, position);
-      if (!position) return;
-      // The page may still be too short, and the player may scroll meanwhile.
-      const reached = window.scrollY;
+      if (!position) return window.scrollTo(0, 0);
+      const place = holdPlace();
+      place.goTo(position);
+      // The page may still be too short, and the player may use it meanwhile.
       await drawn;
-      if (mine === round && window.scrollY === reached) window.scrollTo(0, position);
+      if (mine === round && !place.isLeft()) place.goTo(position);
+      place.stop();
     }
 
     const notePosition = () => positions.set(shown, window.scrollY);
