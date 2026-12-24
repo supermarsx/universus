@@ -66,7 +66,23 @@ fn main() {
             }
             code
         }
-        Err(failure) => {
+        Err(mut failure) => {
+            if let (Some(next), Ok(program), Ok(place)) = (
+                failure.next.as_mut(),
+                std::env::current_exe(),
+                Place::find(),
+            ) {
+                // Going back may have stopped in a version from before this command.
+                if place.root.join(".deploy.local").is_dir()
+                    && !place.root.join("universus").is_file()
+                {
+                    next.push_str(&format!(
+                        ". The version that is checked out has no ./universus, so call it as {} in {}",
+                        run::shown(&program),
+                        run::shown(&place.root)
+                    ));
+                }
+            }
             screen.failure(&failure);
             failure.code as i32
         }

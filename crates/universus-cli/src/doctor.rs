@@ -64,10 +64,11 @@ pub fn status(
         .head()
         .filter(|head| memory["version"].is_string() && memory["version"] != head.as_str())
     {
-        screen.say(format!(
-            "Checked out   {}; `universus deploy` installs it",
-            git.describe(&head)
-        ));
+        let next = match memory["under_way"]["command"].as_str() {
+            Some("rollback") => "`universus rollback` goes on with it",
+            _ => "`universus deploy` installs it",
+        };
+        screen.say(format!("Checked out   {}; {next}", git.describe(&head)));
     }
     if let Some(what) = unfinished(&memory) {
         screen.say(screen.paint(&format!("Unfinished    {what}"), Colour::Bad));

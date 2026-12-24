@@ -84,7 +84,8 @@ If the update did not change the database, nothing is lost. If it did, the versi
 - The version before must be known. If it was installed without this command, as before the one update that replaces Redis and RabbitMQ, `rollback` stops and names the one that was probably there. Confirm it with `./universus rollback --with-database --version COMMIT`.
 - The dump is opened with the check key that lies on the server. Without one, bring your private key and add `--identity backup-key.txt`.
 - For an older state, [restore a backup](backups.md#restoring).
-- The database as the update left it is kept. Delete it with `./universus backup clean` when you are sure, and within 30 days, because erased people may be in it.
+- The database as the update left it is kept. Delete it with `./universus backup clean` when you are sure, and within 30 days, because erased people may be in it. Until then `deploy` refuses another version, and `rollback` does not put a database back again: there is room for one kept database only.
+- The database goes back only within two days after the update.
 
 ### Going back step by step
 

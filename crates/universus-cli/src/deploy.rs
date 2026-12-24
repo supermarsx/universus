@@ -914,6 +914,14 @@ impl Deploy<'_> {
         }
         c.check_config()?;
         let config = c.config()?;
+        let missing = missing_certificates(&config);
+        if !missing.is_empty() {
+            return Err(failed(format!(
+                "TLS inside the installation is on, but these files are missing: {}. Nothing was touched",
+                missing.join(", ")
+            ))
+            .next("Make them with scripts/deploy/internal-tls.sh and ca.key, as docs/server-admin/keys.md says"));
+        }
 
         // After a run that stopped half way the images from before are kept already.
         let memory = c.place.memory();
@@ -941,6 +949,10 @@ impl Deploy<'_> {
         } else {
             memory["under_way"]["same"] == true
         };
+        if !same && !half_way && c.has_data() {
+            // An update that fails goes back by itself, and that needs the room.
+            self.room_for_a_way_back("the update could not go back by itself if it failed")?;
+        }
         self.note(if half_way { "start" } else { "build" }, options)?;
         if !self.dry() {
             c.place
@@ -1282,7 +1294,9 @@ impl Deploy<'_> {
             };
             if !rolled_back {
                 old.say("Putting the database back as it was before the update");
-                old.recover(&["rollback", "--identity", &key])?;
+                old.recover(&["rollback", "--identity", &key]).map_err(|failure| {
+                    failure.next("The reason is above. If a database of an earlier rollback is in the way: universus backup clean. Then universus rollback goes on. Players see the page that says that the game comes back")
+                })?;
                 if !self.dry() {
                     c.place
                         .remember(|memory| memory["under_way"]["rolled_back"] = json!(true))?;
@@ -1326,6 +1340,35 @@ impl Deploy<'_> {
                     "Bring your private key here, then run: universus rollback --identity FILE",
                 )
             })
+    }
+
+    /// A rollback keeps the database that it replaces under one name, so there is no
+    /// second one while the first is kept. Asked before anything is stopped.
+    fn room_for_a_way_back(&self, what: &str) -> Result<()> {
+        let c = self.compose;
+        let mut asked = false;
+        let mut kept = false;
+        for service in c.services()? {
+            if !service.name.starts_with("database")
+                || service.name.ends_with("migrate")
+                || service.state != "running"
+            {
+                continue;
+            }
+            let question = r#"psql -X -At -U "$POSTGRES_USER" -d postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE '%\_before\_rollback'""#;
+            let answer = c.compose_look(&["exec", "-T", &service.name, "sh", "-c", question])?;
+            if answer.worked {
+                asked = true;
+                kept |= answer.text.trim() != "0";
+            }
+        }
+        if kept || (!asked && c.place.memory()["old_database_kept"] == true) {
+            return Err(failed(format!(
+                "the database from before an earlier rollback is still kept, so {what}. Nothing was touched"
+            ))
+            .next("If you do not need it any more: universus backup clean. Then run this again"));
+        }
+        Ok(())
     }
 
     pub fn recover(&self, arguments: &[&str]) -> Result<()> {
@@ -1445,6 +1488,16 @@ impl Deploy<'_> {
                     "To put the old database back and lose everything that happened in the game since then: universus rollback --with-database{}",
                     version.map(|name| format!(" --version {name}")).unwrap_or_default()
                 )));
+            }
+            self.room_for_a_way_back("the database cannot go back")?;
+            if let Some(opened) = memory["before"]["opened"].as_i64() {
+                if dump_too_old(opened, now_unix()) {
+                    return Err(failed(format!(
+                        "the update was at {}, and its dump is only put back within two days. Nothing was touched",
+                        utc(opened)
+                    ))
+                    .next("For an older state see: universus help backup restore"));
+                }
             }
             screen.say(format!("Database:  as it was before the update. Everything that players did since {since} is LOST;"));
             screen.say(
@@ -1671,6 +1724,31 @@ pub fn token_days(compose: &Compose) -> Option<u64> {
         .max()
 }
 
+/// Docker would make an empty directory in the place of each, and only the start would
+/// fail. A version may want certificates for servers that the one before did not have.
+fn missing_certificates(config: &Value) -> Vec<String> {
+    let mut missing: Vec<String> = config["services"]
+        .as_object()
+        .into_iter()
+        .flat_map(|services| services.values())
+        .flat_map(|service| service["volumes"].as_array().into_iter().flatten())
+        .filter(|volume| volume["type"] == "bind")
+        .filter_map(|volume| volume["source"].as_str())
+        .filter(|source| source.ends_with(".crt") || source.ends_with(".key"))
+        .filter(|source| !std::path::Path::new(source).is_file())
+        .map(str::to_string)
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+/// rollback-server.sh takes no dump that is older than two days. The site opened some
+/// time after the dump, so an hour is taken off.
+fn dump_too_old(opened: i64, now: i64) -> bool {
+    now - opened > 47 * 3600
+}
+
 /// Whether a port of this machine answers 200.
 pub fn answers(port: u16, path: &str) -> bool {
     answers_at("127.0.0.1", port, path)
@@ -1728,6 +1806,35 @@ mod tests {
             assert_eq!(Change::read(log), change, "{log}");
             assert_eq!(Change::named(&json!(change.name())), change);
         }
+    }
+
+    #[test]
+    fn a_dump_that_the_script_would_refuse_is_refused_before() {
+        let script = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../database/scripts/backup/rollback-server.sh"),
+        )
+        .unwrap();
+        assert!(script.contains("-lt 172800 ]"));
+        assert!(script.contains("old=${database}_before_rollback"));
+        assert!(!dump_too_old(0, 46 * 3600));
+        assert!(dump_too_old(0, 172_800));
+    }
+
+    #[test]
+    fn certificates_that_are_not_there_are_named_once() {
+        let there = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let bind = |source: &str| json!({ "type": "bind", "source": source });
+        let config = json!({ "services": {
+            "cache": { "volumes": [bind("/no/cache.key"), bind("/no/ca.crt"), bind(there)] },
+            "database": { "volumes": [bind("/no/ca.crt"), { "type": "volume", "source": "x.key" }] },
+            "rust-api-gateway": {},
+        } });
+        assert_eq!(
+            missing_certificates(&config),
+            ["/no/ca.crt", "/no/cache.key"]
+        );
+        assert!(missing_certificates(&json!({})).is_empty());
     }
 
     #[test]
