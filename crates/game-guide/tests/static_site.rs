@@ -50,7 +50,9 @@ fn the_guides_stand_on_their_own() {
 
     let mut pages = BTreeMap::new();
     for path in &found {
-        let size = std::fs::metadata(path).unwrap().len();
+        // As it is delivered: a checkout on Windows adds a byte to each line.
+        let bytes = std::fs::read(path).unwrap();
+        let size = bytes.iter().filter(|byte| **byte != b'\r').count();
         let name = path.strip_prefix(&out).unwrap().to_str().unwrap();
         let name = name.replace('\\', "/");
         // Light pages, and an index that loads at once. The specification is

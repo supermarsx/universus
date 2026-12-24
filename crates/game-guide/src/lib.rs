@@ -504,7 +504,9 @@ mod tests {
         };
         for table in TABLES {
             assert!(
-                english.contains(&format!("@{table}\n")),
+                english
+                    .lines()
+                    .any(|line| line.strip_prefix('@') == Some(*table)),
                 "nothing shows {table}"
             );
             assert!(maker.table(table).is_some(), "{table}");
