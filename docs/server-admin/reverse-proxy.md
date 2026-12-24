@@ -76,5 +76,5 @@ It needs an entry of its own, or `ADMIN_SITE_SHARED_PORT=true`; see [Where the a
 | Look | Expected |
 | --- | --- |
 | `https://play.example.com` | The first page of the game, with your certificate |
-| `https://play.example.com/ready` | `ready` |
+| `https://play.example.com/ready` | A line with `"status":"ok"` |
 | Order a building in one window, with a second one open | The second one changes by itself. If not, websockets do not get through |
