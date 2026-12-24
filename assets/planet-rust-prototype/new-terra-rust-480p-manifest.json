@@ -36,8 +36,8 @@
     "banner": 1,
     "icon": 4
   },
-  "executionMode": "multi-threaded:8",
-  "globeRendererVersion": 36,
+  "executionMode": "automatic",
+  "globeRendererVersion": 37,
   "gpuBackends": [
     {
       "activeHardwareAccelerated": false,
@@ -91,28 +91,28 @@
   "manifestFile": "new-terra-rust-480p-manifest.json",
   "outputs": [
     {
-      "byteLength": 315521,
+      "byteLength": 296393,
       "fileName": "new-terra-rust-480p-icon.png",
       "kind": "icon",
-      "sha256": "f5e94ee2e1f7ee60268776d334ae5669a0142c8ecc12b6d2fc28966426fdc70d"
+      "sha256": "e2eeea165fe70d8d93f89fecdb739c3aa6d358c8b4e05ed8e7481048ec505dbc"
     },
     {
-      "byteLength": 293040,
+      "byteLength": 228410,
       "fileName": "new-terra-rust-480p-night-icon.png",
       "kind": "night-icon",
-      "sha256": "1c508ab5ec68aefdcd5521cfec3df85024d12f02f2350b84328e43eff6e16c42"
+      "sha256": "31f95b04b9108643530d9bc09acf1cc32d131ac0e786055d9b3c37407ac1546d"
     },
     {
-      "byteLength": 681208,
+      "byteLength": 623519,
       "fileName": "new-terra-rust-480p-overview-banner.png",
       "kind": "banner",
-      "sha256": "05738934380cb434434310a52dd7858649fde4ac64d05b47f3c7165ea9647c48"
+      "sha256": "d1cb5e507b5542734cef9a3148ba678b805bbca14e8c82f08f1a66c240dea5ad"
     },
     {
-      "byteLength": 794936,
+      "byteLength": 616074,
       "fileName": "new-terra-rust-480p-night-overview-banner.png",
       "kind": "night-banner",
-      "sha256": "f196c00e2e8ec94e09e5fba0aff56e6be2170109ac1eab17d1cbf7d77c3df3bc"
+      "sha256": "5c8f93353042d5357c60f3710e6c03eb16915ee29abfe182ec4b348e6681576d"
     },
     {
       "byteLength": 962,
@@ -200,5 +200,5 @@
     "timeDays": 0.0
   },
   "snapshotTimeDays": 0.0,
-  "threadOverride": 8
+  "threadOverride": null
 }

@@ -108,6 +108,42 @@
   const SHIPS_BY_SIZE = ['espionage_probe', 'light_fighter', 'heavy_fighter', 'small_cargo', 'large_cargo', 'recycler', 'colony_ship', 'cruiser', 'bomber', 'battlecruiser', 'battleship', 'destroyer', 'deathstar'];
 
   /**
+   * The box around the pieces of a group, and where each piece is within it.
+   * Pieces have their middle and their height in shares of the picture, which
+   * is 8 by 3. `least` is the smallest box, as shares too, so that a finger or
+   * a pointer can hit it.
+   */
+  function groupBox(pieces, least = [0, 0]) {
+    const span = (axis, half, smallest) => {
+      const from = Math.min(...pieces.map((piece) => piece[axis] - half(piece)));
+      const to = Math.max(...pieces.map((piece) => piece[axis] + half(piece)));
+      const length = Math.max(to - from, smallest);
+      const start = (from + to - length) / 2;
+      return [Math.min(Math.max(0, start), Math.max(0, 1 - length)), length];
+    };
+    const [left, width] = span('x', ({ size }) => size * 0.1875, least[0]);
+    const [top, height] = span('y', ({ size }) => size / 2, least[1]);
+    return { left, top, width, height, pieces: pieces.map(({ x, y, size }) => ({ x: (x - left) / width, y: (y - top) / height, size: size / height })) };
+  }
+
+  /**
+   * A place for a fleet that no other fleet stands on: two that left together
+   * would cover each other. `taken` are the places of the others, `room` is how
+   * much each needs, in heights of the picture, and `hold` keeps a place within
+   * the part that is seen. Looks above and below first, then to the sides.
+   */
+  function freeSpot(spot, taken, room, hold = (at) => at) {
+    const clear = (at) => taken.every((other) => Math.max(Math.abs(at.x - other.x) * 8 / 3, Math.abs(at.y - other.y)) >= room * 0.999);
+    for (const column of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+      for (const row of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const at = hold({ ...spot, x: spot.x + column * room * 0.375, y: spot.y + row * room });
+        if (clear(at)) return at;
+      }
+    }
+    return hold(spot);
+  }
+
+  /**
    * Where the bright points of a picture are, to let exactly those live: stars
    * and windows, glints on water, molten rock. `data` is RGBA. The numbers of
    * the points are bounded, so that a page costs the same on every planet.
@@ -320,44 +356,53 @@
       const cut = (inner, outer) => (outer > 0 ? Math.max(0, (outer - inner) / 2 / outer) : 0);
       const [cutX, cutY] = [cut(frame.clientWidth, stage.clientWidth), cut(frame.clientHeight, stage.clientHeight)];
       const within = (value, edge) => Math.min(1 - edge, Math.max(edge, value));
-      const put = (node, x, y, size) => {
-        node.style.setProperty('--x', within(x, cutX + size * 0.1875 + 0.005).toFixed(4));
-        node.style.setProperty('--y', within(y, cutY + size / 2 + 0.01).toFixed(4));
-        node.style.setProperty('--size', size.toFixed(4));
-      };
+      const held = (x, y, size) => ({ x: within(x, cutX + size * 0.1875 + 0.005), y: within(y, cutY + size / 2 + 0.01), size });
+      const set = (node, values) => Object.entries(values).forEach(([name, value]) => node.style.setProperty(`--${name}`, value.toFixed(4)));
+      const least = [28 / Math.max(28, stage.clientWidth), 28 / Math.max(28, stage.clientHeight)];
       const sway = at.day?.lengthSeconds ? Math.sin(now / numeric(at.day.lengthSeconds) * 2 * Math.PI) : 0;
       const outside = view.ringed ? 2.05 : 1.12;
+      const fleetSpots = [];
       for (const thing of shown) {
         const node = $$('[data-key]', own.element).find((item) => item.dataset.key === thing.name);
         if (!node || layerOf(thing) === 'is-ground') continue;
         const sprites = $$('.scene-sprite', node);
+        const spots = [];
         if (thing.name === 'moon' || thing.name === 'parent') {
           const size = sizeOfOther(own, thing.name);
           const [x, y] = orbit ? around(view, 152 + sway * 14, outside + 0.24 + size / numeric(view.discRadius) / 2) : [view.sunRight ? 0.30 + sway * 0.05 : 0.70 - sway * 0.05, 0.10 + size / 2];
-          put(node, x, y, size);
+          set(node, held(x, y, size));
         } else if (thing.name === 'debris') {
           sprites.forEach((sprite, index) => {
             const roll = (salt) => { const value = Math.sin((index + 1) * 78.233 + salt * 37.719) * 43758.5453; return value - Math.floor(value); };
             const [x, y] = orbit ? around(view, 182 + roll(1) * 34, outside + 0.08 + roll(2) * 0.26) : [0.36 + roll(1) * 0.28, 0.05 + roll(2) * 0.13];
-            put(sprite, x, y, (orbit ? 0.030 : 0.018) + roll(3) * (orbit ? 0.030 : 0.014));
+            spots.push(held(x, y, (orbit ? 0.030 : 0.018) + roll(3) * (orbit ? 0.030 : 0.014)));
             sprite.style.setProperty('--turn', `${Math.round(roll(4) * 360)}deg`);
           });
         } else if (thing.name === 'satellites') {
           sprites.forEach((sprite, index) => {
             const [x, y] = orbit ? around(view, 100 + (index * 53) % 47, outside + 0.02 + (index % 3) * 0.035) : [0.14 + ((index * 0.37) % 0.72), 0.05 + (index % 4) * 0.045];
-            put(sprite, x, y, orbit ? 0.050 : 0.022);
+            spots.push(held(x, y, orbit ? 0.050 : 0.022));
           });
         } else if (thing.name === 'ships') {
           sprites.forEach((sprite, index) => {
             const [x, y] = around(view, 163 + (index % 4) * 4.5, outside + 0.10 + Math.floor(index / 4) * 0.11);
-            put(sprite, x, y, 0.062);
+            spots.push(held(x, y, 0.062));
           });
         } else if (thing.fleet) {
           const [toX, toY] = around(view, 170, outside + 0.05);
           const from = thing.fleet.way === 'leaving' ? [0.10, 0.62] : [0.06, 0.16];
           const share = thing.fleet.at;
-          put(sprites[0], from[0] + (toX - from[0]) * share, from[1] + (toY - from[1]) * share, 0.075);
+          const spot = { x: from[0] + (toX - from[0]) * share, y: from[1] + (toY - from[1]) * share, size: 0.075 };
+          spots.push(freeSpot(spot, fleetSpots, Math.max(spot.size, least[1]), ({ x, y, size }) => held(x, y, size)));
+          fleetSpots.push(spots[0]);
         }
+        if (!spots.length) continue;
+        const { pieces, ...box } = groupBox(spots, least);
+        const link = $('a', node);
+        set(link, box);
+        // Where groups overlap, the smaller one stays within reach.
+        link.style.zIndex = String(Math.round((1 - box.width * box.height) * 100));
+        pieces.forEach((piece, index) => set(sprites[index], piece));
       }
       own.near = shown.some(({ fleet }) => fleet && fleet.way !== 'holding');
       describe(own, shown);
@@ -501,12 +546,21 @@
       if (!own.stops.length) {
         own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }));
         if (window.IntersectionObserver) {
-          const observer = new IntersectionObserver(([entry]) => { own.inView = entry.isIntersecting; move(own); });
+          // Out of sight and back again can come as one report: the last entry counts.
+          const observer = new IntersectionObserver((entries) => { own.inView = entries.at(-1).isIntersecting; move(own); });
           observer.observe(own.element);
           own.stops.push(() => observer.disconnect());
         }
         if (window.ResizeObserver) {
-          const observer = new ResizeObserver(() => { if (own.element.isConnected) { arrange(own); move(own); } });
+          const observer = new ResizeObserver(() => {
+            if (!own.element.isConnected) return;
+            // A new size is no flight: everything is in its new place at once.
+            own.element.classList.add('is-sized');
+            arrange(own);
+            void own.element.offsetWidth;
+            own.element.classList.remove('is-sized');
+            move(own);
+          });
           observer.observe($('.scene-frame', own.element));
           own.stops.push(() => observer.disconnect());
         }

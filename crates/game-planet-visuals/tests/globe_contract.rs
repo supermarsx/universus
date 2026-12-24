@@ -200,12 +200,15 @@ fn air_fades_outwards_and_airless_worlds_have_none() {
 
 #[test]
 fn night_shows_lights_only_where_people_could_live() {
-    let night = |archetype: &str, phase| {
+    let night = |archetype: &str, seed, development| {
         render_globe(
-            &profile(archetype, 5),
+            &profile(archetype, seed),
             200,
             RenderOptions::standard(),
-            phase,
+            GlobeScene {
+                phase: GlobePhase::Night,
+                development,
+            },
             RenderExecutionMode::Automatic,
         )
     };
@@ -216,8 +219,91 @@ fn night_shows_lights_only_where_people_could_live() {
             .filter(|(x, y, p)| *x > 110 && *y > 60 && p[3] == 255 && p[0] > 60 && p[0] > p[2] + 25)
             .count()
     };
-    assert!(warm(&night("temperate-continents", GlobePhase::Night)) > 40);
-    assert_eq!(warm(&night("mercury-like", GlobePhase::Night)), 0);
+    // Lights are those of the player's own colony (IMG-017): none on an empty
+    // world, and more with every stage. What the colony adds is counted on the
+    // whole globe, because the sunlit rim is the same in both pictures.
+    for seed in 1..=8 {
+        let empty = night("temperate-continents", seed, 0);
+        assert_eq!(warm(&empty), 0, "seed {seed}: lights on an empty world");
+        let stages: Vec<usize> = (0..=MAX_DEVELOPMENT)
+            .map(|stage| {
+                let built = night("temperate-continents", seed, stage);
+                built
+                    .pixels()
+                    .zip(empty.pixels())
+                    .filter(|(p, before)| {
+                        p[0] > 60
+                            && p[0] > p[2].saturating_add(25)
+                            && p[0] > before[0].saturating_add(25)
+                    })
+                    .count()
+            })
+            .collect();
+        assert!(stages[1] > 40, "seed {seed}: {stages:?}");
+        assert!(
+            stages.windows(2).all(|pair| pair[1] > pair[0]),
+            "seed {seed}: {stages:?}"
+        );
+    }
+    assert_eq!(warm(&night("mercury-like", 5, 0)), 0);
+}
+
+#[test]
+fn an_empty_world_has_no_lights_but_its_night_can_be_read() {
+    let mut wrong = Vec::new();
+    // Every type, not one of each family: a shell of dark plates and a city
+    // with coasts are one family and have quite different nights.
+    for key in known_planet_archetype_keys() {
+        let archetype = key.strip_prefix("catalog.archetype.").unwrap_or(key);
+        for seed in 1..=4 {
+            let mut profile = profile(archetype, seed);
+            // Rings stand in full sunlight in front of the dark side.
+            profile.ringed = false;
+            let family = GlobeFamily::of(&profile);
+            let image = render_globe(
+                &profile,
+                200,
+                RenderOptions::standard(),
+                GlobePhase::Night,
+                RenderExecutionMode::Automatic,
+            );
+            // Well inside the dark side of the disc.
+            let dark: Vec<[u8; 4]> = image
+                .enumerate_pixels()
+                .filter(|(x, y, _)| {
+                    let (dx, dy) = (*x as f32 - 99.5, *y as f32 - 99.5);
+                    *x > 110 && *y > 60 && dx * dx + dy * dy < 70.0 * 70.0
+                })
+                .map(|(_, _, p)| p.0)
+                .collect();
+            // Lava and the vents of a sulphur world glow. Giants have no ground
+            // to live on, but yellow rings and clouds at their sunlit rim.
+            let glows = matches!(family, GlobeFamily::Lava | GlobeFamily::Sulfur);
+            let giant = matches!(family, GlobeFamily::GasGiant | GlobeFamily::IceGiant);
+            if !glows && !giant {
+                let lamps = dark
+                    .iter()
+                    .filter(|p| p[0] > 60 && p[0] > p[2].saturating_add(25))
+                    .count();
+                if lamps > 0 {
+                    wrong.push(format!("{archetype} {seed}: {lamps} lights"));
+                }
+            }
+            let mut light: Vec<u8> = dark.iter().map(|p| p[0].max(p[1]).max(p[2])).collect();
+            light.sort_unstable();
+            // Dark ground and open sea may be nearly black, but then something
+            // on them, such as cloud, must stand out. An even disc, such as a
+            // giant, must be a little lighter as a whole. Basalt and carbon
+            // once had 5 and 12, and were black discs to the eye.
+            let (middle, bright) = (light[light.len() / 2], light[light.len() * 9 / 10]);
+            if middle < 3 || (bright < 17 && middle < 11) {
+                wrong.push(format!(
+                    "{archetype} {seed}: a black disc, middle {middle}, brightest tenth {bright}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

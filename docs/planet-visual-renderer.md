@@ -29,9 +29,9 @@ Implemented renderer outputs:
 - `render_orbital_banner_with_progress` draws the orbital view.
 - `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
 
-### Globe renderer (version 36)
+### Globe renderer (version 37)
 
-`src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
+`src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. At level 0 nobody lives there: only nature gives light, such as lava, aurora and stars (IMG-017). Lights stand on dry land without ice. Dark ground, such as basalt, iron or carbon, gets more starlight at night, so that an empty night is never a black disc. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
 
 It works per pixel, directly on the sphere, so there is no texture seam and no pole pinch:
 
@@ -46,7 +46,7 @@ To add a family, add a file in `src/globe/families/` that implements `SurfaceMod
 
 `src/vista/` draws both wide images:
 
-- `render_surface_view(profile, size, SurfaceScene { night, development }, mode)`: candidate places are scored and the best one is drawn. Heights are sampled per pixel column at growing distance, then lit with sun shadows, haze by distance, clouds, and water that mirrors the land and sky. Settlements grow with the development level. Giants show a volumetric cloud sea and no settlement.
+- `render_surface_view(profile, size, SurfaceScene { night, development }, mode)`: candidate places are scored and the best one is drawn. Heights are sampled per pixel column at growing distance, then lit with sun shadows, haze by distance, clouds, and water that mirrors the land and sky. Settlements grow with the development level. In an endless city only the quarter that the player has settled is lit. Giants show a volumetric cloud sea and no settlement.
 - `render_orbital_view(profile, size, OrbitScene { night, development }, mode)`: a large globe to the right, stars and nebula. At night the disc is dark, with starlight and the lights of what is built.
 - `render_surface_layer(...)`: single layers of the landscape for checks (`TerrainDiagnosticAov`).
 - `render_cloud_strip(size, seed)`: a transparent strip of cloud without a seam.

@@ -2,8 +2,8 @@
 
 use super::super::atmosphere::AtmosphereModel;
 use super::super::clouds::CloudStyle;
-use super::super::features::{hull, towns};
-use super::super::noise::{fbm, floor_i, hash_cell, hash_unit3, noise, ridged, warp, Lod};
+use super::super::features::hull;
+use super::super::noise::{fbm, floor_i, hash_cell, hash_unit3, noise, warp, Lod};
 use super::super::{quantile_on_sphere, Rolls};
 use super::{hex, GlobeSpec, Material, Relief, SurfaceModel, Tints};
 use crate::math::{clamp01, smoothstep, Vec3};
@@ -30,7 +30,6 @@ struct City {
     copper: Vec3,
     park: Vec3,
     sea: Vec3,
-    lamp: Vec3,
 }
 
 pub(super) fn spec(profile: &PlanetVisualProfile) -> GlobeSpec {
@@ -87,7 +86,6 @@ pub(super) fn spec(profile: &PlanetVisualProfile) -> GlobeSpec {
         copper: hex(copper),
         park: hex(park),
         sea: hex(sea),
-        lamp: hex(lamp),
     };
     let lod = Lod {
         max_frequency: 24.0,
@@ -124,7 +122,6 @@ pub(super) fn spec(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: true,
         tints: Tints {
             deep: hex(sea),
             plant: hex(park),
@@ -271,29 +268,7 @@ impl SurfaceModel for City {
         );
         ground = ground.lerp(self.roof * 1.25, hub * 0.5);
         ground = ground * (1.0 + grain * 0.22 - clamp01(slope) * 0.10);
-
-        let busy = clamp01(0.42 + regions * 0.7 + hub * 1.2 - green * 0.6);
-        let points = towns(base, 0.35 + busy * 0.6, s ^ 0x31, lod);
-        // Streets fade out of sight between the districts.
-        let district = smoothstep(-0.30, 0.45, regions + noise(base * 5.0, s ^ 0x34) * 0.35);
-        let lanes = streets
-            * (0.35 + busy)
-            * if self.machine {
-                1.0
-            } else {
-                0.25 + district * 0.55
-            };
-        let flicker = 0.7 + 0.6 * ridged(base, 9.0, 3, 0.5, s ^ 0x32, lod);
-        let light = busy * busy * 0.10 + points * busy * 1.0 + lanes * 0.55 * flicker;
-        let lights = self.lamp * (light * (0.85 + noise(base * 6.0, s ^ 0x33) * 0.3));
-        Material {
-            lights,
-            glow: if self.machine {
-                self.lamp * (streets * streets * 0.10 * busy)
-            } else {
-                Vec3::ZERO
-            },
-            ..Material::matte(ground)
-        }
+        // Whoever built all this has left: no window and no street is lit.
+        Material::matte(ground)
     }
 }

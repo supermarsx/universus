@@ -472,15 +472,15 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-014 | By hand: the times were measured once; no test holds them |
 | IMG-015 | `pics/pictures::a_picture_that_cannot_be_drawn_is_tried_later_and_shows_in_the_figures` |
 | IMG-016 | By hand: the choice of view was tried in a browser |
-| IMG-017 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/game-planet-visuals/tests/vista_contract.rs::the_night_from_orbit_is_dark_and_shows_what_is_built` |
+| IMG-017 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/game-planet-visuals/tests/vista_contract.rs::the_night_from_orbit_is_dark_and_shows_what_is_built`, `crates/game-planet-visuals/tests/vista_contract.rs::no_lamp_burns_on_the_ground_where_nobody_has_built`, `crates/game-planet-visuals/src/vista/mod.rs::no_type_of_planet_has_lamps_before_something_is_built`, `crates/game-planet-visuals/tests/globe_contract.rs::night_shows_lights_only_where_people_could_live`, `crates/game-planet-visuals/tests/globe_contract.rs::an_empty_world_has_no_lights_but_its_night_can_be_read` |
 | IMG-018 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/game-planet-visuals/tests/vista_contract.rs::nothing_but_stars_stands_beside_a_planet_or_moon` |
 | IMG-019 | By hand: motion, pause and calm were tried in a browser |
 | IMG-020 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/platform-db/tests/home_debris_postgres.rs::debris_is_told_to_its_owner_and_nobody_else` |
 | IMG-021 | `crates/app-web-frontend/tests/client/homeworld.test.mjs` |
 | IMG-022 | Open: smoke, scorch marks and flicker are not built |
-| IMG-023 | Open: buildings and time of day are proved by `crates/game-planet-visuals/src/vista/mod.rs::construction_moves_neither_the_land_nor_the_sun`; later versions of the renderer are not |
+| IMG-023 | Open: buildings and time of day are proved by `crates/game-planet-visuals/src/vista/mod.rs::construction_moves_neither_the_land_nor_the_sun`, continents by `crates/game-planet-visuals/src/globe/coastlines.rs::coastlines_stay_as_version_36_drew_them`; landscapes in later versions of the renderer are not |
 | IMG-024 | Open: not built for every type |
-| IMG-025 | Open: planets of the city type still show a lit city |
+| IMG-025 | Open: planets of the city type are dark at night, but by day the city does not look abandoned yet. The lights are proved by the tests of IMG-017 |
 | IMG-026 | Open: the landscape of a giant shows no buildings |
 | IMG-027 | Open: these worlds still have a change of day and night |
 | IMG-028 | Open: the planet in the sky has no phase |

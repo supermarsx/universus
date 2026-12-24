@@ -30,7 +30,7 @@ function page({ now = 0, kept = {} } = {}) {
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -192,6 +192,45 @@ test('fleets are in the picture only while they are near', () => {
   assert.deepEqual(ways([], 100, 'planet', [attack]), []);
   assert.deepEqual(ways([], 900, 'planet', [{ ...attack, ownTarget: false }]), []);
   assert.deepEqual(ways([], 900, 'planet', [{ ...attack, missiles: true }]), []);
+});
+
+test('the link of a group is the box around its pieces, which stay where they are', () => {
+  const { groupBox } = page();
+  const spread = [{ x: 0.3, y: 0.4, size: 0.06 }, { x: 0.5, y: 0.2, size: 0.04 }, { x: 0.42, y: 0.7, size: 0.05 }];
+  const alone = [{ x: 0.995, y: 0.02, size: 0.02 }];
+  for (const [pieces, least] of [[spread, [0.01, 0.02]], [alone, [0.05, 0.12]]]) {
+    const box = groupBox(pieces, least);
+    assert.ok(box.left >= 0 && box.top >= 0 && box.left + box.width <= 1 + 1e-9 && box.top + box.height <= 1 + 1e-9);
+    assert.ok(box.width >= least[0] && box.height >= least[1], 'large enough to be hit');
+    box.pieces.forEach((piece, index) => {
+      const { x, y, size } = pieces[index];
+      assert.ok(Math.abs(box.left + piece.x * box.width - x) < 1e-9);
+      assert.ok(Math.abs(box.top + piece.y * box.height - y) < 1e-9);
+      assert.ok(Math.abs(piece.size * box.height - size) < 1e-9);
+      if (pieces === spread) {
+        assert.ok(x - size * 0.1875 >= box.left - 1e-9 && x + size * 0.1875 <= box.left + box.width + 1e-9);
+        assert.ok(y - size / 2 >= box.top - 1e-9 && y + size / 2 <= box.top + box.height + 1e-9);
+      }
+    });
+  }
+});
+
+test('fleets that left together stand side by side, within the part that is seen', () => {
+  const { freeSpot } = page();
+  const hold = (at) => ({ ...at, x: Math.min(0.8, Math.max(0.2, at.x)), y: Math.min(0.9, Math.max(0.1, at.y)) });
+  for (const start of [{ x: 0.5, y: 0.5, size: 0.075 }, { x: 0.1, y: 0.95, size: 0.075 }]) {
+    const taken = [];
+    for (let fleet = 0; fleet < 12; fleet += 1) taken.push(freeSpot(start, taken, 0.135, hold));
+    assert.deepEqual(taken[0], hold(start), 'the first one stays where it belongs');
+    taken.forEach((at, index) => {
+      assert.deepEqual(at, hold(at));
+      for (const other of taken.slice(index + 1)) assert.ok(Math.max(Math.abs(at.x - other.x) * 8 / 3, Math.abs(at.y - other.y)) > 0.134, 'the boxes do not overlap');
+    });
+  }
+});
+
+test('the pictures lie below what stands in front of them', () => {
+  assert.match(read('src/styles/homeworld.css'), /\.scene-pictures \{ isolation: isolate; \}/);
 });
 
 test('stars and lights are found where they are, and their number is bounded', () => {

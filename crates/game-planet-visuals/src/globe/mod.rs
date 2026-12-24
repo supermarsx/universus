@@ -13,12 +13,16 @@
 
 pub(crate) mod atmosphere;
 mod clouds;
+#[cfg(test)]
+mod coastlines;
 pub(crate) mod det;
 pub(crate) mod families;
 pub(crate) mod features;
 pub(crate) mod noise;
 pub(crate) mod resolve;
 pub(crate) mod rings;
+#[cfg(test)]
+mod settled;
 
 pub use families::GlobeFamily;
 
@@ -36,7 +40,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 36;
+pub const GLOBE_RENDERER_VERSION: u32 = 37;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
@@ -199,6 +203,8 @@ pub(crate) struct Globe {
     scene: GlobeScene,
     sun: Vec3,
     starlight: f32,
+    /// How much more starlight dark ground gets at night, `1..`.
+    adapted: f32,
     rings: Option<Rings>,
     threads: usize,
 }
@@ -246,6 +252,39 @@ fn bilinear(view: &View, x: f32, y: f32, at: impl Fn(usize) -> f32) -> f32 {
     top * (1.0 - ty) + bottom * ty
 }
 
+/// What an eye does that has grown used to the dark. Basalt, iron, carbon and
+/// dark plates give back so little starlight that their night would be a black
+/// disc; bright ground needs no help. Seas and glowing ground do not count.
+fn adaptation(spec: &GlobeSpec) -> f32 {
+    const READABLE: f32 = 0.21;
+    // Living worlds have clouds, coasts and snow, and need little help.
+    let most = if spec.land_in_view.is_some() {
+        1.6
+    } else {
+        2.4
+    };
+    // Without air there is neither cloud nor a bright rim to show the shape.
+    let bare = if spec.air.is_visible() { 1.0 } else { 2.5 };
+    let lod = Lod { max_frequency: 8.0 };
+    let mut ground: Vec<f32> = Vec::new();
+    for index in 0..240 {
+        let p = point_on_sphere(index, 240);
+        let material = spec
+            .surface
+            .material(p, &spec.surface.relief(p, lod), 0.0, lod);
+        if material.water < 0.5 && material.glow == Vec3::ZERO {
+            let Vec3 { x, y, z } = material.albedo;
+            ground.push(x * 0.2126 + y * 0.7152 + z * 0.0722);
+        }
+    }
+    if ground.is_empty() {
+        return 1.0;
+    }
+    ground.sort_by(f32::total_cmp);
+    let middle = ground[ground.len() / 2];
+    (READABLE / middle.max(1e-4) * bare).clamp(1.0, most)
+}
+
 impl Globe {
     pub(crate) fn new(
         profile: &PlanetVisualProfile,
@@ -253,15 +292,21 @@ impl Globe {
         scene: GlobeScene,
         threads: usize,
     ) -> Self {
+        let spec = GlobeFamily::of(profile).spec(profile, scene.phase.sun());
+        let night = scene.phase == GlobePhase::Night;
+        let adapted = if night { adaptation(&spec) } else { 1.0 };
         Self {
-            spec: GlobeFamily::of(profile).spec(profile, scene.phase.sun()),
+            spec,
             seed: profile.seed,
             colony_seed: colony_seed(profile),
             time_days: profile.snapshot_time_days,
             view,
             scene,
             sun: scene.phase.sun(),
-            starlight: 1.0,
+            // An empty night has no lights to show its shape, so moon and
+            // stars must.
+            starlight: if night { 9.0 } else { 1.0 },
+            adapted,
             rings: profile.ringed.then(|| Rings::new(profile)),
             threads,
         }
@@ -504,12 +549,38 @@ impl Globe {
         colour += material.glow * clear;
         let dark = smoothstep(0.02, -0.16, mu);
         if dark > 0.0 {
-            if self.scene.phase == GlobePhase::Night || self.spec.lit_nights {
-                colour += material.lights * (dark * clear);
-            }
-            colour += colony.light(p, material.water, cover, lod) * dark;
+            // Nobody lives on a world without a colony, so nothing shines there
+            // but the ground itself and the sky.
+            colour += self.aurora(p, lod) * (dark * (1.0 - cover * 0.5));
+            // Low ground beside the sea; dry worlds have no coast.
+            let coast = if self.spec.land_in_view.is_some() {
+                noise::exp_fast(-relief.height * 26.0)
+            } else {
+                0.25
+            };
+            let wild = self.spec.uninhabitable(&material);
+            colour += colony.light(p, wild, coast, cover, lod) * dark;
         }
         colour
+    }
+
+    /// Thin curtains of light around the poles of worlds with clear air.
+    fn aurora(&self, p: Vec3, lod: Lod) -> Vec3 {
+        let fits = self.spec.solid && self.spec.land_in_view.is_some() && !self.spec.veiled;
+        let height = p.y.abs();
+        if !fits || !(0.72..0.985).contains(&height) {
+            return Vec3::ZERO;
+        }
+        let s = self.colony_seed as u32 ^ 0xA0;
+        let wave = noise::fbm(p, 2.6, 3, 0.5, s, lod) * 0.075;
+        let off = (height - 0.885 - wave) / 0.030;
+        let band = noise::exp_fast(-off * off);
+        let rays = noise::ridged(Vec3::new(p.x, p.y * 0.2, p.z), 13.0, 3, 0.5, s ^ 1, lod);
+        let part = smoothstep(-0.25, 0.35, noise::fbm(p, 1.7, 2, 0.5, s ^ 2, lod));
+        let green = Vec3::new(0.030, 0.150, 0.085);
+        let violet = Vec3::new(0.060, 0.035, 0.110);
+        let hue = green.lerp(violet, smoothstep(-0.4, 1.2, off));
+        hue * (band * part * (0.35 + 0.65 * rays) * 0.55)
     }
 
     /// Light from the sky and the stars.
@@ -517,9 +588,10 @@ impl Globe {
         // Not physical: enough light to keep the dark side readable against
         // a dark page, a little stronger towards the limb.
         let rim = 1.0 - n.z;
-        let stars = Vec3::new(0.0560, 0.0640, 0.0820) * (0.75 + 1.5 * rim * rim);
+        let stars = Vec3::new(0.0560, 0.0640, 0.0820) * (0.75 * self.adapted + 1.5 * rim * rim);
         if !air.model.is_visible() {
-            return stars;
+            // No air and no colony: only the stars show the ground.
+            return stars * 1.6;
         }
         let stars = stars * (0.18 * self.starlight);
         let day = smoothstep(-0.16, 0.45, mu);
@@ -674,7 +746,7 @@ impl Colony {
         let night = sun.z < 0.0;
         for _ in 0..400 {
             // Every stage adds sites and keeps the earlier ones.
-            if colony.sites.len() >= usize::from(stage) * 3 {
+            if colony.sites.len() >= 12 + usize::from(stage) * 6 {
                 break;
             }
             let (x, y) = (rolls.range(-0.9, 0.9), rolls.range(-0.9, 0.9));
@@ -685,19 +757,28 @@ impl Colony {
             let n = to_sphere(x, y);
             let mu = n.dot(sun);
             let p = pose.object(n);
-            let dry = globe.spec.land_in_view.is_none() || globe.spec.surface.land(p, lod) > 0.5;
-            if (-0.75..-0.06).contains(&mu) && dry {
+            // On living worlds towns lie on dry land without ice.
+            let surface = &globe.spec.surface;
+            let dry = globe.spec.land_in_view.is_none() || {
+                let ground = surface.material(p, &surface.relief(p, lod), 0.0, lod);
+                surface.land(p, lod) > 0.5 && globe.spec.uninhabitable(&ground) < 0.3
+            };
+            // The middle of the night lies far from the sun. A limit there kept
+            // all towns in a narrow band beside the light.
+            let deepest = if night { -1.0 } else { -0.75 };
+            if mu >= deepest && mu < -0.06 && dry {
                 colony
                     .sites
-                    .push((p, size * (0.7 + 0.12 * f32::from(stage))));
+                    .push((p, size * (0.7 + 0.20 * f32::from(stage))));
             }
         }
         colony
     }
 
-    /// `cover` is the share of the ground that cloud hides. Cloud spreads the
-    /// light of a town into a faint glow and hides its points.
-    fn light(&self, p: Vec3, water: f32, cover: f32, lod: Lod) -> Vec3 {
+    /// `cover` is the share of the ground that cloud hides; it only dims.
+    /// People live along the coast and along the roads between towns.
+    /// `wild` is 1 where nobody can live.
+    fn light(&self, p: Vec3, wild: f32, coast: f32, cover: f32, lod: Lod) -> Vec3 {
         let mut people = 0.0_f32;
         for (site, size) in &self.sites {
             let offset = p - *site;
@@ -709,14 +790,21 @@ impl Colony {
         if people <= 0.0 {
             return Vec3::ZERO;
         }
-        let people = people.min(1.0) * (1.0 - water);
+        let people = people.min(1.0) * (1.0 - wild);
         let warm = Vec3::new(1.0, 0.62, 0.29);
         if self.veiled {
             return warm * (people * people * 0.045);
         }
-        let points = features::towns(p, 0.35 + people * 0.6, self.seed, lod);
+        // Land that nobody wants breaks up the round reach of a settlement.
+        let region = noise::fbm(p, 8.5, 5, 0.58, self.seed ^ 0x51, lod);
+        let used = smoothstep(-0.22, 0.30, region + coast * 0.34 - 0.06);
+        let people = people * used;
+        let roads = noise::ridged(p, 15.0, 3, 0.5, self.seed ^ 0x52, lod);
+        let threads = smoothstep(0.80, 0.97, roads).max(coast * coast * 0.85);
+        let points = features::towns(p, 0.16 + people * 0.40 + threads * 0.44, self.seed, lod);
         let open = 1.0 - cover;
-        warm * (people * (0.10 * (1.0 - cover * 0.7) + points * 1.5 * open * open))
+        let glow = 0.012 + 0.030 * threads + 0.045 * points.min(1.0);
+        warm * (people * (glow + points * 1.5) * open * open)
     }
 }
 
@@ -846,17 +934,20 @@ impl Rolls {
     }
 }
 
+/// The place number `index` of `count` that are spread evenly over the sphere.
+fn point_on_sphere(index: usize, count: usize) -> Vec3 {
+    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
+    let y = 1.0 - 2.0 * (index as f32 + 0.5) / count as f32;
+    let ring = (1.0 - y * y).sqrt();
+    let turn = golden * index as f32;
+    Vec3::new(ring * turn.cos_det(), y, ring * turn.sin_det())
+}
+
 /// The value below which `share` of the sphere lies.
 pub(crate) fn quantile_on_sphere(share: f32, field: impl Fn(Vec3) -> f32) -> f32 {
     const POINTS: usize = 3000;
-    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
     let mut values: Vec<f32> = (0..POINTS)
-        .map(|index| {
-            let y = 1.0 - 2.0 * (index as f32 + 0.5) / POINTS as f32;
-            let ring = (1.0 - y * y).sqrt();
-            let turn = golden * index as f32;
-            field(Vec3::new(ring * turn.cos_det(), y, ring * turn.sin_det()))
-        })
+        .map(|index| field(point_on_sphere(index, POINTS)))
         .collect();
     values.sort_by(f32::total_cmp);
     values[((share.clamp(0.0, 1.0) * POINTS as f32) as usize).min(POINTS - 1)]
