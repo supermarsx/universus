@@ -69,6 +69,11 @@
   "shell.universe_closed.title": "Questo universo è chiuso",
   "shell.universe_closed.text": "In questo universo il gioco è finito. Puoi ancora accedere al tuo account e ai tuoi dati.",
   "shell.notice.dismiss": "Chiudi messaggio",
+  "shell.notice.more": {
+    "one": "{count} altro messaggio",
+    "many": "{count} altri messaggi",
+    "other": "{count} altri messaggi"
+  },
   "shell.view.failed": "Caricamento non riuscito",
   "shell.view.retry": "Riprova",
   "shell.view.changed": "Qualcosa è cambiato mentre compilavi il modulo.",

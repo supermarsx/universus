@@ -110,7 +110,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 /* Two columns that become one. */
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--gap); align-items: start; }
 
-/* Notices stay until somebody closes them. */
+/* Notices: their place is in shell.css. */
 .notice { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .75rem; align-items: start; padding: .6rem .5rem .6rem .85rem; background: var(--raised); border: 1px solid var(--line); border-inline-start: 3px solid var(--tone); border-radius: var(--radius); }
 .notice > .icon { color: var(--tone); margin-block-start: .1rem; }
 .notice strong { display: block; }

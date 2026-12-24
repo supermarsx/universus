@@ -294,12 +294,17 @@ await sleep(2500);
 check('nothing was ordered, and nothing is sent later', builds.length === tried && builds.every(({ isGiven }) => !isGiven) && await queued() === first_queue + 1, builds);
 
 await orderBuilding(60000);
-await sleep(300);
+// The page itself notes when it sends an order and when it is left: that has to be while the order is still repeated.
+await page.js("(()=>{const push=history.pushState;history.pushState=function(...to){window.leftAt??=Date.now();return push.apply(this,to)};const ask=window.fetch;window.sentAt=[];window.fetch=(...to)=>{if(to[1]?.method==='POST'&&String(to[0]).endsWith('/build'))window.sentAt.push(Date.now());return ask(...to)};return 1})()");
 await press(page, '/fleet');
 await page.heading('Fleet');
-const sent = builds.length;
+const leftAt = await page.js('window.leftAt');
+const early = leftAt - builds[0].at;
+check('the page is left while the order is still repeated', early > 0 && early < 3500, early);
 await sleep(3000);
-check('and not from another page', builds.length === sent && sent <= 2, builds);
+const sentAt = await page.js('window.sentAt');
+// The first was sent before the page began to note them.
+check('and not from another page', sentAt.every((at) => at <= leftAt) && builds.length === sentAt.length + 1, { leftAt, sentAt, builds });
 mode.dueFor = 0;
 
 // --- A new version of the site --------------------------------------------------------------------

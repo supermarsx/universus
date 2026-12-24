@@ -112,10 +112,14 @@ export async function browser() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-w5b-'));
   const process_ = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   let port;
-  for (let i = 0; i < 100 && !port; i += 1) {
+  const began = Date.now();
+  while (!port) {
+    if (process_.exitCode !== null) throw Error(`the browser ended at its start with ${process_.exitCode}`);
+    if (Date.now() - began > 60000) { process_.kill(); throw Error('the browser opened no port within a minute'); }
     await sleep(100);
     try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ }
   }
+  if (Date.now() - began > 5000) console.log(`     the browser took ${Date.now() - began} ms to start`);
   const b = {
     tabs: [],
     /** Another tab with the same cookies. */

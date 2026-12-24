@@ -144,13 +144,23 @@ await visit('/research');
 const [stock] = await sql(`SELECT metal, crystal, deuterium FROM planets WHERE id = ${home}`);
 await sql(`UPDATE planets SET metal = 0, crystal = 0, deuterium = 0, last_resource_update = now() WHERE id = ${home}`);
 await sleep(3500);
-await spy.delay(1500);
+// No answer arrives before the press, however long that takes.
+const heardBefore = page.heard;
+const waiting = [];
+page.heard = (method, params) => {
+  if (method === 'Fetch.requestPaused') waiting.push(params.requestId);
+  heardBefore(method, params);
+};
+await page.cdp('Fetch.enable', { patterns: [{ urlPattern: '*/game-api/*' }] });
 const orders = page.requests.length;
 await press(page, '/buildings');
 await page.until("location.pathname==='/buildings'&&!!document.querySelector('[data-view] button')", 5000);
-const order = await page.js(`(()=>{const b=[...document.querySelectorAll('[data-view] .panel button, [data-view] li button')].find(n=>!n.disabled&&!n.matches('[role=tab],[aria-expanded]')&&/\\d/.test(n.closest('li,.panel').textContent));if(!b)return '';b.setAttribute('data-early','');return b.outerHTML.slice(0,200)})()`);
+const order = await page.js(`(()=>{const b=[...document.querySelectorAll('[data-view] [data-build]:not(.secondary)')].find(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true');if(!b)return '';b.setAttribute('data-early','');return b.outerHTML.slice(0,200)})()`);
 await page.click('[data-early]');
-check('a press on old numbers waits', order !== '' && !page.requests.slice(orders).some(({ method }) => method !== 'GET'), order);
+await sleep(300);
+check('a press on old numbers waits', order !== '' && waiting.length > 0 && !page.requests.slice(orders).some(({ method }) => method !== 'GET'), order);
+await page.cdp('Fetch.disable');
+page.heard = heardBefore;
 check('and is not carried out when they were wrong', await page.has('nothing was sent', 15000) && !page.requests.slice(orders).some(({ method }) => method !== 'GET'), page.requests.slice(orders).map(({ method, url }) => `${method} ${url}`));
 await spy.delay(0);
 await sql(`UPDATE planets SET metal = ${stock[0]}, crystal = ${stock[1]}, deuterium = ${stock[2]}, last_resource_update = now() WHERE id = ${home}`);
