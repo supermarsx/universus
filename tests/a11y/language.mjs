@@ -2,6 +2,7 @@
 // admin site. `run.mjs` tells how to start it. SHOTS names a directory for
 // pictures.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { RUN, browser, call, check, register, signIn, sleep, GAME } from '../admin-configuration/driver.mjs';
 import { SIZES, axe, none } from './checks.mjs';
@@ -14,16 +15,47 @@ const summary = '.languages summary';
 const isOpen = "document.querySelector('.languages details').open";
 const at = "document.activeElement?.innerText?.trim()";
 
+/** The longest time from one step to the next. Each step waits 15 seconds for a page at most. */
+const LIMIT = 120000;
+class Stuck extends Error {}
+const step = { name: '', at: 0 };
+const pass = (name) => Object.assign(step, { name, at: Date.now() });
+
 export async function language() {
   const chrome = await browser();
+  const newTab = chrome.tab;
+  // On from the start, so that a page that does not answer can say where it is.
+  chrome.tab = async () => {
+    const tab = await newTab();
+    await tab.cdp('Debugger.enable');
+    return tab;
+  };
   const page = await chrome.tab();
   const scene = async (what, run) => {
     let problem = '';
     page.errors.length = 0;
-    try { await run(); } catch (error) { problem = error.stack; }
+    pass(`the beginning of "${what}"`);
+    let watch;
+    const stuck = new Promise((_, reject) => {
+      watch = setInterval(() => { if (Date.now() - step.at > LIMIT) reject(new Stuck(`no step for ${LIMIT / 1000} s after: ${step.name}`)); }, 500);
+    });
+    try { await Promise.race([run(), stuck]); } catch (error) {
+      problem = error.stack;
+      if (error instanceof Stuck) {
+        const place = fs.mkdtempSync(path.join(process.env.LOGS || os.tmpdir(), 'language-stuck-'));
+        const found = await Promise.all(chrome.tabs.filter((tab) => !tab.isClosed).map((tab, index) => tab.explain(path.join(place, `tab-${index + 1}`))));
+        console.log(`     ${error.message}\n     trace, pictures and open requests: ${place}\n     ${JSON.stringify(found)}`);
+        // The scene is still at it, so the next ones would meet its page.
+        check(`language: ${what}`, false, problem);
+        throw error;
+      }
+    } finally { clearInterval(watch); }
     check(`language: ${what}`, !problem && !page.errors.length, problem || page.errors);
   };
-  const must = (what, holds, detail = '') => { if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`); };
+  const must = (what, holds, detail = '') => {
+    if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`);
+    pass(what);
+  };
   const press = async (tab, key) => {
     if (!KEYS[key]) return tab.key(key);
     for (const type of ['rawKeyDown', 'keyUp']) await tab.cdp('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key] });
@@ -96,6 +128,52 @@ export async function language() {
       must('the place is the same', Math.abs(kept.top - 100) < 4, kept);
       must('the title is new', kept.title !== title, kept);
       must('nothing stays in the browser', kept.store.length === 0, kept);
+    });
+
+    await scene('whoever has begun to use the page is not thrown back', async () => {
+      await page.size(...SIZES.phone);
+      // The fonts come late, and with them the second look for the place.
+      const { identifier } = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(document.fonts,'ready',{get:()=>new Promise((done)=>{setTimeout(done,2500)})})" });
+      const ways = {
+        'the wheel': ['es-ES', () => page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 180, y: 300, deltaX: 0, deltaY: 200 })],
+        // As a search in the page or a screen reader does, without any key.
+        'no event of a hand': ['fr-FR', () => page.js("(scrollTo({top:220,behavior:'instant'}),1)")]
+      };
+      try {
+        for (const [way, [tag, scroll]] of Object.entries(ways)) {
+          await page.go(`${GAME}/register`);
+          await page.js("(scrollTo({top:100,behavior:'instant'}),1)");
+          await page.js(`(document.querySelector('${summary}').click(),document.querySelector('.languages button[lang="${tag}"]').click(),1)`);
+          must(`the page is in ${tag} and at its place`, await page.until(`document.documentElement.lang==='${tag}'&&Math.round(scrollY)===100`, 5000), await page.js('[document.documentElement.lang,scrollY]'));
+          await scroll();
+          must(`the player scrolls on with ${way}`, await page.until('scrollY>150', 1500), await page.js('scrollY'));
+          await sleep(3000);
+          const now = await page.js('scrollY');
+          must(`and stays there, with ${way}`, now > 150, now);
+        }
+        // Nobody touches this one. What grows above moves the page, and that is no player.
+        await page.go(`${GAME}/register`);
+        await page.js("(scrollTo({top:100,behavior:'instant'}),1)");
+        await page.js(`(document.querySelector('${summary}').click(),document.querySelector('.languages button[lang="de-DE"]').click(),1)`);
+        must('the page is in German and at its place', await page.until("document.documentElement.lang==='de-DE'&&Math.round(scrollY)===100", 5000), await page.js('[document.documentElement.lang,scrollY]'));
+        await page.js("(()=>{const more=document.createElement('div');more.style.height='40px';document.querySelector('main').prepend(more);return 1})()");
+        await sleep(3000);
+        must('a page that grows above goes to its place', await page.js('Math.round(scrollY)===100'), await page.js('scrollY'));
+      } finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+      // The same before the page has gone to its place at all: a part of it is still loading.
+      const slow = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "document.addEventListener('readystatechange',()=>{const part=document.createElement('i');part.setAttribute('aria-busy','true');part.id='slow-part';document.body.append(part)},{once:true})" });
+      try {
+        await page.go(`${GAME}/register`);
+        await page.js("(scrollTo({top:100,behavior:'instant'}),1)");
+        await page.js(`(document.querySelector('${summary}').click(),document.querySelector('.languages button[lang="es-ES"]').click(),1)`);
+        must('the page is loading', await page.until("document.documentElement.lang==='es-ES'&&document.readyState==='complete'&&!!document.querySelector('#slow-part')", 5000));
+        await page.js("(scrollTo({top:220,behavior:'instant'}),1)");
+        must('the player is ahead of it', await page.js("scrollY>150&&!!document.querySelector('#slow-part')"), await page.js('scrollY'));
+        await page.js("(document.querySelector('#slow-part').remove(),1)");
+        await sleep(800);
+        const now = await page.js('scrollY');
+        must('and stays where they are', now > 150, now);
+      } finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: slow.identifier }); }
     });
 
     await scene('on a phone it is a sheet for the thumb', async () => {

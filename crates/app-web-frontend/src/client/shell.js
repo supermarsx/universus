@@ -214,7 +214,7 @@
       button.dataset.state = state;
       $('[data-label]', button).textContent = labels[state]();
       const down = state === 'offline' || (state === 'reconnecting' && failures >= 2);
-      if (state === 'live') $$('.notice', $('#notices')).filter((notice) => notice.dataset.notice === 'link').forEach((notice) => notice.remove());
+      if (state === 'live') whenReleased(() => $$('.notice', $('#notices')).filter((notice) => notice.dataset.notice === 'link').forEach((notice) => notice.remove()));
       else if (down && !$('#notices [data-notice="link"]') && !drawLink.told) {
         // Once per outage; the lamp keeps showing the state.
         drawLink.told = true;

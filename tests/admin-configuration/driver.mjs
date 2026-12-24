@@ -117,10 +117,13 @@ export async function browser() {
     try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ }
   }
   const b = {
+    tabs: [],
     /** Another tab with the same cookies. */
     async tab() {
       const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
-      return connect(target.webSocketDebuggerUrl);
+      const page = await connect(target.webSocketDebuggerUrl);
+      b.tabs.push(page);
+      return page;
     },
     async close() {
       process_.kill();
@@ -136,10 +139,27 @@ async function connect(address) {
   await new Promise((resolve) => { socket.onopen = resolve; });
   const waiting = new Map();
   let last = 0;
-  const page = { errors: [], requests: [], statuses: [] };
+  const page = { errors: [], requests: [], statuses: [], isClosed: false };
+  /** The last commands and events, and the requests without an answer yet. */
+  const trace = [];
+  const open = new Map();
+  const note = (...what) => { trace.push([new Date().toISOString().slice(11, 23), ...what]); if (trace.length > 400) trace.shift(); };
+  // Chrome may close a tab without an answer to the last command (2 of 400).
+  socket.onclose = () => {
+    page.isClosed = true;
+    waiting.forEach(({ reject, method }) => reject(Error(`the tab closed before it answered ${method}`)));
+    waiting.clear();
+  };
   socket.onmessage = ({ data }) => {
     const { id, method, params, result, error } = JSON.parse(data);
-    if (id) return waiting.get(id)(result || { error });
+    if (id) {
+      const asked = waiting.get(id);
+      waiting.delete(id);
+      return asked?.resolve(result || { error });
+    }
+    if (method !== 'Debugger.scriptParsed') note('<', method, params.request?.url || params.response?.url || params.frame?.url || params.entry?.text || params.name || params.message || '');
+    if (method === 'Network.requestWillBeSent') open.set(params.requestId, { method: params.request.method, url: params.request.url, since: new Date().toISOString() });
+    if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') open.delete(params.requestId);
     page.heard?.(method, params);
     if (method === 'Runtime.exceptionThrown') page.errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') page.errors.push(params.args.map((arg) => arg.value || arg.description).join(' '));
@@ -149,10 +169,14 @@ async function connect(address) {
     if (method === 'Network.responseReceived') page.statuses.push([params.response.status, new URL(params.response.url).pathname]);
     return undefined;
   };
-  const cdp = page.cdp = (method, params = {}) => new Promise((resolve) => {
+  const cdp = page.cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    if (page.isClosed) return reject(Error(`the tab is closed: ${method}`));
     last += 1;
-    waiting.set(last, resolve);
-    socket.send(JSON.stringify({ id: last, method, params }));
+    // Never what is typed: it may be a password.
+    const what = method === 'Runtime.evaluate' ? params.expression.slice(0, 300) : params.url || params.type || '';
+    note('>', last, method, what);
+    waiting.set(last, { resolve, reject, method, what, since: new Date().toISOString() });
+    return socket.send(JSON.stringify({ id: last, method, params }));
   });
   for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${domain}.enable`);
   const js = page.js = async (expression) => {
@@ -262,6 +286,26 @@ async function connect(address) {
     await js("(document.querySelector('[data-test-target]')?.removeAttribute('data-test-target'),1)");
   };
   page.has = (text, ms) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, ms);
+  /** What the tab is doing, for a step that does not end. The page itself may not answer any more. */
+  page.explain = async (file) => {
+    const soon = (work) => Promise.race([work, sleep(5000).then(() => 'no answer in 5 s')]).catch(String);
+    const [unanswered, requests, before] = [[...waiting.values()].map(({ method, what, since }) => ({ method, what, since })), [...open.values()], [...trace]];
+    const found = { isClosed: page.isClosed, unanswered, requests, answers: await soon(js("[location.href,document.readyState,document.visibilityState,[...document.querySelectorAll('[aria-busy=true]')].map(n=>n.outerHTML.slice(0,200))]")) };
+    // Where its script is, if one does not come to an end. Chrome stops a busy
+    // page only if `Debugger.enable` was sent before.
+    let paused;
+    const heard = page.heard;
+    page.heard = (method, params) => { heard?.(method, params); if (method === 'Debugger.paused') paused = params.callFrames.map(({ functionName, url, location }) => `${functionName} ${url}:${location.lineNumber + 1}`); };
+    const stopped = await soon(cdp('Debugger.pause'));
+    await sleep(1000);
+    found.script = paused || (stopped === 'no answer in 5 s' || stopped.error ? `not known: ${JSON.stringify(stopped)}` : 'none is running');
+    if (paused) await soon(cdp('Debugger.resume'));
+    page.heard = heard;
+    const picture = await soon(cdp('Page.captureScreenshot', { format: 'png' }));
+    if (picture.data) fs.writeFileSync(`${file}.png`, Buffer.from(picture.data, 'base64'));
+    fs.writeFileSync(`${file}.json`, JSON.stringify({ ...found, picture: picture.data ? 'saved' : picture, trace: before }, null, 1));
+    return { unanswered, requests, answers: found.answers, script: found.script };
+  };
   // Chrome may end the connection before it answers.
   page.close = () => cdp('Page.close').catch(() => {});
   await page.size(1440, 900);

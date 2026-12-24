@@ -76,7 +76,7 @@
     }
 
     /** Runs once every part of the page has its contents, unless the player has begun to use the page. */
-    function whenLoaded(run) {
+    function whenLoaded(run, giveUp) {
       // A view that has not begun yet still has the sign of loading from the server.
       const isBusy = () => $('[aria-busy="true"], [data-view] > .loading-state');
       if (!isBusy()) return run();
@@ -93,7 +93,7 @@
         window.clearTimeout(rest);
         if (!isBusy()) rest = window.setTimeout(() => { stop(); run(); }, 120);
       });
-      const timer = window.setTimeout(stop, 20000);
+      const timer = window.setTimeout(() => { stop(); giveUp(); }, 20000);
       observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['aria-busy'] });
       begun.forEach((name) => document.addEventListener(name, stop, true));
     }
@@ -112,18 +112,22 @@
         window.sessionStorage.removeItem(KEPT);
       } catch (_) { /* Nothing to go on with. */ }
       if (!kept || kept.path !== window.location.pathname || kept.mark !== meta('session-mark') || serverNow() - kept.at > FRESH) return;
-      const goToPlace = () => window.scrollTo({ top: kept.end ? document.documentElement.scrollHeight : kept.top, behavior: 'instant' });
+      const place = holdPlace();
+      const goToPlace = () => place.goTo(kept.end ? document.documentElement.scrollHeight : kept.top);
       whenLoaded(async () => {
         kept.fields.forEach(({ selector, index, value, checked }) => {
           const field = $$(selector)[index];
           if (field && mayKeep(field)) fillAgain(field, { value, checked });
         });
+        if (place.isLeft(kept.top)) return place.stop();
         goToPlace();
         await settled();
+        if (place.isLeft()) return place.stop();
         goToPlace();
+        place.stop();
         // Not earlier: the footer is out of sight until the page has its contents.
         if (kept.focus && document.activeElement === document.body) $('.languages summary')?.focus({ preventScroll: true });
-      });
+      }, place.stop);
     }
 
     function start() {
