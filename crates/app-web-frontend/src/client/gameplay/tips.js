@@ -73,6 +73,16 @@
     }
     return { icon: symbol, title, rows, note: paid?.why ? noWaitText(paid) : paid?.seconds ? t('forecast.current_rate') : '' };
   });
+  /** The marks of `forecast.js`, which know what they say now. */
+  registerTip('wait', (_, mark) => {
+    const line = mark.closest('[data-wait]');
+    // Both at once, so that they never differ by a second.
+    drawWait(line);
+    const shown = waits.get(line);
+    return shown ? waitCard(shown) : null;
+  });
+  registerTip('storage', (_, mark) => storageCard(mark.closest('[data-storage]')));
+
   const orderTip = (order) => tipLive('order', JSON.stringify(order));
 
   /** A place by its three numbers. */

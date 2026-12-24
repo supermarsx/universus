@@ -96,6 +96,7 @@ fn body() -> String {
         "energy",
         "darkMatter",
         "clock",
+        "wait",
         "check",
         "warning",
         "info",
