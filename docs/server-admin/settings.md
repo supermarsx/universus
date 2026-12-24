@@ -230,6 +230,10 @@ See [Assistants](../assistants.md).
 
 ## Anti-cheat
 
+What counts as suspicious is not set here but on the page "Cheating rules" of the admin site.
+
+> The values that come with the game are in this public source, so anybody can read them. Set your own before real players come, and do not publish them.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `ANTICHEAT_INTERVAL_SECS` | `300` | Rest between two rounds of the rules |

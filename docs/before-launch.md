@@ -15,6 +15,7 @@ The going-live list: what only the owner can supply or decide. The game runs wit
 | A copy of the backups on another machine | outside the server | A fire or a thief takes the game and its backups |
 | First superadmin, and a second one | [First administrator](server-admin/install.md#first-administrator) | No admin site. Appeals, requests of assistants for staff and some privacy decisions need two people |
 | Address where players report a barrier, and somebody who reads it | `ACCESSIBILITY_EMAIL` | No page offers to report one (A11-019), and the site says so in its log |
+| Your own values for the checks against cheating and for the limits of staff | Admin site, "Cheating rules" and "Security" | The defaults count. This source is public, so anybody can read them and stay just below |
 | Where alerts go, and something outside that asks for `/ready` | `ALERT_WEBHOOK_URL` or `ALERT_EMAIL_TO`; see [Watching](server-admin/monitoring.md) | Alerts are shown only on the server |
 
 ## Decisions
