@@ -1,6 +1,6 @@
 # Backups
 
-How to make the keys and switch backups on is step 4 of [Installing](install.md#step-by-step). The settings are in [Settings](settings.md#backups).
+With `./universus deploy` backups are on from the start, and their keys are made. Step by step, that is step 4 of [Installing](install.md#step-by-step). The settings are in [Settings](settings.md#backups).
 
 ## What is stored
 
@@ -23,20 +23,28 @@ Everything is encrypted before it is written. After `BACKUP_KEEP_DAYS` days (30)
 
 ## Is all well?
 
-This says so, or what is wrong, and ends with 1 then:
+This says so, or what is wrong, and ends with 7 then:
+
+```bash
+./universus backup check
+```
+
+Installed step by step, this does the same and ends with 1:
 
 ```bash
 docker compose exec backup /opt/universus/database/scripts/backup/check.sh
 ```
+
+`./universus backup list` shows the backups with their time and size, and `./universus backup now` makes a whole one at once, for example before a risky change.
 
 The container is `unhealthy` in the same cases. With `--profile monitoring`, Prometheus collects the same as metrics, and `observability-service/backup-alerts.yml` has the alerts:
 
 | Alert | What to do |
 | --- | --- |
 | `BackupsAreOff` | set `BACKUP_ENCRYPTION_RECIPIENT` |
-| `BackupServiceDown` | `docker compose up -d backup`, then its log |
+| `BackupServiceDown` | `./universus start backup` or `docker compose up -d backup`, then its log |
 | `BackupMissingOrOld`, `BackupFailed` | the log of `backup`; usually the disk is full. It tries again every ten minutes |
-| `BackupDoesNotRestore`, `BackupNotTried` | the newest backup is not to be relied on. See `/backup/status/<server>.verify.log`; a new copy: `docker compose exec backup sh -c 'echo 0 > /backup/status/main.success'` |
+| `BackupDoesNotRestore`, `BackupNotTried` | the newest backup is not to be relied on. See `/backup/status/<server>.verify.log`; a new copy: `./universus backup now`, or `docker compose exec backup sh -c 'echo 0 > /backup/status/main.success'` |
 | `ArchiveBehind` | the log of the database names the reason. PostgreSQL keeps the changes until they can be stored, so its disk fills up |
 | `BackupCannotReachDatabase` | the database is down, or `docker compose up database-migrate` has to set the password again |
 | `ErasureListNotStored` | the log of `backup`. Do not restore before it is in order |
@@ -45,7 +53,27 @@ The container is `unhealthy` in the same cases. With `--profile monitoring`, Pro
 
 For a lost machine, a broken database, or a mistake that has to be undone. You need `.env`, the directory with the backups, and `backup-key.txt`.
 
-On a new machine, first get the source and put your old `.env` and `secrets/` there instead of making new ones. Put the backups at `BACKUP_LOCATION`, and run `docker compose build`.
+On a new machine, first get the source and put your old `.env` and `secrets/` there instead of making new ones, and `.deploy.local/deploy.env` if you installed with the command. Put the backups at `BACKUP_LOCATION`, and run `./universus compose build` or `docker compose build`.
+
+### With the command
+
+```bash
+./universus backup restore --identity backup-key.txt
+```
+
+This says what will be lost and asks before it begins. Then it stops the game, does the three steps below, and starts the game again. `--to 2026-12-22T18:30:00Z` names a moment, always in UTC; without it the newest one counts. If something has to be solved by you first, it says what, and the game stays closed. Solve it and go on:
+
+```bash
+./universus backup restore --continue
+```
+
+Then read [what is left for you](#what-is-left-for-you), and take the private key off the machine again. `./universus backup clean` deletes the databases from before the restore. Do it when you are sure, and within 30 days: erased people may be in them.
+
+`--only shard-2` is the same as below. `--lost-until` and `--without-lost` are options of the script only; use the steps below for them, with `./universus with ...` in front.
+
+> The command calls the script below. The script was tried in whole drills; `backup restore` itself was not yet, so practise it before you need it.
+
+### Step by step
 
 ```bash
 sh scripts/backup/recover.sh restore --to newest --identity backup-key.txt

@@ -11,10 +11,61 @@ You build the images yourself; there are none to download. That takes many minut
 
 ## Two ways
 
-| Your server | Way |
+| Way | For whom |
 | --- | --- |
-| The proxy runs in a container, perhaps next to other apps | One script does everything: [Behind a reverse proxy](../../deploy/behind-proxy/README.md). Come back here for [the first administrator](#first-administrator) |
-| Anything else | Step by step, below |
+| [With the command `universus`](#with-the-command) | Nearly everybody. It makes the keys, builds, starts and checks, and later it updates and goes back |
+| [Step by step](#step-by-step) with `docker compose` | If you want to do each step yourself, or have Compose files of your own |
+
+## With the command
+
+1. **Get the source**, and enter its directory.
+
+2. **Answer the questions**, and look at what the command wrote to `.deploy.local/deploy.env`:
+
+   ```bash
+   ./universus init
+   ```
+
+   It first asks for a name of the installation, and then where players come in:
+
+   | Answer | For |
+   | --- | --- |
+   | `proxy` | A reverse proxy in a container, perhaps next to other apps; see also [Behind a reverse proxy](../../deploy/behind-proxy/README.md) |
+   | `ports` | A reverse proxy on the machine itself |
+   | `local` | A trial on your own computer, without TLS |
+
+3. **Install:**
+
+   ```bash
+   ./universus deploy
+   ```
+
+   This makes `.env` and `secrets/`, with the keys of the backups, and compiles for many minutes. It ends when every service is healthy, and says where your proxy has to forward to.
+
+4. **Move `secrets/backup-key.txt` to two safe places** away from this server, each with a copy of `.env` and of `.deploy.local/deploy.env`. Without the key no backup can be opened. `secrets/backup-check-key.txt` stays; step 4 [below](#step-by-step) says what it is for.
+
+5. **Set up the [reverse proxy](reverse-proxy.md).**
+
+6. **Set the rest**: mail, the terms, the place of the backups, and the address of the admin site if it gets a public one. The table in step 3 [below](#step-by-step) names these settings. The first four lines of it are done already. `config set` asks for the value and writes it to `.env`; `start` starts anew what the setting changes:
+
+   ```bash
+   ./universus config set EMAIL_PROVIDER_URL
+   ./universus config check
+   ./universus start
+   ```
+
+   The address of the site is not in `.env` but in `.deploy.local/deploy.env`, as `SITE_URL`; after a change there, run `./universus deploy`. Without `BACKUP_LOCATION` the backups are on the same disk as the game. The directory it names must belong to the user of the database; the line for that is in step 4 [below](#step-by-step).
+
+7. **Check:**
+
+   ```bash
+   ./universus doctor
+   ./universus backup check
+   ```
+
+   `doctor` looks at the machine, the network, the site and the services, and names a cure for each fault.
+
+Then go on with the [first administrator](#first-administrator).
 
 ## Step by step
 
@@ -91,16 +142,25 @@ Then keep a copy of `.env` in the same safe places as `backup-key.txt`, now and 
 2. Create the first superadmin on the server. This prints a code that works once, for one hour:
 
    ```bash
-   docker compose exec rust-admin-api service staff superadmin <username>
+   ./universus staff first NAME
    ```
 
-3. Show the address of the admin site, which is secret and appears nowhere else:
+3. Show the way to the admin site. Its address is secret and appears nowhere else:
 
    ```bash
-   docker compose exec rust-admin-api service staff address
+   ./universus staff open
    ```
 
-4. Open it, and sign in with the email and password of that player. The site asks for the rest in turn: it turns on two-step sign-in with your authenticator app, shows recovery codes to keep, and asks for the code from step 2.
+   If the site has no public address, this names the tunnel to make on your own computer; see [Staff](staff.md#from-your-own-computer).
+
+4. Open the link, and sign in with the email and password of that player. The site asks for the rest in turn: it turns on two-step sign-in with your authenticator app, shows recovery codes to keep, and asks for the code from step 2.
+
+Installed step by step? Then the commands for 2 and 3 are:
+
+```bash
+docker compose exec rust-admin-api service staff superadmin <username>
+docker compose exec rust-admin-api service staff address
+```
 
 An account without a password, made through Google or another provider, needs one first: use "Forgot password" in the game.
 
@@ -115,7 +175,13 @@ A new database already has one, "Universus Prime", open for registration. Rename
 For a trial only. A new player can play, but not trade, buy, write messages, chat or join attacks, and is locked out after 7 days. Confirm the address of a tester by hand:
 
 ```bash
-docker compose exec database psql -U postgres universus_rpg -c "UPDATE users SET email_verified = true WHERE username = '<username>'"
+./universus player verify-email NAME
+```
+
+Installed step by step:
+
+```bash
+docker compose exec rust-admin-api service player verify-email <username> --json
 ```
 
 ## Services without containers

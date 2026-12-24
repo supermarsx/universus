@@ -2,7 +2,44 @@
 
 The game is away for some minutes. Old and new versions must never run side by side.
 
-If you installed with `scripts/deploy/deploy.sh`: `git pull --ff-only`, read the notes below, and `bash scripts/deploy/deploy.sh deploy`, which does steps 3 and 4.
+## With the command
+
+1. Get the notes of the new version without installing it, and read [what is new](#what-is-new) there. `.env.example` of the new version explains new settings:
+
+   ```bash
+   git fetch
+   git show "@{upstream}:docs/server-admin/upgrade.md"
+   ```
+
+2. Look at what would happen, then do it:
+
+   ```bash
+   ./universus update --dry-run
+   ./universus update
+   ```
+
+   It builds the new version while the old one runs. Then the site closes, and players see a page that says that the game comes back. The database is stored and changed, and the site opens when everything is healthy. `--to VERSION` names a tag or commit instead of the newest.
+
+3. Look at `./universus status`, at the overview of the admin site, and at one of your own planets.
+
+If you changed files of the checkout, it stops before anything is touched. If the new version does not start, code, images and database go back by themselves, and the exit code is 8; the site was closed all the time, so nothing is lost. If a run was interrupted, `./universus status` says so: `./universus deploy` goes on, `./universus rollback` goes back.
+
+`./universus deploy` installs the version that is checked out, if you get it with git yourself.
+
+### How long it takes
+
+One update of a small test installation with 8 processors, from a version that still had Redis and RabbitMQ:
+
+| | In all | Site closed |
+| --- | --- | --- |
+| Update, with `./universus deploy` | 20 min 44 s, about 19 minutes of it building | 83 s |
+| Way back with the database, with `./universus rollback` | 3 min 27 s, nothing is built | 185 s |
+
+A large database takes longer. In the first 25 of the 83 seconds players got an error of the proxy instead of the page; that happens only in the one update that replaces these two.
+
+> Not tried yet: this one update with [TLS inside the installation](keys.md#tls-inside-the-installation) switched on, and with usage events still waiting in RabbitMQ. Try it with a copy first if you have either.
+
+## Step by step
 
 1. Read [what is new](#what-is-new), and compare your `.env` with the new `.env.example`. Compose names a required setting that is missing, and does not start.
 2. Remember the version you have, with `git rev-parse HEAD`, and get the new one.
@@ -26,6 +63,28 @@ If you installed with `scripts/deploy/deploy.sh`: `git pull --ff-only`, read the
 With two containers of every service, a version whose database steps only add something can be put in place without a pause; see [A new version without a pause](../../load-balancer-traefik/README.md#a-new-version-without-a-pause).
 
 ## Going back
+
+With the command, look first and then go back:
+
+```bash
+./universus rollback --dry-run
+./universus rollback
+```
+
+If the update did not change the database, nothing is lost. If it did, the version before cannot work with it, so the command stops with exit code 3 and says so. This also puts the database from before the update back:
+
+```bash
+./universus rollback --with-database
+```
+
+**What players did since the update is lost then, and who signed up since has to sign up again.** The report names them under `todo`. Payments, erased accounts and changes of security are carried over.
+
+- The version before must be known. If it was installed without this command, as before the one update that replaces Redis and RabbitMQ, `rollback` stops and names the one that was probably there. Confirm it with `./universus rollback --with-database --version COMMIT`.
+- The dump is opened with the check key that lies on the server. Without one, bring your private key and add `--identity backup-key.txt`.
+- For an older state, [restore a backup](backups.md#restoring).
+- The database as the update left it is kept. Delete it with `./universus backup clean` when you are sure, and within 30 days, because erased people may be in it.
+
+### Going back step by step
 
 If a step fails, the steps before it stay. The earlier version may not work with them, so the dump from before the upgrade goes back in place:
 
@@ -57,7 +116,7 @@ Practise on a copy of the database first.
 
 **Before**
 
-1. **Make a backup by hand**, and keep the old `.env`:
+1. **Make a backup by hand**, and keep the old `.env`. If you installed with `deploy.sh`, begin the line with `bash scripts/deploy/deploy.sh compose` instead of `docker compose`, because the old version does not have `./universus`:
 
    ```bash
    docker compose exec database pg_dump -Fc -U postgres universus_rpg > before.dump
@@ -81,7 +140,7 @@ Practise on a copy of the database first.
 
 **After**
 
-1. **Administrators.** The old mark for administrators opens nothing any more. Those who had it hold a role now, but each needs a second factor and a code that approves it: `docker compose exec rust-admin-api service staff code <username>`. Without any, make the [first administrator](install.md#first-administrator).
+1. **Administrators.** The old mark for administrators opens nothing any more. Those who had it hold a role now, but each needs a second factor and a code that approves it: `./universus staff code NAME`, or `docker compose exec rust-admin-api service staff code <username>`. Without any, make the [first administrator](install.md#first-administrator).
 2. **The admin site moved** to a secret address; see [Staff](staff.md#where-the-admin-site-is). The old pages below the player site are gone.
 3. **Mail and SMS.** Passwords of providers that were stored in the database were erased. Put them into `.env`, and change them at the provider, because the history of the settings held them too.
 4. **Payments.** The test provider is gone. Configure [another](providers.md#payments), or nothing is for sale.
