@@ -7,15 +7,21 @@ Passwords, keys and tokens are in `.env` and `secrets/`. Keep the copy of `.env`
 The tokens of the workers end after 90 days.
 
 ```bash
+./universus keys renew
+```
+
+It makes new ones and starts the services that use them anew. After 60 days, `./universus deploy` reminds you. Installed step by step:
+
+```bash
 docker run --rm -v "$PWD:/out" universus-local-env renew
 docker compose up -d --force-recreate --wait
 ```
 
-With `deploy.sh`: `bash scripts/deploy/deploy.sh deploy --renew-tokens`.
-
 ## Replacing
 
-Change the setting in `.env`, then do what is in the table. `up` means `docker compose up -d --wait`; the game is away for about a minute. If it names a service as unhealthy that only waited for another one, repeat it once.
+Change the setting in `.env`, then do what is in the table. `./universus config set NAME` does the first: here `NAME` is the setting, and it asks for the value without showing it, or reads it with `--from-file FILE`. `./universus config show` lists the settings, and no secret.
+
+`up` means `./universus start` or `docker compose up -d --wait`; the game is away for about a minute. If it names a service as unhealthy that only waited for another one, repeat it once.
 
 | Setting | How, and what it does |
 | --- | --- |
@@ -36,13 +42,13 @@ Change the setting in `.env`, then do what is in the table. `up` means `docker c
 | Keys of payment gateways, mail, SMS, sign-in providers | Make the new one there, change `.env`, `up`, then delete the old one there. `STRIPE_WEBHOOK_SECRETS`, `PAYPAL_WEBHOOK_IDS` and `ADYEN_HMAC_KEYS` take several values, so the old and the new one can both count for a while |
 | `BACKUP_ENCRYPTION_RECIPIENT` | Make new keys as in [Installing](install.md#step-by-step), change `.env`, `up`. Keep the old private key as long as backups made with it exist (30 days). If the old key is known to somebody, delete the old backups once a new one is made |
 | Certificates inside the installation | See [TLS](#tls-inside-the-installation) |
-| Address of the admin site | `docker compose exec rust-admin-api service staff rotate-address` |
+| Address of the admin site | `./universus staff rotate-address`, or `docker compose exec rust-admin-api service staff rotate-address` |
 
 If somebody may have read the whole `.env`, stop the game, replace all of them, and then the password of the database owner.
 
 ### Password of the database owner
 
-PostgreSQL reads `POSTGRES_PASSWORD` only when a database is created. Change it in `.env`, and in `SHARD_OWNER_DATABASES` if you use that, then:
+PostgreSQL reads `POSTGRES_PASSWORD` only when a database is created, so `config set` refuses this one. Change it in `.env` with an editor, and in `SHARD_OWNER_DATABASES` if you use that, then:
 
 ```bash
 docker compose up -d --no-deps --wait database
@@ -50,11 +56,11 @@ docker compose exec database sh -c 'echo "ALTER ROLE CURRENT_USER PASSWORD :'"'p
 docker compose up -d --wait
 ```
 
-Do the first two for `database-shard-2` as well, if you have one.
+Do the first two for `database-shard-2` as well, if you have one. If you installed with the command, write `./universus compose ...` instead of `docker compose ...` in each line.
 
 ### Signing key
 
-1. `docker run --rm --entrypoint auth-keygen universus-local-env 2027-01` prints a new pair, named after the month.
+1. `docker run --rm --entrypoint auth-keygen universus-local-env 2027-01` prints a new pair, named after the month. If you installed with the command, the image is `<PROJECT>-local-env`, with `PROJECT` from `.deploy.local/deploy.env`.
 2. In `.env`, put the new public key behind the old one: `AUTH_JWT_VERIFICATION_KEYS=<old entry>,2027-01:<public key>`, and `up`.
 3. Set `AUTH_JWT_SIGNING_KEY_ID` and `AUTH_JWT_PRIVATE_KEY_BASE64` to the new values, and [renew the worker tokens](#every-two-months).
 4. After 30 days, when no token of the old key is left, remove its entry, and `up`. If the old key is known to somebody, do this at once; everybody has to sign in again.
