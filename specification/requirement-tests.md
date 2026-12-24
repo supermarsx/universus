@@ -792,7 +792,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-002 | `db/monitoring::ops_002_an_old_schema_and_a_stopped_database_are_not_ready` |
 | OPS-003 | `db/monitoring::ops_003_figures_count_what_is_late_and_stop_when_it_is_done`, `crates/app-api-gateway/tests/routes.rs::ops_003_the_public_port_shows_no_metrics` |
 | OPS-004 | `observability-service/tests/alerts.test.yml` (part: not the alerts for backups) |
-| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` |
+| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` (part: only the API gateway names the universe of a request) |
 | OPS-006 | By hand: CI only checks that Compose accepts the files |
 | OPS-007 | By hand: `scripts/deploy/staging.ps1` upgrades a filled database |
 | OPS-008 | By hand: `scripts/deploy/staging.ps1` returns to the former images |
@@ -801,7 +801,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-011 | `site/i18n::translations_match_the_english_texts` (part), `tests/a11y/walk.mjs` (part: its job has not run in CI yet) |
 | OPS-012 | By hand: the scripts were read; those below `scripts/test` have tests |
 | OPS-013 | `crates/platform-tls/tests/checks.rs::postgres_talks_only_to_the_right_server`, `scripts/test/tls-stack.sh` |
-| OPS-014 | Open: the load run does not exist yet |
+| OPS-014 | Open: `tests/load` exists, but no run has been accepted yet |
 | BKP-001 | By hand: `database/scripts/backup/verify.sh` restores the newest backup and compares it |
 | BKP-002 | By hand: `scripts/backup/recover.sh` was used in a drill; no test repeats it |
 | BKP-003 | By hand: `database/scripts/backup/check.sh` and its alerts were read |
@@ -817,4 +817,4 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | TST-004 | By hand: a rule for those who write tests |
 | TST-005 | By hand: a rule for those who write tests |
 | TST-006 | By hand: the scripts were read; those below `scripts/test` have tests |
-| TST-007 | Open: the final journey does not exist yet |
+| TST-007 | Open: `tests/e2e` exists, but has not passed twice in a row yet |

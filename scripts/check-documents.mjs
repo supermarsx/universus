@@ -1,7 +1,8 @@
 // Fails when a document names something that is not there: a file, a heading, a
 // Compose service or profile, a crate, a test, a setting or a route. Also when a
 // requirement has no line in specification/requirement-tests.md, or that line names
-// a test that does not exist.
+// a test that does not exist. And when the tables of docs/server-admin/settings.md
+// differ from the settings that the Compose files and the programs read.
 //
 //   node scripts/check-documents.mjs             every document
 //   node scripts/check-documents.mjs docs a.md   only those below these paths
@@ -21,18 +22,6 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-/** Notes of the owner about earlier plans. Like historical documents, until the owner
- *  decides what becomes of them. Do not add documents that describe the program. */
-const NOTES = new Set([
-  'TODO.md',
-  'crates/platform-consensus/TODO.md',
-  'crates/platform-tenancy/TODO.md',
-  'docs/consensus-tests.md',
-  'docs/spec-gap-analysis.md',
-  'docs/tenant-routing.md',
-  'docs/worker-runtime-tests.md',
-]);
 
 /** They look like settings. */
 const SQL_WORDS = new Set(['CURRENT_USER', 'SESSION_USER', 'CURRENT_TIMESTAMP']);
@@ -129,7 +118,7 @@ export function judge(file, text, known) {
   const wrong = [];
   const say = (line, what) => wrong.push(`${file}:${line}: ${what}`);
   const folder = path.posix.dirname(file);
-  const historical = /^> \*\*Historical/.test(text) || NOTES.has(file);
+  const historical = /^> \*\*Historical/.test(text);
 
   text.split(/\r?\n/).forEach((content, index) => {
     const plain = content.replace(/(`+)(.+?)\1(?!`)/g, '');
@@ -238,6 +227,99 @@ export function missingTests(table, known) {
   return wrong;
 }
 
+/** The document that explains every setting, and the heading that begins its last part. */
+const SETTINGS = 'docs/server-admin/settings.md';
+const NOT_PASSED_ON = 'Not passed on by Compose';
+
+/** What the tables of the settings chapter say: name -> { line, value, passed }. `value` is
+ *  the default as Compose writes it, or `undefined` for "required". */
+export function settingsTable(text) {
+  const table = new Map();
+  let passed = true;
+  text.split(/\r?\n/).forEach((content, index) => {
+    if (content === `## ${NOT_PASSED_ON}`) passed = false;
+    const [, names, value] = content.match(/^\| (`[A-Z].*?`) \| (.*?) \| .+ \|$/) ?? [];
+    if (!names) return;
+    const codes = [...value.matchAll(/`([^`]*)`/g)].map((code) => code[1]);
+    [...names.matchAll(/`([A-Z][A-Z0-9_]*)`/g)].forEach(([, name], at) => {
+      const own = value === 'required' ? undefined : (codes[at] ?? codes[0] ?? '');
+      table.set(name, { line: index + 1, value: own, passed, twice: table.has(name) });
+    });
+  });
+  return table;
+}
+
+/** What Compose files take from .env: name -> set of defaults, `undefined` for "required".
+ *  A plain `${NAME}` says nothing about the default. */
+export function composeSettings(texts) {
+  const found = new Map();
+  const variable = /(?<!\$)\$\{([A-Z][A-Z0-9_]*)(?::?([-?])((?:[^{}]|\$\{[^{}]*\})*))?\}/g;
+  const take = (text) => {
+    for (const [, name, kind, rest] of text.matchAll(variable)) {
+      if (!found.has(name)) found.set(name, new Set());
+      if (kind === '?') found.get(name).add(undefined);
+      if (kind === '-') {
+        take(rest);
+        found.get(name).add(rest.replace(variable, (_, __, ___, inner) => inner ?? ''));
+      }
+    }
+  };
+  texts.forEach(take);
+  return found;
+}
+
+/** Names that a program asks its environment for. These calls take other words. */
+const NO_SETTINGS = new Set(['refused', 'Some', 'Ok', 'Err', 'format', 'env']);
+export function programSettings(source) {
+  const body = source.replaceAll('\r', '').replace(/\n#\[cfg\(test\)\]\nmod \w+ \{[\s\S]*$/, '');
+  const word = '"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"';
+  const names = new Set();
+  for (const [, call, name] of body.matchAll(new RegExp(`(\\w+)!?\\(\\s*(?:&?\\w+,\\s*)?${word}`, 'g'))) {
+    if (!NO_SETTINGS.has(call)) names.add(name);
+  }
+  for (const [, name] of body.matchAll(new RegExp(`(?:const \\w+: &(?:'static )?str =|interval_env:)\\s*${word}`, 'g'))) {
+    names.add(name);
+  }
+  return names;
+}
+
+/** Compares the settings chapter with what is really read, in both directions.
+ *  `asked` are names that programs ask for, `written` all names in their code. */
+export function judgeSettings(text, { compose, asked, written, example }) {
+  const table = settingsTable(text);
+  const wrong = [];
+  const show = (value) => (value === undefined ? 'required' : value === '' ? 'empty' : value);
+  for (const [name, { line, value, passed, twice }] of table) {
+    const say = (what) => wrong.push(`${SETTINGS}:${line}: ${name} ${what}`);
+    if (twice) say('is there twice');
+    if (passed && !compose.has(name)) say('is not read by any Compose file');
+    if (!passed && compose.has(name)) say(`is read by Compose and belongs above "${NOT_PASSED_ON}"`);
+    if (!passed && !written.has(name)) say('is not read by any program');
+    const real = passed && compose.has(name) ? [...compose.get(name)] : [];
+    if (real.length && !real.includes(value)) say(`has the default ${show(real[0])}, not ${show(value)}`);
+  }
+  // Some programs put a name together: OAUTH_GOOGLE_ and CLIENT_ID.
+  const covered = (name) => table.has(name) || [...table.keys()].some((one) => one.endsWith(`_${name}`));
+  for (const name of compose.keys()) if (!table.has(name)) wrong.push(`${SETTINGS}: ${name} of the Compose files is missing`);
+  for (const name of asked) if (!covered(name)) wrong.push(`${SETTINGS}: ${name}, which a program reads, is missing`);
+  for (const name of example) if (!table.has(name)) wrong.push(`${SETTINGS}: ${name} of .env.example is missing`);
+  return wrong;
+}
+
+function settingsOf(known) {
+  const compose = known.files.filter((name) => /^docker-compose.*\.yml$/.test(name)).map(known.textOf);
+  const asked = new Set();
+  const written = new Set();
+  for (const file of known.files) {
+    if (!/^crates\/(?!platform-testkit\/)[\w-]+\/src\/.*\.rs$/.test(file)) continue;
+    const text = known.textOf(file);
+    for (const [, name] of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g)) written.add(name);
+    if (!/(^|\/)(tests?|fake)(\/|\.rs$)|_tests?\.rs$/.test(file)) for (const name of programSettings(text)) asked.add(name);
+  }
+  const example = new Set([...known.textOf('.env.example').matchAll(/^#? ?([A-Z][A-Z0-9_]+)=/gm)].map((one) => one[1]));
+  return { compose: composeSettings(compose), asked, written, example };
+}
+
 function repository() {
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], {
     cwd: root,
@@ -315,6 +397,7 @@ function main(only) {
     }
     wrong.push(...untested(requirements, known.textOf(table)), ...missingTests(known.textOf(table), known));
   }
+  if (documents.includes(SETTINGS)) wrong.push(...judgeSettings(known.textOf(SETTINGS), settingsOf(known)));
   for (const line of wrong) console.error(line);
   console.log(`${documents.length} documents, ${wrong.length} problems`);
   process.exitCode = wrong.length ? 1 : 0;

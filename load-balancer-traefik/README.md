@@ -20,8 +20,8 @@ What it does:
 - A browser stays with one container of the site by a cookie, because that container
   renews its session.
 
-PostgreSQL, Redis and RabbitMQ stay single: this is about the services, not about the
-loss of the machine. For that see "Backups" in `docs/DEPLOYMENT.md`.
+PostgreSQL, the cache and the message broker stay single: this is about the services,
+not about the loss of the machine. For that see [Backups](../docs/server-admin/backups.md).
 
 ## A domain of its own, with HTTPS
 
@@ -47,6 +47,10 @@ pwsh scripts/deploy/staging.ps1
 
 It builds the images, runs the database steps and replaces one container after the
 other. If a new one does not become ready it stops, and the old ones go on.
+
+Old and new run side by side for a moment, so use it only for a version whose database
+steps suit the old one too: they only add something. Otherwise
+[upgrade with a pause](../docs/server-admin/upgrade.md).
 
 ## Files
 

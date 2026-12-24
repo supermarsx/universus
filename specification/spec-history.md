@@ -10,7 +10,7 @@ Later the Node.js services were removed and Rust services took over their routes
 
 On 2026-12-23 the last remains of these times were deleted: the idle engine services, the crates for other databases, for the old HTTP interface, for messages over gRPC and for a cache nobody used, two crates of rules that repeated others, the old benchmark, the settings files of the database adapters, and the scripts and guides of the Node.js backend, among them those that compared the two backends. The git history has all of them.
 
-These files are from that period and are kept as history: [contract-diff-harness.md](contract-diff-harness.md), [rust-final-cutover-checklist.md](rust-final-cutover-checklist.md), [backend-core-napi-retirement.md](backend-core-napi-retirement.md), and the [validation reports](validation-reports/README.md). The reports are not reliable evidence.
+On 2026-12-24 the last notes about the move followed: the plans, the list of gaps of March 2026, the checklists of the change to Rust, the to-do files, and the first drafts of the planet pictures. The [validation reports](validation-reports/README.md) of that period are kept as history. They are not reliable evidence.
 
 `spec-main.pdf` is superseded by [spec.md](spec.md). The file itself is unaltered.
 

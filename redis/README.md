@@ -9,7 +9,7 @@ for itself.
 
 - It has no password. It is reachable only inside the network of Compose and on
   `127.0.0.1` of the machine (`REDIS_PORT`). Do not publish it. If it has to run on
-  another machine, see "TLS inside the installation" in
-  [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md#tls-inside-the-installation).
+  another machine, see
+  [TLS inside the installation](../docs/server-admin/keys.md#tls-inside-the-installation).
 - After a change of `redis.conf`: `docker compose up -d --build redis`.
 - To look inside: `docker compose exec redis redis-cli`.

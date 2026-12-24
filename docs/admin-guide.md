@@ -1,6 +1,6 @@
 # Admin guide
 
-For the staff of a game. How to make the first administrator and find the address of the site is in [DEPLOYMENT.md](DEPLOYMENT.md#first-administrator).
+For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator).
 
 ## Signing in
 
@@ -24,7 +24,7 @@ You see only the pages that your roles allow.
 | Players | Find somebody by name, number or email. Holdings, sessions, history; ban, mute, warn, adjust, move a planet, look at the game as this player |
 | Repairs | Fleets that are stuck and orders that failed: try again, send home, pay back |
 | **Safety** | |
-| Reports | What players reported: take a case, decide it, tell the reporter |
+| Reports | What players reported: take a case and decide it. The game tells the reporter |
 | Anti-cheat | Cases with evidence and history; confirm or dismiss findings |
 | Appeals | Appeals against bans. Whoever banned does not decide |
 | Chat log | Public chat; alliance chat only through a case |
@@ -63,7 +63,7 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 ## How to
 
-**Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Unban" also needs a reason.
+**Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Lift ban" also needs a reason.
 
 **Look at the game as a player.** For questions of support. You can change nothing, messages and payments are hidden, it ends after 15 minutes, and the player is told.
 
@@ -77,7 +77,7 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Several servers.** The lists show the players, cases and requests of all of them. If one does not answer, the page names it, because its entries are missing. Your rights count for the universes they were given for, wherever those are; you need no account there.
 
-**Answer a privacy request.** Privacy, take the oldest first; the list says by when each needs an answer. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
+**Answer a privacy request.** Privacy. Each request has a date under "Answer by"; begin with those marked "Overdue", then the nearest date. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
 
 **Approve the removal of bots.** Privacy, "Removal of bots", at the end of the page. With several database servers, choose one first; each has a list of its own. Read the list, then approve all of it with one reason; one person is enough. What arrived after you opened the page is not included, and what could not be approved is named with the cause.
 

@@ -8,7 +8,7 @@ PostgreSQL 16 with the schema of the game. The Compose services `database`,
   numbers, each completely or not at all. It records a checksum of each, and two runs at
   the same time wait for each other. Compose runs it at every start.
 - `scripts/service-role.sh`: creates `universus_service`, the role of the services.
-- `scripts/backup/`: backups and restoring; see [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md#backups).
+- `scripts/backup/`: backups and restoring; see [Backups](../docs/server-admin/backups.md).
 
 ## A database that Compose does not run
 

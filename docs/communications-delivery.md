@@ -78,25 +78,21 @@ code allows five tries within ten minutes.
 
 ## Settings
 
-| Variable | Service | Meaning |
-| --- | --- | --- |
-| `PUBLIC_SITE_URL` | gateway, email | Address of the site in links; never taken from a request |
-| `AUTH_ACTION_TOKEN_KEY` | gateway, email | Key of the links; the same value |
-| `COMMUNICATION_PHONE_CODE_KEY` | gateway, SMS | Key of the codes; the same value |
-| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | gateway, email, SMS, admin API | Key of the digests; the same value |
-| `SHARD_ID` | gateway, email | Name of the shard in unsubscribe links |
-| `EMAIL_PROVIDER_URL` | email | `smtps://host:465`, `smtp://host:587` (STARTTLS is required) or an `https://` JSON endpoint |
-| `EMAIL_FROM` | email | Sender, for SMTP |
-| `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | email | Login, for SMTP |
-| `EMAIL_SMTP_CA_FILE` | email | PEM file with the certificates of a private authority. The mail server must then have a certificate of that authority; public ones are no longer accepted. Certificate checks cannot be switched off |
-| `EMAIL_PROVIDER_BEARER_TOKEN` | email | For the JSON endpoint |
-| `EMAIL_WEBHOOK_SECRET` | gateway | Signs reports about emails |
-| `SMS_PROVIDER_URL` | SMS | `https://api.twilio.com` or a JSON endpoint |
-| `SMS_ACCOUNT_SID`, `SMS_FROM` | SMS | Account and sender, for Twilio |
-| `SMS_PROVIDER_BEARER_TOKEN` | SMS | Auth token of the account, or token of the JSON endpoint |
-| `SMS_WEBHOOK_SECRET` | gateway | Checks answers of receivers; with Twilio the auth token |
-| `COMMUNICATION_SERVICE_TOKEN_FILE` | email, SMS | JWT with `communications.dispatch` and `communications.global` |
-| `EMAIL_WORKER_UNIVERSE_ID`, `SMS_WORKER_UNIVERSE_IDS` | email, SMS | Empty for every universe |
+Every setting is explained in [Settings](server-admin/settings.md#email), and how to
+begin in [Providers](server-admin/providers.md#mail).
+
+Some services need the same value; Compose gives it to all of them:
+
+| Setting | Services |
+| --- | --- |
+| `PUBLIC_SITE_URL`, never taken from a request | gateway, email |
+| `AUTH_ACTION_TOKEN_KEY`, key of the links | gateway, email |
+| `COMMUNICATION_PHONE_CODE_KEY`, key of the codes | gateway, SMS |
+| `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64`, key of the digests | gateway, email, SMS, admin API, privacy |
+| `SHARD_ID`, name of the shard in unsubscribe links | gateway, email |
+
+`COMMUNICATION_SERVICE_TOKEN_FILE` holds a token with the scopes
+`communications.dispatch` and `communications.global`.
 
 The lease (`EMAIL_WORKER_LEASE_SECONDS`, `SMS_DISPATCH_LEASE_SECONDS`, 90) must
 exceed the provider timeout (`*_PROVIDER_TIMEOUT_SECONDS`, 15) by five seconds.
