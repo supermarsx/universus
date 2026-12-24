@@ -53,9 +53,10 @@ Never start an older version on a database that a newer one has changed, without
 
 Valkey takes the place of Redis (service `cache`), and LavinMQ the place of RabbitMQ (service `message-broker`). Both are free software. This applies to every installation that has a service `redis` or `rabbitmq`.
 
-`scripts/deploy/deploy.sh deploy` does what is needed. Without it, there is one more command, after the new version is built and **while the old one still runs**:
+`scripts/deploy/deploy.sh deploy` does what is needed. Without it, there are two more commands, one before and one after the build, both **while the old version still runs**. The first gives the old images a second name for the way back; after the build it would be too late, because Docker may delete them at once:
 
 ```bash
+bash scripts/deploy/replace-services.sh --keep-images
 docker compose build
 bash scripts/deploy/replace-services.sh
 docker compose up -d --wait
@@ -73,11 +74,32 @@ What was in the cache and is not copied: the order of the rankings, which is mad
 
 The volumes `redis_data` and `rabbitmq_data` stay, and nothing uses them. Delete them yourself when the new version has run well for a while: `docker volume rm <project>_redis_data <project>_rabbitmq_data`.
 
-**Going back.**
+**Going back.** This is for going back to the version you had just before, as long as the database has not changed in between. If it has, follow [Going back](#going-back) above.
 
-> Not proven yet. The old Compose file, Redis and RabbitMQ were started again on their volumes and kept what was in them, but not together with the old programs.
+1. Take no more events, and let the worker store those that wait. Go on when the second command shows 0 messages:
 
-Get the earlier version, build it, and start it, as [above](#going-back) (the database has not changed by this alone). The images of before are still there with the tag `before-valkey`; nothing removes them but you. The earlier version finds its old volumes. If you renamed the settings in `.env`, give them their old names again. First let `rust-analytics-worker` empty the new queue: stop `rust-api-gateway`, and wait until `docker compose exec message-broker lavinmqctl list_queues` shows no messages. The counts of the request limits begin again with those that the old volume holds, and most of them have expired by then. `docker compose up -d --wait --remove-orphans` removes the two new containers, and their volumes stay.
+   ```bash
+   docker compose stop rust-api-gateway
+   docker compose exec message-broker lavinmqctl list_queues
+   ```
+
+2. Get the earlier version with `git checkout <version>`. If you renamed the settings in `.env`, give them their old names again.
+3. Give the images of before their names back. The update kept them, with `-before-valkey` at the end of their tags, and nothing removes them but you:
+
+   ```bash
+   docker images --format '{{.Repository}}:{{.Tag}}' | grep -- '-before-valkey$' |
+       while read -r name; do docker tag "$name" "${name%-before-valkey}"; done
+   ```
+
+4. Start it. This removes the two new containers, and their volumes stay:
+
+   ```bash
+   docker compose up -d --no-build --wait --remove-orphans
+   ```
+
+Redis and RabbitMQ go on with their old volumes. The counts of the request limits are those from before the update; calls made since then do not count any more. Events that you left behind with `--leave-queue-behind` are stored now.
+
+When you no longer need the old images, remove each with `docker image rm`.
 
 ### From a version before December 2026
 
