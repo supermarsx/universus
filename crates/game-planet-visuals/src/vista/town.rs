@@ -423,32 +423,6 @@ pub(super) fn on_street(place: Vec3) -> bool {
     is_street(floor_i(place.x / PLOT), floor_i(place.z / PLOT))
 }
 
-/// Vehicles on the streets: white lights come, red lights go.
-pub(super) fn traffic(place: Vec3, seed: u32, pixel: f32) -> Vec3 {
-    let (x, z) = (place.x / PLOT, place.z / PLOT);
-    let along_z = floor_i(x).rem_euclid(5) == 0;
-    let (across, length) = if along_z { (x, z) } else { (z, x) };
-    let lane = ((across - floor_i(across) as f32) * 8.0) as i32;
-    if !(1..=6).contains(&lane) {
-        return Vec3::ZERO;
-    }
-    // Far away, single lights merge into a faint stream.
-    let cell = floor_i(length * 7.0);
-    let r = hash_unit3(hash_cell(floor_i(across) * 8 + lane, 31, cell, seed));
-    let (off, aside) = (
-        length * 7.0 - cell as f32 - 0.2 - r.y * 0.6,
-        (across - floor_i(across) as f32) * 8.0 - lane as f32 - 0.5,
-    );
-    let one = r.x < 0.34 && off.abs() < 0.13 && aside.abs() < 0.24;
-    let single = (0.0045 / (pixel * 1.5) - 0.4).clamp(0.0, 1.0);
-    let light = 0.11 + (f32::from(u8::from(one)) * 2.2 - 0.11) * single;
-    if lane < 4 {
-        Vec3::new(1.0, 0.90, 0.72) * (light * 1.1)
-    } else {
-        Vec3::new(1.0, 0.13, 0.06) * (light * 1.1)
-    }
-}
-
 /// Lamp light on the ground: pools along the open streets, little elsewhere.
 pub(super) fn street_light(place: Vec3) -> f32 {
     let (x, z) = (place.x / PLOT, place.z / PLOT);

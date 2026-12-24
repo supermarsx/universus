@@ -1,123 +1,100 @@
-//! The planet from orbit, large in the frame, with its moons and the stars.
+//! The planet from orbit, large in the frame, before the stars.
+//!
+//! Moons are not drawn: whether there is one is decided by the game, not by
+//! the seed. The page lays the picture of the real one over this view. For
+//! that the light comes from the same side as on every globe.
 
 use super::fade_to;
 use crate::globe::det::Det;
 use crate::globe::noise::{exp_fast, fbm, floor_i, hash_cell, hash_unit3, ridged, Lod};
-use crate::globe::{
-    parallel_rows, portrait, resolve, Globe, GlobeFamily, GlobePhase, GlobeScene, Rolls, View,
-};
+use crate::globe::{parallel_rows, resolve, Globe, GlobePhase, GlobeScene, Rolls, View};
 use crate::math::{clamp01, smoothstep, Vec3};
-use crate::{PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderSize};
+use crate::{PlanetVisualProfile, RenderExecutionMode, RenderSize};
 use image::RgbaImage;
 
-/// Draws the planet from orbit. The left third stays calm, for text. The
-/// image is opaque. `development` lights settlements on the dark side.
-pub fn render_orbital_view(
-    profile: &PlanetVisualProfile,
-    size: RenderSize,
-    development: u8,
-    execution_mode: RenderExecutionMode,
-) -> RgbaImage {
-    orbital_view_beside(profile, None, size, development, execution_mode)
+/// What an orbital view shows besides the planet itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct OrbitScene {
+    /// The dark side, with a thin lit edge.
+    pub night: bool,
+    /// How far the player has built up the planet, 0 to
+    /// [`MAX_DEVELOPMENT`](crate::MAX_DEVELOPMENT). It lights settlements on
+    /// the dark side.
+    pub development: u8,
 }
 
-/// With the archetype of the planet that a moon circles.
-pub(crate) fn orbital_view_beside(
-    profile: &PlanetVisualProfile,
-    parent: Option<&str>,
-    size: RenderSize,
-    development: u8,
-    execution_mode: RenderExecutionMode,
-) -> RgbaImage {
-    if size.width == 0 || size.height == 0 {
-        return RgbaImage::new(size.width, size.height);
+/// By day.
+impl From<u8> for OrbitScene {
+    fn from(development: u8) -> Self {
+        Self {
+            night: false,
+            development,
+        }
     }
-    let threads = execution_mode.resolved_worker_threads();
+}
+
+/// Where the planet lies in an orbital view, in pixels from the upper left.
+/// Without the air around it and without rings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrbitalDisc {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+}
+
+/// So that a page can let a moon pass beside the planet, and not over it.
+pub fn orbital_disc(profile: &PlanetVisualProfile, size: RenderSize) -> OrbitalDisc {
+    disc(profile, size, &mut Rolls::new(profile.seed, 0x0B17))
+}
+
+fn disc(profile: &PlanetVisualProfile, size: RenderSize, rolls: &mut Rolls) -> OrbitalDisc {
     let (width, height) = (size.width as f32, size.height as f32);
-    let family = GlobeFamily::of(profile);
-    let mut rolls = Rolls::new(profile.seed, 0x0B17);
-    let unit = height.min(width * 0.60);
-    let radius = unit
-        * if profile.ringed {
-            rolls.range(0.40, 0.52)
-        } else {
-            rolls.range(0.62, 0.92)
-        };
-    let centre = (
-        width * rolls.range(0.68, 0.78),
-        height
+    let share = if profile.ringed {
+        rolls.range(0.40, 0.52)
+    } else {
+        rolls.range(0.62, 0.92)
+    };
+    OrbitalDisc {
+        radius: height.min(width * 0.60) * share,
+        x: width * rolls.range(0.68, 0.78),
+        y: height
             * if profile.ringed {
                 0.52
             } else {
                 rolls.range(0.56, 0.78)
             },
-    );
-    let from_left = rolls.range(0.0, 1.0) < 0.72;
+    }
+}
+
+/// Draws the planet from orbit. The left third stays calm, for text. The
+/// image is opaque.
+pub fn render_orbital_view(
+    profile: &PlanetVisualProfile,
+    size: RenderSize,
+    scene: impl Into<OrbitScene>,
+    execution_mode: RenderExecutionMode,
+) -> RgbaImage {
+    if size.width == 0 || size.height == 0 {
+        return RgbaImage::new(size.width, size.height);
+    }
+    let OrbitScene { night, development } = scene.into();
+    let threads = execution_mode.resolved_worker_threads();
+    let mut rolls = Rolls::new(profile.seed, 0x0B17);
+    let OrbitalDisc { x, y, radius } = disc(profile, size, &mut rolls);
+    let centre = (x, y);
+    // Close to the light of the globes, which stand in this picture as moons.
     let sun = Vec3::new(
-        rolls.range(0.55, 0.90) * if from_left { -1.0 } else { 1.0 },
-        rolls.range(0.18, 0.55),
-        rolls.range(0.10, 0.62),
+        -rolls.range(0.52, 0.74),
+        rolls.range(0.26, 0.48),
+        if night {
+            -rolls.range(0.62, 0.80)
+        } else {
+            rolls.range(0.44, 0.74)
+        },
     )
     .normalize();
 
     let mut picture = space(size, profile.seed, sun, threads);
-
-    let moon_keys = [
-        "captured-moon",
-        "exomoon",
-        "mercury-like",
-        "europa-like-ice-ocean",
-    ];
-    let mut wanted = Vec::new();
-    if family == GlobeFamily::Moon {
-        // A moon has its planet behind it.
-        let parents = [
-            "gas-giant",
-            "saturn-like",
-            "neptune-like-storm-giant",
-            "ice-giant",
-            "earth-like",
-        ];
-        let some = parents[rolls.pick(5)];
-        wanted.push((
-            parent.unwrap_or(some),
-            unit * rolls.range(0.20, 0.34),
-            (
-                width * rolls.range(0.20, 0.36),
-                height * rolls.range(0.26, 0.60),
-            ),
-        ));
-    } else {
-        for index in 0..[1, 1, 2, 2, 0][rolls.pick(5)] {
-            wanted.push((
-                moon_keys[rolls.pick(4)],
-                unit * rolls.range(0.028, 0.075) / (1.0 + index as f32 * 0.5),
-                (
-                    width * (rolls.range(0.14, 0.24) + index as f32 * 0.17),
-                    height * rolls.range(0.18, 0.55),
-                ),
-            ));
-        }
-    }
-    for (key, reach, place) in wanted {
-        let seed = profile.seed ^ 0x0B17 ^ rolls.pick(1 << 20) as u64;
-        let body = PlanetVisualProfile::from_seed_input(
-            ProfileSeedInput::new(seed).with_archetype_key(format!("catalog.archetype.{key}")),
-        );
-        let body = PlanetVisualProfile {
-            ringed: body.ringed && family == GlobeFamily::Moon,
-            ..body
-        };
-        let side = (reach / crate::globe::disc_share(&body)) as u32;
-        let image = portrait(&body, side.max(8), sun, threads);
-        let half = side as f32 * 0.5;
-        blend(
-            &mut picture,
-            &image,
-            (place.0 - half) as i32,
-            (place.1 - half) as i32,
-        );
-    }
 
     // Only the part of the frame the planet can touch is worked on.
     let reach = radius * if profile.ringed { 1.92 } else { 1.12 };
@@ -138,12 +115,19 @@ pub(crate) fn orbital_view_beside(
         scale: scale as usize,
     };
     let scene = GlobeScene {
-        phase: GlobePhase::Day,
+        phase: if night {
+            GlobePhase::Night
+        } else {
+            GlobePhase::Day
+        },
         development,
     };
-    let samples = Globe::new(profile, view, scene, threads)
-        .lit_from(profile, sun)
-        .shade();
+    let mut globe = Globe::new(profile, view, scene, threads).lit_from(profile, sun);
+    if night {
+        globe = globe.with_bright_night();
+    }
+    let samples = globe.shade();
+    drop(globe);
     let planet = resolve::resolve(&samples, (w, h), scale, profile.seed as u32, threads);
     drop(samples);
     blend(&mut picture, &planet, left as i32, top as i32);

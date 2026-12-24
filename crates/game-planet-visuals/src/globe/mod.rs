@@ -36,7 +36,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 35;
+pub const GLOBE_RENDERER_VERSION: u32 = 36;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
@@ -127,34 +127,12 @@ pub fn render_globe(
 }
 
 /// Disc radius as a share of the image width.
-pub(crate) fn disc_share(profile: &PlanetVisualProfile) -> f32 {
+fn disc_share(profile: &PlanetVisualProfile) -> f32 {
     if profile.ringed {
         RINGED_DISC_RADIUS
     } else {
         DISC_RADIUS
     }
-}
-
-/// A body for the background of another picture, lit from any side.
-pub(crate) fn portrait(
-    profile: &PlanetVisualProfile,
-    size: u32,
-    sun: Vec3,
-    threads: usize,
-) -> RgbaImage {
-    let scale = if size > 300 { 2 } else { 3 };
-    let side = (size * scale) as usize;
-    let view = View {
-        width: side,
-        height: side,
-        centre: (side as f32 * 0.5, side as f32 * 0.5),
-        radius: side as f32 * disc_share(profile),
-        scale: scale as usize,
-    };
-    let linear = Globe::new(profile, view, GlobePhase::Day.into(), threads)
-        .lit_from(profile, sun)
-        .shade();
-    resolve::resolve(&linear, (size, size), scale, profile.seed as u32, threads)
 }
 
 /// Samples along each side of a pixel. Large globes resolve their detail with
@@ -189,6 +167,18 @@ pub(crate) struct View {
 }
 
 impl View {
+    /// Whether a disc position lies in the picture, clear of its edges. The
+    /// view from orbit cuts off a part of the planet.
+    fn holds(&self, x: f32, y: f32) -> bool {
+        const EDGE: f32 = 0.06;
+        let within = |at: f32, length: usize| {
+            let at = at / self.radius;
+            at > EDGE && at < length as f32 / self.radius - EDGE
+        };
+        within(self.centre.0 + x * self.radius, self.width)
+            && within(self.centre.1 - y * self.radius, self.height)
+    }
+
     /// Disc position of a sample and its squared distance from the centre.
     #[inline(always)]
     fn on_disc(&self, column: usize, row: usize) -> (f32, f32, f32) {
@@ -208,6 +198,7 @@ pub(crate) struct Globe {
     view: View,
     scene: GlobeScene,
     sun: Vec3,
+    starlight: f32,
     rings: Option<Rings>,
     threads: usize,
 }
@@ -270,9 +261,18 @@ impl Globe {
             view,
             scene,
             sun: scene.phase.sun(),
+            starlight: 1.0,
             rings: profile.ringed.then(|| Rings::new(profile)),
             threads,
         }
+    }
+
+    /// More light on the dark side of a world with air. A globe on a page is
+    /// small and reads by its outline; a night that fills the view does not.
+    /// Giants have no towns to give their night a shape, and get more.
+    pub(crate) fn with_bright_night(mut self) -> Self {
+        self.starlight = if self.spec.solid { 6.0 } else { 13.0 };
+        self
     }
 
     /// Lights the globe from `sun` instead of the direction of its phase.
@@ -521,7 +521,7 @@ impl Globe {
         if !air.model.is_visible() {
             return stars;
         }
-        let stars = stars * 0.18;
+        let stars = stars * (0.18 * self.starlight);
         let day = smoothstep(-0.16, 0.45, mu);
         let model = &air.model;
         let vertical = model.rayleigh * model.scale_height + model.mie * model.haze_height;
@@ -668,6 +668,10 @@ impl Colony {
         let lod = Lod {
             max_frequency: 24.0,
         };
+        // At night most of the disc is open to towns, and they go where the
+        // picture shows them. The dark strip of the day is too narrow for that:
+        // the towns of all planets would crowd into the same corner.
+        let night = sun.z < 0.0;
         for _ in 0..400 {
             // Every stage adds sites and keeps the earlier ones.
             if colony.sites.len() >= usize::from(stage) * 3 {
@@ -675,7 +679,7 @@ impl Colony {
             }
             let (x, y) = (rolls.range(-0.9, 0.9), rolls.range(-0.9, 0.9));
             let size = rolls.range(0.045, 0.085);
-            if x * x + y * y > 0.80 {
+            if x * x + y * y > 0.80 || (night && !globe.view.holds(x, y)) {
                 continue;
             }
             let n = to_sphere(x, y);

@@ -2,7 +2,7 @@
 
 use super::land::Ground;
 use super::scenes::{Cover, Scene};
-use super::town::{on_street, street_light, traffic, Block, PLOT};
+use super::town::{on_street, street_light, Block, PLOT};
 use super::Face;
 use crate::globe::det::Det;
 use crate::globe::families::hex;
@@ -158,7 +158,6 @@ impl Scene {
                 let road = f32::from(u8::from(!town.domes && on_street(place))) * quay;
                 let grey = grey.lerp(Vec3::new(0.085, 0.088, 0.095), road);
                 colour = colour.lerp(grey, paved * (0.55 + 0.35 * road));
-                glow += traffic(place, s, 0.42 / lod.max_frequency) * (road * lamps * paved);
                 let core = exp_fast(-d * d * 2.4);
                 let lane = if town.domes {
                     0.25

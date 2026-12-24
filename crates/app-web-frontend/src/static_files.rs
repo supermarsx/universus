@@ -78,6 +78,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/world-3.webp" => "world-3.webp",
         "art/world-4.webp" => "world-4.webp",
         "art/world-5.webp" => "world-5.webp",
+        "art/clouds.webp" => "clouds.webp",
         // Of the installed app, see `install.rs`.
         "app/icon-192.png" => "icon-192.png",
         "app/icon-512.png" => "icon-512.png",

@@ -3,6 +3,7 @@
 //! `render_planet_sheets --output-dir DIR [--family rocky] [--seeds 3]
 //! [--sizes 64,128] [--banners] [--threads N]`
 //!
+//! `--homeworld` draws both views of every family by day, dusk and night.
 //! `--gallery` draws forty random planets. `--bench` prints render times.
 //! `--shot ARCHETYPE --seed N [--phase night] [--development 0..5]` draws one
 //! planet; with `--view 1280x480` its landscape, and with `--orbit` as well
@@ -10,9 +11,10 @@
 
 use anyhow::{bail, Context};
 use game_planet_visuals::{
-    known_planet_archetype_keys, render_globe, render_orbital_view, render_surface_view,
-    GlobeFamily, GlobePhase, GlobeScene, PlanetVisualProfile, ProfileSeedInput,
-    RenderExecutionMode, RenderOptions, RenderSize, SurfaceScene, GLOBE_RENDERER_VERSION,
+    known_planet_archetype_keys, orbital_disc, render_globe, render_orbital_view,
+    render_surface_view, surface_sun_is_right, GlobeFamily, GlobePhase, GlobeScene, OrbitScene,
+    PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderOptions, RenderSize,
+    SurfaceScene, GLOBE_RENDERER_VERSION,
 };
 use image::{Rgba, RgbaImage};
 use std::{collections::HashSet, fs, path::PathBuf, time::Instant};
@@ -33,6 +35,7 @@ struct Options {
     seeds: u64,
     sizes: Vec<u32>,
     banners: bool,
+    homeworld: bool,
     bench: bool,
     gallery: bool,
     shot: Option<String>,
@@ -58,6 +61,10 @@ fn main() -> anyhow::Result<()> {
         return gallery(&options);
     }
     for &family in &options.families {
+        if options.homeworld {
+            homeworld(&options, family)?;
+            continue;
+        }
         for &size in &options.sizes {
             phases_sheet(&options, family, size)?;
         }
@@ -88,7 +95,11 @@ fn shot(options: &Options, key: &str) -> anyhow::Result<()> {
         let start = Instant::now();
         let size = RenderSize { width, height };
         let image = if options.orbit {
-            render_orbital_view(&profile, size, options.development, options.mode)
+            let scene = OrbitScene {
+                night: scene.night,
+                development: scene.development,
+            };
+            render_orbital_view(&profile, size, scene, options.mode)
         } else {
             render_surface_view(&profile, size, scene, options.mode)
         };
@@ -205,6 +216,67 @@ fn banners(options: &Options, family: GlobeFamily) -> anyhow::Result<()> {
             &surface,
         )?;
         save(options, "", &format!("{name}-orbit-{width}.png"), &orbit)?;
+    }
+    Ok(())
+}
+
+/// Both views as the overview page shows them. Rows are three seeds. Columns:
+/// by day with nothing built, by day built up and with a moon, at dusk, and at
+/// night with the moon again.
+fn homeworld(options: &Options, family: GlobeFamily) -> anyhow::Result<()> {
+    const TILE: RenderSize = RenderSize {
+        width: 640,
+        height: 240,
+    };
+    let keys = archetypes(family);
+    for orbit in [true, false] {
+        let mut sheet = RgbaImage::from_pixel(TILE.width * 4, TILE.height * 3, DARK);
+        for row in 0..3_u32 {
+            let key = &keys[row as usize % keys.len()];
+            let planet = profile(key, SEED + u64::from(row) * 7919);
+            let draw = |night: bool, development: u8| {
+                if orbit {
+                    let scene = OrbitScene { night, development };
+                    render_orbital_view(&planet, TILE, scene, options.mode)
+                } else {
+                    let scene = SurfaceScene { night, development };
+                    render_surface_view(&planet, TILE, scene, options.mode)
+                }
+            };
+            let moon = |phase| {
+                let scene = GlobeScene {
+                    phase,
+                    development: 0,
+                };
+                let moon = profile("catalog.archetype.exomoon", SEED + u64::from(row));
+                render_globe(&moon, 40, RenderOptions::standard(), scene, options.mode)
+            };
+            let (x, y) = if orbit {
+                let disc = orbital_disc(&planet, TILE);
+                let away = disc.radius * if planet.ringed { 2.1 } else { 1.5 };
+                (disc.x - away - 20.0, disc.y - disc.radius * 0.55)
+            } else if surface_sun_is_right(&planet) {
+                (150.0, 22.0)
+            } else {
+                (450.0, 22.0)
+            };
+            let (x, y) = (x.max(4.0) as u32, y.max(4.0) as u32);
+            let wild = draw(false, 0);
+            let (mut day, mut night) = (draw(false, 4), draw(true, 4));
+            let dusk = RgbaImage::from_fn(TILE.width, TILE.height, |x, y| {
+                let (a, b) = (day.get_pixel(x, y), night.get_pixel(x, y));
+                Rgba([0, 1, 2, 3].map(|at| a[at] / 2 + b[at] / 2))
+            });
+            blend(&mut day, &moon(GlobePhase::Day), x, y);
+            blend(&mut night, &moon(GlobePhase::Night), x, y);
+            for (column, view) in [&wild, &day, &dusk, &night].into_iter().enumerate() {
+                let (x, y) = (column as u32 * TILE.width, row * TILE.height);
+                blend(&mut sheet, view, x, y);
+            }
+        }
+        let view = if orbit { "orbit" } else { "ground" };
+        let name = format!("{}-{view}.png", family.key());
+        save(options, "", &name, &sheet)?;
     }
     Ok(())
 }
@@ -346,6 +418,7 @@ fn parse() -> anyhow::Result<Options> {
         seeds: 3,
         sizes: vec![64, 128, 256, 512, 1024],
         banners: false,
+        homeworld: false,
         bench: false,
         gallery: false,
         shot: None,
@@ -397,6 +470,7 @@ fn parse() -> anyhow::Result<Options> {
             }
             "--orbit" => options.orbit = true,
             "--banners" => options.banners = true,
+            "--homeworld" => options.homeworld = true,
             "--gallery" => options.gallery = true,
             "--bench" => options.bench = true,
             other => bail!("unknown option '{other}'"),

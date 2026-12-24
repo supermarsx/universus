@@ -135,7 +135,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | UD2 Release gate | REL-001 to REL-006 | Z1 and every gate |
 | UD3 Admin application, slug, port | ADM-001 to ADM-018 | F5, A1, W4 |
 | UD4 Sharding | SHD-001 to SHD-019 | SH1, SH2 |
-| UD5 Planet engine | IMG-001 to IMG-015 | F7, P2, P3 |
+| UD5 Planet engine | IMG-001 to IMG-028 | F7, P2, P3 |
 | UD6 Advertising | ADS-001 to ADS-014 | C4, W5b, W7 |
 | UD7 JSON mode | DAT-001 to DAT-003 | D0, O2 |
 | UD8 Payments | PAY-001 to PAY-020 | C1, C2, W3, W5b |
@@ -239,3 +239,4 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | A11-019 | There is no text for developers |
 | OPS-005 | Only the API gateway writes the universe into the log lines of a request. The admin API and the workers do not |
 | OPS-014, REL-003, REL-004, TST-007 | The load run (`tests/load`) and the final journey (`tests/e2e`) are written, but no run has been accepted yet |
+| IMG-022 to IMG-028 | Not built, or only in part. IMG-026 and IMG-027 have to be settled before a release: giants show no buildings in the landscape, and tidally locked worlds have a change of day and night |

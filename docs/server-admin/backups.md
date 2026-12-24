@@ -76,7 +76,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | What | What happens |
 | --- | --- |
 | Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
-| Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`). What is due later goes out |
+| Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`); the alert WorkGivenUp is on for an hour because of it. What is due later goes out |
 | Sign-ins | Everybody signs in again, players and staff, also on shards that were not restored. Links in mails, codes, tokens for assistants and downloads from before are refused. Two kinds of links go on working, for the person they were sent to: "undo the change of my address", which is the way back from a stolen account, and the link that ends a kind of mail |
 | Security | New passwords, second factors, blocked addresses, legal holds, withdrawn consents and withdrawn privacy requests stay. Staff rights that were taken away stay away; new ones are not given |
 | Erased accounts | Erased again, also from the list kept with the backups |

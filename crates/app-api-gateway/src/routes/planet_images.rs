@@ -23,7 +23,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use game_planet_visuals::{
     known_archetype, known_planet_archetype_keys, moon_archetype, GlobePhase, PictureKind,
-    PictureSpec, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT, MOON_ARCHETYPES,
+    PictureSpec, Scenery, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT, MOON_ARCHETYPES,
 };
 use hmac::{Hmac, Mac};
 use platform_db::{Database, PictureKey};
@@ -287,26 +287,75 @@ pub(super) struct OwnPictures {
     banner_url: String,
     /// The same, 1920 by 720.
     banner_large_url: String,
-    /// The landscape, in the same two sizes.
+    /// The same two at night.
+    banner_night_url: String,
+    banner_night_large_url: String,
+    /// The landscape, in the same two sizes, by day and at night.
     surface_url: String,
     surface_large_url: String,
     surface_night_url: String,
+    surface_night_large_url: String,
     /// The globe with 64, 256 and 1,024 pixels. Drawn when somebody asks for them.
     globe_64_url: String,
     globe_256_url: String,
     globe_1024_url: String,
     pictures_pending: Vec<&'static str>,
+    day: DayPayload,
+    scenery: SceneryPayload,
 }
 
-const OWN_FIELDS: [&str; 11] = [
+/// How long the day of a place is, and how far it was at Unix time 0. The hour
+/// there follows from it and the clock of the server (IMG-017).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DayPayload {
+    length_seconds: u32,
+    offset_seconds: u32,
+}
+
+/// Where things are in the wide pictures, in shares of their width and height,
+/// for what the page lays over them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneryPayload {
+    disc_x: f32,
+    disc_y: f32,
+    /// In heights of the picture.
+    disc_radius: f32,
+    ringed: bool,
+    horizon: f32,
+    sun_right: bool,
+    clouds: f32,
+    solid: bool,
+}
+
+impl From<Scenery> for SceneryPayload {
+    fn from(scenery: Scenery) -> Self {
+        Self {
+            disc_x: scenery.disc_x,
+            disc_y: scenery.disc_y,
+            disc_radius: scenery.disc_radius,
+            ringed: scenery.ringed,
+            horizon: scenery.horizon,
+            sun_right: scenery.sun_right,
+            clouds: scenery.clouds,
+            solid: scenery.solid,
+        }
+    }
+}
+
+const OWN_FIELDS: [&str; 14] = [
     "iconUrl",
     "globeUrl",
     "globeNightUrl",
     "bannerUrl",
     "bannerLargeUrl",
+    "bannerNightUrl",
+    "bannerNightLargeUrl",
     "surfaceUrl",
     "surfaceLargeUrl",
     "surfaceNightUrl",
+    "surfaceNightLargeUrl",
     "globe64Url",
     "globe256Url",
     "globe1024Url",
@@ -351,16 +400,19 @@ impl Pictures {
         let specs = places
             .iter()
             .map(|(place, development)| {
-                let day = GlobePhase::Day;
+                let (day, night) = (GlobePhase::Day, GlobePhase::Night);
                 [
                     place.view(PictureKind::Globe128, day, 0),
                     place.view(PictureKind::Globe512, day, 0),
-                    place.view(PictureKind::Globe512, GlobePhase::Night, *development),
+                    place.view(PictureKind::Globe512, night, *development),
                     place.view(PictureKind::Orbit1280, day, *development),
                     place.view(PictureKind::Orbit1920, day, *development),
+                    place.view(PictureKind::Orbit1280, night, *development),
+                    place.view(PictureKind::Orbit1920, night, *development),
                     place.view(PictureKind::Surface1280, day, *development),
                     place.view(PictureKind::Surface1920, day, *development),
-                    place.view(PictureKind::Surface1280, GlobePhase::Night, *development),
+                    place.view(PictureKind::Surface1280, night, *development),
+                    place.view(PictureKind::Surface1920, night, *development),
                     place.view(PictureKind::Globe64, day, 0),
                     place.view(PictureKind::Globe256, day, 0),
                     place.view(PictureKind::Globe1024, day, 0),
@@ -376,7 +428,9 @@ impl Pictures {
                 wanted.extend([0, 3].into_iter().filter(|at| !drawn[*at]).map(|at| {
                     key_of(GLOBE_RENDERER_VERSION as u16, &specs[at])
                 }));
-                let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, surface_url, surface_large_url, surface_night_url, globe_64_url, globe_256_url, globe_1024_url] =
+                let day = specs[0].day_cycle();
+                let scenery = specs[0].scenery().into();
+                let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, banner_night_url, banner_night_large_url, surface_url, surface_large_url, surface_night_url, surface_night_large_url, globe_64_url, globe_256_url, globe_1024_url] =
                     specs.each_ref().map(address);
                 OwnPictures {
                     icon_url,
@@ -384,13 +438,21 @@ impl Pictures {
                     globe_night_url,
                     banner_url,
                     banner_large_url,
+                    banner_night_url,
+                    banner_night_large_url,
                     surface_url,
                     surface_large_url,
                     surface_night_url,
+                    surface_night_large_url,
                     globe_64_url,
                     globe_256_url,
                     globe_1024_url,
                     pictures_pending: pending(&OWN_FIELDS, drawn),
+                    day: DayPayload {
+                        length_seconds: day.length_seconds,
+                        offset_seconds: day.offset_seconds,
+                    },
+                    scenery,
                 }
             })
             .collect();
@@ -654,8 +716,11 @@ struct BasePictures {
     family: &'static str,
     small: &'static [u8],
     globe: &'static [u8],
+    globe_night: &'static [u8],
     orbit: &'static [u8],
+    orbit_night: &'static [u8],
     surface: &'static [u8],
+    surface_night: &'static [u8],
 }
 
 /// Drawn by `app-planet-worker base-set crates/app-api-gateway/planet_base`.
@@ -665,8 +730,11 @@ macro_rules! base_pictures {
             family: $family,
             small: include_bytes!(concat!("../../planet_base/", $family, "-globe-128.webp")),
             globe: include_bytes!(concat!("../../planet_base/", $family, "-globe-512.webp")),
+            globe_night: include_bytes!(concat!("../../planet_base/", $family, "-globe-512-night.webp")),
             orbit: include_bytes!(concat!("../../planet_base/", $family, "-orbit-1280.webp")),
+            orbit_night: include_bytes!(concat!("../../planet_base/", $family, "-orbit-1280-night.webp")),
             surface: include_bytes!(concat!("../../planet_base/", $family, "-surface-1280.webp")),
+            surface_night: include_bytes!(concat!("../../planet_base/", $family, "-surface-1280-night.webp")),
         }),*]
     };
 }
@@ -682,11 +750,18 @@ fn base_picture(spec: &PictureSpec) -> &'static [u8] {
         .iter()
         .find(|base| base.family == family.key())
         .unwrap_or(&BASE[0]);
-    match spec.kind {
-        PictureKind::Globe64 | PictureKind::Globe128 => base.small,
-        PictureKind::Globe256 | PictureKind::Globe512 | PictureKind::Globe1024 => base.globe,
-        PictureKind::Orbit1280 | PictureKind::Orbit1920 => base.orbit,
-        PictureKind::Surface1280 | PictureKind::Surface1920 => base.surface,
+    let (day, night) = match spec.kind {
+        PictureKind::Globe64 | PictureKind::Globe128 => (base.small, base.small),
+        PictureKind::Globe256 | PictureKind::Globe512 | PictureKind::Globe1024 => {
+            (base.globe, base.globe_night)
+        }
+        PictureKind::Orbit1280 | PictureKind::Orbit1920 => (base.orbit, base.orbit_night),
+        PictureKind::Surface1280 | PictureKind::Surface1920 => (base.surface, base.surface_night),
+    };
+    if spec.phase == GlobePhase::Night {
+        night
+    } else {
+        day
     }
 }
 
