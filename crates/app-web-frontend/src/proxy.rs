@@ -456,12 +456,8 @@ mod tests {
 
     #[tokio::test]
     async fn logout_route_expires_cookie_even_when_gateway_is_offline() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
-
         let mut state = test_state();
-        state.api_gateway_url = unavailable_url;
+        state.api_gateway_url = NO_GATEWAY.to_string();
         let app = build_router_with_state(state);
         let resp = app
             .oneshot(
@@ -663,12 +659,8 @@ mod tests {
 
     #[tokio::test]
     async fn gateway_bridge_keeps_cross_origin_safe_reads_unblocked() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let unavailable_url = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
-
         let mut state = test_state();
-        state.api_gateway_url = unavailable_url;
+        state.api_gateway_url = NO_GATEWAY.to_string();
         let response = build_router_with_state(state)
             .oneshot(
                 Request::get("/game-api/health")

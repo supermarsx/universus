@@ -240,8 +240,37 @@
     throw error;
   }
 
+  // `attack_due`: an attack lands at this planet just now, and nothing has
+  // happened to the order. It is given again, as it was and with its id, until
+  // the attack is over. No other refusal says that nothing happened.
+  const DUE_PAUSE = 1000;
+  const DUE_LIMIT = 5000;
+  /** Counts the pages the player has left. An order is not repeated after that. */
+  let pagesLeft = 0;
+  window.addEventListener('pagehide', () => { pagesLeft += 1; });
+
   /** Asks the server. `heard` gets the text of an answer that may be shown again. */
-  async function request(path, options, heard = () => {}) {
+  async function request(path, options, heard) {
+    if (!changesSomething(options)) return ask(path, options, heard);
+    const releaseForm = holdSubmittedForm();
+    const here = pagesLeft;
+    let end = 0;
+    try {
+      for (;;) {
+        try { return await ask(path, options, heard); } catch (error) {
+          if (error.status !== 503 || error.code !== 'attack_due') throw error;
+          end ||= performance.now() + DUE_LIMIT;
+          const left = end - performance.now();
+          if (left <= 0) throw error;
+          await new Promise((resolve) => { window.setTimeout(resolve, Math.min(DUE_PAUSE, left)); });
+          if (signedOut || pagesLeft !== here) throw error;
+        }
+      }
+    } finally { releaseForm(); }
+  }
+
+  /** One request and its answer. */
+  async function ask(path, options, heard = () => {}) {
     // Another tab signed in as somebody else: nothing of theirs belongs here.
     if (sessionChanged()) return startAgain();
     const { timeout = REQUEST_TIMEOUT, ...init } = options;
@@ -249,7 +278,6 @@
     headers.set('Accept', 'application/json');
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     const changes = changesSomething(init);
-    const releaseForm = changes ? holdSubmittedForm() : () => {};
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeout);
     try {
@@ -279,7 +307,6 @@
       throw requestError(0, code);
     } finally {
       window.clearTimeout(timer);
-      releaseForm();
     }
   }
 

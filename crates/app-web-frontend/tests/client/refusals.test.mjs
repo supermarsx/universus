@@ -64,6 +64,69 @@ test('a refusal is told in the language of the page, with its facts', async () =
   assert.equal(await refused('code_of_tomorrow'), 'Server text');
 });
 
+/** Gives an order to a server with these answers, the last of them for good. `leave` is the event of leaving the page. */
+function order(...answers) {
+  const document = {
+    querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}, cookie: '',
+    documentElement: { lang: 'en-US' }, body: { classList: { contains: () => false } }
+  };
+  const asked = [];
+  const fetch = async (url, { body }) => {
+    asked.push({ url, body, at: performance.now() });
+    const [status, answer] = answers[Math.min(asked.length, answers.length) - 1];
+    return new Response(JSON.stringify(answer), { status, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } });
+  };
+  const window = new EventTarget();
+  Object.assign(window, { setTimeout, clearTimeout, location: { pathname: '/fleet' } });
+  const { api, leaveSession } = new Function('document', 'window', 'fetch', 'globalThis', `return ${source}\nconst UNIVERSE_SHUT = {};\n${labels}\n${names}\nreturn { api, leaveSession };\n})();`)(
+    document, window, fetch, { universusText: { ...texts, 'refusals.attack_due': 'An attack is due.' } }
+  );
+  window.location.assign = () => {};
+  const done = api('/api/fleet/send', { method: 'POST', body: JSON.stringify({ commandId: 'abc', ships: { cruiser: 3 } }) });
+  return { asked, done, leave: () => window.dispatchEvent(new Event('pagehide')), signOut: () => leaveSession('/login') };
+}
+const DUE = [503, { success: false, code: 'attack_due', retryAfterSeconds: 1, error: 'Server text' }];
+const GIVEN = [200, { success: true, data: { fleetId: 7 } }];
+const later = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+test('an order refused while an attack lands is given again with its id', async () => {
+  const { asked, done } = order(DUE, DUE, GIVEN);
+  assert.deepEqual(await done, { fleetId: 7 });
+  assert.equal(asked.length, 3);
+  assert.deepEqual([...new Set(asked.map(({ url, body }) => `${url} ${JSON.parse(body).commandId} ${body}`))].length, 1);
+  assert.equal(JSON.parse(asked[2].body).commandId, 'abc');
+  for (const step of [1, 2]) assert.ok(asked[step].at - asked[step - 1].at >= 990, 'a second between them');
+});
+
+test('after five seconds the player reads why', async () => {
+  const { asked, done } = order(DUE);
+  await assert.rejects(done, { message: 'An attack is due.', code: 'attack_due', status: 503 });
+  const took = asked.at(-1).at - asked[0].at;
+  assert.ok(took >= 4900 && asked.length >= 5 && asked.length <= 7, `${asked.length} in ${took} ms`);
+  await later(1500);
+  assert.ok(asked.length <= 7 && performance.now() - asked.at(-1).at >= 1400, 'nothing is sent after it');
+});
+
+test('no other refusal is given again, for none says that nothing happened', async () => {
+  for (const answer of [[503, { success: false, code: 'unavailable', error: 'x' }], [503, { success: false, error: 'x' }], [409, { ...DUE[1] }], [504, { ...DUE[1] }]]) {
+    const { asked, done } = order(answer, GIVEN);
+    await assert.rejects(done);
+    await later(1200);
+    assert.equal(asked.length, 1, JSON.stringify(answer));
+  }
+});
+
+test('nobody gives an order again after leaving the page or signing out', async () => {
+  for (const way of ['leave', 'signOut']) {
+    const given = order(DUE, GIVEN);
+    await later(100);
+    given[way]();
+    await assert.rejects(given.done, { code: 'attack_due' });
+    await later(1200);
+    assert.equal(given.asked.length, 1, way);
+  }
+});
+
 test('every fact in a text of a refusal is one the server or the page gives', () => {
   const table = read('../app-api-gateway/src/refusals.rs');
   const facts = new Map();

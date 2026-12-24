@@ -637,7 +637,8 @@ mod tests {
     /// A gateway that renews any refresh token once and knows one live session.
     struct Gateway {
         state: AppState,
-        renewals: Arc<std::sync::atomic::AtomicUsize>,
+        /// The refresh tokens it was asked to renew.
+        renewed: Arc<Mutex<Vec<String>>>,
         seen_address: Arc<Mutex<Vec<String>>>,
         server: tokio::task::JoinHandle<()>,
     }
@@ -662,9 +663,9 @@ mod tests {
 
     async fn gateway(session: (StatusCode, serde_json::Value), renews: StatusCode) -> Gateway {
         use axum::routing::{any, get, post};
-        let renewals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let renewed = Arc::new(Mutex::new(Vec::new()));
         let seen_address = Arc::new(Mutex::new(Vec::new()));
-        let (counter, seen) = (Arc::clone(&renewals), Arc::clone(&seen_address));
+        let (tokens, seen) = (Arc::clone(&renewed), Arc::clone(&seen_address));
         let echo = Arc::clone(&seen_address);
         let app = axum::Router::new()
             .route(
@@ -673,27 +674,33 @@ mod tests {
             )
             .route(
                 "/api/auth/refresh",
-                post(move |headers: HeaderMap| async move {
-                    let number = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(address) = headers.get(FORWARDED_FOR_HEADER) {
-                        seen.lock()
-                            .unwrap()
-                            .push(address.to_str().unwrap().to_string());
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    let access = session_token(900);
-                    let refresh = format!("renewed{number}");
-                    let mut response = (renews, ISSUED_BODY).into_response();
-                    if renews.is_success() {
+                post(
+                    move |headers: HeaderMap, body: axum::Json<serde_json::Value>| async move {
+                        let number = {
+                            let mut tokens = tokens.lock().unwrap();
+                            tokens.push(body["refreshToken"].as_str().unwrap().to_string());
+                            tokens.len() - 1
+                        };
+                        if let Some(address) = headers.get(FORWARDED_FOR_HEADER) {
+                            seen.lock()
+                                .unwrap()
+                                .push(address.to_str().unwrap().to_string());
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let access = session_token(900);
+                        let refresh = format!("renewed{number}");
+                        let mut response = (renews, ISSUED_BODY).into_response();
+                        if renews.is_success() {
+                            response
+                                .headers_mut()
+                                .insert(ACCESS_TOKEN_HEADER, access.parse().unwrap());
+                            response
+                                .headers_mut()
+                                .insert(REFRESH_TOKEN_HEADER, refresh.parse().unwrap());
+                        }
                         response
-                            .headers_mut()
-                            .insert(ACCESS_TOKEN_HEADER, access.parse().unwrap());
-                        response
-                            .headers_mut()
-                            .insert(REFRESH_TOKEN_HEADER, refresh.parse().unwrap());
-                    }
-                    response
-                }),
+                    },
+                ),
             )
             .route(
                 "/api/echo",
@@ -719,7 +726,7 @@ mod tests {
         state.api_gateway_url = format!("http://{address}");
         Gateway {
             state,
-            renewals,
+            renewed,
             seen_address,
             server: tokio::spawn(async move {
                 let _ = server.await;
@@ -775,7 +782,7 @@ mod tests {
             gateway.server.abort();
         }
         let mut offline = test_state();
-        offline.api_gateway_url = "http://127.0.0.1:1".to_string();
+        offline.api_gateway_url = NO_GATEWAY.to_string();
         assert_eq!(open(&offline, "/overview", &cookie).await.status(), 503);
         // Every unknown address answers alike.
         let mut answers = Vec::new();
@@ -818,10 +825,7 @@ mod tests {
             open(&gateway.state, "/game-api/api/echo", cookies),
             open(&gateway.state, "/game-api/api/echo", cookies),
         );
-        assert_eq!(
-            gateway.renewals.load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(*gateway.renewed.lock().unwrap(), ["old"]);
         for response in [page, first, second] {
             assert_eq!(response.status(), StatusCode::OK);
             let set = set_cookies(&response);
@@ -838,10 +842,7 @@ mod tests {
         );
         let response = open(&gateway.state, "/game-api/api/echo", &fresh).await;
         assert!(set_cookies(&response).is_empty());
-        assert_eq!(
-            gateway.renewals.load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(*gateway.renewed.lock().unwrap(), ["old"]);
         gateway.server.abort();
     }
 

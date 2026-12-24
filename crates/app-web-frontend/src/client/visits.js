@@ -22,6 +22,7 @@
 
   function leavePage() {
     tips.close();
+    pagesLeft += 1;
     stopPage();
     page = null;
   }
