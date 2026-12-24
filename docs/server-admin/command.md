@@ -1,6 +1,6 @@
 # The command `universus`
 
-One command installs the game, updates it, takes it back, and does the daily work. It is the same with Docker, with Podman ([not tested yet](#podman)) and without containers, on Linux, macOS and Windows.
+One command installs the game, updates it, takes it back, and does the daily work. It is the same with Docker, with Podman ([not tested yet](#podman)) and without containers ([not tried yet](#without-containers)), on Linux, macOS and Windows.
 
 | Where | How to start it |
 | --- | --- |
@@ -189,13 +189,17 @@ Without root, limits for processors and memory work only if systemd hands these 
 
 ## Without containers
 
-For a Linux machine with systemd 247 or later that has PostgreSQL 16, Redis and RabbitMQ of its own. The command makes a unit for every service from `docker-compose.yml`, so there is no second list. Backups, limits of PostgreSQL and updates of those programs are yours.
+Not tried: this way was never run on a machine, neither with Valkey and LavinMQ nor with the services before them. Try it with a copy first.
+
+For a Linux machine with systemd 247 or later that has PostgreSQL 16, Valkey as the cache and LavinMQ as the message broker of its own. The command makes a unit for every service from `docker-compose.yml`, so there is no second list. Backups, limits of PostgreSQL and updates of those programs are yours.
 
 1. Build: `cargo build --release --locked --workspace --bins`.
 2. `sudo ./universus init --engine systemd --project game --programs /srv/universus/target/release --site-url https://play.example.com`
 3. `sudo ./universus deploy` makes `.env` and `secrets/` and stops with code 4.
-4. Create what `.env` names: in PostgreSQL the owner `POSTGRES_USER` with `POSTGRES_PASSWORD`, who needs the right CREATEROLE, and the database `POSTGRES_DB`, which belongs to him; in RabbitMQ the user `RABBITMQ_USER` with `RABBITMQ_PASSWORD`. All three programs must listen on 127.0.0.1.
+4. Create what `.env` names: in PostgreSQL the owner `POSTGRES_USER` with `POSTGRES_PASSWORD`, who needs the right CREATEROLE, and the database `POSTGRES_DB`, which belongs to him; in the message broker the user and the password that `.env` has for it. All three programs must listen on 127.0.0.1.
 5. `sudo ./universus deploy` again. The proxy forwards to port 3005 of 127.0.0.1.
+
+`sudo ./universus doctor` signs in to the database, the cache and the message broker as the services do, and names the one that is missing or refuses. `deploy` asks the same before it stops the game.
 
 To update, get the new version with git, build it, and run `deploy`. Before the database is changed, `pg_dump` writes it to `.deploy.local/dumps`; these files are not encrypted, so delete old ones. `rollback` puts back the programs only. The commands for `backup` are for containers; use pgBackRest or a similar tool. A move of a universe between databases that the admin site starts does not work here.
 

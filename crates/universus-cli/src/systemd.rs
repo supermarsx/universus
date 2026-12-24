@@ -13,6 +13,7 @@ use crate::deploy::answers;
 use crate::engine::{Engine, Kind, Service};
 use crate::failure::{at, failed, Code, Failure, Result};
 use crate::git::Git;
+use crate::needs::{self, Need};
 use crate::place::{close_to_others, write_private, Place};
 use crate::run::{shown, unless_stopped, Output, Runner};
 use crate::screen::{now_unix, utc};
@@ -392,6 +393,11 @@ impl Systemd {
         self.act(&arguments)
     }
 
+    /// The database, the cache and the broker as the services are told to find them.
+    pub fn needs(&self) -> Result<Vec<Need>> {
+        Ok(needs::of_units(&self.units(&self.env()?)?))
+    }
+
     pub fn check_machine(&self) -> Result<Vec<String>> {
         let version = self.runner.look("systemctl", &["--version"]).map_err(|_| {
             Failure::new(Code::NoEngine, "this machine has no systemd").next("Use Docker or Podman")
@@ -658,6 +664,7 @@ impl Systemd {
             return Err(failed("PostgreSQL does not let us in on 127.0.0.1 with POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB from .env")
                 .next("docs/server-admin/command.md says how to create them"));
         }
+        needs::all_there(&needs::of_units(&units), &self.runner)?;
         self.copy_programs(&units)?;
         screen.step("Stopping the game. Its data stays");
         if Path::new(&format!("/etc/systemd/system/{}", self.target())).exists() {

@@ -37,7 +37,9 @@ One update of a small test installation with 8 processors, from a version that s
 
 A large database takes longer. In the first 25 of the 83 seconds players got an error of the proxy instead of the page; that happens only in the one update that replaces these two.
 
-> Not tried yet: this one update with [TLS inside the installation](keys.md#tls-inside-the-installation) switched on, and with usage events still waiting in RabbitMQ. Try it with a copy first if you have either.
+Seven usage events that still waited in RabbitMQ were all stored once. A fleet and a building that came due while the site was closed were booked once, before it opened again.
+
+> Not tried yet: this one update with [TLS inside the installation](keys.md#tls-inside-the-installation) switched on. Try it with a copy first if you have that.
 
 ## Step by step
 
