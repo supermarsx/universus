@@ -34,8 +34,21 @@ for (const path of values.env) {
     for (const part of value.split(/["{},]|(?<=:)/)) if (part.length >= 20) add(name, part);
   }
 }
-for (const path of values.file) add(path, readFileSync(path, 'utf8').trim());
-values.also.forEach((text, index) => add(`--also ${index + 1}`, text));
+// What was asked for by name must really be looked for: a file that cannot be read ends
+// this program, and so does something too short to look for.
+const must = (name, value) => {
+  if (value.length < 8) throw Error(`${name} is too short to look for, so it would not be checked`);
+  add(name, value);
+};
+for (const path of values.file) {
+  // A key file has several lines, and logs are looked at line by line. Comments hold
+  // the public half.
+  const parts = readFileSync(path, 'utf8').split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line.length >= 8 && !line.startsWith('#'));
+  must(path, parts[0] ?? '');
+  for (const part of parts) add(path, part);
+}
+values.also.forEach((text, index) => must(`--also ${index + 1}`, text));
 
 const patterns = [
   ['an e-mail address', /[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}/gi],

@@ -264,7 +264,9 @@ jobs:
       - name: No logs with secrets or personal data
         run: |
           docker compose logs --no-color --no-log-prefix > stack.log
-          node scripts/test/logs-without-secrets.mjs --env .env \
+          # The token files belong to the user of the services, and nobody else may read
+          # them. So this one program runs as root; the files stay as they are.
+          sudo "$(command -v node)" scripts/test/logs-without-secrets.mjs --env .env \
             --file secrets/email-worker-communications.jwt \
             --file secrets/sms-worker-communications.jwt \
             --also ci_smoke --also Correct-Horse-42-Battery < stack.log

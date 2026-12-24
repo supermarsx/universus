@@ -81,10 +81,29 @@ try {
         Visit-Service -Name $serviceName -Path @()
     }
 
+    # What a service starts, as full paths and in order: the program itself, or the
+    # commands of `sh -ec "cd ...; a; b"`. Only the form in which a failing command ends
+    # the whole is accepted: without -e, or with a condition, a failed upgrade would pass.
+    function Get-StartedPrograms {
+        param([string[]]$Entrypoint)
+        if (-not $Entrypoint) { return @() }
+        if ($Entrypoint[0] -notin @('sh', '/bin/sh')) { return @($Entrypoint[0]) }
+        if ($Entrypoint.Count -ne 3 -or $Entrypoint[1] -cne '-ec' -or $Entrypoint[2] -match '[|&<>`$(){}]') {
+            throw "database-migrate starts a shell command that can hide a failure: $($Entrypoint -join ' ')"
+        }
+        $directory = '/'
+        foreach ($command in ($Entrypoint[2] -split '[;\r\n]+' | ForEach-Object Trim | Where-Object { $_ })) {
+            $program, $argument = $command -split '\s+', 2
+            if ($program -eq 'cd') { $directory = $argument; continue }
+            if ($program.StartsWith('/')) { $program } else { "$directory/$($program -replace '^\./', '')" }
+        }
+    }
+
+    $canonicalRunner = '/opt/universus/database/scripts/migrate-db.sh'
     $migrationService = $services['database-migrate']
-    if (-not $migrationService -or
-        $migrationService.entrypoint[0] -ne '/opt/universus/database/scripts/migrate-db.sh') {
-        throw 'database-migrate does not execute the canonical runner'
+    $started = @(if ($migrationService) { Get-StartedPrograms -Entrypoint $migrationService.entrypoint })
+    if (@($started | Where-Object { $_ -ceq $canonicalRunner }).Count -ne 1) {
+        throw "database-migrate does not execute the canonical runner exactly once, it starts: $($started -join ', ')"
     }
     Write-Host "Compose migration contract passed ($($databaseConsumers.Count) DATABASE_URL consumers, no dependency cycles)."
 
@@ -101,6 +120,10 @@ try {
     $legacyProject = "universus-compose-legacy-$PID".ToLowerInvariant()
     $seedContainer = "${legacyProject}-seed"
     $legacyVolume = "${legacyProject}_postgres_data"
+    # The migration ends with the role of the services and refuses the password of the
+    # example file. This one exists for these databases only.
+    $servicePasswordBefore = $env:DATABASE_SERVICE_PASSWORD
+    $env:DATABASE_SERVICE_PASSWORD = [guid]::NewGuid().ToString('N')
 
     function Wait-Migration {
         param([string]$Project)
@@ -128,6 +151,20 @@ try {
         return $value.Trim()
     }
 
+    # The database container also migrates when its volume is new, so the number of steps
+    # alone does not tell who applied them. The runner records the host it ran on.
+    function Assert-RunnerOfMigrateService {
+        param([string]$Project)
+        $migrateHost = (& docker inspect -f '{{.Config.Hostname}}' universus_database_migrate) -join ''
+        if ($LASTEXITCODE -ne 0 -or $migrateHost -notmatch '^[0-9A-Za-z.-]+$') {
+            throw "database-migrate has no usable host name: $migrateHost"
+        }
+        $runs = Query-ComposeDatabase -Project $Project -Statement "SELECT count(*) FROM universus_schema_migration_runs WHERE status = 'applied' AND host = '$migrateHost';"
+        if ([int]$runs -ne 1) {
+            throw "the canonical runner recorded $runs completed runs in database-migrate instead of 1"
+        }
+    }
+
     foreach ($fixedName in @('universus_database', 'universus_database_migrate')) {
         $existing = (& docker ps -a --filter "name=^/${fixedName}$" --format '{{.Names}}') -join ''
         if ($existing.Trim() -eq $fixedName) {
@@ -142,6 +179,7 @@ try {
         if ([int]$freshCount -ne $expectedMigrations) {
             throw "fresh Compose volume recorded $freshCount/$expectedMigrations migrations"
         }
+        Assert-RunnerOfMigrateService -Project $freshProject
         $firstRunCount = [int](Query-ComposeDatabase -Project $freshProject -Statement "SELECT count(*) FROM universus_schema_migration_runs WHERE status = 'applied';")
 
         Invoke-Compose -Project $freshProject -ComposeArgs @('rm', '-sf', 'database-migrate')
@@ -152,6 +190,7 @@ try {
         if ([int]$repeatCount -ne $expectedMigrations -or $secondRunCount -le $firstRunCount) {
             throw 'same-volume Compose startup was not repeat-safe or observable'
         }
+        Assert-RunnerOfMigrateService -Project $freshProject
         Write-Host "Fresh and repeated Compose startup passed ($expectedMigrations migrations)."
     }
     finally {
@@ -204,6 +243,7 @@ try {
         if ([int]$legacyCount -ne $expectedMigrations -or [int]$sentinelCount -ne 1) {
             throw 'pre-history Compose volume was not upgraded with its data preserved'
         }
+        Assert-RunnerOfMigrateService -Project $legacyProject
         Write-Host "Pre-history Compose volume upgrade passed ($expectedMigrations migrations, sentinel preserved)."
     }
     finally {
@@ -213,5 +253,6 @@ try {
     }
 }
 finally {
+    if ($Lifecycle) { $env:DATABASE_SERVICE_PASSWORD = $servicePasswordBefore }
     Pop-Location
 }
