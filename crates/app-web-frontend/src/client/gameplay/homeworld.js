@@ -127,6 +127,23 @@
   }
 
   /**
+   * A place for a fleet that no other fleet stands on: two that left together
+   * would cover each other. `taken` are the places of the others, `room` is how
+   * much each needs, in heights of the picture, and `hold` keeps a place within
+   * the part that is seen. Looks above and below first, then to the sides.
+   */
+  function freeSpot(spot, taken, room, hold = (at) => at) {
+    const clear = (at) => taken.every((other) => Math.max(Math.abs(at.x - other.x) * 8 / 3, Math.abs(at.y - other.y)) >= room * 0.999);
+    for (const column of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+      for (const row of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const at = hold({ ...spot, x: spot.x + column * room * 0.375, y: spot.y + row * room });
+        if (clear(at)) return at;
+      }
+    }
+    return hold(spot);
+  }
+
+  /**
    * Where the bright points of a picture are, to let exactly those live: stars
    * and windows, glints on water, molten rock. `data` is RGBA. The numbers of
    * the points are bounded, so that a page costs the same on every planet.
@@ -344,6 +361,7 @@
       const least = [28 / Math.max(28, stage.clientWidth), 28 / Math.max(28, stage.clientHeight)];
       const sway = at.day?.lengthSeconds ? Math.sin(now / numeric(at.day.lengthSeconds) * 2 * Math.PI) : 0;
       const outside = view.ringed ? 2.05 : 1.12;
+      const fleetSpots = [];
       for (const thing of shown) {
         const node = $$('[data-key]', own.element).find((item) => item.dataset.key === thing.name);
         if (!node || layerOf(thing) === 'is-ground') continue;
@@ -374,7 +392,9 @@
           const [toX, toY] = around(view, 170, outside + 0.05);
           const from = thing.fleet.way === 'leaving' ? [0.10, 0.62] : [0.06, 0.16];
           const share = thing.fleet.at;
-          spots.push(held(from[0] + (toX - from[0]) * share, from[1] + (toY - from[1]) * share, 0.075));
+          const spot = { x: from[0] + (toX - from[0]) * share, y: from[1] + (toY - from[1]) * share, size: 0.075 };
+          spots.push(freeSpot(spot, fleetSpots, Math.max(spot.size, least[1]), ({ x, y, size }) => held(x, y, size)));
+          fleetSpots.push(spots[0]);
         }
         if (!spots.length) continue;
         const { pieces, ...box } = groupBox(spots, least);
@@ -526,12 +546,21 @@
       if (!own.stops.length) {
         own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }));
         if (window.IntersectionObserver) {
-          const observer = new IntersectionObserver(([entry]) => { own.inView = entry.isIntersecting; move(own); });
+          // Out of sight and back again can come as one report: the last entry counts.
+          const observer = new IntersectionObserver((entries) => { own.inView = entries.at(-1).isIntersecting; move(own); });
           observer.observe(own.element);
           own.stops.push(() => observer.disconnect());
         }
         if (window.ResizeObserver) {
-          const observer = new ResizeObserver(() => { if (own.element.isConnected) { arrange(own); move(own); } });
+          const observer = new ResizeObserver(() => {
+            if (!own.element.isConnected) return;
+            // A new size is no flight: everything is in its new place at once.
+            own.element.classList.add('is-sized');
+            arrange(own);
+            void own.element.offsetWidth;
+            own.element.classList.remove('is-sized');
+            move(own);
+          });
           observer.observe($('.scene-frame', own.element));
           own.stops.push(() => observer.disconnect());
         }

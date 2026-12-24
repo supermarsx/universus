@@ -58,7 +58,7 @@
   .is-moving .scene-clouds::before { animation: clouds-drift 480s linear infinite; }
   .is-moving [data-thing="debris"] .scene-sprite > * { animation: debris-turn 140s linear infinite; }
   .is-moving [data-thing="debris"] .scene-sprite:nth-child(even) > * { animation-duration: 210s; animation-direction: reverse; }
-  .is-moving [data-thing="fleet"] a { transition: left 1s linear, top 1s linear; }
+  .is-moving:not(.is-sized) [data-thing="fleet"] a { transition: left 1s linear, top 1s linear; }
 }
 @keyframes clouds-drift { to { transform: translateX(-50%); } }
 @keyframes debris-turn { to { transform: rotate(360deg); } }

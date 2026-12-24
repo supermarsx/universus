@@ -30,7 +30,7 @@ function page({ now = 0, kept = {} } = {}) {
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -211,6 +211,20 @@ test('the link of a group is the box around its pieces, which stay where they ar
         assert.ok(x - size * 0.1875 >= box.left - 1e-9 && x + size * 0.1875 <= box.left + box.width + 1e-9);
         assert.ok(y - size / 2 >= box.top - 1e-9 && y + size / 2 <= box.top + box.height + 1e-9);
       }
+    });
+  }
+});
+
+test('fleets that left together stand side by side, within the part that is seen', () => {
+  const { freeSpot } = page();
+  const hold = (at) => ({ ...at, x: Math.min(0.8, Math.max(0.2, at.x)), y: Math.min(0.9, Math.max(0.1, at.y)) });
+  for (const start of [{ x: 0.5, y: 0.5, size: 0.075 }, { x: 0.1, y: 0.95, size: 0.075 }]) {
+    const taken = [];
+    for (let fleet = 0; fleet < 12; fleet += 1) taken.push(freeSpot(start, taken, 0.135, hold));
+    assert.deepEqual(taken[0], hold(start), 'the first one stays where it belongs');
+    taken.forEach((at, index) => {
+      assert.deepEqual(at, hold(at));
+      for (const other of taken.slice(index + 1)) assert.ok(Math.max(Math.abs(at.x - other.x) * 8 / 3, Math.abs(at.y - other.y)) > 0.134, 'the boxes do not overlap');
     });
   }
 });
