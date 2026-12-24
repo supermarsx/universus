@@ -13,7 +13,7 @@ use crate::steps;
 /// A decorative icon from `static/icons.svg` of the player site.
 pub(crate) fn icon(base: &str, name: &str) -> String {
     format!(
-        r##"<svg class="icon" aria-hidden="true" focusable="false"><use href="{base}/assets/icons.svg#{name}"/></svg>"##
+        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{base}/assets/icons.svg#{name}"/></svg>"##
     )
 }
 
@@ -80,7 +80,7 @@ fn language_menu(base: &str, locale: &Locale) -> String {
   <div class="language-list"><p>{label}</p><ul>{choices}</ul></div>
 </details></div>"#,
         label = escape(locale.text("shell.language.label")),
-        sign = icon(base, "planet"),
+        sign = icon(base, "language"),
         short = locale.short_name(),
         tag = locale.tag,
         name = locale.name,

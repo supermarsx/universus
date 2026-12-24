@@ -22,7 +22,7 @@
       const phalanx = numeric(moon.buildings.sensorPhalanx);
       const tabs = [['buildings', t('page.buildings')], ['units', t('gameplay.moons.units')], ['phalanx', t('gameplay.moons.phalanx')], ['gate', t('gameplay.moons.gate')]];
       const chosen = root.dataset.tab || (tabs.some(([name]) => name === wanted.get('tab')) ? wanted.get('tab') : 'buildings');
-      const stock = stockOf(moon);
+      const stock = stockOf({ ...moon, isMoon: true });
       const target = parsePlace(wanted.get('to'));
       const panel = (name, contents) => `<div id="panel-${name}" role="tabpanel" aria-labelledby="tab-${name}"${name === chosen ? '' : ' hidden'}>${contents}</div>`;
       const held = new Map([...presentUnits(moon.ships), ...presentUnits(moon.defences)]);

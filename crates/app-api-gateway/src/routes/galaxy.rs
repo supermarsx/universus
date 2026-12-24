@@ -2,7 +2,7 @@ use axum::extract::Path;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
-use game_galaxy::{validate_coordinates, validate_system, Coordinates, GalaxyConfig};
+use game_galaxy::{validate_coordinates, validate_system, Coordinates, GalaxyConfig, Star};
 use platform_db::{Database, GalaxySlotRow};
 use serde::Serialize;
 
@@ -20,6 +20,33 @@ struct GalaxyOverview {
     systems: i32,
     planets: i64,
     players: i64,
+    /// The letter of the star of every system, in the order of the systems.
+    stars: String,
+}
+
+/// The sun of a system. It follows from the coordinates and is no secret.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StarView {
+    letter: char,
+    kelvin: u32,
+    /// In radii of our sun.
+    radius: f64,
+    /// Distance of every position in astronomical units.
+    orbits: Vec<f64>,
+}
+
+impl StarView {
+    fn new(star: Star, positions: i32) -> Self {
+        Self {
+            letter: star.class.letter(),
+            kelvin: star.kelvin,
+            radius: f64::from(star.radius) / 1_000.0,
+            orbits: (1..=positions)
+                .map(|position| (star.orbit(position) * 1_000.0).round() / 1_000.0)
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +86,7 @@ struct SystemView {
     system: i32,
     /// Highest position a planet can have here.
     positions: i32,
+    star: StarView,
     /// Only positions that hold a planet or debris.
     slots: Vec<SystemSlot>,
 }
@@ -149,6 +177,11 @@ async fn galaxy_overview_handler(
                         systems: map.bounds.max_systems,
                         planets: row.planets,
                         players: row.players,
+                        stars: (1..=map.bounds.max_systems)
+                            .map(|system| {
+                                Star::of(map.universe_id, row.galaxy, system).class.letter()
+                            })
+                            .collect(),
                     })
                     .collect::<Vec<_>>(),
             ))
@@ -172,6 +205,10 @@ async fn system_view_handler(
                 galaxy,
                 system,
                 positions: map.bounds.max_positions,
+                star: StarView::new(
+                    Star::of(map.universe_id, galaxy, system),
+                    map.bounds.max_positions,
+                ),
                 slots: slots(&map, &accounts, galaxy, system).await?,
             }))
         }

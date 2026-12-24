@@ -382,6 +382,7 @@ With `deploy.sh`, the same goes into `.deploy.local/compose.yml`.
 | `SMS_WORKER_UNIVERSE_ID` | none | Older form of `SMS_WORKER_UNIVERSE_IDS` |
 | `ANTICHEAT_LLM_API_KEY_FILE` | none | File with the key instead of the key. The payment keys above work the same way, with `_FILE` behind the name |
 | `STRIPE_TEST_BASE_URL`, `PAYPAL_TEST_BASE_URL`, `ADYEN_TEST_BASE_URL`, `MOLLIE_TEST_BASE_URL` | none | Imitations of the payment providers, for tests |
+| `DRAW_THREADS` | `8` | Threads of `draw_objects`, the tool with which developers draw the pictures of the game. No service reads it |
 | `ASSETS_DIR` | `assets` | Folder of the pictures of the site |
 | `LOST_HOST_FORMAT`, `LOST_DATABASE_FORMAT` | set by `recover.sh` | Where a restore finds the second copy of the databases |
 

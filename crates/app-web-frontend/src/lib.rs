@@ -33,6 +33,7 @@ mod layout;
 mod look;
 mod mcp_relay;
 mod nav;
+mod objects;
 mod page_changes;
 mod pages;
 mod planet_images;

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const { AXE, SHOTS, CONTROL_URL } = process.env;
+const { AXE, SHOTS, CONTROL_URL, DENSITY } = process.env;
 export const API = process.env.API_URL;
 export const ADMIN = process.env.ADMIN_URL;
 export const GAME = process.env.GAME_URL;
@@ -238,7 +238,7 @@ async function connect(address) {
       await page.type(value);
     }
   };
-  page.size = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+  page.size = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: Number(DENSITY || 1), mobile });
   page.axe = async () => {
     if (!AXE) return ['axe is missing'];
     // The policy of the site allows no scripts but its own; the debugger may.

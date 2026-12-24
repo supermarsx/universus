@@ -25,7 +25,7 @@ pub(crate) fn escape(text: &str) -> String {
 /// A decorative icon from `static/icons.svg`.
 pub(crate) fn icon(name: &str) -> String {
     format!(
-        r##"<svg class="icon" aria-hidden="true" focusable="false"><use href="{}#{name}"/></svg>"##,
+        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{}#{name}"/></svg>"##,
         url("icons.svg")
     )
 }
@@ -225,7 +225,7 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
   </form>"#;
     locale
         .render(template)
-        .replace("@icon", &icon("planet"))
+        .replace("@icon", &icon("language"))
         .replace("@open", &icon("chevron"))
         .replace("@short", &locale.short_name())
         .replace("@tag", locale.tag)

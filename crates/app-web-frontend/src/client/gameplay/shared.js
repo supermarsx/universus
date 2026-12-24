@@ -72,15 +72,16 @@
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
-  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', action = '', locked = false, key = '' }) {
-    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay"><div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}</div>${stock && !locked ? priceLine(cost, stock, units) : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
+  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null }) {
+    const picture = key ? art.html(key, { level, place }) : '';
+    return `<li class="order-card${locked ? ' is-locked' : ''}${picture ? ' has-art' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay"><div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}</div>${stock && !locked ? priceLine(cost, stock, units) : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;
   const affordable = (cost, stock) => ['metal', 'crystal', 'deuterium'].every((name) => numeric(cost[name]) <= numeric(stock[name]));
-  /** Amounts to compare a price with. Energy is not paid from a stock. A moon is not in the bar at the top. */
+  /** Amounts to compare a price with, and where they are. Energy is not paid from a stock. A moon is not in the bar at the top. */
   const stockOf = (at) => ({
-    metal: at.metal, crystal: at.crystal, deuterium: at.deuterium, energy: Number.MAX_SAFE_INTEGER,
+    metal: at.metal, crystal: at.crystal, deuterium: at.deuterium, energy: Number.MAX_SAFE_INTEGER, place: at,
     ...(at.planetId === undefined ? { planet: at.id } : { planet: null, moon: { galaxy: at.galaxy, system: at.system, position: at.position } })
   });
   const priceOf = (quote) => ({ metal: quote.metal, crystal: quote.crystal, deuterium: quote.deuterium, energy: quote.energyRequired });

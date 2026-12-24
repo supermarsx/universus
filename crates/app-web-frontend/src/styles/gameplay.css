@@ -52,7 +52,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .colony-list { display: grid; gap: 2px; }
 .production td, .production th { padding-inline: .35rem; }
 .production tbody th { font-weight: 500; }
-.production tbody th .icon { vertical-align: -.3rem; margin-inline-end: var(--space-2); }
+.production th .icon { vertical-align: -.3rem; margin-inline-end: var(--space-2); }
 .production .icon, .energy-line .icon { color: var(--tone); }
 .energy-line { display: flex; align-items: center; gap: var(--space-2); padding: .5rem .35rem 0; border-block-start: 1px solid var(--line); font-size: var(--text-s); }
 .rename-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; }
@@ -72,10 +72,24 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-section > h2 { margin-block-end: var(--space-3); }
 .order-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
 .order-card { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-auto-rows: max-content; gap: .3rem var(--space-3); padding: var(--space-4); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); }
-.order-card > :not(.order-icon) { grid-column: 2; }
+.order-card > :not(.order-icon, .art) { grid-column: 2; }
 .order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: radial-gradient(circle at 35% 20%, var(--hover), var(--deck)); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
 .order-icon .icon { width: 1.75rem; height: 1.75rem; }
+/* Drawn things fill the round, at 32 to 48 pixels. The line icons stay as they are. */
+@media not (forced-colors: active) {
+  .order-icon > .icon.icon:is([class*=" i-b-"], [class*=" i-u-"], [class*=" i-t-"], [class*=" i-o-"]) { width: 100%; height: 100%; }
+  /* Reaches into the padding, so the line is as high as its text and the name keeps the room it had beside a small icon. */
+  .unit-tiles li { column-gap: .3rem; }
+  .unit-tiles li > .icon { width: 2.5rem; height: 2.5rem; margin: -.65rem -.1rem -.65rem -.5rem; }
+}
 .order-card > .order-icon { grid-row: 1 / 3; }
+/* Pictures of game-object-visuals. A building lies over its ground. */
+.art { position: relative; display: block; flex: none; line-height: 0; }
+.art img { display: block; border-radius: var(--radius); }
+.art-ground img + img { position: absolute; inset: 0; }
+.order-card.has-art { grid-template-columns: 5.5rem minmax(0, 1fr); }
+.order-card > .art { grid-column: 1; grid-row: 1 / 4; align-self: start; }
+.order-card.is-locked .art { opacity: .55; filter: saturate(.5); }
 .order-head { display: flex; align-items: start; justify-content: space-between; gap: var(--space-2); }
 .order-head h3 { margin: 0; }
 .order-head > span { flex: none; }
