@@ -10,6 +10,8 @@
 .scene-picture.is-new { opacity: 0; }
 .homeworld[data-time="between"] .scene-picture[data-look="night"]:not(.is-new) { z-index: 2; opacity: var(--night); }
 .scene-pictures, .scene-clouds { position: absolute; inset: 0; }
+/* The pictures change places among themselves, always below what stands in front of them. */
+.scene-pictures { isolation: isolate; }
 .scene-lights { pointer-events: none; }
 
 /* A strip of clouds with no seam, seen above the horizon only. */
@@ -21,6 +23,8 @@
 .is-far .scene-thing, .is-near .scene-sprite { position: absolute; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%); height: calc(var(--size) * 100%); aspect-ratio: 1; transform: translate(-50%, -50%); }
 .is-far .scene-thing a, .is-far .scene-thing img { display: block; width: 100%; height: 100%; border-radius: 50%; }
 .is-far .scene-thing a { min-height: 0; }
+/* A group in the sky: its link is the box around its pieces, so that it can be hit and shows the focus. */
+.is-near .scene-thing a { position: absolute; left: calc(var(--left) * 100%); top: calc(var(--top) * 100%); width: calc(var(--width) * 100%); height: calc(var(--height) * 100%); min-height: 0; border-radius: var(--radius); }
 /* By day a moon in the sky takes the colour of the air: its dark side is not to be seen. */
 .homeworld[data-view="ground"][data-time="day"] .is-far { mix-blend-mode: screen; }
 .homeworld[data-view="ground"] .is-far { opacity: calc(.82 + .18 * var(--night)); }
@@ -44,9 +48,6 @@
 .is-ground .scene-sprite .icon { width: 100%; height: 100%; }
 .scene-thing a:hover .scene-sprite, .scene-thing a:focus-visible .scene-sprite { filter: brightness(1.3); }
 .scene-thing a:focus-visible { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
-/* A group in the sky has no box of its own; its pieces show the focus. */
-.is-near .scene-thing a:focus-visible { outline: 0; }
-.is-near .scene-thing a:focus-visible .scene-sprite { outline: 2px solid var(--sun-bright); }
 
 .scene-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--pad); }
 .scene-controls fieldset { border: 0; padding: 0; margin: 0; }
@@ -57,7 +58,7 @@
   .is-moving .scene-clouds::before { animation: clouds-drift 480s linear infinite; }
   .is-moving [data-thing="debris"] .scene-sprite > * { animation: debris-turn 140s linear infinite; }
   .is-moving [data-thing="debris"] .scene-sprite:nth-child(even) > * { animation-duration: 210s; animation-direction: reverse; }
-  .is-moving [data-thing="fleet"] .scene-sprite { transition: left 1s linear, top 1s linear; }
+  .is-moving:not(.is-sized) [data-thing="fleet"] a { transition: left 1s linear, top 1s linear; }
 }
 @keyframes clouds-drift { to { transform: translateX(-50%); } }
 @keyframes debris-turn { to { transform: rotate(360deg); } }

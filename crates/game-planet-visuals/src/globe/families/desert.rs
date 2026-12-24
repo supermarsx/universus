@@ -84,7 +84,6 @@ pub(super) fn spec(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints: Tints::bare(hex(sand), hex(pale), hex(dark), hex(rust), hex(rust)),
     }
 }

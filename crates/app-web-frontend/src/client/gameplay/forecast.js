@@ -55,6 +55,19 @@
     return level;
   }
 
+  /** Everything that waiting does not solve, the most important first. */
+  function blockers(cost, missing, outlook) {
+    const names = Object.keys(missing);
+    const energy = numeric(cost.energy) - outlook.energy;
+    const isTooBig = (name) => outlook.cap[name] > 0 && numeric(cost[name]) > outlook.cap[name];
+    return [
+      ...(energy > 0 ? [{ why: 'energy', amount: energy }] : []),
+      ...(names.length && outlook.onVacation ? [{ why: 'vacation' }] : []),
+      ...names.filter(isTooBig).map((name) => ({ why: 'storage', name, level: levelFor(numeric(cost[name])) })),
+      ...(outlook.onVacation ? [] : names.filter((name) => outlook.rate[name] <= 0).map((name) => ({ why: 'none', name })))
+    ];
+  }
+
   /**
    * When a colony can pay a price. `missing` is what is short now. Then either
    * `seconds` until all of it is there and `last`, what comes last, or `why`
@@ -68,14 +81,9 @@
       if (numeric(cost[name]) > 0 && short > 0) missing[name] = short;
     });
     const names = Object.keys(missing);
-    const energy = numeric(cost.energy) - outlook.energy;
-    if (energy > 0) return { missing, why: 'energy', amount: energy };
+    const [reason] = blockers(cost, missing, outlook);
+    if (reason) return { missing, ...reason };
     if (!names.length) return { missing, seconds: 0 };
-    if (outlook.onVacation) return { missing, why: 'vacation' };
-    const tooBig = names.find((name) => outlook.cap[name] > 0 && numeric(cost[name]) > outlook.cap[name]);
-    if (tooBig) return { missing, why: 'storage', name: tooBig, level: levelFor(numeric(cost[tooBig])) };
-    const never = names.find((name) => outlook.rate[name] <= 0);
-    if (never) return { missing, why: 'none', name: never };
     const times = names.map((name) => [name, secondsUntil(outlook, name, numeric(cost[name]), now)]);
     const [last, seconds] = times.reduce((latest, next) => (next[1] > latest[1] ? next : latest));
     // What is there now may be burned by then.
@@ -134,9 +142,41 @@
     if (wait.why === 'energy') return t('forecast.energy_short', { amount: wait.amount });
     if (isMoon) return t('forecast.moon');
     return {
-      vacation: () => t('gameplay.production.vacation'), used_up: () => t('forecast.used_up'), none: () => t('forecast.not_produced', { name: resourceName(wait.name) }),
+      vacation: () => t('gameplay.production.vacation'), used_up: () => t('forecast.used_up'),
+      none: () => {
+        const names = wait.names ?? [wait.name];
+        // In some languages the name begins the sentence.
+        const text = t('forecast.not_produced', { count: names.length, name: listFormat.format(names.map((name) => resourceName(name))) });
+        return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
+      },
       storage: () => t('forecast.too_small', { name: buildingName(STORAGES[wait.name]), level: wait.level })
     }[wait.why]();
+  }
+
+  /** The same in two or three words, for the mark. */
+  function noWaitName(wait, isMoon) {
+    if (wait.why === 'energy') return t('forecast.energy_low');
+    if (wait.why === 'storage') return t('forecast.storage_small');
+    return isMoon || wait.why === 'vacation' ? t('forecast.no_wait') : t('forecast.not_enough', { name: resourceName(wait.name ?? 'deuterium') });
+  }
+  const noWaitIcon = (wait, isMoon) => (wait.why === 'storage' ? `b-${STORAGES[wait.name]}` : wait.why === 'energy' ? 'energy' : isMoon ? 'moons' : wait.why === 'vacation' ? 'vacation' : wait.name ?? 'deuterium');
+
+  /** All of it, for the tooltip of the mark: when, what is missing, and every reason why waiting does not help. */
+  function waitCard({ wait, reasons, cost, cap, isMoon }) {
+    const names = Object.keys(wait.missing);
+    const idle = reasons.filter((reason) => reason.why === 'none').map((reason) => reason.name);
+    const others = reasons.filter((reason) => !['none', 'storage'].includes(reason.why));
+    const rows = [
+      ...(wait.why ? [] : [[t('tooltips.enough'), dayTime(serverNow() + wait.seconds * 1000), 'total']]),
+      ...reasons.filter((reason) => reason.why === 'storage').map(({ name, level }) => [buildingName(STORAGES[name]), t('forecast.holds', { amount: cap[name], level }), 'warn']),
+      ...names.map((name) => [RESOURCE_LABELS[name](), `${formatNumber(cost[name])} (${t('shell.cost.missing', { amount: wait.missing[name] })})`, 'danger'])
+    ];
+    const last = names.length > 1 && wait.last ? `${t('forecast.last', { name: resourceName(wait.last) })} ` : '';
+    return {
+      icon: wait.why ? noWaitIcon(wait, isMoon) : 'wait', title: wait.why ? noWaitName(wait, isMoon) : t('forecast.enough_in', { time: waitText(wait.seconds) }),
+      // A storage that is too small has a row of its own.
+      text: [...others.map((reason) => noWaitText(reason, isMoon)), ...(idle.length ? [noWaitText({ why: 'none', names: idle }, isMoon)] : [])].join(' '), rows, note: wait.why ? '' : `${last}${t('forecast.current_rate')}`
+    };
   }
 
   function storageText(state) {
@@ -157,24 +197,43 @@
   /** What shortens the wait: links with a fixed `key`, because amounts change while one points at them. */
   function shortcuts(wait, to) {
     const ways = [];
-    if (wait.why === 'storage') ways.push({ key: `raise-${wait.name}`, href: `/buildings?for=${STORAGES[wait.name]}`, label: t('forecast.raise', { name: buildingName(STORAGES[wait.name]) }) });
+    if (wait.why === 'storage') ways.push({ key: `raise-${wait.name}`, icon: 'buildings', href: `/buildings?for=${STORAGES[wait.name]}`, label: t('forecast.raise', { name: buildingName(STORAGES[wait.name]) }) });
     if (wait.why === 'energy' || !Object.keys(wait.missing).length || wait.seconds < SHORT_WAIT) return ways;
     const helper = helperFor(wait.missing, to);
     if (helper) {
       const cargo = Object.entries(wait.missing).map(([name, amount]) => `&${name}=${amount}`).join('');
-      ways.push({ key: `send-${helper.id}`, href: `/fleet?mission=transport&from=planet-${id(helper.id)}&to=${placeKey(to)}${to.isMoon ? '&kind=moon' : ''}${cargo}`, label: t('forecast.send', { name: helper.name }) });
+      ways.push({ key: `send-${helper.id}`, icon: 'm-transport', href: `/fleet?mission=transport&from=planet-${id(helper.id)}&to=${placeKey(to)}${to.isMoon ? '&kind=moon' : ''}${cargo}`, label: t('forecast.send', { name: helper.name }) });
     }
     return ways;
   }
 
   // --- On the pages ---
 
+  /** A small sign with two or three words at most. All the rest is in its tooltip. */
+  const waitMark = (tip, name = '') => `<button type="button" class="tip-word wait-mark"${name ? ` id="${escapeHtml(name)}"` : ''} data-mark${tipLive(tip)} hidden></button>`;
+
+  /** `icons` and `text` are seen, `label` is spoken. Without a label there is nothing to say. */
+  function drawMark(mark, { icons = [], text = '', label = '' }) {
+    const signs = icons.join(' ');
+    if (mark.dataset.signs !== signs) {
+      mark.dataset.signs = signs;
+      mark.innerHTML = `${icons.map((name) => icon(name)).join('')}<span data-text></span>`;
+    }
+    setText($('[data-text]', mark), text);
+    // An empty name, because the button of the order is described by it even while it is hidden.
+    if (mark.getAttribute('aria-label') !== label) mark.setAttribute('aria-label', label);
+    mark.hidden = !label;
+  }
+
   /**
-   * The line beside a price: how long until it can be paid. Empty while all is
-   * there. `stock` is from `stockOf`; `units` says how many the stock pays for,
-   * for something of which several can be ordered.
+   * The mark for a price: how long until it can be paid, or why waiting does not
+   * help. Empty while all is there. `stock` is from `stockOf`; `units` says how
+   * many the stock pays for, for something of which several can be ordered.
    */
-  const priceLine = (cost, stock, units = null) => `<div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}" hidden><p class="wait-time">${icon('clock')}${icon('check')}<span data-text></span></p><p class="wait-missing" data-missing></p><p class="wait-ways" data-ways></p></div>`;
+  const priceLine = (cost, stock, units = null, key = '') => `<div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}">${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
+
+  /** What each line shows now, for its tooltip. */
+  const waits = new WeakMap();
 
   const setText = (node, text) => {
     if (node.textContent !== text) node.textContent = text;
@@ -198,24 +257,33 @@
     const most = units ? mostUnits({ ...cost, ...units }, present, units.held, units.space ?? Infinity) : 0;
     const isShort = wait.seconds !== 0;
     const isMoon = Boolean(stock.moon);
-    const amounts = Object.keys(wait.missing).length ? t('forecast.missing', { amounts: amountsText(wait.missing) }) : '';
-    const last = Object.keys(wait.missing).length > 1 && wait.last ? ` ${t('forecast.last', { name: resourceName(wait.last) })}` : '';
-    line.hidden = !isShort && !most;
+    const reasons = blockers(whole, wait.missing, outlook);
+    waits.set(line, isShort ? { wait, reasons: reasons.length || !wait.why ? reasons : [wait], cost: whole, cap: outlook.cap, isMoon } : null);
     line.classList.toggle('is-stuck', Boolean(wait.why));
-    line.classList.toggle('is-ready', !isShort);
-    setText($('[data-text]', line), !isShort ? (most ? t('forecast.can_build', { amount: most }) : '') : wait.why ? noWaitText(wait, isMoon) : t('forecast.enough_in', timesOf(wait.seconds)));
-    setText($('[data-missing]', line), amounts + last);
+    const mark = $('[data-mark]', line);
+    if (!isShort) drawMark(mark, {});
+    else if (wait.why) drawMark(mark, { icons: [noWaitIcon(wait, isMoon), 'warning'], label: noWaitName(wait, isMoon) });
+    else drawMark(mark, { icons: ['wait'], text: waitText(wait.seconds), label: t('forecast.enough_in', { time: waitText(wait.seconds) }) });
     drawWays($('[data-ways]', line), isShort ? shortcuts(wait, outlook.planet) : []);
+    describeOrder(line, mark);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
     if (units) drawMost(line, most, cost, present);
     else $('.order-action [data-build], .order-action [data-research]', line.closest('.order-card'))?.classList.toggle('secondary', isShort);
+  }
+
+  /** The button that places the order tells the same, for those who reach it first. */
+  function describeOrder(line, mark) {
+    const button = $('.order-action :is([data-build], [data-research], [type="submit"])', line.closest('.order-card'));
+    if (!button || !mark.id) return;
+    const known = (button.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
+    if (!known.includes(mark.id)) button.setAttribute('aria-describedby', [mark.id, ...known].join(' '));
   }
 
   function drawWays(target, ways) {
     const key = ways.map((way) => `${way.key} ${way.label}`).join('\n');
     if (target.dataset.shown !== key) {
       target.dataset.shown = key;
-      target.innerHTML = ways.map((way) => `<a href="${escapeHtml(way.href)}" dir="auto">${escapeHtml(way.label)}</a>`).join('');
+      target.innerHTML = ways.map((way) => `<a class="wait-way" href="${escapeHtml(way.href)}" aria-label="${escapeHtml(way.label)}"${tipText(way.label)}>${icon(way.icon)}</a>`).join('');
     }
     target.hidden = !ways.length;
     $$('a', target).forEach((link, index) => { if (link.getAttribute('href') !== ways[index].href) link.setAttribute('href', ways[index].href); });
@@ -223,11 +291,12 @@
 
   /** Marks in the price what is missing now. */
   function drawPrice(line, cost, present) {
-    const list = $('.order-price .cost', line.parentElement);
+    const pay = line.closest('.order-pay');
+    const list = $('.cost', pay);
     const html = list && costList(cost, present);
     if (!list || list.dataset.shown === html) return;
     list.outerHTML = html;
-    $('.order-price .cost', line.parentElement).dataset.shown = html;
+    $('.cost', pay).dataset.shown = html;
   }
 
   /** The form beside it: how many can be ordered, and why none. */
@@ -246,13 +315,29 @@
   }
 
   /** One storage of a colony, live. */
-  const storageLine = (planetId, name) => `<div class="storage-line resource-${name}" data-storage="${name}" data-of="${escapeHtml(planetId)}"><span class="storage-name">${icon(name)}<span>${escapeHtml(RESOURCE_LABELS[name]())}</span></span><strong data-percent></strong><progress max="100" value="0" aria-hidden="true"></progress><small data-text></small></div>`;
+  const storageLine = (planetId, name) => `<div class="storage-line resource-${name}" data-storage="${name}" data-of="${escapeHtml(planetId)}"><span class="storage-name">${icon(name)}<span>${escapeHtml(RESOURCE_LABELS[name]())}</span></span><strong data-percent></strong><progress max="100" value="0" aria-hidden="true"></progress><small><span data-text></span>${waitMark('storage')}</small></div>`;
 
-  /** The table has less room: the end of the same sentence is in the tooltip. */
+  /** The tooltip of a storage that fills up. */
+  function storageCard(node) {
+    const { of, storage: name } = node.dataset;
+    const outlook = outlooks.get(of);
+    if (!outlook) return null;
+    const state = storageState(outlook, name);
+    return {
+      icon: name, title: RESOURCE_LABELS[name](), note: t('forecast.current_rate'),
+      rows: [
+        ...(state.full < Infinity ? [[t('shell.resource.full'), inTime(state.full), 'total']] : []),
+        [t('tooltips.stock'), formatNumber(Math.floor(state.amount))], [t('gameplay.production.storage'), formatNumber(state.cap)]
+      ]
+    };
+  }
+
+  /** A storage that is nearly full or runs empty means a loss, so that is said in full. */
   function drawStorage(node) {
     const outlook = outlooks.get(node.dataset.of);
     if (!outlook) return;
     const state = storageState(outlook, node.dataset.storage);
+    const isCalm = !state.isNear && !state.isFull && state.full < Infinity;
     node.classList.toggle('is-near', state.isNear);
     node.classList.toggle('is-full', state.isFull);
     const percent = $('[data-percent]', node);
@@ -262,7 +347,9 @@
       percent.innerHTML = sign;
     }
     $('progress', node).value = Math.min(100, state.percent);
-    setText($('[data-text]', node), storageText(state));
+    setText($('small > [data-text]', node), isCalm ? '' : storageText(state));
+    const time = isCalm ? waitText(state.full) : '';
+    drawMark($('[data-mark]', node), isCalm ? { icons: ['wait'], text: time, label: `${RESOURCE_LABELS[node.dataset.storage]()}: ${t('forecast.full_after')} ${time}` } : {});
   }
 
   /** All colonies, the storage that is full first on top. Nothing if the figures of the others are not known. */

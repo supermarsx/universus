@@ -14,7 +14,8 @@ const STOCKS = ['metal', 'crystal', 'deuterium'];
 
 const t = (key, values = {}) => {
   assert.ok(key in texts, key);
-  return texts[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+  const text = typeof texts[key] === 'string' ? texts[key] : texts[key][values.count === 1 ? 'one' : 'other'];
+  return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 };
 const escapeHtml = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
@@ -22,6 +23,7 @@ function script(given = {}) {
   const known = {
     t, texts, language: 'en-US', escapeHtml, icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, serverNow: () => 0,
     formatDuration: (seconds) => `${seconds}s`, resourceName: (name) => name, buildingName: (key) => key, id: encodeURIComponent,
+    listFormat: new Intl.ListFormat('en-US'), tipLive: (name, key = '') => ` data-tip-live="${name}" data-tip-key="${escapeHtml(key)}"`,
     placeKey: (at) => `${at.galaxy}:${at.system}:${at.position}`, ...given
   };
   const names = ['outlookOf', 'stockAt', 'secondsUntil', 'capacityOf', 'levelFor', 'waitFor', 'storageState', 'storageText', 'noWaitText', 'dayTime', 'waitText', 'learnColonies', 'learnColony', 'outlooks', 'shortcuts', 'priceLine'];

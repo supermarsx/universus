@@ -3,7 +3,7 @@
 use super::super::atmosphere::AtmosphereModel;
 use super::super::clouds::CloudStyle;
 use super::super::det::Det;
-use super::super::features::{gullies, towns};
+use super::super::features::gullies;
 use super::super::noise::{eroded_fbm, fbm, noise, ridged, turn, warp, Lod};
 use super::super::{quantile_on_sphere, Rolls};
 use super::{hex, GlobeSpec, Material, Relief, SurfaceModel, Tints};
@@ -39,8 +39,6 @@ struct Terrestrial {
     warmth: f32,
     wetness: f32,
     island_arcs: f32,
-    /// Share of the globe that carries lights at night.
-    settled: f32,
     palette: Palette,
 }
 
@@ -87,7 +85,6 @@ pub(super) fn temperate(profile: &PlanetVisualProfile) -> GlobeSpec {
         warmth: warmth.clamp(0.45, 1.15),
         wetness,
         island_arcs: 0.6,
-        settled: 0.5,
         palette: Palette {
             forest: hex(forests[green]),
             grass: hex(grasses[green]),
@@ -126,7 +123,6 @@ pub(super) fn temperate(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: Some(land_in_view),
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints,
     }
 }
@@ -150,7 +146,6 @@ pub(super) fn ocean(profile: &PlanetVisualProfile) -> GlobeSpec {
         warmth,
         wetness: 0.22,
         island_arcs: 1.0,
-        settled: 0.12,
         palette: Palette {
             forest: hex(0x2C4E30),
             grass: hex(0x5A7044),
@@ -187,7 +182,6 @@ pub(super) fn ocean(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: Some(0.03),
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints,
     }
 }
@@ -238,7 +232,6 @@ pub(super) fn exotic(profile: &PlanetVisualProfile) -> GlobeSpec {
         warmth: rolls.range(0.72, 0.95),
         wetness: rolls.range(-0.06, 0.12),
         island_arcs: 0.7,
-        settled: 0.12,
         palette: Palette {
             forest: c[0],
             grass: c[1],
@@ -287,7 +280,6 @@ pub(super) fn exotic(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: Some(if titan { 0.62 } else { 0.42 }),
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints,
     }
 }
@@ -419,7 +411,6 @@ impl SurfaceModel for Terrestrial {
                 albedo: colour.lerp(ice, frozen * 0.95),
                 water: 1.0 - frozen,
                 glow: Vec3::ZERO,
-                lights: Vec3::ZERO,
             };
         }
 
@@ -455,29 +446,6 @@ impl SurfaceModel for Terrestrial {
         let snow_colour = c.snow * (0.93 + grain * 0.08);
         ground = ground.lerp(snow_colour, snow);
 
-        let lights = self.lights(base, above, warmth, moisture, lod);
-        Material {
-            albedo: ground,
-            water: 0.0,
-            glow: Vec3::ZERO,
-            lights,
-        }
-    }
-}
-
-impl Terrestrial {
-    fn lights(&self, base: Vec3, above: f32, warmth: f32, moisture: f32, lod: Lod) -> Vec3 {
-        if self.settled <= 0.0 {
-            return Vec3::ZERO;
-        }
-        let s = self.seed;
-        let region = fbm(base, 3.1, 4, 0.55, s ^ 0x30, lod);
-        let coast = (-above * 11.0).exp_det() * 0.35;
-        let habitable = smoothstep(0.22, 0.45, warmth) * smoothstep(0.18, 0.40, moisture);
-        let spread = smoothstep(0.45 - self.settled * 0.5, 0.85, region * 0.6 + coast + 0.35);
-        let people = spread * habitable;
-        let lit = towns(base, people * 0.85, s ^ 0x31, lod);
-        // The suburbs between the points glow faintly.
-        Vec3::new(1.0, 0.60, 0.26) * (lit * 1.6 + people * people * 0.035)
+        Material::matte(ground)
     }
 }

@@ -69,6 +69,11 @@
   "shell.universe_closed.title": "Este universo está cerrado",
   "shell.universe_closed.text": "La partida en este universo ha terminado. Aún puedes acceder a tu cuenta y a tus datos.",
   "shell.notice.dismiss": "Descartar mensaje",
+  "shell.notice.more": {
+    "one": "{count} mensaje más",
+    "many": "{count} mensajes más",
+    "other": "{count} mensajes más"
+  },
   "shell.view.failed": "No se ha podido cargar",
   "shell.view.retry": "Reintentar",
   "shell.view.changed": "Algo ha cambiado mientras rellenabas el formulario.",
