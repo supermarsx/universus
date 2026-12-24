@@ -78,7 +78,7 @@ No mail is sent from your machine, so confirm your address by hand. Without it y
 docker compose exec database psql -U postgres universus_rpg -c "UPDATE users SET email_verified = true WHERE username = '<username>'"
 ```
 
-To see the admin site, follow [First administrator](docs/DEPLOYMENT.md#first-administrator).
+To see the admin site, follow [First administrator](docs/server-admin/install.md#first-administrator).
 
 To stop, run this. With `-v` at the end it also deletes the database and all accounts in it:
 
@@ -94,7 +94,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 - **A port is taken:** change its setting in `.env`, for example `API_PORT`, and start again. The game itself has to stay on 8080, because live updates and links use that address.
 - **A service is not healthy:** its log names what is missing, for example `docker compose logs rust-api-gateway`.
 - **The password of the database is wrong:** there is a volume `postgres_data` from an earlier `.env`. Put the old `.env` back, or remove the volume if you do not need the data.
-- **You have an older installation:** read the [upgrade notes](docs/upgrade-notes.md).
+- **You have an older installation:** read [Upgrading](docs/server-admin/upgrade.md).
 
 </details>
 
@@ -111,7 +111,9 @@ bash scripts/deploy/deploy.sh deploy
 
 The entry in the proxy, updates and the way back are in [Behind a reverse proxy](deploy/behind-proxy/README.md).
 
-**Any other server:** follow [Running Universus](docs/DEPLOYMENT.md). It also covers backups, restoring, upgrades and several databases.
+**Any other server:** follow [Installing](docs/server-admin/install.md).
+
+The [guide for server admins](docs/server-admin/README.md) has the rest: settings, providers, backups and restoring, upgrades, several databases, and what to do when something is broken.
 
 ## How it is built
 

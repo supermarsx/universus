@@ -800,7 +800,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-011 | `site/i18n::translations_match_the_english_texts` (part), `tests/a11y/walk.mjs` (part: its job has not run in CI yet) |
 | OPS-012 | By hand: the scripts were read; those below `scripts/test` have tests |
 | OPS-013 | `crates/platform-tls/tests/checks.rs::postgres_talks_only_to_the_right_server`, `scripts/test/tls-stack.sh` |
-| OPS-014 | Open: the load run does not exist yet |
+| OPS-014 | Open: `tests/load` exists, but no run has been accepted yet |
 | BKP-001 | By hand: `database/scripts/backup/verify.sh` restores the newest backup and compares it |
 | BKP-002 | By hand: `scripts/backup/recover.sh` was used in a drill; no test repeats it |
 | BKP-003 | By hand: `database/scripts/backup/check.sh` and its alerts were read |
@@ -816,4 +816,4 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | TST-004 | By hand: a rule for those who write tests |
 | TST-005 | By hand: a rule for those who write tests |
 | TST-006 | By hand: the scripts were read; those below `scripts/test` have tests |
-| TST-007 | Open: the final journey does not exist yet |
+| TST-007 | Open: `tests/e2e` exists, but has not passed twice in a row yet |

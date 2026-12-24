@@ -2,7 +2,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { anchors, judge, missingTests, routeShape, served, untested } from '../check-documents.mjs';
+import {
+  anchors,
+  composeSettings,
+  judge,
+  judgeSettings,
+  missingTests,
+  programSettings,
+  routeShape,
+  served,
+  untested,
+} from '../check-documents.mjs';
 
 const files = {
   'docs/a.md': '# One: two (three)\n\n## Again\n\n## Again\n',
@@ -89,6 +99,46 @@ test('every requirement needs a test or a reason', () => {
   assert.match(wrong[0], /ABC-002 names no test/);
   assert.match(wrong[1], /ABC-004 is not in/);
   assert.match(wrong[2], /ABC-009 is no requirement/);
+});
+
+test('the table of settings and what is read must agree in both directions', () => {
+  const real = {
+    compose: composeSettings([
+      'a: ${WEB_PORT:-8080} ${KEY_ONE:?KEY_ONE must be set} ${KEY_ONE}\nb: ${SITE_URL:-http://localhost:${ADMIN_PORT:-4305}} $${NOT_OURS}',
+    ]),
+    asked: programSettings(
+      'setting("CLIENT_ID"); number("POLL_MS", 5); interval_env: "LOOP_SECS",\nrefused("NOT_FOUND_CODE")\n#[cfg(test)]\nmod tests {\n  var("ONLY_TEST")\n}',
+    ),
+    written: new Set(['CLIENT_ID', 'POLL_MS', 'LOOP_SECS']),
+    example: new Set(['WEB_PORT']),
+  };
+  const lines = [
+    '| `WEB_PORT`, `ADMIN_PORT` | `8080`, `4305` | Ports |',
+    '| `KEY_ONE` | required | Key |',
+    '| `SITE_URL` | `http://localhost:4305` | Address |',
+    '## Not passed on by Compose',
+    '| `POLL_MS`, `LOOP_SECS` | `5` | Pauses |',
+    '| `GOOGLE_CLIENT_ID` | empty | Id |',
+  ];
+  real.written.add('GOOGLE_CLIENT_ID');
+  const judged = (change) => judgeSettings(change(lines.join('\n')), real);
+  assert.deepEqual(judged((text) => text), []);
+  const wrong = [
+    [(text) => text.replace('`8080`', '`80`'), /:1: WEB_PORT has the default 8080, not 80$/],
+    [(text) => text.replace('| required |', '| empty |'), /KEY_ONE has the default required, not empty/],
+    [(text) => text.replace(/.*SITE_URL.*\n/, ''), /SITE_URL of the Compose files is missing/],
+    [(text) => text.replace('`POLL_MS`, ', ''), /POLL_MS, which a program reads, is missing/],
+    [(text) => `| \`GONE_NAME\` | empty | Gone |\n${text}`, /GONE_NAME is not read by any Compose file/],
+    [(text) => `${text}\n| \`GONE_NAME\` | empty | Gone |`, /GONE_NAME is not read by any program/],
+  ];
+  for (const [change, expected] of wrong) {
+    const found = judged(change);
+    assert.equal(found.length, 1, String(found));
+    assert.match(found[0], expected);
+  }
+  assert.match(judged((text) => `${text}\n| \`WEB_PORT\` | \`8080\` | Again |`).join('\n'), /WEB_PORT is there twice/);
+  real.example.add('LOST_NAME');
+  assert.match(judged((text) => text)[0], /LOST_NAME of \.env\.example is missing/);
 });
 
 test('a test in the table of requirements must exist, also under a short name', () => {

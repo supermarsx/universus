@@ -1,6 +1,6 @@
 # Admin guide
 
-For the staff of a game. How to make the first administrator and find the address of the site is in [DEPLOYMENT.md](DEPLOYMENT.md#first-administrator).
+For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator).
 
 ## Signing in
 
@@ -74,7 +74,7 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Several servers.** The lists show the players, cases and requests of all of them. If one does not answer, the page names it, because its entries are missing. Your rights count for the universes they were given for, wherever those are; you need no account there.
 
-**Answer a privacy request.** Privacy, take the oldest first; the page shows no due date yet, so note it yourself. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
+**Answer a privacy request.** Privacy. Each request has a date under "Answer by"; begin with those marked "Overdue", then the nearest date. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
 
 **Allow the deletion of old records.** Retention shows how many there are of each kind. Nothing is deleted before somebody approves it, and that approval is for every following day as well. Set the time for payment records only after advice.
 

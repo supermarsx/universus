@@ -1,28 +1,29 @@
 # Documents
 
-To try the game on your own machine, follow the [readme](../readme.md).
+Choose what you are.
 
-## Running it
+## Player
 
-- [before-launch.md](before-launch.md): everything the owner must supply or decide before players come.
-- [DEPLOYMENT.md](DEPLOYMENT.md): installing, first administrator, upgrading, backups, restoring, keys, several databases.
-- [upgrade-notes.md](upgrade-notes.md): what an existing installation needs for this version.
-- [operations.md](operations.md): what to look at, alerts, common troubles.
-- [Monitoring](../observability-service/README.md): figures, dashboards and alerts.
-- [communications-delivery.md](communications-delivery.md): how email and SMS are sent, and their providers.
-- [Restore scripts](../scripts/backup/README.md), [database](../database/README.md) and [Redis](../redis/README.md).
+- [AI assistants](assistants.md#for-players): let an assistant read the game for you.
 
-## Using it
+## Moderator and other staff
 
-- [admin-guide.md](admin-guide.md): the admin site, page by page.
-- [assistants.md](assistants.md): AI assistants for players and staff (MCP).
+- [Admin guide](admin-guide.md): the admin site, page by page, and how the common tasks are done.
+- [AI assistants for staff](assistants.md#for-staff).
 
-## Building it
+## Server admin
+
+- [Guide for server admins](server-admin/README.md): installing, settings, providers, backups, upgrades, keys, and what to do when something is broken.
+- [Before launch](before-launch.md): what only the owner can supply or decide before players come.
+- [Monitoring](../observability-service/README.md): the pages, figures and alerts.
+- [Email and SMS delivery](communications-delivery.md): how messages are sent, repeated and blocked.
+- For a look inside: [restore scripts](../scripts/backup/README.md), [database](../database/README.md), [cache](../redis/README.md), [load balancer](../load-balancer-traefik/README.md).
+
+## Developer
 
 - [Specification](../specification/spec.md): the rules, and [the test of each](../specification/requirement-tests.md).
-- [architecture.md](architecture.md): programs, data, how they fit together, and rules for changes.
+- [Architecture](architecture.md): programs, data, how they fit together, and rules for changes.
 - [Crates](../specification/spec-rust-crate-partition.md) and [routes](../specification/spec-rust-route-ownership.md): which crate does what.
-- [planet-visual-renderer.md](planet-visual-renderer.md): the pictures of planets.
-- [json-dev-mode.md](json-dev-mode.md): why it does not run without PostgreSQL.
-
+- [Pictures of planets](planet-visual-renderer.md).
+- [Without PostgreSQL](json-dev-mode.md): why it does not run.
 - [History](../specification/spec-history.md): the first design and what became of it. Do not follow it.
