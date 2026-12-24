@@ -487,6 +487,10 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-017 | `tests/speed/budgets.mjs` (part: not the frames of advertisers) |
 | UIX-018 | `tests/speed/budgets.mjs`, `crates/app-web-frontend/tests/client/answers.test.mjs` |
 | UIX-019 | `tests/speed/budgets.mjs` (part: not a ban), `crates/app-web-frontend/tests/client/answers.test.mjs` |
+| UIX-020 | `tests/app/run.mjs` (part: what a browser asks for; no device was tried), `site/install::every_language_has_a_manifest_that_browsers_can_install`, `site/install::icons_have_their_size_and_stay_small` |
+| UIX-021 | `tests/app/run.mjs`, `site/install::the_offline_page_exists_in_every_language_and_names_nobody` |
+| UIX-022 | `tests/app/run.mjs` (part: not the help pages), `site/install::the_worker_names_public_files_only_and_can_be_switched_off` |
+| UIX-023 | `tests/app/run.mjs` |
 | I18-001 | `site/i18n::no_text_is_missing_in_any_language`, `crates/app-admin-web/src/locale.rs::every_language_has_every_text_with_its_placeholders_and_plural_forms`, `crates/platform-messages/src/catalogue.rs::no_message_text_is_missing_in_any_language` |
 | I18-002 | `site/i18n::no_page_has_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` |
 | I18-003 | `site/i18n::keys_belong_to_their_area_and_appear_once` |

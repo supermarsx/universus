@@ -25,6 +25,7 @@ impl PackedFile {
             "css" => ("text/css; charset=utf-8", true),
             "js" => ("text/javascript; charset=utf-8", true),
             "svg" => ("image/svg+xml", true),
+            "png" => ("image/png", false),
             "webp" => ("image/webp", false),
             "woff2" => ("font/woff2", false),
             other => panic!("no content type for .{other}"),

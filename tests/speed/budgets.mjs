@@ -9,7 +9,7 @@
 // No check depends on how fast the machine is. measure.mjs measures times.
 import { GAME, browser, check, counts, one, sleep, sql } from '../admin-configuration/driver.mjs';
 import { RICH, RIVAL, comeIn, makeWorld, sameWorld } from '../a11y/world.mjs';
-import { PAGES, press, watch } from './watch.mjs';
+import { PAGES, press, pressLanguage, watch } from './watch.mjs';
 
 const { home } = await (process.env.RUN ? sameWorld() : makeWorld());
 await sql(`UPDATE config_parameters SET current_value = '100000' WHERE parameter_key = 'limits.requests_per_minute'`);
@@ -170,7 +170,7 @@ check('another player in another tab replaces what this one shows', text.include
 // --- Another language -------------------------------------------------------------------
 
 await visit('/fleet');
-await page.click('.languages button[value="de-DE"]');
+await pressLanguage(page, 'de-DE');
 check('a new language keeps the page', await page.until("document.documentElement.lang==='de-DE'&&location.pathname==='/fleet'"));
 await page.ready();
 await press(page, '/research');

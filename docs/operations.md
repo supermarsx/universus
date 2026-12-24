@@ -65,4 +65,5 @@ Those about backups are in [Backups](DEPLOYMENT.md#backups).
 - **Staff who lost the authenticator:** `docker compose exec rust-admin-api service staff reset-second-factor <username>`.
 - **All staff locked out by the address list:** `docker compose exec rust-admin-api service staff allow-all-addresses`.
 - **More load:** several containers of a service with `docker-compose.scale.yml`; [several databases](DEPLOYMENT.md#several-databases) when one is not enough.
+- **Players see a broken or old site, and reloading does not help:** set `SERVICE_WORKER=off` in `.env` and run `docker compose up -d rust-web-frontend`. Each browser removes the worker, with every file it kept, when it opens the next page. The site works without it; only the page for the time without a connection is missing. Set it to `on` again after the repair, and not before a day has passed, so that seldom visitors get it too.
 - **A key got out:** [Replacing passwords, keys and tokens](DEPLOYMENT.md#replacing-passwords-keys-and-tokens).

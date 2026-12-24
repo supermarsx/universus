@@ -34,7 +34,7 @@ Part of the [specification](spec.md): which crate serves each route family, and 
 | `/api/admin` | `app-admin-api` | ADM-001 to ADM-018, RBA-001 to RBA-012, ACT-001 to ACT-025 |
 | `/api/admin/bots` | `app-admin-api`; `app-bot-api` on its own port only, for status and playing now | BOT-001 to BOT-011 |
 | `/api/planet-images`, `/assets/planets` | `app-api-gateway`: `planet_images`; the player site passes them on | IMG-010 to IMG-013 |
-| Player pages | `app-web-frontend` | UIX-001 to UIX-019 |
+| Player pages | `app-web-frontend` | UIX-001 to UIX-023 |
 | Admin pages | `app-admin-web` | ADM-001 to ADM-018 |
 
 The former `/api/rips` is withdrawn: a moon is destroyed by a fleet mission (MOO-036).

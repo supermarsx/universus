@@ -47,7 +47,7 @@ const play = (who, text, body = null) => ask({ ask: 'play', who, text, body });
 /** One browser with a profile of its own. Each person has separate cookies in it. */
 async function launch() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-pages-'));
-  const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-features=OptimizationGuideModelDownloading', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   let lines;
   for (let i = 0; i < 200 && !lines; i += 1) {
     await sleep(100);
@@ -86,6 +86,10 @@ async function launch() {
     },
     root,
     async close() {
+      // Asked to close, it ends its other processes first; killed, they still hold the profile.
+      const gone = new Promise((resolve) => { chrome.once('exit', resolve); });
+      root.cdp('Browser.close');
+      await Promise.race([gone, sleep(10000)]);
       chrome.kill();
       await sleep(700);
       try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
@@ -1024,6 +1028,8 @@ scene('view of a game', async () => {
   await page.cdp('Page.bringToFront');
   await page.open(`/players?id=${id.Bob}`);
   check('the admin site knows the running view', await page.until("!document.querySelector('[data-running-view]').hidden"));
+  // On a slow machine more than the 300 seconds of a proof have passed since the first view.
+  await sql(`UPDATE auth_sessions SET authenticated_at = now(), second_factor_at = now() WHERE user_id = ${PEOPLE.Boss.id} AND second_factor_at IS NOT NULL`);
   const second = await page.call('POST', `users/${id.Bob}/view`, command());
   check('a second view is refused', second.status === 409, second);
   await page.act('end-view');

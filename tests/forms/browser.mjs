@@ -23,7 +23,7 @@ function check(name, ok, detail = '') {
 }
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-forms-'));
-const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-features=OptimizationGuideModelDownloading', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 
 async function connect() {
   let port;
@@ -61,6 +61,8 @@ async function connect() {
     for (const requestId of page.held.splice(0)) await settle(requestId);
   };
   for (const domain of ['Page', 'Runtime', 'Network']) await cdp(`${domain}.enable`);
+  // The service worker would give the page the very script that is held back here.
+  await cdp('Network.setBypassServiceWorker', { bypass: true });
   await cdp('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Script' }] });
   page.js = async (expression) => {
     const answer = await cdp('Runtime.evaluate', { expression: `(()=>(${expression}))()`, returnByValue: true });

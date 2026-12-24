@@ -90,7 +90,10 @@ pub(crate) async fn carry(
     next: Next<Body>,
 ) -> Response {
     let path = request.uri().path().to_string();
-    let elsewhere = [PATH, "/static/", "/assets/", "/health", "/ready"];
+    // Among them what a worker keeps: it must not get the banner with a name.
+    let elsewhere = [
+        PATH, "/static/", "/assets/", "/health", "/ready", "/app/", "/sw.js",
+    ];
     let Some(token) = token(request.headers()).map(str::to_string) else {
         return next.run(request).await;
     };
@@ -116,7 +119,9 @@ pub(crate) async fn carry(
     let mut response = next.run(request).await;
     // Nothing here starts or ends the session that this one stands before.
     response.headers_mut().remove(SET_COOKIE);
-    with_banner(response, locale, &look).await
+    // Public pages offer to install the site, which a look is not.
+    let of_app = crate::install::head(&state, locale);
+    with_banner(response, locale, &look, &of_app).await
 }
 
 /// In place of the check for a session, which a look is not.
@@ -164,7 +169,13 @@ pub(crate) async fn require_live(
 
 /// Puts the banner on whatever page the site answers with, so that no page can
 /// forget it.
-async fn with_banner(response: Response, locale: &'static Locale, look: &Look) -> Response {
+/// The page with the banner, and without `leave_out`.
+async fn with_banner(
+    response: Response,
+    locale: &'static Locale,
+    look: &Look,
+    leave_out: &str,
+) -> Response {
     let is_page = response
         .headers()
         .get(CONTENT_TYPE)
@@ -175,7 +186,7 @@ async fn with_banner(response: Response, locale: &'static Locale, look: &Look) -
     }
     let (mut parts, body) = response.into_parts();
     let html = match hyper::body::to_bytes(body).await {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Ok(bytes) => String::from_utf8_lossy(&bytes).replacen(leave_out, "", 1),
         Err(error) => {
             tracing::error!(%error, "a page for a staff view cannot be read");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -373,6 +384,9 @@ mod tests {
             assert!(html.contains("staff-view-banner"), "{path}: {html}");
             assert!(html.contains("&lt;Ada&gt;") && !html.contains("<Ada>"));
             assert!(html.contains(r#"<meta name="staff-view""#), "{path}");
+            // No app for staff, and no worker.
+            assert!(!html.contains(r#"rel="manifest""#), "{path}");
+            assert!(!html.contains(r#"name="service-worker""#), "{path}");
         }
     }
 

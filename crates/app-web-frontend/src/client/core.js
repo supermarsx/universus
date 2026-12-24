@@ -258,7 +258,9 @@
         ...init, headers, credentials: 'same-origin', signal: controller.signal
       });
       clock.heard(response.headers.get('date'), asked);
+      const known = siteVersion;
       siteVersion = response.headers.get('x-site-version') || siteVersion;
+      if (known && siteVersion !== known) document.dispatchEvent(new Event('universus:version'));
       const isJson = (response.headers.get('content-type') || '').includes('application/json');
       const text = isJson ? await response.text() : '';
       const payload = isJson ? JSON.parse(text) : null;

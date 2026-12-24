@@ -263,12 +263,13 @@
         if (panel?.classList.contains('popover')) { panel.hidden = true; button.setAttribute('aria-expanded', 'false'); }
       });
       // Notices about the page before go; those about the player stay.
-      $$('#notices .notice').filter((notice) => !/^(link|session|restricted|attack-.+)$/.test(notice.dataset.notice)).forEach((notice) => notice.remove());
+      $$('#notices .notice').filter((notice) => !/^(link|session|restricted|version|attack-.+)$/.test(notice.dataset.notice)).forEach((notice) => notice.remove());
       if (entry.skin && !$('.own-css-off')) $('.site-footer > p').insertAdjacentHTML('afterend', globalThis.universusOwnOff);
       $$('.site-footer input[name="next"]').forEach((input) => { input.value = url.pathname; });
       const barrier = $('.site-footer a[href^="mailto:"]');
       if (barrier && before) barrier.href = barrier.getAttribute('href').replaceAll(encodeURIComponent(before), encodeURIComponent(url.pathname));
       $('h1').textContent = entry.title;
+      installed.drawBack();
     }
 
     /** Puts the contents of a page into this document. The address is right already. */

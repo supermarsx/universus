@@ -17,7 +17,7 @@ use platform_auth::Claims;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{page_key, Language, Locale};
-use crate::layout::{brand, escape, footer, icon, Document};
+use crate::layout::{back_button, brand, escape, footer, icon, install_button, Document};
 use crate::look;
 use crate::pages::{self, page_body_for, AccessLevel, RouteEntry};
 use crate::session::client_address;
@@ -188,7 +188,7 @@ pub(crate) async fn template_page(
     let html = match &answers {
         // Staff who look at a player get each page from the server.
         None => html,
-        Some(_) => html.replacen("</head>", &marks(&claims, &ads), 1),
+        Some(_) => html.replacen("</head>", &marks(&state, locale, &claims, &ads), 1),
     };
     let page = match answers {
         None => Html(html).into_response(),
@@ -200,13 +200,16 @@ pub(crate) async fn template_page(
 
 /// What `client/visits.js` needs to know of a document: whose it is, which
 /// version of the site made it, and whether other pages may be shown in it.
-/// Those would inherit its content policy, so not if that is open for ads.
-fn marks(claims: &Claims, ads: &pages::ads::PageAds) -> String {
+/// Those would inherit its content policy, so not if that is open for ads. And
+/// what makes the site an app, which it is not for staff.
+fn marks(state: &AppState, locale: &Locale, claims: &Claims, ads: &pages::ads::PageAds) -> String {
     format!(
-        r#"  <meta name="session-mark" content="{}">
+        r#"  {}
+  <meta name="session-mark" content="{}">
   <meta name="site-version" content="{}">
   <meta name="page-changes" content="{}">
 </head>"#,
+        crate::install::head(state, locale),
         crate::session::mark(&claims.sub),
         *crate::static_files::VERSION,
         if ads.frames.is_empty() { "on" } else { "off" },
@@ -279,6 +282,8 @@ impl Shell<'_> {
             .expect("shell has a body marker");
         let before = locale
             .render(before)
+            .replace("@back", &back_button(locale))
+            .replace("@install", &install_button(locale))
             .replace("@brand", &brand("/overview"))
             .replace("@colony", &colony)
             .replace("@resources", &resources)
@@ -454,6 +459,7 @@ const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switche
 
 const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
 <header class="deck">
+  @back
   @brand
   @colony
   @resources
@@ -464,7 +470,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
       <div class="popover" id="account-menu" hidden>
         <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
-        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
       </div>
     </div>
   </div>
@@ -585,6 +591,8 @@ mod tests {
         assert!(html.contains(r#"name="route-path" content="/research""#));
         assert!(html.contains(r#"name="nav-section" content="game""#));
         assert!(html.contains("<title>Research - Universus</title>"));
+        assert!(html.contains(r#"href="/app/manifest/en-US.webmanifest""#));
+        assert!(html.contains(r#"name="service-worker" content="on""#));
     }
 
     #[test]

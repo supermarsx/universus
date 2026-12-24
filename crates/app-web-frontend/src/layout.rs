@@ -38,6 +38,24 @@ pub(crate) fn brand(href: &str) -> String {
     )
 }
 
+/// The way back in the window of an installed app that has none of its own.
+/// `install.js` shows it there.
+pub(crate) fn back_button(locale: &Locale) -> String {
+    format!(
+        r#"<button type="button" class="tool back" data-back hidden aria-label="{}">{}</button>"#,
+        escape(locale.text("shell.app.back")),
+        icon("chevron")
+    )
+}
+
+/// Offers to install the site as an app. `install.js` shows it where that works.
+pub(crate) fn install_button(locale: &Locale) -> String {
+    format!(
+        r#"<button type="button" class="secondary" data-install>{}</button>"#,
+        escape(locale.text("shell.app.install"))
+    )
+}
+
 pub(crate) struct Document<'a> {
     pub(crate) locale: &'static Locale,
     pub(crate) title: &'a str,
@@ -46,19 +64,32 @@ pub(crate) struct Document<'a> {
     /// Attributes of `<body>`.
     pub(crate) attributes: &'a str,
     pub(crate) body: &'a str,
-    /// `site.js`, `public.js` for pages without a session, or the variant with
-    /// the component gallery.
+    /// `site.js`, `public.js` for pages without a session, the variant with the
+    /// component gallery, or `offline.js`, which needs no texts.
     pub(crate) script: &'static str,
 }
 
 impl Document<'_> {
     pub(crate) fn render(&self) -> String {
+        let tag = self.locale.tag;
+        let texts = match self.script {
+            "offline.js" => None,
+            "public.js" => Some(format!("text-{tag}.public.js")),
+            _ => Some(format!("text-{tag}.js")),
+        };
+        let texts = texts.map_or(String::new(), |name| {
+            format!(
+                "<script src=\"{}\" defer></script>
+  ",
+                url(&name)
+            )
+        });
         format!(
             r#"<!doctype html>
 <html lang="{tag}" dir="ltr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="{theme}">
   <meta name="color-scheme" content="dark">
   <meta name="api-prefix" content="/game-api">
@@ -69,14 +100,12 @@ impl Document<'_> {
   <link rel="preload" href="{font}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{css}">
   {meta}
-  <script src="{text}" defer></script>
-  <script src="{script}" defer></script>
+  {texts}<script src="{script}" defer></script>
 </head>
 <body {attributes}>
 {body}
 </body>
 </html>"#,
-            tag = self.locale.tag,
             theme = crate::styles::BACKGROUND,
             icons = url("icons.svg"),
             meta = self.meta,
@@ -85,15 +114,6 @@ impl Document<'_> {
             favicon = url("world-0.webp"),
             font = url("archivo.woff2"),
             css = url("site.css"),
-            text = url(&format!(
-                "text-{}.{}js",
-                self.locale.tag,
-                if self.script == "public.js" {
-                    "public."
-                } else {
-                    ""
-                }
-            )),
             script = url(self.script),
             attributes = self.attributes,
             body = self.body,

@@ -30,6 +30,7 @@ fn script(gallery: &str) -> String {
         include_str!("ads.js"),
         include_str!("staff_view.js"),
         include_str!("language.js"),
+        include_str!("install.js"),
         include_str!("visits.js"),
         include_str!("views.js"),
         gallery,
@@ -55,11 +56,17 @@ pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
         account::PUBLIC,
         include_str!("staff_view.js"),
         include_str!("language.js"),
+        include_str!("install.js"),
         include_str!("visits.js"),
         include_str!("start.js"),
     ]
     .concat()
 });
+
+/// Scripts of their own, outside of the scope above. The first one is put
+/// together by `install.rs`, the other belongs to the page without a connection.
+pub(crate) const WORKER_JS: &str = include_str!("worker.js");
+pub(crate) const OFFLINE_JS: &str = include_str!("offline.js");
 
 /// The script with the component gallery, for development. Not in a release build.
 #[cfg(debug_assertions)]

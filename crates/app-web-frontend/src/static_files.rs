@@ -78,7 +78,17 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/world-3.webp" => "world-3.webp",
         "art/world-4.webp" => "world-4.webp",
         "art/world-5.webp" => "world-5.webp",
+        // Of the installed app, see `install.rs`.
+        "app/icon-192.png" => "icon-192.png",
+        "app/icon-512.png" => "icon-512.png",
+        "app/icon-maskable-192.png" => "icon-maskable-192.png",
+        "app/icon-maskable-512.png" => "icon-maskable-512.png",
+        "app/icon-mono-512.png" => "icon-mono-512.png",
+        "app/apple-180.png" => "apple-180.png",
+        "app/overview-wide.webp" => "overview-wide.webp",
+        "app/overview-narrow.webp" => "overview-narrow.webp",
     );
+    files.add("offline.js", client::OFFLINE_JS.as_bytes());
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
     files.add("site.js", client::CLIENT_JS.as_bytes());

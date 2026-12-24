@@ -1042,5 +1042,20 @@ async fn the_worker_deletes_old_records_after_the_approval() {
             return;
         }
     }
-    panic!("{} old records are still there", left().await);
+    // Not yet reached, or given up for today: the tables that are closed tell.
+    let closed: Vec<String> = client
+        .query(
+            "SELECT rule || ' ' || COALESCE(last_error, 'done') FROM retention_run_counts
+             WHERE finished_at IS NOT NULL ORDER BY finished_at",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    panic!(
+        "{} old records are still there; closed tables: {closed:?}",
+        left().await
+    );
 }

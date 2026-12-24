@@ -26,6 +26,7 @@
       watchPlayer();
     }
     if ($('#resource-bar')) startOnPage.forEach((run) => run());
+    if (meta('service-worker')) installed.start();
     languageSync.watch();
     // Staff look at the game in their own language.
     if ($('#resource-bar') && !meta('staff-view')) languageSync.start();

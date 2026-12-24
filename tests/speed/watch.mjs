@@ -53,7 +53,7 @@ export async function watch(page) {
     const request = requests.get(params.requestId);
     if (!request) return;
     if (method === 'Network.requestServedFromCache') request.isCached = true;
-    if (method === 'Network.responseReceived') { request.status = params.response.status; request.isCached ||= params.response.fromDiskCache; request.headers = params.response.headers; }
+    if (method === 'Network.responseReceived') { request.status = params.response.status; request.isCached ||= params.response.fromDiskCache || (params.response.fromServiceWorker && request.url.includes('/static/')); request.headers = params.response.headers; }
     if (method === 'Network.loadingFinished') { request.bytes = params.encodedDataLength; request.isOpen = false; lastTraffic = Date.now(); }
     if (method === 'Network.loadingFailed') { request.isOpen = false; request.failed = params.errorText; }
   };
@@ -116,7 +116,13 @@ export const press = async (page, path) => {
   await page.click(`.rail a[href="${path}"]`);
 };
 
-export const percentile = (values, part) => {
+/** Presses a language, in a menu that may have to be opened first. */
+export const pressLanguage = async (page, tag) => {
+  if (await page.js("document.querySelector('.languages details')?.open===false")) await page.click('.languages summary');
+  await page.click(`.languages button[value="${tag}"]`);
+};
+
+export const percentile =(values, part) => {
   const sorted = values.filter((value) => value !== null).sort((a, b) => a - b);
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * part) - 1)] : null;
 };
