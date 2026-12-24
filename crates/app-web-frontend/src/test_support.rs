@@ -25,6 +25,10 @@ pub(crate) fn test_state() -> AppState {
     state
 }
 
+/// Where no gateway answers. Not a port that was taken and let go again: the
+/// next test may get that one, and with it the calls meant for nobody.
+pub(crate) const NO_GATEWAY: &str = "http://127.0.0.1:1";
+
 pub(crate) fn test_router() -> Router {
     build_router_with_state(test_state())
 }
