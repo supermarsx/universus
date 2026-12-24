@@ -1,0 +1,77 @@
+// The pictures of ships and buildings in src/client/gameplay/art.js: the right
+// stage, light and ground, and a line icon where there is no picture.
+// Run by tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const source = readFileSync(fileURLToPath(new URL('../../src/client/gameplay/art.js', import.meta.url)), 'utf8');
+const KNOWN = '00c0ffee|cruiser:p gauss_cannon:l ground_desert:l ground_green:l ground_ice:l ground_moon:l ground_orbit:l layer-cruiser:l174 layer-weld-day:p9 lunar_base:s shipyard:s space_dock:s';
+
+function made(known = KNOWN) {
+  const numeric = (value) => Number(value) || 0;
+  return new Function('numeric', `${source.replace('@objects@', known)} return art;`)(numeric);
+}
+const files = (html) => [...html.matchAll(/src="\/static\/object-([^."]+)\.00c0ffee\.webp"/g)].map(([, name]) => name);
+
+test('a building lies over the ground of its planet, both in the same light', () => {
+  const art = made();
+  const planet = { planetType: 'ocean' };
+  assert.deepEqual(files(art.html('shipyard', { level: 7, place: planet })), ['ground_green-day-256', 'shipyard-2-day-256']);
+  assert.deepEqual(files(art.html('shipyard', { level: 30, place: planet, light: 'night' })), ['ground_green-night-256', 'shipyard-3-night-256']);
+  assert.deepEqual(files(art.html('gauss_cannon', { place: { planetType: 'desert' } })), ['ground_desert-day-256', 'gauss_cannon-day-256']);
+});
+
+test('the three stages begin at the levels 1, 5 and 15', () => {
+  const { stageOf } = made();
+  assert.deepEqual([0, 1, 4, 5, 14, 15, 40].map(stageOf), [1, 1, 1, 2, 2, 3, 3]);
+});
+
+test('moon buildings stand on a moon and the dock is in orbit', () => {
+  const art = made();
+  assert.equal(art.groundOf('lunar_base', null), 'ground_moon');
+  assert.equal(art.groundOf('robotics_factory', { isMoon: true }), 'ground_moon');
+  assert.equal(art.groundOf('space_dock', { planetType: 'lava' }), 'ground_orbit');
+});
+
+test('every family of planets has a ground', () => {
+  const art = made();
+  const sql = readFileSync(fileURLToPath(new URL('../../../../database/sql/steps/124_planet_traits.sql', import.meta.url)), 'utf8');
+  const families = new Set([...sql.matchAll(/\(\d+, \d+, '[a-z-]+', '([a-z-]+)', \d+\)/g)].map(([, family]) => family));
+  assert.equal(families.size, 14);
+  const grounds = readFileSync(fileURLToPath(new URL('../../src/client/gameplay/art.js', import.meta.url)), 'utf8').match(/const GROUNDS = \{[\s\S]*?\};/)[0];
+  for (const family of families) {
+    assert.match(grounds, new RegExp(`(^|[\\s'])${family}'?: '`, 'm'), family);
+    assert.match(art.groundOf('shipyard', { planetType: family }), /^ground_(desert|green|ice|rock|lava)$/);
+  }
+});
+
+test('without a picture there is nothing, so the page keeps its icon', () => {
+  assert.equal(made().html('unknown_ship'), '');
+  assert.equal(made('@objects@').html('cruiser'), '');
+  assert.equal(made('00c0ffee|').html('cruiser'), '');
+});
+
+test('sprites have an address only if they were drawn', () => {
+  const art = made();
+  assert.equal(art.url('layer-cruiser-night'), '/static/object-layer-cruiser-night.00c0ffee.webp');
+  assert.equal(art.url('layer-weld-day'), '/static/object-layer-weld-day.00c0ffee.webp');
+  assert.equal(art.url('layer-weld-day', 2), '/static/object-layer-weld-day-2x.00c0ffee.webp');
+  assert.equal(art.url('layer-weld-night'), '');
+  assert.equal(art.url('layer-frigate-day'), '');
+  assert.deepEqual(['cruiser', 'weld', 'frigate'].map(art.metres), [174, 9, 0]);
+});
+
+test('a picture is decoration, has its size, loads late and is always the same text', () => {
+  const art = made();
+  const html = art.html('cruiser', { size: 40 });
+  assert.equal(html, art.html('cruiser', { size: 40 }));
+  assert.match(html, /alt="" width="40" height="40" loading="lazy"/);
+  for (const width of [128, 256, 512]) {
+    assert.ok(html.includes(`cruiser-${width}.00c0ffee.webp ${width}w`), `${width}`);
+    assert.ok(art.html('cruiser').includes(`cruiser-${width}.00c0ffee.webp ${width}w`), `${width}`);
+  }
+  assert.doesNotMatch(html, /style=/);
+});

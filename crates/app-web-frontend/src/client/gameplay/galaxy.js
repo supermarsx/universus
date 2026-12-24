@@ -102,7 +102,7 @@
       if (!position) { target.innerHTML = ''; return; }
       const slot = slotAt(position);
       const at = { galaxy: view.galaxy, system: view.system, position };
-      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2><p dir="auto">${markBots(ownerText(slot))}${slot.moon ? ` ${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}` : ''}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
+      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2><p dir="auto">${markBots(ownerText(slot))}${slot.moon ? ` ${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}` : ''}</p><p class="idle">${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
       if (focus) {
         const card = $('.slot-card', target);
         card.focus({ preventScroll: true });
@@ -124,9 +124,9 @@
       root._place = here;
       window.history.replaceState(null, '', `/galaxy?at=${here.galaxy}:${here.system}:${here.position || 1}`);
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
-      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: numeric(about?.planets), players: numeric(about?.players) })}`;
+      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: numeric(about?.planets), players: numeric(about?.players) })} ${t('gameplay.galaxy.star', { star: t(`gameplay.galaxy.star_${view.star.letter.toLowerCase()}`), kelvin: numeric(view.star.kelvin) })}`;
       systemMap.draw(view, moved);
-      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system });
+      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '' });
       drawList();
       choose(here.position && here.position <= view.positions ? here.position : 0, false);
       if (tab === 'debris') await drawDebris(null);
@@ -237,6 +237,20 @@
     return { redraw, resize, stop: () => { watcher.disconnect(); window.cancelAnimationFrame(frame); } };
   }
 
+  /** Colours of a star by its letter: the face, the limb and the light about it. */
+  const STAR_TONES = {
+    M: ['#ffb37a', '#f0662f', '#a8300f'],
+    K: ['#ffd9a0', '#ffa24a', '#c05a18'],
+    G: ['#fff6d8', '#ffd766', '#d9962a'],
+    F: ['#ffffff', '#fff1c4', '#cdb277'],
+    A: ['#ffffff', '#d9e6ff', '#7f9fe0'],
+    B: ['#ffffff', '#aecbff', '#4a78e6'],
+    R: ['#ffc08a', '#ea4f27', '#8c1c10']
+  };
+  const starTones = (letter) => STAR_TONES[letter] || STAR_TONES.G;
+  /** How large a star is drawn, 0 to 1: a giant is not a hundred times a dwarf on paper. */
+  const starSize = (radius) => Math.max(0, Math.min(1, (Math.log10(Math.max(.2, numeric(radius))) + .6) / 2.05));
+
   /** The planets of one system on their orbits, the sun at one side. */
   function systemCanvas(canvas, onPick) {
     let view = null;
@@ -272,13 +286,25 @@
       const spots = [];
       const line = colour('line-strong');
       const centre = point(sun.x, sun.y);
-      const glow = context.createRadialGradient(centre.x, centre.y, along * .03, centre.x, centre.y, along * .22);
-      glow.addColorStop(0, colour('sun-bright'));
-      glow.addColorStop(.32, colour('sun'));
-      glow.addColorStop(.36, colour('limb'));
+      const [face, limb, halo] = starTones(view.star.letter);
+      // It lies half outside the map; the largest still ends before the first planet.
+      const disc = along * (.068 + .042 * starSize(view.star.radius));
+      const glow = context.createRadialGradient(centre.x, centre.y, disc * .9, centre.x, centre.y, along * .24);
+      glow.addColorStop(0, limb);
+      glow.addColorStop(.18, halo);
       glow.addColorStop(1, 'transparent');
+      context.globalAlpha = .7;
       context.fillStyle = glow;
       context.fillRect(0, 0, width, height);
+      context.globalAlpha = 1;
+      const ball = context.createRadialGradient(centre.x, centre.y, 0, centre.x, centre.y, disc);
+      ball.addColorStop(0, face);
+      ball.addColorStop(.72, face);
+      ball.addColorStop(1, limb);
+      context.beginPath();
+      context.arc(centre.x, centre.y, disc, 0, Math.PI * 2);
+      context.fillStyle = ball;
+      context.fill();
       context.textAlign = 'center';
       for (let position = 1; position <= view.positions; position += 1) {
         const slot = view.slots.find((item) => item.position === position);
@@ -297,11 +323,18 @@
         const planet = slot?.planetName;
         const r = planet ? Math.min(19, gap * .36 + 5) : 4;
         if (slot && numeric(slot.debrisMetal) + numeric(slot.debrisCrystal) + numeric(slot.debrisDeuterium) > 0) {
-          context.fillStyle = colour('metal');
-          for (let index = 0; index < 14; index += 1) {
+          // As many pieces of each kind as its share, more of them for a richer field.
+          const parts = [['metal', slot.debrisMetal], ['crystal', slot.debrisCrystal], ['deuterium', slot.debrisDeuterium]].map(([name, amount]) => [colour(name), numeric(amount)]);
+          const total = parts.reduce((all, [, amount]) => all + amount, 0);
+          const pieces = Math.max(8, Math.min(30, Math.round(Math.log10(total + 1) * 4.5)));
+          for (let index = 0; index < pieces; index += 1) {
+            let left = (index * .618034 % 1) * total;
+            const [tone] = parts.find(([, amount]) => { left -= amount; return left < 0; }) || parts[0];
             const turn = index * 2.399;
-            const far = r + 6 + (index % 4) * 2.4;
-            context.fillRect(spot.x + Math.cos(turn) * far, spot.y + Math.sin(turn) * far, 1.8, 1.8);
+            const far = r + 6 + (index % 5) * 2.2;
+            const size = 1.4 + (index * 7 % 5) * .3;
+            context.fillStyle = tone;
+            context.fillRect(spot.x + Math.cos(turn) * far, spot.y + Math.sin(turn) * far, size, size);
           }
         }
         if (planet) {
@@ -315,10 +348,17 @@
           if (image) context.drawImage(image, spot.x - r, spot.y - r, r * 2, r * 2);
           context.restore();
           if (slot.moon) {
+            const small = 5;
+            const [x, y] = [spot.x + r + 4, spot.y - r * .7];
+            const moon = picture(slot.moon.iconUrl);
+            context.save();
             context.beginPath();
-            context.arc(spot.x + r + 4, spot.y - r * .7, 4, 0, Math.PI * 2);
+            context.arc(x, y, small, 0, Math.PI * 2);
+            context.clip();
             context.fillStyle = colour('metal');
-            context.fill();
+            context.fillRect(x - small, y - small, small * 2, small * 2);
+            if (moon) context.drawImage(moon, x - small, y - small, small * 2, small * 2);
+            context.restore();
           }
         } else {
           context.beginPath();
@@ -440,7 +480,6 @@
         drawnFor = wanted;
       }
       context.drawImage(dust, 0, 0, width, height);
-      const tones = ['text', 'crystal', 'sun', 'sun-bright', 'ice'].map(colour);
       const chance = steadyChance(state.galaxy + 100);
       const own = new Map();
       planets.filter((planet) => planet.galaxy === state.galaxy).reverse().forEach((planet) => own.set(planet.system, planet.name));
@@ -458,8 +497,9 @@
         const far = .06 + part * .94 + (chance() - .5) * .035;
         const at = { x: centre.x + Math.cos(turn) * reach.x * far, y: centre.y + Math.sin(turn) * reach.y * far };
         const current = system === state.system;
-        const size = 1.1 + chance() ** 3 * 1.7;
-        const tone = tones[Math.floor(chance() * tones.length)];
+        const letter = state.stars[system - 1];
+        const size = { M: 1.1, K: 1.3, G: 1.5, F: 1.7, A: 2, B: 2.5, R: 2.8 }[letter] ?? 1.5;
+        const tone = starTones(letter)[1];
         context.globalAlpha = own.has(system) ? .28 : .16;
         context.fillStyle = own.has(system) ? colour('sun') : tone;
         context.beginPath();

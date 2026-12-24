@@ -13,7 +13,7 @@ use crate::steps;
 /// A decorative icon from `static/icons.svg` of the player site.
 fn icon(base: &str, name: &str) -> String {
     format!(
-        r##"<svg class="icon" aria-hidden="true" focusable="false"><use href="{base}/assets/icons.svg#{name}"/></svg>"##
+        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{base}/assets/icons.svg#{name}"/></svg>"##
     )
 }
 

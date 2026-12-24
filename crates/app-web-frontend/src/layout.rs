@@ -25,7 +25,7 @@ pub(crate) fn escape(text: &str) -> String {
 /// A decorative icon from `static/icons.svg`.
 pub(crate) fn icon(name: &str) -> String {
     format!(
-        r##"<svg class="icon" aria-hidden="true" focusable="false"><use href="{}#{name}"/></svg>"##,
+        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{}#{name}"/></svg>"##,
         url("icons.svg")
     )
 }

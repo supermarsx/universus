@@ -238,6 +238,8 @@ body.app::before {
   line-height: 1.2;
 }
 .nav-link .icon { color: var(--muted); }
+/* Drawn icons have their own colours, so they show the state by strength. */
+.nav-link:not(.active, :hover, :focus-visible) .icon { filter: saturate(.7) brightness(.85); }
 .nav-link:hover { background: var(--raised); color: var(--text); }
 .nav-link.active { background: var(--tint); font-weight: 600; }
 .nav-link.active .icon { color: var(--sun); }

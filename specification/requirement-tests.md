@@ -467,6 +467,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-013 | `pics/pictures::a_made_up_address_orders_nothing_and_a_page_can_ask_for_many` |
 | IMG-014 | By hand: the times were measured once; no test holds them |
 | IMG-015 | `pics/pictures::a_picture_that_cannot_be_drawn_is_tried_later_and_shows_in_the_figures` |
+| IMG-016 | `crates/game-galaxy/src/star.rs::a_system_keeps_its_star`, `crates/game-galaxy/src/star.rs::every_class_is_as_frequent_as_planned`, `crates/game-galaxy/src/star.rs::orbits_lie_in_order_and_fit_the_temperature` |
+| IMG-017 | `gw/galaxy_routes::two_players_see_each_other_and_nobody_from_another_universe` (part) |
+| IMG-018 | `crates/game-object-visuals/tests/lists.rs::every_unit_has_a_picture_and_every_picture_a_unit`, `crates/game-object-visuals/tests/lists.rs::every_building_has_a_picture_and_every_picture_a_building`, `crates/game-object-visuals/tests/lists.rs::every_technology_has_a_picture_and_every_picture_a_technology`, `crates/app-web-frontend/tests/client/art.test.mjs` |
+| IMG-019 | `crates/game-object-visuals/src/plan.rs::a_building_has_day_and_night_for_every_stage`, `crates/app-web-frontend/tests/client/art.test.mjs` |
+| IMG-020 | `crates/game-object-visuals/tests/same_bytes.rs::threads_do_not_change_a_picture`, `crates/game-object-visuals/tests/same_bytes.rs::a_picture_has_the_same_bytes_on_every_system`, `crates/game-object-visuals/src/plan.rs::a_changed_model_changes_only_its_own_digest` |
 | UIX-001 | `pages/pages::game_pages_open_after_signing_in` |
 | UIX-002 | By hand: loading, empty and error states were read; `site/pages/ads::a_slow_or_broken_gateway_leaves_a_page_without_ads` proves them for ads |
 | UIX-003 | `crates/app-web-frontend/tests/client/view.test.mjs` (part: forms) |

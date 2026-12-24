@@ -101,6 +101,17 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
     let (status, seen_by_ada) = call(&app, "GET", system, &ada, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(names(&seen_by_ada), ["Admin", "Ada", "Bertil"]);
+    let star = &seen_by_ada["data"]["star"];
+    assert_eq!(
+        (&star["letter"], &star["kelvin"], &star["radius"]),
+        (&json!("A"), &json!(7_883), &json!(1.735))
+    );
+    let orbits = star["orbits"].as_array().unwrap();
+    assert_eq!(orbits.len(), 15, "one for every position");
+    let (_, overview) = call(&app, "GET", "/api/galaxy", &ada, None).await;
+    let stars = overview["data"][0]["stars"].as_str().unwrap();
+    assert_eq!(stars.len(), 499, "one letter for every system");
+    assert!(stars.starts_with('A'), "the same star as in the system");
     let slot = &seen_by_ada["data"]["slots"][1];
     assert_eq!(slot["isOwn"], true);
     assert_eq!(

@@ -32,6 +32,7 @@ mod layout;
 mod look;
 mod mcp_relay;
 mod nav;
+mod objects;
 mod pages;
 mod planet_images;
 mod provider_sign_in;

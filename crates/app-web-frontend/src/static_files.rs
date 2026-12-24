@@ -14,7 +14,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::{client, i18n, styles, AppState};
+use crate::{client, i18n, objects, styles, AppState};
 
 pub(crate) const ROUTE: &str = "/static/:file";
 const PREFIX: &str = "/static/";
@@ -69,6 +69,12 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     let mut files = StaticFiles::default();
     add_embedded!(files,
         "icons.svg" => "icons.svg",
+        "icons/icons-core-1.webp" => "icons-core-1.webp",
+        "icons/icons-core-2.webp" => "icons-core-2.webp",
+        "icons/icons-core-3.webp" => "icons-core-3.webp",
+        "icons/icons-things-3.webp" => "icons-things-3.webp",
+        "icons/icons-things-1.webp" => "icons-things-1.webp",
+        "icons/icons-things-2.webp" => "icons-things-2.webp",
         "fonts/archivo.woff2" => "archivo.woff2",
         "art/horizon.webp" => "horizon.webp",
         "art/horizon-small.webp" => "horizon-small.webp",
@@ -81,9 +87,23 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     );
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
-    files.add("site.js", client::CLIENT_JS.as_bytes());
+    for (file, bytes) in objects::files() {
+        let contents = PackedFile::new("webp", bytes.into());
+        let developer = false;
+        files.files.insert(
+            file,
+            StaticFile {
+                contents,
+                developer,
+            },
+        );
+    }
+    files.add("site.js", objects::filled(&client::CLIENT_JS).into_bytes());
     #[cfg(debug_assertions)]
-    files.add("gallery.js", client::GALLERY_JS.as_bytes());
+    files.add(
+        "gallery.js",
+        objects::filled(&client::GALLERY_JS).into_bytes(),
+    );
     for (tag, script) in i18n::scripts() {
         files.add(&format!("text-{tag}.js"), script.into_bytes());
     }

@@ -1,6 +1,6 @@
 //! Script parts of the gameplay pages.
 
-pub(super) const SHARED: &str = concat!(include_str!("shared.js"),);
+pub(super) const SHARED: &str = concat!(include_str!("art.js"), include_str!("shared.js"),);
 
 pub(super) const VIEWS: &str = concat!(
     include_str!("overview.js"),
