@@ -194,6 +194,10 @@
     const all = () => (region ? $$('.notice', region) : []);
     let isOpen = false;
     let pointer = null;
+    /** What else stands in their corner, see `keepClear`. */
+    let taken = { height: 0, isHigh: false };
+    /** These go before good news, also where only one is shown. */
+    const isGrave = (notice) => notice.matches('.danger, .warn');
 
     const meets = (box, x, y, right = x, bottom = y) => x < box.right && right > box.left && y < box.bottom && bottom > box.top;
     /** Whether they lie over the control in use, or, for a new one, over the place where the pointer is. */
@@ -219,7 +223,7 @@
     /** The end of the page can be scrolled free of them. That room goes only when nobody sees it go. */
     function makeRoom() {
       const page = document.documentElement;
-      const height = all().length ? Math.ceil(region.getBoundingClientRect().height) + 16 : 0;
+      const height = (all().length ? Math.ceil(region.getBoundingClientRect().height) + 16 : 0) + taken.height;
       const now = numeric(parseFloat(page.style.getPropertyValue('--notice-room')));
       const below = page.scrollHeight - page.clientHeight - window.scrollY;
       page.style.setProperty('--notice-room', `${Math.max(height, now - Math.max(0, Math.floor(below)))}px`);
@@ -229,11 +233,13 @@
       const shown = all();
       const most = narrow.matches ? 1 : MOST_SHOWN;
       if (shown.length <= most) isOpen = false;
-      shown.forEach((notice, index) => { notice.hidden = !isOpen && index < shown.length - most; });
+      // The newest, but the grave ones first.
+      const first = [...shown.filter((notice) => !isGrave(notice)), ...shown.filter(isGrave)].slice(-most);
+      shown.forEach((notice) => { notice.hidden = !isOpen && !first.includes(notice); });
       const folded = shown.filter((notice) => notice.hidden).length;
       more.textContent = t('shell.notice.more', { count: folded });
       if (folded) region.prepend(more); else more.remove();
-      if (!shown.length) region.classList.remove('is-high');
+      if (!shown.length) region.classList.toggle('is-high', taken.isHigh);
       makeRoom();
     }
 
@@ -243,7 +249,7 @@
       // Under a pointer that is on its way to one of them, none of them moves.
       if (region.matches(':hover') && all().length) all()[0].before(notice); else region.append(notice);
       // Losses and refusals wait for the player, however many there are.
-      const spare = all().filter((other) => !other.matches('.danger, .warn'));
+      const spare = all().filter((other) => !isGrave(other));
       if (all().length > MOST_KEPT) spare[0]?.remove();
       draw();
       findPlace(true);
@@ -259,6 +265,20 @@
 
     /** Takes away those whose id `isMeant`. */
     const drop = (isMeant) => all().filter((notice) => isMeant(notice.dataset.notice)).forEach(remove);
+
+    /**
+     * Something else stands in the corner: `height` px of it at the lower edge
+     * stay free, and with `isHigh` the notices go to the upper one. It counts
+     * until the next call.
+     */
+    function keepClear({ height = 0, isHigh = false } = {}) {
+      if (!region) return;
+      taken = { height, isHigh };
+      region.style.setProperty('--notice-clear', `${height}px`);
+      region.classList.toggle('is-high', isHigh);
+      makeRoom();
+      findPlace();
+    }
 
     /** Above the keyboard of a phone, which lies over the page. */
     function followKeyboard() {
@@ -301,7 +321,7 @@
       ['resize', 'scroll'].forEach((type) => window.visualViewport?.addEventListener(type, followKeyboard));
       window.setInterval(passTime, STEP);
     }
-    return { add, remove, start, drop, isThere: () => region !== null };
+    return { add, remove, start, drop, keepClear, isThere: () => region !== null };
   })();
 
   /**

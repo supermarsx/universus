@@ -297,12 +297,12 @@ main { flex: 1; min-width: 0; width: 100%; }
   --notice-edge: 1rem;
   position: fixed;
   z-index: 15;
-  inset-block-end: max(var(--notice-edge), var(--notice-keyboard, 0px) + .5rem);
+  inset-block-end: calc(max(var(--notice-edge), var(--notice-keyboard, 0px) + .5rem) + var(--notice-clear, 0px));
   inset-inline-end: calc(1rem + env(safe-area-inset-right));
   display: grid;
   gap: .5rem;
   width: min(26rem, 100vw - 2rem);
-  max-height: calc(100dvh - var(--deck-height) - 2rem - var(--notice-edge));
+  max-height: calc(100dvh - var(--deck-height) - 2rem - var(--notice-edge) - var(--notice-clear, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
