@@ -374,3 +374,37 @@ With `deploy.sh`, the same goes into `.deploy.local/compose.yml`.
 | `STRIPE_TEST_BASE_URL`, `PAYPAL_TEST_BASE_URL`, `ADYEN_TEST_BASE_URL`, `MOLLIE_TEST_BASE_URL` | none | Imitations of the payment providers, for tests |
 | `ASSETS_DIR` | `assets` | Folder of the pictures of the site |
 | `LOST_HOST_FORMAT`, `LOST_DATABASE_FORMAT` | set by `recover.sh` | Where a restore finds the second copy of the databases |
+
+## For the command `universus`
+
+`universus init` writes these into `.deploy.local/deploy.env`. They do not belong in `.env`, except for `DEPLOY_PROJECT` and `COMPOSE_FILE`. See [The command](command.md).
+
+- `PROJECT` is the name of the installation. Never change it after the first deploy.
+- `SITE` says where players come in: `proxy` (also if the line is missing), `ports` or `local`.
+- `ENGINE` is `docker`, `podman` or `systemd`. Without it, the one that is found.
+- `PORTS` is written by `init --adopt`: every port of the machine that leads to a service, such as `rust-web-frontend=0.0.0.0:8080:3005`, or `none`. With this line, ports and names of the containers stay as they were. Without it, only the site and the admin site have a port, on 127.0.0.1.
+- `FILES` is written by `init --adopt`, too: further Compose files that the game was started with, with commas between them.
+- `PROGRAMS` is the folder with the built programs, for `systemd` only.
+- `HOST` is for your own computer only, and alone in the file: `user@server:/directory`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `SITE_URL` | none | Where players open the site |
+| `PROXY_NETWORK`, `PROXY_CONTAINER`, `SITE_ALIAS` | none | With `SITE=proxy`: the network of the proxy, its container, and the name of the site there |
+| `EXTRA_TRUSTED_PROXIES` | empty | Further proxies in front of that one |
+| `BUILD_JOBS` | half of the processors | Processors for the compiler. Another number compiles everything again |
+| `SERVICE_CPUS`, `DATABASE_CPUS`, `DATABASE_MEMORY` | `2`, `4`, `4g` | Most processors for each service and for the database, and its memory |
+| `MIN_FREE_GB` | `60` | A deploy does not begin with less free disk space |
+| `DEPLOY_PROJECT` | written by `deploy` | In `.env`: to which installation the file belongs |
+| `COMPOSE_FILE` | none | In `.env`: further Compose files, such as `docker-compose.tls.yml` |
+
+The command reads these from the shell that starts it.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `UNIVERSUS_PROGRAM` | none | A program that you built yourself, for the starter |
+| `UNIVERSUS_ROOT` | set by the starter | The checkout |
+| `UNIVERSUS_UPDATE_FROM` | set by `update` | The version to go back to |
+| `UNIVERSUS_UPDATE_ASK` | set by `update` | `yes`: ask before a change of what can be reached from outside |
+| `NO_COLOR` | none | No colours |
+| `DOCKER_HOST` | none | Docker of another machine; good for looking only |

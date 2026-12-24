@@ -4,6 +4,7 @@ pub mod authorization;
 pub mod challenge;
 pub mod client_documents;
 mod custom_css;
+pub mod host;
 mod order_body;
 mod password_queue;
 pub mod providers;

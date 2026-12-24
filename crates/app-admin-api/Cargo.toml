@@ -20,7 +20,8 @@ platform-auth = { path = "../platform-auth" }
 platform-db = { path = "../platform-db" }
 platform-mcp = { path = "../platform-mcp" }
 platform-policy = { path = "../platform-policy" }
-serde = { workspace = true }
+reqwest = { version = "0.12", default-features = false }
+serde ={ workspace = true }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = { workspace = true }
@@ -43,7 +44,6 @@ app-realtime-gateway = { path = "../app-realtime-gateway" }
 axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio-tungstenite = "0.20"
 tokio-postgres = "0.7"
-reqwest = { version = "0.12", default-features = false }
 platform-messages = { path = "../platform-messages" }
 platform-testkit = { path = "../platform-testkit" }
 rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth"] }

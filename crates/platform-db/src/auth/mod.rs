@@ -14,7 +14,7 @@ pub use second_factors::*;
 pub use types::*;
 pub use verification::*;
 
-pub(crate) use action_tokens::{mark_address_verified, queue_notice};
+pub(crate) use action_tokens::{mark_address_verified, mask_email, queue_notice, BY_HOST, BY_LINK};
 pub(crate) use sessions::locked_principal;
 pub(crate) use verification::insert_terms_acceptance;
 
