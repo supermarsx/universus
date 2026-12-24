@@ -101,7 +101,6 @@ fn build(profile: &PlanetVisualProfile, moon: bool) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints: Tints::bare(
             hex(highland),
             hex(dust),

@@ -25,6 +25,8 @@ pub(super) struct Town {
     pub(super) domes: bool,
     /// Height of the levelled site.
     pub(super) level: f32,
+    /// Reach of the quarter that the player lives in, inside an endless city.
+    pub(super) quarter: f32,
 }
 
 #[derive(Debug, Clone, Copy)]

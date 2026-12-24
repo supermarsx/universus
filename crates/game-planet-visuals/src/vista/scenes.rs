@@ -6,7 +6,7 @@ use super::sky::Weather;
 use crate::globe::families::giant::look_of;
 use crate::globe::families::{hex, GlobeSpec, Tints};
 use crate::globe::{GlobeFamily, Rolls, MAX_DEVELOPMENT};
-use crate::math::Vec3;
+use crate::math::{smoothstep, Vec3};
 use crate::PlanetVisualProfile;
 
 /// What covers the ground.
@@ -83,7 +83,23 @@ impl Town {
     pub(super) fn is_endless(&self) -> bool {
         self.radius > 50.0
     }
+
+    /// Share of the lamps that burn at a place. An endless city was left long
+    /// ago, so only the quarter that the player has settled is lit.
+    pub(super) fn lived_in(&self, x: f32, z: f32) -> f32 {
+        if !self.is_endless() {
+            return 1.0;
+        }
+        if self.quarter <= 0.0 {
+            return 0.0;
+        }
+        let away = ((x * x + (z - QUARTER) * (z - QUARTER)).sqrt()) / self.quarter;
+        smoothstep(1.0, 0.75, away)
+    }
 }
+
+/// Distance of the settled quarter of an endless city from the viewer.
+const QUARTER: f32 = 1.8;
 
 impl Scene {
     /// Leaves of the settlement what is really built, once the place is chosen.
@@ -92,7 +108,15 @@ impl Scene {
             Some(town) if !town.is_endless() => {
                 (development > 0).then(|| town.grown_to(development))
             }
-            town => town,
+            Some(town) => Some(Town {
+                quarter: if development > 0 {
+                    0.40 + 0.35 * f32::from(development)
+                } else {
+                    0.0
+                },
+                ..town
+            }),
+            None => None,
         };
     }
 }
@@ -360,6 +384,7 @@ pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec) -> Scene {
             filled: 0.93,
             domes: false,
             level: 0.0,
+            quarter: 0.0,
         });
     } else if !shape.deck {
         // Full-grown, also where nothing stands yet: the view is composed for
@@ -375,6 +400,7 @@ pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec) -> Scene {
                 filled: 0.0,
                 domes: !breathable,
                 level: 0.0,
+                quarter: 0.0,
             }
             .grown_to(MAX_DEVELOPMENT),
         );

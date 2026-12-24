@@ -40,8 +40,6 @@ pub(crate) struct Material {
     pub(crate) water: f32,
     /// Light the ground gives off by itself, such as lava.
     pub(crate) glow: Vec3,
-    /// Settlement lights, shown on the dark side at night.
-    pub(crate) lights: Vec3,
 }
 
 impl Material {
@@ -51,8 +49,18 @@ impl Material {
             albedo,
             water: 0.0,
             glow: Vec3::ZERO,
-            lights: Vec3::ZERO,
         }
+    }
+}
+
+impl GlobeSpec {
+    /// 1 where nobody can live: open water, and on living worlds ice too.
+    pub(crate) fn uninhabitable(&self, ground: &Material) -> f32 {
+        if self.land_in_view.is_none() {
+            return ground.water;
+        }
+        let pale = ground.albedo.x.min(ground.albedo.y).min(ground.albedo.z);
+        ground.water.max(crate::math::smoothstep(0.45, 0.65, pale))
     }
 }
 
@@ -117,8 +125,6 @@ pub(crate) struct GlobeSpec {
     pub(crate) solid: bool,
     /// Whether a closed cloud deck hides the ground.
     pub(crate) veiled: bool,
-    /// Whether settlement lights show on the dark side of every phase.
-    pub(crate) lit_nights: bool,
     pub(crate) tints: Tints,
 }
 

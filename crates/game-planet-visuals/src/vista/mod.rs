@@ -1326,6 +1326,37 @@ mod tests {
         assert!((8..=32).contains(&right), "{right} of 40 on the right");
     }
 
+    #[test]
+    fn no_type_of_planet_has_lamps_before_something_is_built() {
+        let mut cities = 0;
+        for key in crate::known_planet_archetype_keys() {
+            let key = key.strip_prefix("catalog.archetype.").unwrap_or(key);
+            for seed in 0..4 {
+                let planet = planet(key, seed);
+                let spec = GlobeFamily::of(&planet).spec(&planet, GlobePhase::Day.sun());
+                // The strongest light of the settlement over the whole view.
+                let burning = |development| {
+                    let mut scene = scenes::of(&planet, &spec);
+                    scene.build_up(development);
+                    scene.shape.town.map(|town| {
+                        let places = (0..400).map(|i| ((i % 20) as f32 - 9.5, (i / 20) as f32));
+                        places.fold(0.0_f32, |most, (x, z)| most.max(town.lived_in(x * 0.2, z)))
+                    })
+                };
+                match burning(0) {
+                    None => {}
+                    // Only an abandoned city stands before the player comes.
+                    Some(light) => {
+                        cities += 1;
+                        assert_eq!(light, 0.0, "{key} {seed}");
+                        assert_eq!(burning(1), Some(1.0), "{key} {seed}");
+                    }
+                }
+            }
+        }
+        assert!(cities >= 4, "no city among the planets");
+    }
+
     fn planet(key: &str, seed: u64) -> PlanetVisualProfile {
         PlanetVisualProfile::from_seed_input(
             ProfileSeedInput::new(seed).with_archetype_key(format!("catalog.archetype.{key}")),

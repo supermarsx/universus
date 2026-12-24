@@ -147,6 +147,57 @@ fn settlements_grow_with_development_on_solid_ground_only() {
     assert!(at("gas-giant", 0).as_raw() == at("gas-giant", MAX_DEVELOPMENT).as_raw());
 }
 
+/// Lamps on the ground at night: warm points brighter than what surrounds them.
+/// Only for worlds with grey ground: sand in the moonlight is warm as well.
+fn lamps(key: &str, seed: u64, development: u8) -> usize {
+    let scene = SurfaceScene {
+        night: true,
+        development,
+    };
+    let mode = RenderExecutionMode::MultiThreaded { threads: 8 };
+    let layer = |kind| render_surface_layer(&planet(key, seed), SIZE, scene, kind, mode);
+    let water = layer(TerrainDiagnosticAov::WaterMirror);
+    let sky = layer(TerrainDiagnosticAov::OpenSky);
+    let image = surface(key, seed, scene, 8);
+    let red = |x: u32, y: u32| image.get_pixel(x.min(SIZE.width - 1), y.min(SIZE.height - 1))[0];
+    image
+        .enumerate_pixels()
+        .filter(|(x, y, p)| {
+            let ground = water.get_pixel(*x, *y)[0] == 0 && sky.get_pixel(*x, *y)[0] == 0;
+            let around = [
+                red(x.saturating_sub(3), *y),
+                red(x + 3, *y),
+                red(*x, y.saturating_sub(3)),
+                red(*x, y + 3),
+            ];
+            let brightest = around.into_iter().max().unwrap_or(0);
+            let warm = p[0] > 60 && p[0] > p[2].saturating_add(25);
+            ground && warm && p[0] > brightest.saturating_add(20)
+        })
+        .count()
+}
+
+#[test]
+fn no_lamp_burns_on_the_ground_where_nobody_has_built() {
+    for key in ["mercury-like", "carbon", "ecumenopolis"] {
+        for seed in 1..=4 {
+            assert_eq!(
+                lamps(key, seed, 0),
+                0,
+                "{key} {seed}: lamps without a colony"
+            );
+        }
+    }
+    // In a city that others left, only the quarter of the player is lit.
+    for seed in 1..=4 {
+        let (few, many) = (
+            lamps("ecumenopolis", seed, 1),
+            lamps("ecumenopolis", seed, MAX_DEVELOPMENT),
+        );
+        assert!(few > 0 && many > few, "city {seed}: {few}, {many}");
+    }
+}
+
 #[test]
 fn odd_sizes_are_drawn_whole() {
     for (width, height) in [(1, 1), (7, 300), (300, 7), (120, 200)] {
@@ -253,8 +304,8 @@ fn the_night_from_orbit_is_dark_and_shows_what_is_built() {
             render_orbital_view(&planet(key, 4), SIZE, scene, mode)
         };
         let (day, night) = (mean(&view(false, 0)), mean(&view(true, 0)));
-        // Molten rock and an endless city give light of their own.
-        let own_light = matches!(key, "lava-magma" | "ecumenopolis");
+        // Molten rock gives light of its own; an abandoned city does not.
+        let own_light = key == "lava-magma";
         let most = day * if own_light { 0.90 } else { 0.75 };
         assert!(night < most, "{key}: day {day:.0}, night {night:.0}");
         assert!(night > 4.0, "{key} night is black");
