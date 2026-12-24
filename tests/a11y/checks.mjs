@@ -77,6 +77,21 @@ export const sameIcons = (page) => page.js(`(()=>{
   return [...names].filter(([, all]) => all.size > 1).map(([place, all]) => place + ': ' + [...all].join(', '));
 })()`);
 
+/** Drawn icons that are stretched on this screen: more pixels to fill than their sheet has. */
+export const blurredIcons = (page) => page.js(`(()=>{
+  const sides = { 1: 28, 2: 56, 3: 128 };
+  const found = new Set();
+  for (const icon of document.querySelectorAll('.icon')) {
+    const files = [...getComputedStyle(icon).backgroundImage.matchAll(/icons-[a-z]+-([123])\\.[^)]*\\)(?: ([\\d.]+)dppx)?/g)];
+    const { width } = icon.getBoundingClientRect();
+    if (!files.length || !width) continue;
+    const [, sheet] = files.find(([, , density]) => Number(density || 1) >= devicePixelRatio) || files.at(-1);
+    const wanted = width * devicePixelRatio;
+    if (wanted > sides[sheet] + 1) found.add([...icon.classList].join('.') + ' wants ' + Math.round(wanted) + ' of ' + sides[sheet]);
+  }
+  return [...found];
+})()`);
+
 /** Things that leave the window, and pictures without room of their own. */
 function inLayout() {
   const found = [];

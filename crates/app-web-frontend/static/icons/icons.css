@@ -131,5 +131,6 @@
 .i-o-engineer { background-position: 9.091% 100.000%; }
 .i-o-geologist { background-position: 18.182% 100.000%; }
 .i-o-technocrat { background-position: 27.273% 100.000%; }
+:is(.order-icon, .unit-tiles li) > .icon:is([class*=" i-b-"], [class*=" i-u-"], [class*=" i-t-"], [class*=" i-o-"]) { background-image: image-set(url(static:icons-things-2.webp) 1x, url(static:icons-things-3.webp) 2x); }
 :is(.empty-page > .icon, .alliance-logo .icon, .player-portrait .icon) { background-image: var(--large); }
 }

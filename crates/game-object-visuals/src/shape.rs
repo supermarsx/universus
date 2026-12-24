@@ -3,8 +3,9 @@
 //! Axes of every model: x forward (the nose of a ship), y up, z to its right,
 //! towards the viewer of a side view. Round things have x as their axis.
 
+use crate::detail::{Form, Relief, Skin};
 use crate::material::Material;
-use crate::math::{fbm, sin_cos, v3, M3, V3};
+use crate::math::{fbm, sin_cos, step, v3, M3, V3};
 
 /// A cross-section of a hull: a box with rounded corners.
 #[derive(Debug, Clone, Copy)]
@@ -90,6 +91,10 @@ pub enum Shape {
     Slices {
         apart: f32,
         thick: f32,
+    },
+    /// Everything below each of these planes: direction and distance.
+    Faces {
+        planes: Vec<(V3, f32)>,
     },
 }
 
@@ -222,6 +227,12 @@ pub fn crystal(radius: f32, half: f32, tip: f32, sides: u32) -> Part {
     })
 }
 
+/// A body with flat sides: the direction and distance of each. They have to
+/// close it on every side.
+pub fn faces(planes: Vec<(V3, f32)>) -> Part {
+    part(Shape::Faces { planes })
+}
+
 impl Part {
     pub fn at(mut self, x: f32, y: f32, z: f32) -> Self {
         self.at = v3(x, y, z);
@@ -332,6 +343,10 @@ impl Shape {
                 radius, half, tip, ..
             } => len2(*radius * 1.3, half + tip),
             Shape::Slices { .. } => 0.0,
+            Shape::Faces { planes } => corners(planes)
+                .iter()
+                .map(|corner| corner.len())
+                .fold(0.0, f32::max),
         }
     }
 
@@ -445,8 +460,32 @@ impl Shape {
                 let nearest = (p.x / apart).round() * apart;
                 (p.x - nearest).abs() - thick * 0.5
             }
+            Shape::Faces { planes } => planes
+                .iter()
+                .map(|(n, far)| n.dot(p) - far)
+                .fold(f32::MIN, f32::max),
         }
     }
+}
+
+/// Where three planes meet without another one cutting the place off.
+fn corners(planes: &[(V3, f32)]) -> Vec<V3> {
+    let mut all = Vec::new();
+    for (i, (a, x)) in planes.iter().enumerate() {
+        for (j, (b, y)) in planes.iter().enumerate().skip(i + 1) {
+            for (c, z) in &planes[j + 1..] {
+                let volume = a.dot(b.cross(*c));
+                if volume.abs() < 1e-4 {
+                    continue;
+                }
+                let at = (b.cross(*c) * *x + c.cross(*a) * *y + a.cross(*b) * *z) * (1.0 / volume);
+                if planes.iter().all(|(n, far)| n.dot(at) <= far + 1e-4) {
+                    all.push(at);
+                }
+            }
+        }
+    }
+    all
 }
 
 fn polygon(outline: &[[f32; 2]], x: f32, y: f32) -> f32 {
@@ -536,6 +575,8 @@ pub struct Solid {
     shift: V3,
     middle: V3,
     radius: f32,
+    /// Small forms on its surface.
+    pub relief: Option<Relief>,
 }
 
 pub fn solid<const N: usize>(material: Material, parts: [Part; N]) -> Solid {
@@ -552,6 +593,7 @@ pub fn solid_of(material: Material, parts: Vec<Part>) -> Solid {
         shift: V3::default(),
         middle: V3::default(),
         radius: 0.0,
+        relief: None,
     };
     // The ball about all added parts; the others only take away.
     let added = || made.parts.iter().filter(|part| part.join == Join::Add);
@@ -614,7 +656,24 @@ impl Solid {
                 part
             })
             .collect();
-        solid_of(self.material, parts).moved(turn.apply(self.shift))
+        let made = solid_of(self.material, parts).moved(turn.apply(self.shift));
+        match self.relief {
+            Some(r) => made.dressed(r.skin, r.size, r.depth, r.seed, r.lit),
+            None => made,
+        }
+    }
+
+    /// Covers it with small forms that stand up to `depth` out of its surface.
+    pub fn dressed(mut self, skin: Skin, size: f32, depth: f32, seed: i32, lit: f32) -> Self {
+        self.radius += depth;
+        self.relief = Some(Relief {
+            skin,
+            size,
+            depth,
+            seed,
+            lit,
+        });
+        self
     }
 
     /// Moves it with all its copies: the axes for copies move too.
@@ -685,6 +744,50 @@ impl Solid {
         if far > needed {
             return far;
         }
+        let d = self.joined(q);
+        let Some(relief) = &self.relief else {
+            return d;
+        };
+        // The small forms matter only close to them.
+        if d > relief.depth * 1.2 {
+            return d - relief.depth;
+        }
+        (d - self.form_near(q, relief).height) * 0.6
+    }
+
+    /// The small form at a place on the surface.
+    pub fn form(&self, p: V3) -> Option<Form> {
+        let relief = self.relief.as_ref()?;
+        Some(self.form_near(self.fold(p), relief))
+    }
+
+    fn form_near(&self, q: V3, relief: &Relief) -> Form {
+        const E: f32 = 0.0015;
+        let d = |x: f32, y: f32, z: f32| self.joined(q + v3(x, y, z) * E);
+        let (a, b, c, f) = (
+            d(1.0, -1.0, -1.0),
+            d(-1.0, -1.0, 1.0),
+            d(-1.0, 1.0, -1.0),
+            d(1.0, 1.0, 1.0),
+        );
+        let n = v3(a - b - c + f, -a - b + c + f, -a + b - c + f).unit();
+        let part = &self.parts[0];
+        let (p, n) = (part.local(q), part.back.apply(n));
+        let a = n.abs();
+        let (u, v, side, most, next) = if a.y >= a.x && a.y >= a.z {
+            (p.x, p.z, if n.y > 0.0 { 1 } else { 2 }, a.y, a.x.max(a.z))
+        } else if a.z >= a.x {
+            (p.x, p.y, if n.z > 0.0 { 3 } else { 4 }, a.z, a.x.max(a.y))
+        } else {
+            (p.z, p.y, if n.x > 0.0 { 5 } else { 6 }, a.x, a.y.max(a.z))
+        };
+        let mut form = relief.at(u, v, side);
+        // Two patterns meet where no axis is clearly the nearest.
+        form.height *= step(0.0, 0.07, most - next);
+        form
+    }
+
+    fn joined(&self, q: V3) -> f32 {
         let mut d = f32::MAX;
         for part in &self.parts {
             let e = part.distance(q);

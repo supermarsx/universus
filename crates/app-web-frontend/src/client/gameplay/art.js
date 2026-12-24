@@ -48,13 +48,15 @@
     const image = (name, size, lazy) => `<img src="${file(name, size <= 64 ? 128 : 256)}" srcset="${[128, 256, 512].map((width) => `${file(name, width)} ${width}w`).join(', ')}" sizes="${size}px" alt="" width="${size}" height="${size}"${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture>`;
 
     /**
-     * The picture of a thing at `size` pixels, or '' if there is none. It always
-     * stands beside the name, so it says nothing to a screen reader. The same
-     * input gives the same text: a page may compare it.
+     * The picture of a thing at `size` pixels, or '' if there is none. Up to 48
+     * pixels there never is one: there the icon has a design of its own, on
+     * sharp screens as well. It always stands beside the name, so it says
+     * nothing to a screen reader. The same input gives the same text: a page may
+     * compare it.
      */
     function html(key, { size = 88, level = 0, place = null, light = 'day', lazy = true } = {}) {
       const form = forms.get(key);
-      if (!form || !digest) return '';
+      if (!form || !digest || size <= 48) return '';
       if (form === 'p') return `<span class="art">${image(key, size, lazy)}</span>`;
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;

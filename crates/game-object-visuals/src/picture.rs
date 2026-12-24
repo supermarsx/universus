@@ -50,7 +50,10 @@ impl Linear {
         }
         for (p, glow) in self.pixels.iter_mut().zip(bright) {
             let share = if past_outline { 0.7 } else { 0.7 * p[3] };
+            // The filter ends somewhere; the light has to be gone before that.
             let most = glow[0].max(glow[1]).max(glow[2]) * share;
+            let share = share * step(0.0, 0.10, most);
+            let most = most * step(0.0, 0.10, most);
             for (to, from) in p[..3].iter_mut().zip(glow) {
                 *to += from * share;
             }

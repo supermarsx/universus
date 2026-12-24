@@ -9,6 +9,7 @@ mod kit;
 mod research;
 mod resources;
 mod ships;
+pub mod small;
 mod works;
 
 use crate::render::{Air, Model, View};
@@ -92,6 +93,8 @@ impl Kind {
             halo: true,
             standing: false,
             far: 5.0,
+            lens: 0.0,
+            dark: false,
         };
         match self {
             Kind::Ship => View {
@@ -163,6 +166,8 @@ impl Kind {
             halo: false,
             standing: false,
             far: 6.0,
+            lens: 0.0,
+            dark: false,
         };
         match self {
             Kind::Ship | Kind::Station | Kind::Missile | Kind::Piece | Kind::Dock => View {
@@ -193,6 +198,8 @@ pub const ICON_VIEW: View = View {
     halo: false,
     standing: false,
     far: 6.0,
+    lens: 0.0,
+    dark: false,
 };
 
 type Make = fn(u32) -> Model;

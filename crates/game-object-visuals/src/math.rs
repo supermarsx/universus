@@ -176,6 +176,11 @@ pub fn exp(x: f32) -> f32 {
     exp64(f64::from(x)) as f32
 }
 
+/// Of numbers above zero.
+pub fn ln(x: f32) -> f32 {
+    ln64(f64::from(x)) as f32
+}
+
 /// Zero and below give zero.
 pub fn pow(base: f32, power: f32) -> f32 {
     if base <= 0.0 {

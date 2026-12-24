@@ -6,6 +6,7 @@
 //! for all players, so they are drawn once into files.
 #![forbid(unsafe_code)]
 
+pub mod detail;
 pub mod eclipse;
 pub mod material;
 pub mod math;
@@ -17,3 +18,4 @@ pub mod shape;
 pub mod sheet;
 mod smooth;
 pub mod space;
+pub mod volume;

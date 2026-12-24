@@ -77,6 +77,13 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-card > :not(.order-icon, .art) { grid-column: 2; }
 .order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: radial-gradient(circle at 35% 20%, var(--hover), var(--deck)); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
 .order-icon .icon { width: 1.75rem; height: 1.75rem; }
+/* Drawn things fill the round, at 32 to 48 pixels. The line icons stay as they are. */
+@media not (forced-colors: active) {
+  .order-icon > .icon.icon:is([class*=" i-b-"], [class*=" i-u-"], [class*=" i-t-"], [class*=" i-o-"]) { width: 100%; height: 100%; }
+  /* Reaches into the padding, so the line is as high as its text and the name keeps the room it had beside a small icon. */
+  .unit-tiles li { column-gap: .3rem; }
+  .unit-tiles li > .icon { width: 2.5rem; height: 2.5rem; margin: -.65rem -.1rem -.65rem -.5rem; }
+}
 .order-card > .order-icon { grid-row: 1 / 3; }
 /* Pictures of game-object-visuals. A building lies over its ground. */
 .art { position: relative; display: block; flex: none; line-height: 0; }

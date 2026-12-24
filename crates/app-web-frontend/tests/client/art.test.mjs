@@ -54,6 +54,12 @@ test('without a picture there is nothing, so the page keeps its icon', () => {
   assert.equal(made('00c0ffee|').html('cruiser'), '');
 });
 
+test('up to 48 pixels the icon is shown, never the large picture made small', () => {
+  const art = made();
+  for (const size of [20, 40, 48]) assert.equal(art.html('cruiser', { size }), '', `${size}`);
+  assert.notEqual(art.html('cruiser', { size: 49 }), '');
+});
+
 test('sprites have an address only if they were drawn', () => {
   const art = made();
   assert.equal(art.url('layer-cruiser-night'), '/static/object-layer-cruiser-night.00c0ffee.webp');
@@ -66,9 +72,9 @@ test('sprites have an address only if they were drawn', () => {
 
 test('a picture is decoration, has its size, loads late and is always the same text', () => {
   const art = made();
-  const html = art.html('cruiser', { size: 40 });
-  assert.equal(html, art.html('cruiser', { size: 40 }));
-  assert.match(html, /alt="" width="40" height="40" loading="lazy"/);
+  const html = art.html('cruiser', { size: 64 });
+  assert.equal(html, art.html('cruiser', { size: 64 }));
+  assert.match(html, /alt="" width="64" height="64" loading="lazy"/);
   for (const width of [128, 256, 512]) {
     assert.ok(html.includes(`cruiser-${width}.00c0ffee.webp ${width}w`), `${width}`);
     assert.ok(art.html('cruiser').includes(`cruiser-${width}.00c0ffee.webp ${width}w`), `${width}`);

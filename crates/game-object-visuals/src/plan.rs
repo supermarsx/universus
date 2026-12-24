@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use sha2::{Digest, Sha256};
 
 use crate::models::icons::ICONS;
+use crate::models::small::{small_view, SMALL};
 use crate::models::{Kind, Subject, ICON_VIEW, SUBJECTS};
 use crate::render::{Model, View};
 
@@ -22,12 +23,14 @@ pub const METRES: &str = "metres.txt";
 /// The parts of the crate that decide what a model looks like. Models are not
 /// among them: they are in the digest themselves.
 const ENGINE: &[&str] = &[
+    include_str!("detail.rs"),
     include_str!("material.rs"),
     include_str!("math.rs"),
     include_str!("picture.rs"),
     include_str!("render.rs"),
     include_str!("shape.rs"),
     include_str!("smooth.rs"),
+    include_str!("volume.rs"),
 ];
 
 /// Never drawn smaller than this; small files are made from a larger picture.
@@ -219,8 +222,12 @@ pub fn icons(sheet: &str) -> Vec<Drawing> {
                 ..kind.view(false)
             },
         };
-        // Drums and crates far about a building would only make it small.
-        all.push(drawing(format!("{letter}-{key}"), make(1).alone(), view));
+        let name = format!("{letter}-{key}");
+        all.push(match SMALL.iter().find(|(small, _)| small == key) {
+            Some((_, make)) => drawing(name, make(), small_view(key)),
+            // Drums and crates far about a thing would only make it small.
+            None => drawing(name, make(1).alone(), view),
+        });
     }
     all
 }
@@ -269,6 +276,11 @@ pub fn icon_styles(sheets: &[(&str, Vec<Drawing>)]) -> String {
             );
         }
     }
+    // Things are shown at up to 48 pixels where there is room: 56 pixels for a
+    // plain screen, 128 for a sharp one, and always the design for small sizes.
+    css.push_str(
+        ":is(.order-icon, .unit-tiles li) > .icon:is([class*=\" i-b-\"], [class*=\" i-u-\"], [class*=\" i-t-\"], [class*=\" i-o-\"]) { background-image: image-set(url(static:icons-things-2.webp) 1x, url(static:icons-things-3.webp) 2x); }\n",
+    );
     // The places with icons of 44 to 64 pixels.
     css.push_str(
         ":is(.empty-page > .icon, .alliance-logo .icon, .player-portrait .icon) { background-image: var(--large); }\n}\n",
@@ -363,6 +375,27 @@ mod tests {
             }
         }
         assert!(dropped > 400, "only {dropped}");
+    }
+
+    #[test]
+    fn every_small_design_stands_in_the_sheet() {
+        let sheet = icons("things");
+        for (key, make) in SMALL {
+            let icon = sheet
+                .iter()
+                .find(|icon| {
+                    icon.name
+                        .split_once('-')
+                        .is_some_and(|(_, name)| name == *key)
+                })
+                .unwrap_or_else(|| panic!("nobody shows the small {key}"));
+            assert_eq!(format!("{:?}", icon.model), format!("{:?}", make()));
+        }
+        for (key, kind, _) in SUBJECTS {
+            if matches!(kind, Kind::Defence) || kind.stages() == 3 {
+                assert!(SMALL.iter().any(|(small, _)| small == key), "{key}");
+            }
+        }
     }
 
     #[test]

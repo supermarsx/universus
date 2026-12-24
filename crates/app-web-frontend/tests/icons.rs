@@ -91,6 +91,34 @@ fn every_drawn_icon_has_its_line_icon() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+/// Things are shown at up to 48 pixels. A sharp screen then needs 96, and has to
+/// get them from the sheet with the small design.
+#[test]
+fn a_thing_at_48_pixels_is_sharp_on_every_screen() {
+    let rule = DRAWN
+        .lines()
+        .find(|line| line.starts_with(":is(.order-icon, .unit-tiles li)"))
+        .expect("the rule for things at up to 48 pixels");
+    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("static/icons");
+    let side = |number: u32| {
+        let bytes = std::fs::read(files.join(format!("icons-things-{number}.webp"))).unwrap();
+        // The size of a picture with transparency is in its first part.
+        assert_eq!(&bytes[12..16], b"VP8X");
+        let wide = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1;
+        wide / 12
+    };
+    assert!(
+        rule.contains("url(static:icons-things-2.webp) 1x"),
+        "{rule}"
+    );
+    assert!(
+        rule.contains("url(static:icons-things-3.webp) 2x"),
+        "{rule}"
+    );
+    assert!(side(2) >= 48, "{}", side(2));
+    assert!(side(3) >= 96, "{}", side(3));
+}
+
 /// `background` in the rule for a whole sheet would undo the place of every
 /// icon in it, and all of them would show the first one.
 #[test]

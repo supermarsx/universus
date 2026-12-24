@@ -58,7 +58,7 @@
   const unitTiles = (units, empty) => {
     const present = presentUnits(units);
     if (!present.length) return emptyState(empty);
-    return `<ul class="unit-tiles">${present.map(([key, count]) => `<li>${art.html(key, { size: 40 }) || icon(`u-${key}`)}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(count)}</strong></li>`).join('')}</ul>`;
+    return `<ul class="unit-tiles">${present.map(([key, count]) => `<li>${icon(`u-${key}`)}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(count)}</strong></li>`).join('')}</ul>`;
   };
 
   /** What is missing for a building, technology or unit, from the tech tree. */

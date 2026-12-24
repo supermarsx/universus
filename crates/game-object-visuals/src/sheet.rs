@@ -17,6 +17,23 @@ fn over(below: [u8; 3], above: Rgba<u8>) -> Rgba<u8> {
     ])
 }
 
+/// How far two pictures of the same size are apart for somebody who only
+/// glances at them on a dark page: 0 is the same picture. Pixels where both
+/// show nothing do not count, or small things would all be alike.
+pub fn difference(a: &RgbaImage, b: &RgbaImage) -> f32 {
+    let (mut sum, mut count) = (0.0, 0.0_f32);
+    for (one, other) in a.pixels().zip(b.pixels()) {
+        if one[3] < 26 && other[3] < 26 {
+            continue;
+        }
+        let (one, other) = (over(DARK, *one), over(DARK, *other));
+        let apart: u32 = (0..3).map(|k| u32::from(one[k].abs_diff(other[k]))).sum();
+        sum += apart as f32 / (3.0 * 255.0);
+        count += 1.0;
+    }
+    sum / count.max(1.0)
+}
+
 /// Rows of pictures, first all on dark, then all on light if asked for.
 pub fn sheet(rows: &[Vec<RgbaImage>], both: bool) -> RgbaImage {
     let height = |row: &Vec<RgbaImage>| row.iter().map(|p| p.height()).max().unwrap_or(0) + GAP;

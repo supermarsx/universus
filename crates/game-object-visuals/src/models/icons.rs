@@ -20,19 +20,19 @@ const fn paint(r: f32, g: f32, b: f32) -> Material {
     }
 }
 
-const WHITE: Material = paint(0.72, 0.75, 0.79);
-const GREY: Material = paint(0.30, 0.34, 0.40);
-const DARK: Material = paint(0.085, 0.105, 0.14);
-const AMBER: Material = paint(0.88, 0.40, 0.055);
-const RED: Material = paint(0.70, 0.055, 0.040);
+pub(super) const WHITE: Material = paint(0.72, 0.75, 0.79);
+pub(super) const GREY: Material = paint(0.30, 0.34, 0.40);
+pub(super) const DARK: Material = paint(0.085, 0.105, 0.14);
+pub(super) const AMBER: Material = paint(0.88, 0.40, 0.055);
+pub(super) const RED: Material = paint(0.70, 0.055, 0.040);
 const BLUE: Material = paint(0.045, 0.27, 0.72);
 const TEAL: Material = paint(0.03, 0.46, 0.44);
-const GREEN: Material = paint(0.06, 0.42, 0.13);
+pub(super) const GREEN: Material = paint(0.06, 0.42, 0.13);
 const VIOLET: Material = paint(0.34, 0.12, 0.66);
 const PAPER: Material = paint(0.86, 0.82, 0.73);
 const WOOD: Material = paint(0.36, 0.17, 0.065);
 // Half metal: a mirror of a dark room would be black at this size.
-const STEEL: Material = Material {
+pub(super) const STEEL: Material = Material {
     metal: 0.45,
     rough: 0.34,
     ..paint(0.66, 0.71, 0.78)
@@ -48,14 +48,14 @@ const COPPER: Material = Material {
     ..paint(0.90, 0.38, 0.17)
 };
 
-fn made(solids: Vec<Solid>) -> Model {
+pub(super) fn made(solids: Vec<Solid>) -> Model {
     Model {
         solids,
         ..Model::default()
     }
 }
 
-fn one<const N: usize>(material: Material, parts: [Part; N]) -> Solid {
+pub(super) fn one<const N: usize>(material: Material, parts: [Part; N]) -> Solid {
     solid(material, parts)
 }
 
@@ -64,15 +64,12 @@ fn face(outline: &[[f32; 2]], half: f32) -> Part {
     plate(outline, half, half * 0.45)
 }
 
-fn clear(r: f32, g: f32, b: f32) -> Material {
-    Material {
-        pattern: Pattern::Clear,
-        metal: 0.0,
-        rough: 0.06,
-        glow: v3(r, g, b) * 0.10,
-        ..paint(r, g, b)
-    }
-}
+/// Not clear: at this size the dark things seen through a crystal are holes.
+const GEM: Material = Material {
+    rough: 0.13,
+    glow: v3(0.012, 0.085, 0.22),
+    ..paint(0.09, 0.42, 0.95)
+};
 
 // --- What a planet gives -----------------------------------------------------
 
@@ -97,7 +94,7 @@ fn metal() -> Model {
 fn crystals() -> Model {
     let one_of = |x: f32, y: f32, z: f32, lean: f32, r: f32, half: f32| {
         solid(
-            clear(0.10, 0.42, 0.95),
+            GEM,
             [crystal(r, half, r * 1.5, 6).up().rz(lean).at(x, y, z)],
         )
     };
@@ -947,7 +944,7 @@ fn market() -> Model {
         ));
     }
     m.add(one(
-        clear(0.10, 0.42, 0.95),
+        GEM,
         [crystal(0.13, 0.10, 0.12, 6).up().at(0.66, 0.02, 0.0)],
     ));
     m.add(one(

@@ -3,6 +3,8 @@
 //! `draw_objects sign <folder>` writes the proposals for the sign of the game.
 //! `draw_objects look <folder> <side> <samples> <key>[:<stage>][:night] ...`
 //! draws single things to look at.
+//! `draw_objects small <folder> <samples> [<name> ...]` shows all things at 48
+//! and 32 pixels and names those that are hard to tell apart.
 //! `draw_objects files <folder> [<start of a name> ...]` draws the files of the
 //! game that are missing or out of date, and can be stopped at any time.
 //! `draw_objects sheets <folder>` draws the icons and their style rules.
@@ -18,6 +20,7 @@ use std::time::Instant;
 use anyhow::{anyhow, bail, Context, Result};
 use game_object_visuals::eclipse::PROPOSALS;
 use game_object_visuals::models::icons::ICONS;
+use game_object_visuals::models::small::SMALL;
 use game_object_visuals::models::{metres_of_a_unit, subject, ICON_VIEW};
 use game_object_visuals::picture::{laid, Linear};
 use game_object_visuals::plan::{
@@ -25,7 +28,7 @@ use game_object_visuals::plan::{
     ICON_SHEETS, ICON_SIDES, LIST, METRES,
 };
 use game_object_visuals::render::draw;
-use game_object_visuals::sheet::sheet;
+use game_object_visuals::sheet::{difference, sheet};
 use game_object_visuals::space;
 use image::RgbaImage;
 use webp::{Encoder, WebPConfig};
@@ -53,6 +56,11 @@ fn main() -> Result<()> {
             things,
         ),
         ["icons", folder, samples, names @ ..] => look_at_icons(
+            &PathBuf::from(folder),
+            samples.parse().context("samples")?,
+            names,
+        ),
+        ["small", folder, samples, names @ ..] => look_at_small(
             &PathBuf::from(folder),
             samples.parse().context("samples")?,
             names,
@@ -343,6 +351,73 @@ fn look_at_icons(folder: &Path, samples: usize, names: &[&str]) -> Result<()> {
         .collect();
     let rows: Vec<Vec<_>> = drawn.chunks(4).map(|row| row.concat()).collect();
     sheet(&rows, true).save(folder.join("icons.png"))?;
+    Ok(())
+}
+
+/// All things as icons, by kind, at 48 and at 32 pixels, and which of them are
+/// hard to tell apart.
+fn look_at_small(folder: &Path, samples: usize, names: &[&str]) -> Result<()> {
+    std::fs::create_dir_all(folder).context("the folder cannot be made")?;
+    let mut groups: BTreeMap<String, Vec<(String, Linear)>> = BTreeMap::new();
+    for drawing in icons("things") {
+        let Some((letter, key)) = drawing.name.split_once('-') else {
+            continue;
+        };
+        let small = SMALL.iter().any(|(name, _)| *name == key);
+        let wanted = names.is_empty()
+            || names.contains(&key)
+            || names.contains(&letter)
+            || (names.contains(&"small") && small);
+        if !wanted {
+            continue;
+        }
+        let picture = draw(&drawing.model, drawing.view, 192, samples, threads());
+        groups
+            .entry(letter.to_owned())
+            .or_default()
+            .push((key.to_owned(), picture));
+    }
+    let (mut every, mut every_enlarged) = (Vec::new(), Vec::new());
+    for (letter, things) in &groups {
+        let row = |part: &[(String, Linear)], side: usize| -> Vec<RgbaImage> {
+            part.iter()
+                .map(|(_, picture)| picture.at(side, 0.5))
+                .collect()
+        };
+        let real: Vec<_> = [48, 32]
+            .into_iter()
+            .flat_map(|side| things.chunks(10).map(move |part| (part, side)))
+            .map(|(part, side)| row(part, side))
+            .collect();
+        // The same pixels as squares, to judge them on a sharp screen.
+        let square = |picture: &RgbaImage| {
+            let side = picture.width() * 3;
+            image::imageops::resize(picture, side, side, image::imageops::FilterType::Nearest)
+        };
+        let enlarged: Vec<Vec<_>> = real
+            .iter()
+            .map(|row| row.iter().map(square).collect())
+            .collect();
+        let large: Vec<_> = things.chunks(7).map(|part| row(part, 192)).collect();
+        sheet(&real, true).save(folder.join(format!("{letter}-48-and-32.png")))?;
+        sheet(&enlarged, true).save(folder.join(format!("{letter}-48-and-32-enlarged.png")))?;
+        sheet(&large, false).save(folder.join(format!("{letter}-192.png")))?;
+        every.extend(real);
+        every_enlarged.extend(enlarged);
+        let tiny: Vec<_> = things.iter().map(|(_, p)| p.at(32, 0.5)).collect();
+        let mut pairs = Vec::new();
+        for a in 0..things.len() {
+            for b in 0..a {
+                pairs.push((difference(&tiny[a], &tiny[b]), &things[b].0, &things[a].0));
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (far, a, b) in pairs.iter().take(8) {
+            println!("{letter} {far:.3} {a} {b}");
+        }
+    }
+    sheet(&every, true).save(folder.join("all-48-and-32.png"))?;
+    sheet(&every_enlarged, false).save(folder.join("all-48-and-32-enlarged.png"))?;
     Ok(())
 }
 

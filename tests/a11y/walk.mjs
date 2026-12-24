@@ -6,8 +6,9 @@
 //   WHO     public, rich, empty, admin, view (staff in a game), by commas; all without it
 //   SHOTS   a directory for pictures; none are made without it
 //   QUICK   leaves out themes and Tab, to look at pictures
+//   DENSITY pixels of the screen for one of the page: 1, or 2 for a sharp screen
 import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
-import { SIZES, axe, contrast, layout, loading, mirror, none, sameIcons, shot, tabThrough, themesOf } from './checks.mjs';
+import { SIZES, axe, blurredIcons, contrast, layout, loading, mirror, none, sameIcons, shot, tabThrough, themesOf } from './checks.mjs';
 import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 
 const { PAGES, WHO, QUICK } = process.env;
@@ -32,6 +33,7 @@ export async function walk(world) {
       await sleep(120);
       none(`${label} ${size}: layout`, await layout(page));
       none(`${label} ${size}: every icon has its own picture`, await sameIcons(page));
+      none(`${label} ${size}: no icon is stretched`, await blurredIcons(page));
       none(`${label} ${size}: axe`, await axe(page, format));
       await shot(page, `${person}-${name}-${size}`, { size: format });
       if (QUICK || !['desktop', 'narrow', 'zoom-200'].includes(size)) continue;

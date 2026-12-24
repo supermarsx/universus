@@ -6,10 +6,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::math::{exp, fbm, hash, mix, noise, pow, sin_cos, step, v3, M3, V3};
+use crate::material::{Material, Pattern};
+use crate::math::{exp, fbm, hash, ln, mix, noise, pow, sin_cos, step, v3, M3, V3};
 use crate::picture::{Linear, Look, Maps, Pixel};
 use crate::shape::Solid;
 use crate::smooth::{smooth, Traits};
+pub use crate::volume::Cloud;
 
 /// A beam or flame: light without a surface, along a line.
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +84,9 @@ pub struct Model {
     pub own: Option<usize>,
     /// Which solids only lie about it.
     pub loose: Vec<std::ops::Range<usize>>,
+    pub clouds: Vec<Cloud>,
+    /// A layer also draws the ground within about this distance; 0 draws none.
+    pub apron: f32,
 }
 
 impl Model {
@@ -185,14 +190,23 @@ pub struct View {
     pub standing: bool,
     /// How far the camera is away, in sizes of the object.
     pub far: f32,
+    /// Radius of its lens in the same measure. What is not at the distance of
+    /// the middle gets soft; 0 is sharp everywhere.
+    pub lens: f32,
+    /// One hard light, a cold one from behind and little else, as in space.
+    pub dark: bool,
 }
 
 /// Direction to the sun, as for the planets: x right, y up, z to the viewer.
 pub const DAY: V3 = v3(-0.60, 0.42, 0.68);
+/// Over a landscape it stands lower, so that shadows are long.
+pub const LOW: V3 = v3(-0.88, 0.31, 0.24);
 pub const NIGHT: V3 = v3(-0.62, 0.34, -0.74);
 
 /// Light meets this many surfaces at most.
 const BOUNCES: usize = 5;
+/// Clear walls on one way, on top of those.
+const PANES: usize = 14;
 const MOST_LAMPS: usize = 48;
 /// Light that comes from a chance hit is never stronger than this.
 const MOST: f32 = 5.0;
@@ -449,25 +463,46 @@ impl Scene<'_> {
         None
     }
 
-    /// Whether nothing stands between a place and a light.
-    fn free(&self, from: V3, way: V3, length: f32) -> bool {
+    /// Share of a light that gets from there to a place.
+    fn free(&self, from: V3, way: V3, length: f32) -> V3 {
+        let mut left = v3(1.0, 1.0, 1.0);
         let mut t = 0.004;
-        for _ in 0..110 {
+        for _ in 0..140 {
             let (d, index) = self.distance(from + way * t);
             if d < 0.0004 && index != usize::MAX {
-                return false;
+                if index == GROUND {
+                    return V3::default();
+                }
+                let solid = &self.model.solids[index];
+                let material = &solid.material;
+                let p = from + way * t;
+                if material.pattern == Pattern::Pane {
+                    left = left * (material.colour * 0.92);
+                } else if material.clear() {
+                    // Bent light gathers where the body is thick and leaves
+                    // its rims dark: a cheap likeness of a burning glass.
+                    let c = self.normal(p, index, 0.001).dot(way).abs();
+                    let inside = (self.behind(p, way, solid) - p).len();
+                    left = left * kept(material.colour, inside) * (0.22 + 1.75 * c * c);
+                    if left.luma() < 0.01 {
+                        return V3::default();
+                    }
+                } else {
+                    return V3::default();
+                }
+                t = (self.behind(p, way, solid) - from).len();
+            } else {
+                t += d.max(0.0015) * 0.95;
             }
-            t += d.max(0.0015) * 0.95;
             if t > length {
-                return true;
+                break;
             }
         }
-        true
+        left
     }
 
-    /// The way of light through a clear solid: where and in which direction it
-    /// comes out, and what is left of it.
-    fn through(&self, p: V3, ray: V3, n: V3, index: usize) -> Option<(V3, V3, V3)> {
+    /// The way of light through a clear solid.
+    fn through(&self, p: V3, ray: V3, n: V3, index: usize, chance: &mut Chance) -> Option<Passed> {
         const DENSITY: f32 = 1.52;
         let bent = |ray: V3, n: V3, ratio: f32| {
             let c = -ray.dot(n);
@@ -475,32 +510,62 @@ impl Scene<'_> {
             (k > 0.0).then(|| (ray * ratio + n * (ratio * c - k.sqrt())).unit())
         };
         let solid = &self.model.solids[index];
+        let material = &solid.material;
+        let flawed = material.pattern == Pattern::Flawed;
         let mut way = bent(ray, n, 1.0 / DENSITY)?;
-        let mut at = p - n * 0.004;
-        let mut length = 0.0;
-        for _ in 0..7 {
+        let mut at = p - n * 0.0015;
+        let (mut left, mut glow) = (v3(1.0, 1.0, 1.0), V3::default());
+        for _ in 0..12 {
             let mut t = 0.0;
             for _ in 0..90 {
                 let inside = -solid.distance(at + way * t, f32::MAX);
-                if inside < 0.0004 {
+                if inside < 0.0003 {
                     break;
                 }
                 t += inside * 0.95;
             }
-            length += t;
-            let wall = at + way * t;
-            let out = self.normal(wall, index, 0.002);
-            let body = solid.material.colour;
-            let lost = |c: f32| exp((c - 1.0) * 5.5 * length);
+            // A veil or crack on the way throws it to another side.
+            let mut thrown = false;
+            if flawed {
+                let mut s = 0.0;
+                for _ in 0..24 {
+                    let (far, real) = chance.two();
+                    s -= ln((1.0 - far).max(1e-6)) / Material::THICKEST;
+                    if s >= t {
+                        break;
+                    }
+                    if real * Material::THICKEST < material.veil(solid.local(at + way * s)) {
+                        (t, thrown) = (s, true);
+                        break;
+                    }
+                }
+            }
+            left = left * kept(material.colour, t);
+            glow = glow + left * material.glow * t;
+            let end = at + way * t;
+            if thrown {
+                let (u, v) = chance.two();
+                let (s, c) = sin_cos(u * std::f32::consts::TAU);
+                let (a, b) = beside(way);
+                // Most of it goes on forward.
+                let cosine = 1.0 - 1.7 * v * v;
+                let sine = (1.0 - cosine * cosine).max(0.0).sqrt();
+                way = (a * (c * sine) + b * (s * sine) + way * cosine).unit();
+                left = left * material.second;
+                at = end;
+                continue;
+            }
+            let out = self.normal(end, index, 0.001);
             if let Some(free) = bent(way, -out, DENSITY) {
-                return Some((
-                    wall + out * 0.003,
-                    free,
-                    v3(lost(body.x), lost(body.y), lost(body.z)),
-                ));
+                return Some(Passed {
+                    at: end + out * 0.0015,
+                    way: free,
+                    left,
+                    glow,
+                });
             }
             way = (way - out * (2.0 * way.dot(out))).unit();
-            at = wall - out * 0.004;
+            at = end - out * 0.0015;
         }
         None
     }
@@ -582,12 +647,12 @@ impl Scene<'_> {
             let along = p.x * 0.96 + p.z * 0.28;
             let across =
                 p.z * 0.96 - p.x * 0.28 - 0.98 - 0.10 * noise(v3(along * 1.4, land.seed, 0.5));
-            let lane = |off: f32| step(0.020, 0.009, (across - off).abs());
-            let tracks = lane(-0.030)
-                .max(lane(0.030))
-                .max(0.8 * lane(0.115))
-                .max(0.8 * lane(0.175));
-            let profile = 0.4 + 0.6 * fbm(v3(along * 9.0, 1.0, across * 30.0), 3);
+            // One pair of wheels, blown over in places.
+            let lane = |off: f32| step(0.0100, 0.0070, (across - off).abs());
+            let tracks = lane(-0.026).max(lane(0.026));
+            let tread = (along * 95.0 - (along * 95.0).floor() - 0.5).abs() * 2.0;
+            let profile = step(0.34, 0.58, fbm(v3(along * 2.4, 1.0, across * 6.0), 3))
+                * (0.45 + 0.55 * step(0.35, 0.65, tread));
             made.colour = made.colour * (1.0 - 0.40 * tracks * profile);
             let n = if first {
                 (flat + made.bump * 0.8).unit()
@@ -625,7 +690,27 @@ impl Scene<'_> {
             );
             n = (flat + v3(x.dot(made.bump), y.dot(made.bump), z.dot(made.bump))).unit();
         }
-        if first && solid.material.worn() {
+        if let (Some(relief), Some(form)) = (&solid.relief, solid.form(p)) {
+            // By day the sky outshines the lamps behind the windows.
+            let form = if self.view.air == Air::Sky && !self.view.night {
+                crate::detail::Form {
+                    window: form.window * 0.15,
+                    ..form
+                }
+            } else if self.view.air == Air::Studio && self.view.dark {
+                // Against the hard light of space they need more power.
+                crate::detail::Form {
+                    window: form.window * 2.6,
+                    ..form
+                }
+            } else {
+                form
+            };
+            relief.paint(&form, p, &mut made);
+            if first && !solid.material.clear() {
+                self.gathered(p, flat, &mut made);
+            }
+        } else if first && solid.material.worn() {
             self.wear(p, flat, &mut made, solid);
         }
         Hit {
@@ -636,6 +721,26 @@ impl Scene<'_> {
             metal: made.metal,
             rough: made.rough,
             glow: made.glow,
+        }
+    }
+
+    /// Dirt where two things meet, and under a sky dust on whatever lies flat
+    /// or stands on the ground.
+    fn gathered(&self, p: V3, n: V3, made: &mut crate::material::Surface) {
+        let outside = self.distance(p + n * 0.030).0;
+        let corner = (1.0 - outside / 0.030).clamp(0.0, 1.0);
+        let spots = fbm(p * 27.0, 3);
+        let soot = corner * corner * (0.35 + 0.5 * spots);
+        made.colour = made.colour.mix(v3(0.034, 0.029, 0.025), soot.min(0.7));
+        made.metal *= 1.0 - 0.8 * soot.min(1.0);
+        made.rough = mix(made.rough, 0.9, soot.min(1.0));
+        if self.view.air == Air::Sky && !self.airless() {
+            let lies = step(0.70, 0.97, n.y) * step(0.34, 0.66, fbm(p * 6.0, 4)) * 0.62;
+            let low = (1.0 - step(0.0, 0.13, p.y)) * (0.25 + 0.55 * spots);
+            let dust = (lies + low).min(0.8);
+            made.colour = made.colour.mix(v3(0.235, 0.172, 0.122), dust);
+            made.metal *= 1.0 - dust;
+            made.rough = mix(made.rough, 0.95, dust);
         }
     }
 
@@ -678,6 +783,23 @@ impl Scene<'_> {
 
     fn studio(&self, way: V3) -> V3 {
         let height = way.dot(self.up);
+        if self.view.dark {
+            // A faint nebula for metal to mirror, a cold star behind, and the
+            // light that a planet throws back from below.
+            let gas = fbm(way * 2.2 + v3(3.0, 8.0, 1.0), 4);
+            let base = v3(0.010, 0.013, 0.020).mix(v3(0.075, 0.095, 0.135), gas * gas * 1.6);
+            let below = v3(0.055, 0.080, 0.120) * step(0.10, -0.85, height);
+            let rim = step(0.72, 0.93, way.dot(self.cool_side));
+            let top = step(0.90, 0.965, way.dot(self.soft_box));
+            // A long lamp overhead draws a line on everything round and smooth.
+            let line = (height - 0.62) / 0.055;
+            let line = exp(-line * line);
+            return base
+                + below
+                + v3(0.62, 0.74, 0.90) * (1.5 * line)
+                + v3(0.34, 0.58, 1.0) * (3.6 * rim)
+                + v3(0.80, 0.90, 1.0) * (1.5 * top);
+        }
         let mut light =
             v3(0.030, 0.033, 0.042).mix(v3(0.17, 0.21, 0.29), step(-0.25, 0.35, height));
         let line = height / 0.16;
@@ -752,21 +874,40 @@ impl Scene<'_> {
         }
     }
 
-    /// One round star somewhere in every hundredth cell.
+    /// Round stars of three sizes, at most one in a cell.
     fn stars(&self, way: V3) -> V3 {
-        let q = way * 90.0;
-        let cell = (q.x.floor(), q.y.floor(), q.z.floor());
-        let of = |k: i32| hash(cell.0 as i32 + k * 977, cell.1 as i32, cell.2 as i32);
-        let middle = v3(
-            cell.0 + 0.2 + 0.6 * of(1),
-            cell.1 + 0.2 + 0.6 * of(2),
-            cell.2 + 0.2 + 0.6 * of(3),
-        );
-        let away = middle - way * middle.dot(way);
-        let bright = step(0.985, 1.0, of(4)) * step(0.17, 0.02, away.len());
+        // Few bright ones, many faint ones, each layer finer than the last.
+        let mut light = V3::default();
+        for (layer, (scale, rare, wide, power)) in [
+            (105.0, 0.988, 0.105, 2.6),
+            (210.0, 0.980, 0.150, 1.3),
+            (400.0, 0.972, 0.230, 0.65),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let q = way * scale;
+            let cell = (q.x.floor(), q.y.floor(), q.z.floor());
+            let of = |k: i32| {
+                let k = k + 20 * layer as i32;
+                hash(cell.0 as i32 + k * 977, cell.1 as i32, cell.2 as i32)
+            };
+            if of(4) < rare {
+                continue;
+            }
+            let middle = v3(
+                cell.0 + 0.25 + 0.5 * of(1),
+                cell.1 + 0.25 + 0.5 * of(2),
+                cell.2 + 0.25 + 0.5 * of(3),
+            );
+            let away = middle - way * middle.dot(way);
+            let own = of(5);
+            let bright = power * (0.10 + 0.90 * own * own * own);
+            let colour = v3(1.0, 0.80, 0.62).mix(v3(0.70, 0.82, 1.0), step(0.1, 0.7, of(6)));
+            light = light + colour * (bright * step(wide, wide * 0.15, away.len()));
+        }
         // By day the camera is set for sunlit ground and sees only a few.
-        let bright = bright * if self.view.night { 1.4 } else { 0.35 };
-        v3(0.9, 0.93, 1.0) * bright
+        light * if self.view.night { 1.0 } else { 0.25 }
     }
 
     fn sky(&self, way: V3, seen: bool) -> V3 {
@@ -838,8 +979,13 @@ impl Scene<'_> {
         let r = v.sqrt();
         let to = (self.sun + self.sun_wide.0 * (c * r) + self.sun_wide.1 * (s * r)).unit();
         let answer = Self::answer(hit, eye, to);
-        if answer.x + answer.y + answer.z > 0.0 && self.free(above, to, self.size * 5.0) {
-            sum = sum + answer * self.sun_colour;
+        if answer.x + answer.y + answer.z > 0.0 {
+            let far = self.size * 5.0;
+            let left = self.free(above, to, far);
+            if left.luma() > 0.0 {
+                let left = left * self.past_clouds(above, to, far, u);
+                sum = sum + answer * self.sun_colour * left;
+            }
         }
         sum + self.lamps_only(hit, eye, chance)
     }
@@ -896,11 +1042,9 @@ impl Scene<'_> {
                 power *= step(0.62, 0.92, -(to.dot(lamp.way)));
             }
             let answer = Self::answer(hit, eye, to);
-            if power > 0.0
-                && answer.x + answer.y + answer.z > 0.0
-                && self.free(above, to, (far - lamp.radius * 1.3).max(0.0))
-            {
-                sum = sum + answer * lamp.colour * (power * count);
+            if power > 0.0 && answer.x + answer.y + answer.z > 0.0 {
+                let left = self.free(above, to, (far - lamp.radius * 1.3).max(0.0));
+                sum = sum + answer * lamp.colour * left * (power * count);
             }
         }
         sum
@@ -926,7 +1070,9 @@ impl Scene<'_> {
             .mix(self.around(self.level, false), 0.4);
         let whole = direct.luma() + from_sky.luma();
         let mut light = self.lamps_only(&hit, -ray, chance);
-        let sunny = self.free(above, self.sun, self.size * 5.0);
+        let far = self.size * 5.0;
+        let sunny = self.free(above, self.sun, far).luma();
+        let sunny = sunny.min(1.0) * self.past_clouds(above, self.sun, far, 0.5);
         let (u, v) = chance.two();
         let (s, c) = sin_cos(u * std::f32::consts::TAU);
         let r = v.sqrt();
@@ -939,8 +1085,7 @@ impl Scene<'_> {
                 light = light + limited(hit.colour * glow, 1);
             }
         }
-        let kept =
-            if sunny { direct.luma() } else { 0.0 } + if open { from_sky.luma() } else { 0.0 };
+        let kept = direct.luma() * sunny + if open { from_sky.luma() } else { 0.0 };
         (kept / whole, light)
     }
 
@@ -1049,20 +1194,125 @@ impl Scene<'_> {
         (sum, cover.min(0.85))
     }
 
+    /// The other side of a thin solid that begins at `p`.
+    fn behind(&self, p: V3, ray: V3, solid: &Solid) -> V3 {
+        let mut t = 0.002;
+        for _ in 0..60 {
+            let inside = -solid.distance(p + ray * t, f32::MAX);
+            if inside < -0.0004 {
+                break;
+            }
+            t += inside.max(0.0006);
+        }
+        p + ray * (t + 0.0006)
+    }
+
+    /// Whether a layer draws the ground here itself. About a building people
+    /// have changed it; farther out it is the ground of the planet.
+    fn trodden(&self, p: V3) -> bool {
+        let apron = self.model.apron;
+        if apron <= 0.0 {
+            return false;
+        }
+        let far = (p.x * p.x + p.z * p.z * 1.9).sqrt() + 0.34 * (fbm(p * 2.7, 4) - 0.5);
+        // It ends in patches and grains of dust that was carried out. The same
+        // for every ray, or the edge would be noise.
+        let grains = 0.55 * fbm(p * 17.0, 3) + 0.45 * fbm(p * 90.0 + v3(3.0, 0.0, 1.0), 3);
+        step(0.25, 0.75, grains) < step(apron, apron * 0.66, far)
+    }
+
+    /// The first particle of any cloud on a way.
+    fn first_cloud(
+        &self,
+        from: V3,
+        ray: V3,
+        end: f32,
+        chance: &mut Chance,
+    ) -> Option<(f32, &Cloud)> {
+        let mut nearest = None;
+        let mut end = end;
+        for cloud in &self.model.clouds {
+            if let Some(t) = cloud.first(from, ray, end, || chance.two().0) {
+                end = t;
+                nearest = Some((t, cloud));
+            }
+        }
+        nearest
+    }
+
+    /// Share of the light that gets through all clouds.
+    fn past_clouds(&self, from: V3, way: V3, length: f32, shift: f32) -> f32 {
+        if self.model.clouds.is_empty() {
+            return 1.0;
+        }
+        let met: f32 = self
+            .model
+            .clouds
+            .iter()
+            .map(|cloud| cloud.along(from, way, length, shift))
+            .sum();
+        // Light that is thrown forward goes on nearly as before.
+        exp(-met * 0.72)
+    }
+
+    /// Light that a particle at `p` sends to the eye.
+    fn in_cloud(&self, p: V3, ray: V3, cloud: &Cloud, chance: &mut Chance) -> V3 {
+        const EVEN: f32 = 0.25 * std::f32::consts::FRAC_1_PI;
+        let (shift, pick) = chance.two();
+        // Smoke throws light forward more than back.
+        let phase = |to: V3| {
+            let g = 0.45;
+            let q: f32 = 1.0 + g * g - 2.0 * g * ray.dot(to);
+            EVEN * (0.35 + 0.65 * (1.0 - g * g) / (q * q.sqrt()))
+        };
+        let far = self.size * 5.0;
+        let mut sum =
+            self.around(v3(0.0, 1.0, 0.0), false) * 0.40 + self.around(self.level, false) * 0.35;
+        // Some light is thrown on from particle to particle.
+        let deep = 1.55;
+        let sun = self.free(p, self.sun, far);
+        if sun.luma() > 0.0 {
+            let left = self.past_clouds(p, self.sun, far, shift);
+            sum = sum + self.sun_colour * sun * (phase(self.sun) * left * deep);
+        }
+        if !self.lamps.is_empty() {
+            let count = self.lamps.len();
+            let lamp = &self.lamps[((pick * count as f32) as usize).min(count - 1)];
+            let way = lamp.at - p;
+            let length = way.len();
+            let to = way * (1.0 / length.max(1e-6));
+            let mut power = count as f32 / (length * length + 0.0025);
+            if lamp.way.dot(lamp.way) > 0.0 {
+                power *= step(0.62, 0.92, -(to.dot(lamp.way)));
+            }
+            if power > 0.0 {
+                let seen = self.free(p, to, (length - lamp.radius * 1.3).max(0.0));
+                let left = self.past_clouds(p, to, length, shift);
+                sum = sum + lamp.colour * seen * (power * phase(to) * left * deep);
+            }
+        }
+        sum * cloud.colour
+    }
+
     fn path(
         &self,
-        camera: &Camera,
+        eye: V3,
         first: V3,
         start: f32,
         fine: f32,
         chance: &mut Chance,
         traits: &mut Traits,
     ) -> Pixel {
-        let (mut from, mut ray) = (camera.eye, first);
+        let (mut from, mut ray) = (eye, first);
         let (mut share, mut light) = (v3(1.0, 1.0, 1.0), V3::default());
         let (mut alpha, mut depth) = (0.0, 1e6);
-        for turn in 0..=BOUNCES {
-            let (begin, end, width) = if turn == 0 {
+        // Walls of glass on the way do not count as turns.
+        let (mut turn, mut panes) = (0, 0);
+        // Whether the picture still shows this straight from the eye.
+        let mut plain = true;
+        loop {
+            let straight = turn == 0 && panes == 0;
+            let (begin, end, width) = if straight {
                 let end = if self.view.photograph {
                     self.size * 60.0
                 } else {
@@ -1070,21 +1320,70 @@ impl Scene<'_> {
                 };
                 (start, end, fine)
             } else {
-                (0.0015, self.size * 8.0, 0.004)
+                (
+                    0.0015,
+                    self.size * 8.0,
+                    if turn == 0 { 0.0015 } else { 0.004 },
+                )
             };
-            let Some((t, index)) = self.march(from, ray, begin, end, width) else {
+            let met = self.march(from, ray, begin, end, width);
+            if turn == 0 && !self.model.clouds.is_empty() {
+                let end = met.map_or(end, |(t, _)| t);
+                if let Some((t, cloud)) = self.first_cloud(from, ray, end, chance) {
+                    let p = from + ray * t;
+                    let lit = self.in_cloud(p, ray, cloud, chance) + cloud.glow;
+                    light = light + limited(share * lit, turn);
+                    if plain {
+                        (alpha, depth) = (1.0, t);
+                        traits.colour = traits.colour + cloud.colour;
+                        traits.normal = traits.normal - ray;
+                        traits.depth += t;
+                    }
+                    break;
+                }
+            }
+            let Some((t, index)) = met else {
                 let backdrop = self.view.photograph && !self.view.layer;
-                if turn > 0 || backdrop {
-                    let seen = self.around(ray, turn == 0);
+                if !straight || backdrop {
+                    let seen = self.around(ray, straight);
                     light = light + limited(share * seen, turn);
                 }
-                if turn == 0 && backdrop {
+                if straight && backdrop {
                     alpha = 1.0;
                 }
                 break;
             };
             let p = from + ray * t;
-            if turn == 0 && index == GROUND && self.view.layer {
+            if index != GROUND && self.model.solids[index].material.pattern == Pattern::Pane {
+                let solid = &self.model.solids[index];
+                let n = self.normal(p, index, 0.001);
+                let slant = n.dot(-ray).abs();
+                // Two faces, and a thin coat against the glare of suns.
+                if chance.two().0 < 0.17 + 0.83 * fifth(1.0 - slant) {
+                    let n = if n.dot(ray) > 0.0 { -n } else { n };
+                    ray = (ray - n * (2.0 * ray.dot(n))).unit();
+                    from = p + n * 0.002;
+                    turn += 1;
+                } else {
+                    share = share * solid.material.colour;
+                    from = self.behind(p, ray, solid);
+                    panes += 1;
+                }
+                if plain && turn > 0 {
+                    // A reflection moves with the glass, not with what is behind.
+                    (alpha, depth) = (1.0, t);
+                    traits.colour = traits.colour + v3(0.04, 0.04, 0.04);
+                    traits.normal = traits.normal + n;
+                    traits.depth += t;
+                    plain = false;
+                }
+                if turn > BOUNCES || panes > PANES {
+                    break;
+                }
+                continue;
+            }
+            let own_ground = index == GROUND && straight && self.trodden(p);
+            if straight && index == GROUND && self.view.layer && !own_ground {
                 if p.x * p.x + p.z * p.z > 2.6 * 2.6 {
                     // Too far away for any shadow of the building.
                     break;
@@ -1096,26 +1395,50 @@ impl Scene<'_> {
                 depth = t;
                 break;
             }
-            let hit = self.surface(p, index, if turn == 0 { fine * t } else { 0.01 }, turn == 0);
-            if turn == 0 {
+            let width = if straight {
+                fine * t
+            } else if turn == 0 {
+                0.003
+            } else {
+                0.01
+            };
+            let mut hit = self.surface(p, index, width, turn == 0);
+            if plain {
                 (alpha, depth) = (1.0, t);
                 traits.colour = traits.colour + hit.colour;
                 traits.normal = traits.normal + hit.n;
                 traits.depth += t;
+                plain = false;
+            }
+            let clear = index != GROUND && self.model.solids[index].material.clear();
+            if clear {
+                // Nothing of the light stays on the surface itself.
+                hit.colour = V3::default();
+                // Glow of a clear body is in its depth.
+                hit.glow = V3::default();
             }
             light = light + limited(share * hit.glow, turn);
             light = light + limited(share * self.lights_at(&hit, -ray, chance), turn);
             if turn == BOUNCES {
                 break;
             }
-            let clear = index != GROUND
-                && self.model.solids[index].material.pattern == crate::material::Pattern::Clear;
-            if clear && chance.two().0 > 0.04 + 0.96 * fifth(1.0 - hit.flat.dot(-ray).max(0.0)) {
-                let Some((out, way, left)) = self.through(p, ray, hit.flat, index) else {
+            if clear {
+                let mirror = 0.04 + 0.96 * fifth(1.0 - hit.flat.dot(-ray).max(0.0));
+                if chance.two().0 > mirror {
+                    let Some(passed) = self.through(p, ray, hit.flat, index, chance) else {
+                        break;
+                    };
+                    light = light + limited(share * passed.glow, turn);
+                    share = share * passed.left;
+                    (from, ray) = (passed.at, passed.way);
+                } else {
+                    ray = (ray - hit.flat * (2.0 * ray.dot(hit.flat))).unit();
+                    from = p + hit.flat * 0.0012;
+                }
+                panes += 1;
+                if panes > PANES || share.luma() < 0.004 {
                     break;
-                };
-                share = share * left;
-                (from, ray) = (out, way);
+                }
                 continue;
             }
             let Some((to, weight)) = Self::bounce(&hit, -ray, chance) else {
@@ -1133,6 +1456,7 @@ impl Scene<'_> {
             }
             from = p + hit.flat * 0.0012;
             ray = to;
+            turn += 1;
         }
         if self.view.photograph && !self.view.layer && depth < 1e5 && !self.airless() {
             // Air between here and far hills.
@@ -1144,7 +1468,7 @@ impl Scene<'_> {
             // The camera opens longer at night.
             light = light * 2.8;
         }
-        let (own, cover) = self.lights(camera.eye, first, depth);
+        let (own, cover) = self.lights(eye, first, depth);
         light = light * (1.0 - cover * 0.6) + own;
         if alpha < 1.0 {
             let bright = own.x.max(own.y).max(own.z);
@@ -1152,6 +1476,21 @@ impl Scene<'_> {
         }
         [light.x, light.y, light.z, alpha]
     }
+}
+
+/// Light that has come out of a clear solid.
+struct Passed {
+    at: V3,
+    way: V3,
+    /// What is left of the light, and what the inside added to it.
+    left: V3,
+    glow: V3,
+}
+
+/// What a clear body of this colour leaves of light on its way inside.
+fn kept(colour: V3, length: f32) -> V3 {
+    let one = |c: f32| exp((c - 1.0) * 5.5 * length);
+    v3(one(colour.x), one(colour.y), one(colour.z))
 }
 
 impl Hit {
@@ -1367,7 +1706,7 @@ fn looked_at(frame: &Frame, at: (usize, usize), side: usize, samples: usize) -> 
         };
         let p = camera.eye + ray * t;
         let hit = scene.surface(p, index, frame.fine * t, true);
-        let clear = scene.model.solids[index].material.pattern == crate::material::Pattern::Clear;
+        let clear = scene.model.solids[index].material.clear();
         sum.cover += 1.0;
         sum.normal = sum.normal
             + v3(
@@ -1385,9 +1724,8 @@ fn looked_at(frame: &Frame, at: (usize, usize), side: usize, samples: usize) -> 
         let (s, c) = sin_cos(u * std::f32::consts::TAU);
         let (a, b) = beside(hit.flat);
         let way = a * (c * v.sqrt()) + b * (s * v.sqrt()) + hit.flat * (1.0 - v).max(0.0).sqrt();
-        if scene.free(p + hit.flat * 0.0012, way, scene.size * 0.6) {
-            sum.open += 1.0;
-        }
+        let open = scene.free(p + hit.flat * 0.0012, way, scene.size * 0.6);
+        sum.open += open.luma().min(1.0);
     }
     sum.samples = samples as f32;
     sum
@@ -1469,8 +1807,14 @@ fn in_frame<R>(model: &Model, view: View, side: usize, work: impl FnOnce(&Frame)
             turn.apply(d.unit())
         }
     };
-    let sun = to_model(if view.night { NIGHT } else { DAY });
+    let sun = to_model(match (view.night, view.photograph) {
+        (true, _) => NIGHT,
+        (false, true) => LOW,
+        (false, false) => DAY,
+    });
     let sun_colour = match (view.night, view.air) {
+        (false, Air::Studio) if view.dark => v3(1.0, 0.945, 0.86) * 5.6,
+        (false, Air::Sky) if view.photograph => v3(1.0, 0.80, 0.585) * 5.2,
         (true, Air::Studio) => v3(0.55, 0.72, 1.0) * 1.5,
         (true, Air::Sky) => v3(0.55, 0.70, 1.0) * 0.16,
         (false, Air::Studio) => v3(1.0, 0.955, 0.88) * 4.2,
@@ -1604,7 +1948,19 @@ fn pixel(frame: &Frame, at: (usize, usize), side: usize, samples: usize) -> (Pix
             dimension: 0,
         };
         let ray = camera.ray_through(at, side, chance.two());
-        let one = scene.path(camera, ray, start, fine, &mut chance, &mut traits);
+        let (eye, ray) = if scene.view.lens > 0.0 {
+            // Every place of the lens looks at the same sharp point.
+            let (u, v) = chance.two();
+            let (s, c) = sin_cos(u * std::f32::consts::TAU);
+            let r = v.sqrt() * scene.view.lens * scene.size;
+            let sharp =
+                camera.eye + ray * (scene.view.far * scene.size / ray.dot(camera.ahead).max(1e-3));
+            let eye = camera.eye + camera.right * (c * r) + camera.up * (s * r);
+            (eye, (sharp - eye).unit())
+        } else {
+            (camera.eye, ray)
+        };
+        let one = scene.path(eye, ray, start, fine, &mut chance, &mut traits);
         // One very bright sample must not decide the whole pixel.
         let most = one[0].max(one[1]).max(one[2]);
         let k = if most > 5.0 { 5.0 / most } else { 1.0 };

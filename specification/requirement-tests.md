@@ -472,6 +472,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-018 | `crates/game-object-visuals/tests/lists.rs::every_unit_has_a_picture_and_every_picture_a_unit`, `crates/game-object-visuals/tests/lists.rs::every_building_has_a_picture_and_every_picture_a_building`, `crates/game-object-visuals/tests/lists.rs::every_technology_has_a_picture_and_every_picture_a_technology`, `crates/app-web-frontend/tests/client/art.test.mjs` |
 | IMG-019 | `crates/game-object-visuals/src/plan.rs::a_building_has_day_and_night_for_every_stage`, `crates/app-web-frontend/tests/client/art.test.mjs` |
 | IMG-020 | `crates/game-object-visuals/tests/same_bytes.rs::threads_do_not_change_a_picture`, `crates/game-object-visuals/tests/same_bytes.rs::a_picture_has_the_same_bytes_on_every_system`, `crates/game-object-visuals/src/plan.rs::a_changed_model_changes_only_its_own_digest` |
+| IMG-021 | `crates/game-object-visuals/tests/alike.rs::no_two_icons_of_a_page_are_alike`, `crates/game-object-visuals/src/plan.rs::every_small_design_stands_in_the_sheet`, `crates/app-web-frontend/tests/icons.rs::a_thing_at_48_pixels_is_sharp_on_every_screen`, `crates/app-web-frontend/tests/client/art.test.mjs` |
 | UIX-001 | `pages/pages::game_pages_open_after_signing_in` |
 | UIX-002 | By hand: loading, empty and error states were read; `site/pages/ads::a_slow_or_broken_gateway_leaves_a_page_without_ads` proves them for ads |
 | UIX-003 | `crates/app-web-frontend/tests/client/view.test.mjs` (part: forms) |
