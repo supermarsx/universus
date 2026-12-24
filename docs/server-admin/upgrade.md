@@ -35,6 +35,8 @@ One update of a small test installation with 8 processors, from a version that s
 | Update, with `./universus deploy` | 20 min 44 s, about 19 minutes of it building | 83 s |
 | Way back with the database, with `./universus rollback` | 3 min 27 s, nothing is built | 185 s |
 
+An update that fails after a change of the database goes back by itself; in the tests the site was closed for 3 to 5 minutes then.
+
 A large database takes longer. In the first 25 of the 83 seconds players got an error of the proxy instead of the page; that happens only in the one update that replaces these two.
 
 Seven usage events that still waited in RabbitMQ were all stored once. A fleet and a building that came due while the site was closed were booked once, before it opened again.
@@ -87,7 +89,7 @@ If the update did not change the database, nothing is lost. If it did, the versi
 
 **What players did since the update is lost then, and who signed up since has to sign up again.** The report names them under `todo`. Payments, erased accounts and changes of security are carried over.
 
-- The version before must be known. If it was installed without this command, as before the one update that replaces Redis and RabbitMQ, `rollback` stops and names the one that was probably there. Confirm it with `./universus rollback --with-database --version COMMIT`.
+- The version before must be known. If it was installed without this command, `deploy` finds it out from the time when the game was started and from the notes of git on this machine, and says it as `Runs now`. If it cannot, `rollback` stops and names the one that was probably there. Confirm it with `./universus rollback --with-database --version COMMIT`.
 - The dump is opened with the check key that lies on the server. Without one, bring your private key and add `--identity backup-key.txt`.
 - For an older state, [restore a backup](backups.md#restoring).
 - The database as the update left it is kept. Delete it with `./universus backup clean` when you are sure, and within 30 days, because erased people may be in it. Until then `deploy` refuses another version, and `rollback` does not put a database back again: there is room for one kept database only.

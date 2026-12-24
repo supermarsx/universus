@@ -68,6 +68,8 @@ The site and the admin site stay as they are. With `--sites-too` they also answe
 If a step fails, both go back by themselves to the version that ran: programs, database and code. The game is open again, the exit code is 8, and the message names the reason. The site was closed all the time, so nothing is lost.
 
 - If you changed files of the folder, or made commits that are nowhere else, the code stays as it is. Only programs and database go back. The command says so before it begins and afterwards.
+- If the database went back too, it is kept as the failed version left it. The next update asks you to delete it first: `./universus backup clean`.
+- If the version that ran has no `./universus` yet, get the new one again with git, or call the program as the message says.
 - If only the player site itself does not start at the very end, nothing goes back by itself, because players may have been in already. The message names the next step.
 - The site stays closed only if there is no version before, as with the first installation, or if going back fails too. The message then names the next step.
 
@@ -79,10 +81,9 @@ If a step fails, both go back by themselves to the version that ran: programs, d
 
 If a run was interrupted, `universus status` says so. `universus deploy` goes on, `universus rollback` goes back. Two runs at once are refused.
 
-**The one update that replaces Redis and RabbitMQ** differs in three ways:
+**The one update that replaces Redis and RabbitMQ** differs in two ways:
 
 - The site is closed for about 1.5 minutes with a small database. In the first 25 seconds players see an error of the proxy instead of the page that says that the game comes back.
-- If the version before was installed without this command, `rollback` does not know it. It names the one that was probably there, and you confirm it with `--version`.
 - The volumes of the old Redis and RabbitMQ stay. After a week `universus doctor` says how big they are and how to delete them. Until then they are the way back.
 
 ## All commands
