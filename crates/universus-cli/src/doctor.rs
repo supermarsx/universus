@@ -680,6 +680,17 @@ pub fn doctor_systemd(engine: &crate::systemd::Systemd) -> Result<(Value, i32)> 
     let mut report = Report::new(&engine.runner.screen);
     report.result("engine", |lines| lines.join(", "), engine.check_machine());
     check_files(&mut report, &engine.place);
+    // Before the services: when one of these is missing, it is the reason for the rest.
+    match engine.needs() {
+        Ok(needs) => {
+            for need in needs {
+                report.result(need.kind.name(), String::clone, need.ask(&engine.runner));
+            }
+        }
+        Err(failure) => {
+            report.result("settings", |()| String::new(), Err(failure));
+        }
+    }
     check_services(&mut report, engine);
     if answers(crate::compose::DOOR_PORT, "/ready") {
         report.good("site", "answers inside of the machine");

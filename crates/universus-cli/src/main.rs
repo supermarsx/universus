@@ -11,6 +11,7 @@ mod doctor;
 mod engine;
 mod failure;
 mod git;
+mod needs;
 mod people;
 mod place;
 mod reach;
