@@ -43,6 +43,12 @@ If a step fails, the steps before it stay. The earlier version may not work with
 
 This uses the dump from before the first try, even if you tried the upgrade more than once. The database as the upgrade left it stays as `universus_rpg_before_rollback`. If people played on the new version already, `settle` reads from it what happened since, as it does after a [restore](backups.md#restoring). Delete it with `recover.sh clean`.
 
+**Browsers of players.** They keep a worker of the site ([`SERVICE_WORKER`](settings.md)) and may have a page open. After going back:
+
+- Pages come from the server, so the earlier version shows at once. A version that does not know the worker leaves it in the browsers. There it only shows "You are offline" while the server cannot be reached.
+- A page that was open goes on with the scripts of the later version until the player opens another page or loads it again. If a page of the game shows an error, one reload repairs it.
+- With a password in front of the whole site, take the worker out first, if the earlier version does not know it: set `SERVICE_WORKER=off`, run `docker compose up -d rust-web-frontend`, and wait a day, because each browser drops it when it opens the next page. Without that, the first page after the password may be "There is nothing here"; the next one is right.
+
 If the rollback itself fails, nothing was changed. [Restore](backups.md#restoring) to a moment just before the upgrade instead.
 
 Never start an older version on a database that a newer one has changed, without this. For example, step 117 replaces a rule that older programs name when they record a decision on a privacy request, so they fail on every one of them.

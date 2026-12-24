@@ -132,8 +132,10 @@ export async function language() {
 
     await scene('whoever has begun to use the page is not thrown back', async () => {
       await page.size(...SIZES.phone);
-      // The fonts come late, and with them the second look for the place.
-      const { identifier } = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(document.fonts,'ready',{get:()=>new Promise((done)=>{setTimeout(done,2500)})})" });
+      // The fonts come when the test says so, and with them the second look for the place.
+      const { identifier } = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "(()=>{const ready=new Promise((done)=>{window.fontsCome=done});Object.defineProperty(document.fonts,'ready',{get:()=>ready})})()" });
+      const isGoingBack = "document.documentElement.style.overflowAnchor==='none'";
+      const fontsCome = async () => { await page.js('(window.fontsCome(),1)'); await sleep(400); };
       const ways = {
         'the wheel': ['es-ES', () => page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 180, y: 300, deltaX: 0, deltaY: 200 })],
         // As a search in the page or a screen reader does, without any key.
@@ -145,9 +147,10 @@ export async function language() {
           await page.js("(scrollTo({top:100,behavior:'instant'}),1)");
           await page.js(`(document.querySelector('${summary}').click(),document.querySelector('.languages button[lang="${tag}"]').click(),1)`);
           must(`the page is in ${tag} and at its place`, await page.until(`document.documentElement.lang==='${tag}'&&Math.round(scrollY)===100`, 5000), await page.js('[document.documentElement.lang,scrollY]'));
+          must('the page still waits for its fonts', await page.js(isGoingBack));
           await scroll();
           must(`the player scrolls on with ${way}`, await page.until('scrollY>150', 1500), await page.js('scrollY'));
-          await sleep(3000);
+          await fontsCome();
           const now = await page.js('scrollY');
           must(`and stays there, with ${way}`, now > 150, now);
         }
@@ -156,8 +159,10 @@ export async function language() {
         await page.js("(scrollTo({top:100,behavior:'instant'}),1)");
         await page.js(`(document.querySelector('${summary}').click(),document.querySelector('.languages button[lang="de-DE"]').click(),1)`);
         must('the page is in German and at its place', await page.until("document.documentElement.lang==='de-DE'&&Math.round(scrollY)===100", 5000), await page.js('[document.documentElement.lang,scrollY]'));
+        must('and still waits for its fonts', await page.js(isGoingBack));
         await page.js("(()=>{const more=document.createElement('div');more.style.height='40px';document.querySelector('main').prepend(more);return 1})()");
-        await sleep(3000);
+        await fontsCome();
+        must('it is done after that', !await page.js(isGoingBack));
         must('a page that grows above goes to its place', await page.js('Math.round(scrollY)===100'), await page.js('scrollY'));
       } finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
       // The same before the page has gone to its place at all: a part of it is still loading.

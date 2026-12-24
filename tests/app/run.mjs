@@ -71,7 +71,9 @@ const proxy = http.createServer(async (request, response) => {
       delete headers['transfer-encoding'];
       if (mode.build) {
         if (headers['x-site-version']) headers['x-site-version'] = mode.build;
-        if (request.url === '/sw.js') body = Buffer.from(body.toString().replace(/^const BUILD="[^"]*"/, `const BUILD="${mode.build}"`));
+        // As from a version that did not know the header yet.
+        if (mode.build === 'unnamed') delete headers['x-site-version'];
+        else if (request.url === '/sw.js') body = Buffer.from(body.toString().replace(/^const BUILD="[^"]*"/, `const BUILD="${mode.build}"`));
       }
       if (mode.isOff && request.url === '/sw.js') body = OFF;
       if (mode.isOff) body = Buffer.from(body.toString('latin1').replace('name="service-worker" content="on"', 'name="service-worker" content="off"'), 'latin1');
@@ -334,6 +336,14 @@ await page.ready();
 mode.build = 'third';
 await page.go(`${HERE}/overview`);
 check('two versions later they are gone', await page.until("caches.keys().then(names=>{const files=names.filter(n=>n.includes('-files-'));return files.length===2&&files.includes('universus-files-third')&&files.includes('universus-files-second')})"), await cacheNames());
+mode.build = '';
+await page.go(`${HERE}/overview`);
+await page.js('(window.stillHere=true,1)');
+mode.build = 'unnamed';
+await pointAt('/marketplace');
+check('a server that goes back to a version without a name is noticed', await page.has('There is a new version of this site', 8000));
+await press(page, '/buildings');
+check('and the next page comes from it whole', await page.until('window.stillHere===undefined') && await page.heading('Buildings'));
 mode.build = '';
 
 // --- One after the other in one browser ---------------------------------------------------------------
