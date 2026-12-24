@@ -22,15 +22,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Notes of the owner about earlier plans. Like historical documents, until the owner
- *  decides what becomes of them. Do not add documents that describe the program. */
-const NOTES = new Set([
-  'docs/consensus-tests.md',
-  'docs/spec-gap-analysis.md',
-  'docs/tenant-routing.md',
-  'docs/worker-runtime-tests.md',
-]);
-
 /** They look like settings. */
 const SQL_WORDS = new Set(['CURRENT_USER', 'SESSION_USER', 'CURRENT_TIMESTAMP']);
 
@@ -126,7 +117,7 @@ export function judge(file, text, known) {
   const wrong = [];
   const say = (line, what) => wrong.push(`${file}:${line}: ${what}`);
   const folder = path.posix.dirname(file);
-  const historical = /^> \*\*Historical/.test(text) || NOTES.has(file);
+  const historical = /^> \*\*Historical/.test(text);
 
   text.split(/\r?\n/).forEach((content, index) => {
     const plain = content.replace(/(`+)(.+?)\1(?!`)/g, '');

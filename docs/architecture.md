@@ -68,6 +68,16 @@ The numbered files in `database/sql/steps` define the schema and are applied by 
 
 Services give live and ready checks, metrics for Prometheus and structured logs. The directory and each shard are dumped daily and can be restored to a chosen minute. See [Operations](../specification/spec-rust-backend.md#7-operations).
 
+## Rules for changes
+
+- A change of behaviour starts with its requirement. If the [specification](../specification/spec.md) is wrong, correct it in the same change.
+- A new requirement gets a line in [requirement-tests.md](../specification/requirement-tests.md). `node scripts/check-documents.mjs` checks that, and that documents name only what exists.
+- Rules and values live in one table in the `game-*` crates. Do not copy them into a gateway or page.
+- Database changes are new numbered steps. Applied steps are never edited.
+- Do not add fixed sample answers, swallowed errors or tests that skip.
+
+What is still missing is in [section 8 of the specification](../specification/spec.md#8-where-the-program-differs).
+
 ## History
 
-The first backend and the move to Rust are described in [spec-history.md](../specification/spec-history.md) and [LEGACY_NODE_ARCHIVE.md](LEGACY_NODE_ARCHIVE.md).
+The first backend and the move to Rust are described in [spec-history.md](../specification/spec-history.md).

@@ -23,7 +23,7 @@ Universus is a browser strategy game in a persistent, real-time universe, in the
 | [requirement-tests.md](requirement-tests.md) | The test of each requirement |
 | [spec-history.md](spec-history.md) | History: the old design, and every rule changed or removed |
 
-Historical only, not requirements: [contract-diff-harness.md](contract-diff-harness.md), [rust-final-cutover-checklist.md](rust-final-cutover-checklist.md), [backend-core-napi-retirement.md](backend-core-napi-retirement.md), [validation-reports](validation-reports/README.md) and `spec-main.pdf`. The PDF is **superseded**: it is the original design document and is kept unaltered. Nothing in it is a requirement unless it is repeated in the files above.
+Historical only, not requirements: [validation-reports](validation-reports/README.md) and `spec-main.pdf`. The PDF is **superseded**: it is the original design document and is kept unaltered. Nothing in it is a requirement unless it is repeated in the files above.
 
 ## 2. How to read a requirement
 

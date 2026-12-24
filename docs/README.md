@@ -20,16 +20,9 @@ To try the game on your own machine, follow the [readme](../readme.md).
 ## Building it
 
 - [Specification](../specification/spec.md): the rules, and [the test of each](../specification/requirement-tests.md).
-- [architecture.md](architecture.md): programs, data and how they fit together.
-- [rust-backend-plan.md](rust-backend-plan.md): where to find what, and rules for changes.
+- [architecture.md](architecture.md): programs, data, how they fit together, and rules for changes.
+- [Crates](../specification/spec-rust-crate-partition.md) and [routes](../specification/spec-rust-route-ownership.md): which crate does what.
 - [planet-visual-renderer.md](planet-visual-renderer.md): the pictures of planets.
 - [json-dev-mode.md](json-dev-mode.md): why it does not run without PostgreSQL.
 
-## History and notes
-
-These describe earlier states or plans. Do not follow them.
-
-- [LEGACY_NODE_ARCHIVE.md](LEGACY_NODE_ARCHIVE.md): files of the former backend.
-- [spec-gap-analysis.md](spec-gap-analysis.md): what was missing in March 2026.
-- [consensus-tests.md](consensus-tests.md), [tenant-routing.md](tenant-routing.md), [worker-runtime-tests.md](worker-runtime-tests.md): notes about parts of an earlier plan.
-- [History of the specification](../specification/spec-history.md).
+- [History](../specification/spec-history.md): the first design and what became of it. Do not follow it.
