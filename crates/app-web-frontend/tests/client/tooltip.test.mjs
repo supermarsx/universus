@@ -11,7 +11,7 @@ const HOSTILE = '"><img src=x onerror=alert(1)>\'&{name}';
 
 const t = (key, values = {}) => {
   assert.ok(key in texts, key);
-  const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+  const text = typeof texts[key] === 'string' ? texts[key] : texts[key][values.count === 1 ? 'one' : 'other'];
   return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 };
 const escapeHtml = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -25,10 +25,10 @@ function scripts(given = {}) {
     t, texts, language: 'en-US', escapeHtml, icon: (name) => `<i ${escapeHtml(name)}></i>`, numeric: (value) => Number(value) || 0,
     formatNumber: (value) => String(Math.floor(value)), formatCompact: (value) => (value >= 1000 ? `${Math.floor(value / 1000)}K` : String(value)), formatDuration: (seconds) => `${Math.round(seconds)}s`,
     signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
-    buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify,
+    buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify, listFormat: new Intl.ListFormat('en-US'),
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
   };
-  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony'];
+  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard'];
   return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
@@ -113,6 +113,43 @@ test('nothing is guessed: what the server does not say is not there', () => {
   assert.ok(!(texts['tooltips.safe'] in rowsOf(away)), 'nobody can attack');
 });
 
+test('the mark of a price has all of it in its tooltip, and every reason (ECO-011)', () => {
+  const { outlookOf, blockers, waitFor, waitCard, tipHtml } = scripts();
+  const outlook = outlookOf({}, {
+    storageCap: { metal: 100, crystal: 100, deuterium: 100 }, energy: { net: 0 },
+    forecast: { stock: { metal: 10, crystal: 10, deuterium: 0 }, perHour: { metal: 60, crystal: 30, deuterium: 0 }, drainedPerHour: null }
+  }, 0);
+  const card = (cost, isMoon = false) => {
+    const wait = waitFor(cost, outlook, 0);
+    return waitCard({ wait, reasons: blockers(cost, wait.missing, outlook), cost, cap: outlook.cap, isMoon });
+  };
+  const soon = card({ metal: 70, crystal: 70 });
+  assert.equal(soon.title, t('forecast.enough_in', { time: '7200s' }));
+  assert.equal(rowsOf(soon).Metal, '70 (60 missing)');
+  assert.equal(rowsOf(soon).Crystal, '70 (60 missing)');
+  assert.ok(texts['tooltips.enough'] in rowsOf(soon), 'with the moment');
+  assert.equal(soon.note, `${t('forecast.last', { name: 'crystal' })} ${texts['forecast.current_rate']}`);
+
+  const never = card({ metal: 200, crystal: 20, deuterium: 5, energy: 3 });
+  assert.equal(never.title, texts['forecast.energy_low'], 'the first reason is the one of the mark');
+  assert.equal(never.text, `${t('forecast.energy_short', { amount: 3 })} Deuterium is not produced here, so waiting does not help.`);
+  assert.equal(rowsOf(never)['Metal storage'], t('forecast.holds', { amount: 100, level: 0 }), 'the storage has a row');
+  assert.equal(rowsOf(never).Metal, '200 (190 missing)');
+  assert.ok(!(texts['tooltips.enough'] in rowsOf(never)) && !never.note, 'no time is promised');
+  assert.equal(card({ metal: 200 }).title, texts['forecast.storage_small']);
+  assert.equal(card({ deuterium: 5 }).title, t('forecast.not_enough', { name: 'deuterium' }));
+  assert.equal(card({ deuterium: 5 }, true).text, texts['forecast.moon']);
+  const dry = { ...outlook, rate: { metal: 0, crystal: 30, deuterium: 0 } };
+  const wait = waitFor({ metal: 20, deuterium: 5 }, dry, 0);
+  assert.equal(waitCard({ wait, reasons: blockers({ metal: 20, deuterium: 5 }, wait.missing, dry), cost: { metal: 20, deuterium: 5 }, cap: dry.cap, isMoon: false }).text, 'Metal and deuterium are not produced here, so waiting does not help.', 'several in one sentence');
+  assert.ok(!tipHtml(card({ metal: 200 })).includes('undefined'));
+});
+
+test('a hostile name stays text in the mark of a price (A11-024)', () => {
+  const html = scripts().priceLine({ metal: 1 }, { planet: HOSTILE }, null, HOSTILE);
+  assert.ok(!html.includes('<img'), html);
+});
+
 test('the tooltip of an order says the same as the line beside its price (ECO-011)', () => {
   const { tipMakers, orderTip, learnColony } = scripts();
   const card = (cost) => {
@@ -125,7 +162,7 @@ test('the tooltip of an order says the same as the line beside its price (ECO-01
     forecast: { stock: { metal: 0, crystal: 0, deuterium: 0 }, perHour: { metal: 60, crystal: 30, deuterium: 0 }, drainedPerHour: null }
   });
   assert.match(rowsOf(card({ metal: 60, crystal: 60 }))[texts['tooltips.enough']], /^in 7200s \(/);
-  assert.equal(card({ metal: 60, deuterium: 1 }).note, t('forecast.not_produced', { name: 'deuterium' }));
+  assert.equal(card({ metal: 60, deuterium: 1 }).note, 'Deuterium is not produced here, so waiting does not help.');
   assert.equal(card({ metal: 101 }).note, t('forecast.too_small', { name: 'Metal storage', level: 0 }));
   assert.equal(card({ metal: 0 }).note, '');
 });

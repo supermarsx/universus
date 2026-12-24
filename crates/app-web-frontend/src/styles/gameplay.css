@@ -83,24 +83,28 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-head > span { flex: none; }
 .order-about { color: var(--muted); font-size: var(--text-s); }
 .order-pay { align-self: start; display: grid; gap: var(--space-2); margin-block-start: var(--space-1); }
-.order-price { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; font-size: .875rem; }
+/* A figure that becomes enough changes neither its width nor the line. */
+.order-pay .cost { column-gap: 1.2rem; }
+.order-pay .cost .is-short { position: relative; font-weight: inherit; }
+.order-pay .cost .is-short > .icon + .sr-only ~ .icon { position: absolute; inset-inline-start: calc(100% + .1rem); width: .75rem; height: .75rem; color: inherit; }
+.order-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 1.75rem; font-size: .875rem; }
 .order-time { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); }
 .order-time .icon { width: 1rem; height: 1rem; }
 .order-action { align-self: end; margin-block-start: var(--space-2); }
 .order-card { grid-template-rows: auto auto 1fr; align-content: start; }
-/* How long until the price can be paid. */
-.order-wait { display: grid; gap: .1rem; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--ice); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
-.order-wait.is-stuck { border-color: var(--warn); }
-.order-wait.is-ready { border-color: var(--good); }
-.wait-time { display: flex; align-items: start; gap: .35rem; font-weight: 550; }
-.wait-time .icon { flex: none; width: 1rem; height: 1rem; margin-block-start: .15rem; color: var(--ice); }
-.is-stuck .wait-time .icon { color: var(--warn); }
-.is-ready .wait-time .icon { color: var(--good); }
-.is-ready .wait-time .icon:first-child, :not(.is-ready) > .wait-time .icon + .icon { display: none; }
-.wait-missing { color: var(--muted); }
-.wait-ways { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
-.wait-ways a { display: inline-flex; align-items: center; min-height: 1.75rem; overflow-wrap: anywhere; }
-.order-wait [hidden] { display: none; }
+/* How long until the price can be paid, or why never. A finger needs 44 pixels,
+   the line does not: what is more reaches over its edges. */
+.order-wait, .wait-ways { display: flex; align-items: center; }
+.order-wait { margin-inline-end: -.35rem; }
+.wait-mark, .wait-way { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-block: -.5rem; border-radius: var(--radius); }
+.wait-mark { gap: .3rem; padding-inline: .35rem; text-decoration: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wait-mark:hover, .wait-way:hover { background: var(--hover); }
+.wait-mark .icon, .wait-way .icon { flex: none; width: 1.1rem; height: 1.1rem; }
+.wait-mark .icon { color: var(--ice); }
+.is-stuck .wait-mark .icon { color: var(--warn); }
+.wait-mark .icon + .icon { width: .85rem; height: .85rem; margin-inline-start: -.2rem; }
+.order-line [hidden], .storage-line [hidden] { display: none; }
+.storage-line .wait-mark { min-width: 0; margin-inline-start: -.35rem; color: inherit; font-size: inherit; }
 
 /* One storage: name, how full, and when it is full or empty. */
 .storage-lines { display: grid; gap: var(--space-3); margin-block: var(--space-2); }
