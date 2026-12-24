@@ -186,14 +186,12 @@
   const notices = (() => {
     /** More than this many are folded into one line; only one is shown where there is little room. */
     const MOST_SHOWN = 3;
-    const narrow = window.matchMedia('(max-width: 24rem), (max-height: 30rem)');
     const MOST_KEPT = 8;
-    const region = $('#notices');
-    const all = () => $$('.notice', region);
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'secondary compact-button notices-more';
-    more.setAttribute('aria-live', 'off');
+    // All three from `start`: loading this script touches nothing yet.
+    let region = null;
+    let narrow = null;
+    let more = null;
+    const all = () => (region ? $$('.notice', region) : []);
     let isOpen = false;
     let pointer = null;
 
@@ -282,7 +280,15 @@
       });
     }
 
-    if (region) {
+    /** Before anything is told. A page without a place for notices shows none. */
+    function start() {
+      region = $('#notices');
+      if (!region) return;
+      narrow = window.matchMedia('(max-width: 24rem), (max-height: 30rem)');
+      more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'secondary compact-button notices-more';
+      more.setAttribute('aria-live', 'off');
       more.addEventListener('click', () => {
         isOpen = true;
         const first = all()[0];
@@ -295,7 +301,7 @@
       ['resize', 'scroll'].forEach((type) => window.visualViewport?.addEventListener(type, followKeyboard));
       window.setInterval(passTime, STEP);
     }
-    return { add, remove, drop, isThere: Boolean(region) };
+    return { add, remove, start, drop, isThere: () => region !== null };
   })();
 
   /**
@@ -305,7 +311,7 @@
    * function that removes the notice.
    */
   function notify({ tone = 'info', title = '', text, id = text, action = null }) {
-    if (!notices.isThere) return () => {};
+    if (!notices.isThere()) return () => {};
     const notice = document.createElement('div');
     notice.className = `notice ${tone}`;
     notice.dataset.notice = id;
