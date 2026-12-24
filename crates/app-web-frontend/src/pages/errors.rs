@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::i18n::{Language, Locale};
-use crate::layout::{brand, escape, footer, Document};
+use crate::layout::{brand, escape, foot_line, language_menu, Document};
 use crate::{session, AppState};
 use platform_auth::{SessionRejection, SessionRequirement};
 
@@ -84,7 +84,7 @@ pub(crate) fn render_error_page(
     message: &str,
 ) -> String {
     let body = format!(
-        r#"<header class="public-header">{brand}</header>
+        r#"<header class="public-header">{brand}{languages}</header>
 <main id="content" class="error-page">
   <p class="error-code" aria-hidden="true">{code}</p>
   <h1>{title}</h1>
@@ -96,7 +96,8 @@ pub(crate) fn render_error_page(
         code = escape(code),
         title = escape(title),
         home = escape(locale.text("errors.home")),
-        footer = footer(locale, "/", developer, ""),
+        languages = language_menu(locale, "/", developer),
+        footer = foot_line(locale, "/", ""),
     );
     Document {
         locale,

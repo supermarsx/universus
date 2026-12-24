@@ -1,0 +1,131 @@
+// Tooltips: where they go, what they hold, and that names in them stay text.
+// Run by tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const texts = Object.assign({}, ...['shell', 'gameplay', 'tooltips', 'forecast'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const HOSTILE = '"><img src=x onerror=alert(1)>\'&{name}';
+
+const t = (key, values = {}) => {
+  assert.ok(key in texts, key);
+  const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+  return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+};
+const escapeHtml = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const unescape = (value) => value.replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&');
+
+/** The scripts without a page: listeners are taken and never called. */
+function scripts(given = {}) {
+  const deaf = { addEventListener() {} };
+  const known = {
+    window: { ...deaf }, document: { ...deaf, documentElement: deaf }, MutationObserver: class {}, signedOutHandlers: new Set(),
+    t, texts, language: 'en-US', escapeHtml, icon: (name) => `<i ${escapeHtml(name)}></i>`, numeric: (value) => Number(value) || 0,
+    formatNumber: (value) => String(Math.floor(value)), formatCompact: (value) => (value >= 1000 ? `${Math.floor(value / 1000)}K` : String(value)), formatDuration: (seconds) => `${Math.round(seconds)}s`,
+    signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
+    buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify,
+    RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
+  };
+  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony'];
+  return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
+}
+
+test('a hostile name stays text, in the attribute and in the bubble (A11-024)', () => {
+  const { tipText, tipCard, tipLive, refusal, tipSign, tipHtml } = scripts();
+  const card = { title: HOSTILE, icon: HOSTILE, text: HOSTILE, rows: [[HOSTILE, HOSTILE, HOSTILE]], note: HOSTILE };
+  for (const html of [tipText(HOSTILE), tipCard(card), tipLive(HOSTILE, HOSTILE), refusal(HOSTILE), tipSign(HOSTILE, tipText(HOSTILE)), tipHtml(card)]) {
+    assert.ok(!html.includes('<img'), html);
+    assert.equal((html.match(/"/g) || []).length % 2, 0, html);
+  }
+  const attribute = tipCard(card).match(/data-tip-card="([^"]*)"$/)[1];
+  assert.deepEqual(JSON.parse(unescape(attribute)), card, 'and arrives whole');
+});
+
+test('a refused button is not disabled and carries its reason (A11-022)', () => {
+  const { refusal } = scripts();
+  assert.equal(refusal(''), '');
+  const html = refusal('Too few');
+  assert.ok(html.includes('aria-disabled="true"') && html.includes('data-tip="Too few"') && html.includes('data-tip-refused'));
+  assert.ok(!/ disabled/.test(html));
+});
+
+test('a shortened number has the whole one behind it, others have nothing', () => {
+  const { shortNumber } = scripts();
+  assert.match(shortNumber(1234567), /^<button[^>]*data-tip="1234567"[^>]*>1234K<\/button>$/);
+  assert.equal(shortNumber(12), '12');
+});
+
+test('a bubble stays in the window and never covers what it explains (A11-021)', () => {
+  const { tipPlace } = scripts();
+  const areas = [{ left: 0, top: 0, width: 320, height: 256 }, { left: 0, top: 0, width: 390, height: 844 }, { left: 40, top: 100, width: 200, height: 300 }];
+  const sizes = [{ width: 180, height: 40 }, { width: 180, height: 220 }, { width: 180, height: 900 }];
+  for (const area of areas) for (const size of sizes) {
+    for (const x of [0, 0.5, 1]) for (const y of [0, 0.3, 0.6, 1]) {
+      const left = area.left + x * (area.width - 30);
+      const top = area.top + y * (area.height - 24);
+      const target = { left, top, right: left + 30, bottom: top + 24 };
+      const at = tipPlace(target, size, area);
+      assert.ok(at.left >= area.left && at.left + size.width <= area.left + area.width, 'sideways');
+      assert.ok(at.height > 0 && at.height <= size.height);
+      assert.ok(at.top >= area.top && at.top + at.height <= area.top + area.height, 'up and down');
+      assert.ok(at.top + at.height <= target.top || at.top >= target.bottom, 'beside the target');
+    }
+  }
+});
+
+const projection = (more = {}) => ({
+  productionFactor: 1, onVacation: false, raidPercent: 50, energy: { supply: 100, demand: 80, net: 20 },
+  productionBreakdown: { baseMetalPerHour: 30, baseCrystalPerHour: 15, fusionFuelPerHour: 10 }, ...more
+});
+/** What the bar gives for a resource, from the same calculation. */
+const stock = ({ amount = 1000.5, rate = 130, cap = 10000 } = {}) => {
+  const outlook = { at: 0, stock: { metal: amount }, rate: { metal: rate }, cap: { metal: cap }, drained: null };
+  return { ...scripts().storageState(outlook, 'metal', 0), rate };
+};
+const rowsOf = (card) => Object.fromEntries(card.rows);
+
+test('the parts of a production add up to what the bar shows', () => {
+  const { resourceCard } = scripts();
+  const metal = rowsOf(resourceCard('metal', { projection: projection(), stock: stock() }));
+  assert.equal(metal['Metal mine'], '+100');
+  assert.equal(metal[texts['tooltips.base_income']], '+30');
+  assert.equal(metal[texts['gameplay.production.per_hour']], '+130');
+  assert.equal(metal[texts['tooltips.safe']], '500');
+  assert.ok(texts['shell.resource.full'] in metal);
+  const fuel = rowsOf(resourceCard('deuterium', { projection: projection(), stock: stock({ rate: -4 }) }));
+  assert.equal(fuel['Deuterium synthesizer'], '+6');
+  assert.equal(fuel['Fusion reactor'], '−10');
+  assert.ok(texts['tooltips.empty'] in fuel && !(texts['shell.resource.full'] in fuel));
+});
+
+test('nothing is guessed: what the server does not say is not there', () => {
+  const { resourceCard } = scripts();
+  assert.ok(!(texts['tooltips.safe'] in rowsOf(resourceCard('metal', { projection: projection({ raidPercent: null }), stock: stock() }))));
+  const full = resourceCard('metal', { projection: projection(), stock: stock({ amount: 10000 }) });
+  assert.equal(full.text, texts['tooltips.storage_full']);
+  assert.equal(rowsOf(full)[texts['tooltips.lost']], '−130');
+  assert.ok(!(texts['shell.resource.full'] in rowsOf(full)));
+  assert.deepEqual(resourceCard('darkMatter', { projection: null, darkMatter: null }).rows, []);
+  const away = resourceCard('metal', { projection: projection({ onVacation: true }), stock: stock({ rate: 0 }) });
+  assert.equal(away.text, texts['gameplay.production.vacation']);
+  assert.ok(!(texts['tooltips.safe'] in rowsOf(away)), 'nobody can attack');
+});
+
+test('the tooltip of an order says the same as the line beside its price (ECO-011)', () => {
+  const { tipMakers, orderTip, learnColony } = scripts();
+  const card = (cost) => {
+    const attribute = orderTip({ title: HOSTILE, symbol: 'b-shipyard', cost, seconds: 60, planet: 7 });
+    return tipMakers.get('order')(unescape(attribute.match(/data-tip-key="([^"]*)"/)[1]));
+  };
+  assert.ok(!(texts['tooltips.enough'] in rowsOf(card({ metal: 60 }))), 'nothing about a colony without figures');
+  learnColony({ id: 7 }, {
+    storageCap: { metal: 100, crystal: 100, deuterium: 100 }, energy: { net: 0 },
+    forecast: { stock: { metal: 0, crystal: 0, deuterium: 0 }, perHour: { metal: 60, crystal: 30, deuterium: 0 }, drainedPerHour: null }
+  });
+  assert.match(rowsOf(card({ metal: 60, crystal: 60 }))[texts['tooltips.enough']], /^in 7200s \(/);
+  assert.equal(card({ metal: 60, deuterium: 1 }).note, t('forecast.not_produced', { name: 'deuterium' }));
+  assert.equal(card({ metal: 101 }).note, t('forecast.too_small', { name: 'Metal storage', level: 0 }));
+  assert.equal(card({ metal: 0 }).note, '');
+});

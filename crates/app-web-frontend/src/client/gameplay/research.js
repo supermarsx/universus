@@ -36,7 +36,7 @@
         return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, badge: levelChip(tech.level), cost, stock: stockOf(payer), seconds: quote.value.timeSeconds,
           body: payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`,
-          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.value.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.value.nextLevel) }))}</button>`
+          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.value.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.value.nextLevel) }))}</button>`
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;
@@ -60,6 +60,7 @@
         return t('gameplay.research.started', { name: techName(answer.technologyType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) });
       }, reload);
       wireCancel(root, (order) => `/api/research/queue/${id(order)}/cancel`, reload);
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }

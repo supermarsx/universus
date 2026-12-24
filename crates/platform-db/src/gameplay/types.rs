@@ -36,6 +36,28 @@ pub struct GameplayResourceProjectionRow {
     pub fusion_online: bool,
     /// Nothing is produced or consumed; every rate is 0.
     pub on_vacation: bool,
+    /// The most one attack takes of a stock (CMB-010), before what a booster protects.
+    pub loot_fraction: Option<f64>,
+    pub forecast: ResourceForecast,
+}
+
+/// How a stock goes on from now if nothing changes, unrounded (ECO-010). Every
+/// amount grows by its rate up to the storage, or falls to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceForecast {
+    pub stock: ExactResources,
+    pub per_hour: ExactResources,
+    /// The rates once the fusion reactor has burned the last deuterium. `None`
+    /// while the deuterium does not run down.
+    pub drained_per_hour: Option<ExactResources>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct ExactResources {
+    pub metal: f64,
+    pub crystal: f64,
+    pub deuterium: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

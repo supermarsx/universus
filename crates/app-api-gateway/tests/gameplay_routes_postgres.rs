@@ -456,6 +456,17 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
     assert!(projection["data"]["productionFactor"].as_f64().unwrap() > 0.0);
     assert!(projection["data"]["productionFactor"].as_f64().unwrap() < 1.0);
     assert_eq!(projection["data"]["fusionOnline"], true);
+    // CMB-010: what the tooltip of a resource says about raids.
+    assert_eq!(projection["data"]["raidPercent"], 50.0);
+    // ECO-010: the reactor empties the tank, and what comes after it is told too.
+    let forecast = &projection["data"]["forecast"];
+    assert!(forecast["perHour"]["deuterium"].as_f64().unwrap() < 0.0);
+    assert!(forecast["stock"]["deuterium"].as_f64().unwrap() > 0.0);
+    assert_eq!(forecast["drainedPerHour"]["deuterium"], 0.0);
+    assert!(
+        forecast["drainedPerHour"]["metal"].as_f64().unwrap()
+            < forecast["perHour"]["metal"].as_f64().unwrap()
+    );
 
     client
         .execute(

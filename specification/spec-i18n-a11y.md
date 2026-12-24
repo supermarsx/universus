@@ -22,6 +22,8 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **I18-016** [NEW] API errors carry a stable code. The site translates the code; the server's text is a fallback.
 - **I18-017** [OLD] The way to add and review texts is documented for developers and translators.
 - **I18-018** [OLD] Text by players is never translated automatically, and is marked with `dir="auto"`.
+- **I18-019** [CC, NEW] The switcher is one compact button with a sign and the short name of the present language, such as "PT". It opens a list with each language in its own name and marks the present one; on a phone the list is a sheet from below with targets of at least 44 pixels. Arrow keys, Home, End, first letters and Escape work in it. Opening it moves nothing else on the page, and it shows no flags. On the player site it works without scripts.
+- **I18-020** [CC, NEW] A new language loads the same page again, so that no text, title or number format of the old one is left, and other open windows of the same site follow. On the player site the place on the page and typed text are kept over this one load in the storage of the tab and then deleted. Passwords and codes, and anything typed on pages about the account or the shop, are never kept; a window that would lose such text asks before it follows. The admin site stores nothing in the browser, so typed text is lost there, and its other windows always ask.
 
 ## 2. Accessibility
 
@@ -41,6 +43,11 @@ The target is a technical standard. Whether an accessibility law applies needs *
 - **A11-012** [NEW] A page that signs out after a time warns two minutes before and lets the person continue.
 - **A11-013** [NEW] Custom CSS is the player's own choice and is outside A11-001. The default themes are inside.
 - **A11-014** [NEW] Touch targets are at least 24 by 24 pixels.
+- **A11-020** [CC, NEW] Both sites have one kind of tooltip in their own look. It opens after a short delay with the pointer, at once with the keyboard focus, and by a tap on a sign or a long press on a control, whose normal tap keeps its meaning.
+- **A11-021** [CC, NEW] A tooltip meets WCAG 1.4.13: it stays while the pointer is on it, closes with Escape before anything else does, never covers what it explains, and stays inside the window at 400% zoom and in dialogs. It is tied to its element with `aria-describedby`.
+- **A11-022** [CC, NEW] Nothing essential is only in a tooltip.
+- **A11-023** [CC, NEW] A button that is refused for a reason the player can act on stays reachable by keyboard and tells the reason. It carries out nothing, however it is pressed.
+- **A11-024** [CC, NEW] A tooltip shows only figures the page has from the server, or figures that run on from them. It asks the server nothing, takes every text as text, and leaves nothing in the page after it closes. The resources in the bar show there the amount, production by source and use, storage, when it is full or empty, and what one attack leaves at least.
 
 ## 3. Checks
 

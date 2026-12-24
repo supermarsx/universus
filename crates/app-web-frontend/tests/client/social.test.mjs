@@ -128,7 +128,7 @@ test('a notice says what happened in the language of the player', () => {
 });
 
 test('the mark of a computer player becomes a chip, and names stay text', () => {
-  const { playerName, markBots } = functions(['components.js'], ['playerName', 'markBots'], { $: () => null, $$: () => [], apiPrefix: '' });
+  const { playerName, markBots } = functions(['components.js'], ['playerName', 'markBots'], { $: () => null, $$: () => [], apiPrefix: '', tipText: (text) => ` data-tip="${text}"` });
   assert.match(playerName('Zed [BOT]'), /^<bdi>Zed<\/bdi> <span class="bot-chip"/);
   assert.equal(playerName('<img>'), '<bdi>&lt;img></bdi>');
   assert.match(markBots('Attack by Zed [BOT] and <b>'), /Attack by Zed <span class="bot-chip".*<\/span> and &lt;b>$/);

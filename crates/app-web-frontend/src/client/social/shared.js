@@ -142,6 +142,12 @@
   }
   const olderButton = (items, size) => (items.length === size ? `<button type="button" class="secondary compact-button" data-older data-before="${escapeHtml(items.at(-1).id)}">${escapeHtml(t('social.older'))}</button>` : '');
 
+  /** The way to the pages beside this one, which `data-page` names. */
+  function pager(current, pages) {
+    const step = (to, label, why) => `<button type="button" class="secondary compact-button" data-page="${to}"${refusal(why)}>${escapeHtml(label)}</button>`;
+    return `<nav class="pager" aria-label="${escapeHtml(t('social.rank.pages'))}">${step(current - 1, t('social.previous'), current <= 1 && t('tooltips.first_page'))}<span>${escapeHtml(t('social.page_of', { page: current, pages }))}</span>${step(current + 1, t('social.next'), current >= pages && t('tooltips.last_page'))}</nav>`;
+  }
+
   // --- Blocking and reporting, from wherever a player is met ---
 
   const REPORT_REASONS = ['insult', 'harassment', 'spam', 'illegal', 'real_money', 'other'];

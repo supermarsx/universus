@@ -37,7 +37,7 @@
     function lineHtml(line) {
       const isMine = String(line.authorId) === String(me.id);
       const name = line.author || t('social.deleted_player');
-      const tools = isMine || !line.author ? '' : `<span class="line-tools"><button type="button" class="tool" data-report-line="${escapeHtml(line.id)}" title="${escapeHtml(t('social.report.open'))}" aria-label="${escapeHtml(t('social.chat.report_line', { name }))}">${icon('flag')}</button><button type="button" class="tool" data-block-author="${escapeHtml(line.author)}" title="${escapeHtml(t('social.block.open'))}" aria-label="${escapeHtml(t('social.block.title', { name }))}">${icon('block')}</button></span>`;
+      const tools = isMine || !line.author ? '' : `<span class="line-tools"><button type="button" class="tool" data-report-line="${escapeHtml(line.id)}"${tipText(t('social.report.open'))} aria-label="${escapeHtml(t('social.chat.report_line', { name }))}">${icon('flag')}</button><button type="button" class="tool" data-block-author="${escapeHtml(line.author)}"${tipText(t('social.block.open'))} aria-label="${escapeHtml(t('social.block.title', { name }))}">${icon('block')}</button></span>`;
       return `<li class="chat-line${isMine ? ' is-mine' : ''}" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}"><div class="chat-meta">${playerLink(line.authorId, line.author)} <small>${escapeHtml(shortOf(line.sentAt))}</small></div><p dir="auto">${escapeHtml(line.text)}</p>${tools}</li>`;
     }
     function add(lines) {
@@ -59,7 +59,7 @@
       const input = form.elements.text;
       input.maxLength = numeric(current.maxLength) || 500;
       input.disabled = Boolean(current.mute);
-      $('[type="submit"]', form).disabled = Boolean(current.mute);
+      refuse($('[type="submit"]', form), current.mute ? muteText(current.mute) : '');
       feedback(form, current.mute ? muteText(current.mute) : '', Boolean(current.mute));
     }
 

@@ -17,6 +17,7 @@ fn script(gallery: &str) -> String {
         include_str!("core.js"),
         include_str!("pictures.js"),
         include_str!("components.js"),
+        include_str!("tooltip.js"),
         gameplay::SHARED,
         include_str!("realtime.js"),
         include_str!("shell.js"),
@@ -29,6 +30,8 @@ fn script(gallery: &str) -> String {
         include_str!("ads.js"),
         include_str!("staff_view.js"),
         include_str!("language.js"),
+        include_str!("language_menu.js"),
+        include_str!("language_change.js"),
         gallery,
         include_str!("start.js"),
     ]

@@ -34,7 +34,7 @@ pub(crate) const COOKIE_NAME: &str = platform_auth::LANGUAGE_COOKIE;
 #[cfg(debug_assertions)]
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
-const AREAS: usize = 10;
+const AREAS: usize = 12;
 
 struct Source {
     tag: &'static str,
@@ -45,7 +45,7 @@ struct Source {
 
 macro_rules! source {
     ($tag:literal, $name:literal) => {
-        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals")
+        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals", "tooltips", "forecast")
     };
     (@areas $tag:literal, $name:literal, $($area:literal),+) => {
         Source {
@@ -204,6 +204,11 @@ fn pseudo(text: &str) -> String {
 }
 
 impl Locale {
+    /// `PT` for `pt-PT`.
+    pub(crate) fn short_name(&self) -> String {
+        self.tag[..2].to_uppercase()
+    }
+
     /// The text of a key. An unknown key is a mistake that the tests catch; a
     /// player would see nothing rather than the key.
     pub(crate) fn text(&self, key: &str) -> &str {

@@ -19,8 +19,10 @@ const LANGUAGES = ['en-US', 'de-DE', 'pt-PT'];
 const OUTSIDE = ['/', '/login', '/register', '/forgot-password'];
 // Pages that show nothing of other players: their offers would come and go.
 const INSIDE = ['/buildings', '/research', '/shipyard', '/fleet', '/simulator', '/missiles', '/marketplace?tab=sell','/shop', '/account/appearance', '/account/notifications'];
-/** What differs from run to run: stocks, places, times and drawn planets. */
+/** What differs from run to run: stocks, places, times and drawn planets. A
+ *  waiting time ends at a time of the day, which may need a line more or less. */
 const STILL = `.deck,.site-footer,.notices,canvas,img,time{visibility:hidden!important}
+  .order-wait [data-text]{font-size:0!important}
   input:not([type=radio],[type=checkbox]),select{color:transparent!important}
   *,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 /** Of the points of a small picture, so many may differ by so much of 255. */

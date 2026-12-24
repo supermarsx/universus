@@ -34,6 +34,7 @@
       write(DONE, language);
     }
 
-    return { watch, start };
+    /** The same choice, made in another window. */
+    return { watch, start, choose: (tag) => write(CHOSEN, tag) };
   })();
 

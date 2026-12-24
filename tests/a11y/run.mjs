@@ -4,17 +4,20 @@
 //   SCRIPT=a11y/run.mjs cargo run --locked -p app-admin-web --example admin-configuration
 //
 // Needs Docker, Node.js 22 and Chrome, and AXE with the path of axe.min.js.
-// PART=walk, PART=keyboard or PART=pictures runs one part.
+// PART=walk, keyboard, tooltips, language, forecast or pictures runs one part.
 import { counts } from '../admin-configuration/driver.mjs';
 import { RUN, makeWorld, sameWorld } from './world.mjs';
 
 const { PART } = process.env;
-if (PART && !['walk', 'keyboard', 'pictures'].includes(PART)) throw Error(`there is no part ${PART}`);
+if (PART && !['walk', 'keyboard', 'tooltips', 'language', 'forecast', 'pictures'].includes(PART)) throw Error(`there is no part ${PART}`);
 const part = (name) => !PART || PART === name;
 if (part('pictures')) await (await import('./pictures.mjs')).pictures();
-if (part('walk') || part('keyboard')) {
+if (part('language')) await (await import('./language.mjs')).language();
+if (part('forecast')) await (await import('./forecast.mjs')).forecast();
+if (part('walk') || part('keyboard') || part('tooltips')) {
   const world = process.env.RUN ? await sameWorld() : await makeWorld();
   console.log(`RUN=${RUN}`);
+  if (part('tooltips')) await (await import('./tooltips.mjs')).tooltips();
   if (part('walk')) await (await import('./walk.mjs')).walk(world);
   if (part('keyboard')) await (await import('./keyboard.mjs')).keyboard(world);
 }

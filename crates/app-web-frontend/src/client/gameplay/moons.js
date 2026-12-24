@@ -46,6 +46,7 @@
       wireUnitForms($('#panel-units', root), units, (shipType, quantity) => sendOnce(`${at}/units`, { shipType, quantity }), reload);
       if (phalanx) wirePhalanx(root, moon, at, reload);
       if (moon.hasJumpGate) wireGate(root, moon, at, reload);
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }

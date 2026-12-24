@@ -189,7 +189,10 @@
         text: t('configuration.universes.text'),
         action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
       })}${universes.map((universe) => section(universe.name, `${facts([
-        [t('configuration.universes.state'), statusChip(t(`configuration.universes.state.${universe.state}`), UNIVERSE_TONES[universe.state])],
+        [t('configuration.universes.state'), tipWord(
+          statusChip(t(`configuration.universes.state.${universe.state}`), UNIVERSE_TONES[universe.state]),
+          ['maintenance', 'closed'].includes(universe.state) && tipText(t(`configuration.universes.to.${universe.state}_text`))
+        )],
         [t('configuration.universes.players'), escapeHtml(formatNumber(universe.players))],
         [t('configuration.universes.speed'), escapeHtml(formatNumber(universe.speed))],
         [t('configuration.universes.fleet_speed'), escapeHtml(fromUnits(universe.fleetSpeedMultiplierMilli, 3, true))],

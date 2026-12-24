@@ -115,6 +115,7 @@
     startServerClock();
     wireAuthentication();
     shell.start();
+    if ($('#resource-bar')) startForecasts();
     if (document.body.classList.contains('app') && !meta('staff-view')) {
       watchSession(sessionEnd, { label: t('shell.session.again'), run: logInAgain });
     }
@@ -123,6 +124,8 @@
     // Staff look at the game in their own language.
     if ($('#resource-bar') && !meta('staff-view')) languageSync.start();
     startView();
+    // Last: it waits until the view has its contents.
+    languageChange.start();
   }
 
   start();

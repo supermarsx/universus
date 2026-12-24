@@ -33,7 +33,9 @@
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`;
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
+      showWanted(root);
     } catch (error) { failure(root, error, reload); }
   }

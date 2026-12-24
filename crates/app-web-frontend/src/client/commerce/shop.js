@@ -53,7 +53,7 @@
       symbol, title: premiumName(item), key: item.code,
       about: item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day'),
       body: `${about}${saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft })}<p class="item-price">${darkMatter(item.price)}</p>${isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : ''}`,
-      action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? ' disabled' : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
+      action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
     });
   }
   function itemGroups(shop) {

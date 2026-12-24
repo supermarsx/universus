@@ -271,7 +271,8 @@
     let selector = node.tagName.toLowerCase();
     if (node.name) selector += `[name="${CSS.escape(node.name)}"]`;
     if (node.type === 'radio') selector += `[value="${CSS.escape(node.value)}"]`;
-    Object.entries(node.dataset).filter(([name]) => name !== 'pending').forEach(([name, value]) => {
+    // What a tooltip says changes with the figures in it.
+    Object.entries(node.dataset).filter(([name]) => name !== 'pending' && !name.startsWith('tip')).forEach(([name, value]) => {
       const attribute = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
       selector += `[data-${attribute}="${CSS.escape(value)}"]`;
     });
@@ -331,12 +332,17 @@
     // After the view has wired its new form.
     if (typed.length) queueMicrotask(() => typed.forEach(({ selector, index, field: old }) => {
       const field = $$(selector, target)[index];
-      if (!field || field === old || field.disabled) return;
-      if (['checkbox', 'radio'].includes(old.type)) field.checked = old.checked;
-      else if (field.tagName !== 'SELECT' || [...field.options].some((option) => option.value === old.value)) field.value = old.value;
-      else return;
-      ['input', 'change'].forEach((type) => field.dispatchEvent(new Event(type, { bubbles: true })));
+      if (field && field !== old) fillAgain(field, old);
     }));
+  }
+
+  /** Puts what was typed or chosen into the new field, and tells the page as if the player had done it. */
+  function fillAgain(field, { value, checked }) {
+    if (field.disabled) return;
+    if (['checkbox', 'radio'].includes(field.type)) field.checked = checked;
+    else if (field.tagName !== 'SELECT' || [...field.options].some((option) => option.value === value)) field.value = value;
+    else return;
+    ['input', 'change'].forEach((type) => field.dispatchEvent(new Event(type, { bubbles: true })));
   }
 
   /** Tells the page that a form still waits for the player. */

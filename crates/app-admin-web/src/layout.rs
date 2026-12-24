@@ -55,9 +55,9 @@ fn document(visit: &Visit, title: &str, meta: &str, attributes: &str, body: &str
     )
 }
 
-/// The choice of language. `client/start.js` saves it: this site lets no form
-/// post by itself.
-fn footer(locale: &Locale) -> String {
+/// The choice of language, like that of the player site. `client/start.js` saves
+/// it: this site lets no form post by itself.
+fn language_menu(base: &str, locale: &Locale) -> String {
     let choices: String = locale::all()
         .iter()
         .map(|choice| {
@@ -67,15 +67,24 @@ fn footer(locale: &Locale) -> String {
                 ""
             };
             format!(
-                r#"<li><button type="button" data-language="{tag}" lang="{tag}"{current}>{name}</button></li>"#,
+                r#"<li><button type="button" data-language="{tag}" lang="{tag}"{current}>{name}{check}</button></li>"#,
                 tag = choice.tag,
                 name = choice.name,
+                check = icon(base, "check"),
             )
         })
         .collect();
     format!(
-        r#"<footer class="site-footer"><nav class="languages" aria-label="{}"><ul>{choices}</ul></nav></footer>"#,
-        escape(locale.text("shell.language.label"))
+        r#"<div class="languages" role="group" aria-label="{label}"><details>
+  <summary>{sign}<span>{short}</span><span class="sr-only">{label}: <span lang="{tag}">{name}</span></span>{open}</summary>
+  <div class="language-list"><p>{label}</p><ul>{choices}</ul></div>
+</details></div>"#,
+        label = escape(locale.text("shell.language.label")),
+        sign = icon(base, "planet"),
+        short = locale.short_name(),
+        tag = locale.tag,
+        name = locale.name,
+        open = icon(base, "chevron"),
     )
 }
 
@@ -124,22 +133,21 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
     let title = locale.text(title);
     let page = format!(
         r##"<a class="skip-link" href="#main">{skip}</a>
-<header class="public-header"><span class="brand">{brand}<span>Universus</span><small>{area}</small></span></header>
+<header class="public-header"><span class="brand">{brand}<span>Universus</span><small>{area}</small></span>{languages}</header>
 <main id="main" class="public-page" tabindex="-1">
   <div id="notices" class="notices" aria-live="polite"></div>
   <noscript><p class="callout">{needs_script}</p></noscript>
   <p class="callout still-loading" data-still-loading>{still_loading}</p>
   <h1>{title}</h1>
   {body}
-</main>
-{footer}"##,
+</main>"##,
         skip = escape(locale.text("shell.skip")),
         brand = icon(&visit.base, "brand"),
         area = escape(locale.text("admin.area")),
         needs_script = escape(locale.text("admin.needs_script")),
         still_loading = escape(locale.text("admin.still_loading")),
         title = escape(title),
-        footer = footer(locale),
+        languages = language_menu(&visit.base, locale),
     );
     let html = document(visit, title, "", r#"class="public auth-page admin""#, &page);
     (status, Html(html)).into_response()
@@ -221,7 +229,7 @@ pub(crate) fn shell(
         .replace("@username", &escape(&staff.username));
     let after = locale
         .render(after)
-        .replace("@footer", &footer(locale))
+        .replace("@languages", &language_menu(base, locale))
         .replace("@icon-close", &icon("close"))
         .replace("@icon-menu", &icon("menu"))
         .replace("@tabs", &tabs)
@@ -270,6 +278,6 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
     </div>
   </main>
 </div>
-@footer
+<footer class="site-footer">@languages</footer>
 <nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
 <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title"><div class="dialog-heading"><h2 id="menu-title">{{shell.menu}}</h2><button type="button" class="tool" data-close aria-label="{{shell.close}}">@icon-close</button></div><nav aria-label="{{shell.nav.main}}">@nav</nav></dialog>"##;

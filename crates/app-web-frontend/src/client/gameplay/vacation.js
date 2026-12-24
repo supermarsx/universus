@@ -16,7 +16,7 @@
         ${state.active ? `<p>${escapeHtml(t('gameplay.vacation.since'))} ${moment(state.startedAt)}</p><p>${over ? escapeHtml(t('gameplay.vacation.can_end')) : `${escapeHtml(t('gameplay.vacation.earliest'))} ${moment(state.earliestEndAt)}`}</p>` : `<p>${escapeHtml(t('gameplay.vacation.text'))}</p>`}
         <ul class="fact-list">${effects.map(([symbol, text]) => `<li>${icon(symbol)}<span>${escapeHtml(text)}</span></li>`).join('')}</ul>
         ${!state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
-        <button type="button" id="vacation-switch"${state.active && !over ? ' disabled' : ''}>${escapeHtml(state.active ? t('gameplay.vacation.end') : t('gameplay.vacation.start'))}</button></div></section>`;
+        <button type="button" id="vacation-switch"${state.active && !over ? refusal(t('tooltips.vacation_wait', { time: shortMoment(state.earliestEndAt) })) : ''}>${escapeHtml(state.active ? t('gameplay.vacation.end') : t('gameplay.vacation.start'))}</button></div></section>`;
       const button = $('#vacation-switch', root);
       button.addEventListener('click', () => withButtonLock(button, async () => {
         if (!state.active && !await confirmAction({ title: t('gameplay.vacation.confirm_title'), text: t('gameplay.vacation.confirm_text'), confirm: t('gameplay.vacation.start') })) return;

@@ -102,36 +102,47 @@
       if (focused) $$('[data-colony]', choices).find((button) => button.dataset.colony === focused)?.focus();
     }
 
-    /** Amounts between two answers grow by the known rate, up to the storage. */
+    /** What there is of a resource now, and how full its storage is. */
+    const stockNow = (name) => ({ ...storageState(snapshot.outlook, name), rate: numeric(snapshot.projection.productionPerHour?.[name]) });
+
     function drawResources() {
       if (!snapshot) return;
-      const hours = (serverNow() - snapshot.at) / 3600000;
-      ['metal', 'crystal', 'deuterium'].forEach((name) => {
+      STOCKS.forEach((name) => {
         const cell = $(`[data-resource="${name}"]`, bar);
-        const stock = numeric(snapshot.planet[name]);
-        const rate = numeric(snapshot.projection.productionPerHour?.[name]);
-        const cap = numeric(snapshot.projection.storageCap?.[name]);
-        // Production stops at the cap, but loot may lie above it.
-        const amount = Math.floor(rate > 0 ? Math.max(stock, Math.min(cap, stock + rate * hours)) : Math.max(0, stock + rate * hours));
-        const full = cap > 0 && amount >= cap;
-        write(cell, amount, full ? t('shell.resource.full') : t('shell.resource.rate', { rate: `${rate < 0 ? '−' : '+'}${formatCompact(Math.abs(rate))}` }));
-        cell.classList.toggle('is-full', full);
-        cell.title = t('shell.resource.detail', { name: RESOURCE_LABELS[name](), amount, cap, rate: signed(rate) });
-        $('progress', cell).value = cap ? Math.min(100, amount / cap * 100) : 0;
+        const stock = stockNow(name);
+        const { rate, isFull, isNear } = stock;
+        write(cell, Math.floor(stock.amount), isFull ? t('shell.resource.full') : t('shell.resource.rate', { rate: `${rate < 0 ? '−' : '+'}${formatCompact(Math.abs(rate))}` }));
+        cell.classList.toggle('is-full', isFull);
+        cell.classList.toggle('is-near', isNear);
+        $('progress', cell).value = Math.min(100, stock.percent);
+        drawStore($('[data-store]', cell), stock);
       });
       const energy = snapshot.projection.energy || {};
       const energyCell = $('[data-resource="energy"]', bar);
       write(energyCell, numeric(energy.net), numeric(energy.net) < 0 ? t('shell.resource.energy_short') : t('shell.resource.energy_of', { supply: formatCompact(energy.supply) }));
       energyCell.classList.toggle('is-short', numeric(energy.net) < 0);
-      energyCell.title = t('shell.resource.energy_detail', { supply: numeric(energy.supply), demand: numeric(energy.demand) });
       if (snapshot.darkMatter !== null) write($('[data-resource="darkMatter"]', bar), snapshot.darkMatter, '');
+    }
+
+    /** Beside the amount: how full, a sign from 90 % on, and the time that is left. A phone shows the sign alone. */
+    function drawStore(node, stock) {
+      // "Storage full" stands beside it then, and loot can fill it many times over.
+      const percent = stock.isFull ? '' : percentText(stock.percent);
+      const next = Math.min(stock.full, stock.empty);
+      // Two units are enough here; the tooltip and the overview have the moment.
+      const time = next < Infinity ? waitText(next).split(' ').slice(0, 2).join(' ') : '';
+      const words = stock.isFull || stock.isNear ? t(stock.isFull ? 'forecast.full' : 'forecast.near') : '';
+      const html = `${words ? `${icon('warning')}<span class="sr-only">${escapeHtml(words)}</span>` : ''}${percent ? `<span>${escapeHtml(percent)}</span>` : ''}${time ? `<span><span class="sr-only">${escapeHtml(t(stock.full < Infinity ? 'forecast.full_after' : 'forecast.empty_after'))} </span>${escapeHtml(time)}</span>` : ''}`;
+      if (node.dataset.shown === html) return;
+      node.dataset.shown = html;
+      node.innerHTML = html;
     }
 
     function write(cell, amount, note) {
       const strong = $('[data-amount]', cell);
       if (strong.dataset.shown !== String(amount)) {
         strong.dataset.shown = String(amount);
-        // Ten digits and more do not fit; the title of the cell has them all.
+        // Ten digits and more do not fit; the tooltip of the cell has them all.
         strong.classList.toggle('is-long', Math.abs(amount) >= 1e9);
         strong.innerHTML = `<span class="full-amount">${formatNumber(amount)}</span><span class="short-amount">${formatCompact(amount)}</span>`;
       }
@@ -155,9 +166,13 @@
         drawColonies();
         const planet = colony.current;
         if (planet) {
-          const projection = await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`);
-          snapshot = { planet, projection, at: serverNow(), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
+          learnColonies(planets);
+          // The list has the figures of every colony; a gateway before that is asked for one.
+          const projection = planet.resources ?? await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`);
+          if (!planet.resources) learnColony(planet, projection);
+          snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
           drawResources();
+          drawForecasts();
         }
         bar.classList.remove('is-stale');
         bar.setAttribute('aria-busy', 'false');
@@ -243,6 +258,11 @@
       // A look by staff gets no live events; it reads what the API shows.
       if (!meta('staff-view')) realtime.start();
     }
+
+    registerTip('resource', (name) => snapshot && resourceCard(name, {
+      projection: snapshot.projection, darkMatter: snapshot.darkMatter, isStale: bar.classList.contains('is-stale'),
+      stock: ['energy', 'darkMatter'].includes(name) ? null : stockNow(name)
+    }));
 
     return { start, refresh };
   })();

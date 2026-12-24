@@ -1,0 +1,11 @@
+{
+  "tooltips.about": "Über {name}",
+  "tooltips.first_page": "Das ist die erste Seite.",
+  "tooltips.last_page": "Das ist die letzte Seite.",
+  "tooltips.players.online": "Spieler, die in den letzten 5 Minuten etwas getan haben und noch angemeldet sind.",
+  "tooltips.players.active": "Spieler, die in den letzten 24 Stunden etwas getan haben.",
+  "tooltips.players.new": "Konten, die in den letzten 24 Stunden erstellt wurden.",
+  "tooltips.work.tasks": "Aufgaben, die noch nicht ausgeführt wurden. Fehlgeschlagene zählen nicht mit.",
+  "tooltips.work.mail": "Nachrichten, die noch zu senden sind oder erneut versucht werden.",
+  "tooltips.work.orders": "Aufträge für Gebäude, Forschung, Schiffe und Verteidigung, die laufen oder warten."
+}

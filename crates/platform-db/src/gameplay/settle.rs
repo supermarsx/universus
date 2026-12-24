@@ -11,8 +11,8 @@ use super::effects::{
     TIMED_BONUSES,
 };
 use super::types::{
-    map_write_db_error, parse_id, parse_optional_id, GameplayPlanetRow,
-    GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError,
+    map_write_db_error, parse_id, parse_optional_id, ExactResources, GameplayPlanetRow,
+    GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError, ResourceForecast,
 };
 use crate::cached::{Cached, Transaction};
 use crate::config::{balance_settings_of, kept_balance_settings, BALANCE_KEYS, BALANCE_SETTINGS};
@@ -203,7 +203,10 @@ impl Database {
                 Err(GameplayWriteError::NotFound) => return Ok(None),
                 Err(error) => return Err(read_materialization_error(error)),
             };
-        let projection = resource_projection_row(materialized, planet.on_vacation)?;
+        let projection = GameplayResourceProjectionRow {
+            loot_fraction: planet.loot_fraction,
+            ..resource_projection_row(materialized, planet.on_vacation)?
+        };
         finish_read(transaction).await?;
         Ok(Some(projection))
     }
@@ -260,6 +263,8 @@ pub(crate) struct LockedPlanet {
     pub(crate) on_vacation: bool,
     /// The settings this planet was brought up to date with.
     pub(crate) economy: EconomySettings,
+    /// From the same settings. Not read for a moon.
+    pub(crate) loot_fraction: Option<f64>,
 }
 
 impl LockedPlanet {
@@ -346,6 +351,8 @@ pub(crate) struct ResourceMaterialization {
     pub(crate) energy_supply: f64,
     pub(crate) energy_demand: f64,
     pub(crate) fusion_online: bool,
+    /// The rates after the reactor has emptied the stock, if it is about to.
+    pub(crate) drained_per_hour: Option<ExactResources>,
     pub(crate) metal_storage: i64,
     pub(crate) crystal_storage: i64,
     pub(crate) deuterium_storage: i64,
@@ -591,6 +598,8 @@ fn calculate_resource_materialization(
     let current_factor = fusion_share * fusion_factor + (1.0 - fusion_share) * solar_factor;
     let available_energy = split_resource((current_supply - energy_demand).max(0.0))?.units;
     let current_fuel_rate = fusion_share * fusion_fuel_rate;
+    let runs_down = has_reactor && fusion_net_deuterium_rate < 0.0;
+    let drained_factor = empty_share * fusion_factor + (1.0 - empty_share) * solar_factor;
 
     Ok(ResourceMaterialization {
         metal: split_resource(metal)?,
@@ -604,12 +613,22 @@ fn calculate_resource_materialization(
         base_crystal_per_hour: base_crystal_rate,
         metal_per_hour: base_metal_rate + metal_rate * current_factor,
         crystal_per_hour: base_crystal_rate + crystal_rate * current_factor,
-        deuterium_per_hour: deuterium_rate * current_factor - current_fuel_rate,
+        // An empty stock stays empty; rounding must not make that a loss.
+        deuterium_per_hour: if runs_down && deuterium <= 0.0 {
+            0.0
+        } else {
+            deuterium_rate * current_factor - current_fuel_rate
+        },
         deuterium_gross_per_hour: deuterium_rate * current_factor,
         fusion_fuel_per_hour: current_fuel_rate,
         energy_supply: current_supply,
         energy_demand,
         fusion_online,
+        drained_per_hour: (runs_down && deuterium > 0.0).then_some(ExactResources {
+            metal: base_metal_rate + metal_rate * drained_factor,
+            crystal: base_crystal_rate + crystal_rate * drained_factor,
+            deuterium: 0.0,
+        }),
         metal_storage,
         crystal_storage,
         deuterium_storage,
@@ -630,6 +649,24 @@ impl ResourceMaterialization {
             *rate = 0.0;
         }
         self.fusion_online = false;
+        self.drained_per_hour = None;
+    }
+
+    fn forecast(&self) -> ResourceForecast {
+        let exact = |amount: MaterializedAmount| amount.units as f64 + amount.remainder;
+        ResourceForecast {
+            stock: ExactResources {
+                metal: exact(self.metal),
+                crystal: exact(self.crystal),
+                deuterium: exact(self.deuterium),
+            },
+            per_hour: ExactResources {
+                metal: self.metal_per_hour,
+                crystal: self.crystal_per_hour,
+                deuterium: self.deuterium_per_hour,
+            },
+            drained_per_hour: self.drained_per_hour,
+        }
     }
 }
 
@@ -744,6 +781,8 @@ fn resource_projection_row(
         production_factor: materialized.production_factor,
         fusion_online: materialized.fusion_online,
         on_vacation,
+        loot_fraction: None,
+        forecast: materialized.forecast(),
     })
 }
 
@@ -824,9 +863,10 @@ pub(crate) async fn materialize_planet(
     let current_level = level_column.map(|_| row.get::<_, i32>("current_level"));
     let elapsed_seconds = row.get::<_, i64>("elapsed_seconds");
     let on_vacation = owner.get::<_, bool>("vacation_mode");
-    let economy = balance_settings_of(&settings)
-        .map_err(|error| GameplayWriteError::Retryable(error.to_string()))?
-        .economy;
+    let balance = balance_settings_of(&settings)
+        .map_err(|error| GameplayWriteError::Retryable(error.to_string()))?;
+    let loot_fraction = Some(balance.combat.loot_fraction);
+    let economy = balance.economy;
     let history = production_history_of(&changes, &bonuses)?;
     let mut materialized = accrue(
         ResourceAccrualSnapshot {
@@ -905,6 +945,7 @@ pub(crate) async fn materialize_planet(
             current_level,
             on_vacation,
             economy,
+            loot_fraction,
         },
         materialized,
     ))
@@ -1117,6 +1158,8 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::super::effects::{ModifierEffect, RateChange};
     use super::*;
 
@@ -1539,5 +1582,228 @@ mod tests {
         assert_eq!(output.deuterium.units, 10_000);
         assert_eq!(output.deuterium.remainder, 0.0);
         assert_eq!(output.fusion_hours, 1.0);
+    }
+
+    /// What the pages work out from a forecast must be what the server credits
+    /// (ECO-010). This writes down the server's side; `forecast.test.mjs` of the
+    /// player site reads it. After a change of the rules run this test with
+    /// `UPDATE_FORECAST_CASES=1`.
+    #[test]
+    fn the_cases_for_the_forecast_of_the_pages_are_up_to_date() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../app-web-frontend/tests/client/forecast.cases.json"
+        );
+        let cases = forecast_cases();
+        if std::env::var_os("UPDATE_FORECAST_CASES").is_some() {
+            let text = serde_json::to_string_pretty(&cases).unwrap() + "\n";
+            std::fs::write(path, text).unwrap();
+        }
+        let written = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_alike(&cases, &written, "cases");
+    }
+
+    /// Numbers may differ in the last digits from one computer to the next.
+    fn assert_alike(left: &Value, right: &Value, at: &str) {
+        match (left, right) {
+            (Value::Number(a), Value::Number(b)) => {
+                let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+                assert!((a - b).abs() <= 1e-9 * a.abs().max(1.0), "{at}: {a}, {b}");
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                assert_eq!(a.len(), b.len(), "{at}");
+                for (index, (a, b)) in a.iter().zip(b).enumerate() {
+                    assert_alike(a, b, &format!("{at}[{index}]"));
+                }
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                assert!(a.keys().eq(b.keys()), "{at}");
+                for (key, value) in a {
+                    assert_alike(value, &b[key], &format!("{at}.{key}"));
+                }
+            }
+            _ => assert_eq!(left, right, "{at}"),
+        }
+    }
+
+    fn forecast_cases() -> Value {
+        let base = ResourceAccrualSnapshot {
+            elapsed_seconds: 0.0,
+            metal: 1_200,
+            crystal: 800,
+            deuterium: 300,
+            metal_remainder: 0.25,
+            metal_mine: 12,
+            crystal_mine: 10,
+            deuterium_synthesizer: 6,
+            solar_plant: 16,
+            metal_storage: 2,
+            crystal_storage: 2,
+            deuterium_tank: 1,
+            ..accrual_snapshot()
+        };
+        let officer = TimedBonus {
+            effect: ModifierEffect::Metal,
+            bonus_percent: 10.0,
+            from_seconds: -1_000.0,
+            to_seconds: f64::INFINITY,
+            active: true,
+        };
+        let booster = TimedBonus {
+            effect: ModifierEffect::Energy,
+            bonus_percent: 25.0,
+            ..officer
+        };
+        let reactor = ResourceAccrualSnapshot {
+            deuterium: 5_000,
+            solar_plant: 6,
+            fusion_reactor: 9,
+            energy_technology: 5,
+            ..base
+        };
+        let cases = [
+            ("enough energy", base, vec![]),
+            (
+                "energy shortage",
+                ResourceAccrualSnapshot {
+                    solar_plant: 8,
+                    ..base
+                },
+                vec![],
+            ),
+            (
+                "fast universe with own settings",
+                ResourceAccrualSnapshot {
+                    universe_speed: 5,
+                    settings: ProductionSettings {
+                        all: 1.5,
+                        crystal: 0.5,
+                        ..SETTINGS
+                    },
+                    ..base
+                },
+                vec![],
+            ),
+            (
+                "officer and booster",
+                ResourceAccrualSnapshot {
+                    solar_plant: 8,
+                    ..base
+                },
+                vec![officer, booster],
+            ),
+            ("reactor empties the tank", reactor, vec![]),
+            (
+                "reactor with an empty tank",
+                ResourceAccrualSnapshot {
+                    deuterium: 0,
+                    ..reactor
+                },
+                vec![],
+            ),
+            (
+                "loot above the storage",
+                ResourceAccrualSnapshot {
+                    metal: 90_000,
+                    ..base
+                },
+                vec![],
+            ),
+            (
+                "no mines",
+                ResourceAccrualSnapshot {
+                    metal_mine: 0,
+                    crystal_mine: 0,
+                    deuterium_synthesizer: 0,
+                    ..base
+                },
+                vec![],
+            ),
+        ];
+        let written = cases.map(|(name, snapshot, bonuses)| {
+            let history = ProductionHistory {
+                bonuses,
+                ..ProductionHistory::default()
+            };
+            let at = |seconds: i64| {
+                accrue(
+                    ResourceAccrualSnapshot {
+                        elapsed_seconds: seconds as f64,
+                        ..snapshot
+                    },
+                    &history,
+                )
+                .unwrap()
+            };
+            let now = at(0);
+            let later = [1, 59, 3_600, 20_000, 86_400, 400_000, 5_000_000].map(|seconds| {
+                let stock = at(seconds).forecast().stock;
+                json!({ "seconds": seconds, "stock": stock })
+            });
+            // The first whole second at which the server would take the price.
+            let prices = [
+                (1_500, 0, 0),
+                (9_000, 4_000, 0),
+                (6_000, 2_000, 250),
+                (12_000, 9_000, 1_000),
+                (0, 5_000, 4_500),
+            ]
+            .map(|(metal, crystal, deuterium)| {
+                const YEAR: i64 = 365 * 86_400;
+                let pays = |seconds| {
+                    let stock = at(seconds);
+                    stock.metal.units >= metal
+                        && stock.crystal.units >= crystal
+                        && stock.deuterium.units >= deuterium
+                };
+                let first = (metal.max(crystal).max(deuterium) > 0).then(|| {
+                    // Deuterium may fall, so the paying time can be an interval:
+                    // look at every resource alone for the earliest moment.
+                    let alone = |enough: &dyn Fn(&ResourceMaterialization) -> bool| {
+                        if enough(&at(0)) {
+                            return Some(0);
+                        }
+                        let (mut too_early, mut paid) = (0, YEAR);
+                        if !enough(&at(paid)) {
+                            return None;
+                        }
+                        while paid - too_early > 1 {
+                            let middle = (paid + too_early) / 2;
+                            if enough(&at(middle)) {
+                                paid = middle;
+                            } else {
+                                too_early = middle;
+                            }
+                        }
+                        Some(paid)
+                    };
+                    let latest = alone(&|stock| stock.metal.units >= metal)?
+                        .max(alone(&|stock| stock.crystal.units >= crystal)?)
+                        .max(alone(&|stock| stock.deuterium.units >= deuterium)?);
+                    pays(latest).then_some(latest)
+                });
+                json!({
+                    "cost": { "metal": metal, "crystal": crystal, "deuterium": deuterium },
+                    "seconds": first.flatten(),
+                })
+            });
+            json!({
+                "name": name,
+                "resources": {
+                    "forecast": now.forecast(),
+                    "storageCap": {
+                        "metal": now.metal_storage,
+                        "crystal": now.crystal_storage,
+                        "deuterium": now.deuterium_storage,
+                    },
+                },
+                "later": later,
+                "prices": prices,
+            })
+        });
+        json!({
+            "storage": (0..=30).map(game_economy::storage_capacity).collect::<Vec<_>>(),
+            "cases": written,
+        })
     }
 }

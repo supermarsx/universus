@@ -82,11 +82,40 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-head h3 { margin: 0; }
 .order-head > span { flex: none; }
 .order-about { color: var(--muted); font-size: var(--text-s); }
-.order-price { align-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; margin-block-start: var(--space-1); font-size: .875rem; }
+.order-pay { align-self: start; display: grid; gap: var(--space-2); margin-block-start: var(--space-1); }
+.order-price { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; font-size: .875rem; }
 .order-time { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); }
 .order-time .icon { width: 1rem; height: 1rem; }
 .order-action { align-self: end; margin-block-start: var(--space-2); }
 .order-card { grid-template-rows: auto auto 1fr; align-content: start; }
+/* How long until the price can be paid. */
+.order-wait { display: grid; gap: .1rem; padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--ice); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.order-wait.is-stuck { border-color: var(--warn); }
+.order-wait.is-ready { border-color: var(--good); }
+.wait-time { display: flex; align-items: start; gap: .35rem; font-weight: 550; }
+.wait-time .icon { flex: none; width: 1rem; height: 1rem; margin-block-start: .15rem; color: var(--ice); }
+.is-stuck .wait-time .icon { color: var(--warn); }
+.is-ready .wait-time .icon { color: var(--good); }
+.is-ready .wait-time .icon:first-child, :not(.is-ready) > .wait-time .icon + .icon { display: none; }
+.wait-missing { color: var(--muted); }
+.wait-ways { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+.wait-ways a { display: inline-flex; align-items: center; min-height: 1.75rem; overflow-wrap: anywhere; }
+.order-wait [hidden] { display: none; }
+
+/* One storage: name, how full, and when it is full or empty. */
+.storage-lines { display: grid; gap: var(--space-3); margin-block: var(--space-2); }
+.storage-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.storage-name { display: inline-flex; align-items: center; gap: .4rem; }
+.storage-line .icon { width: 1rem; height: 1rem; color: var(--tone); }
+.storage-line strong { display: inline-flex; align-items: center; gap: .25rem; }
+.storage-line :is(progress, small) { grid-column: 1 / -1; }
+.storage-line progress { width: 100%; height: 4px; margin-block: .2rem; }
+.storage-line progress::-webkit-progress-value { background: var(--tone); }
+.storage-line progress::-moz-progress-bar { background: var(--tone); }
+.storage-line small { color: var(--muted); }
+.storage-line:is(.is-near, .is-full) :is(strong, strong .icon, small) { color: var(--warn); }
+td .storage-name span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+td .storage-line { min-width: 6.5rem; }
 .order-reason { display: flex; gap: var(--space-2); align-items: start; font-size: var(--text-s); color: var(--warn); }
 .order-reason .icon { width: 1rem; height: 1rem; margin-block-start: .15rem; }
 .order-card.is-locked { background: var(--deck); border-style: dashed; }

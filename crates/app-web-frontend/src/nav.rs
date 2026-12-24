@@ -337,10 +337,11 @@ impl Shell<'_> {
                 let storage = if matches!(*name, "energy" | "darkMatter") {
                     ""
                 } else {
-                    r#"<progress max="100" value="0" aria-hidden="true"></progress>"#
+                    r#"<span class="resource-store" data-store></span><progress max="100" value="0" aria-hidden="true"></progress>"#
                 };
                 format!(
-                    r#"<li class="resource resource-{name}" data-resource="{name}">{icon}<span class="resource-label">{label}</span><strong data-amount>&ndash;</strong><small data-rate></small>{storage}</li>"#,
+                    r#"<li class="resource resource-{name}" data-resource="{name}"><button type="button" class="tip-word resource-more" data-tip-live="resource" data-tip-key="{name}" aria-label="{about}"></button>{icon}<span class="resource-label">{label}</span><strong data-amount>&ndash;</strong><small data-rate></small>{storage}</li>"#,
+                    about = escape(&self.locale.format("tooltips.about", &[("name", self.locale.text(label))])),
                     icon = icon(name),
                     label = escape(self.locale.text(label)),
                 )

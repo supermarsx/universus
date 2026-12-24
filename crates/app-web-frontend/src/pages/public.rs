@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{Language, Locale};
-use crate::layout::{brand, escape, footer, icon, Document};
+use crate::layout::{brand, escape, foot_line, icon, language_menu, Document};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -539,12 +539,18 @@ fn public_document(
     template: &str,
 ) -> String {
     let header = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
-<header class="public-header">@brand<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
+<header class="public-header">@brand@languages<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
     let body = format!(
         "{}\n{}\n{}",
-        locale.render(header).replace("@brand", &brand("/")),
+        locale
+            .render(header)
+            .replace("@brand", &brand("/"))
+            .replace(
+                "@languages",
+                &language_menu(locale, path, state.developer_pages)
+            ),
         locale.render(template),
-        footer(locale, path, state.developer_pages, ""),
+        foot_line(locale, path, ""),
     );
     Document {
         locale,

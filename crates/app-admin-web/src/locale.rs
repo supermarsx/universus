@@ -16,7 +16,7 @@ use axum::http::HeaderMap;
 use platform_auth::{browser_language, cookie_value, LANGUAGE_COOKIE};
 use serde_json::Value;
 
-const AREAS: usize = 6;
+const AREAS: usize = 7;
 
 struct Source {
     tag: &'static str,
@@ -72,6 +72,7 @@ macro_rules! source {
                 include_str!(concat!("../locales/", $tag, "/security.json")),
                 include_str!(concat!("../locales/", $tag, "/people.json")),
                 include_str!(concat!("../locales/", $tag, "/configuration.json")),
+                include_str!(concat!("../locales/", $tag, "/tooltips.json")),
             ],
         }
     };
@@ -182,6 +183,11 @@ pub(crate) fn of_request(headers: &HeaderMap) -> &'static Locale {
 }
 
 impl Locale {
+    /// `PT` for `pt-PT`.
+    pub(crate) fn short_name(&self) -> String {
+        self.tag[..2].to_uppercase()
+    }
+
     /// The text of a key. A missing one is a mistake that the tests find.
     pub(crate) fn text(&self, key: &str) -> &str {
         match self.texts.get(key) {

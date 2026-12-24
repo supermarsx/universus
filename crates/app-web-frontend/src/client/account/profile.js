@@ -8,8 +8,8 @@
     catch (error) { return failure(root, error, () => loadAccount(root)); }
     const text = (key, values) => escapeHtml(t(key, values));
     const row = (label, value, link = '') => `<div><dt>${escapeHtml(label)}</dt><dd><span dir="auto">${escapeHtml(value)}</span> ${link}</dd></div>`;
-    // The site offers its languages in the footer of every page.
-    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.textContent }));
+    // The menu of languages is on every page.
+    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.textContent.trim() }));
     root.innerHTML = `<div class="columns"><section class="panel"><h2>${text('account.profile.title')}</h2><dl class="detail-list">
         ${row(t('public.field.username'), profile.username, `<a href="/account/privacy#correct">${text('account.profile.correct')}</a>`)}
         ${row(t('public.field.email'), profile.email, `<a href="/account/email">${text('account.change')}</a>`)}
@@ -26,8 +26,9 @@
     onSubmit($('[data-language]', root), t('public.reset.progress'), async (form) => {
       const chosen = form.elements.language.value;
       await api('/api/account/language', { method: 'PUT', body: jsonBody({ language: chosen }) });
-      // Then the site itself, whose form reloads the page in the new language.
-      $$('.languages button[name="lang"]').find((button) => button.value === chosen).click();
+      if (chosen === language) return reopenView(root, loadAccount, t('account.saved'));
+      // Then the site itself, whose menu reloads the page in the new language.
+      return $$('.languages button[name="lang"]').find((button) => button.value === chosen).click();
     });
     onSubmit($('[data-household]', root), t('public.reset.progress'), async (form) => {
       await api('/api/account/household', { method: 'POST', body: jsonBody({ name: form.elements.name.value.trim() }) });
@@ -56,7 +57,7 @@
     const channelName = (channel) => t(`account.notify.${channel}`);
     const box = (type, channel) => {
       const fixed = type.mandatory && channel === 'inApp';
-      return `<input type="checkbox" data-type="${escapeHtml(type.type)}" data-channel="${channel}"${type[channel] ? ' checked' : ''}${fixed ? ' disabled' : ''} aria-label="${escapeHtml(`${nameOf(type)}: ${channelName(channel)}`)}">`;
+      return `<input type="checkbox" data-type="${escapeHtml(type.type)}" data-channel="${channel}"${type[channel] ? ' checked' : ''}${fixed ? refusal(t('tooltips.notice_fixed')) : ''} aria-label="${escapeHtml(`${nameOf(type)}: ${channelName(channel)}`)}">`;
     };
     const groups = [...new Set(types.map((type) => type.group))];
     root.innerHTML = `<p class="lead">${text('account.notify.text')}</p><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${groups.map((group) => `<section class="panel">${dataTable({

@@ -131,7 +131,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 
 | Requirement | Specified in | Executors |
 | --- | --- | --- |
-| UD1 Languages | I18-001 to I18-018 | L1, W1, M1 |
+| UD1 Languages | I18-001 to I18-020 | L1, W1, M1, TT1 |
 | UD2 Release gate | REL-001 to REL-006 | Z1 and every gate |
 | UD3 Admin application, slug, port | ADM-001 to ADM-018 | F5, A1, W4 |
 | UD4 Sharding | SHD-001 to SHD-019 | SH1, SH2 |
@@ -156,7 +156,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | --- | --- | --- |
 | Universes and map | UNI-001 to UNI-012 | G3, SH2 |
 | Planets and vacation | PLN-001 to PLN-010, VAC-001 to VAC-006 | G2 |
-| Economy, building, research, units | ECO-001 to ECO-009, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
+| Economy, building, research, units | ECO-001 to ECO-012, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
 | Settings | SET-001 to SET-008 | R1, W5b |
 | Fleets, expeditions, espionage, debris | FLT-001 to FLT-027, EXP-001 to EXP-006, ESP-001 to ESP-007, DEB-001 to DEB-005 | R3, G1 |
 | Combat and joint attacks | CMB-001 to CMB-021, ACS-001 to ACS-012 | R7, G5 |
@@ -166,7 +166,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
 | Pages and themes | UIX-001 to UIX-016 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
-| Accessibility | A11-001 to A11-019 | W1, L2 |
+| Accessibility | A11-001 to A11-024 | W1, L2, TT1 |
 | Routes and test evidence | API-001 to API-003, TST-001 to TST-007 | O2, Z1 |
 | Security and operations | SEC-001 to SEC-015, WRK-001 to WRK-007, OPS-001 to OPS-014, BKP-001 to BKP-006 | F1, F2, O1, O3, X1, Z2 |
 
