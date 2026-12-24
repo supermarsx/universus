@@ -90,3 +90,18 @@ fn every_drawn_icon_has_its_line_icon() {
     let missing: Vec<_> = drawn.difference(&there).collect();
     assert!(missing.is_empty(), "{missing:?}");
 }
+
+/// `background` in the rule for a whole sheet would undo the place of every
+/// icon in it, and all of them would show the first one.
+#[test]
+fn the_rule_of_a_sheet_leaves_the_places_alone() {
+    let sheets: Vec<_> = DRAWN
+        .lines()
+        .filter(|line| line.contains("image-set("))
+        .collect();
+    assert_eq!(sheets.len(), 2, "the rules of the icons look different");
+    for rule in sheets {
+        assert!(!rule.contains("background:"), "{rule}");
+        assert!(!rule.contains("background-position"), "{rule}");
+    }
+}

@@ -247,9 +247,11 @@ pub fn icon_styles(sheets: &[(&str, Vec<Drawing>)]) -> String {
             .map(|icon| format!(".i-{}", icon.name))
             .collect();
         let every = format!(".icon:is({})", every.join(","));
+        // Not `background`: this rule is stronger than those with the places,
+        // and would put every icon at the start of the sheet.
         let _ = writeln!(
             css,
-            "{every} {{ --large: url(static:icons-{sheet}-3.webp); background: image-set(url(static:icons-{sheet}-1.webp) 1x, url(static:icons-{sheet}-2.webp) 2x) no-repeat; background-size: {}% {}%; }}\n{every} > use {{ display: none; }}",
+            "{every} {{ --large: url(static:icons-{sheet}-3.webp); background-image: image-set(url(static:icons-{sheet}-1.webp) 1x, url(static:icons-{sheet}-2.webp) 2x); background-repeat: no-repeat; background-size: {}% {}%; }}\n{every} > use {{ display: none; }}",
             ICON_COLUMNS * 100,
             rows * 100,
         );

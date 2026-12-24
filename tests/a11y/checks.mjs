@@ -63,6 +63,20 @@ export async function contrast(page, tokens) {
   return found;
 }
 
+/** Drawn icons with different names that show the same place of a sheet, as the browser places them. */
+export const sameIcons = (page) => page.js(`(()=>{
+  const names = new Map();
+  for (const icon of document.querySelectorAll('.icon')) {
+    const { backgroundImage, backgroundPosition } = getComputedStyle(icon);
+    const name = [...icon.classList].find((one) => one.startsWith('i-'));
+    if (!name || !backgroundImage.includes('icons-')) continue;
+    const sheet = backgroundImage.match(/icons-[a-z]+/)[0];
+    const place = sheet + ' ' + backgroundPosition;
+    names.set(place, (names.get(place) || new Set()).add(name));
+  }
+  return [...names].filter(([, all]) => all.size > 1).map(([place, all]) => place + ': ' + [...all].join(', '));
+})()`);
+
 /** Things that leave the window, and pictures without room of their own. */
 function inLayout() {
   const found = [];
