@@ -18,10 +18,13 @@
     }
 
     async function start() {
-      const chosen = read(CHOSEN) === language;
+      const before = read(CHOSEN);
+      const chosen = before === language;
       if (read(DONE) === language && !chosen) return;
       const saved = await captureApi('/api/account/language');
-      if (!saved.ok) return;
+      // Another language was chosen meanwhile: the next page brings that one.
+      const isLeft = () => read(CHOSEN) !== before;
+      if (!saved.ok || isLeft()) return;
       const wanted = saved.value.language;
       const other = switches().find((button) => button.value === wanted);
       if (wanted && wanted !== language && !chosen && other) {
@@ -30,6 +33,7 @@
         return;
       }
       if (wanted !== language && !(await captureApi('/api/account/language', { method: 'PUT', body: jsonBody({ language }) })).ok) return;
+      if (isLeft()) return;
       write(CHOSEN, '');
       write(DONE, language);
     }

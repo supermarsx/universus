@@ -20,9 +20,23 @@ const site = new URL(GAME);
 const LANGUAGES = ['en-US', 'pt-PT', 'es-ES', 'fr-FR', 'de-DE', 'it-IT'];
 const OFF = readFileSync(new URL('../../crates/app-web-frontend/src/client/worker_off.js', import.meta.url));
 /** What the proxy does at the moment. */
-const mode = { isDown: false, password: '', build: '', isOff: false };
+const mode = { isDown: false, password: '', build: '', isOff: false, isSaveSlow: false };
 const seen = [];
-const proxy = http.createServer((request, response) => {
+/** With `isSaveSlow` the account learns a language only while the next is being chosen. */
+const saving = { next: null, isDone: false };
+const proxy = http.createServer(async (request, response) => {
+  if (mode.isSaveSlow && request.method === 'PUT' && request.url === '/game-api/api/account/language') {
+    saving.next = new Promise((resolve) => { saving.go = resolve; });
+    await saving.next;
+    response.on('finish', () => { saving.isDone = true; });
+  }
+  if (mode.isSaveSlow && request.method === 'POST' && request.url === '/language' && saving.next) {
+    saving.go();
+    for (let step = 0; step < 100 && !saving.isDone; step += 1) await sleep(50);
+    // Time for the page that is being left to read the answer.
+    await sleep(500);
+    mode.isSaveSlow = false;
+  }
   seen.push({ method: request.method, url: request.url, mode: request.headers['sec-fetch-mode'], dest: request.headers['sec-fetch-dest'] });
   if (mode.isDown) { request.socket.destroy(); return; }
   if (mode.password && request.headers.authorization !== `Basic ${Buffer.from(mode.password).toString('base64')}`) {
@@ -220,8 +234,13 @@ mode.isDown = false;
 await page.click('[data-retry]');
 await page.heading('Flotte');
 await page.ready();
+await page.until("sessionStorage.getItem('universus.language-synced')==='de-DE'");
+mode.isSaveSlow = true;
+await pressLanguage(page, 'fr-FR');
+await page.until("document.documentElement.lang==='fr-FR'");
+for (let step = 0; step < 200 && !saving.next; step += 1) await sleep(50);
 await pressLanguage(page, 'en-US');
-await page.until("document.documentElement.lang==='en-US'");
+check('a language chosen while the one before is still being saved stays', saving.next !== null && await page.until("document.documentElement.lang==='en-US'&&sessionStorage.getItem('universus.language-synced')==='en-US'") && saving.isDone, await page.js("[document.documentElement.lang,{...sessionStorage}]").catch(String));
 await page.ready();
 
 // --- A new version of the site --------------------------------------------------------------------
