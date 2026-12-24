@@ -144,7 +144,7 @@
           let whole = true;
           let named = false;
           for (const { at, weight } of looked) {
-            const [heading, title, text, more] = at.get(place) || [0, 0, 0, 0];
+            const [heading = 0, title = 0, text = 0, more = 0] = at.get(place) || [];
             own ||= heading > 0 || text > 0 || more > 0 || (!place.heading && title > 0);
             whole &&= at.has(place);
             // A chapter with the word in its name is about it, whatever else was asked.
