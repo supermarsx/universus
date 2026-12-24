@@ -267,6 +267,9 @@ fn draw_webp(key: &PictureKey, threads: usize) -> Result<Vec<u8>, String> {
 /// and view. They are part of the gateway; see its `planet_base` directory.
 pub fn write_base_set(directory: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(directory)?;
+    let threads = WorkerSettings::from_env()
+        .map_err(|error| anyhow::anyhow!(error))?
+        .threads;
     for (family, archetype, seed) in BASE_PLANETS {
         for kind in [
             PictureKind::Globe128,
@@ -284,7 +287,7 @@ pub fn write_base_set(directory: &Path) -> anyhow::Result<()> {
                 development: 0,
             };
             anyhow::ensure!(spec.family().key() == family, "{archetype} is not {family}");
-            let webp = to_webp(&spec.draw(RenderExecutionMode::Automatic))
+            let webp = to_webp(&spec.draw(RenderExecutionMode::MultiThreaded { threads }))
                 .map_err(|error| anyhow::anyhow!(error))?;
             std::fs::write(
                 directory.join(format!("{family}-{}.webp", kind.key())),
