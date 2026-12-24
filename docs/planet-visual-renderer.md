@@ -10,7 +10,7 @@ The current Rust prototype lives in `crates/game-planet-visuals`. It already exp
 - `PlanetRenderer::render_icon`: square transparent orbital planet thumbnail output.
 - `PlanetRenderer::render_banner`: current overview-banner entrypoint. It now delegates to the terrain overview renderer instead of reusing the orbital banner.
 - `PlanetRenderer::render_terrain_overview_with_*`: the landscape at a seeded place on the planet, or the cloud tops of a giant (`render_surface_view`).
-- `PlanetRenderer::render_orbital_banner_with_*`: the planet from orbit with rings, moons, stars and nebula, and a calm left side for text (`render_orbital_view`).
+- `PlanetRenderer::render_orbital_banner_with_*`: the planet from orbit with rings, stars and nebula, and a calm left side for text (`render_orbital_view`).
 - `render_planet` binary: writes PNGs, profile JSON, preview HTML and an optional manifest under `assets/planet-rust-prototype`.
 - `scripts/prototype/render_planet_matrix.ps1`: batches the binary across presets, qualities, planet sizes, seeds, and requested archetype keys.
 
@@ -29,7 +29,7 @@ Implemented renderer outputs:
 - `render_orbital_banner_with_progress` draws the orbital view.
 - `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
 
-### Globe renderer (version 35)
+### Globe renderer (version 36)
 
 `src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
 
@@ -47,8 +47,11 @@ To add a family, add a file in `src/globe/families/` that implements `SurfaceMod
 `src/vista/` draws both wide images:
 
 - `render_surface_view(profile, size, SurfaceScene { night, development }, mode)`: candidate places are scored and the best one is drawn. Heights are sampled per pixel column at growing distance, then lit with sun shadows, haze by distance, clouds, and water that mirrors the land and sky. Settlements grow with the development level. Giants show a volumetric cloud sea and no settlement.
-- `render_orbital_view(profile, size, development, mode)`: a large globe to the right, moons or the parent planet, stars and nebula.
+- `render_orbital_view(profile, size, OrbitScene { night, development }, mode)`: a large globe to the right, stars and nebula. At night the disc is dark, with starlight and the lights of what is built.
 - `render_surface_layer(...)`: single layers of the landscape for checks (`TerrainDiagnosticAov`).
+- `render_cloud_strip(size, seed)`: a transparent strip of cloud without a seam.
+
+No picture holds a moon or another planet, because the engine does not know which exist (IMG-018). The page lays the globe of the real one over the picture. `PictureSpec::scenery()` tells it where the disc, the horizon and the sun are, and `PictureSpec::day_cycle()` how long the day is. The scene is composed for a full-grown settlement and then reduced to the real stage, so construction moves neither the land nor the sun.
 
 Detail finer than what a pixel covers on the ground is left out, and pixels whose light differs from their neighbours are lit at more points, so steep far slopes stay free of grain. These views smooth their own edges, so supersampling options do not apply to them.
 
@@ -61,6 +64,7 @@ Contact sheets for visual review (day, quarter, crescent and night, on dark and 
 ```powershell
 cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --banners
 cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --gallery
+cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --homeworld --threads 8
 cargo run --release -p game-planet-visuals --bin render_planet_sheets -- --output-dir target\planet-sheets --bench
 ```
 
@@ -281,9 +285,11 @@ A picture is known by everything that can change its pixels: renderer version, i
 
 | Image | Pixels | Use |
 | --- | --- | --- |
-| `globe-128`, `globe-512` | transparent square | lists, galaxy map, detail |
-| `orbit-1280`, `orbit-1920` | 1280 x 480, 1920 x 720 | overview banner |
-| `surface-1280`, `surface-1920` | 1280 x 480, 1920 x 720 | landscape |
+| `globe-64`, `globe-128`, `globe-256`, `globe-512`, `globe-1024` | transparent square | lists, galaxy map, a moon or planet in the picture of the other |
+| `orbit-1280`, `orbit-1920` | 1280 x 480, 1920 x 720 | home world view from orbit, day and night |
+| `surface-1280`, `surface-1920` | 1280 x 480, 1920 x 720 | home world view of the landscape, day and night |
+
+`globe-512` has a night as well, so a place has 14 pictures. The page asks for a picture only when it shows it.
 
 **Addresses.** `/assets/planets/<token>.webp`. The token is the key above, encrypted and signed (AES-256-GCM, with keys derived from `AUTH_ACTION_TOKEN_KEY`). Equal pictures have equal addresses on every gateway. An address tells neither seed nor construction, and one that the server did not make answers 404 before any database access. Changing `AUTH_ACTION_TOKEN_KEY` changes all addresses but no stored picture.
 
@@ -293,13 +299,14 @@ A picture is known by everything that can change its pixels: renderer version, i
 
 **Answers.** A finished picture is sent with `Cache-Control: public, max-age=31536000, immutable`. Until then the address answers 200 with a stand-in and `no-store`: the same place as it looked before, or else a typical planet of the same family. `x-planet-image` says which: `own`, `earlier` or `base`. Browsers without WebP get PNG.
 
-The stand-ins are part of the gateway program (`crates/app-api-gateway/planet_base`). Redraw them after any change of the renderer:
+The stand-ins are part of the gateway program (`crates/app-api-gateway/planet_base`), and the drifting clouds part of the player site. Redraw them after any change of the renderer. `PLANET_WORKER_THREADS` limits the threads:
 
 ```sh
 cargo run --release -p app-planet-worker -- base-set crates/app-api-gateway/planet_base
+cargo run --release -p app-planet-worker -- layer-set crates/app-web-frontend/static/art
 ```
 
-**Upgrades.** Each worker draws only for its own renderer version, so old and new ones can run together. Nothing is drawn in advance: only pictures that somebody looks at are ordered, the latest first, and at most 5000 wait. Pictures of an older version stand in until the new one is there, then they are removed.
+**Upgrades.** Each worker draws only for its own renderer version, so old and new ones can run together. Nothing is drawn in advance: only pictures that somebody looks at are ordered, the latest first, and at most 5000 wait. Pictures of an older version stand in until the new one is there, then they are removed. Wide pictures from before version 36 never stand in, because the engine drew moons of its own then.
 
 ## Integration Points
 

@@ -467,6 +467,19 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-013 | `pics/pictures::a_made_up_address_orders_nothing_and_a_page_can_ask_for_many` |
 | IMG-014 | By hand: the times were measured once; no test holds them |
 | IMG-015 | `pics/pictures::a_picture_that_cannot_be_drawn_is_tried_later_and_shows_in_the_figures` |
+| IMG-016 | By hand: the choice of view was tried in a browser |
+| IMG-017 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/game-planet-visuals/tests/vista_contract.rs::the_night_from_orbit_is_dark_and_shows_what_is_built` |
+| IMG-018 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/game-planet-visuals/tests/vista_contract.rs::nothing_but_stars_stands_beside_a_planet_or_moon` |
+| IMG-019 | By hand: motion, pause and calm were tried in a browser |
+| IMG-020 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/platform-db/tests/home_debris_postgres.rs::debris_is_told_to_its_owner_and_nobody_else` |
+| IMG-021 | `crates/app-web-frontend/tests/client/homeworld.test.mjs` |
+| IMG-022 | Open: smoke, scorch marks and flicker are not built |
+| IMG-023 | Open: buildings and time of day are proved by `crates/game-planet-visuals/src/vista/mod.rs::construction_moves_neither_the_land_nor_the_sun`; later versions of the renderer are not |
+| IMG-024 | Open: not built for every type |
+| IMG-025 | Open: planets of the city type still show a lit city |
+| IMG-026 | Open: the landscape of a giant shows no buildings |
+| IMG-027 | Open: these worlds still have a change of day and night |
+| IMG-028 | Open: the planet in the sky has no phase |
 | UIX-001 | `pages/pages::game_pages_open_after_signing_in` |
 | UIX-002 | By hand: loading, empty and error states were read; `site/pages/ads::a_slow_or_broken_gateway_leaves_a_page_without_ads` proves them for ads |
 | UIX-003 | `crates/app-web-frontend/tests/client/view.test.mjs` (part: forms) |

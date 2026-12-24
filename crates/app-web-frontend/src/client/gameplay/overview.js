@@ -31,6 +31,7 @@
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
+      homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
       $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
       const claim = $('#claim-dock', root);
       claim?.addEventListener('click', () => withButtonLock(claim, async () => {
@@ -61,13 +62,12 @@
   }
 
   function planetHero(planet, moon) {
-    const banner = pictures.html(planet, 'bannerUrl', { alt: t('gameplay.overview.picture', { name: planet.name }), width: 1280, height: 480, wide: 'bannerLargeUrl', className: 'planet-banner', sizes: '(min-width: 900px) calc(100vw - 18rem), 100vw' });
     const facts = [
       ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) })],
       ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) })],
       ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]
     ];
-    return `<section class="planet-hero" aria-labelledby="planet-title">${banner}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div></section>`;
+    return `<section class="planet-hero" aria-labelledby="planet-title">${homeworld.html()}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div></section>`;
   }
 
   function workList(builds, research, units) {

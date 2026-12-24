@@ -3,7 +3,7 @@
 //! A moon of someone else is not found. What everyone may see is what the map
 //! shows. A moon is attacked with the fleet mission "destroy" only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query};
@@ -14,7 +14,7 @@ use axum::{Extension, Json, Router};
 use game_economy::{Building, Requirement, UnitClass};
 use platform_db::{
     buildable_on_moon, moon_buildings, rules_display_name, Database, GameplayCompletionKind,
-    MoonActionError, MoonBuildingRefusal, MoonOrderContext, MoonRow, OrderPlace,
+    HomeDebris, MoonActionError, MoonBuildingRefusal, MoonOrderContext, MoonRow, OrderPlace,
     PHALANX_TIME_ERROR_SECONDS,
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use super::gameplay::{
     CatalogError, GatewayGameplayError,
 };
 use super::planet_images::{moon_development, OwnPictures, Pictures, PublicPictures, Subject};
+use super::planets::DebrisPayload;
 use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
@@ -55,6 +56,8 @@ struct MoonPayload {
     buildings: BTreeMap<String, i32>,
     ships: BTreeMap<String, i64>,
     defences: BTreeMap<String, i64>,
+    /// Around the moon and its planet. `null` without any.
+    debris: Option<DebrisPayload>,
     has_jump_gate: bool,
     /// Missing without the building.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -426,11 +429,28 @@ async fn list_moons(
     };
     match database.moons_for_user(&user.user_id).await {
         Ok(moons) => {
-            let pictures = Pictures::new(&accounts, &Some(database));
-            success(moon_payloads(&pictures, moons).await)
+            answer_moons(&accounts, database, &user.user_id, moons, |moons| {
+                success(moons)
+            })
+            .await
         }
         Err(_) => unavailable(),
     }
+}
+
+/// With the debris around them, which is that of their planets.
+async fn answer_moons(
+    accounts: &AccountRepository,
+    database: Database,
+    user_id: &str,
+    moons: Vec<MoonRow>,
+    answer: impl FnOnce(Vec<MoonPayload>) -> Response,
+) -> Response {
+    let Ok(debris) = database.debris_at_planets_of(user_id).await else {
+        return unavailable();
+    };
+    let pictures = Pictures::new(accounts, &Some(database));
+    answer(moon_payloads(&pictures, moons, &debris).await)
 }
 
 async fn own_moon(
@@ -444,8 +464,14 @@ async fn own_moon(
     };
     match load_moon(&database, &user.user_id, &moon_id).await {
         Ok(moon) => {
-            let pictures = Pictures::new(&accounts, &Some(database));
-            success(moon_payloads(&pictures, vec![moon]).await.pop())
+            answer_moons(
+                &accounts,
+                database,
+                &user.user_id,
+                vec![moon],
+                |mut moons| success(moons.pop()),
+            )
+            .await
         }
         Err(response) => response,
     }
@@ -468,8 +494,14 @@ async fn moon_of_planet(
         .await
     {
         Ok(Some(moon)) => {
-            let pictures = Pictures::new(&accounts, &Some(database));
-            success(moon_payloads(&pictures, vec![moon]).await.pop())
+            answer_moons(
+                &accounts,
+                database,
+                &user.user_id,
+                vec![moon],
+                |mut moons| success(moons.pop()),
+            )
+            .await
         }
         Ok(None) => not_found(NO_MOON),
         Err(_) => unavailable(),
@@ -971,7 +1003,11 @@ fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrde
     }
 }
 
-async fn moon_payloads(pictures: &Pictures, moons: Vec<MoonRow>) -> Vec<MoonPayload> {
+async fn moon_payloads(
+    pictures: &Pictures,
+    moons: Vec<MoonRow>,
+    debris: &HashMap<i32, HomeDebris>,
+) -> Vec<MoonPayload> {
     let places = moons
         .iter()
         .map(|moon| {
@@ -985,11 +1021,18 @@ async fn moon_payloads(pictures: &Pictures, moons: Vec<MoonRow>) -> Vec<MoonPayl
     moons
         .into_iter()
         .zip(pictures)
-        .map(|(moon, pictures)| moon_payload(moon, pictures))
+        .map(|(moon, pictures)| {
+            let here = debris.get(&moon.planet_id).map(DebrisPayload::from);
+            moon_payload(moon, pictures, here)
+        })
         .collect()
 }
 
-fn moon_payload(moon: MoonRow, pictures: OwnPictures) -> MoonPayload {
+fn moon_payload(
+    moon: MoonRow,
+    pictures: OwnPictures,
+    debris: Option<DebrisPayload>,
+) -> MoonPayload {
     let has_jump_gate = moon.jump_ready_in_seconds.is_some();
     MoonPayload {
         id: moon.id,
@@ -1008,6 +1051,7 @@ fn moon_payload(moon: MoonRow, pictures: OwnPictures) -> MoonPayload {
         buildings: api_keys(moon.buildings),
         ships: api_keys(moon.ships),
         defences: api_keys(moon.defences),
+        debris,
         has_jump_gate,
         phalanx_ready_in_seconds: moon.scan_ready_in_seconds,
         jump_gate_ready_in_seconds: moon.jump_ready_in_seconds,

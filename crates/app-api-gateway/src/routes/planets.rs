@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
@@ -8,7 +8,7 @@ use game_economy::Building;
 use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
-    GameplayQueueRow, OrderPlace,
+    GameplayQueueRow, HomeDebris, OrderPlace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,9 +54,30 @@ struct PlanetPayload {
     diameter: i32,
     /// What stands on the planet, without its moon. For the owner only: others
     /// learn it by espionage.
+    buildings: BTreeMap<String, i32>,
     ships: BTreeMap<String, i64>,
     defences: BTreeMap<String, i64>,
     missiles: BTreeMap<String, i64>,
+    /// Around the planet and its moon. `null` without any.
+    debris: Option<DebrisPayload>,
+}
+
+/// As the galaxy shows it to everybody.
+#[derive(Debug, Serialize, Clone, Copy)]
+pub(super) struct DebrisPayload {
+    metal: i64,
+    crystal: i64,
+    deuterium: i64,
+}
+
+impl From<&HomeDebris> for DebrisPayload {
+    fn from(debris: &HomeDebris) -> Self {
+        Self {
+            metal: debris.metal,
+            crystal: debris.crystal,
+            deuterium: debris.deuterium,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -287,8 +308,12 @@ async fn list_planets_handler(
     };
     match database.gameplay_planets_for_user(&user.user_id).await {
         Ok(planets) => {
+            // After the production is settled, and in no transaction with it.
+            let Ok(debris) = database.debris_at_planets_of(&user.user_id).await else {
+                return repository_unavailable();
+            };
             let pictures = Pictures::new(&accounts, &Some(database));
-            success(planet_payloads(&pictures, planets).await)
+            success(planet_payloads(&pictures, planets, &debris).await)
         }
         Err(_) => repository_unavailable(),
     }
@@ -308,8 +333,15 @@ async fn get_planet_handler(
         .await
     {
         Ok(Some(planet)) => {
+            let Ok(debris) = database.debris_at_planets_of(&user.user_id).await else {
+                return repository_unavailable();
+            };
             let pictures = Pictures::new(&accounts, &Some(database));
-            success(planet_payloads(&pictures, vec![planet]).await.pop())
+            success(
+                planet_payloads(&pictures, vec![planet], &debris)
+                    .await
+                    .pop(),
+            )
         }
         Ok(None) => not_found("Planet not found"),
         Err(_) => repository_unavailable(),
@@ -644,6 +676,7 @@ fn api_unit_keys(units: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
 async fn planet_payloads(
     pictures: &Pictures,
     planets: Vec<GameplayPlanetRow>,
+    debris: &HashMap<i32, HomeDebris>,
 ) -> Vec<PlanetPayload> {
     let places = planets
         .iter()
@@ -658,11 +691,19 @@ async fn planet_payloads(
     planets
         .into_iter()
         .zip(pictures)
-        .map(|(planet, pictures)| planet_payload(planet, pictures))
+        .map(|(planet, pictures)| {
+            let here = planet.id.parse().ok().and_then(|id: i32| debris.get(&id));
+            let here = here.map(DebrisPayload::from);
+            planet_payload(planet, pictures, here)
+        })
         .collect()
 }
 
-fn planet_payload(planet: GameplayPlanetRow, pictures: OwnPictures) -> PlanetPayload {
+fn planet_payload(
+    planet: GameplayPlanetRow,
+    pictures: OwnPictures,
+    debris: Option<DebrisPayload>,
+) -> PlanetPayload {
     let (fields_used, fields_max) = (planet.used_fields(), planet.total_fields());
     PlanetPayload {
         id: planet.id,
@@ -682,9 +723,16 @@ fn planet_payload(planet: GameplayPlanetRow, pictures: OwnPictures) -> PlanetPay
         temperature_min: planet.temperature_min,
         temperature_max: planet.temperature,
         diameter: planet.diameter,
+        buildings: planet
+            .buildings
+            .iter()
+            .filter(|(_, level)| **level > 0)
+            .map(|(key, level)| (camel_case(key), *level))
+            .collect(),
         ships: api_unit_keys(planet.ships),
         defences: api_unit_keys(planet.defences),
         missiles: api_unit_keys(planet.missiles),
+        debris,
     }
 }
 

@@ -15,13 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use game_planet_visuals::{
-    known_archetype, known_body, GlobePhase, PictureKind, PictureSpec, RenderExecutionMode,
-    GLOBE_RENDERER_VERSION,
+    known_archetype, known_body, render_cloud_strip, GlobePhase, PictureKind, PictureSpec,
+    RenderExecutionMode, RenderSize, GLOBE_RENDERER_VERSION,
 };
 use platform_db::{ClaimedPicture, Database, PictureKey, PICTURE_CLAIM_SECONDS};
 use tokio::sync::watch;
 
 pub use encode::to_webp;
+use encode::to_webp_with_other_bytes;
 pub use status::status_router;
 
 pub const SERVICE_NAME: &str = "app-planet-worker";
@@ -271,11 +272,14 @@ pub fn write_base_set(directory: &Path) -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!(error))?
         .threads;
     for (family, archetype, seed) in BASE_PLANETS {
-        for kind in [
-            PictureKind::Globe128,
-            PictureKind::Globe512,
-            PictureKind::Orbit1280,
-            PictureKind::Surface1280,
+        for (kind, phase) in [
+            (PictureKind::Globe128, GlobePhase::Day),
+            (PictureKind::Globe512, GlobePhase::Day),
+            (PictureKind::Globe512, GlobePhase::Night),
+            (PictureKind::Orbit1280, GlobePhase::Day),
+            (PictureKind::Orbit1280, GlobePhase::Night),
+            (PictureKind::Surface1280, GlobePhase::Day),
+            (PictureKind::Surface1280, GlobePhase::Night),
         ] {
             let spec = PictureSpec {
                 kind,
@@ -283,21 +287,48 @@ pub fn write_base_set(directory: &Path) -> anyhow::Result<()> {
                     .ok_or_else(|| anyhow::anyhow!("unknown archetype {archetype}"))?,
                 parent: None,
                 seed,
-                phase: GlobePhase::Day,
+                phase,
                 development: 0,
             };
+            let night = if phase == GlobePhase::Night {
+                "-night"
+            } else {
+                ""
+            };
             anyhow::ensure!(spec.family().key() == family, "{archetype} is not {family}");
-            let webp = to_webp(&spec.draw(RenderExecutionMode::MultiThreaded { threads }))
-                .map_err(|error| anyhow::anyhow!(error))?;
-            std::fs::write(
-                directory.join(format!("{family}-{}.webp", kind.key())),
-                webp,
-            )?;
+            let name = format!("{family}-{}{night}.webp", kind.key());
+            let pack = if PACKED_OTHERWISE.contains(&name.as_str()) {
+                to_webp_with_other_bytes
+            } else {
+                to_webp
+            };
+            let image = spec.draw(RenderExecutionMode::MultiThreaded { threads });
+            let webp = pack(&image).map_err(|error| anyhow::anyhow!(error))?;
+            std::fs::write(directory.join(name), webp)?;
         }
         println!("{family}");
     }
     Ok(())
 }
+
+/// Draws the strip of cloud that the player site lets drift over landscapes,
+/// `clouds.webp` in its `static/art` directory.
+pub fn write_layer_set(directory: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(directory)?;
+    let size = RenderSize {
+        width: 1024,
+        height: 192,
+    };
+    // Soft shapes keep nothing of a finer quality.
+    let webp = encode::to_small_webp(&render_cloud_strip(size, 36))
+        .map_err(|error| anyhow::anyhow!(error))?;
+    std::fs::write(directory.join("clouds.webp"), webp)?;
+    Ok(())
+}
+
+/// `scripts/deploy/check-public.sh` reads every file. In these the packed bytes
+/// happened to look like something it searches for.
+const PACKED_OTHERWISE: [&str; 1] = ["gas-giant-globe-512-night.webp"];
 
 /// A typical planet of each family. Real planets have seeds below 2^52, so
 /// none of them looks exactly like one of these.

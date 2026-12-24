@@ -1,4 +1,4 @@
-//! The sky over a landscape: scattered light, clouds, stars, moons and rings.
+//! The sky over a landscape: scattered light, clouds, stars and rings.
 
 use crate::globe::atmosphere::{exp3, mul3, AtmosphereModel};
 use crate::globe::det::Det;
@@ -6,7 +6,6 @@ use crate::globe::noise::{exp_fast, fbm, hash_cell, hash_unit3, noise, ridged, L
 use crate::globe::rings::Rings;
 use crate::globe::{parallel_rows, SUN};
 use crate::math::{clamp01, smoothstep, Vec3};
-use image::RgbaImage;
 use std::f32::consts::{PI, TAU};
 
 /// Irradiance of the sun, matched to the light the globe is drawn with.
@@ -113,14 +112,6 @@ pub(super) struct Weather {
     pub(super) colour: Vec3,
 }
 
-/// A planet or moon in the sky.
-pub(super) struct Body {
-    pub(super) picture: RgbaImage,
-    pub(super) centre: Vec3,
-    /// Tangent of the angle covered by half the picture.
-    pub(super) reach: f32,
-}
-
 pub(super) struct RingArch {
     pub(super) rings: Rings,
     pub(super) axis: Vec3,
@@ -133,11 +124,13 @@ pub(super) struct Sky {
     /// 1 by day; the moonlit night uses a fraction.
     pub(super) strength: f32,
     pub(super) weather: Weather,
-    pub(super) bodies: Vec<Body>,
     pub(super) arch: Option<RingArch>,
     pub(super) seed: u32,
     /// Direct sunlight at the ground.
     pub(super) sunlight: Vec3,
+    /// The sun as water, ice and glass mirror it. None at night: a glint
+    /// would tell of a moon, and whether there is one is up to the game.
+    pub(super) glint: Vec3,
     /// Light from the whole upper sky on level ground.
     pub(super) ambient: Vec3,
     /// Colour of the sun, or of moonlight as the eye sees it.
@@ -154,7 +147,6 @@ impl Sky {
         sun: Vec3,
         strength: f32,
         weather: Weather,
-        bodies: Vec<Body>,
         arch: Option<RingArch>,
         seed: u32,
         threads: usize,
@@ -164,10 +156,10 @@ impl Sky {
             sun,
             strength,
             weather,
-            bodies,
             arch,
             seed,
             sunlight: Vec3::splat(SUN * strength),
+            glint: Vec3::ZERO,
             tint: if strength < 0.5 {
                 Vec3::new(0.74, 0.90, 1.25)
             } else {
@@ -194,6 +186,9 @@ impl Sky {
             sky.table = table;
         }
         sky.sunlight = mul3(sky.sunlight, sky.tint);
+        if !sky.night {
+            sky.glint = sky.sunlight;
+        }
         let mut total = Vec3::ZERO;
         let mut weights = 0.0;
         for lift in 1..8 {
@@ -282,19 +277,25 @@ impl Sky {
             .lerp(at(li + 1, ti).lerp(at(li + 1, ti + 1), tf), lf)
     }
 
-    /// Everything seen in direction `d`; `pixel` is the size of a pixel in
-    /// radians.
-    pub(super) fn view(&self, d: Vec3, pixel: f32, jitter: f32) -> Vec3 {
-        let (cloud, cover) = self.clouds(d, pixel, jitter);
-        self.behind_clouds(d, pixel) * (1.0 - cover) + cloud
+    /// The sky as water mirrors it, blurred by its waves: over three pixels, so
+    /// a star has a ninth of its light at each of them.
+    pub(super) fn mirrored(&self, d: Vec3, pixel: f32) -> Vec3 {
+        let pixel = pixel * 3.0;
+        let (cloud, cover) = self.clouds(d, pixel, 0.5);
+        self.clear(d, pixel, 1.0 / 9.0) * (1.0 - cover) + cloud
     }
 
-    /// The clear sky with sun, stars, rings and moons.
+    /// The clear sky with sun, stars and rings in direction `d`; `pixel` is the
+    /// size of a pixel in radians.
     pub(super) fn behind_clouds(&self, d: Vec3, pixel: f32) -> Vec3 {
+        self.clear(d, pixel, 1.0)
+    }
+
+    fn clear(&self, d: Vec3, pixel: f32, stars: f32) -> Vec3 {
         let above = Vec3::new(d.x, d.y.max(0.0), d.z);
         let mut far = Vec3::ZERO;
         if self.stars > 0.01 {
-            far += self.starlight(d, pixel) * self.stars;
+            far += self.starlight(d, pixel) * (self.stars * stars);
         }
         let toward = d.dot(self.sun);
         if !self.night {
@@ -307,12 +308,6 @@ impl Sky {
         if let Some(arch) = &self.arch {
             let (colour, opacity) = arch.seen(d, self.sun, pixel);
             far = far * (1.0 - opacity) + colour * (opacity * arch.light);
-        }
-        for body in &self.bodies {
-            if let Some((colour, opacity)) = body.seen(d) {
-                far = far * (1.0 - opacity)
-                    + colour * (opacity * if self.night { 0.8 } else { 1.25 });
-            }
         }
         let light = self.glow(above);
         if self.air.is_visible() {
@@ -516,47 +511,6 @@ impl RingArch {
         };
         let colour = self.rings.tint(tint) * (SUN * 0.42 * shadow + 0.01);
         (colour, matter * 0.92)
-    }
-}
-
-impl Body {
-    fn seen(&self, d: Vec3) -> Option<(Vec3, f32)> {
-        let depth = d.dot(self.centre);
-        if depth <= 0.2 {
-            return None;
-        }
-        let right = Vec3::Y.cross(self.centre).normalize();
-        let up = self.centre.cross(right);
-        let scale = 0.5 / (self.reach * depth);
-        let u = 0.5 + d.dot(right) * scale;
-        let v = 0.5 - d.dot(up) * scale;
-        let side = self.picture.width() as f32;
-        let (x, y) = (u * side - 0.5, v * side - 0.5);
-        if x < 0.0 || y < 0.0 || x >= side - 1.0 || y >= side - 1.0 {
-            return None;
-        }
-        let (ix, iy) = (x as u32, y as u32);
-        let (tx, ty) = (x - ix as f32, y - iy as f32);
-        let mut sum = [0.0_f32; 4];
-        for (dx, dy, weight) in [
-            (0, 0, (1.0 - tx) * (1.0 - ty)),
-            (1, 0, tx * (1.0 - ty)),
-            (0, 1, (1.0 - tx) * ty),
-            (1, 1, tx * ty),
-        ] {
-            let pixel = self.picture.get_pixel(ix + dx, iy + dy);
-            let alpha = f32::from(pixel[3]) / 255.0 * weight;
-            for channel in 0..3 {
-                let value = f32::from(pixel[channel]) / 255.0;
-                sum[channel] += value * value * alpha;
-            }
-            sum[3] += alpha;
-        }
-        if sum[3] <= 0.0 {
-            return None;
-        }
-        let colour = Vec3::new(sum[0], sum[1], sum[2]) * (1.0 / sum[3]);
-        Some((colour, sum[3]))
     }
 }
 

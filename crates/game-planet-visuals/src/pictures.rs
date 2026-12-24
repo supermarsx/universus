@@ -6,11 +6,10 @@
 
 use image::RgbaImage;
 
-use crate::vista::{orbital_view_beside, surface_view_beside};
 use crate::{
-    known_planet_archetype_keys, render_globe, GlobeFamily, GlobePhase, GlobeScene,
-    PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderOptions, RenderSize,
-    SurfaceScene, MAX_DEVELOPMENT,
+    known_planet_archetype_keys, render_globe, render_orbital_view, render_surface_view,
+    GlobeFamily, GlobePhase, GlobeScene, OrbitScene, PlanetVisualProfile, ProfileSeedInput,
+    RenderExecutionMode, RenderOptions, RenderSize, SurfaceScene, MAX_DEVELOPMENT,
 };
 
 const CATALOG_PREFIX: &str = "catalog.archetype.";
@@ -89,8 +88,9 @@ pub struct PictureSpec {
     pub kind: PictureKind,
     /// Key without the prefix `catalog.archetype.`.
     pub archetype: &'static str,
-    /// Of a moon: the archetype of its planet, which the wide views show beside
-    /// it. Without it some planet is there.
+    /// Of a moon: the archetype of its planet. Up to version 35 the wide views
+    /// showed such a planet; now the page lays the picture of the real one over
+    /// them. It stays in the key, so that earlier pictures are still found.
     pub parent: Option<&'static str>,
     pub seed: u64,
     pub phase: GlobePhase,
@@ -146,6 +146,7 @@ impl PictureSpec {
     pub fn draw(&self, mode: RenderExecutionMode) -> RgbaImage {
         let (profile, size) = (self.profile(), self.kind.size());
         let development = self.development.min(MAX_DEVELOPMENT);
+        let night = self.phase == GlobePhase::Night;
         match self.kind {
             PictureKind::Globe64
             | PictureKind::Globe128
@@ -162,18 +163,13 @@ impl PictureSpec {
                 mode,
             ),
             PictureKind::Orbit1280 | PictureKind::Orbit1920 => {
-                orbital_view_beside(&profile, self.parent, size, development, mode)
+                let scene = OrbitScene { night, development };
+                render_orbital_view(&profile, size, scene, mode)
             }
-            PictureKind::Surface1280 | PictureKind::Surface1920 => surface_view_beside(
-                &profile,
-                self.parent,
-                size,
-                SurfaceScene {
-                    night: self.phase == GlobePhase::Night,
-                    development,
-                },
-                mode,
-            ),
+            PictureKind::Surface1280 | PictureKind::Surface1920 => {
+                let scene = SurfaceScene { night, development };
+                render_surface_view(&profile, size, scene, mode)
+            }
         }
     }
 }
@@ -253,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn the_planet_beside_a_moon_is_its_own() {
+    fn no_planet_is_invented_beside_a_moon() {
         let spec = |kind, parent| PictureSpec {
             kind,
             archetype: "exomoon",
@@ -263,12 +259,9 @@ mod tests {
             development: 0,
         };
         for kind in [PictureKind::Orbit1280, PictureKind::Surface1280] {
-            let [ocean, lava, again] = ["ocean", "lava-magma", "ocean"]
-                .map(|planet| spec(kind, Some(planet)).draw(RenderExecutionMode::Automatic));
-            assert!(ocean == again && ocean != lava, "{}", kind.key());
-            // The moon itself stays: only a small part of the picture differs.
-            let same = ocean.pixels().zip(lava.pixels()).filter(|(a, b)| a == b);
-            assert!(same.count() * 10 > ocean.pixels().count() * 8);
+            let [ocean, lava, none] = [Some("ocean"), Some("lava-magma"), None]
+                .map(|planet| spec(kind, planet).draw(RenderExecutionMode::Automatic));
+            assert!(ocean == lava && ocean == none, "{}", kind.key());
         }
         for parent in [None, Some("ocean")] {
             let body = spec(PictureKind::Orbit1280, parent).body();

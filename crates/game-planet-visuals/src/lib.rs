@@ -19,6 +19,7 @@ mod options;
 mod outputs;
 mod physics;
 mod pictures;
+mod scenery;
 mod tiles;
 mod vista;
 
@@ -30,6 +31,7 @@ pub use physics::*;
 pub use pictures::{
     known_archetype, known_body, moon_archetype, PictureKind, PictureSpec, MOON_ARCHETYPES,
 };
+pub use scenery::{DayCycle, Scenery};
 use tiles::*;
 
 pub use globe::{
@@ -37,7 +39,10 @@ pub use globe::{
     MAX_DEVELOPMENT,
 };
 
-pub use vista::{render_orbital_view, render_surface_layer, render_surface_view, SurfaceScene};
+pub use vista::{
+    orbital_disc, render_cloud_strip, render_orbital_view, render_surface_layer,
+    render_surface_view, surface_sun_is_right, OrbitScene, OrbitalDisc, SurfaceScene,
+};
 
 pub use backend::{
     BackendCapabilities, ConfiguredRenderBackend, CpuBackend, RenderBackend,

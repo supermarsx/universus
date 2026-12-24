@@ -32,11 +32,9 @@ a.compact { min-height: 2rem; padding: .25rem .65rem; font-size: var(--text-s); 
 a.compact .icon { width: 1.05rem; height: 1.05rem; }
 
 /* The chosen colony, as it looks from its orbit. */
-.planet-hero { position: relative; overflow: hidden; display: grid; min-height: clamp(13rem, 24vw, 19rem); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--deck); }
-.planet-hero > * { grid-area: 1 / 1; min-width: 0; }
-.planet-banner { width: 100%; height: 100%; max-height: 19rem; object-fit: cover; display: block; }
+.planet-hero { overflow: hidden; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--deck); }
 .asset-missing { visibility: hidden; }
-.hero-overlay { z-index: 1; align-self: end; display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3) var(--space-5); padding: 4.5rem var(--pad) var(--pad); background: linear-gradient(transparent, var(--void)); }
+.hero-overlay { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3) var(--space-5); padding: 0 var(--pad) var(--pad); }
 .hero-overlay h2 { font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 560; }
 .hero-moon { display: inline-flex; align-items: center; gap: .3rem; margin-inline-start: var(--space-3); vertical-align: bottom; }
 .hero-moon .icon { width: 1rem; height: 1rem; }
