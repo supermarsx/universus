@@ -325,8 +325,10 @@
       });
       clock.heard(response.headers.get('date'), asked);
       const known = siteVersion;
-      siteVersion = response.headers.get('x-site-version') || siteVersion;
-      if (known && siteVersion !== known) document.dispatchEvent(new Event('universus:version'));
+      // Versions before this header do not name themselves: the server may go
+      // back to one. A refusal without it can come from something in between.
+      siteVersion = response.headers.get('x-site-version') || (response.ok && known ? 'unnamed' : known);
+      if (known && siteVersion !== known && siteVersion !== meta('site-version')) document.dispatchEvent(new Event('universus:version'));
       const isJson = (response.headers.get('content-type') || '').includes('application/json');
       const text = isJson ? await response.text() : '';
       const payload = isJson ? JSON.parse(text) : null;
