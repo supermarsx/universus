@@ -152,9 +152,17 @@ async fn every_address_answers_first_with_a_stand_in_and_then_with_the_picture()
     let planet_id = planets[0]["id"].as_str().unwrap().to_string();
     let moons = data(&app, "/api/moons", &ada).await;
     let galaxy = data(&app, "/api/galaxy/1/1", &ada).await;
-    // Five sizes of the globe, its night, and six banners (IMG-003).
-    assert_eq!(addresses(&planets).len(), 11);
-    assert_eq!(addresses(&moons).len(), 11);
+    // Five sizes of the globe, its night, and eight banners (IMG-003).
+    assert_eq!(addresses(&planets).len(), 14);
+    assert_eq!(addresses(&moons).len(), 14);
+    // The hour and the scenery are for the owner's own pictures only.
+    for own in [&planets[0], &moons[0]] {
+        assert!(own["day"]["lengthSeconds"].as_u64().unwrap() >= 3 * 3600);
+        assert!(own["scenery"]["discRadius"].is_number());
+    }
+    for word in ["lengthSeconds", "scenery", "buildings", "bannerUrl"] {
+        assert!(!galaxy.to_string().contains(word), "{word}");
+    }
     for size in [64, 256, 1024] {
         assert!(planets[0][format!("globe{size}Url")].is_string(), "{size}");
     }
@@ -195,7 +203,7 @@ async fn every_address_answers_first_with_a_stand_in_and_then_with_the_picture()
         assert_eq!(picture.header("cache-control"), "no-store");
         assert_eq!(&picture.bytes[8..12], b"WEBP");
     }
-    assert_eq!(planets[0]["picturesPending"].as_array().unwrap().len(), 11);
+    assert_eq!(planets[0]["picturesPending"].as_array().unwrap().len(), 14);
     let ordered = count(&client, "TRUE").await;
     assert_eq!(ordered, all.len() as i64, "each picture is ordered once");
 
@@ -479,6 +487,35 @@ async fn the_latest_look_goes_first_and_the_queue_has_an_end() {
         count(&client, "seed = 9 AND renderer_version <> 1").await,
         0
     );
+}
+
+/// Before version 36 the engine drew moons of its own beside a planet. Such a
+/// picture must not stand in for the new one (IMG-018); a globe may.
+#[tokio::test]
+async fn a_wide_picture_with_invented_moons_never_stands_in() {
+    let db = TestDatabase::create().await;
+    let (client, database) = (db.client().await, db.database());
+    for (image, shown) in [
+        ("globe-128", true),
+        ("orbit-1280", false),
+        ("surface-1920", false),
+    ] {
+        client
+            .execute(
+                "INSERT INTO planet_images (renderer_version, image, archetype, seed, phase,
+                     development, priority, content, drawn_at, used_at)
+                 VALUES (35, $1, 'mercury-like', 1, 'day', 0, 0, '\\xab', now(), now())",
+                &[&image],
+            )
+            .await
+            .unwrap();
+        let wanted = PictureKey {
+            image: image.to_string(),
+            ..key(1)
+        };
+        let found = database.planet_picture(&wanted).await.unwrap();
+        assert_eq!(found.is_some(), shown, "{image}");
+    }
 }
 
 #[tokio::test]

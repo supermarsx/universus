@@ -1,0 +1,224 @@
+// The living picture of a planet or moon: its hour (IMG-017), what stands in it
+// (IMG-018, IMG-020) and which pictures it uses (IMG-021). Run by
+// tests/client.rs, or with `node --test tests/client/`.
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const texts = Object.assign({}, ...['gameplay', 'shell'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+
+/** The scripts with a page around them. `now` is the clock of the server in ms. */
+function page({ now = 0, kept = {} } = {}) {
+  const clock = { now, timers: [] };
+  const t = (key, values = {}) => {
+    assert.ok(key in texts, key);
+    const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
+    return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+  };
+  const known = {
+    document: { addEventListener: () => {}, visibilityState: 'visible' },
+    window: {
+      sessionStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; } },
+      setTimeout: (run, wait) => { clock.timers.push({ run, wait }); return clock.timers.length; },
+      clearTimeout: () => {}
+    },
+    navigator: {}, t, texts, language: 'en-US', meta: () => '', serverNow: () => clock.now,
+    numeric: (value) => Number(value) || 0, escapeHtml: String, pretty: String, formatNumber: String,
+    icon: (name) => `<i ${name}></i>`, resourceName: (name) => name
+  };
+  const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
+  const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
+    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+  return { ...parts, clock, kept };
+}
+
+const HOUR = 3600;
+const world = { id: 7, name: 'Terra', galaxy: 1, system: 2, position: 3, day: { lengthSeconds: 4 * HOUR, offsetSeconds: 0 } };
+const names = (things) => things.map(({ name }) => name);
+
+test('the hour follows from the clock of the server, the same on every device', () => {
+  const at = (hours) => page({ now: hours * HOUR * 1000 }).daytime.at(world);
+  assert.equal(at(0.1).part, 'dawn');
+  assert.equal(at(1).part, 'day');
+  assert.equal(at(1).night, 0);
+  assert.equal(at(2.1).part, 'dusk');
+  assert.equal(at(3).part, 'night');
+  assert.equal(at(3).night, 1);
+  assert.deepEqual(at(3), at(3));
+  assert.equal(at(5).part, 'day', 'the next day');
+  assert.equal(at(1).changesAt, 2 * HOUR * 1000);
+});
+
+test('dusk and dawn are soft: no step in the light of the whole day', () => {
+  let last = page({ now: 0 }).daytime.at(world).night;
+  assert.equal(last, 1);
+  const { daytime, clock } = page();
+  for (let second = 0; second <= 4 * HOUR; second += 10) {
+    clock.now = second * 1000;
+    const { night } = daytime.at(world);
+    assert.ok(Math.abs(night - last) < 0.03, `${second}: ${last} to ${night}`);
+    last = night;
+  }
+});
+
+test('a choice by hand holds for all places and is told to those who watch', () => {
+  const { daytime, kept, clock } = page({ now: HOUR * 1000 });
+  const heard = [];
+  const end = daytime.watch(world, (state) => heard.push(state.part));
+  daytime.choose('night');
+  assert.deepEqual(daytime.at(world), { part: 'night', night: 1, changesAt: null, byHand: true });
+  assert.equal(daytime.look({}), 'night');
+  assert.equal(page({ kept }).daytime.choice(), 'night', 'after a reload');
+  daytime.choose('nonsense');
+  assert.equal(daytime.choice(), 'night');
+  daytime.choose('auto');
+  assert.deepEqual(heard, ['night', 'day']);
+  // The timer of the next change tells as well.
+  clock.now = 3 * HOUR * 1000;
+  clock.timers.at(-1).run();
+  assert.deepEqual(heard, ['night', 'day', 'night']);
+  end();
+  daytime.choose('day');
+  assert.equal(heard.length, 3);
+});
+
+test('a place without a day is in daylight', () => {
+  const { daytime } = page();
+  assert.equal(daytime.look(null), 'day');
+  assert.equal(daytime.look({ day: { lengthSeconds: 0 } }), 'day');
+});
+
+const empty = { at: world, kind: 'planet', moon: null, fleets: [], attacks: [], builds: [], units: [] };
+
+test('an empty planet has nothing in its picture', () => {
+  const { thingsInPicture } = page();
+  assert.deepEqual(thingsInPicture(empty, 0), []);
+  const nothing = { ...world, ships: { cruiser: 0, solarSatellite: 0 }, defences: { rocketLauncher: 0 }, missiles: {}, debris: null };
+  assert.deepEqual(thingsInPicture({ ...empty, at: nothing }, 0), []);
+  assert.deepEqual(thingsInPicture({ ...empty, at: { ...world, debris: { metal: 0, crystal: 0, deuterium: 0 } } }, 0), []);
+});
+
+test('whatever is there in a noticeable amount is in the picture, and leads to its page', () => {
+  const { thingsInPicture } = page();
+  const full = {
+    ...empty,
+    at: { ...world, ships: { cruiser: 3, solarSatellite: 12 }, defences: { rocketLauncher: 20 }, missiles: { interplanetaryMissile: 2 }, debris: { metal: 9000, crystal: 4000, deuterium: 0 } },
+    moon: { id: 9, name: 'Luna' },
+    builds: [{ status: 'queued', buildingType: 'metal_mine', levelTarget: 4 }],
+    units: [{ status: 'queued', shipType: 'cruiser', count: 5 }]
+  };
+  const things = thingsInPicture(full, 0);
+  assert.deepEqual(names(things), ['moon', 'debris', 'satellites', 'ships', 'building', 'yard', 'defences', 'missiles']);
+  const path = Object.fromEntries(things.map((thing) => [thing.name, thing.path]));
+  assert.equal(path.moon, '/moons?moon=9');
+  assert.equal(path.debris, '/fleet?mission=harvest&to=1:2:3&kind=debris');
+  assert.equal(path.ships, '/fleet');
+  const text = Object.fromEntries(things.map((thing) => [thing.name, thing.text]));
+  assert.match(text.debris, /9000 metal and 4000 crystal/);
+  assert.doesNotMatch(text.debris, /deuterium/);
+  assert.match(text.building, /Metal mine to level 4/);
+  assert.match(text.moon, /Luna/);
+  // Work that only waits is not being done.
+  const waiting = thingsInPicture({ ...empty, builds: [{ status: 'waiting', buildingType: 'metal_mine', levelTarget: 4 }] }, 0);
+  assert.deepEqual(waiting, []);
+});
+
+test('a moon shows its planet and its own buildings, never those of others', () => {
+  const { thingsInPicture } = page();
+  const moon = { id: 9, name: 'Luna', galaxy: 1, system: 2, position: 3, buildings: { lunarBase: 2, jumpGate: 1, sensorPhalanx: 0 } };
+  const things = thingsInPicture({ ...empty, at: moon, kind: 'moon', parent: world }, 0);
+  assert.deepEqual(names(things), ['parent', 'buildings']);
+  assert.deepEqual(things[1].sprites.map(({ key }) => key), ['lunar_base', 'jump_gate']);
+  assert.deepEqual(names(thingsInPicture({ ...empty, at: { ...moon, buildings: {} }, kind: 'moon', parent: null }, 0)), []);
+});
+
+test('the steps are those of the specification', () => {
+  const { SCENE_STEPS, stepOf } = page();
+  const spec = readFileSync(new URL('../../../../specification/spec-features.md', import.meta.url), 'utf8');
+  const written = Object.fromEntries([...spec.matchAll(/^\| `scene:(\w+)` \| ([^|]+) \|/gm)]
+    .map(([, name, steps]) => [name, steps.split(';').map((step) => step.trim().split(' → ').map((part) => Number(part.replaceAll(',', ''))))]));
+  assert.deepEqual(written, SCENE_STEPS);
+  for (const [name, steps] of Object.entries(SCENE_STEPS)) {
+    assert.equal(stepOf(name, steps[0][0] - 1), 0, `${name}: below the first step`);
+    steps.forEach(([from, shown], index) => {
+      assert.equal(stepOf(name, from), shown);
+      if (index) assert.equal(stepOf(name, from - 1), steps[index - 1][1]);
+      assert.ok(shown > (steps[index - 1]?.[1] ?? 0), `${name} grows`);
+    });
+  }
+});
+
+test('debris looks like what it is made of', () => {
+  const { debrisPieces } = page();
+  const count = (pieces, name) => pieces.filter((piece) => piece === name).length;
+  assert.deepEqual(debrisPieces(null), []);
+  assert.deepEqual(debrisPieces({ metal: 299, crystal: 0, deuterium: 0 }), []);
+  assert.deepEqual(debrisPieces({ metal: 300, crystal: 0, deuterium: 0 }), ['metal', 'metal', 'metal']);
+  const mixed = debrisPieces({ metal: 75000, crystal: 25000, deuterium: 0 });
+  assert.equal(mixed.length, 16);
+  assert.equal(count(mixed, 'metal'), 12);
+  assert.equal(count(mixed, 'deuterium'), 0);
+  const small = debrisPieces({ metal: 800, crystal: 100, deuterium: 100 });
+  assert.deepEqual([small.length, count(small, 'crystal'), count(small, 'deuterium')], [3, 1, 1]);
+});
+
+test('of many kinds the largest are shown, and every ship that flies has a size', () => {
+  const { unitsInPicture, SHIPS_BY_SIZE, FLYING } = page();
+  assert.deepEqual([...SHIPS_BY_SIZE].sort(), [...FLYING].sort());
+  const all = Object.fromEntries(FLYING.map((key) => [key, 1]));
+  const shown = unitsInPicture(all, SHIPS_BY_SIZE);
+  assert.equal(shown.length, 6);
+  assert.equal(shown[0].key, 'deathstar');
+});
+
+test('fleets are in the picture only while they are near', () => {
+  const { fleetsInPicture } = page();
+  const fleet = { fleetId: 1, status: 'outbound', origin: '[1:1:1]', originKind: 'planet', destination: '[1:2:3]', targetKind: 'planet', departedAt: 0, phaseDueAt: 1000 };
+  const ways = (list, now, kind = 'planet', attacks = []) => fleetsInPicture(world, kind, list, attacks, now).map(({ way }) => way);
+  assert.deepEqual(ways([fleet], 600), []);
+  assert.deepEqual(ways([fleet], 800), ['arriving']);
+  assert.deepEqual(ways([fleet], 800, 'moon'), [], 'it flies to the planet, not to its moon');
+  assert.deepEqual(ways([fleet], 1000), []);
+  assert.deepEqual(ways([{ ...fleet, origin: '[1:2:3]', destination: '[1:9:9]' }], 100), ['leaving']);
+  assert.deepEqual(ways([{ ...fleet, origin: '[1:2:3]', destination: '[1:9:9]' }], 400), []);
+  assert.deepEqual(ways([{ ...fleet, status: 'returning', origin: '[1:2:3]', destination: '[1:9:9]' }], 900), ['arriving']);
+  assert.deepEqual(ways([{ ...fleet, status: 'holding' }], 100), ['holding']);
+  assert.deepEqual(ways([{ ...fleet, status: 'completed' }], 900), []);
+  // An enemy only as the page already tells it.
+  const attack = { at: 1000, ownTarget: true, target: { galaxy: 1, system: 2, position: 3, kind: 'planet' } };
+  assert.deepEqual(ways([], 900, 'planet', [attack]), ['hostile']);
+  assert.deepEqual(ways([], 100, 'planet', [attack]), []);
+  assert.deepEqual(ways([], 900, 'planet', [{ ...attack, ownTarget: false }]), []);
+  assert.deepEqual(ways([], 900, 'planet', [{ ...attack, missiles: true }]), []);
+});
+
+test('stars and lights are found where they are, and their number is bounded', () => {
+  const { livingPoints } = page();
+  const [width, height] = [200, 80];
+  const picture = (paint) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) data.set([...paint(x, y), 255], (y * width + x) * 4);
+    return { data, width, height };
+  };
+  const dark = livingPoints(picture(() => [8, 8, 12]), { horizon: 0.5, orbit: true });
+  assert.deepEqual([dark.lights.length, dark.glints.length, dark.embers.length], [0, 0, 0]);
+  const one = livingPoints(picture((x, y) => (x === 40 && y === 20 ? [240, 240, 240] : [8, 8, 12])), { horizon: 0.5, orbit: true });
+  assert.deepEqual(one.lights.map(({ x, y }) => [x, y]), [[0.2, 0.25]]);
+  const many = livingPoints(picture((x, y) => (x % 10 === 0 && y % 10 === 0 ? [240, 240, 240] : [8, 8, 12])), { horizon: 0.5, orbit: true });
+  assert.ok(many.lights.length > 60 && many.lights.length <= 90);
+  const lava = livingPoints(picture(() => [240, 120, 30]), { horizon: 0.5, orbit: false });
+  assert.equal(lava.embers.length, 26);
+});
+
+test('every picture the engine offers is used by a page', () => {
+  const gateway = readFileSync(new URL('../../../app-api-gateway/src/routes/planet_images.rs', import.meta.url), 'utf8');
+  const list = /\[&str; \d+\] = \[([^\]]*"globe1024Url"[^\]]*)\]/.exec(gateway);
+  assert.ok(list, 'the list of all addresses');
+  const offered = [...list[1].matchAll(/"(\w+Url)"/g)].map(([, name]) => name);
+  assert.ok(offered.length >= 14);
+  const folder = new URL('../../src/client/', import.meta.url);
+  const scripts = readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.js')).map((name) => readFileSync(new URL(name.replaceAll('\\', '/'), folder), 'utf8')).join('\n');
+  assert.deepEqual(offered.filter((name) => !new RegExp(`['"]${name}['"]`).test(scripts)), []);
+});

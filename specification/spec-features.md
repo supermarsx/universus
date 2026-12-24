@@ -242,7 +242,7 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 
 - **IMG-001** [UD5] Every planet and moon has its own rendered image from the planet engine, at a quality comparable to OGame. The art is original; no OGame image or layout is copied.
 - **IMG-002** [PLAN] Families: rocky, moon, temperate, ocean, desert, ice, gas giant, ice giant, lava, sulfur, clouded, carbon, exotic, eyeball and city. The family follows position, temperature and seed.
-- **IMG-003** [PLAN] Images: a globe at 64, 128, 256, 512 and 1,024 pixels, and two banners, seen from orbit and from the surface, of 1,280 x 480 and 1,920 x 720 pixels. Giants get a view above the clouds.
+- **IMG-003** [PLAN] Images: a globe at 64, 128, 256, 512 and 1,024 pixels, and two banners, seen from orbit and from the surface, of 1,280 x 480 and 1,920 x 720 pixels. The globe of 512 pixels and both banners exist by day and at night. Giants get a view above the clouds.
 - **IMG-004** [PLAN] Every family is judged by eye from contact sheets: each size, day, quarter and crescent light, three seeds, on dark and light backgrounds.
 - **IMG-005** [PLAN] Seven criteria are scored 1 to 5: relief strongest near the shadow line; natural coasts and borders with detail at several scales; an atmosphere that fades softly and suits the type; clouds with structure and shadow; sun glint on water only; a family recognisable at 64 pixels; variety between seeds without repetition, seams, pinched poles or bands.
 - **IMG-006** [PLAN] It passes only if no score is under 4, for any family and size. The renderer's author and the verifiers score separately. Automatic tests alone never pass this item, and the final sheets are shown to the user.
@@ -255,6 +255,27 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 - **IMG-013** [PLAN] A changed address or an unlisted size is refused with 404 and does not start a render. A page can ask for up to 40 pictures at a time. (The number is `NEW`.)
 - **IMG-014** [PLAN] With 4 threads a globe takes at most 3 s, a banner 10 s at 1,280 pixels and 15 s at 1,920. Measured: globes 0.4 and 2.4 s, from orbit 3.7 and 8.3 s, from the surface 5.5 and 11.1 s. Rendering must not slow game requests. (The numbers are `NEW`.)
 - **IMG-015** [NEW] A failed render keeps the base image, is retried and is visible in monitoring.
+- **IMG-016** [UD5] The overview shows the chosen planet, and the page of moons the chosen moon, from orbit or from its surface, as the player likes. The choice works with mouse, touch and keyboard and stays for the tab. The spoken text says which view it is and which time of day.
+- **IMG-017** [UD5] Day and night follow each other in both views. Each planet and moon has its own day of 3 to 9 hours, given by its seed and the clock of the server: the same for everybody and after a reload. Dusk and dawn take 6 % of the day each and are soft. The player can choose day or night by hand. At night the lights are those of what is built. (The numbers are `NEW`.)
+- **IMG-018** [UD5] A moon stands in the picture of its planet only if it exists, with its own globe, larger for a larger diameter. A moon shows its own planet. The engine draws no moon and no planet beside another; rings, stars, clouds and weather are nature and stay. A new moon appears and a destroyed one goes without a reload.
+- **IMG-019** [UD5] Clouds drift, stars and city lights twinkle, water glints, molten rock glows, storms light up the clouds from within for two seconds and never flash. All of it stands still with reduced motion, the calm setting or saving of data, in a hidden tab, outside the visible part, and after "Pause animation". A picture that stands still shows the same things.
+- **IMG-020** [UD5] What can be seen as an object in the picture is there in the game, and what is there in a noticeable amount can be seen. Each object is a link to its page and is named in the spoken text. It changes with the game, without a reload. An enemy fleet shows only what the list of fleets says already. Steps (from this amount → so many pieces):
+
+| Steps | From → pieces |
+| --- | --- |
+| `scene:debris` | 300 → 3; 10,000 → 8; 100,000 → 16; 1,000,000 → 28; 10,000,000 → 44 |
+| `scene:satellites` | 1 → 1; 5 → 2; 20 → 4; 100 → 7; 500 → 12 |
+| `scene:units` | 1 → 1; 10 → 2; 100 → 3; 1,000 → 4 |
+
+  Debris counts metal, crystal and deuterium together, and each resource has pieces by its share. The planet and its moon share one field. `units` holds for each kind of ship, defence and missile; of more than six kinds the six largest are shown. Seen from orbit: ships that stand there and fleets, from 300 seconds before they arrive to 300 seconds after they leave, and while they hold. Seen on the surface: the building and the ship being built now, defences, missiles, and on a moon its lunar base, phalanx and jump gate. In both: moon or planet, debris, solar satellites.
+- **IMG-021** [NEW] Every kind of picture the server offers for a planet is used by a page.
+- **IMG-022** [UD5] After a battle at a planet its picture shows smoke for 30 minutes and scorch marks for 6 hours, and the shield domes flicker for 10 seconds, softly and less than three times a second. It follows from the newest battle report the player may read, and is gone when that report is. (The numbers are `NEW`.)
+- **IMG-023** [UD5] The place, hills and shore of a landscape follow from the planet's own fixed values. They stay the same through buildings, time of day and later improvements of the renderer.
+- **IMG-024** [UD5] Every type of planet, and moons, are worlds of their own: land form, sky and haze, clouds and weather, rocks and plants, and the light of its star, on the ground and from orbit, by day, at dusk and at night. Two planets of one type still differ. Somebody who has not seen the list can name the type from the picture.
+- **IMG-025** [UD5] A night has light of its own only from nature, such as lava, aurora, glowing sea life, lightning or stars. The only artificial light is that of what the player has built, on every type. Planets of the city type are the remains of an old, abandoned city, dark at night.
+- **IMG-026** [UD5] Gas and ice giants have no ground. All buildings of the player stand on platforms above a sea of cloud, in the same steps of construction as elsewhere. Domes, defences, ships and debris are there too. Mines have a form that suits clouds, such as intakes and skimmers; their names and rules stay.
+- **IMG-027** [UD5] A tidally locked world has no change of day and night: the settlement lies on the twilight border, the light stays, and the tooltip says why. Choosing day or night by hand still works.
+- **IMG-028** [UD5] On a moon the sky is black by day and shadows are hard. Its planet stands large in the sky, in the phase that fits the hour.
 
 ## 15. Pages and themes
 

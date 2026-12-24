@@ -103,7 +103,9 @@ impl<'a> Columns<'a> {
 }
 
 impl Database {
-    /// The picture, or the latest earlier one of the same place and view.
+    /// The picture, or the latest earlier one of the same place and view. Wide
+    /// views from before renderer version 36 are never shown again: they had
+    /// moons that do not exist in the game (IMG-018).
     pub async fn planet_picture(&self, key: &PictureKey) -> DbResult<Option<StoredPicture>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
@@ -113,6 +115,7 @@ impl Database {
                  FROM planet_images
                  WHERE seed = $1 AND archetype = $2 AND image = $3 AND phase = $4
                    AND content IS NOT NULL
+                   AND (renderer_version >= 36 OR image LIKE 'globe-%')
                  ORDER BY exact DESC, renderer_version DESC, drawn_at DESC
                  LIMIT 1",
                 &[
