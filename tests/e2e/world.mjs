@@ -314,7 +314,7 @@ function staff(world, name, page) {
     async act(action, id) {
       const button = `[data-act="${action}"]${id === undefined ? '' : `[data-id="${id}"]`}`;
       const inside = await page.has(`dialog[open] ${button}`) ? 'dialog[open]' : 'main';
-      const seen = `[...document.querySelectorAll(${quoted(`${inside} ${button}`)})].find(n=>n.getClientRects().length&&!n.disabled)`;
+      const seen = `[...document.querySelectorAll(${quoted(`${inside} ${button}`)})].find(n=>n.getClientRects().length&&!n.disabled&&n.ariaDisabled!=='true')`;
       await page.expect(`!!(${seen})`, `no button ${button}`);
       await page.js(`(${seen}.setAttribute('data-e2e',''),1)`);
       await page.click('[data-e2e]');

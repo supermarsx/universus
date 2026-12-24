@@ -8,7 +8,7 @@
       const { planet, planets } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
       const [projection, builds, research, units, fleets, moons, dock, vacation, attacks] = await Promise.all([
-        api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
+        planet.resources ?? api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
         api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks()
       ]);
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
@@ -24,6 +24,7 @@
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
             ${saved.length ? `<section class="panel" id="space-dock"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.dock.title'))}</h2><button type="button" id="claim-dock">${escapeHtml(t('gameplay.dock.claim'))}</button></div><p>${escapeHtml(t('gameplay.dock.text', { time: formatDuration(dock.expiresInSeconds) }))}</p>${unitTiles(dock.ships, '')}</section>` : ''}
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2><a href="/shipyard">${escapeHtml(t('page.shipyard'))}</a></div>${unitTiles({ ...planet.ships, ...planet.defences }, t('gameplay.overview.none_stationed'))}</section>
+            ${coloniesTable(planets)}
           </div>
           <div class="play-side">
             ${productionPanel(projection)}
@@ -55,6 +56,7 @@
       });
       const abandon = $('#abandon-open', root);
       abandon.addEventListener('click', () => withButtonLock(abandon, () => openAbandon(planet)));
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }
@@ -63,11 +65,11 @@
   function planetHero(planet, moon) {
     const banner = pictures.html(planet, 'bannerUrl', { alt: t('gameplay.overview.picture', { name: planet.name }), width: 1280, height: 480, wide: 'bannerLargeUrl', className: 'planet-banner', sizes: '(min-width: 900px) calc(100vw - 18rem), 100vw' });
     const facts = [
-      ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) })],
-      ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) })],
+      ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }), { text: t('gameplay.buildings.fields_text'), rows: [[t('tooltips.free_fields'), formatNumber(Math.max(0, numeric(planet.fieldsMax) - numeric(planet.fieldsUsed)))]] }],
+      ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) }), { text: t('tooltips.temperature') }],
       ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]
     ];
-    return `<section class="planet-hero" aria-labelledby="planet-title">${banner}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl></div></section>`;
+    return `<section class="planet-hero" aria-labelledby="planet-title">${banner}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value, about]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${tipWord(escapeHtml(value), about && tipCard({ icon: symbol, title: label, ...about }))}</dd></div>`).join('')}</dl></div></section>`;
   }
 
   function workList(builds, research, units) {
@@ -83,12 +85,13 @@
   /** Where production comes from. The amounts in stock are in the bar at the top. */
   function productionPanel(projection) {
     const { productionPerHour: rate, productionBreakdown: parts, storageCap: cap, energy, productionFactor } = projection;
-    const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${formatCompact(cap[name])}</td></tr>`;
+    const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${shortNumber(cap[name])}</td></tr>`;
     const notes = [];
     if (numeric(energy.net) < 0) notes.push(t('gameplay.production.short', { percent: Math.round(numeric(productionFactor) * 100) }));
     if (numeric(parts.fusionFuelPerHour) > 0) notes.push(t('gameplay.production.fusion', { amount: numeric(parts.fusionFuelPerHour) }));
     if (projection.onVacation) notes.push(t('gameplay.production.vacation'));
-    return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}</section>`;
+    return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}
+      <h3>${escapeHtml(t('forecast.storage'))}</h3><div class="storage-lines">${STOCKS.map((name) => storageLine(projection.planetId, name)).join('')}</div><p class="field-hint">${escapeHtml(t('forecast.current_rate'))}</p></section>`;
   }
 
   // --- Abandoning a colony ---------------------------------------------------

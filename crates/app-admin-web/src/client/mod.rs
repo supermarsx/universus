@@ -1,10 +1,10 @@
 //! The admin script, assembled from one file per area.
 //!
 //! All parts share one function scope, which the first one opens and
-//! `start.js` closes. The first two parts are those of the player site, so
-//! both sites have the same forms, tables, dialogs and messages. Where the
-//! admin site behaves differently, `session.js` declares the function again;
-//! the later declaration counts.
+//! `start.js` closes. The first four parts are those of the player site, so
+//! both sites have the same forms, tables, dialogs, messages, tooltips and menu
+//! of languages. Where the admin site behaves differently, `session.js`
+//! declares the function again; the later declaration counts.
 //!
 //! To add a script, list it in `SCRIPT` of its area's `mod.rs`. It adds its
 //! views with `registerView('name', async (root) => {...})` and calls the API
@@ -19,6 +19,8 @@ pub(crate) fn script() -> String {
     [
         include_str!("../../../app-web-frontend/src/client/core.js"),
         include_str!("../../../app-web-frontend/src/client/components.js"),
+        include_str!("../../../app-web-frontend/src/client/tooltip.js"),
+        include_str!("../../../app-web-frontend/src/client/language_menu.js"),
         challenge_solver(),
         include_str!("session.js"),
         include_str!("steps.js"),

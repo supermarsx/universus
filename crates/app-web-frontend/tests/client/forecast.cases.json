@@ -1,0 +1,1025 @@
+{
+  "cases": [
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.1482634700055,
+            "deuterium": 300.0366122606667,
+            "metal": 1200.5721761710054
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 808.7475447303278,
+            "deuterium": 302.16012337933336,
+            "metal": 1219.2583940893205
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1333.7484920200004,
+            "deuterium": 431.80413840000006,
+            "metal": 2360.0842156195613
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 3765.2694001111136,
+            "deuterium": 1032.2452133333336,
+            "metal": 7643.773420108672
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 13609.96380848001,
+            "deuterium": 3463.2993216000013,
+            "metal": 29036.271174869464
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 14944.904266666674,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "enough energy",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 931
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 24210
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 14898
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 55307
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": 114716
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 533.7484920200004,
+            "deuterium": 131.80413840000006,
+            "metal": 1159.834215619561
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.0624073706573,
+            "deuterium": 300.0147978566249,
+            "metal": 1200.3851815866249
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 803.6820348687785,
+            "deuterium": 300.8730735408685,
+            "metal": 1208.2257136108663
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1024.6665343661464,
+            "deuterium": 353.27228384960483,
+            "metal": 1686.903711849467
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 2048.147413145258,
+            "deuterium": 595.9571324978047,
+            "metal": 3903.881732497039
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 6191.996824787516,
+            "deuterium": 1578.5348123905164,
+            "metal": 12879.93908438721
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 25762.948262905164,
+            "deuterium": 6219.142649956094,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "energy shortage",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 2218
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 57699
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 35506
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 131395
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": 283825
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 224.66653436614646,
+            "deuterium": 53.27228384960485,
+            "metal": 486.6537118494671
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.5716130125209,
+            "deuterium": 300.274591955,
+            "metal": 1202.6663212825408
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 833.7251677387292,
+            "deuterium": 316.20092534500003,
+            "metal": 1342.8129556699043
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 2857.8068450750015,
+            "deuterium": 1288.5310380000005,
+            "metal": 9899.006617146708
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 12232.260250416675,
+            "deuterium": 5791.839100000002,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "fast universe with own settings",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 125
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 5599
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 2100
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 14346
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": 15296
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 2057.8068450750015,
+            "deuterium": 988.5310380000004,
+            "metal": 8698.756617146708
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.0769675466549,
+            "deuterium": 300.01849732078114,
+            "metal": 1200.4327496816093
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 804.5410852526398,
+            "deuterium": 301.09134192608565,
+            "metal": 1211.032231214941
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1077.0831679576831,
+            "deuterium": 366.59035481200607,
+            "metal": 1858.1488537930172
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 2339.350933098239,
+            "deuterium": 669.9464156222559,
+            "metal": 4855.243632183428
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 7449.996030984394,
+            "deuterium": 1898.1685154881452,
+            "metal": 16989.822491032413
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 31587.01866196479,
+            "deuterium": 7698.928312445118,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "officer and booster",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 1641
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 42680
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 26265
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 106539
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": 227060
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 277.0831679576831,
+            "deuterium": 66.59035481200605,
+            "metal": 657.8988537930172
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.1482634700055,
+            "deuterium": 4999.977663568392,
+            "metal": 1200.5721761710054
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 808.7475447303278,
+            "deuterium": 4998.682150535108,
+            "metal": 1219.2583940893205
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1333.7484920200004,
+            "deuterium": 4919.58884621,
+            "metal": 2360.0842156195613
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 3765.2694001111136,
+            "deuterium": 4553.271367833333,
+            "metal": 7643.773420108672
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 13609.96380848001,
+            "deuterium": 3070.132309039997,
+            "metal": 29036.271174869464
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 0.0,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 0.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "reactor empties the tank",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 931
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 24210
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 14898
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 55307
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": null
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": {
+            "crystal": 258.13601549596586,
+            "deuterium": 0.0,
+            "metal": 559.5502417502138
+          },
+          "perHour": {
+            "crystal": 533.7484920200004,
+            "deuterium": -80.41115379000013,
+            "metal": 1159.834215619561
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 5000.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.0717044487488,
+            "deuterium": 0.0,
+            "metal": 1200.4054306227083
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 804.2305624761839,
+            "deuterium": 0.0,
+            "metal": 1209.4204067397952
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1058.136015495966,
+            "deuterium": 0.0,
+            "metal": 1759.800241750214
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 2234.088974977588,
+            "deuterium": 0.0,
+            "metal": 4308.862454167855
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 6995.264371903182,
+            "deuterium": 0.0,
+            "metal": 14629.455802005132
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 29481.77949955176,
+            "deuterium": 0.0,
+            "metal": 40000.0
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 0.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "reactor with an empty tank",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 1929
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 50182
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": null
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": null
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": null
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 258.13601549596586,
+            "deuterium": 0.0,
+            "metal": 559.5502417502138
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 0.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.1482634700055,
+            "deuterium": 300.0366122606667,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 808.7475447303278,
+            "deuterium": 302.16012337933336,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 1333.7484920200004,
+            "deuterium": 431.80413840000006,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 3765.2694001111136,
+            "deuterium": 1032.2452133333336,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 13609.96380848001,
+            "deuterium": 3463.2993216000013,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 14944.904266666674,
+            "metal": 90000.25
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 40000.0,
+            "deuterium": 20000.0,
+            "metal": 90000.25
+          }
+        }
+      ],
+      "name": "loot above the storage",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 0
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 21584
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 8094
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": 55307
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": 114716
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 533.7484920200004,
+            "deuterium": 131.80413840000006,
+            "metal": 1159.834215619561
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 90000.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    },
+    {
+      "later": [
+        {
+          "seconds": 1,
+          "stock": {
+            "crystal": 800.0041666666667,
+            "deuterium": 300.0,
+            "metal": 1200.2583333333334
+          }
+        },
+        {
+          "seconds": 59,
+          "stock": {
+            "crystal": 800.2458333333333,
+            "deuterium": 300.0,
+            "metal": 1200.7416666666666
+          }
+        },
+        {
+          "seconds": 3600,
+          "stock": {
+            "crystal": 815.0,
+            "deuterium": 300.0,
+            "metal": 1230.25
+          }
+        },
+        {
+          "seconds": 20000,
+          "stock": {
+            "crystal": 883.3333333333334,
+            "deuterium": 300.0,
+            "metal": 1366.9166666666667
+          }
+        },
+        {
+          "seconds": 86400,
+          "stock": {
+            "crystal": 1160.0,
+            "deuterium": 300.0,
+            "metal": 1920.25
+          }
+        },
+        {
+          "seconds": 400000,
+          "stock": {
+            "crystal": 2466.666666666667,
+            "deuterium": 300.0,
+            "metal": 4533.583333333334
+          }
+        },
+        {
+          "seconds": 5000000,
+          "stock": {
+            "crystal": 21633.333333333332,
+            "deuterium": 300.0,
+            "metal": 40000.0
+          }
+        }
+      ],
+      "name": "no mines",
+      "prices": [
+        {
+          "cost": {
+            "crystal": 0,
+            "deuterium": 0,
+            "metal": 1500
+          },
+          "seconds": 35970
+        },
+        {
+          "cost": {
+            "crystal": 4000,
+            "deuterium": 0,
+            "metal": 9000
+          },
+          "seconds": 935970
+        },
+        {
+          "cost": {
+            "crystal": 2000,
+            "deuterium": 250,
+            "metal": 6000
+          },
+          "seconds": 575970
+        },
+        {
+          "cost": {
+            "crystal": 9000,
+            "deuterium": 1000,
+            "metal": 12000
+          },
+          "seconds": null
+        },
+        {
+          "cost": {
+            "crystal": 5000,
+            "deuterium": 4500,
+            "metal": 0
+          },
+          "seconds": null
+        }
+      ],
+      "resources": {
+        "forecast": {
+          "drainedPerHour": null,
+          "perHour": {
+            "crystal": 15.0,
+            "deuterium": 0.0,
+            "metal": 30.0
+          },
+          "stock": {
+            "crystal": 800.0,
+            "deuterium": 300.0,
+            "metal": 1200.25
+          }
+        },
+        "storageCap": {
+          "crystal": 40000,
+          "deuterium": 20000,
+          "metal": 40000
+        }
+      }
+    }
+  ],
+  "storage": [
+    10000,
+    20000,
+    40000,
+    75000,
+    140000,
+    255000,
+    470000,
+    865000,
+    1590000,
+    2920000,
+    5355000,
+    9820000,
+    18005000,
+    33005000,
+    60510000,
+    110925000,
+    203350000,
+    372785000,
+    683385000,
+    1252785000,
+    2296600000,
+    4210115000,
+    7717970000,
+    14148545000,
+    25937050000,
+    47547690000,
+    87164210000,
+    159789040000,
+    292924545000,
+    536987950000,
+    984403885000
+  ]
+}

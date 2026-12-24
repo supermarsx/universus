@@ -6,11 +6,14 @@
 //   WHO     public, rich, empty, admin, view (staff in a game), by commas; all without it
 //   SHOTS   a directory for pictures; none are made without it
 //   QUICK   leaves out themes and Tab, to look at pictures
+//   MOTION  reduce or no-preference; without it the system decides, and Windows
+//           says "reduce" or not by the kind of session
 import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
 import { SIZES, axe, contrast, layout, loading, mirror, none, shot, tabThrough, themesOf } from './checks.mjs';
 import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 
-const { PAGES, WHO, QUICK } = process.env;
+const { PAGES, WHO, QUICK, MOTION } = process.env;
+const motion = (page, value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
 const who = (name) => !WHO || WHO.split(',').includes(name);
 
 const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/status', '/appeal','/nothing-here'];
@@ -93,6 +96,16 @@ export async function walk(world) {
   themes = await themesOf(start, world.ids[RICH]);
   const player = [...new Set([...await named(start), ...MORE])];
   check('the game has its pages', player.length > 35, player);
+  // A transition, however short, would leave every size as it was until the next frame.
+  await motion(start, 'reduce');
+  for (const address of ['/overview', '/fleet']) {
+    await start.size(...SIZES.desktop);
+    await start.go(GAME + address);
+    const wide = await start.js("getComputedStyle(document.querySelector('.resource strong')).fontSize");
+    await start.size(...SIZES.tablet);
+    const [small, running] = await start.js("[getComputedStyle(document.querySelector('.resource strong')).fontSize,document.getAnimations().filter(a=>a instanceof CSSTransition).length]");
+    check(`${address} with less motion takes a new size at once`, small !== wide && running === 0, { wide, small, running });
+  }
   await first.close();
 
   const people = { rich, empty, public: visitor, admin, view };
@@ -100,6 +113,7 @@ export async function walk(world) {
   await Promise.all(Object.entries(people).filter(([name]) => who(name)).map(async ([, run]) => {
     const chrome = await browser();
     const page = await chrome.tab();
+    if (MOTION) await motion(page, MOTION);
     try { await run(page); } finally { await chrome.close(); }
   }));
 
@@ -134,7 +148,7 @@ export async function walk(world) {
       if (address.startsWith('/account')) continue;
       const hidden = HIDDEN.some((start) => address.startsWith(start));
       await look(page, 'view', nameOf(address), GAME + address, async (label) => {
-        const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).join(',')+' '+n.innerText.trim())");
+        const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button, .tip-word, .tip-sign, [aria-disabled=true]')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).filter(k=>!k.startsWith('tip')).join(',')+' '+n.innerText.trim())");
         if (!hidden) none(`${label}: staff see it`, await page.js("[...document.querySelectorAll('main .empty-state')].map(n=>n.innerText).filter(t=>t.startsWith('Staff cannot see'))"));
         none(`${label}: offers no change`, offered.filter((button) => !HARMLESS.test(button)));
       });

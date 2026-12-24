@@ -99,6 +99,9 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ECO-007 | `dbsrc/gameplay/settle::storage_caps_new_production_without_destroying_existing_overflow` |
 | ECO-008 | `db/gameplay::the_stock_does_not_depend_on_how_often_a_planet_is_read`, `db/galaxy::a_speed_change_does_not_reach_back`, `db/gameplay::a_year_with_many_changes_is_settled_at_once` |
 | ECO-009 | `db/gameplay::modifiers_feed_the_displayed_rate_and_the_credited_amount` |
+| ECO-010 | `dbsrc/gameplay/settle::the_cases_for_the_forecast_of_the_pages_are_up_to_date`, `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` |
+| ECO-011 | `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` |
+| ECO-012 | `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` (part: one planet) |
 
 ## Buildings, research, units
 
@@ -495,7 +498,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | I18-005 | `site/i18n::the_search_for_hardcoded_text_finds_it`, `site/i18n::translations_match_the_english_texts` |
 | I18-006 | `site/i18n::plurals_have_the_categories_of_their_language` |
 | I18-007 | `site/layout::every_page_brings_the_time_of_the_server`, `crates/app-web-frontend/tests/client/warnings.test.mjs` (part: the rest by reading) |
-| I18-008 | `site/layout::the_address_in_the_footer_is_escaped` (part: the player site) |
+| I18-008 | `site/layout::the_address_in_the_footer_is_escaped` (part: the player site), `tests/a11y/language.mjs` |
 | I18-009 | `site/language::a_choice_is_saved_and_used_for_the_next_page`, `site/i18n::the_saved_choice_wins_over_the_browser`, `gw/identity::the_language_of_the_page_is_that_of_the_first_mail` |
 | I18-010 | `site/i18n::names_are_those_of_the_glossary` |
 | I18-011 | `site/i18n::portuguese_is_that_of_portugal` |
@@ -506,6 +509,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | I18-016 | `crates/app-api-gateway/tests/refusal_codes.rs::every_refusal_has_a_code_and_an_english_text`, `crates/app-web-frontend/tests/client/refusals.test.mjs` |
 | I18-017 | By hand: `crates/app-web-frontend/locales/GLOSSARY.md` and `REVIEW.md` beside it |
 | I18-018 | By hand: a rule for checking translations |
+| I18-019 | `tests/a11y/language.mjs`, `site/layout::the_address_in_the_footer_is_escaped` |
+| I18-020 | `tests/a11y/language.mjs`, `crates/app-web-frontend/tests/client/language.test.mjs` (part: another window of the admin site is not opened) |
 | A11-001 | `tests/a11y/walk.mjs` (part: what axe and the measurements find; no person has judged the pages) |
 | A11-002 | `pages/pages::game_pages_open_after_signing_in` (part: the skip link and labels), `tests/a11y/walk.mjs` (part: Tab reaches the controls, and the focus is seen) |
 | A11-003 | `tests/a11y/keyboard.mjs` (part: a report is not read) |
@@ -525,6 +530,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | A11-017 | Open: no person has tried it with a screen reader |
 | A11-018 | `tests/a11y/pictures.mjs` (part: the kept pictures were made on Windows only) |
 | A11-019 | `pages/barrier::every_page_links_to_the_address_for_barriers` (part: the text for developers is missing) |
+| A11-020 | `tests/a11y/tooltips.mjs` (part: the player site) |
+| A11-021 | `tests/a11y/tooltips.mjs`, `crates/app-web-frontend/tests/client/tooltip.test.mjs` |
+| A11-022 | By hand: the places were read one by one |
+| A11-023 | `tests/a11y/tooltips.mjs`, `crates/app-web-frontend/tests/client/tooltip.test.mjs` |
+| A11-024 | `crates/app-web-frontend/tests/client/tooltip.test.mjs`, `tests/a11y/tooltips.mjs` |
 
 ## Accounts and sign-in
 

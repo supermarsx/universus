@@ -16,12 +16,12 @@
       const block = blocks.ok && blocks.value.find((item) => String(item.blockedUserId) === wanted);
       const cosmetics = worn.ok ? worn.value.filter((item) => ['avatar', 'badge', 'theme'].includes(item.kind)) : [];
       root.innerHTML = `
-        <section class="panel player-head"><span class="order-icon player-portrait">${icon('account')}</span><div><h2>${playerName(player.username)}</h2><p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}${player.onVacation ? ` <span class="status-chip">${escapeHtml(t('social.on_vacation'))}</span>` : ''}</p>${cosmetics.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${cosmetics.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
+        <section class="panel player-head"><span class="order-icon player-portrait">${icon('account')}</span><div><h2>${playerName(player.username)}</h2><p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}${player.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</p>${cosmetics.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${cosmetics.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
             { label: t('social.rank.category'), value: scoreName },
-            { label: t('social.points'), number: true, value: (kind) => formatNumber(player.scores?.[kind]) },
+            { label: t('social.points'), number: true, about: t('tooltips.points'), value: (kind) => formatNumber(player.scores?.[kind]) },
             { label: t('social.rank.rank'), number: true, value: (kind) => (player.ranks?.[kind] ? formatNumber(player.ranks[kind]) : t('social.rank.none')) }
           ]
         })}</section>
@@ -76,7 +76,7 @@
       const form = $('#badge-form', root);
       if (form) {
         // At most three are shown, so a fourth cannot be ticked.
-        const limit = () => { const full = $$(':checked', form).length >= 3; $$('[name="badge"]', form).forEach((box) => { box.disabled = full && !box.checked; }); };
+        const limit = () => { const full = $$(':checked', form).length >= 3; $$('[name="badge"]', form).forEach((box) => refuse(box, full && !box.checked ? t('tooltips.badge_limit') : '')); };
         form.addEventListener('change', limit);
         limit();
         whenSent(form, async () => {

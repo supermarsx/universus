@@ -19,6 +19,7 @@
     try {
       const response = await fetch(`${apiPrefix}/language/${tag}`, { method: 'POST', credentials: 'same-origin' });
       if (!response.ok) throw new Error(t('admin.language_failed'));
+      languageMenu.tell(tag);
       window.location.reload();
     } catch (_) { notify({ text: t('admin.language_failed'), tone: 'danger' }); }
   }
@@ -29,7 +30,11 @@
     $$('[data-sign-out]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, signOut)));
     const lockButton = $('#lock-button');
     lockButton?.addEventListener('click', () => withButtonLock(lockButton, lock));
-    $$('[data-language]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, () => chooseLanguage(button.dataset.language))));
+    languageMenu.start({
+      choose: (button) => withButtonLock(button, () => chooseLanguage(button.lang)),
+      // This site keeps nothing in the browser, so the member of staff says when.
+      follow: () => notify({ id: 'language', text: t('shell.language.changed'), action: { label: t('shell.language.reload'), run: () => window.location.reload() } })
+    });
     $('[data-reload]')?.addEventListener('click', () => window.location.reload());
     wireSteps();
     if (document.body.classList.contains('app')) watchSession(sessionTimes.end, { label: t('shell.session.continue'), run: continueSession });

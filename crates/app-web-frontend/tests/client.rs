@@ -30,6 +30,8 @@ fn browser_script_tests_pass() {
             "clock.test.mjs",
             "warnings.test.mjs",
             "status.test.mjs",
+            "tooltip.test.mjs",
+            "forecast.test.mjs",
         ])
         .current_dir(folder)
         .output()

@@ -114,6 +114,11 @@ fn body() -> String {
             r#"<div class="button-row"><button type="button">Build</button><button type="button" class="secondary">Refresh</button><button type="button" class="danger">Abandon colony</button><button type="button" class="secondary compact-button">Cancel</button><button type="button" disabled>Build</button><button type="button" class="link-button">Show details</button></div>"#,
         ),
         scripted("Status chips", "statusChip(text, tone)", "chips"),
+        scripted(
+            "Tooltips",
+            "<a${tipText(text)}> tipWord(html, tipCard({ title, icon, text, rows, note })) tipSign(label, tip) <button${refusal(reason)}>",
+            "tooltips",
+        ),
         scripted("Prices", "costList(cost, stock)", "cost"),
         scripted("Orders", "queueList(items); startCountdowns(root, onEnd)", "queue"),
         scripted("Table", "dataTable({ caption, columns, rows, empty })", "table"),

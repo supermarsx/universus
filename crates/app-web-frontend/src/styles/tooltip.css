@@ -1,0 +1,93 @@
+/* The bubble of `client/tooltip.js`: a small instrument panel, lit from its
+   upper edge like every surface of the game. */
+.tip {
+  position: fixed;
+  inset: auto;
+  z-index: 100;
+  width: max-content;
+  max-width: min(22rem, 100vw - 1rem);
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 1px solid var(--line-strong);
+  border-block-start-color: var(--sun);
+  border-radius: var(--radius);
+  background: var(--raised) var(--lit);
+  color: var(--text);
+  box-shadow: 0 0 2.5rem -.75rem var(--glow), 0 .75rem 2rem var(--shade);
+  font-size: var(--text-s);
+  font-weight: 420;
+  line-height: 1.45;
+  text-align: start;
+  white-space: normal;
+  /* At its place at once, never on the way there from the last one. */
+  transition: none;
+}
+/* It points at what it explains. */
+.tip::before {
+  content: "";
+  position: absolute;
+  inset-block-start: -.375rem;
+  left: var(--tip-point);
+  width: .625rem;
+  height: .625rem;
+  translate: -50% 0;
+  rotate: 45deg;
+  background: var(--raised);
+  border: 1px solid var(--sun);
+  border-block-end-color: transparent;
+  border-inline-end-color: transparent;
+}
+.tip.is-above::before { inset-block: auto -.375rem; rotate: 225deg; border-color: var(--line-strong) transparent transparent var(--line-strong); }
+.tip-body { position: relative; display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); overflow-y: auto; overflow-wrap: anywhere; border-radius: inherit; background: var(--raised) var(--lit); }
+.tip-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-m); font-stretch: var(--wide); line-height: 1.25; }
+.tip-title .icon { color: var(--sun); }
+.tip dl { display: grid; }
+.tip dl > div { display: flex; justify-content: space-between; gap: var(--space-4); padding-block: .15rem; }
+.tip dl > div + div { border-block-start: 1px solid var(--line); }
+.tip dt { color: var(--muted); }
+.tip dd { font-weight: 600; text-align: end; }
+.tip .total { border-block-start-color: var(--line-strong); }
+.tip .total dt { color: var(--text); }
+.tip .good dd { color: var(--good); }
+.tip .warn dd { color: var(--warn); }
+.tip .danger dd { color: var(--danger); }
+/* A sentence instead of a figure. */
+.tip dl > .words { display: block; }
+.tip .words dt { color: var(--text); font-weight: 600; }
+.tip .words dd { color: var(--muted); font-weight: inherit; text-align: start; }
+.tip-note { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .tip { animation: tip .12s ease-out; }
+}
+@keyframes tip { from { opacity: 0; } }
+
+/* Text that explains itself, and the small sign beside something. They are as
+   tall as a finger needs without moving the line they stand in. */
+.tip-word, .tip-sign { display: inline-flex; min-height: 1.5rem; margin-block: -.25rem; padding: 0; border: 0; background: none; color: inherit; cursor: help; }
+.tip-word { gap: .3rem; font: inherit; line-height: inherit; text-align: inherit; text-decoration: underline dotted var(--line-strong); text-underline-offset: .25em; }
+.tip-word:hover, .tip-word:focus-visible { background: none; color: inherit; text-decoration-color: var(--sun); }
+.tip-word:has(> :is(.status-chip, .level-chip, .bot-chip, .rank-badge)) { text-decoration: none; }
+.tip-sign { min-width: 1.5rem; color: var(--muted); }
+.tip-sign:hover, .tip-sign:focus-visible { background: none; color: var(--sun-bright); }
+.tip-sign .icon { width: 1rem; height: 1rem; }
+:is(time, span)[data-tip-live] { cursor: help; }
+/* The whole cell of the bar explains itself: the button lies under its figures. */
+.resource { position: relative; isolation: isolate; }
+.resource > :not(.resource-more) { pointer-events: none; }
+.resource-more { position: absolute; inset: 0; z-index: -1; min-height: 0; margin: 0; }
+.resource-more:hover { background: var(--hover); }
+.resource-more:focus-visible { outline-offset: -2px; }
+/* Where a table has no heads to see, one sign explains its columns. */
+.columns-about, .stack-label { display: none; }
+@media (max-width: 40rem) {
+  /* The heads are out of sight there, but a screen reader still names the columns. */
+  .stack-label { display: inline; }
+  .columns-about { display: inline; }
+  table.stack thead .tip-word { display: none; }
+}
+input[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
+/* A long press opens the bubble, not the menu or the selection of the phone. */
+@media (pointer: coarse) {
+  :is(a, button):is([data-tip], [data-tip-card], [data-tip-live]) { -webkit-touch-callout: none; user-select: none; }
+}

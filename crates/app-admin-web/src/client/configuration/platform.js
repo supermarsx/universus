@@ -564,9 +564,9 @@
       const allowed = can('security:manage');
       target.innerHTML = `${section(t('configuration.anticheat.rules'), dataTable({ caption: t('configuration.anticheat.rules_caption'), rows: rules, empty: '', columns: [
         { label: t('configuration.anticheat.rule'), html: (entry) => `<span class="row-title">${escapeHtml(ruleName(entry.rule.key))}</span><span class="row-note">${escapeHtml(t('configuration.anticheat.version', { version: entry.rule.version }))}</span>${entry.isValid ? '' : statusChip(t('configuration.anticheat.invalid'), 'danger')}` },
-        { label: t('configuration.anticheat.mode'), html: (entry) => statusChip(t(`configuration.anticheat.mode.${entry.rule.mode}`), MODE_TONES[entry.rule.mode]) },
+        { label: t('configuration.anticheat.mode'), about: t('configuration.anticheat.mode_hint'), html: (entry) => statusChip(t(`configuration.anticheat.mode.${entry.rule.mode}`), MODE_TONES[entry.rule.mode]) },
         { label: t('configuration.anticheat.action'), value: (entry) => t(`configuration.anticheat.action.${entry.rule.action}`) },
-        { label: t('configuration.anticheat.severity'), number: true, value: (entry) => formatNumber(entry.rule.severity) },
+        { label: t('configuration.anticheat.severity'), about: t('configuration.anticheat.severity_hint'), number: true, value: (entry) => formatNumber(entry.rule.severity) },
         { label: t('configuration.anticheat.window'), number: true, value: (entry) => t('configuration.hours', { count: entry.rule.windowHours }) },
         { label: t('configuration.actions'), html: (entry) => actions(
           allowed && actButton('edit', entry.rule.key, t('configuration.change'), ruleName(entry.rule.key)),

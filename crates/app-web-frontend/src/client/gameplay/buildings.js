@@ -37,8 +37,10 @@
         return answer.status === 'waiting' ? t('gameplay.buildings.waits', values) : t('gameplay.buildings.started', values);
       }, reload);
       wireCancel(root, (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
+      showWanted(root);
     } catch (error) { failure(root, error, reload); }
   }
 

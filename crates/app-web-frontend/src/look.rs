@@ -164,7 +164,7 @@ const HIGH_CONTRAST: &str = "--void:#000000;--deck:#000000;--surface:#000000;--r
 /// `--calm` tells the scripts, which draw the maps, the same.
 const CALM: &str = "html:root{--calm:1}\n*,*::before,*::after{scroll-behavior:auto!important;\
 animation-duration:.01ms!important;animation-iteration-count:1!important;\
-transition-duration:.01ms!important}\n";
+transition:none!important}\n";
 
 impl Theme {
     fn find(style: &str) -> Option<&'static Self> {

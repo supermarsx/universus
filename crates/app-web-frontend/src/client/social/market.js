@@ -4,13 +4,13 @@
   const MARKET_PAGE = 20;
   const goodsOptions = () => TRADE_GOODS.map((name) => [name, RESOURCE_LABELS[name]()]);
   /** 1000 is the usual rate: more means the buyer pays more than usual. */
-  const priceNote = (milli) => t('social.market.rate', { percent: Math.round(numeric(milli) / 10) });
+  const priceWord = (milli) => tipWord(escapeHtml(t('social.market.rate', { percent: Math.round(numeric(milli) / 10) })), tipText(t('tooltips.market_rate')));
 
   const tradeLine = (listing) => `<span class="trade-line">${amountOf(listing.offered)}<span class="trade-arrow">${icon('swap')}<span class="sr-only">${escapeHtml(t('social.market.for'))}</span></span>${amountOf(listing.wanted)}</span>`;
 
   function offerRow(listing, me) {
     const isOwn = String(listing.seller.userId) === String(me.id);
-    return `<li class="trade" data-listing="${escapeHtml(listing.id)}"><div>${tradeLine(listing)}<small>${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? ` · ${galaxyLink(listing.place)}` : ''} · ${escapeHtml(priceNote(listing.priceMilli))}</small></div><div class="trade-end"><small>${escapeHtml(t('social.market.ends_in'))}</small>${countdown(listing.expiresAt)}</div>${isOwn ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>` : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${escapeHtml(t('social.market.accept'))}</button>`}</li>`;
+    return `<li class="trade" data-listing="${escapeHtml(listing.id)}"><div>${tradeLine(listing)}<small>${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? ` · ${galaxyLink(listing.place)}` : ''} · ${priceWord(listing.priceMilli)}</small></div><div class="trade-end"><small>${escapeHtml(t('social.market.ends_in'))}</small>${countdown(listing.expiresAt)}</div>${isOwn ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>` : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${escapeHtml(t('social.market.accept'))}</button>`}</li>`;
   }
 
   /** One of the two flights of a trade: whose goods, and how far they are. */
@@ -79,7 +79,7 @@
       const pages = Math.max(1, Math.ceil(numeric(found.total) / MARKET_PAGE));
       const filter = (name, label) => choiceHtml({ fieldId: `filter-${name}`, name, label, value: filters[name], empty: t('social.market.any'), options: goodsOptions(), required: false });
       root.innerHTML = `${tabStrip(t('page.marketplace'), tabs, chosen)}
-        ${tabPanel('offers', chosen, `<form method="post" class="market-filter" id="market-filter">${filter('offered', t('social.market.you_get'))}${filter('wanted', t('social.market.you_give'))}</form><section class="panel">${panelHead(t('social.market.offers'), numeric(found.total))}${found.listings.length ? `<ul class="trade-list">${found.listings.map((listing) => offerRow(listing, me)).join('')}</ul>${pages > 1 ? `<nav class="pager" aria-label="${escapeHtml(t('social.rank.pages'))}"><button type="button" class="secondary compact-button" data-page="${filters.page - 1}"${filters.page <= 1 ? ' disabled' : ''}>${escapeHtml(t('social.previous'))}</button><span>${escapeHtml(t('social.page_of', { page: filters.page, pages }))}</span><button type="button" class="secondary compact-button" data-page="${filters.page + 1}"${filters.page >= pages ? ' disabled' : ''}>${escapeHtml(t('social.next'))}</button></nav>` : ''}` : emptyState(t('social.market.empty'))}</section>`)}
+        ${tabPanel('offers', chosen, `<form method="post" class="market-filter" id="market-filter">${filter('offered', t('social.market.you_get'))}${filter('wanted', t('social.market.you_give'))}</form><section class="panel">${panelHead(t('social.market.offers'), numeric(found.total))}${found.listings.length ? `<ul class="trade-list">${found.listings.map((listing) => offerRow(listing, me)).join('')}</ul>${pages > 1 ? `${pager(filters.page, pages)}` : ''}` : emptyState(t('social.market.empty'))}</section>`)}
         ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('social.market.mine'))}${trades.length ? `<ul class="trade-list">${trades.map((listing) => myTradeRow(listing, me)).join('')}</ul>${olderButton(past.transactions, MARKET_PAGE)}` : emptyState(t('social.market.none_mine'))}</section>`)}
         ${tabPanel('sell', chosen, `<div class="fleet-layout sell-layout"><section class="panel"><h2>${escapeHtml(t('social.market.sell'))}</h2><p>${escapeHtml(t('social.market.sell_text'))}</p><form method="post" id="sell-form" class="roomy-form" novalidate>${planetChoice('sell-from', planets, planet)}<div class="field-grid">${choiceHtml({ fieldId: 'sell-goods', name: 'offered', label: t('social.market.offered'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'sell-amount', name: 'offeredAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><div class="field-grid">${choiceHtml({ fieldId: 'want-goods', name: 'wanted', label: t('social.market.wanted'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'want-amount', name: 'wantedAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('sell', planet)}</fieldset><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.market.offer'))}</button></form></section><aside class="panel" aria-label="${escapeHtml(t('social.market.costs'))}"><h2>${escapeHtml(t('social.market.costs'))}</h2><div id="sell-quote" aria-live="polite"></div><p class="field-hint">${escapeHtml(t('social.market.costs_text'))}</p></aside></div>`)}`;
       keepTab(root);
@@ -122,9 +122,9 @@
       ['small_cargo', 'large_cargo'].forEach((ship) => { $(`#sell-${ship}-hint`, form).textContent = t('social.market.ships_here', { count: held(planet, ship) }); });
     });
     wireQuote(form, $('#sell-quote', root), order, '/api/marketplace/listings/quote', (quote) => planFacts([
-      ['market', t('social.market.price'), escapeHtml(priceNote(quote.priceMilli))],
+      ['market', t('social.market.price'), priceWord(quote.priceMilli)],
       ['m-transport', t('social.market.leaves'), amountOf(quote.offered)],
-      ['shop', t('social.market.fee'), amountOf({ resource: quote.offered.resource, amount: quote.fee })],
+      ['shop', t('social.market.fee'), tipWord(amountOf({ resource: quote.offered.resource, amount: quote.fee }), tipText(t('tooltips.market_fee')))],
       ['deuterium', t('social.market.fuel'), amountOf({ resource: 'deuterium', amount: quote.fuelReserved })],
       ['clock', t('social.market.ends'), escapeHtml(shortMoment(quote.expiresAt))]
     ]));

@@ -34,7 +34,7 @@
       ranks: () => `<section class="panel">${panelHead(t('social.manage.ranks'))}<p>${escapeHtml(t(isFounder ? 'social.manage.ranks_text' : 'social.manage.ranks_read'))}</p>${dataTable({
         caption: t('social.manage.ranks_caption'), rows: ranks, empty: '', columns: [
           { label: t('social.alliance.rank'), value: (rank) => rankName(rank.rank) },
-          ...rights.map((right) => ({ label: rightName(right), html: (rank) => {
+          ...rights.map((right) => ({ label: rightName(right), about: described(`tooltips.right.${right}`), html: (rank) => {
             const held = rank.rights.includes(right);
             const label = `${rankName(rank.rank)}: ${rightName(right)}`;
             const free = isFounder && !rank.fixed;

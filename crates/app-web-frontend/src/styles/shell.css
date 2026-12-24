@@ -138,7 +138,7 @@ body.app::before {
 .resource-bar { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 56rem; margin-inline: auto; }
 .resource {
   display: grid;
-  grid-template: "icon amount" auto "icon rate" auto "bar bar" 3px / 1.375rem minmax(0, 1fr);
+  grid-template: "icon amount store" auto "icon rate store" auto "bar bar bar" 3px / 1.375rem minmax(0, 1fr) auto;
   column-gap: .5rem;
   align-content: center;
   align-items: center;
@@ -159,6 +159,20 @@ body.app::before {
 .resource-deuterium { --tone: var(--deuterium); }
 .resource-energy { --tone: var(--energy); }
 .resource-darkMatter { --tone: var(--dark-matter); }
+/* How full the storage is and the time that is left. Where it does not fit, a sign tells of a storage that is almost full. */
+.resource-store { grid-area: store; display: grid; justify-items: end; color: var(--muted); font-size: .75rem; font-stretch: var(--narrow); white-space: nowrap; }
+.resource-store .icon { grid-area: auto; width: .95rem; height: .95rem; color: var(--warn); }
+.resource-store:has(.icon) { grid-template-columns: auto auto; align-items: center; column-gap: .2rem; color: var(--warn); }
+.resource-store:has(.icon) > span:last-child:not(:nth-child(3)) { grid-column: 1 / -1; }
+@media (max-width: 79.9rem) {
+  .resource { grid-template: "icon amount" auto "icon rate" auto "bar bar" 3px / 1.375rem minmax(0, 1fr); }
+  /* It lies over the cell and takes no column, which long amounts need. */
+  .resource-store { position: absolute; inset: 0; }
+  .resource-store > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .resource-store .icon { position: absolute; inset-block-start: .2rem; inset-inline-end: .2rem; width: .8rem; height: .8rem; }
+  /* The words below the amount say it already, and long amounts need the room. */
+  .is-full .resource-store .icon { display: none; }
+}
 .resource.is-full strong, .resource.is-full small { color: var(--warn); }
 .resource.is-short strong, .resource.is-short small { color: var(--danger); }
 .resource-bar.is-stale strong { color: var(--muted); font-style: italic; }
@@ -277,10 +291,30 @@ main { flex: 1; min-width: 0; width: 100%; }
 }
 .own-css-off { display: none; }
 .site-footer time { font-variant-numeric: tabular-nums; }
-.languages ul { display: flex; flex-wrap: wrap; gap: .1rem; }
-.languages button { min-height: 1.75rem; padding: .15rem .55rem; background: none; border: 0; color: var(--muted); font-weight: 450; }
-.languages button:hover { color: var(--text); background: var(--raised); }
-.languages button[aria-current="true"] { color: var(--text); text-decoration: underline; text-decoration-color: var(--sun); text-decoration-thickness: 2px; text-underline-offset: .35em; }
+
+/* The menu of languages. In the footer it opens upwards, at the head of a page
+   downwards, and on a phone it is a sheet from below. */
+.languages details { position: relative; }
+.languages summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 2rem; padding: .2rem .6rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: var(--text-s); font-weight: 600; letter-spacing: .04em; cursor: pointer; list-style: none; user-select: none; }
+.languages summary::-webkit-details-marker { display: none; }
+.languages summary:hover, .languages details[open] summary { background: var(--raised); }
+.languages summary .icon { width: 1rem; height: 1rem; color: var(--muted); }
+.languages summary .icon:last-child { width: .8rem; height: .8rem; }
+.languages details[open] summary .icon:last-child { rotate: 180deg; }
+.language-list { position: absolute; z-index: 30; inset-block-end: calc(100% + .35rem); inset-inline-start: 0; min-width: 11.5rem; padding: .35rem; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 1rem 3rem var(--shade); }
+.language-list > p { display: none; }
+.languages button { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; min-height: 2.25rem; padding: .35rem .6rem; background: none; border: 0; color: var(--text); font-size: .875rem; font-weight: 450; text-align: start; }
+.languages button:hover { background: var(--hover); }
+.languages button .icon { visibility: hidden; width: 1rem; height: 1rem; color: var(--sun); }
+.languages button[aria-current="true"] { font-weight: 650; box-shadow: inset 2px 0 var(--sun); }
+.languages button[aria-current="true"] .icon { visibility: visible; }
+.public-header .languages { margin-inline-start: auto; }
+.public-header .language-list { inset-block: calc(100% + .35rem) auto; inset-inline: auto 0; }
+/* The page below must not lie over the open list. */
+.public-header:has(.languages details[open]) { z-index: 40; }
+@media (pointer: coarse) {
+  .languages summary, .languages button { min-height: 2.75rem; }
+}
 
 .tab-bar { display: none; }
 .sheet .nav-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .15rem; }
@@ -391,7 +425,18 @@ main { flex: 1; min-width: 0; width: 100%; }
   .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
   .worlds { margin-block-start: 2.5rem; justify-content: space-between; }
   .public-page { margin: 5rem auto 2rem; }
-  .public-header { padding-block: .75rem; }
+  /* The sign alone stands for the name; what is still too long for one line goes below. */
+  .public-header { flex-wrap: wrap; row-gap: .25rem; padding-block: .75rem; }
+  .public-header:has(nav) .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .public-header nav { margin-inline-start: auto; }
+  .language-list, .public-header .language-list { position: fixed; z-index: 42; inset: auto 0 0; max-height: 80dvh; overflow-y: auto; padding: .75rem .75rem calc(1rem + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-top-color: var(--sun); border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); }
+  .language-list > p { display: block; padding: .1rem .6rem .5rem; color: var(--text); font-size: 1rem; font-weight: 600; }
+  .languages button { min-height: 2.75rem; font-size: 1rem; }
+  /* The shade behind it, which closes it. */
+  .languages details[open]::before { content: ""; position: fixed; z-index: 41; inset: 0; background: var(--shade); }
+}
+@media (max-width: 47.9rem) and (prefers-reduced-motion: no-preference) {
+  .languages details[open] .language-list { animation: slide .2s ease-out; }
 }
 
 @media (max-width: 24rem) {
@@ -399,9 +444,9 @@ main { flex: 1; min-width: 0; width: 100%; }
   .resource .icon { width: .8rem; height: .8rem; }
   /* Longer words than the English ones go below the name, and the badge of a
      card below its title if the longest word leaves no room. */
-  .public-header, .order-head { flex-wrap: wrap; row-gap: .25rem; }
+  .order-head { flex-wrap: wrap; row-gap: .25rem; }
   .order-head h3 { flex: 1 1 min-content; }
-  .public-header .brand span { font-stretch: 100%; font-size: 1rem; }
+  .public-header { gap: .5rem; }
   .public-header .button { padding-inline: .6rem; font-size: var(--text-s); font-stretch: 85%; }
 }
 .public-header :is(a, .button) { white-space: nowrap; }

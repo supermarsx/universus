@@ -30,7 +30,7 @@
     return [galaxy, system, position].every((part) => Number.isInteger(part) && part > 0) ? { galaxy, system, position } : null;
   };
   const placeKey = (at) => `${at.galaxy}:${at.system}:${at.position}`;
-  const galaxyLink = (at) => `<a href="/galaxy?at=${numeric(at.galaxy)}:${numeric(at.system)}:${numeric(at.position)}">${place(at)}</a>`;
+  const galaxyLink = (at) => `<a href="/galaxy?at=${numeric(at.galaxy)}:${numeric(at.system)}:${numeric(at.position)}"${tipLive('place', placeKey(at))}>${place(at)}</a>`;
   const id = (value) => encodeURIComponent(value);
   const query = () => new URLSearchParams(window.location.search);
   const moment = (unix) => `<time datetime="${new Date(numeric(unix) * 1000).toISOString()}">${escapeHtml(formatDateTime(numeric(unix) * 1000))}</time>`;
@@ -48,6 +48,7 @@
     const planet = planets.find((item) => String(item.id) === String(root.dataset.selectedPlanet)) || planets[0];
     if (!planet) throw new Error(t('gameplay.no_colony'));
     root.dataset.selectedPlanet = planet.id;
+    learnColonies(planets);
     return { planet, planets };
   }
 
@@ -70,15 +71,18 @@
     return `<ul class="requirements">${shown.map((item) => `<li class="${item.met ? 'is-met' : ''}">${icon(item.met ? 'check' : 'lock')}<span>${escapeHtml(requirementText(item))}</span></li>`).join('')}</ul>`;
   }
 
-  /** One thing that can be ordered: a building, technology or unit. */
-  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, seconds = 0, body = '', action = '', locked = false, key = '' }) {
-    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}</span>` : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
+  /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
+  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', action = '', locked = false, key = '' }) {
+    return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay"><div class="order-price">${costList(cost, stock)}${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}</div>${stock && !locked ? priceLine(cost, stock, units) : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;
   const affordable = (cost, stock) => ['metal', 'crystal', 'deuterium'].every((name) => numeric(cost[name]) <= numeric(stock[name]));
-  /** Amounts to compare a price with. Energy is not paid from a stock. */
-  const stockOf = (place) => ({ metal: place.metal, crystal: place.crystal, deuterium: place.deuterium, energy: Number.MAX_SAFE_INTEGER });
+  /** Amounts to compare a price with. Energy is not paid from a stock. A moon is not in the bar at the top. */
+  const stockOf = (at) => ({
+    metal: at.metal, crystal: at.crystal, deuterium: at.deuterium, energy: Number.MAX_SAFE_INTEGER,
+    ...(at.planetId === undefined ? { planet: at.id } : { planet: null, moon: { galaxy: at.galaxy, system: at.system, position: at.position } })
+  });
   const priceOf = (quote) => ({ metal: quote.metal, crystal: quote.crystal, deuterium: quote.deuterium, energy: quote.energyRequired });
 
   /** A `queued` order is being worked on; `waiting` and `paused` ones are not. */
@@ -143,11 +147,13 @@
     const most = mostUnits(option, stock, held, space);
     const field = `count-${key}`;
     const name = unitName(key);
+    const why = most >= 1 ? '' : refusal(t(affordable(option, stock) ? 'tooltips.unit_limit' : 'tooltips.unit_short'));
+    const short = formatCompact(most);
     return orderCard({
       symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
       badge: ownedChip(held),
-      cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, seconds: option.buildTimeSeconds,
-      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" placeholder="0"${most < 1 ? ' disabled' : ''}><button type="button" class="secondary compact-button" data-most="${most}"${most < 1 ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: formatCompact(most) }))}</button><button type="submit"${most < 1 ? ' disabled' : ''} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+      cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units: { held, space, maxPerPlanet: option.maxPerPlanet, maxPerMoon: option.maxPerMoon }, seconds: option.buildTimeSeconds,
+      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" placeholder="0"><button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button><button type="submit"${why} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
     });
   }
 
@@ -170,6 +176,9 @@
           price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: resourceName(name) }))),
           time: formatDuration(option.buildTimeSeconds * count)
         }) : '');
+        const line = $('[data-wait]', form.closest('.order-card'));
+        line.dataset.count = Math.max(1, count);
+        drawWait(line);
       };
       input.addEventListener('input', total);
       $('[data-most]', form).addEventListener('click', (event) => { input.value = event.currentTarget.dataset.most; total(); input.focus(); });

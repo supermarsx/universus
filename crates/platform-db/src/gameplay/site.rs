@@ -160,6 +160,7 @@ pub(crate) async fn lock_site(
             .map_err(map_write_db_error)?
             .get("vacation_mode"),
         economy: load_economy_settings(transaction).await?,
+        loot_fraction: None,
     })
 }
 

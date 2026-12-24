@@ -15,10 +15,13 @@
   function playerName(name) {
     const text = String(name ?? '');
     const isBot = text.endsWith(BOT_MARK);
-    return `<bdi>${escapeHtml(isBot ? text.slice(0, -BOT_MARK.length) : text)}</bdi>${isBot ? ` <span class="bot-chip" title="${escapeHtml(t('shell.bot_about'))}">${escapeHtml(t('shell.bot'))}</span>` : ''}`;
+    return `<bdi>${escapeHtml(isBot ? text.slice(0, -BOT_MARK.length) : text)}</bdi>${isBot ? botChip() : ''}`;
   }
+  // Names often are links, which cannot hold a button: so the chip can only be
+  // pointed at, and its explanation is read out with it.
+  const botChip = () => ` <span class="bot-chip"${tipText(t('shell.bot_about'))}>${escapeHtml(t('shell.bot'))}<span class="sr-only">. ${escapeHtml(t('shell.bot_about'))}</span></span>`;
   /** A text that may name players: their marks become chips as well. */
-  const markBots = (text) => escapeHtml(text).replaceAll(BOT_MARK, ` <span class="bot-chip" title="${escapeHtml(t('shell.bot_about'))}">${escapeHtml(t('shell.bot'))}</span>`);
+  const markBots = (text) => escapeHtml(text).replaceAll(BOT_MARK, botChip());
   const emptyState = (text) => `<div class="empty-state compact">${escapeHtml(text)}</div>`;
 
   /** The picture of a planet or moon, or an icon if there is none. The name stands beside it. */
@@ -67,6 +70,8 @@
   function startCountdowns(root, onEnd = () => {}) {
     window.clearInterval(root._countdown);
     let ended = false;
+    // The moment itself is in the tooltip.
+    $$('[data-ends]:not([data-tip-live])', root).forEach((node) => { node.dataset.tipLive = 'end'; if (!node.closest('a, button')) node.tabIndex = 0; });
     const tick = () => {
       const nodes = $$('[data-ends]', root);
       if (!root.isConnected || !nodes.length || signedOut) return window.clearInterval(root._countdown);
@@ -83,15 +88,18 @@
   }
 
   /**
-   * A table. `columns`: `{ label, value, html, number }`, where `value(row)`
-   * gives text or `html(row)` gives HTML. The first column names the row.
-   * On small screens each row becomes a block; `scroll: true` keeps the table
-   * and scrolls it instead.
+   * A table. `columns`: `{ label, value, html, number, about }`, where
+   * `value(row)` gives text or `html(row)` gives HTML. The first column names
+   * the row. `about` explains a column in the tooltip of its head.
+   * On small screens each row becomes a block without heads, and one sign
+   * explains the columns; `scroll: true` keeps the table and scrolls it instead.
    */
   function dataTable({ caption, columns, rows, empty, scroll = false, isOwn = () => false }) {
     if (!rows.length) return emptyState(empty);
     const cell = (column, row) => column.html ? column.html(row) : escapeHtml(column.value(row));
-    const table = `<table${scroll ? '' : ' class="stack"'}><caption>${escapeHtml(caption)}</caption><thead><tr>${columns.map((column) => `<th scope="col"${column.number ? ' class="number"' : ''}>${escapeHtml(column.label)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr${isOwn(row) ? ' class="is-own"' : ''}>${columns.map((column, index) => index
+    const told = scroll ? [] : columns.filter((column) => column.about);
+    const sign = told.length ? ` <span class="columns-about">${tipSign(t('tooltips.about', { name: caption }), tipCard({ rows: told.map((column) => [column.label, column.about, 'words']) }))}</span>` : '';
+    const table = `<table${scroll ? '' : ' class="stack"'}><caption>${escapeHtml(caption)}${sign}</caption><thead><tr>${columns.map((column) => `<th scope="col"${column.number ? ' class="number"' : ''}>${column.about ? `${tipWord(escapeHtml(column.label), tipText(column.about))}${scroll ? '' : `<span class="stack-label">${escapeHtml(column.label)}</span>`}` : escapeHtml(column.label)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr${isOwn(row) ? ' class="is-own"' : ''}>${columns.map((column, index) => index
       ? `<td data-label="${escapeHtml(column.label)}"${column.number ? ' class="number"' : ''}>${cell(column, row)}</td>`
       : `<th scope="row">${cell(column, row)}</th>`).join('')}</tr>`).join('')}</tbody></table>`;
     return scroll ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${escapeHtml(caption)}">${table}</div>` : table;

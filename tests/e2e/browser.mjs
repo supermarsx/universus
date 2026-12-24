@@ -123,13 +123,13 @@ async function openPage(address) {
   page.has = (selector) => js(`!!document.querySelector(${quoted(selector)})`);
   /** Presses what is there, with the mouse. */
   page.click = async (selector, ms) => {
-    await page.expect(`(()=>{const n=document.querySelector(${quoted(selector)});return !!n&&!n.disabled&&n.getClientRects().length>0})()`, `nothing to press: ${selector}`, ms);
+    await page.expect(`(()=>{const n=document.querySelector(${quoted(selector)});return !!n&&!n.disabled&&n.ariaDisabled!=='true'&&n.getClientRects().length>0})()`, `nothing to press: ${selector}`, ms);
     const at = await js(`(()=>{const n=document.querySelector(${quoted(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   };
   /** Presses the first visible button, tab or link of that name. */
   page.press = async (name, inside = 'body', ms = 10_000) => {
-    const found = `[...document.querySelectorAll(${quoted(inside)})].flatMap(n=>[...n.querySelectorAll('button,a')]).filter(n=>n.getClientRects().length&&!n.disabled).find(n=>n.textContent.replace(/\\s+/g,' ').trim()===${quoted(name)})`;
+    const found = `[...document.querySelectorAll(${quoted(inside)})].flatMap(n=>[...n.querySelectorAll('button,a')]).filter(n=>n.getClientRects().length&&!n.disabled&&n.ariaDisabled!=='true').find(n=>n.textContent.replace(/\\s+/g,' ').trim()===${quoted(name)})`;
     await page.expect(`!!(${found})`, `no button "${name}" in ${inside}`, ms);
     await js(`(${found}).setAttribute('data-e2e','')`);
     await page.click('[data-e2e]');

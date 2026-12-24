@@ -217,7 +217,7 @@
     const described = `aria-describedby="${field.hint ? `${id}-hint ` : ''}${id}-error"`;
     const attributes = `id="${id}" name="${escapeHtml(field.name)}" ${described}${field.optional ? '' : ' required'}${field.fixed ? ' disabled' : ''}`;
     if (field.type === 'check') {
-      return `<div class="field field-check"><input type="checkbox" id="${id}" name="${escapeHtml(field.name)}" ${described}${value ? ' checked' : ''}${field.fixed ? ' disabled' : ''}><label for="${id}">${escapeHtml(field.label)}</label>${hint}${error}</div>`;
+      return `<div class="field field-check"><input type="checkbox" id="${id}" name="${escapeHtml(field.name)}" ${described}${value ? ' checked' : ''}${field.fixed ? refusal(field.hint) : ''}><label for="${id}">${escapeHtml(field.label)}</label>${hint}${error}</div>`;
     }
     if (type.group) {
       return `<fieldset id="${id}" class="field-group" tabindex="-1" ${described}><legend>${escapeHtml(field.label)}</legend>${hint}${type.input(field, value, '', id)}${error}</fieldset>`;
@@ -392,7 +392,7 @@
       wireRows(dialog, fields);
       wire?.(dialog);
       openDialog(dialog);
-      (fields.length ? $('input:not([disabled]), select:not([disabled]), textarea', edit) : $('#edit-reason'))?.focus();
+      (fields.length ? $('input:not([disabled], [aria-disabled]), select:not([disabled]), textarea', edit) : $('#edit-reason'))?.focus();
     });
   }
 

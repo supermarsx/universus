@@ -35,6 +35,7 @@
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${yard}/queue/${id(order)}/cancel`, reload);
       wireLaunch(root, planet, reload);
+      drawForecasts(root);
       startCountdowns(root, soon(reloadView));
       finish(root);
     } catch (error) { failure(root, error, reload); }

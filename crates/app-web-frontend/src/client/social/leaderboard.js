@@ -36,7 +36,7 @@
         if (!isCurrent()) return;
         const isPlayers = name === 'players';
         const column = isPlayers
-          ? { label: t('social.player'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span><span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` <span class="status-chip">${escapeHtml(t('social.on_vacation'))}</span>` : ''}</span></span>` }
+          ? { label: t('social.player'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span><span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span></span>` }
           : { label: t('page.alliance'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${allianceLink(entry.id, entry.tag, entry.name)}</span>` };
         const second = isPlayers
           ? { label: t('page.alliance'), html: (entry) => (entry.allianceId ? allianceLink(entry.allianceId, entry.allianceTag) : '<span class="idle">–</span>') }
@@ -46,8 +46,8 @@
         table.innerHTML = `${dataTable({
           caption: t('social.rank.caption', { category: scoreName(category), count: Number(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
           isOwn: (entry) => board.ownRank && entry.rank === board.ownRank,
-          columns: [column, second, { label: t('social.points'), number: true, value: (entry) => formatNumber(entry.points) }, { label: t('social.rank.change'), number: true, html: rankChange }]
-        })}<nav class="pager" aria-label="${escapeHtml(t('social.rank.pages'))}"><button type="button" class="secondary compact-button" data-page="${current - 1}"${current <= 1 ? ' disabled' : ''}>${escapeHtml(t('social.previous'))}</button><span>${escapeHtml(t('social.page_of', { page: current, pages }))}</span><button type="button" class="secondary compact-button" data-page="${current + 1}"${current >= pages ? ' disabled' : ''}>${escapeHtml(t('social.next'))}</button></nav>`;
+          columns: [column, second, { label: t('social.points'), number: true, about: t(isPlayers ? 'tooltips.points' : 'tooltips.alliance_points'), value: (entry) => formatNumber(entry.points) }, { label: t('social.rank.change'), number: true, about: t('tooltips.rank_change'), html: rankChange }]
+        })}${pager(current, pages)}`;
         $$('[data-page]', table).forEach((button) => button.addEventListener('click', () => { state.page = button.dataset.page; draw(); }));
         finish(table);
         const own = $('.is-own', table);

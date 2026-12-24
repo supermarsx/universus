@@ -8,7 +8,7 @@ use game_economy::Building;
 use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
-    GameplayQueueRow, OrderPlace,
+    GameplayQueueRow, OrderPlace, ResourceForecast,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,10 @@ struct PlanetResources {
     production_factor: f64,
     fusion_online: bool,
     on_vacation: bool,
+    /// One attack takes at most this share of each resource, in percent.
+    raid_percent: Option<f64>,
+    /// Unrounded, for the waiting times on the pages.
+    forecast: ResourceForecast,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,6 +362,8 @@ async fn get_planet_resources_handler(
         production_factor: projection.production_factor,
         fusion_online: projection.fusion_online,
         on_vacation: projection.on_vacation,
+        raid_percent: projection.loot_fraction.map(|share| share * 100.0),
+        forecast: projection.forecast,
     })
 }
 

@@ -31,6 +31,7 @@
     if (!gallery) return;
     const put = (name, html) => { $(`[data-sample="${name}"]`, gallery).innerHTML = html; };
     put('chips', `<div class="button-row">${statusChip('Peaceful')}${statusChip('Finished', 'good')}${statusChip('Storage nearly full', 'warn')}${statusChip('Under attack', 'danger')}${statusChip('Needs Robotics 4', 'locked')}</div>`);
+    put('tooltips', `<div class="button-row">${tipWord('987.7B', tipText('987,654,321,012'))}${tipSign('About metal', tipCard({ icon: 'metal', title: 'Metal', rows: [['Mine', '+4,200', 'good'], ['Per hour', '+4,200', 'total'], ['Full', 'in 3h 20m', 'warn']], note: 'Other buildings use none of it.' }))}<button type="button"${refusal('The research laboratory is busy.')}>Research</button></div>`);
     put('cost', costList({ metal: 48000, crystal: 24000, deuterium: 9600, energy: 120 }, { metal: 184320, crystal: 9210, deuterium: 41200, energy: 400 }));
     put('queue', queueList([
       { title: 'Metal mine', detail: 'Level 14', remaining: 2580, total: 7200, action: `<button type="button" class="secondary compact-button">Cancel<span class="sr-only"> Metal mine</span></button>` },

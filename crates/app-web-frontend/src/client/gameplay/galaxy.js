@@ -73,7 +73,7 @@
     };
     const actionLinks = (slot, wide) => {
       const at = `${view.galaxy}:${view.system}:${slot.position}`;
-      return `<div class="slot-actions">${actionsOf(slot).map((action) => `<a class="${wide ? 'button secondary compact' : 'tool'}" href="${escapeHtml(action.path)}"${wide ? '' : ` title="${escapeHtml(action.label)}" aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: action.label, place: `[${at}]` }))}"`}>${icon(action.symbol)}${wide ? `<span>${escapeHtml(action.label)}</span>` : ''}</a>`).join('')}</div>`;
+      return `<div class="slot-actions">${actionsOf(slot).map((action) => `<a class="${wide ? 'button secondary compact' : 'tool'}" href="${escapeHtml(action.path)}"${wide ? '' : `${tipText(action.label)} aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: action.label, place: `[${at}]` }))}"`}>${icon(action.symbol)}${wide ? `<span>${escapeHtml(action.label)}</span>` : ''}</a>`).join('')}</div>`;
     };
     const debrisOf = (slot) => ({ metal: slot.debrisMetal, crystal: slot.debrisCrystal, deuterium: slot.debrisDeuterium });
     const ownerText = (slot) => `${slot.allianceTag ? `[${slot.allianceTag}] ` : ''}${slot.occupant ?? ''}`;
@@ -85,8 +85,8 @@
       $('#system-list', root).innerHTML = `${dataTable({
         caption: t('gameplay.galaxy.list_caption', { place: at }), rows, empty: '', isOwn: (slot) => slot.isOwn, columns: [
           { label: t('gameplay.galaxy.position'), html: (slot) => `<button type="button" class="link-button" data-slot="${slot.position}" aria-label="${escapeHtml(t('gameplay.galaxy.show_position', { position: slot.position }))}">${slot.position}</button>` },
-          { label: t('gameplay.kind.planet'), html: (slot) => (slot.planetName ? `<span class="slot-planet">${globe(slot)}<span dir="auto">${escapeHtml(slot.planetName)}</span>${slot.moon ? `<span class="slot-moon" title="${escapeHtml(slot.moon.name)}">${icon('moons')}<span class="sr-only">${escapeHtml(t('gameplay.galaxy.has_moon', { name: slot.moon.name }))}</span></span>` : ''}</span>` : `<span class="idle">${escapeHtml(t('gameplay.galaxy.free'))}</span>`) },
-          { label: t('gameplay.galaxy.player'), html: (slot) => (slot.occupant ? `<span dir="auto">${markBots(ownerText(slot))}</span>${slot.isOwn ? ` <span class="status-chip good">${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : ''}${slot.isVacation ? ` <span class="status-chip warn">${escapeHtml(t('gameplay.galaxy.on_vacation'))}</span>` : ''}` : '') },
+          { label: t('gameplay.kind.planet'), html: (slot) => (slot.planetName ? `<span class="slot-planet">${globe(slot)}<span dir="auto">${escapeHtml(slot.planetName)}</span>${slot.moon ? `<span class="slot-moon"${tipText(slot.moon.name)}>${icon('moons')}<span class="sr-only">${escapeHtml(t('gameplay.galaxy.has_moon', { name: slot.moon.name }))}</span></span>` : ''}</span>` : `<span class="idle">${escapeHtml(t('gameplay.galaxy.free'))}</span>`) },
+          { label: t('gameplay.galaxy.player'), html: (slot) => (slot.occupant ? `<span dir="auto">${markBots(ownerText(slot))}</span>${slot.isOwn ? ` <span class="status-chip good">${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : ''}${slot.isVacation ? ` ${vacationChip(t('gameplay.galaxy.on_vacation'))}` : ''}` : '') },
           { label: t('gameplay.kind.debris'), html: (slot) => (sum(debrisOf(slot)) ? costList(debrisOf(slot)) : '') },
           { label: t('gameplay.galaxy.actions'), html: (slot) => actionLinks(slot, false) }
         ]

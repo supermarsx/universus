@@ -77,7 +77,7 @@
       if (turn !== target._turn) return;
       const { rows, more, missing } = found;
       const controls = number || more
-        ? `<nav class="pages" aria-label="${escapeHtml(label)}"><button type="button" class="secondary compact-button" data-page="back"${number ? '' : ' disabled'}>${say('people.page.back')}</button><span>${say('people.page', { number: String(number + 1) })}</span><button type="button" class="secondary compact-button" data-page="next"${more ? '' : ' disabled'}>${say('people.page.next')}</button></nav>`
+        ? `<nav class="pages" aria-label="${escapeHtml(label)}"><button type="button" class="secondary compact-button" data-page="back"${number ? '' : refusal(t('tooltips.first_page'))}>${say('people.page.back')}</button><span>${say('people.page', { number: String(number + 1) })}</span><button type="button" class="secondary compact-button" data-page="next"${more ? '' : refusal(t('tooltips.last_page'))}>${say('people.page.next')}</button></nav>`
         : '';
       target.innerHTML = `${missingShards(missing)}${draw(rows)}${controls}`;
       $$('[data-page]', target).forEach((control) => control.addEventListener('click', () => withButtonLock(control, () => {

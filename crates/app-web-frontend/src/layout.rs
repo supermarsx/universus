@@ -159,10 +159,10 @@ fn barrier_link(locale: &'static Locale, path: &str, address: Option<&str>) -> S
     )
 }
 
-/// The language switcher and the footer line. The switcher is a plain form, so
-/// it works without scripts. The script keeps the time of the server going.
-/// `more` is HTML that belongs to the kind of page.
-pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
+/// The choice of language: a button with the short name of the present one,
+/// which opens the list. It is a plain form, so it works without scripts. A page
+/// has it once.
+pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool) -> String {
     let choices: String = i18n::offered(developer)
         .iter()
         .map(|choice| {
@@ -172,33 +172,57 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
                 ""
             };
             format!(
-                r#"<li><button type="submit" name="lang" value="{tag}" lang="{tag}"{current}>{name}</button></li>"#,
+                r#"<li><button type="submit" name="lang" value="{tag}" lang="{tag}"{current}>{name}{check}</button></li>"#,
                 tag = choice.tag,
                 name = choice.name,
+                check = icon("check"),
             )
         })
         .collect();
-    let template = r#"<footer class="site-footer">
-  <form method="post" action="/language" class="languages" aria-label="{{shell.language.label}}">
+    let template = r#"<form method="post" action="/language" class="languages" aria-label="{{shell.language.label}}">
     <input type="hidden" name="next" value="@path">
-    <ul>@choices</ul>
-  </form>
+    <details>
+      <summary>@icon<span>@short</span><span class="sr-only">{{shell.language.label}}: <span lang="@tag">@name</span></span>@open</summary>
+      <div class="language-list"><p>{{shell.language.label}}</p><ul>@choices</ul></div>
+    </details>
+  </form>"#;
+    locale
+        .render(template)
+        .replace("@icon", &icon("planet"))
+        .replace("@open", &icon("chevron"))
+        .replace("@short", &locale.short_name())
+        .replace("@tag", locale.tag)
+        .replace("@name", locale.name)
+        .replace("@choices", &choices)
+        .replace("@path", &escape(path))
+}
+
+/// The footer line of the game, which has the choice of language in it.
+pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
+    let more = format!("{}{more}", language_menu(locale, path, developer));
+    foot_line(locale, path, &more)
+}
+
+/// The footer line. The script keeps the time of the server going. `first` is
+/// HTML that belongs to the kind of page.
+pub(crate) fn foot_line(locale: &'static Locale, path: &str, first: &str) -> String {
+    let template = r#"<footer class="site-footer">
+  @first
   <p><a href="/help">{{page.help}}</a></p>
   <p>{{shell.server_time}} <time data-server-clock>@clock UTC</time></p>
-  @more<a href="/status">{{public.status.link}}</a>@barrier
+  <a href="/status">{{public.status.link}}</a>@barrier
   <p>Universus &copy; 2026</p>
 </footer>"#;
     let minutes = now().as_secs() / 60;
     locale
         .render(template)
-        .replace("@choices", &choices)
-        .replace("@more", more)
         .replace(
             "@clock",
             &format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60),
         )
         .replace("@barrier", &barrier_link(locale, path, BARRIERS.as_deref()))
-        .replace("@path", &escape(path))
+        // Last, so that nothing in it is mistaken for a marker.
+        .replace("@first", first)
 }
 
 #[cfg(test)]

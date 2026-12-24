@@ -94,7 +94,7 @@
     const message = (channel, category) => {
       const item = communication(channel, category);
       if (!item) return '';
-      return `<input type="checkbox" data-message="${channel}:${category}" data-version="${escapeHtml(item.version)}"${item.enabled ? ' checked' : ''}${item.essential ? ' disabled' : ''} aria-label="${escapeHtml(`${categoryName(category)}: ${channelName(channel)}`)}">`;
+      return `<input type="checkbox" data-message="${channel}:${category}" data-version="${escapeHtml(item.version)}"${item.enabled ? ' checked' : ''}${item.essential ? refusal(t('account.notify.mandatory')) : ''} aria-label="${escapeHtml(`${categoryName(category)}: ${channelName(channel)}`)}">`;
     };
 
     root.innerHTML = `${restriction.active ? `<section class="panel is-restricted"><h2>${text('account.privacy.restricted')}</h2><p>${text('account.privacy.restricted_text', { date: privacyDate(restriction.restrictedAtUnix) })}</p>${restriction.releaseAllowed ? `<div class="button-row"><button type="button" data-release>${text('account.privacy.release')}</button></div>` : `<p>${text('account.privacy.release_not')}</p>`}${FORM_FEEDBACK}</section>` : ''}

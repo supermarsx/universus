@@ -254,7 +254,7 @@ async function connect(address) {
   };
   /** Clicks the first visible button, tab or link of that name. `inside` narrows it down. */
   page.press = async (name, inside = 'body') => {
-    const found = `[...document.querySelectorAll(${JSON.stringify(inside)}+' button,'+${JSON.stringify(inside)}+' a')].filter(n=>n.getClientRects().length&&!n.disabled).find(n=>n.textContent.replace(/\\s+/g,' ').trim()===${JSON.stringify(name)})`;
+    const found = `[...document.querySelectorAll(${JSON.stringify(inside)}+' button,'+${JSON.stringify(inside)}+' a')].filter(n=>n.getClientRects().length&&!n.disabled&&n.ariaDisabled!=='true').find(n=>n.textContent.replace(/\\s+/g,' ').trim()===${JSON.stringify(name)})`;
     if (!await page.until(`!!(${found})`, 8000)) throw Error(`no button "${name}" in ${inside}: ${(await page.text()).slice(0, 700)}`);
     await js(`(${found}).setAttribute('data-test-target','')`);
     await page.click('[data-test-target]');

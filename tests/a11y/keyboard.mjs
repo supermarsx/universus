@@ -113,7 +113,7 @@ export async function keyboard(world) {
     });
     await journey('research', async () => {
       await open('/research');
-      await use(page, '[data-research]:not([disabled])');
+      await use(page, '[data-research]:not([disabled], [aria-disabled="true"])');
       await expect(page, 'the page says so', "!!document.querySelector('#notices .notice.good')&&!!document.querySelector('.queue-item')");
     });
     const fly = async (mission) => {
