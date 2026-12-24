@@ -115,7 +115,7 @@ pub const GROUPS: &[(&str, &[Word])] = &[
                 "deploy",
                 "",
                 "Install, or start the version that is checked out",
-                "Builds while the old version runs. Then the site closes, the database is stored and changed, and the site opens when everything is healthy.",
+                "Builds while the old version runs. Then the site closes, the database is stored and changed, and the site opens when everything is healthy. If another version than before does not become healthy, it goes back by itself, and the exit code is 8.",
                 &[
                     on("--renew-tokens", "also make new tokens for the workers"),
                     LEAVE_QUEUE,

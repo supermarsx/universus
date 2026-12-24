@@ -79,8 +79,9 @@ impl Change {
 pub struct Options {
     pub renew_tokens: bool,
     pub leave_queue: bool,
-    /// Set by `update`: the commit before, to go back to.
+    /// The version that runs, to go back to. `update` says it; `deploy` finds it out.
     pub from: Option<String>,
+    pub by_update: bool,
     /// Set by `update` without `--yes`: its yes did not count for changes of what can be
     /// reached, which only the new version knows.
     pub ask_reach: bool,
@@ -803,11 +804,19 @@ impl Deploy<'_> {
         }
     }
 
+    /// Only what was said since this run began: the container of the last update may
+    /// still be there, and its dump is much too old to be put back.
     fn database_change(&self) -> Change {
+        let since = self.compose.place.memory()["under_way"]["since"]
+            .as_i64()
+            .unwrap_or_else(now_unix);
+        let since = utc(since);
         let log = self.compose.compose_look(&[
             "logs",
             "--no-color",
             "--no-log-prefix",
+            "--since",
+            &since,
             "database-migrate",
         ]);
         log.map_or(Change::Nothing, |log| Change::read(&log.text))
@@ -836,7 +845,7 @@ impl Deploy<'_> {
         if self.dry() {
             return Ok(());
         }
-        let command = if options.from.is_some() {
+        let command = if options.by_update {
             "update"
         } else {
             "deploy"
@@ -975,6 +984,14 @@ impl Deploy<'_> {
             // An update that fails goes back by itself, and that needs the room.
             self.room_for_a_way_back("the update could not go back by itself if it failed")?;
         }
+        // In a run that got as far as opening the site, players may be in.
+        let by_itself = !same && stopped_at != Some("open");
+        let mut options = options.clone();
+        if by_itself && options.from.is_none() && c.has_data() {
+            options.from = self.version_before(&memory, &git);
+            self.say_what_goes_back(&options, &git);
+        }
+        let options = &options;
         self.note(if half_way { "start" } else { "build" }, options)?;
         if !self.dry() {
             c.place
@@ -992,12 +1009,12 @@ impl Deploy<'_> {
             .and_then(|()| self.build(&config))
             .and_then(|()| self.replace_old_services(options));
         if let Err(failure) = prepared {
-            let in_part = !half_way && c.place.memory()["under_way"]["step"] == "start";
-            return Err(if in_part && failure.next.is_some() {
-                failure
-            } else if in_part {
-                failure.next("Run universus deploy; it goes on where this run stopped")
-            } else if half_way {
+            // Also when only a part of the old cache and broker was replaced.
+            let closed = half_way || c.place.memory()["under_way"]["step"] == "start";
+            let goes_back = by_itself && had_version && failure.code != Code::Interrupted;
+            return Err(if closed && goes_back {
+                self.back_by_itself(failure, options, &config, earlier)
+            } else if closed {
                 self.still_closed(failure)
             } else {
                 self.undo_build(had_version.then_some(&config), options, failure)
@@ -1010,7 +1027,14 @@ impl Deploy<'_> {
             self.start_inside()
         });
         if let Err(failure) = started {
-            return Err(self.after_a_failed_start(failure, options, &config, earlier, had_version));
+            return Err(self.after_a_failed_start(
+                failure,
+                options,
+                &config,
+                earlier,
+                had_version,
+                by_itself,
+            ));
         }
         let change = self.database_change().or(earlier);
 
@@ -1132,8 +1156,7 @@ impl Deploy<'_> {
             )),
             2 => Err(failed(
                 "the old cache and broker were replaced only in part. No data was deleted",
-            )
-            .next("Run the command that is named above, then: universus deploy")),
+            )),
             _ => Err(failed(
                 "the old cache and broker were not replaced, see above; the old version runs on",
             )),
@@ -1152,8 +1175,20 @@ impl Deploy<'_> {
             if let Some(config) = kept {
                 self.put_images_back(config)?;
             }
-            if let Some(from) = &options.from {
-                Git::new(&c.runner).back_to(from)?;
+            // Somebody who stops a deploy still wants the version that is checked out.
+            let git = Git::new(&c.runner);
+            let stays =
+                !options.by_update && (failure.code == Code::Interrupted || git.has_own_work());
+            if let Some(from) = options.from.as_ref().filter(|_| !stays) {
+                if git.head().as_ref() != Some(from) {
+                    git.back_to(from)?;
+                    if !options.by_update {
+                        c.runner.screen.say(format!(
+                            "The checkout is back at {}; `git pull` gets the new version again",
+                            git.describe(from)
+                        ));
+                    }
+                }
             }
             c.place.remember(|memory| memory["under_way"] = Value::Null)
         })();
@@ -1192,6 +1227,7 @@ impl Deploy<'_> {
         config: &Value,
         earlier: Change,
         had_version: bool,
+        by_itself: bool,
     ) -> Failure {
         if self.dry() {
             return failure;
@@ -1205,23 +1241,40 @@ impl Deploy<'_> {
         let _ = self.compose.place.remember(|memory| {
             memory["under_way"]["database"] = json!(change.name());
         });
-        self.show_what_failed();
+        let reasons = self.show_what_failed();
         let failure = Failure {
-            message: format!("the new version did not start: {}", failure.message),
+            message: format!(
+                "the new version did not start: {}",
+                if reasons.is_empty() {
+                    failure.message
+                } else {
+                    reasons.join("; ")
+                }
+            ),
             ..failure
         };
-        let Some(from) = options.from.as_deref().filter(|_| had_version) else {
-            return if had_version {
-                self.still_closed(failure)
-            } else {
-                failure.next("Correct what the log names, then run: universus deploy")
-            };
-        };
+        if !had_version {
+            return failure.next("Correct what the log names, then run: universus deploy");
+        }
+        if !by_itself {
+            return self.still_closed(failure);
+        }
+        self.back_by_itself(failure, options, config, change)
+    }
+
+    /// Nobody has played since the site closed, so nothing is lost.
+    fn back_by_itself(
+        &self,
+        failure: Failure,
+        options: &Options,
+        config: &Value,
+        change: Change,
+    ) -> Failure {
         self.compose
             .runner
             .screen
             .step("The new version did not start. Going back");
-        match self.go_back(Some(from), change, None, config) {
+        match self.go_back(options.from.as_deref(), change, None, config) {
             Ok(()) => Failure::new(
                 Code::WentBack,
                 format!(
@@ -1229,7 +1282,9 @@ impl Deploy<'_> {
                     failure.message
                 ),
             )
-            .next("The log above says why. universus doctor may know more"),
+            .next(failure.next.unwrap_or_else(|| {
+                "The log above says why. universus doctor may know more".to_string()
+            })),
             Err(also) => {
                 let next = also
                     .next
@@ -1243,7 +1298,45 @@ impl Deploy<'_> {
         }
     }
 
-    fn show_what_failed(&self) {
+    /// The version that runs: as noted, or what was checked out when its containers were
+    /// made, for one that was installed without this command.
+    fn version_before(&self, memory: &Value, git: &Git) -> Option<String> {
+        let c = self.compose;
+        for noted in [&memory["under_way"]["from"], &memory["version"]] {
+            if let Some(commit) = noted.as_str().and_then(|name| git.commit(name)) {
+                return Some(commit);
+            }
+        }
+        let output = c
+            .look(&[
+                "ps",
+                "--all",
+                "--filter",
+                &format!("label=com.docker.compose.project={}", c.project()),
+                "--filter",
+                &format!("label=com.docker.compose.service={DOOR}"),
+                "--format",
+                "{{.CreatedAt}}",
+            ])
+            .ok()?;
+        git.checked_out_at(created_at(output.text.lines().next()?)?)
+    }
+
+    fn say_what_goes_back(&self, options: &Options, git: &Git) {
+        let screen = &self.compose.runner.screen;
+        let Some(from) = &options.from else {
+            screen.say("NOTE: nobody knows which version runs now. If the new one fails, programs and database go back, but not the files of this folder");
+            return;
+        };
+        screen.say(format!("Runs now:  {}", git.describe(from)));
+        if git.head().as_ref() != Some(from) && git.has_own_work() {
+            screen.say("NOTE: this folder has changes of your own. If the new version fails, programs and database go back, but not the files of this folder");
+        }
+    }
+
+    /// Shows the logs, and gives a short reason for each.
+    fn show_what_failed(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
         let c = self.compose;
         let services = c.services().unwrap_or_default();
         for service in services
@@ -1263,8 +1356,22 @@ impl Deploy<'_> {
                 &service.name,
             ]) {
                 c.runner.screen.say(log.text.trim_end());
+                let said = log.text.lines().rev().find(|line| {
+                    let line = line.to_lowercase();
+                    line.contains("error") || line.contains("fatal")
+                });
+                let state = if service.health == "unhealthy" {
+                    "never became healthy".to_string()
+                } else {
+                    format!("ended ({})", service.state)
+                };
+                reasons.push(match said {
+                    Some(said) => format!("{} {state}: {}", service.name, said.trim()),
+                    None => format!("{} {state}", service.name),
+                });
             }
         }
+        reasons
     }
 
     // ── The way back ─────────────────────────────────────────────
@@ -1297,9 +1404,21 @@ impl Deploy<'_> {
         self.close()?;
         self.put_images_back(config)?;
         let git = Git::new(&c.runner);
-        if let Some(from) = from {
-            self.say(format!("Going back to {}", git.describe(from)));
-            git.back_to(from)?;
+        match from {
+            Some(from) if git.head().as_deref() != Some(from) && git.has_own_work() => {
+                c.runner.screen.say(format!(
+                    "NOTE: this folder has changes of your own, so its files stay as they are: {}. Programs and database go back to {}",
+                    git.describe("HEAD"),
+                    git.describe(from)
+                ));
+            }
+            Some(from) => {
+                self.say(format!("Going back to {}", git.describe(from)));
+                git.back_to(from)?;
+            }
+            None => c.runner.screen.say(
+                "NOTE: nobody knows which version ran before, so the files of this folder stay as they are. Programs and database go back",
+            ),
         }
         // The files of that version may name other services.
         let old = Compose::new(
@@ -1336,7 +1455,7 @@ impl Deploy<'_> {
         old.open()?;
         old.ask_site()?;
         if !self.dry() {
-            let version = from.map(str::to_string).or_else(|| git.head());
+            let version = from.map(str::to_string);
             c.place.remember(|memory| {
                 memory["under_way"] = Value::Null;
                 memory["before"] = Value::Null;
@@ -1746,6 +1865,29 @@ pub fn token_days(compose: &Compose) -> Option<u64> {
         .max()
 }
 
+/// `2026-12-24 15:13:20 +0100 CET` as seconds. Docker and Podman both write it so.
+fn created_at(text: &str) -> Option<i64> {
+    let mut words = text.split_whitespace();
+    let (day, time, zone) = (words.next()?, words.next()?, words.next()?);
+    let numbers = |text: &str, sign: char| -> Option<Vec<i64>> {
+        text.split(sign).map(|one| one.parse().ok()).collect()
+    };
+    let day = numbers(day, '-')?;
+    let time = numbers(time.split('.').next()?, ':')?;
+    let (&[year, month, day], &[hour, minute, second]) = (&day[..], &time[..]) else {
+        return None;
+    };
+    let offset: i64 = zone.parse().ok()?;
+    // Days since 1970, after Howard Hinnant's days_from_civil.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let away = offset.signum() * (offset.abs() / 100 * 3600 + offset.abs() % 100 * 60);
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - away)
+}
+
 /// Docker would make an empty directory in the place of each, and only the start would
 /// fail. A version may want certificates for servers that the one before did not have.
 fn missing_certificates(config: &Value) -> Vec<String> {
@@ -1827,6 +1969,27 @@ mod tests {
         ] {
             assert_eq!(Change::read(log), change, "{log}");
             assert_eq!(Change::named(&json!(change.name())), change);
+        }
+    }
+
+    #[test]
+    fn the_time_of_a_container_is_read() {
+        for (text, time) in [
+            ("1970-01-01 00:00:00 +0000 UTC", 0),
+            ("2026-12-24 15:13:20 +0000 UTC", 1_798_125_200),
+            ("2026-12-24 16:13:20 +0100 CET", 1_798_125_200),
+            ("2026-12-24 09:43:20.123456 -0530 X", 1_798_125_200),
+        ] {
+            assert_eq!(created_at(text), Some(time), "{text}");
+        }
+        assert_eq!(utc(1_798_125_200), "2026-12-24T15:13:20Z");
+        for odd in [
+            "",
+            "yesterday",
+            "2026-12-24 15:13 +0000",
+            "about an hour ago",
+        ] {
+            assert_eq!(created_at(odd), None, "{odd}");
         }
     }
 

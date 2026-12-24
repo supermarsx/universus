@@ -272,6 +272,7 @@ fn with_compose(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
                 from: std::env::var(UPDATE_FROM)
                     .ok()
                     .filter(|from| !from.is_empty()),
+                by_update: std::env::var(UPDATE_FROM).is_ok_and(|from| !from.is_empty()),
                 ask_reach: std::env::var(UPDATE_ASK).is_ok_and(|ask| ask == "yes"),
             })?
         }
@@ -393,6 +394,7 @@ fn update(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
         let options = Options {
             leave_queue: call.has("--leave-queue-behind"),
             from: Some(from),
+            by_update: true,
             ..Options::default()
         };
         return Ok((Deploy { compose }.deploy(&options)?, 0));

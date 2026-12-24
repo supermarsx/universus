@@ -63,7 +63,13 @@ The site and the admin site stay as they are. With `--sites-too` they also answe
 4. The database is stored and changed.
 5. When everything is healthy, the site opens.
 
-If a step fails, code, images and database go back to the version before, and the exit code is 8. The site was closed all the time, so nothing is lost.
+`git pull` and then `universus deploy` does the same, without step 1.
+
+If a step fails, both go back by themselves to the version that ran: programs, database and code. The game is open again, the exit code is 8, and the message names the reason. The site was closed all the time, so nothing is lost.
+
+- If you changed files of the folder, or made commits that are nowhere else, the code stays as it is. Only programs and database go back. The command says so before it begins and afterwards.
+- If only the player site itself does not start at the very end, nothing goes back by itself, because players may have been in already. The message names the next step.
+- The site stays closed only if there is no version before, as with the first installation, or if going back fails too. The message then names the next step.
 
 `deploy` and `update` name every port, and every name on a network of others, that would come or go. They stop before anything is touched until you say yes. `--yes` counts as that yes, so look at `--dry-run` first in a script.
 
