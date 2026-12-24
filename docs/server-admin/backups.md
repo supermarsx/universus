@@ -73,7 +73,7 @@ In a drill with two shards and 40 players on one machine, `restore` took 38 seco
 
 The game itself is as it was at that moment. A second copy of the databases is restored up to the last change and only read. From it and from the payment gateways, `settle` makes sure that nothing happens twice:
 
-| | |
+| What | What happens |
 | --- | --- |
 | Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
 | Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`). What is due later goes out |

@@ -24,7 +24,7 @@ You see only the pages that your roles allow.
 | Players | Find somebody by name, number or email. Holdings, sessions, history; ban, mute, warn, adjust, move a planet, look at the game as this player |
 | Repairs | Fleets that are stuck and orders that failed: try again, send home, pay back |
 | **Safety** | |
-| Reports | What players reported: take a case, decide it, tell the reporter |
+| Reports | What players reported: take a case and decide it. The game tells the reporter |
 | Anti-cheat | Cases with evidence and history; confirm or dismiss findings |
 | Appeals | Appeals against bans. Whoever banned does not decide |
 | Chat log | Public chat; alliance chat only through a case |
@@ -60,7 +60,7 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 ## How to
 
-**Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Unban" also needs a reason.
+**Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Lift ban" also needs a reason.
 
 **Look at the game as a player.** For questions of support. You can change nothing, messages and payments are hidden, it ends after 15 minutes, and the player is told.
 
