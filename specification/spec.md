@@ -135,7 +135,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | UD2 Release gate | REL-001 to REL-006 | Z1 and every gate |
 | UD3 Admin application, slug, port | ADM-001 to ADM-018 | F5, A1, W4 |
 | UD4 Sharding | SHD-001 to SHD-019 | SH1, SH2 |
-| UD5 Planet engine | IMG-001 to IMG-015 | F7, P2, P3 |
+| UD5 Planet engine | IMG-001 to IMG-028 | F7, P2, P3 |
 | UD6 Advertising | ADS-001 to ADS-014 | C4, W5b, W7 |
 | UD7 JSON mode | DAT-001 to DAT-003 | D0, O2 |
 | UD8 Payments | PAY-001 to PAY-020 | C1, C2, W3, W5b |
@@ -164,7 +164,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Alliances | ALL-001 to ALL-014 | S1 |
 | Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-008 | S2, S3, R2 |
 | Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
-| Pages and themes | UIX-001 to UIX-028 | W1, W2, W3, W6, W7 |
+| Pages and themes | UIX-001 to UIX-028, UIX-030 to UIX-035 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
 | Accessibility | A11-001 to A11-024 | W1, L2, TT1 |
 | Routes and test evidence | API-001 to API-003, TST-001 to TST-007 | O2, Z1 |
@@ -239,3 +239,4 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | A11-019 | There is no text for developers |
 | OPS-005 | Only the API gateway writes the universe into the log lines of a request. The admin API and the workers do not |
 | OPS-014, REL-003, REL-004, TST-007 | The load run (`tests/load`) and the final journey (`tests/e2e`) are written, but no run has been accepted yet |
+| IMG-022 to IMG-028 | Not built, or only in part. IMG-026 and IMG-027 have to be settled before a release: giants show no buildings in the landscape, and tidally locked worlds have a change of day and night |

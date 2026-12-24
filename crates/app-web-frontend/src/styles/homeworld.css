@@ -1,0 +1,63 @@
+/* The living picture of a planet or moon (client/gameplay/homeworld.js). */
+
+.scene-frame { position: relative; overflow: hidden; height: clamp(13rem, 30vw, 26rem); container-type: size; background: var(--void); }
+/* Always the shape of the pictures, so that what lies over them is in its place. */
+.scene-stage { position: absolute; inset-block-start: 50%; inset-inline-start: 50%; width: max(100cqw, 266.667cqh); aspect-ratio: 8 / 3; transform: translate(-50%, -50%); direction: ltr; }
+[dir="rtl"] .scene-stage { transform: translate(50%, -50%); }
+.scene-picture, .scene-picture > img, .scene-lights { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene-picture { opacity: 1; z-index: 1; }
+.scene-picture.is-old { z-index: 0; }
+.scene-picture.is-new { opacity: 0; }
+.homeworld[data-time="between"] .scene-picture[data-look="night"]:not(.is-new) { z-index: 2; opacity: var(--night); }
+.scene-pictures, .scene-clouds { position: absolute; inset: 0; }
+/* The pictures change places among themselves, always below what stands in front of them. */
+.scene-pictures { isolation: isolate; }
+.scene-lights { pointer-events: none; }
+
+/* A strip of clouds with no seam, seen above the horizon only. */
+.scene-clouds { overflow: hidden; block-size: 46%; opacity: calc(var(--clouds) * (1 - .8 * var(--night))); pointer-events: none; mask-image: linear-gradient(transparent, var(--void) 25%, var(--void) 45%, transparent); }
+.scene-clouds::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 400%; background: url(static:clouds.webp) 0 0 / 50% 100% repeat-x; }
+
+.scene-things { position: absolute; inset: 0; pointer-events: none; list-style: none; }
+.scene-thing a { pointer-events: auto; color: var(--ice); }
+.is-far .scene-thing, .is-near .scene-sprite { position: absolute; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%); height: calc(var(--size) * 100%); aspect-ratio: 1; transform: translate(-50%, -50%); }
+.is-far .scene-thing a, .is-far .scene-thing img { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.is-far .scene-thing a { min-height: 0; }
+/* A group in the sky: its link is the box around its pieces, so that it can be hit and shows the focus. */
+.is-near .scene-thing a { position: absolute; left: calc(var(--left) * 100%); top: calc(var(--top) * 100%); width: calc(var(--width) * 100%); height: calc(var(--height) * 100%); min-height: 0; border-radius: var(--radius); }
+/* By day a moon in the sky takes the colour of the air: its dark side is not to be seen. */
+.homeworld[data-view="ground"][data-time="day"] .is-far { mix-blend-mode: screen; }
+.homeworld[data-view="ground"] .is-far { opacity: calc(.82 + .18 * var(--night)); }
+.scene-sprite { display: inline-grid; place-items: center; }
+.scene-sprite img, .is-near .scene-sprite .icon { width: 100%; height: 100%; object-fit: contain; }
+.is-near .scene-sprite .icon { filter: drop-shadow(0 0 2px var(--void)); }
+.scene-sprite[data-resource="metal"] { color: var(--metal); }
+.scene-sprite[data-resource="crystal"] { color: var(--crystal); }
+.scene-sprite[data-resource="deuterium"] { color: var(--deuterium); }
+[data-thing="debris"] .scene-sprite > * { rotate: var(--turn); }
+.scene-sprite[data-way="arriving"], .scene-sprite[data-way="leaving"], .scene-sprite[data-way="holding"] { color: var(--sun-bright); }
+.scene-sprite[data-way="hostile"] { color: var(--danger); }
+
+/* What stands on the ground, in front of the landscape. */
+.scene-things.is-ground { inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: end; justify-content: center; gap: var(--space-2); padding: var(--space-2); }
+.scene-things.is-ground[hidden] { display: none; }
+.is-ground .scene-thing a { display: flex; align-items: end; gap: .1rem; min-height: 1.75rem; padding: .15rem .4rem; border-radius: var(--radius); }
+.is-ground .scene-thing a:has(.is-symbol) { background: color-mix(in srgb, var(--void) 62%, transparent); }
+.is-ground .scene-sprite { width: 2.5rem; height: 2.5rem; }
+.is-ground .scene-sprite.is-symbol { width: 1.35rem; height: 1.35rem; }
+.is-ground .scene-sprite .icon { width: 100%; height: 100%; }
+.scene-thing a:hover .scene-sprite, .scene-thing a:focus-visible .scene-sprite { filter: brightness(1.3); }
+.scene-thing a:focus-visible { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
+
+.scene-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--pad); }
+.scene-controls fieldset { border: 0; padding: 0; margin: 0; }
+.scene-controls [data-pause] { margin-inline-start: auto; }
+
+/* `is-moving` is only there while the script may move something. */
+:root[data-motion="full"] .scene-picture { transition: opacity .8s ease; }
+.is-moving .scene-clouds::before { animation: clouds-drift 480s linear infinite; }
+.is-moving [data-thing="debris"] .scene-sprite > * { animation: debris-turn 140s linear infinite; }
+.is-moving [data-thing="debris"] .scene-sprite:nth-child(even) > * { animation-duration: 210s; animation-direction: reverse; }
+.is-moving:not(.is-sized) [data-thing="fleet"] a { transition: left 1s linear, top 1s linear; }
+@keyframes clouds-drift { to { transform: translateX(-50%); } }
+@keyframes debris-turn { to { transform: rotate(360deg); } }

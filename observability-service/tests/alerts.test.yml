@@ -1,6 +1,7 @@
 # When the rules fire, and when they do not. See ../README.md for the command.
 rule_files:
   - ../alerts.yml
+  - ../site-alerts.yml
 evaluation_interval: 15s
 
 tests:
@@ -20,6 +21,21 @@ tests:
         exp_samples:
           - {labels: '{job="rust-scheduler-worker"}', value: 1}
           - {labels: '{job="alertmanager"}', value: 1}
+
+  - name: the site stops, and later has not even a name any more
+    interval: 15s
+    input_series:
+      - {series: 'up{job="rust-web-frontend", instance="a"}', values: '1x40 0x20 _x60'}
+    promql_expr_test:
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job="rust-web-frontend"})
+        eval_time: 9m
+        exp_samples: []
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job="rust-web-frontend"})
+        eval_time: 13m
+        exp_samples: [{labels: '{job="rust-web-frontend"}', value: 1}]
+      - expr: count by (job) (ALERTS{alertname="ServiceDown", alertstate="firing", job="rust-web-frontend"})
+        eval_time: 25m
+        exp_samples: [{labels: '{job="rust-web-frontend"}', value: 1}]
 
   - name: one of two containers is gone
     interval: 15s

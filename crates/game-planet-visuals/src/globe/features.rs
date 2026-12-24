@@ -372,12 +372,19 @@ pub(crate) fn towns(p: Vec3, density: f32, seed: u32, lod: Lod) -> f32 {
         return 0.0;
     }
     let mut light = 0.0;
-    let mut frequency = 17.0;
+    let mut frequency = 34.0;
     for octave in 0..4_u32 {
         let resolved = lod.weight(frequency);
         if resolved <= 0.0 {
             break;
         }
+        // A lamp smaller than a pixel still lights that pixel. Without this the
+        // larger towns vanish from small globes.
+        let least = if octave < 2 {
+            (0.5 * frequency / lod.max_frequency).min(0.25)
+        } else {
+            0.0
+        };
         let q = p * frequency;
         let base = [floor_i(q.x - 0.5), floor_i(q.y - 0.5), floor_i(q.z - 0.5)];
         for corner in 0..8 {
@@ -393,7 +400,7 @@ pub(crate) fn towns(p: Vec3, density: f32, seed: u32, lod: Lod) -> f32 {
             }
             let site = Vec3::new(cx as f32, cy as f32, cz as f32) + hash_unit3(h);
             let offset = q - site;
-            let spread = 0.10 + 0.10 * traits.y * traits.y;
+            let spread = (0.07 + 0.12 * traits.y * traits.y).max(least);
             let near = offset.dot(offset) / (spread * spread);
             light += exp_fast(-near) * (0.35 + 0.65 * traits.z) * resolved;
         }

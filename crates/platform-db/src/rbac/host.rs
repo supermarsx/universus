@@ -118,7 +118,7 @@ impl Database {
             .await
     }
 
-    async fn staff_account_id(&self, username: &str) -> Result<i32, StaffError> {
+    pub(super) async fn staff_account_id(&self, username: &str) -> Result<i32, StaffError> {
         match self.staff_accounts_named(username).await?.as_slice() {
             [id] => Ok(*id),
             [] => Err(StaffError::NotFound),

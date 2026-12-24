@@ -16,6 +16,7 @@ Then go through the [going-live list](../before-launch.md) before you let player
 
 **Running it**
 
+- [The command `universus`](command.md): one command for installing, updating, going back and the daily work, with Docker, Podman or without containers.
 - [Staff](staff.md): the admin site, its address, roles, and staff who are locked out.
 - [Universes and databases](universes.md): new universes, several database servers, moving a universe.
 - [Watching](monitoring.md): what to look at, alerts, logs.
@@ -27,10 +28,19 @@ Then go through the [going-live list](../before-launch.md) before you let player
 
 ## How to read the commands
 
-All commands run in the directory with `docker-compose.yml`. If you installed with `scripts/deploy/deploy.sh`, plain `docker compose` refuses, because it does not know the settings of that installation. Then
+All commands run in the directory with `docker-compose.yml`. Two ways to install, two kinds of commands:
 
-- instead of `docker compose ...` write `bash scripts/deploy/deploy.sh compose ...`,
-- in front of a script write `bash scripts/deploy/deploy.sh with`, for example `bash scripts/deploy/deploy.sh with sh scripts/backup/recover.sh settle`.
+| You installed with | You use |
+| --- | --- |
+| [`./universus`](command.md), or `scripts/deploy/deploy.sh`, its earlier name | The lines with `./universus`; in PowerShell `.\universus.ps1` |
+| `docker compose`, step by step | The lines with `docker compose`. To use the command from now on, let it [take the game over](command.md#if-the-game-runs-already) |
+
+With the command, plain `docker compose` does not know the settings of the installation. Where a chapter has only a line for Compose or a script,
+
+- instead of `docker compose ps` write `./universus compose ps`,
+- in front of a script write `./universus with ...`, for example `./universus with sh scripts/backup/recover.sh settle`.
+
+`./universus help` lists every command, and `--dry-run` shows what one would do and changes nothing. In the examples `NAME` is the name of a player.
 
 Scripts for `sh` have a PowerShell twin where one is named. Where a command contains `$PWD`, Git Bash on Windows needs `MSYS_NO_PATHCONV=1` in front.
 
@@ -38,7 +48,7 @@ Scripts for `sh` have a PowerShell twin where one is named. Where a command cont
 
 | When | What |
 | --- | --- |
-| Every day, unless alerts reach you | `docker compose ps` and the [check of the backups](backups.md#is-all-well) |
+| Every day, unless alerts reach you | `./universus status` or `docker compose ps`, and the [check of the backups](backups.md#is-all-well) |
 | Every week | Updates of the operating system and of Docker |
 | Every two months | [New tokens for the workers](keys.md#every-two-months). They end after 90 days |
 | Every few months | [Practise a restore](backups.md#practising) |

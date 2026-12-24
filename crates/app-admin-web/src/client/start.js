@@ -25,6 +25,7 @@
   }
 
   function start() {
+    notices.start();
     $$('[data-popover]').forEach((button) => wirePopover(button));
     $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
     $$('[data-sign-out]').forEach((button) => button.addEventListener('click', () => withButtonLock(button, signOut)));

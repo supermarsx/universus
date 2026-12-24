@@ -254,6 +254,8 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   line-height: 1.2;
 }
 .nav-link .icon { color: var(--muted); }
+/* Drawn icons have their own colours, so they show the state by strength. */
+.nav-link:not(.active, :hover, :focus-visible) .icon { filter: saturate(.7) brightness(.85); }
 .nav-link:hover { background: var(--raised); color: var(--text); }
 .nav-link.active { background: var(--tint); font-weight: 600; }
 .nav-link.active .icon { color: var(--sun); }
@@ -277,8 +279,28 @@ main { flex: 1; min-width: 0; width: 100%; }
 :is(.app main > h1, .page-head[data-head="quiet"] h1)::after { content: ""; flex: 1; height: 1px; background: linear-gradient(to right, var(--limb), transparent 85%); }
 :is(.app main > h1, .page-head[data-head="quiet"] h1):dir(rtl)::after { background: linear-gradient(to left, var(--limb), transparent 85%); }
 
-.notices { display: grid; gap: .5rem; }
-.notices:not(:empty) { margin-block-end: 1rem; }
+/* Over the page, below the bars, menus and tooltips, so that a message moves
+   nothing. `client/components.js` puts it to the other edge where it would
+   cover the control in use. */
+.notices {
+  --notice-edge: 1rem;
+  position: fixed;
+  z-index: 15;
+  inset-block-end: calc(max(var(--notice-edge), var(--notice-keyboard, 0px) + .5rem) + var(--notice-clear, 0px));
+  inset-inline-end: calc(1rem + env(safe-area-inset-right));
+  display: grid;
+  gap: .5rem;
+  width: min(26rem, 100vw - 2rem);
+  max-height: calc(100dvh - var(--deck-height) - 2rem - var(--notice-edge) - var(--notice-clear, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.notices:empty { display: none; }
+.notices.is-high { inset-block: calc(var(--deck-height) + .5rem + env(safe-area-inset-top)) auto; }
+.notices > .notice { box-shadow: 0 .75rem 2rem var(--shade); }
+.notices > .notices-more { justify-self: end; background: var(--raised); box-shadow: 0 .5rem 1.5rem var(--shade); }
+html:has(.notices > .notice) { scroll-padding-block-end: calc(var(--notice-room, 0px) + 2rem); }
+body { padding-block-end: var(--notice-room, 0px); }
 
 .site-footer {
   display: flex;
@@ -402,7 +424,11 @@ main { flex: 1; min-width: 0; width: 100%; }
 
 @media (max-width: 47.9rem) {
   html { scroll-padding-block: 7rem 5rem; }
-  body.app { padding-block-end: calc(3.6rem + env(safe-area-inset-bottom)); }
+  html:has(.notices > .notice) { scroll-padding-block-end: calc(var(--notice-room, 0px) + 5rem); }
+  body.app { padding-block-end: calc(3.6rem + env(safe-area-inset-bottom) + var(--notice-room, 0px)); }
+  .notices { inset-inline: .5rem; width: auto; }
+  .notices.is-high { inset-block-start: calc(7rem + env(safe-area-inset-top)); }
+  .app .notices { --notice-edge: calc(4.1rem + env(safe-area-inset-bottom)); }
   .deck { flex-wrap: wrap; gap: 0; padding: 0; }
   .deck > .brand { display: none; }
   .deck:has(.colony-switcher[hidden]) > .brand span { position: static; width: auto; height: auto; clip-path: none; }

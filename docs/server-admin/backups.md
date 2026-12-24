@@ -1,6 +1,6 @@
 # Backups
 
-How to make the keys and switch backups on is step 4 of [Installing](install.md#step-by-step). The settings are in [Settings](settings.md#backups).
+With `./universus deploy` backups are on from the start, and their keys are made. Step by step, that is step 4 of [Installing](install.md#step-by-step). The settings are in [Settings](settings.md#backups).
 
 ## What is stored
 
@@ -23,20 +23,28 @@ Everything is encrypted before it is written. After `BACKUP_KEEP_DAYS` days (30)
 
 ## Is all well?
 
-This says so, or what is wrong, and ends with 1 then:
+This says so, or what is wrong, and ends with 7 then:
+
+```bash
+./universus backup check
+```
+
+Installed step by step, this does the same and ends with 1:
 
 ```bash
 docker compose exec backup /opt/universus/database/scripts/backup/check.sh
 ```
+
+`./universus backup list` shows the backups with their time and size, and `./universus backup now` makes a whole one at once, for example before a risky change.
 
 The container is `unhealthy` in the same cases. With `--profile monitoring`, Prometheus collects the same as metrics, and `observability-service/backup-alerts.yml` has the alerts:
 
 | Alert | What to do |
 | --- | --- |
 | `BackupsAreOff` | set `BACKUP_ENCRYPTION_RECIPIENT` |
-| `BackupServiceDown` | `docker compose up -d backup`, then its log |
+| `BackupServiceDown` | `./universus start backup` or `docker compose up -d backup`, then its log |
 | `BackupMissingOrOld`, `BackupFailed` | the log of `backup`; usually the disk is full. It tries again every ten minutes |
-| `BackupDoesNotRestore`, `BackupNotTried` | the newest backup is not to be relied on. See `/backup/status/<server>.verify.log`; a new copy: `docker compose exec backup sh -c 'echo 0 > /backup/status/main.success'` |
+| `BackupDoesNotRestore`, `BackupNotTried` | the newest backup is not to be relied on. See `/backup/status/<server>.verify.log`; a new copy: `./universus backup now`, or `docker compose exec backup sh -c 'echo 0 > /backup/status/main.success'` |
 | `ArchiveBehind` | the log of the database names the reason. PostgreSQL keeps the changes until they can be stored, so its disk fills up |
 | `BackupCannotReachDatabase` | the database is down, or `docker compose up database-migrate` has to set the password again |
 | `ErasureListNotStored` | the log of `backup`. Do not restore before it is in order |
@@ -45,7 +53,27 @@ The container is `unhealthy` in the same cases. With `--profile monitoring`, Pro
 
 For a lost machine, a broken database, or a mistake that has to be undone. You need `.env`, the directory with the backups, and `backup-key.txt`.
 
-On a new machine, first get the source and put your old `.env` and `secrets/` there instead of making new ones. Put the backups at `BACKUP_LOCATION`, and run `docker compose build`.
+On a new machine, first get the source and put your old `.env` and `secrets/` there instead of making new ones, and `.deploy.local/deploy.env` if you installed with the command. Put the backups at `BACKUP_LOCATION`, and run `./universus compose build` or `docker compose build`.
+
+### With the command
+
+```bash
+./universus backup restore --identity backup-key.txt
+```
+
+This says what will be lost and asks before it begins. Then it stops the game, does the three steps below, and starts the game again. `--to 2026-12-22T18:30:00Z` names a moment, always in UTC; without it the newest one counts. If something has to be solved by you first, it says what, and the game stays closed. Solve it and go on:
+
+```bash
+./universus backup restore --continue
+```
+
+Then read [what is left for you](#what-is-left-for-you), and take the private key off the machine again. `./universus backup clean` deletes the databases from before the restore. Do it when you are sure, and within 30 days: erased people may be in them.
+
+`--only shard-2` is the same as below. `--lost-until` and `--without-lost` are options of the script only; use the steps below for them, with `./universus with ...` in front.
+
+In the test with one small database this took 2 minutes and 11 seconds, to a chosen moment and to the newest one, and players saw that the game comes back. Restoring on a new machine was not tried with the command, only with the script below, so practise it before you need it.
+
+### Step by step
 
 ```bash
 sh scripts/backup/recover.sh restore --to newest --identity backup-key.txt
@@ -76,7 +104,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | What | What happens |
 | --- | --- |
 | Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
-| Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`). What is due later goes out |
+| Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`); the alert WorkGivenUp is on for an hour because of it. What is due later goes out |
 | Sign-ins | Everybody signs in again, players and staff, also on shards that were not restored. Links in mails, codes, tokens for assistants and downloads from before are refused. Two kinds of links go on working, for the person they were sent to: "undo the change of my address", which is the way back from a stolen account, and the link that ends a kind of mail |
 | Security | New passwords, second factors, blocked addresses, legal holds, withdrawn consents and withdrawn privacy requests stay. Staff rights that were taken away stay away; new ones are not given |
 | Erased accounts | Erased again, also from the list kept with the backups |

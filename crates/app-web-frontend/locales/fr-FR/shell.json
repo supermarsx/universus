@@ -69,6 +69,11 @@
   "shell.universe_closed.title": "Cet univers est fermé",
   "shell.universe_closed.text": "La partie est terminée dans cet univers. Vous avez toujours accès à votre compte et à vos données.",
   "shell.notice.dismiss": "Fermer le message",
+  "shell.notice.more": {
+    "one": "{count} autre message",
+    "many": "{count} autres messages",
+    "other": "{count} autres messages"
+  },
   "shell.view.failed": "Chargement impossible",
   "shell.view.retry": "Réessayer",
   "shell.view.changed": "Quelque chose a changé pendant que vous remplissiez le formulaire.",

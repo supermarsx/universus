@@ -18,6 +18,7 @@
 
   function start() {
     startServerClock();
+    notices.start();
     takeFirstAnswers();
     wireAuthentication();
     shell.start();

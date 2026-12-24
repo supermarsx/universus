@@ -92,7 +92,13 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/moons",
             "/api/galaxy/{galaxy}/{system}",
         ],
-        "/moons" => &["/api/moons"],
+        "/moons" => &[
+            "/api/moons",
+            "/api/planets",
+            "/api/fleet",
+            "/api/fleet/incoming",
+            "/api/notifications?limit=100",
+        ],
         "/missiles" => &[
             "/api/planets",
             "/api/planets/{planet}/buildings",

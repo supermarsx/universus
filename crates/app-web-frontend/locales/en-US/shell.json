@@ -68,6 +68,10 @@
   "shell.universe_closed.title": "This universe is closed",
   "shell.universe_closed.text": "The game in this universe is over. You can still reach your account and your data.",
   "shell.notice.dismiss": "Dismiss message",
+  "shell.notice.more": {
+    "one": "{count} more message",
+    "other": "{count} more messages"
+  },
   "shell.view.failed": "This could not be loaded",
   "shell.view.retry": "Try again",
   "shell.view.changed": "Something changed while you were filling in the form.",

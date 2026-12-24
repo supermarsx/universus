@@ -9,8 +9,8 @@ import { SIZES, axe, badBreaks, bare, layout, loading, none } from './checks.mjs
 import { RUN, comeIn } from './world.mjs';
 
 const { SHOTS } = process.env;
-const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/alliance', '/marketplace', '/achievements', '/leaderboard', '/shop', '/matrix-shop'];
-const QUIET = ['/overview', '/messages', '/account/settings'];
+const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/reports', '/simulator', '/alliance', '/marketplace', '/achievements', '/leaderboard', '/shop', '/matrix-shop'];
+const QUIET = ['/overview', '/moons', '/messages', '/account/settings'];
 const THEMES = ['command', 'polar', 'ember', 'verdant', 'matrix-complete', 'architect-theme'];
 const LAPTOP = [1366, 768, false];
 

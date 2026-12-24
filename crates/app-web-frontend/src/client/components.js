@@ -2,7 +2,7 @@
   // Functions that return HTML take plain text and escape it themselves.
   // The page /dev/components (development only) shows each of them.
 
-  const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="${escapeHtml(meta('icons'))}#${escapeHtml(name)}"/></svg>`;
+  const icon = (name) => `<svg class="icon i-${escapeHtml(name)}" aria-hidden="true" focusable="false"><use href="${escapeHtml(meta('icons'))}#${escapeHtml(name)}"/></svg>`;
 
   /** `tone`: good, warn, danger or nothing. */
   const statusChip = (text, tone = '') => `<span class="status-chip ${escapeHtml(tone)}">${escapeHtml(text)}</span>`;
@@ -179,35 +179,176 @@
   const NOTICE_ICONS = { good: 'check', warn: 'warning', danger: 'error', info: 'info' };
 
   /**
-   * Shows a message above the page until somebody closes it. Another notice
-   * with the same `id` or the same text replaces it. `action`:
-   * `{ label, run }`. Returns a function that removes the notice.
+   * The messages lie over the page, so that none of them moves a button away
+   * under a finger. They stand at the lower edge, the newest nearest to it, and
+   * at the upper one while they would cover what has the focus.
+   */
+  const notices = (() => {
+    /** More than this many are folded into one line; only one is shown where there is little room. */
+    const MOST_SHOWN = 3;
+    const MOST_KEPT = 8;
+    // All three from `start`: loading this script touches nothing yet.
+    let region = null;
+    let narrow = null;
+    let more = null;
+    const all = () => (region ? $$('.notice', region) : []);
+    let isOpen = false;
+    let pointer = null;
+    /** What else stands in their corner, see `keepClear`. */
+    let taken = { height: 0, isHigh: false };
+    /** These go before good news, also where only one is shown. */
+    const isGrave = (notice) => notice.matches('.danger, .warn');
+
+    const meets = (box, x, y, right = x, bottom = y) => x < box.right && right > box.left && y < box.bottom && bottom > box.top;
+    /** Whether they lie over the control in use, or, for a new one, over the place where the pointer is. */
+    function covers(withPointer) {
+      const box = region.getBoundingClientRect();
+      const node = document.activeElement;
+      if (node && node !== document.body && !region.contains(node) && !node.contains(region)) {
+        const at = node.getBoundingClientRect();
+        // The contents get the focus as a whole after a change of page.
+        if (at.height < window.innerHeight / 2 && meets(box, at.left, at.top, at.right, at.bottom)) return true;
+      }
+      return Boolean(withPointer && pointer && meets(box, ...pointer));
+    }
+    function findPlace(withPointer = false) {
+      if (region.contains(document.activeElement) || !all().length) return;
+      const wasHigh = region.classList.contains('is-high');
+      if (!covers(withPointer)) return;
+      region.classList.toggle('is-high', !wasHigh);
+      // Covered at both edges: the page moves, as it does for the keyboard.
+      if (covers(withPointer)) region.classList.toggle('is-high', wasHigh);
+    }
+
+    /** The end of the page can be scrolled free of them. That room goes only when nobody sees it go. */
+    function makeRoom() {
+      const page = document.documentElement;
+      const height = (all().length ? Math.ceil(region.getBoundingClientRect().height) + 16 : 0) + taken.height;
+      const now = numeric(parseFloat(page.style.getPropertyValue('--notice-room')));
+      const below = page.scrollHeight - page.clientHeight - window.scrollY;
+      page.style.setProperty('--notice-room', `${Math.max(height, now - Math.max(0, Math.floor(below)))}px`);
+    }
+
+    function draw() {
+      const shown = all();
+      const most = narrow.matches ? 1 : MOST_SHOWN;
+      if (shown.length <= most) isOpen = false;
+      // The newest, but the grave ones first.
+      const first = [...shown.filter((notice) => !isGrave(notice)), ...shown.filter(isGrave)].slice(-most);
+      shown.forEach((notice) => { notice.hidden = !isOpen && !first.includes(notice); });
+      const folded = shown.filter((notice) => notice.hidden).length;
+      more.textContent = t('shell.notice.more', { count: folded });
+      if (folded) region.prepend(more); else more.remove();
+      if (!shown.length) region.classList.toggle('is-high', taken.isHigh);
+      makeRoom();
+    }
+
+    function add(notice) {
+      const old = all().filter((other) => other.dataset.notice === notice.dataset.notice);
+      old.forEach((other) => other.remove());
+      // Under a pointer that is on its way to one of them, none of them moves.
+      if (region.matches(':hover') && all().length) all()[0].before(notice); else region.append(notice);
+      // Losses and refusals wait for the player, however many there are.
+      const spare = all().filter((other) => !isGrave(other));
+      if (all().length > MOST_KEPT) spare[0]?.remove();
+      draw();
+      findPlace(true);
+    }
+
+    function remove(notice) {
+      const hadFocus = notice.contains(document.activeElement);
+      notice.remove();
+      if (!region) return;
+      draw();
+      if (hadFocus) $('#content')?.focus({ preventScroll: true });
+    }
+
+    /** Takes away those whose id `isMeant`. */
+    const drop = (isMeant) => all().filter((notice) => isMeant(notice.dataset.notice)).forEach(remove);
+
+    /**
+     * Something else stands in the corner: `height` px of it at the lower edge
+     * stay free, and with `isHigh` the notices go to the upper one. It counts
+     * until the next call.
+     */
+    function keepClear({ height = 0, isHigh = false } = {}) {
+      if (!region) return;
+      taken = { height, isHigh };
+      region.style.setProperty('--notice-clear', `${height}px`);
+      region.classList.toggle('is-high', isHigh);
+      makeRoom();
+      findPlace();
+    }
+
+    /** Above the keyboard of a phone, which lies over the page. */
+    function followKeyboard() {
+      const seen = window.visualViewport;
+      if (!seen) return;
+      const hidden = window.innerHeight - seen.height - seen.offsetTop;
+      const isKeyboard = seen.scale < 1.05 && hidden > 120;
+      region.style.setProperty('--notice-keyboard', isKeyboard ? `${Math.round(hidden)}px` : '0px');
+      region.classList.toggle('is-over-keyboard', isKeyboard);
+    }
+
+    /** Good news goes by itself, but not while it is folded, in use, or nobody looks. */
+    const STEP = 500;
+    function passTime() {
+      if (document.hidden || region.matches(':hover') || region.contains(document.activeElement)) return;
+      all().filter((notice) => notice.timeLeft && !notice.hidden).forEach((notice) => {
+        notice.timeLeft -= STEP;
+        if (notice.timeLeft <= 0) whenReleased(() => { if (notice.isConnected) remove(notice); });
+      });
+    }
+
+    /** Before anything is told. A page without a place for notices shows none. */
+    function start() {
+      region = $('#notices');
+      if (!region) return;
+      narrow = window.matchMedia('(max-width: 24rem), (max-height: 30rem)');
+      more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'secondary compact-button notices-more';
+      more.setAttribute('aria-live', 'off');
+      more.addEventListener('click', () => {
+        isOpen = true;
+        const first = all()[0];
+        draw();
+        $('[data-dismiss]', first)?.focus({ preventScroll: true });
+      });
+      document.addEventListener('focusin', () => findPlace());
+      ['pointermove', 'pointerdown'].forEach((type) => document.addEventListener(type, ({ clientX, clientY }) => { pointer = [clientX, clientY]; }, { capture: true, passive: true }));
+      narrow.addEventListener('change', draw);
+      ['resize', 'scroll'].forEach((type) => window.visualViewport?.addEventListener(type, followKeyboard));
+      window.setInterval(passTime, STEP);
+    }
+    return { add, remove, start, drop, keepClear, isThere: () => region !== null };
+  })();
+
+  /**
+   * Shows a message over the page until somebody closes it; good news without
+   * an `action` goes by itself after some seconds. Another notice with the same
+   * `id` or the same text replaces it. `action`: `{ label, run }`. Returns a
+   * function that removes the notice.
    */
   function notify({ tone = 'info', title = '', text, id = text, action = null }) {
-    const region = $('#notices');
-    if (!region) return () => {};
+    if (!notices.isThere()) return () => {};
     const notice = document.createElement('div');
     notice.className = `notice ${tone}`;
     notice.dataset.notice = id;
     // An alarm interrupts; everything else waits its turn.
     if (tone === 'danger') notice.setAttribute('role', 'alert');
+    // The longer it is, the longer it takes to read.
+    if (tone === 'good' && !action) notice.timeLeft = 6000 + 60 * text.length;
     notice.innerHTML = `${icon(NOTICE_ICONS[tone] || 'info')}<div>${title ? `<strong>${escapeHtml(title)}</strong>` : ''}<p>${escapeHtml(text)}</p>${action ? `<button type="button" class="secondary compact-button notice-action">${escapeHtml(action.label)}</button>` : ''}</div><button type="button" class="tool" data-dismiss aria-label="${escapeHtml(t('shell.notice.dismiss'))}">${icon('close')}</button>`;
     let isGone = false;
     const remove = () => {
       isGone = true;
-      const hadFocus = notice.contains(document.activeElement);
-      notice.remove();
-      if (hadFocus) $('#content')?.focus({ preventScroll: true });
+      notices.remove(notice);
     };
     $('[data-dismiss]', notice).addEventListener('click', remove);
     $('.notice-action', notice)?.addEventListener('click', () => { remove(); action.run(); });
-    // It pushes the page down, but not from under a finger.
-    whenReleased(() => {
-      if (isGone) return;
-      $$('.notice', region).filter((other) => other.dataset.notice === id).forEach((other) => other.remove());
-      region.append(notice);
-      while (region.children.length > 4) region.firstElementChild.remove();
-    });
+    // Not between a finger and its button.
+    whenReleased(() => { if (!isGone) notices.add(notice); });
     return remove;
   }
 

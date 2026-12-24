@@ -13,6 +13,7 @@ pub(crate) fn style_sheet() -> String {
         include_str!("../../app-web-frontend/src/styles/components.css"),
         include_str!("../../app-web-frontend/src/styles/tooltip.css"),
         game_guide::site::STYLE,
+        include_str!("../../app-web-frontend/static/icons/icons.css"),
         include_str!("styles/admin.css"),
     ]
     .concat()

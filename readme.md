@@ -102,14 +102,14 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 
 You need Linux, Docker, a domain name and a reverse proxy that adds TLS. Read [Before launch](docs/before-launch.md) first.
 
-**The proxy runs in a container next to other apps,** as Nginx Proxy Manager does: one script installs the game and updates it later. It needs root and 60 GB of free disk space, asks for the particulars of your server and publishes no port of the machine.
+**The proxy runs in a container next to other apps,** as Nginx Proxy Manager does: one command installs the game and updates it later. It needs 60 GB of free disk space, asks for the particulars of your server and publishes no port of the machine.
 
 ```bash
-bash scripts/deploy/deploy.sh init
-bash scripts/deploy/deploy.sh deploy
+./universus init --site proxy
+./universus deploy
 ```
 
-The entry in the proxy, updates and the way back are in [Behind a reverse proxy](deploy/behind-proxy/README.md).
+The entry in the proxy is in [Behind a reverse proxy](deploy/behind-proxy/README.md). [The command `universus`](docs/server-admin/command.md) also updates, goes back, restores backups and looks after staff, with Docker, Podman or without containers.
 
 **Any other server:** follow [Installing](docs/server-admin/install.md).
 

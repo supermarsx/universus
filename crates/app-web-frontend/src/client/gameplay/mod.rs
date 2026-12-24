@@ -1,6 +1,7 @@
 //! Script parts of the gameplay pages.
 
 pub(super) const SHARED: &str = concat!(
+    include_str!("art.js"),
     include_str!("shared.js"),
     include_str!("forecast.js"),
     include_str!("energy.js"),
@@ -8,6 +9,8 @@ pub(super) const SHARED: &str = concat!(
 );
 
 pub(super) const VIEWS: &str = concat!(
+    include_str!("../daytime.js"),
+    include_str!("homeworld.js"),
     include_str!("overview.js"),
     include_str!("buildings.js"),
     include_str!("research.js"),

@@ -103,7 +103,7 @@ test('a player is asked only where the device has animations switched off', () =
 });
 
 test('only the setting asks the device about movement', () => {
-  for (const name of ['base.css', 'space.css', 'shell.css', 'components.css', 'gameplay.css', 'tooltip.css', 'page_head.css']) {
+  for (const name of ['base.css', 'space.css', 'shell.css', 'components.css', 'gameplay.css', 'homeworld.css', 'tooltip.css', 'page_head.css']) {
     const css = readFileSync(new URL(`../../src/styles/${name}`, import.meta.url), 'utf8');
     assert.ok(!css.includes('prefers-reduced-motion'), name);
   }

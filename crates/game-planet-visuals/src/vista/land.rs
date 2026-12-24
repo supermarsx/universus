@@ -9,6 +9,9 @@ use crate::globe::noise::{
 };
 use crate::math::{clamp01, smoothstep, Vec3};
 
+/// How far the slope around a settlement goes, in radii of it.
+const SETTLED_REACH: f32 = 1.7;
+
 /// Buildings of the player, or the endless city of a built world.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Town {
@@ -22,6 +25,8 @@ pub(super) struct Town {
     pub(super) domes: bool,
     /// Height of the levelled site.
     pub(super) level: f32,
+    /// Reach of the quarter that the player lives in, inside an endless city.
+    pub(super) quarter: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -316,10 +321,11 @@ impl Shape {
     fn settle(&self, ground: &mut Ground, town: &Town, x: f32, z: f32, lod: Lod) {
         let (dx, dz) = (x - town.x, z - town.z);
         let d = (dx * dx + dz * dz).sqrt() / town.radius;
-        if d > 1.25 {
+        // A long slope, or the levelled ground would stand there like a table.
+        if d > SETTLED_REACH {
             return;
         }
-        let open = smoothstep(1.25, 0.95, d);
+        let open = smoothstep(SETTLED_REACH, 0.95, d);
         if town.radius < 50.0 {
             ground.h += (town.level - ground.h) * open;
         }

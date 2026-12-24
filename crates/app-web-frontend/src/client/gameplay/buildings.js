@@ -68,12 +68,12 @@
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
         : item.missingRequirements?.length ? requirementList(item.missingRequirements)
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
-      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, badge: levelChip(item.currentLevel), body: reason });
+      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge: levelChip(item.currentLevel), body: reason });
     }
     const cost = priceOf(item.quote);
     const enough = affordable(cost, stock);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, body: energyLines(key, energy),
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, body: energyLines(key, energy),
       action: `<button type="button" class="${enough ? '' : 'secondary'}" data-build="${escapeHtml(item.buildingType)}" aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>`
     });
   }

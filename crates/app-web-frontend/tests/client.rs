@@ -36,6 +36,7 @@ fn browser_script_tests_pass() {
             "energy.test.mjs",
             "page_head.test.mjs",
             "motion.test.mjs",
+            "homeworld.test.mjs",
         ])
         .current_dir(folder)
         .output()

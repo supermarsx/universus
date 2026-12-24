@@ -2,9 +2,13 @@
 //! The map itself is in the database; nothing here holds planets.
 #![forbid(unsafe_code)]
 
+mod star;
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+pub use star::{Star, StarClass};
 
 /// Size of a universe. Every coordinate counts from 1. The slot behind the last
 /// position is the expedition target and never holds a planet.

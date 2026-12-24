@@ -2,9 +2,9 @@
 //! retuning may break. How good they look is judged from rendered images.
 
 use game_planet_visuals::{
-    render_orbital_view, render_surface_layer, render_surface_view, PlanetVisualProfile,
-    ProfileSeedInput, RenderExecutionMode, RenderSize, SurfaceScene, TerrainDiagnosticAov,
-    MAX_DEVELOPMENT,
+    orbital_disc, render_orbital_view, render_surface_layer, render_surface_view, OrbitScene,
+    PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderSize, SurfaceScene,
+    TerrainDiagnosticAov, MAX_DEVELOPMENT,
 };
 use image::RgbaImage;
 
@@ -147,6 +147,57 @@ fn settlements_grow_with_development_on_solid_ground_only() {
     assert!(at("gas-giant", 0).as_raw() == at("gas-giant", MAX_DEVELOPMENT).as_raw());
 }
 
+/// Lamps on the ground at night: warm points brighter than what surrounds them.
+/// Only for worlds with grey ground: sand in the moonlight is warm as well.
+fn lamps(key: &str, seed: u64, development: u8) -> usize {
+    let scene = SurfaceScene {
+        night: true,
+        development,
+    };
+    let mode = RenderExecutionMode::MultiThreaded { threads: 8 };
+    let layer = |kind| render_surface_layer(&planet(key, seed), SIZE, scene, kind, mode);
+    let water = layer(TerrainDiagnosticAov::WaterMirror);
+    let sky = layer(TerrainDiagnosticAov::OpenSky);
+    let image = surface(key, seed, scene, 8);
+    let red = |x: u32, y: u32| image.get_pixel(x.min(SIZE.width - 1), y.min(SIZE.height - 1))[0];
+    image
+        .enumerate_pixels()
+        .filter(|(x, y, p)| {
+            let ground = water.get_pixel(*x, *y)[0] == 0 && sky.get_pixel(*x, *y)[0] == 0;
+            let around = [
+                red(x.saturating_sub(3), *y),
+                red(x + 3, *y),
+                red(*x, y.saturating_sub(3)),
+                red(*x, y + 3),
+            ];
+            let brightest = around.into_iter().max().unwrap_or(0);
+            let warm = p[0] > 60 && p[0] > p[2].saturating_add(25);
+            ground && warm && p[0] > brightest.saturating_add(20)
+        })
+        .count()
+}
+
+#[test]
+fn no_lamp_burns_on_the_ground_where_nobody_has_built() {
+    for key in ["mercury-like", "carbon", "ecumenopolis"] {
+        for seed in 1..=4 {
+            assert_eq!(
+                lamps(key, seed, 0),
+                0,
+                "{key} {seed}: lamps without a colony"
+            );
+        }
+    }
+    // In a city that others left, only the quarter of the player is lit.
+    for seed in 1..=4 {
+        let (few, many) = (
+            lamps("ecumenopolis", seed, 1),
+            lamps("ecumenopolis", seed, MAX_DEVELOPMENT),
+        );
+        assert!(few > 0 && many > few, "city {seed}: {few}, {many}");
+    }
+}
+
 #[test]
 fn odd_sizes_are_drawn_whole() {
     for (width, height) in [(1, 1), (7, 300), (300, 7), (120, 200)] {
@@ -186,6 +237,113 @@ fn banners_are_fully_opaque() {
         }
         let view = render_orbital_view(&planet, size, 3, mode);
         assert!(view.pixels().all(|pixel| pixel[3] == 255), "{family}");
+    }
+}
+
+/// The largest group of touching bright pixels outside the planet, its air and
+/// its rings.
+fn largest_body_beside(key: &str, seed: u64, night: bool) -> usize {
+    let planet = planet(key, seed);
+    let scene = OrbitScene {
+        night,
+        development: MAX_DEVELOPMENT,
+    };
+    let image = render_orbital_view(&planet, SIZE, scene, RenderExecutionMode::Automatic);
+    let disc = orbital_disc(&planet, SIZE);
+    let reach = disc.radius * if planet.ringed { 2.0 } else { 1.2 };
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    let mut open = image
+        .enumerate_pixels()
+        .map(|(x, y, pixel)| {
+            let (dx, dy) = (x as f32 + 0.5 - disc.x, y as f32 + 0.5 - disc.y);
+            dx * dx + dy * dy > reach * reach && pixel[0].max(pixel[1]).max(pixel[2]) > 110
+        })
+        .collect::<Vec<_>>();
+    let mut largest = 0;
+    for start in 0..open.len() {
+        let (mut stack, mut count) = (vec![start], 0);
+        while let Some(at) = stack.pop() {
+            if !std::mem::take(&mut open[at]) {
+                continue;
+            }
+            count += 1;
+            let (x, y) = (at % width, at / width);
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let next = (x.checked_add_signed(dx), y.checked_add_signed(dy));
+                if let (Some(x), Some(y)) = next {
+                    if x < width && y < height {
+                        stack.push(y * width + x);
+                    }
+                }
+            }
+        }
+        largest = largest.max(count);
+    }
+    largest
+}
+
+#[test]
+fn nothing_but_stars_stands_beside_a_planet_or_moon() {
+    for key in ["earth-like", "banded-gas-giant", "saturn-like", "exomoon"] {
+        for seed in 1..=8 {
+            for night in [false, true] {
+                // The smallest moon of version 35 covered about 50 pixels here.
+                let body = largest_body_beside(key, seed, night);
+                assert!(body < 25, "{key} {seed} night {night}: {body} pixels");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_night_from_orbit_is_dark_and_shows_what_is_built() {
+    let mode = RenderExecutionMode::Automatic;
+    for key in WORLDS {
+        let view = |night, development| {
+            let scene = OrbitScene { night, development };
+            render_orbital_view(&planet(key, 4), SIZE, scene, mode)
+        };
+        let (day, night) = (mean(&view(false, 0)), mean(&view(true, 0)));
+        // Molten rock gives light of its own; an abandoned city does not.
+        let own_light = key == "lava-magma";
+        let most = day * if own_light { 0.90 } else { 0.75 };
+        assert!(night < most, "{key}: day {day:.0}, night {night:.0}");
+        assert!(night > 4.0, "{key} night is black");
+        // By day the same picture as with the number alone.
+        assert!(view(false, 3) == render_orbital_view(&planet(key, 4), SIZE, 3, mode));
+    }
+    for key in ["earth-like", "mars-like", "mercury-like"] {
+        let view = |development| {
+            let scene = OrbitScene {
+                night: true,
+                development,
+            };
+            render_orbital_view(&planet(key, 6), SIZE, scene, mode)
+        };
+        let (wild, small, large) = (view(0), view(1), view(MAX_DEVELOPMENT));
+        let (few, many) = (changed(&wild, &small), changed(&wild, &large));
+        assert!(few > 0.0 && many > few, "{key}: {few:.4}, {many:.4}");
+    }
+}
+
+#[test]
+fn the_disc_is_where_the_page_is_told() {
+    for key in ["earth-like", "saturn-like", "mercury-like"] {
+        for seed in 1..=6 {
+            let planet = planet(key, seed);
+            let at = |width, height| orbital_disc(&planet, RenderSize { width, height });
+            let (small, large) = (at(1280, 480), at(1920, 720));
+            for (a, b) in [
+                (small.x, large.x),
+                (small.y, large.y),
+                (small.radius, large.radius),
+            ] {
+                assert!((a * 1.5 - b).abs() < 0.01, "{key} {seed}: {a} {b}");
+            }
+            // Beside it there is room for a moon.
+            let reach = small.radius * if planet.ringed { 1.92 } else { 1.12 };
+            assert!(small.x - reach > 1280.0 * 0.10, "{key} {seed}: {small:?}");
+        }
     }
 }
 

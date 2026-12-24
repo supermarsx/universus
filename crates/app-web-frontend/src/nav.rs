@@ -461,10 +461,10 @@ const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switche
   </div>"#;
 
 /// What the header of a page shows (UIX-025): the name of a page with a picture
-/// of the planet, or `quiet` where reading comes first. The overview has the
-/// large picture of the planet in its own contents.
+/// of the planet, or `quiet` where reading comes first. The overview and the
+/// moons have the large living picture in their own contents.
 pub(crate) fn head_of(path: &str) -> &'static str {
-    const PICTURED: [&str; 15] = [
+    const PICTURED: [&str; 14] = [
         "buildings",
         "research",
         "shipyard",
@@ -472,7 +472,6 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "missiles",
         "fleet",
         "galaxy",
-        "moons",
         "reports",
         "simulator",
         "alliance",

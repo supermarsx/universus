@@ -5,8 +5,8 @@ use super::land::{Shape, Town};
 use super::sky::Weather;
 use crate::globe::families::giant::look_of;
 use crate::globe::families::{hex, GlobeSpec, Tints};
-use crate::globe::{GlobeFamily, Rolls};
-use crate::math::Vec3;
+use crate::globe::{GlobeFamily, Rolls, MAX_DEVELOPMENT};
+use crate::math::{smoothstep, Vec3};
 use crate::PlanetVisualProfile;
 
 /// What covers the ground.
@@ -67,7 +67,61 @@ const PLAIN: Shape = Shape {
     deck: false,
 };
 
-pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec, development: u8) -> Scene {
+impl Town {
+    /// The same settlement at a stage of construction, from 1.
+    fn grown_to(self, development: u8) -> Self {
+        let stage = f32::from(development);
+        Self {
+            radius: 0.20 + 0.19 * stage,
+            tallest: 0.035 + 0.075 * stage,
+            filled: 0.42 + 0.10 * stage,
+            ..self
+        }
+    }
+
+    /// Covers the whole view: the city belongs to the planet, not the player.
+    pub(super) fn is_endless(&self) -> bool {
+        self.radius > 50.0
+    }
+
+    /// Share of the lamps that burn at a place. An endless city was left long
+    /// ago, so only the quarter that the player has settled is lit.
+    pub(super) fn lived_in(&self, x: f32, z: f32) -> f32 {
+        if !self.is_endless() {
+            return 1.0;
+        }
+        if self.quarter <= 0.0 {
+            return 0.0;
+        }
+        let away = ((x * x + (z - QUARTER) * (z - QUARTER)).sqrt()) / self.quarter;
+        smoothstep(1.0, 0.75, away)
+    }
+}
+
+/// Distance of the settled quarter of an endless city from the viewer.
+const QUARTER: f32 = 1.8;
+
+impl Scene {
+    /// Leaves of the settlement what is really built, once the place is chosen.
+    pub(super) fn build_up(&mut self, development: u8) {
+        self.shape.town = match self.shape.town {
+            Some(town) if !town.is_endless() => {
+                (development > 0).then(|| town.grown_to(development))
+            }
+            Some(town) => Some(Town {
+                quarter: if development > 0 {
+                    0.40 + 0.35 * f32::from(development)
+                } else {
+                    0.0
+                },
+                ..town
+            }),
+            None => None,
+        };
+    }
+}
+
+pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec) -> Scene {
     let family = GlobeFamily::of(profile);
     let key = profile.archetype_key.as_str();
     // Planets that share a seed but not a type still differ.
@@ -321,7 +375,6 @@ pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec, development: u
         family,
         GlobeFamily::Temperate | GlobeFamily::Ocean | GlobeFamily::Eyeball | GlobeFamily::City
     );
-    let stage = f32::from(development);
     if family == GlobeFamily::City {
         shape.town = Some(Town {
             x: 0.0,
@@ -331,19 +384,26 @@ pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec, development: u
             filled: 0.93,
             domes: false,
             level: 0.0,
+            quarter: 0.0,
         });
-    } else if development > 0 && !shape.deck {
+    } else if !shape.deck {
+        // Full-grown, also where nothing stands yet: the view is composed for
+        // it, so that building never moves the land or the sun.
         let side = if rolls.pick(2) == 0 { 1.0 } else { -1.0 };
         let z = rolls.range(2.1, 3.0);
-        shape.town = Some(Town {
-            x: side * z * rolls.range(0.14, 0.34),
-            z,
-            radius: 0.20 + 0.19 * stage,
-            tallest: 0.035 + 0.075 * stage,
-            filled: 0.42 + 0.10 * stage,
-            domes: !breathable,
-            level: 0.0,
-        });
+        shape.town = Some(
+            Town {
+                x: side * z * rolls.range(0.14, 0.34),
+                z,
+                radius: 0.0,
+                tallest: 0.0,
+                filled: 0.0,
+                domes: !breathable,
+                level: 0.0,
+                quarter: 0.0,
+            }
+            .grown_to(MAX_DEVELOPMENT),
+        );
     }
 
     // Mostly a low sun from the side, which models the ground best. Now and

@@ -510,7 +510,10 @@ fn role_change(name: &'static str, id: impl ToString, reason: &str) -> StaffActi
 }
 
 /// The universe of an account, which is on this shard for certain.
-async fn universe_of(client: &impl GenericClient, user_id: i32) -> Result<Option<i64>, StaffError> {
+pub(super) async fn universe_of(
+    client: &impl GenericClient,
+    user_id: i32,
+) -> Result<Option<i64>, StaffError> {
     Ok(client
         .query_opt("SELECT universe_id FROM users WHERE id = $1", &[&user_id])
         .await?

@@ -65,6 +65,35 @@ export async function contrast(page, tokens, more = '') {
   return found;
 }
 
+/** Drawn icons with different names that show the same place of a sheet, as the browser places them. */
+export const sameIcons = (page) => page.js(`(()=>{
+  const names = new Map();
+  for (const icon of document.querySelectorAll('.icon')) {
+    const { backgroundImage, backgroundPosition } = getComputedStyle(icon);
+    const name = [...icon.classList].find((one) => one.startsWith('i-'));
+    if (!name || !backgroundImage.includes('icons-')) continue;
+    const sheet = backgroundImage.match(/icons-[a-z]+/)[0];
+    const place = sheet + ' ' + backgroundPosition;
+    names.set(place, (names.get(place) || new Set()).add(name));
+  }
+  return [...names].filter(([, all]) => all.size > 1).map(([place, all]) => place + ': ' + [...all].join(', '));
+})()`);
+
+/** Drawn icons that are stretched on this screen: more pixels to fill than their sheet has. */
+export const blurredIcons = (page) => page.js(`(()=>{
+  const sides = { 1: 28, 2: 56, 3: 128 };
+  const found = new Set();
+  for (const icon of document.querySelectorAll('.icon')) {
+    const files = [...getComputedStyle(icon).backgroundImage.matchAll(/icons-[a-z]+-([123])\\.[^)]*\\)(?: ([\\d.]+)dppx)?/g)];
+    const { width } = icon.getBoundingClientRect();
+    if (!files.length || !width) continue;
+    const [, sheet] = files.find(([, , density]) => Number(density || 1) >= devicePixelRatio) || files.at(-1);
+    const wanted = width * devicePixelRatio;
+    if (wanted > sides[sheet] + 1) found.add([...icon.classList].join('.') + ' wants ' + Math.round(wanted) + ' of ' + sides[sheet]);
+  }
+  return [...found];
+})()`);
+
 /** Things that leave the window, and pictures without room of their own. */
 function inLayout() {
   const found = [];

@@ -108,7 +108,7 @@
 
   // An order given while the page still shows kept answers waits for the new
   // ones. It goes on by itself only if what the player saw there is the same.
-  const HARMLESS = '[role="tab"], [aria-expanded], [data-close], [data-dismiss], .retry-view, .tip-word, .tip-sign, [data-tip-refused]';
+  const HARMLESS = '[role="tab"], [aria-expanded], [data-close], [data-dismiss], .retry-view, .tip-word, .tip-sign, [data-tip-refused], [data-pause]';
 
   /** What stands around a control, without what a clock changes. */
   function imprint(control) {
@@ -265,7 +265,7 @@
         if (panel?.classList.contains('popover')) { panel.hidden = true; button.setAttribute('aria-expanded', 'false'); }
       });
       // Notices about the page before go; those about the player stay.
-      $$('#notices .notice').filter((notice) => !/^(link|session|restricted|version|attack-.+)$/.test(notice.dataset.notice)).forEach((notice) => notice.remove());
+      notices.drop((id) => !/^(link|session|restricted|version|attack-.+)$/.test(id));
       if (entry.skin && !$('.own-css-off')) $('.site-footer > p').insertAdjacentHTML('afterend', globalThis.universusOwnOff);
       $$('.site-footer input[name="next"]').forEach((input) => { input.value = url.pathname; });
       const barrier = $('.site-footer a[href^="mailto:"]');

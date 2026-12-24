@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setDevice } from '../support/device.mjs';
 
-const { AXE, SHOTS, CONTROL_URL } = process.env;
+const { AXE, SHOTS, CONTROL_URL, DENSITY } = process.env;
 export const API = process.env.API_URL;
 export const ADMIN = process.env.ADMIN_URL;
 export const GAME = process.env.GAME_URL;
@@ -113,10 +113,14 @@ export async function browser() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'universus-w5b-'));
   const process_ = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   let port;
-  for (let i = 0; i < 100 && !port; i += 1) {
+  const began = Date.now();
+  while (!port) {
+    if (process_.exitCode !== null) throw Error(`the browser ended at its start with ${process_.exitCode}`);
+    if (Date.now() - began > 60000) { process_.kill(); throw Error('the browser opened no port within a minute'); }
     await sleep(100);
     try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ }
   }
+  if (Date.now() - began > 5000) console.log(`     the browser took ${Date.now() - began} ms to start`);
   const b = {
     tabs: [],
     /** Another tab with the same cookies. */
@@ -242,7 +246,7 @@ async function connect(address) {
       await page.type(value);
     }
   };
-  page.size = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+  page.size = (width, height, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: Number(DENSITY || 1), mobile });
   page.axe = async () => {
     if (!AXE) return ['axe is missing'];
     // The policy of the site allows no scripts but its own; the debugger may.

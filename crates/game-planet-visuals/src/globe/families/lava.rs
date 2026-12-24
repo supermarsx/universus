@@ -87,7 +87,6 @@ pub(super) fn lava(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints: Tints::bare(hex(ash), hex(ash) * 1.5, hex(crust), hex(rock), hex(hot)),
     }
 }
@@ -243,7 +242,6 @@ pub(super) fn sulfur(profile: &PlanetVisualProfile) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints: Tints::bare(
             hex(yellow),
             hex(pale),

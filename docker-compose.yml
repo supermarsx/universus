@@ -513,6 +513,9 @@ services:
       ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
       ADMIN_SITE_SHARED_PORT: ${ADMIN_SITE_SHARED_PORT:-false}
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
+      # Asked every 30 seconds whether they are ready, for the alert SiteNotReady.
+      PLAYER_SITE_INTERNAL_URL: http://rust-web-frontend:3005
+      ADMIN_SITE_INTERNAL_URL: http://rust-admin-web:3006
       RUST_LOG: info
       PORT: 3001
       CACHE_URL: redis://cache:6379
@@ -1052,6 +1055,8 @@ services:
       - ./observability-service/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability-service/alerts.yml:/etc/prometheus/rules/alerts.yml:ro
       - ./observability-service/backup-alerts.yml:/etc/prometheus/rules/backup-alerts.yml:ro
+      - ./observability-service/site-alerts.yml:/etc/prometheus/rules/site-alerts.yml:ro
+      - ./observability-service/site-metrics.yml:/etc/prometheus/scrape/site-metrics.yml:ro
       - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]

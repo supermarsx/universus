@@ -34,6 +34,7 @@
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
+      homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
       wireMotionHint(root);
       $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
       const claim = $('#claim-dock', root);
@@ -66,13 +67,12 @@
   }
 
   function planetHero(planet, moon) {
-    const banner = pictures.html(planet, 'bannerUrl', { alt: t('gameplay.overview.picture', { name: planet.name }), width: 1280, height: 480, wide: 'bannerLargeUrl', className: 'planet-banner', sizes: '(min-width: 900px) calc(100vw - 18rem), 100vw' });
     const facts = [
       ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }), { text: t('gameplay.buildings.fields_text'), rows: [[t('tooltips.free_fields'), formatNumber(Math.max(0, numeric(planet.fieldsMax) - numeric(planet.fieldsUsed)))]] }],
       ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) }), { text: t('tooltips.temperature') }],
       ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]
     ];
-    return `<section class="planet-hero" aria-labelledby="planet-title">${banner}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value, about]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${tipWord(escapeHtml(value), about && tipCard({ icon: symbol, title: label, ...about }))}</dd></div>`).join('')}</dl></div></section>`;
+    return `<section class="planet-hero" aria-labelledby="planet-title">${homeworld.html()}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value, about]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${tipWord(escapeHtml(value), about && tipCard({ icon: symbol, title: label, ...about }))}</dd></div>`).join('')}</dl></div></section>`;
   }
 
   function workList(builds, research, units) {
@@ -92,7 +92,7 @@
     const notes = [];
     if (numeric(parts.fusionFuelPerHour) > 0) notes.push(t('gameplay.production.fusion', { amount: numeric(parts.fusionFuelPerHour) }));
     if (projection.onVacation) notes.push(t('gameplay.production.vacation'));
-    return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}
+    return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${icon('production')}${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${icon('storage')}${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}
       <h3>${escapeHtml(t('forecast.storage'))}</h3><div class="storage-lines">${STOCKS.map((name) => storageLine(projection.planetId, name)).join('')}</div><p class="field-hint">${escapeHtml(t('forecast.current_rate'))}</p></section>`;
   }
 

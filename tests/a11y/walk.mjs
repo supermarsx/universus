@@ -6,9 +6,10 @@
 //   WHO     public, rich, empty, admin, view (staff in a game), by commas; all without it
 //   SHOTS   a directory for pictures; none are made without it
 //   QUICK   leaves out themes and Tab, to look at pictures
+//   DENSITY pixels of the screen for one of the page: 1, or 2 for a sharp screen
 // MOTION and TRANSPARENCY, as in `support/device.mjs`: run it both ways.
 import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
-import { ADMIN_LIGHT, SIZES, axe, bare, contrast, layout, loading, mirror, none, shot, tabThrough, themesOf } from './checks.mjs';
+import { ADMIN_LIGHT, SIZES, axe, bare, blurredIcons, contrast, layout, loading, mirror, none, sameIcons, shot, tabThrough, themesOf } from './checks.mjs';
 import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 
 const { PAGES, WHO, QUICK } = process.env;
@@ -33,6 +34,8 @@ export async function walk(world) {
       await sleep(120);
       none(`${label} ${size}: layout`, await layout(page));
       if (['desktop', 'phone'].includes(size)) none(`${label} ${size}: text on space has a ground`, await bare(page));
+      none(`${label} ${size}: every icon has its own picture`, await sameIcons(page));
+      none(`${label} ${size}: no icon is stretched`, await blurredIcons(page));
       none(`${label} ${size}: axe`, await axe(page, format));
       await shot(page, `${person}-${name}-${size}`, { size: format });
       if (QUICK || !['desktop', 'narrow', 'zoom-200'].includes(size)) continue;
@@ -147,11 +150,48 @@ export async function walk(world) {
       if (address.startsWith('/account')) continue;
       const hidden = HIDDEN.some((start) => address.startsWith(start));
       await look(page, 'view', nameOf(address), GAME + address, async (label) => {
-        const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button, .tip-word, .tip-sign, [aria-disabled=true]')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).filter(k=>!k.startsWith('tip')).join(',')+' '+n.innerText.trim())");
+        const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button, .tip-word, .tip-sign, [aria-disabled=true], .homeworld .scene-controls > [data-pause]')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).filter(k=>!k.startsWith('tip')).join(',')+' '+n.innerText.trim())");
         if (!hidden) none(`${label}: staff see it`, await page.js("[...document.querySelectorAll('main .empty-state')].map(n=>n.innerText).filter(t=>t.startsWith('Staff cannot see'))"));
         none(`${label}: offers no change`, offered.filter((button) => !HARMLESS.test(button)));
+        if (/^\/(overview|moons)/.test(address)) await pause(page, label);
       });
     }
+  }
+  /**
+   * What moves needs a pause for staff too (WCAG 2.2.2). The one of the planet
+   * picture is allowed above, so it has to prove that it only stops the picture.
+   */
+  async function pause(page, label) {
+    const button = "document.querySelector('.homeworld .scene-controls > [data-pause]')";
+    if (await page.js("document.documentElement.dataset.motion!=='full'")) {
+      check(`${label}: no pause where nothing moves`, await page.js(`!${button}?.checkVisibility()`));
+      return;
+    }
+    if (!check(`${label}: the picture can be paused`, await page.until(`!!${button}?.checkVisibility()`))) return;
+    // Everything else that can be used, with its state, and where the page is.
+    const rest = `JSON.stringify([location.href,...[...document.querySelectorAll('main :is(a,button,input,select,textarea)')].filter(n=>n!==${button}&&!n.closest('.scene-things')).map(n=>[n.tagName,n.getAttribute('href'),n.name,n.value,n.checked,n.disabled])])`;
+    const moving = "document.querySelector('.homeworld').classList.contains('is-moving')";
+    await page.js(`(${button}.scrollIntoView({block:'end'}),1)`);
+    check(`${label}: the picture moves`, await page.until(moving));
+    // The page renews itself now and then. A request of the button would come
+    // with every press, one of the page does not.
+    const sent = [];
+    const orders = [];
+    let same = true;
+    for (let press = 0; press < 4; press += 1) {
+      const before = await page.js(rest);
+      const asked = page.requests.length;
+      await page.js(`(${button}.click(),1)`);
+      await sleep(1500);
+      const now = page.requests.slice(asked);
+      sent.push(now.map(({ method, url }) => `${method} ${new URL(url).pathname}`));
+      orders.push(...now.filter(({ method }) => method !== 'GET').map(({ method, url }) => `${method} ${new URL(url).pathname}`));
+      same &&= before === await page.js(rest);
+      check(`${label}: press ${press + 1} ${press % 2 ? 'starts' : 'stops'} the picture`, await page.js(moving) === (press % 2 === 1));
+    }
+    none(`${label}: the pause sends no order`, orders);
+    check(`${label}: the pause asks nothing of the server`, sent.some((requests) => !requests.length), sent);
+    check(`${label}: the pause changes nothing else`, same);
   }
   async function admin(page) {
     const { base } = await makeStaff(page);

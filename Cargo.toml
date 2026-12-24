@@ -20,6 +20,9 @@ axum = "0.6"
 [profile.dev.package.game-planet-visuals]
 opt-level = 3
 
+[profile.dev.package.game-object-visuals]
+opt-level = 3
+
 # Tests make a fresh RSA key for the fake PayPal; unoptimised that takes long.
 [profile.dev.package.crypto-bigint]
 opt-level = 3

@@ -2,7 +2,7 @@
 
 use super::land::Ground;
 use super::scenes::{Cover, Scene};
-use super::town::{on_street, street_light, traffic, Block, PLOT};
+use super::town::{on_street, street_light, Block, PLOT};
 use super::Face;
 use crate::globe::det::Det;
 use crate::globe::families::hex;
@@ -158,13 +158,13 @@ impl Scene {
                 let road = f32::from(u8::from(!town.domes && on_street(place))) * quay;
                 let grey = grey.lerp(Vec3::new(0.085, 0.088, 0.095), road);
                 colour = colour.lerp(grey, paved * (0.55 + 0.35 * road));
-                glow += traffic(place, s, 0.42 / lod.max_frequency) * (road * lamps * paved);
                 let core = exp_fast(-d * d * 2.4);
                 let lane = if town.domes {
                     0.25
                 } else {
                     street_light(place) * (0.25 + 0.75 * quay)
                 };
+                let lamps = lamps * town.lived_in(place.x, place.z);
                 glow += Vec3::new(1.0, 0.62, 0.30) * (lamps * paved * lane * (0.25 + core * 0.75));
             }
         }
@@ -206,6 +206,11 @@ impl Scene {
             (block.left + block.right) * 0.5,
             (block.front + block.back) * 0.5,
         );
+        // A house is lived in as a whole or not at all.
+        let lived_in = self
+            .shape
+            .town
+            .map_or(1.0, |town| town.lived_in(mid_x, mid_z));
         let house = hash_cell(floor_i(mid_x / PLOT), 7, floor_i(mid_z / PLOT), s ^ 0x93);
         let habits = hash_unit3(house);
         let plan = hash_unit3(house.wrapping_mul(0x5851_F42D) ^ (house >> 7));
@@ -216,7 +221,7 @@ impl Scene {
             let tip = smoothstep(0.006 + pixel * 2.0, 0.0, block.top - place.y);
             return Paint {
                 albedo: Vec3::splat(0.38),
-                glow: Vec3::new(1.0, 0.12, 0.06) * (tip * lamps * 9.0),
+                glow: Vec3::new(1.0, 0.12, 0.06) * (tip * lamps * lived_in * 9.0),
                 gloss: 0.2,
                 rough: 60.0,
                 soft: 0.0,
@@ -338,7 +343,7 @@ impl Scene {
         let metal = if plan.x < 0.17 { 0.05 } else { 0.22 };
         Paint {
             albedo: wall.lerp(glass, pane * 0.92),
-            glow,
+            glow: glow * lived_in,
             gloss: pane * 0.85 + (1.0 - pane) * metal,
             rough: 120.0,
             soft: 0.0,

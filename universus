@@ -1,0 +1,85 @@
+#!/bin/sh
+# Starts the command that installs, updates and manages the game: ./universus help
+#
+# The program is built from crates/universus-cli the first time, in a small container,
+# and kept in .deploy.local/bin. No Rust is needed on this machine, and nothing ready-made
+# is downloaded. UNIVERSUS_PROGRAM names a program that you built yourself.
+set -eu
+root=$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))
+export UNIVERSUS_ROOT="${UNIVERSUS_ROOT:-$root}"
+[ -z "${UNIVERSUS_PROGRAM:-}" ] || exec "$UNIVERSUS_PROGRAM" "$@"
+fail() { echo "ERROR  $1" >&2; echo "Next:  $2" >&2; exit "${3:-1}"; }
+
+# Without \r, so that every checkout and the image give the same number.
+source=$(export LC_ALL=C && cd "$root/crates/universus-cli" && cat Cargo.toml src/*.rs | tr -d '\r' | cksum | cut -d' ' -f1)
+system=$(uname -s) end='' target=''
+case "$system" in
+    Linux) system=linux ;;
+    Darwin) system=macos ;;
+    MINGW* | MSYS* | CYGWIN*) system=windows end=.exe ;;
+    *) fail "the command was not made for $system" "Build it with: cargo build --release -p universus-cli, and set UNIVERSUS_PROGRAM" ;;
+esac
+bin=$root/.deploy.local/bin
+program=$bin/universus-$source$end
+[ ! -x "$program" ] || exec "$program" "$@"
+
+[ ! -L "$root/.deploy.local" ] || fail ".deploy.local must not be a link" "Remove the link"
+{ mkdir -p "$bin" && chmod 700 "$root/.deploy.local"; } 2>/dev/null \
+    || fail ".deploy.local belongs to another account" "Use the account that installed the game; without containers that is root, so begin with sudo"
+# Only one that really starts here counts.
+keep() {
+    chmod 755 "$1" && "$1" version >/dev/null 2>&1 || { rm -f "$1"; return 1; }
+    mv -f "$1" "$program"
+    for old in "$bin"/universus-*; do
+        [ "$old" = "$program" ] || rm -f "$old" 2>/dev/null || true
+    done
+}
+new=$bin/new.$$$end
+trap 'rm -f "$new"' EXIT
+engine=
+for each in docker podman; do
+    if [ -z "$engine" ] && command -v "$each" >/dev/null 2>&1; then engine=$each; fi
+done
+
+if [ "$system" = macos ] || [ -z "$engine" ]; then
+    # Whoever built the whole game has it already. With sudo there is often no cargo.
+    built=$root/target/release/universus$end
+    if [ -x "$built" ] && [ -z "$(find "$root/crates/universus-cli" -newer "$built")" ]; then
+        cp "$built" "$new"
+        ! keep "$new" || exec "$program" "$@"
+    fi
+    command -v cargo >/dev/null 2>&1 \
+        || fail "neither Docker, Podman nor Rust is there to build the command" "Install Docker or Podman; on macOS install Rust as well" 5
+    echo "== Building the command universus, once" >&2
+    (cd "$root" && cargo build --release --locked -p universus-cli --target-dir "$root/.deploy.local/target" >&2) \
+        || fail "the command could not be built" "See above"
+    cp "$root/.deploy.local/target/release/universus$end" "$new"
+    keep "$new" || fail "the command was built but does not start" "Run cargo test -p universus-cli"
+    exec "$program" "$@"
+fi
+
+"$engine" info >/dev/null 2>&1 || fail "$engine does not answer" "Start it, and see that you may use it: $engine info" 5
+if [ "$system" = linux ]; then
+    # The image for the secrets was built from the whole game and has the program, too.
+    project=$(sed -n 's/^PROJECT=//p' "$root/.deploy.local/deploy.env" 2>/dev/null | tr -d '\r' | tail -n 1) || true
+    image=${project:-universus}-local-env
+    if [ "$("$engine" run --rm --pull never --network none --entrypoint cat "$image" /usr/local/share/universus.source 2>/dev/null)" = "$source" ]; then
+        "$engine" run --rm --pull never --network none --entrypoint cat "$image" /usr/local/bin/universus >"$new"
+        ! keep "$new" || exec "$program" "$@"
+    fi
+fi
+case "$system-$(uname -m)" in
+    linux-x86_64) target=x86_64-unknown-linux-musl ;;
+    linux-aarch64 | linux-arm64) target=aarch64-unknown-linux-musl ;;
+    windows-*) target=x86_64-pc-windows-gnu ;;
+    *) fail "there is no way to build the command for $(uname -m) in a container" "Build it with cargo, and set UNIVERSUS_PROGRAM" ;;
+esac
+echo "== Building the command universus in a container, once. This takes some minutes" >&2
+export MSYS_NO_PATHCONV=1
+tag=universus-command:$source
+"$engine" build -q -f "$root/crates/universus-cli/Dockerfile" --build-arg "TARGET=$target" -t "$tag" "$root" >/dev/null \
+    || fail "the command could not be built, see above" "Is there a connection to the internet? The first build needs one"
+"$engine" run --rm --network none "$tag" >"$new"
+"$engine" image rm "$tag" >/dev/null 2>&1 || true
+keep "$new" || fail "the command was built but does not start on this machine" "Build it with cargo, and set UNIVERSUS_PROGRAM"
+exec "$program" "$@"

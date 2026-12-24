@@ -4,7 +4,7 @@
 
 use super::super::atmosphere::AtmosphereModel;
 use super::super::clouds::CloudStyle;
-use super::super::features::{gullies, plates, towns};
+use super::super::features::{gullies, plates};
 use super::super::noise::{eroded_fbm, fbm, ridged, warp, Lod};
 use super::super::{substellar_point, Rolls};
 use super::{hex, GlobeSpec, Material, Relief, SurfaceModel, Tints};
@@ -105,7 +105,6 @@ pub(super) fn spec(profile: &PlanetVisualProfile, sun: Vec3) -> GlobeSpec {
         land_in_view: None,
         solid: true,
         veiled: false,
-        lit_nights: false,
         tints: Tints {
             deep: hex(deep),
             shelf: hex(shelf),
@@ -218,11 +217,7 @@ impl SurfaceModel for Eyeball {
         }
         let open = sea.lerp(ground, land);
         let frost = ice.max(smoothstep(0.05, -0.02, warm + grain * 0.03) * land);
-        // People live along the thaw line, which draws the eye at night too.
-        let mild = smoothstep(-0.16, 0.04, inward) * smoothstep(0.42, 0.16, inward);
-        let lit = towns(base, mild * 0.8, s ^ 0x31, lod);
         Material {
-            lights: Vec3::new(1.0, 0.62, 0.28) * (lit * 1.7 + mild * mild * 0.06),
             water: (1.0 - land) * (1.0 - frost),
             ..Material::matte(open.lerp(snow, frost) * (1.0 + grain * 0.13))
         }

@@ -1,0 +1,15 @@
+# Belongs to site-metrics.yml, which says why it is a file of its own. The rule of the
+# same name in alerts.yml tells when the site is there and does not answer.
+groups:
+  - name: site
+    rules:
+      - alert: ServiceDown
+        expr: absent(up{job="rust-web-frontend"})
+        for: 1m
+        # `address` keeps the two apart: with the same labels both would write the same
+        # series while one takes over from the other.
+        labels: {severity: critical, address: gone}
+        annotations:
+          summary: "{{ $labels.job }} does not run."
+          meaning: "Nobody can open the site. Orders under way go on."
+          action: "docker compose ps {{ $labels.job }}, then docker compose logs --tail 100 {{ $labels.job }}. If it ended by itself, the last lines say why. Start it with docker compose up -d {{ $labels.job }}."
