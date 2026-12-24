@@ -1,14 +1,21 @@
 #!/bin/bash
 # For the one update that replaces Redis by Valkey (service cache) and RabbitMQ by LavinMQ
-# (service message-broker). Run it with the new version checked out and built, while the
-# old one still runs. scripts/deploy/deploy.sh does that by itself.
+# (service message-broker). Run it with the new version checked out, while the old one
+# still runs: once before the build and once after it.
 #
-#   bash scripts/deploy/replace-services.sh [--leave-queue-behind] [options for docker compose]
-#
+#   bash scripts/deploy/replace-services.sh --keep-images
 #   docker compose build
-#   bash scripts/deploy/replace-services.sh
+#   bash scripts/deploy/replace-services.sh [--leave-queue-behind]
 #   docker compose up -d --wait
 #
+# Options for docker compose, such as -f FILE, can follow in both calls.
+#
+# --keep-images gives the images of the old version a second name, with -before-valkey at
+# the end of the tag, for the way back. It changes nothing else. After the build it would
+# be too late: the new images take the names, and Docker may delete the old ones at once.
+# Nobody but you removes the second names.
+#
+# The call without it does the rest.
 # It stops the services of the game, lets the old worker store the usage events that still
 # wait, copies the counts of the request limits, and removes the containers of Redis and
 # RabbitMQ. If something is in the way, it starts again what it stopped and changes nothing.
@@ -28,11 +35,12 @@ export MSYS_NO_PATHCONV=1
 
 say() { echo "== $(date -u +%H:%M:%S) $*"; }
 leave=
-if [ "${1:-}" = --leave-queue-behind ]; then
-    leave=1
-    shift
-fi
-case "${1:-}" in -h | --help | help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+keep=
+case "${1:-}" in
+--leave-queue-behind) leave=1; shift ;;
+--keep-images) keep=1; shift ;;
+-h | --help | help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+esac
 compose_options=("$@")
 compose() { docker compose ${compose_options[@]+"${compose_options[@]}"} "$@"; }
 drain_seconds=${DRAIN_SECONDS:-300}
@@ -75,7 +83,7 @@ has_volume() { docker volume inspect "${project}_$1" >/dev/null 2>&1; }
 redis=$(containers redis -a)
 rabbit=$(containers rabbitmq -a)
 if [ -z "$redis$rabbit" ]; then
-    if has_volume rabbitmq_data && ! has_volume message_broker_data && [ -z "$leave" ]; then
+    if has_volume rabbitmq_data && ! has_volume message_broker_data && [ -z "$leave$keep" ]; then
         events_wait "the old version is not there any more, but its volume ${project}_rabbitmq_data is. Usage events may still
 wait in it, and the new version could not read them. Start the old version once more, then run this script.
 Or leave them behind with --leave-queue-behind; the volume stays"
@@ -84,6 +92,31 @@ Or leave them behind with --leave-queue-behind; the volume stays"
     exit 0
 fi
 [ "$(wc -w <<<"$redis")" -le 1 ] && [ "$(wc -w <<<"$rabbit")" -le 1 ] || fail "more than one Redis or RabbitMQ belongs to $project"
+
+# ── The old images ───────────────────────────────────────────────
+images=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.oneoff=False" \
+    | xargs docker inspect -f '{{.Image}} {{.Config.Image}}' | sort -u) || fail "the images of the old version could not be read"
+missing=
+while read -r id name; do
+    name=${name%%@*}
+    # A colon after the last slash begins the tag; one before it is a port. The tag stays
+    # part of the new name, so that taking away the ending gives the old name back.
+    case ${name##*/} in *:*) ;; *) name=$name:latest ;; esac
+    kept=$(docker image inspect -f '{{.Id}}' "$name-before-valkey" 2>/dev/null) || kept=
+    if [ -n "$keep" ]; then
+        # A container of the new version must not take the name from the old image.
+        [ -z "$kept" ] || [ "$kept" = "$id" ] || fail "$name-before-valkey is another image already. If you do not need that
+one for a way back, remove its name with: docker image rm $name-before-valkey"
+        docker tag "$id" "$name-before-valkey" || fail "the image of $name is not there any more. Was the new version built already?"
+    elif [ "$kept" != "$id" ]; then
+        missing=1
+    fi
+done <<<"$images"
+if [ -n "$keep" ]; then
+    say "The images of the old version have a second name, with -before-valkey at the end of the tag"
+    exit 0
+fi
+[ -z "$missing" ] || say "NOTE: not every image of the old version was kept. To go back, you would have to build it anew"
 
 # Docker would make a directory in the place of a file that is missing.
 while IFS= read -r file; do
@@ -96,19 +129,6 @@ for old in $rabbit $redis; do
     fi
 done
 running() { [ -n "$1" ] && [ "$(docker inspect -f '{{.State.Running}}' "$1")" = true ]; }
-
-# ── The old images ───────────────────────────────────────────────
-# The new build took their names, and what has no name goes with the next clean-up of
-# Docker. They keep one for the way back, until somebody removes them.
-images=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.oneoff=False" \
-    | xargs docker inspect -f '{{.Image}} {{.Config.Image}}' | sort -u) || fail "the images of the old version could not be read"
-while read -r id name; do
-    name=${name%%@*}
-    # A colon after the last slash begins the tag; one before it is a port.
-    case ${name##*/} in *:*) name=${name%:*} ;; esac
-    docker tag "$id" "$name:before-valkey" || fail "the old image of $name could not be kept"
-done <<<"$images"
-say "The images of the old version stay, with the tag before-valkey"
 
 # ── Everybody who sends events or counts requests ────────────────
 stop() {
