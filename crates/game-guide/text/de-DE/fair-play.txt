@@ -1,0 +1,37 @@
+# Faires Spiel
+> Was erlaubt ist, was nicht, und was passiert, wenn jemand gegen die Regeln verstößt.
+
+Angreifen, spionieren, plündern und über die eigenen Pläne lügen gehören zum Spiel. Die Regeln hier schützen die Menschen dahinter. Außerdem gelten die [Nutzungsbedingungen](/terms) deines Betreibers.
+
+## #accounts Eine Person, ein Konto
+Spiele in einem Universum mit einem einzigen Konto und teile es nicht. Spielt bei dir zu Hause noch jemand, gebt einander unter [<page.account.settings>](/account/settings) an, bis zu {household} Personen. So gibt es kein Missverständnis. Die Regeln über gegenseitige Hilfe gelten trotzdem.
+
+## #pushing Kein Pushing
+Ein Konto darf nicht nur dazu da sein, ein anderes zu füttern. Nicht erlaubt ist zum Beispiel:
+
+- einem stärkeren Spieler immer wieder einen großen Teil deiner Einnahmen zu schicken,
+- zu handeln, wenn eine Seite dabei immer viel zu wenig bekommt,
+- absichtlich Kämpfe zu verlieren,
+- dasselbe über einen dritten Spieler oder die Allianzkasse zu machen.
+
+Erlaubt ist es, einem Freund nach einem Angriff zu helfen, etwas zu verleihen, das zurückkommt, jemanden am Anfang zu unterstützen und in einem Krieg Rohstoffe zu teilen. Geplündert zu werden ist nie ein Verstoß.
+
+## #programs Keine Programme, die für dich spielen
+Auf der Website spielst du selbst. Programme, Skripte und Erweiterungen, die an deiner Stelle klicken, Flotten schicken oder bauen, sind nicht erlaubt. [Assistenten](assistants), die du mit einem Token verbindest, sind erlaubt, denn sie halten sich an Grenzen und sind gekennzeichnet.
+
+## #people Respekt
+Keine Beleidigungen, Drohungen oder Belästigungen, keine illegalen Inhalte, kein Spam, kein Handel für echtes Geld, und niemand gibt sich als Teil des Teams aus. Das gilt auch für Namen, Texte und Bilder. Wenn dir so etwas auffällt, [melde es](messages#report).
+
+## #faults Fehler im Spiel
+Wenn du einen findest, sag es dem Betreiber. Nutze ihn nicht aus und erzähl ihn nicht weiter.
+
+## #consequences Was dann passiert
+Automatische Prüfungen suchen nach geteilten Konten, Pushing und Programmen. Wie sie im Einzelnen arbeiten, verraten wir nicht, sonst würden sie nicht mehr funktionieren. Was sie finden, sehen sich Menschen an: Ein Vermerk oder eine Auffälligkeit allein bestraft niemanden. Nur in seltenen Fällen, wenn zweifelsfrei feststeht, dass ein Programm gespielt hat, kann ein Konto automatisch gesperrt werden, für begrenzte Zeit. Auch gegen diese Sperre kannst du [Einspruch einlegen](appeals), und darüber entscheidet ein Mensch.
+
+Das kann passieren, je nachdem, wie schwer der Verstoß ist:
+
+- **Eine Verwarnung.** Du findest sie in deinen Nachrichten. Sie kann dich auffordern, einen Namen oder einen Text zu ändern.
+- **Eine Stummschaltung.** Du kannst den Chat lesen, aber nicht schreiben, eine Zeit lang oder für immer.
+- **Eine Sperre.** Du kannst dich nicht anmelden, eine Zeit lang oder für immer. Du erfährst den Grund und das Ende. Deine Planeten sind währenddessen geschützt und verdienen nichts.
+
+Wenn du das für falsch hältst, lies [Einsprüche](appeals).

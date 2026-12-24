@@ -1,0 +1,40 @@
+# Recursos, energia e armazenamento
+> Quanto rendem as minas, de quanta energia precisam e quando é que um armazém está cheio.
+
+Há três recursos: metal, cristal e deutério. Com metal constrói-se quase tudo, o cristal é para a tecnologia, e o deutério é combustível e paga a investigação. Como regra geral, um de deutério vale dois de cristal ou três de metal. O [mercado](market) usa a mesma relação.
+
+## #production Quanto rendem as minas
+Cada planeta rende por si só {base_metal} de metal e {base_crystal} de cristal por hora. As minas somam-se a isso. Cada nível rende mais do que o anterior, e também custa mais.
+
+@mines
+
+A tabela é para um universo à velocidade normal e um planeta com uma temperatura máxima de {plan_temperature} °C. Para as minas de metal e de cristal, a temperatura não importa. Para o <deuterium_synthesizer>, sim: quanto mais frio o planeta, mais ele rende.
+
+Os oficiais e os potenciadores da [loja](dark-matter) podem aumentar a produção. A página [<page.overview>](/overview) mostra quanto ganhas de facto, com tudo incluído.
+
+## #energy Energia
+A energia não se armazena. É um equilíbrio: as tuas centrais fornecem-na, as tuas minas usam-na. Cada planeta tem a sua.
+
+@energy
+
+- A <solar_plant> é barata e não precisa de nada. Chega durante muito tempo.
+- O <fusion_reactor> consome deutério. Na tabela funciona com <energy_technology> de nível três; com mais níveis, torna-se mais forte. Quando o deutério acaba, ele para.
+- Um <solar_satellite> fornece tanto mais quanto mais perto o planeta estiver do seu sol. Vê [Colónias](colonies#positions). É barato, mas conta como nave: um atacante pode abatê-lo, e ele deixa destroços.
+
+## #shortage Energia a menos
+Se as tuas minas precisam de mais energia do que a que há, todas abrandam na mesma proporção. Com metade da energia de que precisam, rendem metade. O que o próprio planeta rende não muda. Energia a mais não traz nada.
+
+Por isso, olha para a energia antes de subires uma mina, porque o nível seguinte precisa de mais. Se já te falta, isto ajuda:
+
+- Sobe a <solar_plant>. No início do jogo, é quase sempre o melhor.
+- Constrói um <solar_satellite> ou vários, de preferência num planeta quente.
+- Constrói ou sobe um <fusion_reactor>, se puderes dispensar o deutério.
+
+## #storage Armazenamento
+Sem um armazém, um planeta tem espaço para {room_without_storage} de cada recurso. Quando um armazém está cheio, essa mina para. O que uma frota entrega fica sempre, mesmo acima do limite, mas não se produz mais nada até haver espaço outra vez.
+
+@storage
+
+Um bom tamanho é o que guarda aquilo que ganhas enquanto dormes. Só precisas de maiores quando estás a juntar para algo caro.
+
+! Um armazém não protege nada. Quem vence leva até {loot} do que está no planeta, esteja guardado onde estiver.

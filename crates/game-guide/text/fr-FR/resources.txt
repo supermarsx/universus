@@ -1,0 +1,40 @@
+# Ressources, énergie et stockage
+> Ce que rapportent les mines, l’énergie qu’il leur faut, et ce qui se passe quand un entrepôt est plein.
+
+Il y a trois ressources : le métal, le cristal et le deutérium. Le métal sert à construire presque tout, le cristal à la technologie, et le deutérium sert de carburant et paie la recherche. En gros, une unité de deutérium vaut deux unités de cristal ou trois de métal. Le [marché](market) utilise le même taux.
+
+## #production Ce que rapportent les mines
+Chaque planète produit d’elle-même {base_metal} unités de métal et {base_crystal} de cristal par heure. Les mines s’y ajoutent. Chaque niveau rapporte plus que le précédent, et coûte aussi plus cher.
+
+@mines
+
+Le tableau vaut pour un univers à vitesse normale et une planète dont la température la plus élevée est de {plan_temperature} °C. La température n’a aucune importance pour les mines de métal et de cristal. Pour le <deuterium_synthesizer>, si : plus la planète est froide, plus il rapporte.
+
+Les officiers et les boosters de la [boutique](dark-matter) peuvent augmenter la production. La page [<page.overview>](/overview) montre ce que vous gagnez vraiment, tout compris.
+
+## #energy L’énergie
+L’énergie ne se stocke pas. C’est un équilibre : vos centrales la fournissent, vos mines l’utilisent. Chaque planète a la sienne.
+
+@energy
+
+- La <solar_plant> est bon marché et n’a besoin de rien. Elle suffit pendant longtemps.
+- Le <fusion_reactor> brûle du deutérium. Dans le tableau, il tourne avec la <energy_technology> au niveau trois ; des niveaux supérieurs le rendent plus puissant. Quand il n’y a plus de deutérium, il s’arrête.
+- Un <solar_satellite> fournit d’autant plus d’énergie que la planète est proche de son soleil. Voir [Colonies](colonies#positions). Il est bon marché, mais il compte comme un vaisseau : un attaquant peut l’abattre, et il laisse des débris.
+
+## #shortage Quand l’énergie manque
+Si vos mines demandent plus d’énergie qu’il n’y en a, elles ralentissent toutes dans la même proportion. Avec la moitié de l’énergie nécessaire, elles rapportent la moitié. Ce que la planète produit d’elle-même ne change pas. L’énergie en trop n’apporte rien.
+
+Regardez donc l’énergie avant d’améliorer une mine, car le niveau suivant en demande plus. S’il vous en manque déjà, voici ce qui aide.
+
+- Améliorez la <solar_plant>. Au début du jeu, c’est presque toujours le bon choix.
+- Construisez un <solar_satellite> ou plusieurs, de préférence sur une planète chaude.
+- Construisez ou améliorez un <fusion_reactor>, si vous avez assez de deutérium.
+
+## #storage Le stockage
+Sans entrepôt, une planète a de la place pour {room_without_storage} unités de chaque ressource. Quand un entrepôt est plein, la mine correspondante s’arrête. Ce qu’une flotte livre est toujours gardé, même au-delà de la limite, mais plus rien n’est produit tant qu’il n’y a pas de nouveau de la place.
+
+@storage
+
+La bonne taille, c’est celle qui contient ce que vous gagnez pendant votre sommeil. Il n’en faut une plus grande que si vous économisez pour quelque chose de cher.
+
+! Un entrepôt ne protège rien. Le vainqueur emporte jusqu’à {loot} de ce qui se trouve sur la planète, quel que soit l’endroit où c’est stocké.

@@ -1,0 +1,42 @@
+# Premiers pas
+> Votre premier jour : quoi construire, dans quel ordre, et que faire avant de partir.
+
+Vous régnez sur une planète et vous en voulez plus. Les mines rapportent des ressources. Les ressources deviennent des bâtiments, des recherches et des vaisseaux. Les vaisseaux transportent, explorent, combattent et colonisent de nouveaux mondes. Le jeu continue en votre absence : quelques minutes par jour suffisent donc.
+
+## #start Ce que vous avez au départ
+Votre planète d’origine a {start_metal} unités de métal, {start_crystal} de cristal et pas de deutérium. Même sans mines, elle rapporte {base_metal} unités de métal et {base_crystal} de cristal par heure. Votre compte commence aussi avec {start_dark_matter} unités de [Matière noire](dark-matter).
+
+Au début, une [protection](protection) vous met à l’abri des joueurs beaucoup plus forts. Profitez-en pour construire, pas pour économiser.
+
+## #screen S’y retrouver
+- [<page.overview>](/overview) montre ce qui est en cours et qui approche.
+- [<page.buildings>](/buildings), [<page.research>](/research) et [<page.shipyard>](/shipyard) sont les pages où vous dépensez vos ressources.
+- [<page.fleet>](/fleet) sert à envoyer des vaisseaux, et [<page.galaxy>](/galaxy) montre vos voisins.
+- Vos ressources sont affichées en haut de chaque page, avec ce que vous gagnez par heure.
+
+Si vous possédez plusieurs colonies, c’est aussi en haut que vous choisissez celle que vous voulez voir.
+
+## #first-day Un plan pour le premier jour
+Cet ordre a été joué du début à la fin avec les règles du jeu, à vitesse normale. Chaque étape commence dès qu’on peut la payer. Vous irez un peu moins vite, car vous ne surveillerez pas chaque minute.
+
+@first_day
+
+Il repose sur trois idées :
+
+- **L’énergie suit.** Sans énergie, les mines tournent au ralenti. Dès qu’elle vient à manquer, construisez le niveau suivant de la <solar_plant>.
+- **Le métal avant le cristal.** Au début, presque tout coûte plus de métal que de cristal.
+- **Le deutérium à temps.** Vous n’en avez pas au départ, et le laboratoire, l’<robotics_factory> et chaque vol en demandent.
+
+! Un ordre en attente est payé quand vient son tour. Si vous ne pouvez pas le payer à ce moment-là, il disparaît de la liste. Avant une longue pause, ne mettez en file que ce que vous pourrez vous offrir.
+
+## #leave Avant de partir
+1. Mettez l’ordre le plus long en dernier, pour qu’il y ait toujours quelque chose en construction.
+2. Regardez vos entrepôts. Quand l’un d’eux est plein, vos mines n’y ajoutent plus rien.
+3. Dépensez ce que vous pouvez. On ne peut pas vous voler ce qui n’est plus là.
+4. Plus tard, quand vous aurez des vaisseaux : envoyez-les faire un vol qui dure jusqu’à votre retour.
+
+## #next Et après
+- Une <robotics_factory>, le <combustion_drive>, un <shipyard>, puis un ou deux vaisseaux de type <small_cargo> pour transporter des ressources. Mettez du deutérium de côté pour cela.
+- La <espionage_technology> et une <espionage_probe>, pour regarder avant de voler. Voir [Espionnage](espionage).
+- L’<astrophysics>, pour les [expéditions](expeditions) et une deuxième planète. Voir [Colonies](colonies).
+- Une [alliance](alliances). Les joueurs qui s’entraident grandissent plus vite et se font moins attaquer.

@@ -4,10 +4,12 @@ Choose what you are.
 
 ## Player
 
+- [Player guide](player-guide/README.md): how to play, from the first planet to alliances and battles.
 - [AI assistants](assistants.md#for-players): let an assistant read the game for you.
 
 ## Moderator and other staff
 
+- [Moderator guide](moderator-guide/README.md): reports, appeals, mutes and bans.
 - [Admin guide](admin-guide.md): the admin site, page by page, and how the common tasks are done.
 - [AI assistants for staff](assistants.md#for-staff).
 
@@ -25,5 +27,6 @@ Choose what you are.
 - [Architecture](architecture.md): programs, data, how they fit together, and rules for changes.
 - [Crates](../specification/spec-rust-crate-partition.md) and [routes](../specification/spec-rust-route-ownership.md): which crate does what.
 - [Pictures of planets](planet-visual-renderer.md).
+- The guides as a site with search, for any web server: `cargo run --locked -p game-guide --example build-guides -- guides` writes it into the new directory `guides`. The player guide is written in `crates/game-guide/text`; `UPDATE_GUIDE=1 cargo test --locked -p app-web-frontend the_repository_has_the_guide` brings [its copy here](player-guide/README.md) up to date.
 - [Without PostgreSQL](json-dev-mode.md): why it does not run.
 - [History](../specification/spec-history.md): the first design and what became of it. Do not follow it.

@@ -31,6 +31,7 @@ Part of the [specification](spec.md). Every crate of the workspace is in the tab
 | `game-economy`, `game-fleet`, `game-combat`, `game-moon`, `game-espionage`, `game-acs`, `game-galaxy`, `game-universe` | Core rules |
 | `game-alliance`, `game-messaging`, `game-chat`, `game-notifications`, `game-leaderboard`, `game-achievements`, `game-marketplace`, `game-premium`, `game-antiabuse` | Rules of features |
 | `game-planet-visuals` | Planet renderer |
+| `game-guide` | The guides: texts, tables made from the rules, search and the layout of the reading site |
 | `platform-db` | All SQL |
 | `platform-auth`, `platform-config`, `platform-common`, `platform-errors`, `platform-events`, `platform-observability` | Shared functions |
 | `platform-tls` | TLS to PostgreSQL, Redis and RabbitMQ |

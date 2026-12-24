@@ -1,0 +1,33 @@
+# Edifici
+> Che cosa fa e quanto costa ogni edificio, come funziona la coda e che cosa sono i campi.
+
+Si costruisce nella pagina [<page.buildings>](/buildings). Su un pianeta ogni edificio esiste una volta sola e cresce di un livello alla volta.
+
+## #list Che cosa fanno
+@buildings
+
+Gli ultimi tre si trovano solo sulle [lune](moons).
+
+## #costs Quanto costano
+La tabella mostra il livello uno. Per la maggior parte degli edifici ogni livello costa da una volta e mezza a due volte il precedente. Il gioco mostra sempre il prezzo del livello successivo. Se nel prezzo c’è dell’energia, deve essere disponibile, ma non viene consumata.
+
+@building_costs
+
+## #queue La coda
+- Su un pianeta si costruisce un edificio alla volta. Una luna ha la sua coda.
+- Nell’elenco entrano fino a {building_queue} ordini, compreso quello in corso.
+- L’ordine in corso si paga subito. Un ordine in attesa si paga quando inizia. Se in quel momento manca qualcosa, viene eliminato, non costa nulla e ricevi un avviso.
+- Puoi interrompere un ordine in corso e riavere tutto. Vengono eliminati anche i livelli successivi dello stesso edificio che aspettano in coda.
+- Mentre il <shipyard> o il <research_lab> viene ampliato, non accetta ordini. Mentre lavora, non può essere ampliato.
+
+## #time Quanto tempo ci vuole
+Il tempo dipende dal metallo e dal cristallo del prezzo. Ogni livello della <robotics_factory> rende più rapida la costruzione, e ogni livello della <nanite_factory> dimezza il tempo. Entrambe funzionano anche per la luna su cui si trovano, ma solo lì.
+
+## #fields Campi
+Ogni livello di ogni edificio occupa un campo. Il tuo pianeta natale ne ha {home_fields}. Quanti ne ha una colonia dipende dalla sua [posizione](colonies#positions). Quando sono tutti occupati, aiuta solo un <terraformer>: ogni livello aggiunge {fields_per_terraformer} campi e ne occupa uno.
+
+! Pensaci bene prima di riempire un pianeta. Un edificio non si può demolire.
+
+## #dock Due edifici che si dimenticano facilmente
+- Il <space_dock> salva una parte delle navi che perdi quando ti attaccano a casa: il {dock_base}%, un po’ di più a ogni livello, fino al {dock_most}%. Ritirale nella pagina [<page.overview>](/overview) entro {dock_hours} ore.
+- Il <missile_silo> custodisce i [missili](defences#missiles), con {silo_slots} posti per ogni livello.

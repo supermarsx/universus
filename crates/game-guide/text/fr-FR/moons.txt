@@ -1,0 +1,41 @@
+# Lunes, phalange et porte de saut
+> Comment obtenir une lune, ce que vous pouvez y construire, et comment vous pouvez la perdre.
+
+Une lune ne rapporte rien. Elle est pourtant précieuse : elle peut surveiller des flottes, déplacer des vaisseaux en un instant et cacher vos propres vols. Vous trouverez les vôtres sur la page [<page.moons>](/moons).
+
+## #get Comment en obtenir une
+Une lune peut se former quand une grande bataille au-dessus de votre planète laisse beaucoup de débris. Chaque tranche de {moon_unit} unités de métal et de cristal dans les débris de cette bataille ajoute un pour cent de chances, jusqu’à {moon_most}. Une bataille qui laisse au moins {moon_debris_for_most} unités de débris offre donc la meilleure chance possible.
+
+@moon_chance
+
+Les débris plus anciens au même endroit ne comptent pas. Une planète a une lune au maximum, et cette lune ne prend la place d’aucune colonie.
+
+## #build Construire sur une lune
+Une lune n’a qu’une seule case au départ : commencez donc par la <lunar_base>. Chaque niveau ajoute {lunar_base_fields} cases et en occupe une. Son niveau maximum est {lunar_base_most}. Il faut apporter les ressources par vaisseau.
+
+Une lune peut aussi avoir une <robotics_factory>, une <nanite_factory>, un <shipyard>, une <sensor_phalanx> et une <jump_gate>. On ne peut y construire ni missiles ni satellites solaires.
+
+## #phalanx La phalange
+Une <sensor_phalanx> montre les flottes qui vont vers une planète proche ou qui en viennent, avec la mission et les horaires, mais pas les vaisseaux.
+
+@phalanx
+
+- La portée compte de chaque côté, dans la même galaxie. Au niveau un, la phalange ne voit que son propre système.
+- Un scan coûte {scan_cost} unités de deutérium, qui doivent se trouver sur la lune. La phalange se repose ensuite pendant {scan_pause}.
+- Elle ne voit que les vols entre deux planètes. Ce qui part d’une lune ou s’y pose reste caché.
+- L’autre joueur n’en est pas informé.
+
+Voilà pourquoi les joueurs prudents font partir leurs flottes de leurs lunes.
+
+## #gate La porte de saut
+Deux de vos lunes qui ont chacune une <jump_gate> peuvent échanger des vaisseaux instantanément et sans carburant. Les ressources restent sur place. Après un saut, les deux portes se reposent pendant {gate_pause}.
+
+## #destroy Détruire une lune
+Une <deathstar> peut briser une lune, avec la mission <mission.destroy>. Elle doit d’abord gagner la bataille contre ce qui défend la lune. Ensuite vient la tentative. Si elle échoue, chaque <deathstar> risque d’être perdue.
+
+@moon_destruction
+
+- Le vol dure au moins {destroy_flight} pour l’aller.
+- Délai entre deux tentatives sur la même lune : {destroy_pause}.
+- La lune disparaît avec ses bâtiments, ses vaisseaux, ses défenses et ses ressources. La planète en dessous reste intacte.
+- Les flottes qui devaient rentrer sur la lune se posent sur la planète.

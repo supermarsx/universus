@@ -1,0 +1,28 @@
+# Matière noire et boutique
+> Ce qu’on achète avec cette monnaie spéciale, et comment en obtenir sans payer.
+
+La Matière noire est une monnaie à part des ressources. Elle appartient à votre compte, pas à une planète, et personne ne peut vous la voler.
+
+## #get Comment en obtenir
+- Vous commencez avec {start_dark_matter} unités.
+- Les [succès](rankings#achievements) et les saisons en rapportent.
+- Les [expéditions](expeditions) en trouvent.
+- Si l’exploitant le propose, vous pouvez en acheter avec de l’argent. Ce n’est jamais une obligation.
+
+## #use Ce qu’elle permet d’acheter
+Les prix sont affichés dans la [<page.shop>](/shop). L’exploitant peut les changer.
+
+- **<commerce.category.booster>** : ils rendent quelque chose plus rapide ou plus fort pendant un certain temps.
+- **<commerce.category.officer>** : ils vous aident pendant quelques jours, avec plus d’ordres dans la file d’attente, plus de flottes, plus d’énergie, des mines plus productives ou une recherche plus rapide.
+- **<commerce.category.resource_pack>** : ils apportent des ressources à une colonie, chaque type une fois par jour.
+- **<commerce.tab.cosmetics>** : ils changent l’apparence des choses, jamais leur puissance.
+
+Si vous rachetez quelque chose qui est encore actif, sa durée s’allonge. Deux boosters du même type ne s’additionnent pas : c’est le plus fort qui compte.
+
+## #gifts Cadeaux et codes
+Vous pouvez offrir des boosters et des officiers à un autre joueur. Si le cadeau n’est pas accepté, votre Matière noire vous est rendue. Les codes se saisissent dans la [<page.matrix-shop>](/matrix-shop), où se trouvent aussi votre collection et la Matrix. La Matrix est un parcours qui avance à mesure que vous jouez et qui rapporte des cosmétiques.
+
+## #history Où est-elle passée ?
+La boutique garde la liste de tous les mouvements de votre solde. Si quelque chose que vous avez payé n’est pas arrivé, regardez d’abord là, puis écrivez à l’exploitant.
+
+! N’achetez jamais de Matière noire, de ressources ou de comptes à d’autres joueurs contre de l’argent réel. C’est contraire aux [règles](fair-play), et c’est souvent une arnaque.

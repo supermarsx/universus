@@ -1,0 +1,35 @@
+# Colonies et cases
+> Combien de planètes vous pouvez avoir, où vous installer, et comment abandonner une planète.
+
+Avoir plus de planètes est la meilleure façon de grandir. Chacune a ses propres mines, sa file d’attente et son chantier spatial.
+
+## #number Combien de planètes
+Leur nombre dépend de l’<astrophysics>. Un niveau sur deux apporte une planète de plus.
+
+@colonies
+
+## #found Fonder une colonie
+1. Construisez un <colony_ship>.
+2. Trouvez une position libre dans la [galaxie](/galaxy) et choisissez la mission <mission.colonize>.
+3. Chargez quelques ressources. La nouvelle planète est vide au départ, et elles y seront déchargées.
+
+Le <colony_ship> disparaît dans l’opération. Les autres vaisseaux de la flotte reviennent. Si quelqu’un a été plus rapide, ou si vous avez déjà autant de planètes que possible, tout revient et le jeu vous prévient.
+
+## #positions Où s’installer
+Un univers a {galaxies} galaxies de {systems} systèmes chacune, et {positions} positions par système. La position un est la plus proche du soleil.
+
+@positions
+
+- Les positions du milieu ont le plus de cases. C’est là que se trouvent les grandes planètes.
+- Près du soleil, un <solar_satellite> fournit le plus d’énergie.
+- Loin du soleil, il fait froid, ce qui est bon pour le deutérium.
+
+La température du tableau est la plus élevée de la planète. La valeur que vous obtenez dans la fourchette dépend de la position elle-même, pas du moment où vous arrivez. Les [cases](buildings#fields) déterminent combien vous pouvez construire.
+
+## #new Les premiers jours d’une colonie
+Une nouvelle colonie a besoin des mêmes choses que votre planète d’origine à ses débuts : de l’énergie, puis des mines. Apportez-lui du métal et du cristal avec la mission <mission.transport>, pour qu’elle n’ait pas à attendre. Une <robotics_factory> est vite rentable.
+
+## #name Renommer et abandonner
+Les deux se font sur la page [<page.overview>](/overview). Un nom peut avoir jusqu’à {name_length} caractères.
+
+Avec « <gameplay.abandon.open> », vous abandonnez une colonie définitivement, avec tout ce qui s’y trouve. Il faut votre mot de passe. C’est impossible pour votre planète d’origine, et tant que des flottes, des échanges ou des recherches dépendent encore de la colonie. Vous pouvez aussitôt fonder une autre colonie à la place.

@@ -1,0 +1,30 @@
+# Messaggi, chat e blocco
+> Scrivere agli altri, i canali della chat e che cosa fare quando qualcuno è sgradevole.
+
+Puoi leggere tutto fin dall’inizio. Per scrivere ti serve un [indirizzo e-mail confermato](account#email).
+
+## #messages Messaggi
+Nella pagina [<page.messages>](/messages) scrivi a un singolo giocatore. Un messaggio può avere {message_length} caratteri, e puoi inviarne {messages_per_minute} in un minuto. Se elimini un messaggio, sparisce per te, non per l’altro giocatore.
+
+## #chat Chat
+La [<page.chat>](/chat) ha più canali:
+
+- «<social.chat.channel_global>», «<social.chat.channel_trade>» e «<social.chat.channel_help>» possono leggerli tutti i giocatori del tuo universo. Una riga ha al massimo {chat_length} caratteri.
+- «<social.chat.channel_alliance>» è solo per la tua alleanza, con un massimo di {chat_alliance_length} caratteri.
+
+Tra una riga e l’altra devi aspettare un momento: {chat_pause} secondi in «<social.chat.channel_global>», {chat_long_pause} in «<social.chat.channel_trade>» e «<social.chat.channel_help>». Alcune parole non sono accettate.
+
+## #block Bloccare
+Con «<social.block.open>» non vedi più ciò che scrive un giocatore. Scegli tu se vale per la chat, per i messaggi o per entrambi. Il giocatore non viene avvisato. Se blocchi entrambi, tra voi si fermano anche scambi, regali e inviti. Il blocco non ferma gli attacchi, e le circolari della tua alleanza ti arrivano comunque. Puoi bloccare fino a {blocked_players} giocatori.
+
+## #report Segnalare
+Con «<social.report.open>» invii ai moderatori un messaggio, una riga della chat, un nome o il testo di un’alleanza. Scegli un motivo e, se serve, aggiungi una nota.
+
+- All’altro giocatore non viene detto chi ha fatto la segnalazione.
+- I moderatori non possono leggere i tuoi messaggi privati. Vedono solo ciò che è stato segnalato, con un massimo di {report_messages} messaggi precedenti della stessa conversazione.
+- Quando c’è una decisione, ricevi un avviso.
+
+Segnala ciò che viola le [regole](fair-play), non ciò che è soltanto fastidioso. Subire un attacco fa parte del gioco.
+
+## #safe Resta al sicuro
+Non dire mai a nessuno la tua password o un codice, nemmeno a chi sostiene di far parte dello staff. Lo staff non li chiede mai. Non dare a sconosciuti il tuo vero nome, il tuo indirizzo o il tuo numero di telefono.

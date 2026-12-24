@@ -1,0 +1,34 @@
+# Verteidigung und Raketen
+> Was einen Planeten schützt, während du weg bist, und die eine Waffe, die sich um Flotten nicht kümmert.
+
+Verteidigungsanlagen baut die Werft, auf der Seite [<page.defences>](/defences). Sie können nicht fliegen. Dafür sind sie billiger als gleich starke Schiffe, und das meiste, was zerstört wird, kommt wieder.
+
+## #list Wofür sie gut sind
+@defences
+
+## #costs Was sie kosten
+@defence_costs
+
+Auf einen Planeten passen höchstens eine <small_shield_dome> und eine <large_shield_dome>.
+
+## #good Wie du dich gut verteidigst
+Keine Verteidigung ist gegen jeden sicher. Gut ist sie, wenn ein Angriff mehr kostet, als er bringt.
+
+- Mische sie. Viele billige fangen die Schüsse ab, wenige starke richten den Schaden an.
+- Nach einem Kampf wird jede zerstörte Verteidigungsanlage mit einer Chance von {rebuild} wieder aufgebaut, kostenlos.
+- Zerstörte Verteidigungsanlagen hinterlassen keine Trümmer. Es greift also niemand an, um welche einzusammeln.
+- Gib deine Rohstoffe aus, bevor du gehst. Die beste Verteidigung ist ein leeres Lager.
+- Bring Schiffe weg, bevor ein Angriff ankommt. Eine Flotte im Flug kann nicht angegriffen werden.
+
+Wie stark jede einzelne ist, steht in der [Tabelle der Stärken](ships#strength).
+
+## #missiles Raketen
+Raketen lagern in einem <missile_silo> und werden auf der Seite [<page.missiles>](/missiles) gestartet. Eine <interplanetary_missile> trifft nur Verteidigungsanlagen, nie Schiffe, Gebäude oder Rohstoffe, und Schilde helfen nicht gegen sie. So zerstörte Verteidigungsanlagen werden nicht wieder aufgebaut.
+
+- Jede Stufe des Silos hat {silo_slots} Plätze. Eine <anti_ballistic_missile> belegt einen, eine <interplanetary_missile> zwei.
+- Eine <anti_ballistic_missile> braucht ein Silo der Stufe {silo_for_interceptor}, eine <interplanetary_missile> eines der Stufe {silo_for_missile}.
+- Jede <anti_ballistic_missile> fängt von selbst eine Rakete ab.
+- Die Reichweite beträgt {missile_range} Systeme für jede Stufe <impulse_drive>, minus {missile_range_less}, in deiner eigenen Galaxie.
+- Der Flug dauert {missile_base} und für jedes System {missile_per_system} mehr.
+- Du wählst, worauf gezielt wird. Ist davon alles zerstört, trifft der Rest die anderen Verteidigungsanlagen.
+- Raketen lassen sich nicht zurückrufen, und Monde können sie nicht treffen.

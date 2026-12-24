@@ -1,0 +1,34 @@
+# Defesas e mísseis
+> O que protege um planeta enquanto não estás, e a única arma que ignora as frotas.
+
+As defesas são construídas pelo estaleiro, na página [<page.defences>](/defences). Não podem voar. Em troca, são mais baratas do que naves com a mesma força, e a maior parte do que é destruído volta.
+
+## #list Para que servem
+@defences
+
+## #costs Quanto custam
+@defence_costs
+
+Um planeta pode ter uma <small_shield_dome> e uma <large_shield_dome>.
+
+## #good Como defender bem
+Nenhuma defesa é segura contra todos. É boa quando um ataque custa mais do que rende.
+
+- Mistura-as. Muitas baratas recebem os tiros, poucas fortes causam os danos.
+- Depois de uma batalha, cada defesa destruída é reconstruída com uma probabilidade de {rebuild}, sem custos.
+- As defesas destruídas não deixam destroços, por isso ninguém ataca para os recolher.
+- Gasta os teus recursos antes de saíres. A melhor defesa é um armazém vazio.
+- Tira as naves de lá antes de um ataque chegar. Uma frota em voo não pode ser atacada.
+
+A força de cada uma está na [tabela de forças](ships#strength).
+
+## #missiles Mísseis
+Os mísseis guardam-se num <missile_silo> e lançam-se na página [<page.missiles>](/missiles). Um <interplanetary_missile> só atinge defesas, nunca naves, edifícios ou recursos, e os escudos não servem de nada contra ele. As defesas destruídas não são reconstruídas.
+
+- Cada nível do silo tem {silo_slots} lugares. Um <anti_ballistic_missile> ocupa um, e um <interplanetary_missile> ocupa dois.
+- Um <anti_ballistic_missile> precisa de um silo de nível {silo_for_interceptor}, um <interplanetary_missile> de nível {silo_for_missile}.
+- Cada <anti_ballistic_missile> para um míssil, automaticamente.
+- O alcance é de {missile_range} sistemas por cada nível do <impulse_drive>, menos {missile_range_less}, na tua própria galáxia.
+- O voo demora {missile_base} e mais {missile_per_system} por cada sistema.
+- És tu que escolhes a que apontar. Quando tudo isso estiver destruído, o resto atinge as outras defesas.
+- Os mísseis não podem ser chamados de volta e não podem atingir luas.

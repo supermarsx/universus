@@ -26,6 +26,7 @@ mod access;
 mod audit;
 mod commerce;
 mod configuration;
+pub(crate) mod guide;
 mod overview;
 mod people;
 mod platform;
@@ -83,6 +84,7 @@ impl AdminPage {
 
 const AREAS: &[&[AdminPage]] = &[
     overview::PAGES,
+    guide::PAGES,
     people::PAGES,
     privacy::PAGES,
     safety::PAGES,
@@ -106,6 +108,10 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 /// Answers somebody with an open admin session.
 pub(crate) fn render_for(visit: &Visit, staff: &Staff) -> (StatusCode, String) {
     let locale = visit.locale;
+    if let Some((status, title, body)) = guide::render(visit, staff) {
+        let page = guide::PAGES.first();
+        return (status, shell(visit, staff, page, &title, &body));
+    }
     let Some(page) = all().find(|page| page.path == visit.path) else {
         let title = locale.text("admin.not_found.title");
         let body = message("admin.not_found.text", visit);
@@ -147,7 +153,7 @@ fn message(key: &str, visit: &Visit) -> String {
 mod tests {
     use super::*;
 
-    fn staff(permissions: &[&str]) -> Staff {
+    pub(super) fn staff(permissions: &[&str]) -> Staff {
         Staff {
             username: "<Ada>@body".to_string(),
             roles: vec!["support".to_string()],
@@ -159,11 +165,11 @@ mod tests {
         }
     }
 
-    fn open(path: &str, staff: &Staff) -> (StatusCode, String) {
+    pub(super) fn open(path: &str, staff: &Staff) -> (StatusCode, String) {
         open_in("en-US", path, staff)
     }
 
-    fn open_in(language: &str, path: &str, staff: &Staff) -> (StatusCode, String) {
+    pub(super) fn open_in(language: &str, path: &str, staff: &Staff) -> (StatusCode, String) {
         let visit = Visit {
             locale: crate::locale::find(language).unwrap(),
             base: "/slug".to_string(),

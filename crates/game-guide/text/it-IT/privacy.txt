@@ -1,0 +1,26 @@
+# I tuoi dati
+> Ottenere una copia dei tuoi dati, rettificarli, limitarli ed eliminarli, e per quanto tempo vengono conservati.
+
+Trovi tutto nella pagina [<page.account.privacy>](/account/privacy). La pagina elenca anche quali dati conserva il gioco, perché e per quanto tempo. L’elenco viene direttamente dal programma, quindi è completo per il tuo universo.
+
+## #copy Una copia dei tuoi dati
+Premi «<account.privacy.export_do>». Raccogliamo in un file tutto quello che conserviamo su di te. Quando è pronto, puoi scaricarlo per {export_days} giorni. Per sicurezza ogni link vale solo {export_minutes} minuti, e devi confermare la tua identità.
+
+## #correct Rettificare
+Se qualcosa è sbagliato, segnalalo in «<account.privacy.correct>». Prima una persona dello staff controlla la modifica; se viene rifiutata, ti dice il motivo.
+
+## #restrict Limitare
+Con «<account.privacy.restrict_do>» conserviamo i tuoi dati ma non li usiamo più. Non puoi giocare finché non revochi la limitazione, cosa che puoi fare nella stessa pagina.
+
+## #erase Eliminare il tuo account
+Con «<account.privacy.erase_do>» il tuo account e ciò che gli appartiene vengono eliminati per sempre.
+
+- Prima c’è un periodo di attesa di {erasure_days} giorni. Finché non termina puoi cambiare idea nella stessa pagina.
+- Poi lo staff approva e i dati vengono eliminati.
+- I messaggi che hai inviato restano a chi li ha ricevuti, come messaggi di un giocatore eliminato.
+- Alcuni dati vanno conservati più a lungo per legge, come quelli sui pagamenti. La pagina dice quali.
+
+! Se ti serve solo una pausa, basta la vacanza. Un account eliminato non si può recuperare.
+
+## #choices Che cosa puoi scegliere
+Nella stessa pagina decidi su statistiche, annunci di altre aziende e messaggi che possiamo inviarti. Il gioco resta uguale qualunque cosa tu scelga.

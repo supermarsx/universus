@@ -1,0 +1,37 @@
+# Gioco leale
+> Che cosa è permesso, che cosa no e che cosa succede se qualcuno viola le regole.
+
+Attaccare, spiare, saccheggiare e mentire sui propri piani fa parte del gioco. Le regole qui sotto proteggono le persone che ci sono dietro. Valgono anche le [condizioni d’uso](/terms) del tuo gestore.
+
+## #accounts Una persona, un account
+In un universo gioca con un solo account e non condividerlo. Se in casa tua giocano anche altri, indicatevi a vicenda in [<page.account.settings>](/account/settings), fino a {household} persone. Così si evita un malinteso. Le regole sull’aiuto reciproco valgono comunque.
+
+## #pushing Niente account che ne alimentano altri
+Un account non deve vivere per un altro: è ciò che si chiama pushing. Non è permesso, per esempio:
+
+- mandare di continuo a un giocatore più forte gran parte di ciò che guadagni,
+- fare scambi in cui una parte riceve sempre troppo poco,
+- perdere battaglie apposta,
+- far passare le stesse cose attraverso un terzo giocatore o la tesoreria dell’alleanza.
+
+È permesso aiutare un amico dopo un attacco, prestare qualcosa che viene restituito, sostenere un principiante e sostenersi a vicenda in guerra. Subire un saccheggio non è mai una violazione.
+
+## #programs Niente programmi che giocano per te
+Il sito lo usi tu. Programmi, script ed estensioni che cliccano, inviano o costruiscono al posto tuo non sono permessi. Gli [assistenti](assistants) che colleghi con un token sono permessi, perché rispettano dei limiti e sono contrassegnati.
+
+## #people Rispetto
+Niente insulti, minacce o molestie, niente contenuti illegali, niente spam, niente commercio con denaro reale, e non spacciarti per qualcuno dello staff. Vale anche per nomi, testi e immagini. Se vedi qualcosa del genere, [segnalalo](messages#report).
+
+## #faults Errori nel gioco
+Se ne trovi uno, dillo al gestore. Non sfruttarlo e non parlarne in giro.
+
+## #consequences Che cosa succede
+Controlli automatici cercano account condivisi, pushing e programmi. Non diciamo nei dettagli come funzionano, altrimenti non funzionerebbero più. Ciò che trovano viene esaminato da persone: una nota o un contrassegno, da soli, non puniscono nessuno. Solo in rari casi, quando è chiaro oltre ogni dubbio che ha giocato un programma, un account può ricevere un ban automatico, per un tempo limitato. Anche contro quel ban si può presentare [ricorso](appeals), e decide una persona.
+
+Che cosa può succedere, a seconda della gravità:
+
+- **Un avvertimento.** Lo trovi nei tuoi messaggi. Può chiederti di cambiare un nome o un testo.
+- **Un silenziamento.** Puoi leggere la chat ma non scrivere, per un certo tempo o per sempre.
+- **Un ban.** Non puoi accedere, per un certo tempo o per sempre. Ti vengono comunicati il motivo e la scadenza. Nel frattempo i tuoi pianeti sono protetti e non guadagnano nulla.
+
+Se pensi che sia un errore, vedi [Ricorsi](appeals).

@@ -1,0 +1,23 @@
+# Schutz für neue Spieler
+> Wann starke Spieler schwache nicht angreifen können und wann das endet.
+
+## #rule Die Regel
+Zwei Spieler können einander nicht angreifen, wenn beides zutrifft:
+
+- Einer von beiden hat weniger als {protected_below} Punkte, und
+- der andere hat mehr als {protected_factor}-mal so viele Punkte.
+
+Das gilt in beide Richtungen: Der starke Spieler kann den schwachen nicht angreifen und der schwache den starken auch nicht.
+
+## #example Ein Beispiel
+Du hast wenige Punkte. Ein Spieler mit etwas mehr kann dich angreifen, einer mit weit mehr nicht. Je weiter du wächst, desto weniger Spieler sind zu stark für dich. Wenn ihr beide über {protected_below} Punkten liegt, gibt es keinen Schutz mehr.
+
+## #covers Wovor er schützt
+Vor Angriffen, gemeinsamen Angriffen, Spionage, Raketen und der Zerstörung von Monden. Transporte, Handel und Nachrichten gehen immer.
+
+## #end Bereite dich auf das Ende vor
+Punkte bekommst du für das, was du [ausgibst](rankings#points). Je schneller du wächst, desto früher endet also der Schutz. Vorher solltest du
+
+- einige [Verteidigungsanlagen](defences) bauen,
+- dir angewöhnen, deine Rohstoffe auszugeben, bevor du gehst,
+- einer [Allianz](alliances) beitreten.

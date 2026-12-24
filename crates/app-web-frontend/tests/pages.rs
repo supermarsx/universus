@@ -10,7 +10,9 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 12] = [
+const PUBLIC: [(&str, &str); 14] = [
+    ("/help", "Help"),
+    ("/help/battles", "Battles"),
     ("/", "Space strategy in your browser"),
     ("/index.html", "Space strategy in your browser"),
     ("/login", "Log in"),

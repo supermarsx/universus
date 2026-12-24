@@ -1,0 +1,22 @@
+# Einsprüche
+> Was du tun kannst, wenn du gesperrt wurdest und das für einen Fehler hältst.
+
+## #how So legst du Einspruch ein
+1. Geh auf die [Anmeldeseite](/login) und melde dich wie immer an. Du siehst dann, warum du gesperrt bist und bis wann.
+2. Folge auf dieser Seite dem Weg zum Einspruch.
+3. Schreib in bis zu {appeal_length} Zeichen, warum die Sperre aufgehoben werden sollte, und drücke auf <public.appeal.send>.
+
+Gegen jede Sperre kannst du nur einmal Einspruch einlegen, also lass dir Zeit.
+
+## #write Was hilft
+- Erzähl der Reihe nach, was passiert ist, mit Tag und Uhrzeit, wenn du sie weißt.
+- Erkläre, was seltsam ausgesehen haben könnte: ein gemeinsamer Computer, etwas Geliehenes, ein Freund, dem du geholfen hast.
+- Wenn du etwas falsch gemacht hast, sag es. Das ist besser als eine Ausrede.
+- Lass Beleidigungen und Drohungen weg. Sie helfen nicht.
+
+Ein Beispiel: „Meine Schwester und ich spielen am selben Computer. Am Sonntag habe ich ihr Metall geschickt, weil sie angegriffen worden war. Das meiste hat sie zurückgezahlt. Ich wusste nicht, dass wir einander in den Einstellungen angeben sollen, und habe das jetzt nachgeholt.“
+
+## #then Wie es weitergeht
+Ein Mensch liest deinen Einspruch, und zwar nicht derselbe, der dich gesperrt hat. Du bekommst die Entscheidung mit einer Begründung: Melde dich wieder an, um sie zu sehen. Wird dem Einspruch stattgegeben, kannst du sofort spielen, und alles ist so, wie du es verlassen hast. Wird er abgelehnt, bleibt die Sperre bis zu ihrem Ende bestehen.
+
+Gegen eine Stummschaltung oder eine Verwarnung gibt es keinen eigenen Einspruch. Wenn du sie für falsch hältst, schreib dem Betreiber.

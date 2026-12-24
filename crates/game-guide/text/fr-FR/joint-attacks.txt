@@ -1,0 +1,29 @@
+# Combattre ensemble
+> Les attaques groupées, les vaisseaux qui tiennent la position chez un allié, et le dépôt d’alliance.
+
+Les membres d’une même alliance, et ceux d’alliances liées par un [pacte](alliances#diplomacy), peuvent combattre côte à côte.
+
+## #attack Une attaque groupée
+1. Un joueur envoie une attaque ordinaire.
+2. Sur la page [<page.fleet>](/fleet), ce joueur clique sur « <gameplay.joint.open> » à côté de ce vol, puis invite les autres par leur nom.
+3. Les autres voient l’invitation sur la même page, choisissent « <gameplay.joint.join> » et envoient leur flotte.
+4. Toutes les flottes arrivent au même moment et n’en forment plus qu’une au combat.
+
+Ce qu’il faut savoir :
+
+- Jusqu’à {joint_players} joueurs peuvent participer, chacun avec une flotte.
+- La page vous indique l’heure limite de départ.
+- Une flotte plus lente fait attendre les autres, mais pas plus de {joint_delay} du temps restant. S’il lui faut plus longtemps, elle ne peut pas participer.
+- Le butin est partagé selon l’espace de fret libre.
+- Tout le monde reçoit le même rapport.
+- Vous pouvez rappeler votre propre flotte. Les autres continuent.
+
+Un vol <mission.destroy> ne peut pas être une attaque groupée.
+
+## #hold Défendre un allié
+Choisissez la mission <mission.acs_defend> et la planète ou la lune de votre allié. Vos vaisseaux y restent aussi longtemps que vous le décidez, jusqu’à {hold_hours} heures, et combattent si quelqu’un attaque. Ce qui est perdu l’est pour vous, pas pour votre allié. Un même lieu accueille jusqu’à {holding_fleets} flottes de ce genre.
+
+Vous pouvez les rappeler à tout moment. Tenir la position coûte un peu de deutérium.
+
+## #depot Le dépôt d’alliance
+Un <alliance_depot> donne du deutérium aux vaisseaux alliés pour qu’ils puissent rester plus longtemps : {depot_supply} unités par heure et par niveau. C’est le propriétaire de la planète qui décide, sur la page [<page.alliance.depot>](/alliance/depot), et qui paie avec le stock de la planète.

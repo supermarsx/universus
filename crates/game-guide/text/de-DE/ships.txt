@@ -1,0 +1,28 @@
+# Schiffe
+> Jedes Schiff mit Preis, Stärke, Frachtraum, Geschwindigkeit und Zweck.
+
+Schiffe baust du auf der Seite [<page.shipyard>](/shipyard). Du bestellst eine Anzahl, bezahlst alle auf einmal und bekommst sie eines nach dem anderen. Brichst du den Auftrag ab, bekommst du den Preis der Schiffe zurück, die noch nicht fertig sind.
+
+## #list Wofür sie gut sind
+@ships
+
+## #costs Was sie kosten
+@ship_costs
+
+Ein Auftrag kann bis zu {units_per_order} Einheiten umfassen, und an einem Ort können bis zu {waiting_unit_orders} Aufträge warten.
+
+## #strength Wie stark sie sind
+Das sind die Werte ohne Forschung. Jede Stufe <weapons_technology>, <shielding_technology> und <armour_technology> bringt {tech_bonus} Prozent mehr bei Waffen, Schilden und Hülle. Die [Verteidigungsanlagen](defences) stehen mit in der Tabelle, damit du vergleichen kannst. Wie die Werte zusammenspielen, liest du unter [Kämpfe](battles).
+
+@strength
+
+## #engines Wie schnell sie sind
+@engines
+
+Jede Stufe des passenden Antriebs macht das Schiff schneller: {combustion_bonus} pro Stufe bei <combustion_drive>, {impulse_bonus} bei <impulse_drive> und {hyperspace_bonus} bei <hyperspace_drive>. Manche Schiffe wechseln von selbst zu einem besseren Antrieb, sobald deine Forschung die Stufe in der Tabelle erreicht hat. Sie verbrauchen dann mehr Treibstoff. Wie lange ein Flug dauert, steht unter [Flotten und Missionen](fleets#time).
+
+## #choose Was du zuerst baust
+- Zum Transportieren: <small_cargo>, später <large_cargo>. Der trägt fünfmal so viel und braucht dafür weniger Treibstoff.
+- Zum Nachsehen: <espionage_probe>.
+- Zum Einsammeln von Trümmern: <recycler>. Kein anderes Schiff kann das.
+- Zum frühen Kämpfen: <light_fighter> in großer Zahl. Danach <cruiser>, dafür gemacht, genau diese abzuschießen.

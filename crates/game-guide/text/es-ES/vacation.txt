@@ -1,0 +1,19 @@
+# Vacaciones
+> Cómo dejar descansar tu imperio mientras no puedes jugar.
+
+Si no vas a poder jugar durante unos días, vete de [vacaciones](/vacation). Así nadie puede hacerte daño.
+
+## #what Qué pasa
+- Nadie puede atacarte, espiarte ni escanearte. Las flotas enemigas que ya vienen hacia ti dan la vuelta al llegar.
+- Tus planetas no producen ni gastan nada.
+- Las órdenes de construcción, investigación y astillero se detienen. Cuando vuelves, siguen con el mismo tiempo que les quedaba.
+- No puedes enviar flotas, construir, investigar ni comerciar.
+- Los demás ven en la galaxia que estás de vacaciones.
+
+## #start Empezar
+Abre [<page.vacation>](/vacation) y pulsa <gameplay.vacation.start>. No es posible mientras tengas flotas, misiles o entregas en camino. Espera a que terminen o haz regresar tus flotas.
+
+! Duran al menos {vacation_hours} horas. No puedes terminarlas antes, así que no las uses para una sola noche.
+
+## #end Volver
+Pasado ese tiempo, pulsa <gameplay.vacation.end> cuando quieras. Las vacaciones nunca empiezan ni terminan solas.

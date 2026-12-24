@@ -1,0 +1,32 @@
+# Konto und Sicherheit
+> E-Mail, Passwort, Anmeldung in zwei Schritten, andere Wege zur Anmeldung und was du tust, wenn jemand in dein Konto eingedrungen ist.
+
+## #email Bestätige deine E-Mail-Adresse
+Nach der Registrierung schicken wir dir einen Link. Er gilt {verify_hours} Stunden; unter [<page.account.email>](/account/email) kannst du einen neuen anfordern. Solange die Adresse nicht bestätigt ist, kannst du spielen, aber nicht schreiben, handeln oder einkaufen. Nach {verify_days} Tagen musst du sie bestätigen, um weiterzuspielen.
+
+Wenn du die Adresse änderst, bekommt die alte eine Nachricht. Mit dem Link darin kannst du die Änderung {undo_days} Tage lang rückgängig machen.
+
+## #password Ein gutes Passwort
+Nimm eines, das du sonst nirgends verwendest. Ein langes ist besser als ein kompliziertes, und ein Passwortmanager merkt es sich für dich. Hast du es vergessen, bekommst du auf der Anmeldeseite über <page.forgot-password> einen Link. Er gilt nur kurze Zeit (in Stunden: {reset_hours}).
+
+## #two-step Anmeldung in zwei Schritten
+Damit kommt auch jemand, der dein Passwort kennt, nicht in dein Konto.
+
+1. Öffne [<page.account.2fa>](/account/2fa), gib dein Passwort ein und drücke auf <account.two_step.start>.
+2. Scanne das Bild mit einer Authenticator-App auf deinem Handy.
+3. Gib den Code ein, den die App anzeigt, und drücke auf <account.two_step.turn_on>.
+4. Bewahre die {backup_codes} Ersatzcodes an einem sicheren Ort auf. Jeder gilt einmal, für den Tag, an dem du dein Handy verlierst.
+
+## #providers Anmeldung über eine andere Seite
+Wenn der Betreiber es anbietet, kannst du dich mit einem Konto anmelden, das du anderswo hast. Unter [<page.account.security>](/account/security) verknüpfst du es oder löst die Verknüpfung wieder. Die letzte Möglichkeit zur Anmeldung lässt sich nicht entfernen.
+
+## #sessions Wo du angemeldet bist
+[<page.account.security>](/account/security) zeigt die Liste deiner Geräte. Du kannst auf {sessions} gleichzeitig angemeldet sein; kommt noch eines dazu, wird das älteste abgemeldet.
+
+## #stolen Wenn jemand in dein Konto eingedrungen ist
+1. Ändere dein [Passwort](/account/password). Damit werden alle anderen Geräte abgemeldet.
+2. Prüfe die Liste der Geräte und deine E-Mail-Adresse.
+3. Schalte die Anmeldung in zwei Schritten ein.
+4. Beende [Assistenten und Apps](/account/assistants), die du nicht kennst.
+
+! Benutze nur die Adresse, die du kennst, und prüfe sie, bevor du dein Passwort eingibst. Das Team fragt nie nach deinem Passwort oder einem Code.

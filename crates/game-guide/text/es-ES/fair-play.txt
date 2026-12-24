@@ -1,0 +1,37 @@
+# Juego limpio
+> Qué está permitido, qué no, y qué pasa si alguien no cumple las normas.
+
+Atacar, espiar, saquear y mentir sobre tus planes forma parte del juego. Las normas de esta página protegen a las personas que hay detrás. También cuentan las [condiciones de uso](/terms) de tu operador.
+
+## #accounts Una persona, una cuenta
+Juega con una sola cuenta en cada universo y no la compartas. Si en tu casa juega alguien más, indicaos mutuamente en [<page.account.settings>](/account/settings); puedes indicar hasta {household} personas. Así se evitan malentendidos. Las normas sobre la ayuda entre cuentas siguen valiendo.
+
+## #pushing Nada de alimentar cuentas
+Una cuenta no puede vivir para otra. No está permitido, por ejemplo:
+
+- enviar a un jugador más fuerte buena parte de lo que produces, una y otra vez,
+- hacer intercambios en los que una parte siempre recibe demasiado poco,
+- perder batallas a propósito,
+- enviar todo eso a través de un tercer jugador o del tesoro de la alianza.
+
+Sí está permitido ayudar a un amigo después de un ataque, prestar algo que se devuelve, apoyar a un principiante y compartir recursos durante una guerra. Que te saqueen nunca es una infracción.
+
+## #programs Nada de programas que jueguen por ti
+En el sitio web juegas tú. No se permiten programas, scripts ni extensiones que hagan clic, envíen o construyan en tu lugar. Los [asistentes](assistants) que conectas con un token sí están permitidos, porque respetan unos límites y quedan marcados.
+
+## #people Respeto
+Nada de insultos, amenazas ni acoso, nada de contenido ilegal, spam ni comercio con dinero real, y nada de hacerse pasar por el equipo. Esto vale también para nombres, textos e imágenes. Si ves algo así, [denúncialo](messages#report).
+
+## #faults Fallos del juego
+Si encuentras uno, avisa al operador. No lo aproveches ni se lo cuentes a otros.
+
+## #consequences Qué pasa
+Unas comprobaciones automáticas buscan cuentas compartidas, cuentas que alimentan a otras y programas. No contamos cómo funcionan en detalle, porque entonces dejarían de funcionar. Lo que encuentran lo revisan personas: una nota o una marca por sí sola no castiga a nadie. Solo en casos raros, cuando está claro sin lugar a dudas que ha jugado un programa, una cuenta puede quedar suspendida de forma automática, por un tiempo limitado. También esa suspensión se puede [recurrir](appeals), y decide una persona.
+
+Qué puede pasar, según la gravedad:
+
+- **Una advertencia.** La encuentras en tus mensajes. Puede pedirte que cambies un nombre o un texto.
+- **Un silencio.** Puedes leer el chat, pero no escribir, por un tiempo o para siempre.
+- **Una suspensión.** No puedes iniciar sesión, por un tiempo o para siempre. Se te dice el motivo y cuándo termina. Mientras tanto, tus planetas están protegidos y no producen nada.
+
+Si crees que ha sido un error, consulta [Recursos contra suspensiones](appeals).

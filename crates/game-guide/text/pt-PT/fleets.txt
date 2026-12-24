@@ -1,0 +1,44 @@
+# Frotas e missões
+> Como enviar naves, o que faz cada missão, quanto tempo demora e quanto consome.
+
+## #send Enviar uma frota
+1. Abre [<page.fleet>](/fleet) e escolhe o local de onde partem as naves.
+2. Introduz quantas naves de cada tipo vão.
+3. Escolhe uma missão e um alvo. Se vieres da [galáxia](/galaxy), o alvo já está preenchido.
+4. Carrega recursos e escolhe a velocidade.
+5. Lê o <gameplay.fleet.summary>: chegada, regresso, combustível e espaço livre.
+6. Carrega em <gameplay.fleet.send>.
+
+## #missions As missões
+@missions
+
+Os ataques conjuntos começam com um ataque normal. Vê [Combater em conjunto](joint-attacks).
+
+Não podes atacar os teus próprios planetas, a tua aliança nem uma aliança com um pacto, jogadores com [proteção](protection) ou jogadores de [férias](vacation).
+
+## #time Quanto tempo demora um voo
+Contam três coisas: a distância, a tua nave mais lenta e a velocidade que escolhes. Outra posição no teu sistema é perto, outro sistema é longe, outra galáxia é muito longe.
+
+@flights
+
+A tabela é para dez naves do tipo <small_cargo> com <combustion_drive> de nível seis, à velocidade normal, só ida. Uma nave lenta atrasa a frota toda, por isso envia as naves lentas à parte se tiveres pressa.
+
+## #fuel Combustível
+O combustível é deutério. Pagas a ida e a volta à partida, e ele ocupa espaço de carga. Voos mais lentos consomem menos: a metade da velocidade demoras cerca do dobro do tempo, mas poupas quase metade do combustível. Se chamares uma frota de volta, o combustível não é devolvido.
+
+## #limits Quantas ao mesmo tempo
+- Uma frota, e mais uma por cada nível de <computer_technology>.
+- No máximo, {fleets_per_place} de um mesmo local em simultâneo.
+- No máximo, {launches_per_hour} partidas por hora.
+
+## #recall Chamar uma frota de volta
+Enquanto não chegar, podes chamá-la com <gameplay.fleet.recall>. Demora a regressar tanto tempo como já voou e traz de volta tudo o que leva. Uma frota que já chegou não pode ser chamada de volta.
+
+## #incoming Quando vem alguém a caminho
+Uma frota hostil aparece assim que parte, com o local de onde vem, o alvo e a hora de chegada. Não ficas a saber quem a envia nem o que traz. Tens então tempo para:
+
+- enviar as tuas naves e os teus recursos para longe, por exemplo com <mission.deploy> noutra colónia,
+- gastar o que resta,
+- pedir à tua aliança que mantenha naves em posição no teu planeta.
+
+! Não deixes naves no chão só porque “ele acaba por não vir”. Voltar para trás no último minuto faz parte do jogo, e não voltar também.

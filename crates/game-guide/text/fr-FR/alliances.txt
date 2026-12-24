@@ -1,0 +1,31 @@
+# Alliances
+> Rejoindre ou fonder une alliance, les rangs et les droits, le trésor, les pactes et les guerres.
+
+Une alliance est un groupe de joueurs qui ne s’attaquent pas et qui s’entraident. Elle a un chat, un trésor et une place au classement.
+
+## #join Rejoindre une alliance
+Ouvrez la page [<page.alliance.find>](/alliance/find), regardez-en quelques-unes et cliquez sur « <social.alliance.apply> ». Quelques mots aimables ne font pas de mal. Vous pouvez avoir {open_applications} candidatures en attente à la fois. Une alliance peut aussi vous inviter ; l’invitation se trouve sur la même page.
+
+Vous commencez avec le rang <social.rank_name.recruit>.
+
+## #found Fonder la vôtre
+La fondation coûte {alliance_cost} unités de cristal, prises sur une seule colonie. Il faut un nom de {alliance_name_min} à {alliance_name_max} caractères et un sigle de {alliance_tag_min} à {alliance_tag_max} lettres ou chiffres. Le sigle figure devant le nom de vos membres. Une alliance peut compter jusqu’à {alliance_members} membres.
+
+## #ranks Rangs et droits
+@alliance_rights
+
+Voilà le point de départ d’une nouvelle alliance. Le fondateur peut modifier ce que les officiers, les membres et les recrues ont le droit de faire, sur la page [<page.alliance.manage>](/alliance/manage). Personne ne peut agir sur quelqu’un d’un rang égal ou supérieur au sien.
+
+Un fondateur qui veut partir doit d’abord transmettre l’alliance.
+
+## #treasury Le trésor
+Tout le monde peut y verser des ressources, sur la page [<page.alliance.treasury>](/alliance/treasury). Pour en prélever, il faut en avoir le droit. Des vaisseaux transportent les ressources dans les deux sens, et personne ne peut attaquer le trésor. En une journée, un joueur peut verser {treasury_in} et prélever {treasury_out}, toutes ressources confondues.
+
+## #diplomacy Pactes et guerres
+- Un **pacte** demande l’accord des deux camps. Les alliés liés par un pacte ne peuvent pas s’attaquer et peuvent combattre ensemble. Chaque camp peut le rompre à tout moment, avec effet immédiat.
+- Une **guerre** est déclarée par un seul camp. On compte ce que les membres détruisent chez l’adversaire. Elle se termine par la paix ou au bout de {war_days} jours, et le camp qui a le plus détruit gagne.
+
+Vous les trouverez sur les pages [<page.alliance.diplomacy>](/alliance/diplomacy) et [<page.alliance.wars>](/alliance/wars).
+
+## #good Être un bon membre
+Prévenez quand vous vous absentez. Demandez avant de vous servir. Et n’oubliez pas que [l’entraide a ses limites](fair-play#pushing) : une alliance n’est pas là pour nourrir un seul joueur.

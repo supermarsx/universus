@@ -1,0 +1,23 @@
+{
+  "page.help": "Help",
+  "help.guide": "Player guide",
+  "help.lead": "Everything you need to play, chapter by chapter. The numbers come from the rules of the game itself.",
+  "help.all": "All chapters",
+  "help.search": "Search the guide",
+  "help.search_hint": "Results appear while you type. Choose with the arrow keys and Enter.",
+  "help.loading": "Loading the search",
+  "help.failed": "That did not work. Check your connection and try again.",
+  "help.results": "Results: {count}",
+  "help.nothing_found": "Nothing was found. These chapters come closest.",
+  "help.sections": "On this page",
+  "help.here": "Where you are",
+  "help.beside": "Chapters before and after",
+  "help.previous": "Before",
+  "help.next": "Next",
+  "help.copy_link": "Copy link",
+  "help.copy_code": "Copy",
+  "help.copied": "Copied.",
+  "help.setting": "A setting of your universe. This is the usual value; the operator can change it.",
+  "help.about": "Help: {chapter}",
+  "help.to_game": "To the game"
+}

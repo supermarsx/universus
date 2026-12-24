@@ -1,0 +1,44 @@
+# Flotten und Missionen
+> Wie du Schiffe losschickst, was jede Mission bewirkt, wie lange sie dauert und was sie verbraucht.
+
+## #send Eine Flotte losschicken
+1. Öffne [<page.fleet>](/fleet) und wähle den Ort, von dem die Schiffe starten.
+2. Gib ein, wie viele Schiffe von jeder Art mitfliegen.
+3. Wähle eine Mission und ein Ziel. Kommst du aus der [Galaxie](/galaxy), ist das Ziel schon eingetragen.
+4. Lade Rohstoffe ein und wähle die Geschwindigkeit.
+5. Lies <gameplay.fleet.summary>: Ankunft, Rückkehr, Treibstoff und freier Frachtraum.
+6. Drücke auf <gameplay.fleet.send>.
+
+## #missions Die Missionen
+@missions
+
+Gemeinsame Angriffe beginnen mit einem gewöhnlichen Angriff. Siehe [Gemeinsam kämpfen](joint-attacks).
+
+Du kannst weder dich selbst angreifen noch deine Allianz, eine Allianz mit einem Pakt, Spieler unter [Schutz](protection) oder Spieler im [Urlaub](vacation).
+
+## #time Wie lange ein Flug dauert
+Drei Dinge zählen: die Entfernung, dein langsamstes Schiff und die Geschwindigkeit, die du wählst. Eine andere Position in deinem System ist nah, ein anderes System ist weit, eine andere Galaxie ist sehr weit.
+
+@flights
+
+Die Tabelle gilt für zehn Schiffe vom Typ <small_cargo> mit <combustion_drive> auf Stufe sechs bei normaler Geschwindigkeit, einfache Strecke. Ein langsames Schiff bremst die ganze Flotte. Schick langsame Schiffe also getrennt los, wenn du es eilig hast.
+
+## #fuel Treibstoff
+Treibstoff ist Deuterium. Du bezahlst beim Start für Hin- und Rückflug, und er braucht Platz im Frachtraum. Langsamere Flüge verbrauchen weniger: Mit halber Geschwindigkeit bist du etwa doppelt so lange unterwegs, sparst aber fast die Hälfte des Treibstoffs. Rufst du eine Flotte zurück, bekommst du den Treibstoff nicht wieder.
+
+## #limits Wie viele gleichzeitig
+- Eine Flotte und für jede Stufe <computer_technology> eine mehr.
+- Höchstens {fleets_per_place} gleichzeitig vom selben Ort.
+- Höchstens {launches_per_hour} Starts in einer Stunde.
+
+## #recall Eine Flotte zurückrufen
+Bis sie ankommt, kannst du sie mit <gameplay.fleet.recall> umkehren lassen. Der Rückweg dauert so lange, wie sie schon geflogen ist, und sie bringt alles wieder mit, was sie geladen hat. Eine Flotte, die angekommen ist, kannst du nicht mehr zurückrufen.
+
+## #incoming Wenn jemand zu dir unterwegs ist
+Eine feindliche Flotte wird angezeigt, sobald sie startet, mit Herkunftsort, Ziel und Ankunftszeit. Du erfährst nicht, wer sie schickt oder was sie dabeihat. Jetzt hast du Zeit,
+
+- deine Schiffe und Rohstoffe wegzuschicken, zum Beispiel mit <mission.deploy> zu einer anderen Kolonie,
+- auszugeben, was übrig ist,
+- deine Allianz zu bitten, mit Schiffen bei deinem Planeten Position zu halten.
+
+! Lass keine Schiffe stehen, weil der Angreifer „sowieso nicht kommt“. In letzter Minute umzukehren gehört zum Spiel, und nicht umzukehren auch.

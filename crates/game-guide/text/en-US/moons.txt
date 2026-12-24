@@ -1,0 +1,41 @@
+# Moons, phalanx and jump gate
+> How you get a moon, what you can build there, and how you can lose it.
+
+A moon earns nothing. It is worth a lot all the same: it can watch fleets, move ships in an instant, and hide your own flights. You find yours under [<page.moons>](/moons).
+
+## #get How you get one
+A moon can form when a large battle above your planet leaves a lot of debris. Each {moon_unit} metal and crystal in the debris of that battle add one percent, up to {moon_most}. So a battle with {moon_debris_for_most} debris or more has the best chance there is.
+
+@moon_chance
+
+Older debris at the same place does not count. A planet has at most one moon, which uses none of your places for colonies.
+
+## #build Building on a moon
+A moon starts with a single field, so begin with the <lunar_base>. Each level adds {lunar_base_fields} fields and uses one. Its highest level is {lunar_base_most}. Resources have to be flown in.
+
+A moon can also have a <robotics_factory>, a <nanite_factory>, a <shipyard>, a <sensor_phalanx> and a <jump_gate>. Missiles and solar satellites cannot be built there.
+
+## #phalanx The phalanx
+A <sensor_phalanx> shows the fleets that fly to and from a planet nearby, with mission and times, but not the ships.
+
+@phalanx
+
+- The reach is counted to both sides, in the same galaxy. Level one sees its own system only.
+- A scan costs {scan_cost} deuterium, which must lie on the moon. After it the phalanx rests for {scan_pause}.
+- It sees only flights between two planets. What starts or lands at a moon stays hidden.
+- The other player is not told.
+
+That is the reason why careful players let their fleets start from moons.
+
+## #gate The jump gate
+Two moons of yours that both have a <jump_gate> can exchange ships at once and without fuel. Resources stay behind. After a jump both gates rest for {gate_pause}.
+
+## #destroy Destroying a moon
+A <deathstar> can break a moon apart, with the mission <mission.destroy>. First it has to win the battle against what defends the moon. Then the attempt is made. If it fails, each <deathstar> can be lost.
+
+@moon_destruction
+
+- The flight takes at least {destroy_flight} one way.
+- You can try the same moon once in {destroy_pause}.
+- With the moon go its buildings, ships, defenses and resources. The planet below is untouched.
+- Fleets that wanted to return to the moon land on the planet.

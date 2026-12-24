@@ -1,0 +1,28 @@
+# Assistentes de IA
+> Como deixar um assistente ler o teu jogo, e o que ele nunca pode fazer.
+
+Um assistente de IA que fale o Model Context Protocol (MCP) pode ver o teu jogo e responder a perguntas como “quando aterra a minha próxima frota?”. És tu que decides o que ele pode ver. O jogo não precisa de nenhum e não tem um próprio.
+
+## #connect Ligar um assistente
+1. Abre [<page.account.assistants>](/account/assistants).
+2. Dá um nome ao token, assinala o que o assistente pode fazer e escolhe por quantos dias: no máximo {token_days}.
+3. Copia o token. Só é mostrado uma vez.
+4. Introduz no teu assistente o endereço que está nessa página e o token.
+
+Alguns assistentes não precisam de token. Abrem uma página do jogo, onde permites ou recusas o que pedem. Podes ter {tokens} tokens e aplicações no total.
+
+## #may O que pode fazer
+Um assistente só pode fazer o que assinalaste, e só o que o operador permite. De início, os operadores só permitem a leitura.
+
+Nunca pode comprar nada, gastar Matéria Negra, escrever no chat, começar férias nem mudar a tua conta, a tua palavra-passe ou as tuas definições de privacidade. Tem os mesmos limites que tu.
+
+## #careful Tem cuidado
+- O que ele lê vai para a empresa que o gere.
+- As mensagens de outros jogadores podem conter texto feito para o enganar. Lê por ti antes de seguires os seus conselhos.
+- Trata um token como uma palavra-passe.
+
+## #fair Isso é permitido?
+Sim. Usar um assistente desta forma não é batota, e o que ele faz fica assinalado no teu histórico. Um programa que usa o site em teu lugar é batota. Vê [Jogo limpo](fair-play#programs).
+
+## #end Acabar com o acesso
+Na mesma página, carrega em <account.assistants.revoke>. O próximo pedido do assistente falha. Uma nova palavra-passe acaba com todos os acessos.

@@ -1,0 +1,37 @@
+# Fair-play
+> Ce qui est permis, ce qui ne l’est pas, et ce qui se passe quand quelqu’un enfreint les règles.
+
+Attaquer, espionner, piller et mentir sur ses projets font partie du jeu. Les règles ci-dessous protègent les personnes qui sont derrière. Les [conditions d’utilisation](/terms) de votre exploitant s’appliquent aussi.
+
+## #accounts Une personne, un compte
+Jouez avec un seul compte par univers, et ne le partagez pas. Si d’autres personnes jouent sous votre toit, indiquez-vous mutuellement sur la page [<page.account.settings>](/account/settings), jusqu’à {household} personnes. Cela évite les malentendus. Les règles sur l’entraide restent valables.
+
+## #pushing Pas de push
+Un compte ne doit pas vivre pour en nourrir un autre. Il est par exemple interdit :
+
+- d’envoyer sans cesse à un joueur plus fort une grande partie de ce que vous gagnez,
+- de faire des échanges où le même camp reçoit toujours beaucoup trop peu,
+- de perdre des batailles exprès,
+- de faire la même chose en passant par un troisième joueur ou par le trésor de l’alliance.
+
+Il est permis d’aider un ami après une attaque, de prêter quelque chose qui vous revient, de soutenir un débutant et de partager des ressources pendant une guerre. Se faire piller n’est jamais une faute.
+
+## #programs Pas de programmes qui jouent à votre place
+C’est à vous de jouer sur le site, en personne. Les programmes, scripts et extensions qui cliquent, envoient ou construisent à votre place sont interdits. Les [assistants](assistants) que vous connectez avec un jeton sont autorisés, car ils respectent des limites et sont signalés comme tels.
+
+## #people Le respect
+Pas d’insultes, de menaces ni de harcèlement, pas de contenu illégal, pas de spam, pas d’échanges contre de l’argent réel, et ne vous faites pas passer pour l’équipe. Cela vaut aussi pour les noms, les textes et les images. Si vous voyez quelque chose, [signalez-le](messages#report).
+
+## #faults Les bugs du jeu
+Si vous en trouvez un, prévenez l’exploitant. Ne l’exploitez pas et n’en parlez pas autour de vous.
+
+## #consequences Ce qui se passe ensuite
+Des contrôles automatiques recherchent les comptes partagés, le push et les programmes. Nous n’expliquons pas leur fonctionnement en détail, sinon ils ne serviraient plus à rien. Ce qu’ils trouvent est examiné par des personnes : une note ou une alerte ne punit personne à elle seule. Dans de rares cas seulement, quand il ne fait aucun doute qu’un programme a joué, un compte peut être banni automatiquement, pour une durée limitée. Là aussi, un [recours](appeals) est possible, et c’est une personne qui décide.
+
+Ce qui peut arriver, selon la gravité :
+
+- **Un avertissement.** Vous le trouvez dans vos messages. Il peut vous demander de changer un nom ou un texte.
+- **Une mise en sourdine.** Vous pouvez lire le chat mais pas y écrire, pour un temps ou pour toujours.
+- **Un bannissement.** Vous ne pouvez plus vous connecter, pour un temps ou pour toujours. On vous indique le motif et la date de fin. Pendant ce temps, vos planètes sont protégées et ne produisent rien.
+
+Si vous pensez que c’était une erreur, voir [Recours](appeals).

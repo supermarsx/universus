@@ -1,0 +1,22 @@
+# Recursos de banimentos
+> O que fazer se a tua conta foi banida e achas que foi um engano.
+
+## #how Como apresentar recurso
+1. Vai à [página de início de sessão](/login) e inicia sessão como sempre. Ficas então a saber porque foi banida a tua conta e até quando.
+2. Segue daí para o recurso.
+3. Escreve porque deve o banimento ser levantado, num máximo de {appeal_length} caracteres, e carrega em <public.appeal.send>.
+
+Só podes apresentar recurso uma vez por cada banimento, por isso não tenhas pressa.
+
+## #write O que ajuda
+- Conta o que aconteceu, por ordem, com o dia e a hora se os souberes.
+- Explica o que pode ter parecido estranho: um computador partilhado, um empréstimo, alguém que ajudaste.
+- Se fizeste algo de errado, di-lo. É melhor do que inventar uma história.
+- Deixa de fora insultos e ameaças. Não ajudam.
+
+Um exemplo: “A minha irmã e eu jogamos no mesmo computador. No domingo enviei-lhe metal porque a tinham atacado. Ela já devolveu a maior parte. Eu não sabia que nos devíamos indicar uma à outra nas definições, e agora já o fizemos.”
+
+## #then O que acontece depois
+Uma pessoa lê o recurso, e não é a mesma que decidiu o banimento. Recebes a decisão com um motivo: inicia sessão de novo para a veres. Se o teu recurso for aceite, podes jogar de imediato e está tudo como o deixaste. Se for recusado, o banimento mantém-se até ao fim.
+
+Um silenciamento ou um aviso não tem recurso próprio. Se achas que foi um erro, escreve ao operador.

@@ -1,0 +1,34 @@
+# Defenses and missiles
+> What protects a planet while you are away, and the one weapon that ignores fleets.
+
+Defenses are built by the shipyard, on the page [<page.defences>](/defences). They cannot fly. In return they are cheaper than ships of the same strength, and most of what is destroyed comes back.
+
+## #list What they are for
+@defences
+
+## #costs What they cost
+@defence_costs
+
+A planet can hold one <small_shield_dome> and one <large_shield_dome>.
+
+## #good How to defend well
+No defense is safe against everybody. It is good when an attack costs more than it brings.
+
+- Mix them. Many cheap ones take the shots, few strong ones do the damage.
+- After a battle each destroyed defense is rebuilt with a chance of {rebuild}, free of charge.
+- Destroyed defenses leave no debris, so nobody attacks to collect it.
+- Spend your resources before you leave. The best defense is an empty storage.
+- Move ships away before an attack lands. A fleet in flight cannot be attacked.
+
+How strong each one is stands in the [table of strengths](ships#strength).
+
+## #missiles Missiles
+Missiles are kept in a <missile_silo> and launched on the page [<page.missiles>](/missiles). An <interplanetary_missile> hits defenses only, never ships, buildings or resources, and shields do not help against it. Destroyed defenses are not rebuilt.
+
+- Each silo level has {silo_slots} slots. An <anti_ballistic_missile> uses one, an <interplanetary_missile> two.
+- An <anti_ballistic_missile> needs silo level {silo_for_interceptor}, an <interplanetary_missile> level {silo_for_missile}.
+- Each <anti_ballistic_missile> stops one missile, by itself.
+- The range is {missile_range} systems for each level of <impulse_drive>, less {missile_range_less}, in your own galaxy.
+- The flight takes {missile_base} and {missile_per_system} more for each system.
+- You choose what to aim at. When all of that is destroyed, the rest hits the other defenses.
+- Missiles cannot be called back, and they cannot hit moons.

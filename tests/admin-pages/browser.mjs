@@ -88,7 +88,7 @@ async function launch() {
     async close() {
       chrome.kill();
       await sleep(700);
-      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
+      try { await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (error) { check('the profile is removed', false, String(error)); }
     }
   };
 }

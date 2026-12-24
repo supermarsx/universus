@@ -1,0 +1,34 @@
+# Défenses et missiles
+> Ce qui protège une planète en votre absence, et la seule arme qui ignore les flottes.
+
+Les défenses sont construites par le chantier spatial, sur la page [<page.defences>](/defences). Elles ne peuvent pas voler. En contrepartie, elles coûtent moins cher que des vaisseaux de même force, et la plupart de celles qui sont détruites reviennent.
+
+## #list À quoi elles servent
+@defences
+
+## #costs Ce qu’elles coûtent
+@defence_costs
+
+Une planète peut avoir un <small_shield_dome> et un <large_shield_dome>.
+
+## #good Comment bien se défendre
+Aucune défense ne résiste à tout le monde. Elle est bonne quand une attaque coûte plus qu’elle ne rapporte.
+
+- Mélangez-les. Beaucoup de petites défenses encaissent les tirs, quelques grosses font les dégâts.
+- Après une bataille, chaque défense détruite a {rebuild} de chances d’être reconstruite, gratuitement.
+- Les défenses détruites ne laissent pas de débris : personne n’attaque donc pour les récolter.
+- Dépensez vos ressources avant de partir. La meilleure défense est un entrepôt vide.
+- Éloignez vos vaisseaux avant l’arrivée d’une attaque. Une flotte en vol ne peut pas être attaquée.
+
+La force de chaque défense figure dans le [tableau des forces](ships#strength).
+
+## #missiles Les missiles
+Les missiles sont stockés dans un <missile_silo> et lancés depuis la page [<page.missiles>](/missiles). Un <interplanetary_missile> ne touche que les défenses, jamais les vaisseaux, les bâtiments ni les ressources, et les boucliers n’y peuvent rien. Les défenses ainsi détruites ne sont pas reconstruites.
+
+- Chaque niveau du silo offre {silo_slots} places. Un <anti_ballistic_missile> en occupe une, un <interplanetary_missile> deux.
+- Il faut un silo de niveau {silo_for_interceptor} pour un <anti_ballistic_missile>, et de niveau {silo_for_missile} pour un <interplanetary_missile>.
+- Chaque <anti_ballistic_missile> arrête un missile, tout seul.
+- La portée est de {missile_range} systèmes par niveau du <impulse_drive>, moins {missile_range_less}, dans votre propre galaxie.
+- Le vol dure {missile_base}, plus {missile_per_system} par système.
+- Vous choisissez ce qu’il faut viser. Quand tout cela est détruit, le reste touche les autres défenses.
+- Les missiles ne peuvent pas être rappelés, et ils ne peuvent pas viser une lune.

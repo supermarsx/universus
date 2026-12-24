@@ -1,0 +1,26 @@
+# Marché et livraison
+> Échanger des ressources avec d’autres joueurs, ce que cela coûte, et comment voyagent les marchandises.
+
+Sur le [<page.marketplace>](/marketplace), vous échangez une ressource contre une autre. Rien ne tombe du ciel : des vaisseaux transportent les marchandises dans les deux sens.
+
+## #sell Faire une offre
+1. Choisissez « <social.market.sell> », la colonie, ce que vous proposez et ce que vous voulez.
+2. Choisissez les cargos qui font le transport.
+3. Lisez la partie « <social.market.costs> », puis cliquez sur « <social.market.offer> ».
+
+Les marchandises, les vaisseaux, leur carburant et les frais sont mis de côté jusqu’à ce que quelqu’un accepte. En attendant, vous ne pouvez pas les utiliser. Si personne n’accepte dans les {market_hours} heures, ou si vous retirez l’offre, vous récupérez tout.
+
+## #buy Accepter une offre
+Cliquez sur « <social.market.accept> ». Il vous faut les marchandises que veut le vendeur, des cargos et un emplacement de flotte libre. Les deux livraisons partent alors aussitôt. Ce qui arrive est utilisable tout de suite, même si l’autre livraison est encore en route.
+
+## #price Prix et frais
+- Au prix habituel, trois unités de métal valent deux unités de cristal ou une unité de deutérium. Une offre peut s’en écarter au plus d’un facteur {market_factor}, vers le haut ou vers le bas.
+- Le vendeur paie en plus des frais de {market_fee} des marchandises. Ils ne sont prélevés que si l’échange a lieu.
+
+## #rules Bon à savoir
+- Les vaisseaux d’un échange ne peuvent être ni attaqués ni rappelés. Ils reviennent à vide.
+- Vous pouvez avoir {market_open} offres ouvertes et en faire {market_per_hour} par heure.
+- Il vous faut une adresse e-mail confirmée.
+- Vous ne pouvez pas faire d’échange pendant vos vacances, ni avec quelqu’un que vous avez bloqué.
+
+! N’échangez qu’à un prix juste pour les deux. Les échanges qui avantagent toujours le même camp sont examinés. Voir [Fair-play](fair-play).

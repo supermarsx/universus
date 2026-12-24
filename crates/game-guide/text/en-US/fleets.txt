@@ -1,0 +1,44 @@
+# Fleets and missions
+> How to send ships, what each mission does, how long it takes and what it burns.
+
+## #send Sending a fleet
+1. Open [<page.fleet>](/fleet) and choose the place the ships leave from.
+2. Enter how many of each ship go.
+3. Choose a mission and a target. From the [galaxy](/galaxy) the target is already filled in.
+4. Load resources and choose the speed.
+5. Read <gameplay.fleet.summary>: arrival, return, fuel and free space.
+6. Press <gameplay.fleet.send>.
+
+## #missions The missions
+@missions
+
+Joint attacks begin with an ordinary attack. See [Fighting together](joint-attacks).
+
+You cannot attack yourself, your alliance or an alliance with a pact, players under [protection](protection), or players on [vacation](vacation).
+
+## #time How long a flight takes
+Three things count: the distance, your slowest ship and the speed you choose. Another position in your system is near, another system is far, another galaxy is very far.
+
+@flights
+
+The table is for ten ships of the kind <small_cargo> with <combustion_drive> level six at normal speed, one way. A slow ship slows down the whole fleet, so send slow ships apart if you are in a hurry.
+
+## #fuel Fuel
+Fuel is deuterium. You pay for both ways at the start, and it takes up space in the hold. Slower flights burn less: half the speed takes about twice as long, but saves almost half of the fuel. If you recall a fleet, the fuel is not paid back.
+
+## #limits How many at once
+- One fleet, and one more for each level of <computer_technology>.
+- At most {fleets_per_place} from one place at the same time.
+- At most {launches_per_hour} launches in an hour.
+
+## #recall Calling a fleet back
+Until it arrives you can call it back with <gameplay.fleet.recall>. It needs as long to return as it has flown, and brings back everything it carries. A fleet that has arrived cannot be called back.
+
+## #incoming When somebody is coming
+A hostile fleet is shown as soon as it starts, with the place it comes from, the target and the time of arrival. You are not told who sends it or what it carries. You now have time to:
+
+- send your ships and resources away, for example with <mission.deploy> to another colony,
+- spend what is left,
+- ask your alliance to hold ships at your planet.
+
+! Do not leave ships on the ground because the attacker "will not come anyway". Turning back at the last minute is part of the game, and so is not turning back.

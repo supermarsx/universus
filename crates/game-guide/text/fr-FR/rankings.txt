@@ -1,0 +1,20 @@
+# Classements, succès et saisons
+> Comment sont comptés les points, et ce qu’il y a d’autre à gagner.
+
+## #points Les points
+Vous obtenez un point par tranche de {per_point} ressources dépensées pour quelque chose de terminé : bâtiments, recherches, vaisseaux et défenses. Peu importe la ressource.
+
+Si vous perdez des vaisseaux, des défenses, une lune ou une planète, vous perdez les points qu’ils rapportaient.
+
+## #rankings Le classement
+Le [<page.leaderboard>](/leaderboard) connaît quatre types de points : <social.score.total>, <social.score.economy>, <social.score.research> et <social.score.military>. Il y a une liste pour les joueurs et une pour les alliances, et chaque univers a les siennes. « <social.rank.own> » vous amène à votre ligne. En cas d’égalité, le premier à avoir atteint ce total est devant.
+
+Les bots portent une marque derrière leur nom et ne sont pas classés.
+
+## #achievements Les succès
+La page [<page.achievements>](/achievements) montre ce que vous pouvez accomplir, où vous en êtes et ce que vous gagnez. La plupart rapportent un peu de [Matière noire](dark-matter), et certains un insigne. Chacun ne s’obtient qu’une fois. Il y a peut-être des secrets.
+
+Vous pouvez afficher jusqu’à {shown_badges} insignes sur votre profil.
+
+## #seasons Les saisons
+De temps en temps, les exploitants annoncent une saison avec un début, une fin et des récompenses. En général, ce sont les points gagnés pendant cette période qui comptent : les nouveaux venus ont donc aussi leur chance. Vous trouverez les saisons sur la page du classement.

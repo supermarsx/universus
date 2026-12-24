@@ -1,0 +1,44 @@
+# Flotas y misiones
+> Cómo enviar naves, qué hace cada misión, cuánto tarda y cuánto consume.
+
+## #send Enviar una flota
+1. Abre [<page.fleet>](/fleet) y elige el lugar del que salen las naves.
+2. Introduce cuántas naves van de cada tipo.
+3. Elige una misión y un objetivo. Si vienes de la [galaxia](/galaxy), el objetivo ya está puesto.
+4. Carga recursos y elige la velocidad.
+5. Lee <gameplay.fleet.summary>: llegada, vuelta, combustible y espacio libre.
+6. Pulsa <gameplay.fleet.send>.
+
+## #missions Las misiones
+@missions
+
+Un ataque conjunto empieza con un ataque normal. Consulta [Luchar juntos](joint-attacks).
+
+No puedes atacarte a ti, ni a tu alianza, ni a una alianza con la que haya un pacto, ni a jugadores con [protección](protection) o de [vacaciones](vacation).
+
+## #time Cuánto dura un vuelo
+Cuentan tres cosas: la distancia, tu nave más lenta y la velocidad que eliges. Otra posición de tu sistema está cerca, otro sistema está lejos y otra galaxia está muy lejos.
+
+@flights
+
+La tabla vale para diez naves del tipo <small_cargo> con <combustion_drive> a nivel seis y a velocidad normal, solo ida. Una nave lenta frena a toda la flota, así que envía las lentas aparte si tienes prisa.
+
+## #fuel El combustible
+El combustible es deuterio. Pagas la ida y la vuelta al salir, y ocupa sitio en el espacio de carga. Volar más despacio gasta menos: a media velocidad tardas más o menos el doble, pero ahorras casi la mitad del combustible. Si haces regresar una flota, no recuperas el combustible.
+
+## #limits Cuántas a la vez
+- Una flota, y otra más por cada nivel de <computer_technology>.
+- Como máximo {fleets_per_place} desde el mismo lugar a la vez.
+- Como máximo {launches_per_hour} salidas por hora.
+
+## #recall Hacer regresar una flota
+Hasta que llega, puedes darle la vuelta con <gameplay.fleet.recall>. Tarda en volver lo mismo que lleva volando, y trae de vuelta todo lo que lleva. Una flota que ya ha llegado no se puede hacer regresar.
+
+## #incoming Cuando viene alguien
+Una flota hostil se muestra en cuanto sale, con el lugar del que viene, el objetivo y la hora de llegada. No se te dice quién la envía ni qué lleva. Ahora tienes tiempo para:
+
+- enviar lejos tus naves y recursos, por ejemplo con <mission.deploy> a otra colonia,
+- gastar lo que quede,
+- pedir a tu alianza que mantenga naves en tu planeta.
+
+! No dejes naves en tierra pensando «total, no va a venir». Dar la vuelta en el último minuto forma parte del juego, y no darla también.

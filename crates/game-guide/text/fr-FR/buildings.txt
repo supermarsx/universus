@@ -1,0 +1,33 @@
+# Bâtiments
+> Ce que chaque bâtiment fait et coûte, comment marche la file d’attente, et ce que sont les cases.
+
+On construit sur la page [<page.buildings>](/buildings). Chaque bâtiment n’existe qu’une fois par planète et monte d’un niveau à la fois.
+
+## #list À quoi ils servent
+@buildings
+
+Les trois derniers ne se construisent que sur les [lunes](moons).
+
+## #costs Ce qu’ils coûtent
+Le tableau montre le niveau un. Pour la plupart des bâtiments, chaque niveau suivant coûte entre une fois et demie et deux fois le prix du précédent. Le jeu affiche toujours le prix du niveau suivant. Quand le prix comprend de l’énergie, elle doit être disponible, mais elle n’est pas consommée.
+
+@building_costs
+
+## #queue La file d’attente
+- On construit un seul bâtiment à la fois par planète. Une lune a sa propre file.
+- La liste peut contenir jusqu’à {building_queue} ordres, celui en cours compris.
+- L’ordre en cours est payé tout de suite. Un ordre en attente est payé quand il démarre. S’il manque alors quelque chose, il est retiré, ne coûte rien, et le jeu vous prévient.
+- Vous pouvez arrêter un ordre en cours et tout récupérer. Les niveaux supérieurs du même bâtiment qui attendent derrière sont retirés aussi.
+- Pendant qu’on améliore le <shipyard> ou le <research_lab>, il n’accepte aucun ordre. Pendant qu’il travaille, on ne peut pas l’améliorer.
+
+## #time Le temps de construction
+Il dépend du métal et du cristal que coûte le bâtiment. Chaque niveau de l’<robotics_factory> accélère la construction, et chaque niveau de l’<nanite_factory> divise le temps par deux. Les deux marchent aussi sur une lune, mais seulement là où elles se trouvent.
+
+## #fields Les cases
+Chaque niveau de chaque bâtiment occupe une case. Votre planète d’origine en a {home_fields}. Le nombre de cases d’une colonie dépend de sa [position](colonies#positions). Quand elles sont toutes occupées, seul un <terraformer> peut aider : chaque niveau ajoute {fields_per_terraformer} cases et en occupe une.
+
+! Réfléchissez avant de remplir une planète. Un bâtiment ne peut pas être démoli.
+
+## #dock Deux bâtiments qu’on oublie facilement
+- Le <space_dock> sauve une partie des vaisseaux que vous perdez quand on vous attaque chez vous : {dock_base} %, et un peu plus à chaque niveau, jusqu’à {dock_most} %. Récupérez-les sur la page [<page.overview>](/overview) dans les {dock_hours} heures.
+- Le <missile_silo> stocke des [missiles](defences#missiles), avec {silo_slots} places par niveau.

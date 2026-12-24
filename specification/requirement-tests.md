@@ -483,6 +483,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-014 | By hand: lists come in pages, and ads load when they are seen; read only |
 | UIX-015 | `db/messaging::msg_002_a_retried_send_stores_one_message`, `crates/app-web-frontend/tests/client/commands.test.mjs` |
 | UIX-016 | By hand: each action of the list asks first; read only |
+| UIX-030 | `crates/app-web-frontend/src/pages/help.rs::every_chapter_opens_in_every_language`, `crates/app-web-frontend/src/pages/help.rs::every_link_leads_somewhere`, `crates/app-web-frontend/src/pages/help.rs::every_page_of_the_game_leads_to_its_chapter`, `crates/app-web-frontend/src/pages/help.rs::the_repository_has_the_guide`, `crates/game-guide/src/lib.rs::a_translation_leaves_nothing_out` |
+| UIX-031 | `db/guide::the_player_guide_shows_the_shipped_settings`, `db/guide::the_player_guide_shows_the_planets_of_the_database`, `crates/game-guide/src/lib.rs::no_text_has_a_number_of_its_own`, `crates/game-guide/src/lib.rs::the_guide_tells_no_threshold_of_the_checks` |
+| UIX-032 | `crates/game-guide/tests/search.test.mjs`, `site/look::the_light_guides_can_be_read`, `tests/a11y/guides.mjs` |
+| UIX-033 | `crates/app-admin-web/src/pages/guide.rs::everybody_reads_the_guides_of_their_work`, `db/guide::the_moderator_guide_shows_the_rights_of_the_roles` |
+| UIX-034 | `crates/game-guide/tests/static_site.rs::the_guides_stand_on_their_own`, `crates/game-guide/src/books.rs::every_guide_can_be_read_and_every_link_leads_somewhere` |
 | I18-001 | `site/i18n::no_text_is_missing_in_any_language`, `crates/app-admin-web/src/locale.rs::every_language_has_every_text_with_its_placeholders_and_plural_forms`, `crates/platform-messages/src/catalogue.rs::no_message_text_is_missing_in_any_language` |
 | I18-002 | `site/i18n::no_page_has_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` |
 | I18-003 | `site/i18n::keys_belong_to_their_area_and_appear_once` |

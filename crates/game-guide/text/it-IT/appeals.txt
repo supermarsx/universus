@@ -1,0 +1,22 @@
+# Ricorsi
+> Che cosa fare se hai ricevuto un ban e pensi che sia un errore.
+
+## #how Come presentare ricorso
+1. Vai alla [pagina di accesso](/login) e accedi come sempre. Vedrai il motivo del ban e fino a quando vale.
+2. Da lì segui le indicazioni per il ricorso.
+3. Scrivi perché il ban andrebbe revocato, in non più di {appeal_length} caratteri, e premi «<public.appeal.send>».
+
+Per ogni ban puoi presentare ricorso una volta sola, quindi prenditi il tempo che serve.
+
+## #write Che cosa aiuta
+- Racconta che cosa è successo, in ordine, con giorno e ora se li sai.
+- Spiega che cosa può essere sembrato strano: un computer in comune, un prestito, un amico che hai aiutato.
+- Se hai sbagliato, dillo. È meglio di una storia inventata.
+- Lascia perdere insulti e minacce. Non servono.
+
+Un esempio: «Io e mia sorella giochiamo sullo stesso computer. Domenica le ho mandato del metallo perché aveva subito un attacco. Me ne ha già restituito la maggior parte. Non sapevo che dovessimo indicarci a vicenda nelle impostazioni; ora l’abbiamo fatto.»
+
+## #then Che cosa succede dopo
+Il ricorso lo legge una persona, e non quella che ti ha dato il ban. Ricevi una decisione motivata: per vederla, accedi di nuovo. Se il ricorso viene accolto, puoi giocare subito e ritrovi tutto come l’avevi lasciato. Se viene respinto, il ban resta fino alla scadenza.
+
+Contro un silenziamento o un avvertimento non c’è un ricorso apposito. Se pensi che sia ingiusto, scrivi al gestore.

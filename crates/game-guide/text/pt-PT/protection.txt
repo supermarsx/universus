@@ -1,0 +1,23 @@
+# Proteção para novos jogadores
+> Quando é que os jogadores fortes não podem atacar os fracos, e quando é que isso acaba.
+
+## #rule A regra
+Dois jogadores não se podem atacar um ao outro se estas duas coisas forem verdade:
+
+- um deles tem menos de {protected_below} pontos, e
+- o outro tem mais de {protected_factor} vezes esses pontos.
+
+Vale nos dois sentidos: o jogador forte não pode atacar o fraco, e o fraco não pode atacar o forte.
+
+## #example Um exemplo
+Tens poucos pontos. Um jogador com um pouco mais pode atacar-te, um com muitos mais não pode. À medida que cresces, há cada vez menos jogadores demasiado fortes para ti. Quando ambos tiverem mais de {protected_below} pontos, já não há proteção.
+
+## #covers O que abrange
+Ataques, ataques conjuntos, espionagem, mísseis e a destruição de luas. Transportes, trocas e mensagens funcionam sempre.
+
+## #end Preparar o fim da proteção
+Os pontos vêm do que [gastas](rankings#points), por isso a proteção acaba mais cedo quanto mais depressa cresceres. Antes disso:
+
+- constrói algumas [defesas](defences),
+- habitua-te a gastar os teus recursos antes de saíres,
+- entra numa [aliança](alliances).

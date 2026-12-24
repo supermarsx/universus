@@ -20,6 +20,7 @@ Write name and date into the cell when an area is reviewed. A later change of a 
 | ads, assistant (consent) | awaiting | awaiting | awaiting | awaiting | awaiting |
 | refusals | awaiting | awaiting | awaiting | awaiting | awaiting |
 | mail (emails and SMS) | awaiting | awaiting | awaiting | awaiting | awaiting |
+| help pages and player guide (`help.json`, `../../game-guide/text`) | awaiting | awaiting | awaiting | awaiting | awaiting |
 | admin site (`../../app-admin-web/locales`) | awaiting | awaiting | awaiting | awaiting | awaiting |
 
 How to review: read the pages in the running game, not the files. Look for the names of ships, buildings and

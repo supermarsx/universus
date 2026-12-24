@@ -1,0 +1,35 @@
+# Kolonien und Baufelder
+> Wie viele Planeten du haben kannst, wo du dich ansiedelst und wie du einen Planeten aufgibst.
+
+Mehr Planeten sind der beste Weg, um zu wachsen. Jeder hat eigene Minen, eine eigene Warteschlange und eine eigene Werft.
+
+## #number Wie viele
+Die Zahl hängt von <astrophysics> ab. Jede zweite Stufe bringt einen Planeten mehr.
+
+@colonies
+
+## #found Eine Kolonie gründen
+1. Baue ein <colony_ship>.
+2. Such dir in der [Galaxie](/galaxy) eine freie Position und wähle <mission.colonize>.
+3. Lade ein paar Rohstoffe ein. Der neue Planet beginnt leer, und sie werden dort ausgeladen.
+
+Das <colony_ship> wird dabei verbraucht. Andere Schiffe der Flotte kommen zurück. War jemand schneller oder hast du schon so viele Planeten, wie du haben kannst, kommt alles zurück, und du bekommst Bescheid.
+
+## #positions Wo du dich ansiedelst
+Ein Universum hat {galaxies} Galaxien mit je {systems} Systemen und {positions} Positionen in jedem System. Position eins liegt direkt an der Sonne.
+
+@positions
+
+- Die mittleren Positionen haben die meisten Baufelder. Dort gibt es große Planeten.
+- Nahe an der Sonne liefert ein <solar_satellite> am meisten Energie.
+- Weit draußen ist es kalt, und das ist gut für Deuterium.
+
+Die Temperatur in der Tabelle ist die höchste des Planeten. Welchen Wert aus der Spanne du bekommst, bestimmt die Position selbst und nicht der Zeitpunkt, zu dem du kommst. Die [Baufelder](buildings#fields) entscheiden, wie viel du bauen kannst.
+
+## #new Die ersten Tage einer Kolonie
+Eine neue Kolonie braucht dasselbe wie damals dein Heimatplanet: erst Energie, dann Minen. Bring mit der Mission <mission.transport> Metall und Kristall hin, damit sie nicht warten muss. Eine <robotics_factory> lohnt sich bald.
+
+## #name Umbenennen und aufgeben
+Beides geht auf der Seite [<page.overview>](/overview). Ein Name hat bis zu {name_length} Zeichen.
+
+Mit <gameplay.abandon.open> gibst du eine Kolonie endgültig auf, mit allem, was darauf ist. Du brauchst dafür dein Passwort. Bei deinem Heimatplaneten geht das nicht, und auch nicht, solange noch Flotten, Handelsgeschäfte oder Forschung an der Kolonie hängen. Der Platz für eine Kolonie ist sofort wieder frei.

@@ -1,0 +1,50 @@
+# Kämpfe
+> Wie ein Kampf abläuft, Runde für Runde, mit einem Beispiel, und was danach übrig bleibt.
+
+Ein Kampf beginnt, wenn ein Angriff ankommt. Niemand muss online sein, und niemand kann mehr eingreifen. Es zählt, was in diesem Moment da ist. Wenn nichts den Planeten verteidigt, gewinnt der Angreifer sofort.
+
+## #round Eine Runde
+1. Jede Einheit schießt einmal auf einen zufällig gewählten Gegner. Beide Seiten schießen gleichzeitig: Was in einer Runde zerstört wird, hat in ihr also noch geschossen.
+2. Den Schuss fängt zuerst der Schild ab. Was er nicht aufhält, beschädigt die Hülle.
+3. Ein Schuss, der schwächer ist als ein Hundertstel des Schildes, prallt ab. Deshalb richten sehr kleine Schiffe gegen sehr große nichts aus.
+4. Ist eine Hülle schwer beschädigt, kann sie explodieren. Je größer der Schaden, desto wahrscheinlicher ist das.
+5. Danach sind alle Schilde wieder voll. Schäden an der Hülle bleiben bis zum Ende.
+
+Es gibt höchstens {rounds} Runden. Der Kampf endet früher, wenn eine Seite nichts mehr hat. Danach ist alles, was überlebt hat, wieder heil.
+
+## #rapid-fire Schnellfeuer
+Manche Einheiten sind gut gegen andere: Nach einem Treffer dürfen sie vielleicht noch einmal schießen, und noch einmal. Ein <cruiser> hat Schnellfeuer {cruiser_shots}, wenn das Ziel ein <light_fighter> ist. Nach jedem Treffer schießt er mit einer Chance von {cruiser_again} noch einmal. Das ergibt etwa {cruiser_shots} Schüsse pro Runde.
+
+@rapid_fire
+
+## #example Ein Beispiel
+Ein Angreifer schickt zwölf Kreuzer und vier Große Frachter zu einem Planeten mit sechzig Leichten Jägern, zwanzig Raketenwerfern und zehn Leichten Lasern. Beide haben Stufe drei in allen drei Kampftechnologien. So trägt das Spiel diesen Kampf aus:
+
+@battle
+
+Gekämpfte Runden: {example_rounds}. Das bleibt übrig:
+
+@battle_losses
+
+Der Angreifer gewinnt, weil ein <cruiser> Schnellfeuer gegen genau die beiden Einheiten hat, von denen der Verteidiger am meisten besitzt. Auf dem Papier sprachen die Zahlen für den Verteidiger.
+
+Der Zufall spielt mit, deshalb kann derselbe Kampf auch etwas anders ausgehen.
+
+## #loot Beute
+Nur ein Angreifer, der gewinnt, nimmt etwas mit: höchstens {loot} von jedem Rohstoff auf dem Planeten und nie mehr, als die überlebenden Schiffe tragen können. Im Beispiel sind das {example_metal} Metall, {example_crystal} Kristall und {example_deuterium} Deuterium.
+
+Nimm also Frachter mit, und schütze sie, indem du genug Kriegsschiffe mitschickst.
+
+## #debris Trümmer
+Von jedem zerstörten Schiff bleiben {debris} des Metalls und des Kristalls als Trümmerfeld zurück. Verteidigungsanlagen hinterlassen nichts. Im Beispiel schweben {example_debris_metal} Metall und {example_debris_crystal} Kristall im All. Schiffe vom Typ <recycler> sammeln das mit der Mission <mission.harvest> ein; hier braucht es davon {example_recyclers}. Das darf jeder, also sei schnell.
+
+Aus einem sehr großen Trümmerfeld kann ein [Mond](moons) entstehen.
+
+## #draw Unentschieden
+Wenn nach der letzten Runde beide Seiten noch Einheiten haben oder beide gleichzeitig alles verlieren, endet der Kampf unentschieden. Niemand macht Beute, die Trümmer bleiben, und der Angreifer fliegt mit dem Rest nach Hause.
+
+## #simulator Probier es vorher aus
+Der [<page.simulator>](/simulator) trägt einen Kampf ohne Risiko aus, mit den echten Regeln deines Universums. Trag deine Schiffe ein und was deine [Sonden](espionage) gesehen haben, und drücke auf <gameplay.simulator.fight>. Mach das mehrmals: Wenn du nur manchmal gewinnst, hast du nicht genug. Eine Seite kann bis zu {simulator_fleets} Flotten und {simulator_units} Einheiten haben.
+
+## #report Der Bericht
+Alle, die dabei waren, finden einen Bericht unter [<page.reports>](/reports). Du kannst den Kampf dort Runde für Runde noch einmal ablaufen lassen und den Bericht mit deiner Allianz teilen.

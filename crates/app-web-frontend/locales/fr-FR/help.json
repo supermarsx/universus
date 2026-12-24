@@ -1,0 +1,23 @@
+{
+  "page.help": "Aide",
+  "help.lead": "Tout ce qu’il faut pour jouer, chapitre par chapitre. Les chiffres viennent des règles mêmes du jeu.",
+  "help.all": "Tous les chapitres",
+  "help.search": "Chercher dans le guide",
+  "help.guide": "Guide du joueur",
+  "help.search_hint": "Les résultats apparaissent pendant la saisie. Choisissez avec les flèches et Entrée.",
+  "help.loading": "Chargement de la recherche",
+  "help.failed": "Cela n’a pas fonctionné. Vérifiez votre connexion et réessayez.",
+  "help.results": "Résultats\u00a0: {count}",
+  "help.here": "Où vous êtes",
+  "help.copy_link": "Copier le lien",
+  "help.copy_code": "Copier",
+  "help.copied": "Copié.",
+  "help.nothing_found": "Rien n’a été trouvé. Voici les chapitres les plus proches.",
+  "help.sections": "Sur cette page",
+  "help.beside": "Chapitres précédent et suivant",
+  "help.previous": "Précédent",
+  "help.next": "Suivant",
+  "help.setting": "Un réglage de votre univers. Voici la valeur habituelle\u00a0; l’exploitant peut la changer.",
+  "help.about": "Aide\u00a0: {chapter}",
+  "help.to_game": "Vers le jeu"
+}

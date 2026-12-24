@@ -1,0 +1,19 @@
+# Modo de férias
+> Como pôr o teu império em descanso enquanto não podes jogar.
+
+Se não puderes jogar durante alguns dias, vai de [férias](/vacation). Assim, ninguém te pode fazer mal.
+
+## #what O que acontece
+- Ninguém te pode atacar, espiar ou observar com uma falange. As frotas inimigas que já vêm a caminho voltam para trás quando chegam.
+- Os teus planetas não rendem nada nem gastam nada.
+- A construção, a investigação e as ordens do estaleiro param. Quando voltares, continuam com o mesmo tempo por cumprir.
+- Não podes enviar frotas, construir, investigar nem fazer trocas.
+- Os outros veem na galáxia que estás de férias.
+
+## #start Começar
+Abre [<page.vacation>](/vacation) e carrega em <gameplay.vacation.start>. Não é possível enquanto tiveres frotas, mísseis ou entregas a caminho. Espera que terminem ou chama as tuas frotas de volta.
+
+! Duram, pelo menos, {vacation_hours} horas. Não as podes terminar antes, por isso não as uses por uma só noite.
+
+## #end Voltar
+Passado esse tempo, carrega em <gameplay.vacation.end> quando quiseres. As férias nunca começam nem terminam sozinhas.

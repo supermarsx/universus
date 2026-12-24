@@ -1,0 +1,23 @@
+{
+  "page.help": "Ajuda",
+  "help.guide": "Guia do jogador",
+  "help.lead": "Tudo o que precisas para jogar, capítulo a capítulo. Os números vêm das próprias regras do jogo.",
+  "help.all": "Todos os capítulos",
+  "help.search": "Procurar no guia",
+  "help.search_hint": "Os resultados aparecem enquanto escreves. Escolhe com as setas e Enter.",
+  "help.loading": "A carregar a pesquisa",
+  "help.failed": "Não funcionou. Verifica a ligação e tenta de novo.",
+  "help.results": "Resultados: {count}",
+  "help.nothing_found": "Nada foi encontrado. Estes capítulos são os mais próximos.",
+  "help.sections": "Nesta página",
+  "help.here": "Onde estás",
+  "help.beside": "Capítulos anterior e seguinte",
+  "help.previous": "Anterior",
+  "help.next": "Seguinte",
+  "help.copy_link": "Copiar ligação",
+  "help.copy_code": "Copiar",
+  "help.copied": "Copiado.",
+  "help.setting": "Uma definição do teu universo. Este é o valor habitual; o operador pode mudá-lo.",
+  "help.about": "Ajuda: {chapter}",
+  "help.to_game": "Para o jogo"
+}

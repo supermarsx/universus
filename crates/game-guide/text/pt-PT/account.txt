@@ -1,0 +1,32 @@
+# Conta e segurança
+> E-mail, palavra-passe, início de sessão em dois passos, outras formas de iniciar sessão e o que fazer se alguém entrou na tua conta.
+
+## #email Confirma o teu endereço de e-mail
+Depois de criares a conta, enviamos-te uma ligação. Funciona durante {verify_hours} horas; podes pedir uma nova em [<page.account.email>](/account/email). Enquanto não confirmares o endereço, podes jogar, mas não escrever, fazer trocas nem comprar. Ao fim de {verify_days} dias, tens de o confirmar para continuares.
+
+Se mudares de endereço, o antigo recebe uma mensagem. Com a ligação que lá vem, podes anular a mudança durante {undo_days} dias.
+
+## #password Uma boa palavra-passe
+Usa uma que não uses em mais lado nenhum. Mais vale longa do que complicada, e um gestor de palavras-passe lembra-se dela por ti. Se te esqueceres dela, a opção “<page.forgot-password>” na página de início de sessão envia-te uma ligação. Só funciona durante pouco tempo (em horas: {reset_hours}).
+
+## #two-step Início de sessão em dois passos
+Com ele, quem souber a tua palavra-passe continua sem poder entrar.
+
+1. Abre [<page.account.2fa>](/account/2fa), escreve a tua palavra-passe e carrega em <account.two_step.start>.
+2. Lê a imagem com uma aplicação de autenticação no teu telemóvel.
+3. Introduz o código que a aplicação mostra e carrega em <account.two_step.turn_on>.
+4. Guarda os {backup_codes} códigos de reserva num lugar seguro. Cada um funciona uma vez, para o dia em que perderes o telemóvel.
+
+## #providers Iniciar sessão com outro site
+Se o operador o permitir, podes iniciar sessão com uma conta que tenhas noutro sítio. Em [<page.account.security>](/account/security) podes associá-la ou desassociá-la. A última forma de iniciar sessão não pode ser removida.
+
+## #sessions Onde tens sessão iniciada
+A página [<page.account.security>](/account/security) mostra os teus dispositivos. Podes ter sessão iniciada em {sessions} ao mesmo tempo; se iniciares em mais um, a sessão mais antiga termina.
+
+## #stolen Se alguém entrou na tua conta
+1. Muda a tua [palavra-passe](/account/password). Isso termina a sessão em todos os outros dispositivos.
+2. Vê a lista de dispositivos e o teu endereço de e-mail.
+3. Ativa o início de sessão em dois passos.
+4. Revoga o acesso de [assistentes e aplicações](/account/assistants) que não conheças.
+
+! Usa apenas o endereço que conheces e verifica-o antes de introduzires a tua palavra-passe. A equipa nunca te pede a palavra-passe nem um código.

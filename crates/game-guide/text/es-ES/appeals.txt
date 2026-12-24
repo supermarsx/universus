@@ -1,0 +1,22 @@
+# Recursos contra suspensiones
+> Qué hacer si han suspendido tu cuenta y crees que ha sido un error.
+
+## #how Cómo recurrir
+1. Ve a la [página de inicio de sesión](/login) y entra como siempre. Verás por qué está suspendida tu cuenta y hasta cuándo.
+2. En esa misma página, sigue el enlace para presentar un recurso.
+3. Escribe por qué habría que levantar la suspensión, con un máximo de {appeal_length} caracteres, y pulsa <public.appeal.send>.
+
+Solo puedes recurrir cada suspensión una vez, así que tómate tu tiempo.
+
+## #write Qué ayuda
+- Cuenta lo que pasó, en orden, con el día y la hora si los sabes.
+- Explica lo que haya podido parecer raro: un ordenador compartido, un préstamo, un amigo al que ayudaste.
+- Si hiciste algo mal, dilo. Es mejor que inventarse una historia.
+- Nada de insultos ni amenazas. No ayudan.
+
+Un ejemplo: «Mi hermana y yo jugamos en el mismo ordenador. El domingo le envié metal porque la habían atacado. Ya me ha devuelto casi todo. No sabía que teníamos que indicarnos mutuamente en los ajustes, y ya lo hemos hecho».
+
+## #then Qué pasa después
+Lo lee una persona, y no es la misma que te suspendió. Recibes la decisión con su motivo: vuelve a iniciar sesión para verla. Si se acepta tu recurso, puedes jugar al momento y todo está como lo dejaste. Si se rechaza, la suspensión sigue hasta su fin.
+
+Contra un silencio en el chat o una advertencia no hay recurso propio. Si crees que fue un error, escribe al operador.

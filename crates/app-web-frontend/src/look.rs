@@ -490,6 +490,37 @@ mod tests {
         }
     }
 
+    /// The guides follow the device, light or dark (UIX-032).
+    #[test]
+    fn the_light_guides_can_be_read() {
+        let light = include_str!("styles/tokens.css")
+            .split("(prefers-color-scheme: light)")
+            .nth(1)
+            .and_then(|rest| rest.split("color-scheme: light;").nth(1))
+            .and_then(|rest| rest.split('}').next())
+            .unwrap();
+        let tokens = read(light);
+        for text in [
+            "text", "muted", "sun", "ice", "good", "warn", "danger", "on-sun",
+        ] {
+            let grounds: &[&str] = match text {
+                "on-sun" => &["sun", "sun-bright"],
+                _ => &["void", "deck", "surface", "raised", "hover"],
+            };
+            for ground in grounds {
+                let ratio = contrast(
+                    &tokens[&format!("--{text}")],
+                    &tokens[&format!("--{ground}")],
+                );
+                assert!(ratio >= 4.5, "{text} on {ground}: {ratio}");
+            }
+        }
+        for ground in ["void", "surface", "raised"] {
+            let ratio = contrast(&tokens["--line-strong"], &tokens[&format!("--{ground}")]);
+            assert!(ratio >= 3.0, "border on {ground}: {ratio}");
+        }
+    }
+
     #[test]
     fn the_first_theme_is_the_look_of_the_site() {
         let site = include_str!("styles/tokens.css");

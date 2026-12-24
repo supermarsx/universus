@@ -1,0 +1,31 @@
+# Alianças
+> Entrar numa aliança ou fundar uma, cargos e direitos, o tesouro, pactos e guerras.
+
+Uma aliança é um grupo de jogadores que não se atacam e se ajudam uns aos outros. Tem um chat, um tesouro e um lugar na classificação.
+
+## #join Entrar
+Abre [<page.alliance.find>](/alliance/find), vê algumas e carrega em <social.alliance.apply>. Umas palavras simpáticas ajudam. Podes ter {open_applications} candidaturas em aberto ao mesmo tempo. Uma aliança também te pode convidar; o convite aparece na mesma página.
+
+Começas com o cargo <social.rank_name.recruit>.
+
+## #found Fundar a tua
+Fundar uma aliança custa {alliance_cost} de cristal de uma colónia. Precisas de um nome com {alliance_name_min} a {alliance_name_max} caracteres e de uma sigla com {alliance_tag_min} a {alliance_tag_max} letras ou algarismos. A sigla aparece antes do nome dos teus membros. Uma aliança pode ter até {alliance_members} membros.
+
+## #ranks Cargos e direitos
+@alliance_rights
+
+É assim que uma aliança nova começa. O fundador pode mudar o que oficiais, membros e recrutas podem fazer, em [<page.alliance.manage>](/alliance/manage). Ninguém pode agir sobre alguém com um cargo igual ou superior ao seu.
+
+Um fundador que queira sair tem primeiro de entregar a aliança.
+
+## #treasury O tesouro
+Todos podem depositar, em [<page.alliance.treasury>](/alliance/treasury). Para levantar é preciso ter esse direito. São naves que levam os bens, na ida e na volta, e ninguém pode atacar o tesouro. Num dia, cada jogador pode depositar {treasury_in} e levantar {treasury_out}, com todos os recursos somados.
+
+## #diplomacy Pactos e guerras
+- Um **pacto** precisa do sim dos dois lados. Aliados com um pacto não se podem atacar e podem combater juntos. Cada lado pode terminá-lo de imediato.
+- Uma **guerra** é declarada por um dos lados. Conta tudo o que os membros destruírem ao outro lado. Termina com a paz ou ao fim de {war_days} dias, e ganha quem tiver destruído mais.
+
+Encontras ambos em [<page.alliance.diplomacy>](/alliance/diplomacy) e [<page.alliance.wars>](/alliance/wars).
+
+## #good Ser um bom membro
+Diz quando vais estar fora. Pergunta antes de levantar. E lembra-te de que [a ajuda tem limites](fair-play#pushing): uma aliança não existe para alimentar um só jogador.

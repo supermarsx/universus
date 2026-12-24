@@ -183,6 +183,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
     <input type="hidden" name="next" value="@path">
     <ul>@choices</ul>
   </form>
+  <p><a href="/help">{{page.help}}</a></p>
   <p>{{shell.server_time}} <time data-server-clock>@clock UTC</time></p>
   @more@barrier
   <p>Universus &copy; 2026</p>

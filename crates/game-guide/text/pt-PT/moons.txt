@@ -1,0 +1,41 @@
+# Luas, falange e portal de salto
+> Como se consegue uma lua, o que podes construir nela e como a podes perder.
+
+Uma lua não rende nada. Mesmo assim, vale muito: pode vigiar frotas, mover naves num instante e esconder os teus próprios voos. Encontras as tuas em [<page.moons>](/moons).
+
+## #get Como se consegue uma
+Uma lua pode formar-se quando uma grande batalha sobre o teu planeta deixa muitos destroços. Cada {moon_unit} de metal e cristal nos destroços dessa batalha acrescentam um por cento, até {moon_most}. Portanto, uma batalha com {moon_debris_for_most} de destroços ou mais dá a maior probabilidade que existe.
+
+@moon_chance
+
+Os destroços mais antigos no mesmo local não contam. Um planeta tem, no máximo, uma lua, e ela não ocupa nenhum dos teus lugares para colónias.
+
+## #build Construir numa lua
+Uma lua começa com um único campo, por isso começa pela <lunar_base>. Cada nível acrescenta {lunar_base_fields} campos e ocupa um. O nível mais alto é {lunar_base_most}. Os recursos têm de ser levados por naves.
+
+Uma lua também pode ter uma <robotics_factory>, uma <nanite_factory>, um <shipyard>, uma <sensor_phalanx> e um <jump_gate>. Não é possível construir lá mísseis nem satélites solares.
+
+## #phalanx A falange
+Uma <sensor_phalanx> mostra as frotas que voam de e para um planeta próximo, com a missão e as horas, mas não as naves.
+
+@phalanx
+
+- O alcance conta-se para os dois lados, na mesma galáxia. O nível um só vê o seu próprio sistema.
+- Uma observação custa {scan_cost} de deutério, que tem de estar na lua. Depois dela, a falange descansa durante {scan_pause}.
+- Só vê voos entre dois planetas. O que parte de uma lua ou lá aterra fica escondido.
+- O outro jogador não fica a saber.
+
+É por isso que os jogadores cuidadosos fazem partir as suas frotas de luas.
+
+## #gate O portal de salto
+Duas luas tuas que tenham ambas um <jump_gate> podem trocar naves num instante e sem combustível. Os recursos ficam para trás. Depois de um salto, os dois portais descansam durante {gate_pause}.
+
+## #destroy Destruir uma lua
+Uma <deathstar> pode desfazer uma lua, com a missão <mission.destroy>. Primeiro tem de vencer a batalha contra o que defende a lua. Depois faz-se a tentativa. Se falhar, cada <deathstar> pode perder-se.
+
+@moon_destruction
+
+- O voo demora, pelo menos, {destroy_flight}, só ida.
+- Só podes tentar a mesma lua uma vez a cada {destroy_pause}.
+- Com a lua desaparecem os seus edifícios, naves, defesas e recursos. O planeta por baixo não é afetado.
+- As frotas que deviam regressar à lua aterram no planeta.

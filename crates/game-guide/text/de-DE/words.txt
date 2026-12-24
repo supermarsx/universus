@@ -1,0 +1,29 @@
+# Begriffe erklärt
+> Die Wörter des Spiels an einem Ort, von A bis Z.
+
+- **Allianz**: Spieler, die einander helfen und sich nicht gegenseitig angreifen. Siehe [Allianzen](alliances).
+- **Baufeld**: Platz für eine Stufe eines Gebäudes. Siehe [Baufelder](buildings#fields).
+- **Beute**: was ein siegreicher Angreifer mitnimmt.
+- **Bot**: ein Spieler, den der Computer steuert. Er hält sich an dieselben Regeln und hat ein Zeichen hinter seinem Namen.
+- **Dunkle Materie**: die besondere Währung des Shops. Siehe [Dunkle Materie](dark-matter).
+- **Energie**: was Minen zum Arbeiten brauchen. Sie ist eine Bilanz und kann nicht gelagert werden. Siehe [Energie](resources#energy).
+- **Flotte**: Schiffe, die zusammen fliegen.
+- **Frachtraum**: der Platz für Fracht in einem Schiff. Auch der Treibstoff braucht dort Platz.
+- **Gemeinsamer Angriff**: Mehrere Spieler greifen im selben Moment an. Siehe [Gemeinsam kämpfen](joint-attacks).
+- **Geschwindigkeit eines Universums**: wie schnell alles geht. In einem Universum mit Geschwindigkeit zwei verdienen Minen doppelt so viel, und alles dauert halb so lange.
+- **Hülle**: was eine Einheit aushält, bevor sie zerstört wird.
+- **Kolonie**: jeder deiner Planeten nach dem ersten. Siehe [Kolonien](colonies).
+- **Koordinaten**: die Adresse eines Planeten: Galaxie, System, Position.
+- **Phalanx**: ein Gebäude auf einem Mond, das Flotten zeigt. Siehe [Monde](moons#phalanx).
+- **Punkte**: was du gebaut hast, in Rohstoffen gerechnet. Siehe [Punkte](rankings#points).
+- **Schild**: fängt den ersten Schaden ab und ist in jeder Runde wieder voll.
+- **Schnellfeuer**: die Chance, nach einem Treffer noch einmal zu schießen. Siehe [Schnellfeuer](battles#rapid-fire).
+- **Schutz**: die Regel, die starke und schwache Spieler voneinander fernhält. Siehe [Schutz](protection).
+- **Sonde**: ein winziges Schiff, das spioniert.
+- **System**: eine Sonne mit ihren Planeten.
+- **Tiefer Weltraum**: der Ort hinter dem letzten Planeten, zu dem [Expeditionen](expeditions) fliegen.
+- **Token**: ein geheimer Text, der einen [Assistenten](assistants) in dein Spiel lässt.
+- **Trümmerfeld**: Metall und Kristall, die von zerstörten Schiffen übrig sind. Siehe [Trümmer](battles#debris).
+- **Universum**: eine Welt für sich. Nichts gelangt von einem ins andere.
+- **Urlaub**: Dein Reich ruht, und niemand kann ihm etwas tun. Siehe [Urlaub](vacation).
+- **Warteschlange**: Aufträge, die nacheinander ausgeführt werden.

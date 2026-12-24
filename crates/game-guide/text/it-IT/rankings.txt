@@ -1,0 +1,20 @@
+# Classifiche, traguardi e stagioni
+> Come si contano i punti, e che cos’altro si può vincere.
+
+## #points Punti
+Ricevi un punto ogni {per_point} risorse spese per qualcosa che è stato completato: edifici, ricerche, navi e difese. Non importa quale risorsa sia.
+
+Se perdi navi, difese, una luna o un pianeta, perdi i punti che ti avevano dato.
+
+## #rankings La classifica
+La [<page.leaderboard>](/leaderboard) ha quattro tipi di punti: «<social.score.total>», «<social.score.economy>», «<social.score.research>» e «<social.score.military>». C’è un elenco per i giocatori e uno per le alleanze, e ogni universo ha i suoi. «<social.rank.own>» ti porta alla tua riga. A parità di punti, sta più in alto chi li ha raggiunti per primo.
+
+I bot hanno un contrassegno dopo il nome e non entrano in classifica.
+
+## #achievements Traguardi
+La pagina [<page.achievements>](/achievements) mostra che cosa puoi raggiungere, a che punto sei e che cosa ottieni. La maggior parte dà un po’ di [Materia Oscura](dark-matter), e alcuni danno un distintivo. Ognuno si può ottenere una volta sola. Può darsi che ce ne siano di segreti.
+
+Puoi mostrare fino a {shown_badges} distintivi sul tuo profilo.
+
+## #seasons Stagioni
+A volte i gestori annunciano una stagione, con un inizio, una fine e dei premi. Di solito contano i punti che guadagni in quel periodo, quindi anche chi è appena arrivato ha una possibilità. Trovi le stagioni nella pagina della classifica.

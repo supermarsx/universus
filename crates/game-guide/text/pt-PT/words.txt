@@ -1,0 +1,29 @@
+# Palavras explicadas
+> As palavras do jogo num só lugar, de A a Z.
+
+- **Aliança**: jogadores que se ajudam e não se atacam. Vê [Alianças](alliances).
+- **Ataque conjunto**: vários jogadores atacam no mesmo instante. Vê [Combater em conjunto](joint-attacks).
+- **Bot**: um jogador controlado pelo computador. Cumpre as mesmas regras e tem uma marca a seguir ao nome.
+- **Campo**: espaço para um nível de um edifício. Vê [Campos](buildings#fields).
+- **Campo de destroços**: metal e cristal que restam de naves destruídas. Vê [Destroços](battles#debris).
+- **Casco**: o que uma unidade aguenta antes de ser destruída.
+- **Colónia**: cada planeta teu depois do primeiro. Vê [Colónias](colonies).
+- **Coordenadas**: a morada de um planeta: galáxia, sistema, posição.
+- **Energia**: aquilo de que as minas precisam para trabalhar. É um equilíbrio e não pode ser armazenada. Vê [Energia](resources#energy).
+- **Escudo**: recebe os primeiros danos e volta a estar cheio em cada ronda.
+- **Espaço de carga**: o lugar para a carga numa nave. O combustível também ocupa espaço aí.
+- **Espaço profundo**: o lugar para lá do último planeta, para onde vão as [expedições](expeditions).
+- **Falange**: um edifício numa lua que mostra frotas. Vê [Luas](moons#phalanx).
+- **Férias**: o teu império descansa e ninguém lhe pode fazer mal. Vê [Férias](vacation).
+- **Fila**: ordens que são cumpridas umas a seguir às outras.
+- **Fogo rápido**: a hipótese de disparar de novo depois de acertar. Vê [Fogo rápido](battles#rapid-fire).
+- **Frota**: naves que voam juntas.
+- **Matéria Negra**: a moeda especial da loja. Vê [Matéria Negra](dark-matter).
+- **Pontos**: o que construíste, contado em recursos. Vê [Pontos](rankings#points).
+- **Proteção**: a regra que separa os jogadores fortes dos fracos. Vê [Proteção](protection).
+- **Saque**: o que um atacante leva quando vence.
+- **Sistema**: um sol com os seus planetas.
+- **Sonda**: uma nave minúscula que espia.
+- **Token**: um texto secreto que deixa um [assistente](assistants) entrar no teu jogo.
+- **Universo**: um mundo à parte. Nada passa de um para outro.
+- **Velocidade de um universo**: a rapidez com que tudo acontece. Num universo com velocidade dois, as minas rendem o dobro e tudo demora metade do tempo.

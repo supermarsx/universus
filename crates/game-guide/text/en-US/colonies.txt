@@ -1,0 +1,35 @@
+# Colonies and planet fields
+> How many planets you can have, where to settle, and how to give a planet up.
+
+More planets are the best way to grow. Each has its own mines, queue and shipyard.
+
+## #number How many
+The number depends on <astrophysics>. Every second level brings one more planet.
+
+@colonies
+
+## #found Founding a colony
+1. Build a <colony_ship>.
+2. Find a free position in the [galaxy](/galaxy) and choose <mission.colonize>.
+3. Load some resources. The new planet starts empty, and they are unloaded there.
+
+The <colony_ship> is used up. Other ships of the fleet come back. If somebody was faster, or you already have as many planets as you can, everything returns and you are told.
+
+## #positions Where to settle
+A universe has {galaxies} galaxies with {systems} systems each, and {positions} positions in a system. Position one is next to the sun.
+
+@positions
+
+- The middle positions have the most fields. That is where big planets are.
+- Near the sun a <solar_satellite> supplies the most energy.
+- Far out it is cold, which is good for deuterium.
+
+The temperature in the table is the highest of the planet. Which value in the range you get is decided by the position itself, not by when you come. The [fields](buildings#fields) decide how much you can build.
+
+## #new The first days of a colony
+A new colony needs the same as your home planet did: energy, then mines. Bring metal and crystal with <mission.transport>, so it does not have to wait. A <robotics_factory> soon pays off.
+
+## #name Renaming and giving up
+Both are on the page [<page.overview>](/overview). A name has up to {name_length} characters.
+
+With <gameplay.abandon.open> you give a colony up for good, with everything on it. You need your password. It is not possible for your home planet, and not while fleets, trades or research still depend on the colony. The place for a colony is free again at once.

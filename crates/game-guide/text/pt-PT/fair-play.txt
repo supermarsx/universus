@@ -1,0 +1,37 @@
+# Jogo limpo
+> O que é permitido, o que não é, e o que acontece se alguém quebrar as regras.
+
+Atacar, espiar, saquear e mentir sobre os teus planos fazem parte do jogo. As regras abaixo protegem as pessoas que estão por trás dele. Os [termos de utilização](/terms) do teu operador também contam.
+
+## #accounts Uma pessoa, uma conta
+Joga com uma só conta em cada universo e não a partilhes. Se em tua casa mais alguém jogar, indiquem-se uns aos outros em [<page.account.settings>](/account/settings), até {household} pessoas. Assim evita-se um mal-entendido. As regras sobre a ajuda entre jogadores continuam a valer.
+
+## #pushing Nada de alimentar contas
+Uma conta não pode viver para outra. Não é permitido, por exemplo:
+
+- enviar a um jogador mais forte grande parte do que ganhas, vezes sem conta,
+- fazer trocas em que um dos lados recebe sempre muito menos do que devia,
+- perder batalhas de propósito,
+- enviar recursos da mesma forma através de um terceiro jogador ou do tesouro da aliança.
+
+É permitido ajudar alguém depois de um ataque, emprestar algo que é devolvido, apoiar quem está a começar e partilhar recursos numa guerra. Ser alvo de saques nunca é uma infração.
+
+## #programs Nada de programas que jogam por ti
+És tu que jogas no site. Não são permitidos programas, scripts nem extensões que cliquem, enviem ou construam em teu lugar. Os [assistentes](assistants) que ligas com um token são permitidos, porque respeitam limites e ficam assinalados.
+
+## #people Respeito
+Nada de insultos, ameaças ou assédio, nada de conteúdo ilegal, nada de spam, nada de comércio com dinheiro real, nada de te fazeres passar pela equipa. Isto também vale para nomes, textos e imagens. Se vires alguma coisa, [denuncia-a](messages#report).
+
+## #faults Falhas no jogo
+Se encontrares uma, diz ao operador. Não a uses nem a contes a outros.
+
+## #consequences O que acontece
+Verificações automáticas procuram contas partilhadas, contas que alimentam outras e programas. Não dizemos ao pormenor como funcionam, senão deixavam de funcionar. O que elas encontram é visto por pessoas: uma nota ou um sinal, por si só, não castiga ninguém. Só em casos raros, quando é claro sem qualquer dúvida que foi um programa a jogar, uma conta pode ser banida automaticamente, por tempo limitado. Também esse banimento admite [recurso](appeals), e quem decide é uma pessoa.
+
+O que pode acontecer, conforme a gravidade:
+
+- **Um aviso.** Encontra-lo nas tuas mensagens. Pode pedir-te que mudes um nome ou um texto.
+- **Um silenciamento.** Podes ler o chat, mas não escrever, durante algum tempo ou para sempre.
+- **Um banimento.** Não podes entrar no jogo, durante algum tempo ou para sempre. Ficas a saber o motivo e quando termina. Entretanto, os teus planetas ficam protegidos e não rendem nada.
+
+Se achas que foi um erro, vê [Recursos de banimentos](appeals).

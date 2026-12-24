@@ -1,0 +1,31 @@
+# Alleanze
+> Entrare in un’alleanza o fondarne una, gradi e diritti, tesoreria, patti e guerre.
+
+Un’alleanza è un gruppo di giocatori che non si attaccano tra loro e si aiutano. Ha una chat, una tesoreria e un posto in classifica.
+
+## #join Entrare in un’alleanza
+Apri [<page.alliance.find>](/alliance/find), guardane qualcuna e premi «<social.alliance.apply>». Due parole gentili aiutano. Puoi avere {open_applications} candidature aperte contemporaneamente. Anche un’alleanza può invitarti; l’invito compare nella stessa pagina.
+
+Inizi con il grado «<social.rank_name.recruit>».
+
+## #found Fondarne una
+Fondare un’alleanza costa {alliance_cost} di cristallo, tutto da una sola colonia. Ti servono un nome da {alliance_name_min} a {alliance_name_max} caratteri e una sigla da {alliance_tag_min} a {alliance_tag_max} lettere o cifre. La sigla compare davanti ai nomi dei membri. Un’alleanza può avere fino a {alliance_members} membri.
+
+## #ranks Gradi e diritti
+@alliance_rights
+
+Una nuova alleanza comincia così. In [<page.alliance.manage>](/alliance/manage) il fondatore può cambiare che cosa possono fare ufficiali, membri e reclute. Nessuno può intervenire su chi ha un grado uguale o superiore al suo.
+
+Un fondatore che vuole andarsene deve prima cedere l’alleanza a qualcun altro.
+
+## #treasury La tesoreria
+Tutti possono versare, in [<page.alliance.treasury>](/alliance/treasury). Per prelevare serve il diritto. Le merci viaggiano sulle navi in entrambe le direzioni, e nessuno può attaccare la tesoreria. In un giorno un giocatore può versare fino a {treasury_in} e prelevare fino a {treasury_out}, contando insieme tutte le risorse.
+
+## #diplomacy Patti e guerre
+- Per un **patto** serve il sì di entrambe le parti. Gli alleati con un patto non possono attaccarsi tra loro e possono combattere insieme. Ogni parte può scioglierlo subito.
+- Una **guerra** la dichiara una sola parte. Si conta ciò che i membri distruggono all’altra parte. Finisce con la pace o dopo {war_days} giorni, e vince chi ha distrutto di più.
+
+Trovi entrambi in [<page.alliance.diplomacy>](/alliance/diplomacy) e [<page.alliance.wars>](/alliance/wars).
+
+## #good Essere un buon membro
+Avvisa quando non ci sei. Chiedi prima di prelevare. E ricorda che [l’aiuto ha dei limiti](fair-play#pushing): un’alleanza non esiste per far crescere un solo giocatore.

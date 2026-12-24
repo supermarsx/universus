@@ -75,3 +75,50 @@
   font-family: Archivo, "Segoe UI", system-ui, sans-serif;
   font-size: 100%;
 }
+
+/* Guides are read for long, so they follow the device: paper by day. The
+   test `the_light_guides_can_be_read` checks the contrast. */
+@media screen and (prefers-color-scheme: light) {
+  body:has(.guide) {
+    color-scheme: light;
+    --void: #f6f4f1;
+    --deck: #ffffff;
+    --surface: #ffffff;
+    --raised: #ebe8ee;
+    --hover: #dfdbe5;
+    --line: #d8d4de;
+    --line-strong: #6e6a88;
+    --shade: #1d1a2666;
+    --text: #1d1a26;
+    --muted: #5c5770;
+    --sun: #87491a;
+    --sun-bright: #6b3710;
+    --on-sun: #ffffff;
+    --ice: #3a43a3;
+    --limb: #87491a66;
+    --glow: #87491a1f;
+    --star: #f6f4f100;
+    --tint: #3a43a30d;
+    --lit: none;
+    --edge: #3a43a33d;
+    --more: #3a43a338;
+    --good: #1c6b43;
+    --warn: #7a5200;
+    --danger: #a92c22;
+  }
+}
+@media print {
+  body:has(.guide) {
+    color-scheme: light;
+    --void: #ffffff;
+    --surface: #ffffff;
+    --raised: #ffffff;
+    --tint: #ffffff;
+    --text: #000000;
+    --muted: #000000;
+    --ice: #000000;
+    --sun: #000000;
+    --line: #808080;
+    --edge: #808080;
+  }
+}

@@ -1,0 +1,40 @@
+# Rohstoffe, Energie und Lager
+> Was Minen verdienen, wie viel Energie sie brauchen und wann ein Lager voll ist.
+
+Es gibt drei Rohstoffe: Metall, Kristall und Deuterium. Aus Metall wird fast alles gebaut, Kristall ist für Technik da, und Deuterium ist Treibstoff und wird für Forschung gebraucht. Als Faustregel ist ein Deuterium so viel wert wie zwei Kristall oder drei Metall. Auf dem [Markt](market) gilt dasselbe Verhältnis.
+
+## #production Was Minen verdienen
+Jeder Planet verdient von selbst {base_metal} Metall und {base_crystal} Kristall pro Stunde. Was die Minen fördern, kommt dazu. Jede Stufe bringt mehr als die vorige und kostet auch mehr.
+
+@mines
+
+Die Tabelle gilt für ein Universum mit normaler Geschwindigkeit und einen Planeten, dessen höchste Temperatur {plan_temperature} °C beträgt. Für die Metall- und die Kristallmine spielt die Temperatur keine Rolle, für den <deuterium_synthesizer> schon: Je kälter der Planet, desto mehr liefert er.
+
+Offiziere und Booster aus dem [Shop](dark-matter) können die Produktion steigern. Die Seite [<page.overview>](/overview) zeigt, was du wirklich verdienst, alles eingerechnet.
+
+## #energy Energie
+Energie wird nicht gelagert. Sie ist eine Bilanz: Deine Kraftwerke liefern sie, deine Minen verbrauchen sie. Jeder Planet hat seine eigene.
+
+@energy
+
+- Ein <solar_plant> ist billig und braucht nichts. Es reicht für lange Zeit.
+- Ein <fusion_reactor> verbrennt Deuterium. In der Tabelle läuft er mit <energy_technology> auf Stufe drei; mit mehr Stufen wird er stärker. Ist das Deuterium aufgebraucht, bleibt er stehen.
+- Ein <solar_satellite> liefert umso mehr, je näher der Planet an seiner Sonne ist. Siehe [Kolonien](colonies#positions). Er ist billig, zählt aber als Schiff: Ein Angreifer kann ihn abschießen, und er hinterlässt Trümmer.
+
+## #shortage Zu wenig Energie
+Brauchen deine Minen mehr Energie, als da ist, werden alle im gleichen Verhältnis langsamer. Mit der Hälfte der Energie, die sie brauchen, verdienen sie die Hälfte. Was der Planet von selbst verdient, ändert sich nicht. Mehr Energie als nötig bringt nichts extra.
+
+Sieh dir deshalb die Energie an, bevor du eine Mine ausbaust, denn die nächste Stufe braucht mehr. Fehlt dir schon welche, hilft das:
+
+- Baue das <solar_plant> aus. Am Anfang des Spiels ist das fast immer richtig.
+- Baue einen <solar_satellite> oder mehrere, am besten auf einem warmen Planeten.
+- Baue einen <fusion_reactor> oder eine weitere Stufe davon, wenn du Deuterium übrig hast.
+
+## #storage Lager
+Ohne Lagergebäude hat ein Planet Platz für {room_without_storage} von jedem Rohstoff. Ist ein Lager voll, steht diese Mine still. Was eine Flotte liefert, bleibt immer erhalten, auch über der Grenze, aber es wird nichts mehr produziert, bis wieder Platz ist.
+
+@storage
+
+Eine gute Größe fasst, was du verdienst, während du schläfst. Größere brauchst du nur, wenn du für etwas Teures sparst.
+
+! Ein Lager schützt nichts. Wer dich besiegt, nimmt bis zu {loot} von dem mit, was auf dem Planeten liegt, egal, wo es gelagert ist.

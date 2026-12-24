@@ -1,0 +1,28 @@
+# Dunkle Materie und der Shop
+> Was du für die besondere Währung bekommst und wie du sie verdienst, ohne zu bezahlen.
+
+Dunkle Materie ist eine Währung neben den Rohstoffen. Sie gehört zu deinem Konto und nicht zu einem Planeten, und niemand kann sie stehlen.
+
+## #get So bekommst du sie
+- Du beginnst mit {start_dark_matter}.
+- Für [Erfolge](rankings#achievements) und in Saisons bekommst du welche.
+- [Expeditionen](expeditions) finden welche.
+- Wo der Betreiber es anbietet, kannst du sie für Geld kaufen. Du musst es nie.
+
+## #use Was du dafür bekommst
+Die Preise stehen im [<page.shop>](/shop). Der Betreiber kann sie ändern.
+
+- **<commerce.category.booster>** machen etwas für eine Weile schneller oder stärker.
+- **<commerce.category.officer>** helfen dir einige Tage lang: mehr Aufträge in der Warteschlange, mehr Flotten, mehr Energie, mehr Ertrag aus den Minen oder schnellere Forschung.
+- **<commerce.category.resource_pack>** bringen Rohstoffe zu einer Kolonie, jede Sorte einmal am Tag.
+- **<commerce.tab.cosmetics>** ändert, wie etwas aussieht, aber nie, wie stark es ist.
+
+Kaufst du etwas noch einmal, während es läuft, hält es länger. Zwei Booster derselben Art addieren sich nicht: Der stärkere zählt.
+
+## #gifts Geschenke und Codes
+Booster und Offiziere kannst du einem anderen Spieler schenken. Wird das Geschenk nicht angenommen, bekommst du deine Dunkle Materie zurück. Codes gibst du im [<page.matrix-shop>](/matrix-shop) ein. Dort findest du auch deine Sammlung und die Matrix. Die Matrix ist eine Leiter, auf der du beim Spielen aufsteigst und die dir Kosmetik bringt.
+
+## #history Wo sie geblieben ist
+Im Shop gibt es eine Liste mit jeder Änderung deines Guthabens. Ist etwas, das du bezahlt hast, nicht angekommen, sieh zuerst dort nach und schreib dann dem Betreiber.
+
+! Kaufe niemals Dunkle Materie, Rohstoffe oder Konten für echtes Geld von anderen Spielern. Das verstößt gegen die [Regeln](fair-play) und ist oft Betrug.

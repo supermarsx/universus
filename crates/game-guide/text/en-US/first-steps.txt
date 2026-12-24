@@ -1,0 +1,42 @@
+# First steps
+> Your first day: what to build, in which order, and what to do before you leave.
+
+You rule one planet and want more. Mines bring resources. Resources become buildings, research and ships. Ships carry goods, find things, fight and settle new worlds. The game goes on while you are away, so a few minutes a day are enough.
+
+## #start What you begin with
+Your home planet has {start_metal} metal, {start_crystal} crystal and no deuterium. Even without mines it earns {base_metal} metal and {base_crystal} crystal an hour. Your account also starts with {start_dark_matter} [Dark Matter](dark-matter).
+
+You are [protected](protection) from much stronger players at first. Use that time to build, not to save.
+
+## #screen Finding your way
+- [<page.overview>](/overview) shows what is under way and who is coming.
+- [<page.buildings>](/buildings), [<page.research>](/research) and [<page.shipyard>](/shipyard) are where you spend resources.
+- [<page.fleet>](/fleet) sends ships, and [<page.galaxy>](/galaxy) shows your neighbors.
+- Your resources stand at the top of every page, with what you earn an hour.
+
+If you own several colonies, choose the one you want to see at the top as well.
+
+## #first-day A plan for the first day
+This order was played through with the rules of the game at normal speed. Each step begins as soon as it can be paid. Your times will be a little later, because you will not watch every minute.
+
+@first_day
+
+Three ideas are behind it:
+
+- **Energy keeps up.** Mines without energy work slowly. As soon as it runs short, build the next level of the <solar_plant>.
+- **Metal before crystal.** Almost everything at the start costs more metal than crystal.
+- **Deuterium in time.** You begin with none, and the laboratory, the <robotics_factory> and every flight need it.
+
+! An order that waits is paid when its turn comes. If you cannot pay for it then, it leaves the list. Before a long break, only queue what you will be able to afford.
+
+## #leave Before you leave
+1. Put the longest order last, so that something is always being built.
+2. Look at the storages. A full one earns nothing more.
+3. Spend what you can. What is not there cannot be stolen.
+4. Later, when you have ships: send them on a flight that lasts until you are back.
+
+## #next What comes next
+- A <robotics_factory>, <combustion_drive>, a <shipyard>, and then a <small_cargo> or two to move goods. Save deuterium for it.
+- <espionage_technology> and an <espionage_probe>, to look before you fly. See [Espionage](espionage).
+- <astrophysics>, for [expeditions](expeditions) and a second planet. See [Colonies](colonies).
+- An [alliance](alliances). Players who help each other grow faster and are attacked less.

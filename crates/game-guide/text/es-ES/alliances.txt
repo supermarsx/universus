@@ -1,0 +1,31 @@
+# Alianzas
+> Unirse a una alianza o fundar una, los rangos y sus derechos, el tesoro, los pactos y las guerras.
+
+Una alianza es un grupo de jugadores que no se atacan entre sí y se ayudan. Tiene un chat, un tesoro y un puesto en la clasificación.
+
+## #join Entrar en una
+Abre [<page.alliance.find>](/alliance/find), mira unas cuantas y pulsa <social.alliance.apply>. Unas palabras amables ayudan. Puedes tener {open_applications} solicitudes abiertas a la vez. Una alianza también puede invitarte; la invitación aparece en la misma página.
+
+Empiezas con el rango de <social.rank_name.recruit>.
+
+## #found Fundar la tuya
+Fundar una alianza cuesta {alliance_cost} de cristal de una sola colonia. Necesitas un nombre de {alliance_name_min} a {alliance_name_max} caracteres y una sigla de {alliance_tag_min} a {alliance_tag_max} letras o cifras. La sigla aparece delante del nombre de tus miembros. Una alianza puede tener hasta {alliance_members} miembros.
+
+## #ranks Rangos y derechos
+@alliance_rights
+
+Así empieza una alianza nueva. El fundador puede cambiar lo que pueden hacer oficiales, miembros y reclutas en [<page.alliance.manage>](/alliance/manage). Nadie puede hacer nada contra alguien de su mismo rango o de uno superior.
+
+Si el fundador quiere irse, primero tiene que traspasar la alianza.
+
+## #treasury El tesoro
+Cualquier miembro puede ingresar recursos en [<page.alliance.treasury>](/alliance/treasury). Para retirarlos hace falta tener ese derecho. Las naves llevan los recursos en los dos sentidos, y nadie puede atacar el tesoro. En un día, cada jugador puede ingresar {treasury_in} y retirar {treasury_out}, sumando todos los recursos.
+
+## #diplomacy Pactos y guerras
+- Un **pacto** necesita el sí de las dos partes. Los aliados con un pacto no pueden atacarse y pueden luchar juntos. Cualquiera de las dos partes puede ponerle fin al momento.
+- Una **guerra** la declara una de las partes. Se cuenta lo que los miembros destruyen del otro bando. Termina con la paz o pasados {war_days} días, y gana quien haya destruido más.
+
+Encontrarás ambas cosas en [<page.alliance.diplomacy>](/alliance/diplomacy) y [<page.alliance.wars>](/alliance/wars).
+
+## #good Cómo ser un buen miembro
+Avisa cuando vayas a estar fuera. Pregunta antes de coger algo. Y recuerda que [la ayuda tiene límites](fair-play#pushing): una alianza no está para alimentar a un solo jugador.

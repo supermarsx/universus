@@ -4,6 +4,7 @@
 !Cargo.lock
 !crates
 !assets
+!docs
 !database/scripts
 !database/sql/steps
 

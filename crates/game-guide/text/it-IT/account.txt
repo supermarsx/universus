@@ -1,0 +1,32 @@
+# Account e sicurezza
+> E-mail, password, accesso in due passaggi, altri modi per accedere e che cosa fare se qualcuno è entrato nel tuo account.
+
+## #email Conferma il tuo indirizzo e-mail
+Dopo la registrazione ti inviamo un link. Vale per {verify_hours} ore; puoi chiederne uno nuovo in [<page.account.email>](/account/email). Finché non confermi l’indirizzo puoi giocare, ma non scrivere, commerciare o acquistare. Dopo {verify_days} giorni devi confermarlo per poter continuare.
+
+Se cambi indirizzo, quello vecchio riceve un messaggio. Con il link che contiene puoi annullare la modifica per {undo_days} giorni.
+
+## #password Una buona password
+Usane una che non usi da nessun’altra parte. Meglio lunga che complicata: un gestore di password la ricorda al posto tuo. Se la dimentichi, «<page.forgot-password>» nella pagina di accesso ti invia un link. Vale solo per poco tempo (in ore: {reset_hours}).
+
+## #two-step Accesso in due passaggi
+Se lo attivi, anche chi conosce la tua password non riesce a entrare.
+
+1. Apri [<page.account.2fa>](/account/2fa), inserisci la password e premi «<account.two_step.start>».
+2. Inquadra l’immagine con un’app di autenticazione sul telefono.
+3. Inserisci il codice che mostra l’app e premi «<account.two_step.turn_on>».
+4. Conserva i {backup_codes} codici di riserva in un posto sicuro. Ognuno funziona una volta sola: ti serviranno il giorno in cui perdi il telefono.
+
+## #providers Accedere con un altro sito
+Se il gestore lo prevede, puoi accedere con un account che hai altrove. In [<page.account.security>](/account/security) lo colleghi o lo scolleghi. L’ultimo modo che ti resta per accedere non si può rimuovere.
+
+## #sessions Dove hai effettuato l’accesso
+[<page.account.security>](/account/security) elenca i tuoi dispositivi. Puoi avere {sessions} accessi aperti contemporaneamente; con uno in più si chiude il più vecchio.
+
+## #stolen Se qualcuno è entrato
+1. Cambia la [password](/account/password). Così tutti gli altri dispositivi vengono disconnessi.
+2. Controlla l’elenco dei dispositivi e il tuo indirizzo e-mail.
+3. Attiva l’accesso in due passaggi.
+4. Revoca [assistenti e app](/account/assistants) che non conosci.
+
+! Usa solo l’indirizzo del sito che conosci e controllalo prima di inserire la password. Lo staff non ti chiede mai la password o un codice.

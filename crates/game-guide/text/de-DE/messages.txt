@@ -1,0 +1,30 @@
+# Nachrichten, Chat und Blockieren
+> Anderen schreiben, die Kanäle im Chat und was du tust, wenn jemand unangenehm wird.
+
+Lesen kannst du von Anfang an alles. Zum Schreiben brauchst du eine [bestätigte E-Mail-Adresse](account#email).
+
+## #messages Nachrichten
+Auf der Seite [<page.messages>](/messages) schreibst du einem einzelnen Spieler. Eine Nachricht kann {message_length} Zeichen haben, und du kannst {messages_per_minute} in einer Minute senden. Löschst du eine Nachricht, ist sie für dich weg, aber nicht für den anderen Spieler.
+
+## #chat Chat
+Der [<page.chat>](/chat) hat mehrere Kanäle:
+
+- <social.chat.channel_global>, <social.chat.channel_trade> und <social.chat.channel_help> sind Kanäle, die alle Spieler deines Universums lesen können. Eine Zeile hat bis zu {chat_length} Zeichen.
+- <social.chat.channel_alliance> ist nur für deine Allianz da, mit bis zu {chat_alliance_length} Zeichen.
+
+Zwischen zwei Zeilen wartest du einen Moment: {chat_pause} Sekunden im Kanal <social.chat.channel_global>, {chat_long_pause} in den Kanälen <social.chat.channel_trade> und <social.chat.channel_help>. Manche Wörter werden nicht angenommen.
+
+## #block Blockieren
+Mit <social.block.open> siehst du nicht mehr, was ein Spieler schreibt. Du wählst, ob das für den Chat, für Nachrichten oder für beides gilt. Der Spieler erfährt es nicht. Blockierst du beides, gibt es zwischen euch auch keinen Handel, keine Geschenke und keine Einladungen mehr. Angriffe verhindert das Blockieren nicht, und Rundschreiben deiner Allianz erreichen dich weiterhin. Du kannst bis zu {blocked_players} Spieler blockieren.
+
+## #report Melden
+Mit <social.report.open> schickst du eine Nachricht, eine Zeile aus dem Chat, einen Namen oder den Text einer Allianz an die Moderatoren. Wähle einen Grund und schreib etwas dazu, wenn es hilft.
+
+- Der andere Spieler erfährt nicht, von wem die Meldung kommt.
+- Moderatoren können deine privaten Nachrichten nicht lesen. Sie sehen nur, was gemeldet wurde, mit bis zu {report_messages} früheren Nachrichten aus derselben Unterhaltung.
+- Du bekommst Bescheid, wenn entschieden wurde.
+
+Melde, was gegen die [Regeln](fair-play) verstößt, und nicht, was nur nervt. Angegriffen zu werden gehört zum Spiel.
+
+## #safe Bleib sicher
+Verrate niemandem dein Passwort oder einen Code, auch niemandem, der behauptet, zum Team zu gehören. Das Team fragt nie danach. Gib Fremden nicht deinen echten Namen, deine Adresse oder deine Telefonnummer.

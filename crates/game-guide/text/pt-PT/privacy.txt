@@ -1,0 +1,26 @@
+# Os teus dados
+> Obter uma cópia, retificar, limitar e apagar os teus dados, e durante quanto tempo são guardados.
+
+Está tudo na página [<page.account.privacy>](/account/privacy). A página também indica que dados o jogo guarda, porquê e durante quanto tempo. Essa lista vem do próprio programa, por isso está completa para o teu universo.
+
+## #copy Uma cópia dos teus dados
+Carrega em <account.privacy.export_do>. Juntamos num ficheiro tudo o que temos sobre ti. Quando estiver pronto, podes transferi-lo durante {export_days} dias. Por segurança, cada ligação só funciona durante {export_minutes} minutos, e confirmas que és tu.
+
+## #correct Retificar
+Se alguma coisa estiver errada, diz-nos em <account.privacy.correct>. Alguém da equipa verifica primeiro a alteração e indica o motivo se ela for recusada.
+
+## #restrict Limitar
+Com <account.privacy.restrict_do> conservamos os teus dados, mas deixamos de os usar. Não podes jogar enquanto não levantares a limitação, o que podes fazer na mesma página.
+
+## #erase Apagar a tua conta
+Com <account.privacy.erase_do>, a tua conta e o que lhe pertence são apagados para sempre.
+
+- Primeiro há um tempo de espera de {erasure_days} dias. Até terminar, podes mudar de ideias na mesma página.
+- Depois a equipa aprova o pedido e os dados são apagados.
+- As mensagens que enviaste ficam com quem as recebeu, como sendo de um jogador apagado.
+- Algumas coisas têm de ser conservadas durante mais tempo por lei, como os registos de pagamentos. A página diz quais.
+
+! Se só precisas de uma pausa, bastam as férias. Uma conta apagada não pode ser recuperada.
+
+## #choices O que podes escolher
+Na mesma página decides sobre as estatísticas, a publicidade de outras empresas e as mensagens que te podemos enviar. O jogo é igual, seja qual for a tua escolha.

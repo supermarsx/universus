@@ -1,0 +1,28 @@
+# Vaisseaux
+> Tous les vaisseaux avec leur prix, leur force, leur espace de fret, leur vitesse et leur rôle.
+
+Les vaisseaux se construisent sur la page [<page.shipyard>](/shipyard). Vous en commandez un certain nombre, vous les payez tous d’un coup et vous les recevez l’un après l’autre. Si vous arrêtez l’ordre, ceux qui ne sont pas terminés vous sont remboursés.
+
+## #list À quoi ils servent
+@ships
+
+## #costs Ce qu’ils coûtent
+@ship_costs
+
+Un ordre peut compter jusqu’à {units_per_order} unités, et jusqu’à {waiting_unit_orders} ordres peuvent attendre au même endroit.
+
+## #strength Leur force
+Voici les valeurs sans recherche. Chaque niveau de <weapons_technology>, de <shielding_technology> et de <armour_technology> ajoute {tech_bonus} % aux armes, aux boucliers et à la coque. Le tableau comprend aussi les [défenses](defences), pour que vous puissiez comparer. Le chapitre [Batailles](battles) explique comment ces valeurs agissent ensemble.
+
+@strength
+
+## #engines Leur vitesse
+@engines
+
+Chaque niveau de la bonne propulsion rend le vaisseau plus rapide : {combustion_bonus} par niveau du <combustion_drive>, {impulse_bonus} pour le <impulse_drive> et {hyperspace_bonus} pour la <hyperspace_drive>. Certains vaisseaux passent d’eux-mêmes à un meilleur moteur dès que votre recherche atteint le niveau indiqué dans le tableau. Ils consomment alors plus de carburant. La durée d’un vol est expliquée dans [Flottes et missions](fleets#time).
+
+## #choose Lesquels construire d’abord
+- Pour transporter : <small_cargo>, puis <large_cargo>, qui transporte cinq fois plus et consomme moins de carburant pour la même cargaison.
+- Pour regarder : <espionage_probe>.
+- Pour récolter des débris : <recycler>. Aucun autre vaisseau n’en est capable.
+- Pour combattre tôt : <light_fighter>, en nombre. Puis <cruiser>, qui est fait pour les abattre.

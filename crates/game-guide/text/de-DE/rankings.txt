@@ -1,0 +1,20 @@
+# Rangliste, Erfolge und Saisons
+> Wie Punkte gezählt werden und was es sonst noch zu gewinnen gibt.
+
+## #points Punkte
+Du bekommst einen Punkt für je {per_point} Rohstoffe, die du für etwas ausgibst, das fertig ist: Gebäude, Forschung, Schiffe und Verteidigungsanlagen. Welcher Rohstoff es ist, spielt keine Rolle.
+
+Verlierst du Schiffe, Verteidigungsanlagen, einen Mond oder einen Planeten, verlierst du auch die Punkte dafür.
+
+## #rankings Die Rangliste
+Die [<page.leaderboard>](/leaderboard) kennt vier Arten von Punkten: <social.score.total>, <social.score.economy>, <social.score.research> und <social.score.military>. Es gibt eine Liste für Spieler und eine für Allianzen, und jedes Universum hat seine eigene. <social.rank.own> bringt dich zu deiner Zeile. Haben zwei gleich viele Punkte, steht weiter oben, wer sie zuerst erreicht hat.
+
+Bots haben ein Zeichen hinter ihrem Namen und bekommen keinen Platz.
+
+## #achievements Erfolge
+Die Seite [<page.achievements>](/achievements) zeigt, was du erreichen kannst, wie weit du bist und was du dafür bekommst. Für die meisten gibt es etwas [Dunkle Materie](dark-matter), für manche ein Abzeichen. Jeden Erfolg gibt es nur einmal. Vielleicht sind auch geheime dabei.
+
+Auf deinem Profil kannst du bis zu {shown_badges} Abzeichen zeigen.
+
+## #seasons Saisons
+Manchmal kündigen die Betreiber eine Saison an, mit einem Anfang, einem Ende und Belohnungen. Meistens zählen die Punkte, die du in dieser Zeit dazugewinnst, damit auch Neulinge eine Chance haben. Du findest Saisons auf der Seite der Rangliste.

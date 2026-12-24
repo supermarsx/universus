@@ -1,0 +1,23 @@
+# Protezione dei nuovi giocatori
+> Quando i giocatori forti non possono attaccare quelli deboli, e quando finisce.
+
+## #rule La regola
+Due giocatori non possono attaccarsi se sono vere entrambe queste cose:
+
+- uno dei due ha meno di {protected_below} punti, e
+- l’altro ha più di {protected_factor} volte i suoi punti.
+
+Vale in entrambe le direzioni: il giocatore forte non può attaccare quello debole, e quello debole non può attaccare quello forte.
+
+## #example Un esempio
+Hai pochi punti. Un giocatore che ne ha un po’ di più può attaccarti, uno che ne ha molti di più no. Man mano che cresci, i giocatori troppo forti per te diminuiscono. Quando entrambi superate {protected_below} punti, non c’è più nessuna protezione.
+
+## #covers Che cosa copre
+Attacchi, attacchi congiunti, spionaggio, missili e distruzione di lune. Trasporti, scambi e messaggi funzionano sempre.
+
+## #end Prepararsi alla fine
+I punti vengono da ciò che [spendi](rankings#points), quindi più in fretta cresci, prima finisce la protezione. Prima che succeda:
+
+- costruisci qualche [difesa](defences),
+- abituati a spendere le risorse prima di andartene,
+- entra in un’[alleanza](alliances).

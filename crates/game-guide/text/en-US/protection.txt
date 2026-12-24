@@ -1,0 +1,23 @@
+# Protection for new players
+> When strong players cannot attack weak ones, and when that ends.
+
+## #rule The rule
+Two players cannot attack each other if both of these are true:
+
+- one of them has fewer than {protected_below} points, and
+- the other has more than {protected_factor} times as many points.
+
+It works both ways: the strong player cannot attack the weak one, and the weak one cannot attack the strong one.
+
+## #example An example
+You have few points. A player with a little more can attack you, one with far more cannot. As you grow, fewer players are too strong for you. When both of you are above {protected_below} points, there is no protection any more.
+
+## #covers What it covers
+Attacks, joint attacks, espionage, missiles and the destruction of moons. Transports, trades and messages always work.
+
+## #end Getting ready for the end
+Points come from what you [spend](rankings#points), so protection ends sooner the faster you grow. Before it does:
+
+- build some [defenses](defences),
+- get used to spending your resources before you leave,
+- join an [alliance](alliances).

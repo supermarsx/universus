@@ -1,0 +1,19 @@
+# Modalità vacanza
+> Come mettere a riposo il tuo impero quando non puoi giocare.
+
+Se per qualche giorno non puoi giocare, vai in [vacanza](/vacation). Così nessuno può farti del male.
+
+## #what Che cosa succede
+- Nessuno può attaccarti, spiarti o scansionarti. Le flotte già in viaggio verso di te tornano indietro quando arrivano.
+- I tuoi pianeti non guadagnano e non consumano nulla.
+- Gli ordini di costruzione, ricerca e cantiere si fermano. Al tuo ritorno riprendono con lo stesso tempo rimanente.
+- Non puoi inviare flotte, costruire, fare ricerca o commerciare.
+- Gli altri vedono nella galassia che sei in vacanza.
+
+## #start Iniziare
+Apri [<page.vacation>](/vacation) e premi «<gameplay.vacation.start>». Non puoi farlo finché hai flotte, missili o consegne in viaggio. Aspetta che arrivino o richiama le tue flotte.
+
+! Dura almeno {vacation_hours} ore. Non puoi terminarla prima, quindi non usarla per una sola notte.
+
+## #end Tornare
+Passato quel tempo, premi «<gameplay.vacation.end>» quando vuoi. La vacanza non inizia e non finisce mai da sola.

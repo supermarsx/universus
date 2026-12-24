@@ -1,0 +1,29 @@
+# Fighting together
+> Joint attacks, holding ships at an ally's planet, and the alliance depot.
+
+Members of one alliance, and of alliances with a [pact](alliances#diplomacy), can fight side by side.
+
+## #attack A joint attack
+1. One player sends an ordinary attack.
+2. On the page [<page.fleet>](/fleet) this player presses <gameplay.joint.open> at that flight, and then invites others by name.
+3. The others see the invitation on the same page, choose <gameplay.joint.join>, and send their fleet.
+4. All fleets arrive at the same moment and fight as one.
+
+Things to know:
+
+- Up to {joint_players} players can take part, each with one fleet.
+- The page tells you when you have to leave at the latest.
+- A slower fleet makes the others wait, but by no more than {joint_delay} of the time that is left. If it needs longer, it cannot join.
+- The loot is shared by free space in the holds.
+- Everybody gets the same report.
+- You can call your own fleet back. The others fly on.
+
+A <mission.destroy> flight cannot be a joint attack.
+
+## #hold Defending an ally
+Choose the mission <mission.acs_defend> and the planet or moon of your ally. Your ships stay there for as long as you say, up to {hold_hours} hours, and fight if somebody attacks. What is lost is lost to you, not to your ally. Up to {holding_fleets} such fleets fit at one place.
+
+You can call them back at any time. Staying costs some deuterium.
+
+## #depot The alliance depot
+An <alliance_depot> gives deuterium to allied ships, so that they can stay longer: {depot_supply} an hour for each level. The owner of the planet decides, under [<page.alliance.depot>](/alliance/depot), and pays from the planet's stock.

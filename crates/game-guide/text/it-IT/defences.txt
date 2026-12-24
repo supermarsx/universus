@@ -1,0 +1,34 @@
+# Difese e missili
+> Che cosa protegge un pianeta mentre non ci sei, e l’unica arma che ignora le flotte.
+
+Le difese le costruisce il cantiere, nella pagina [<page.defences>](/defences). Non possono volare. In compenso costano meno delle navi di pari forza, e la maggior parte di ciò che viene distrutto ritorna.
+
+## #list A che cosa servono
+@defences
+
+## #costs Quanto costano
+@defence_costs
+
+Un pianeta può avere una <small_shield_dome> e una <large_shield_dome>.
+
+## #good Come difendersi bene
+Nessuna difesa è sicura contro tutti. È buona quando attaccarti costa più di quanto rende.
+
+- Mescolale. Tante economiche prendono i colpi, poche forti fanno i danni.
+- Dopo una battaglia ogni difesa distrutta può essere ricostruita gratis (probabilità: {rebuild}).
+- Le difese distrutte non lasciano detriti, quindi nessuno attacca per raccoglierli.
+- Spendi le risorse prima di andartene. La difesa migliore è un deposito vuoto.
+- Sposta le navi prima che arrivi un attacco. Una flotta in volo non può essere attaccata.
+
+La forza di ognuna è nella [tabella delle forze](ships#strength).
+
+## #missiles Missili
+I missili si tengono in un <missile_silo> e si lanciano dalla pagina [<page.missiles>](/missiles). Un <interplanetary_missile> colpisce solo le difese, mai navi, edifici o risorse, e gli scudi non proteggono dai suoi colpi. Le difese distrutte così non vengono ricostruite.
+
+- Ogni livello del silo ha {silo_slots} posti. Un <anti_ballistic_missile> ne occupa uno, un <interplanetary_missile> due.
+- Per un <anti_ballistic_missile> serve il silo al livello {silo_for_interceptor}, per un <interplanetary_missile> al livello {silo_for_missile}.
+- Ogni <anti_ballistic_missile> ferma da solo un missile in arrivo.
+- La portata è di {missile_range} sistemi per ogni livello del <impulse_drive>, meno {missile_range_less}, nella tua galassia.
+- Il volo dura {missile_base}, più {missile_per_system} per ogni sistema.
+- Scegli tu a che cosa mirare. Quando quel tipo di difesa è tutto distrutto, i missili rimasti colpiscono le altre difese.
+- I missili non si possono richiamare e non possono colpire le lune.
