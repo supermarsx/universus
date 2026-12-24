@@ -143,6 +143,12 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
     let screen = &engine.runner().screen;
     let name = call.argument(0).unwrap_or_default();
     let admin = |words: &[&str], changes: bool| ask(engine, ADMIN, words, changes);
+    // What happened. With `--dry-run` nothing did.
+    let tell = |text: String| {
+        if !engine.runner().dry {
+            screen.say(text);
+        }
+    };
     Ok(match call.word.name {
         "staff first" => {
             may_show_code(engine, call)?;
@@ -212,7 +218,7 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
             words.extend(call.value("--universe"));
             let mut answer = admin(&words, true)?;
             let code = admin(&["staff", "code", name], true)?;
-            screen.say(format!("{name} is now {role}."));
+            tell(format!("{name} is now {role}."));
             show_code(engine, &code);
             answer["code"] = code["code"].clone();
             answer["validSeconds"] = code["validSeconds"].clone();
@@ -252,14 +258,14 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
                 ),
                 ..failure
             })?;
-            screen.say(format!("{name} is now {new} instead of {old}."));
+            tell(format!("{name} is now {new} instead of {old}."));
             json!({ "username": name, "role": new, "before": old })
         }
         "staff remove" => {
             let role = call.argument(1).unwrap_or_default();
             screen.confirm(&format!("Take the role {role} from {name}?"))?;
             let answer = admin(&["staff", "revoke", name, role], true)?;
-            screen.say(format!("{name} is not {role} any more."));
+            tell(format!("{name} is not {role} any more."));
             answer
         }
         "staff address" => {
@@ -276,7 +282,7 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
         "staff allow-all-addresses" => {
             screen.confirm("Let staff sign in from every network again?")?;
             let answer = admin(&["staff", "allow-all-addresses"], true)?;
-            screen.say("Staff may sign in from everywhere. Set the list again on the admin site.");
+            tell("Staff may sign in from everywhere. Set the list again on the admin site.".into());
             answer
         }
         "player show" => {
@@ -290,7 +296,7 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
                 ("banned", "Banned"),
                 ("bot", "Bot"),
             ] {
-                screen.say(format!("{title:<11} {}", text(&answer[field])));
+                tell(format!("{title:<11} {}", text(&answer[field])));
             }
             if let Some(since) = answer["registeredAtUnix"].as_i64() {
                 screen.say(format!("Registered  {}", utc(since)));
@@ -308,7 +314,7 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
         }
         "player verify-email" => {
             let answer = admin(&["player", "verify-email", name], true)?;
-            screen.say(if answer["changed"] == false {
+            tell(if answer["changed"] == false {
                 format!("The address of {name} was confirmed already.")
             } else {
                 format!("The address of {name} counts as confirmed.")
@@ -317,7 +323,7 @@ pub fn run(engine: &dyn Engine, call: &Call) -> Result<Value> {
         }
         "player unlock" => {
             let answer = ask(engine, GATEWAY, &["player", "unlock", name], true)?;
-            screen.say(format!("{name} can try to sign in again."));
+            tell(format!("{name} can try to sign in again."));
             answer
         }
         "universe list" => {

@@ -73,6 +73,12 @@ If a step fails, code, images and database go back to the version before, and th
 
 If a run was interrupted, `universus status` says so. `universus deploy` goes on, `universus rollback` goes back. Two runs at once are refused.
 
+**The one update that replaces Redis and RabbitMQ** differs in three ways:
+
+- The site is closed for about 1.5 minutes with a small database. In the first 25 seconds players see an error of the proxy instead of the page that says that the game comes back.
+- If the version before was installed without this command, `rollback` does not know it. It names the one that was probably there, and you confirm it with `--version`.
+- The volumes of the old Redis and RabbitMQ stay. After a week `universus doctor` says how big they are and how to delete them. Until then they are the way back.
+
 ## All commands
 
 **Install and update**

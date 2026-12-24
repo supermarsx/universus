@@ -92,9 +92,38 @@ fn before_name(image: &str) -> String {
     format!("{name}:before-update")
 }
 
-const CLOSED_PAGE: &str = r#"while read -r line; do [ "${#line}" -gt 1 ] || break; done
-page='<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="30"><meta name="viewport" content="width=device-width"><title>Universus</title><body style="font-family:sans-serif;background:#0b1020;color:#dfe6ff;text-align:center;padding-top:20vh"><h1>Universus is being updated</h1><p>The game is back in a few minutes. This page looks again by itself.</p></body></html>'
-printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 60\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "${#page}" "$page""#;
+/// Data of the old Redis and RabbitMQ. Nothing uses it any more, and nothing here
+/// deletes it except `uninstall`.
+pub const OLD_VOLUMES: [&str; 2] = ["redis_data", "rabbitmq_data"];
+
+/// Answers one request. The language is chosen as on the site: first the cookie, then
+/// what the browser asks for.
+const CLOSED_PAGE: &str = r#"set -f
+end=$(printf '\r') chosen='' asked=''
+while read -r line; do
+    line=${line%"$end"}
+    [ -n "$line" ] || break
+    case "$line" in
+        [Cc]ookie:*universus_lang=*) chosen=${line#*universus_lang=} chosen=${chosen%%;*} ;;
+        [Aa]ccept-[Ll]anguage:*) asked=${line#*:} ;;
+    esac
+done
+words() {
+    lang=${1%%[-;]*}
+    case "$lang" in
+        en) title='Universus is being updated' text='The game is back in a few minutes. This page looks again by itself.' ;;
+        de) title='Universus wird aktualisiert' text='Das Spiel ist in ein paar Minuten wieder da. Diese Seite sieht von selbst nach.' ;;
+        es) title='Universus se está actualizando' text='El juego vuelve en unos minutos. Esta página lo comprueba sola.' ;;
+        fr) title='Universus est en cours de mise à jour' text='Le jeu revient dans quelques minutes. Cette page vérifie toute seule.' ;;
+        it) title='Universus è in aggiornamento' text='Il gioco torna tra qualche minuto. Questa pagina ricontrolla da sola.' ;;
+        pt) title='O Universus está a ser atualizado' text='O jogo volta dentro de alguns minutos. Esta página verifica sozinha.' ;;
+        *) return 1 ;;
+    esac
+}
+IFS=', '
+for each in $chosen $asked en; do ! words "$each" || break; done
+page="<!doctype html><html lang=\"$lang\"><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"30\"><meta name=\"viewport\" content=\"width=device-width\"><title>Universus</title><body style=\"font-family:sans-serif;background:#0b1020;color:#dfe6ff;text-align:center;padding:20vh 1rem 0\"><h1>$title</h1><p>$text</p></body></html>"
+printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 60\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$(printf %s "$page" | wc -c)" "$page""#;
 
 pub struct Deploy<'a> {
     pub compose: &'a Compose,
@@ -980,8 +1009,18 @@ impl Deploy<'_> {
                 failure.next(next)
             })?;
         if !self.dry() {
-            c.place
-                .remember(|memory| memory["under_way"] = Value::Null)?;
+            let replaced = config["services"]["redis"].is_null()
+                && OLD_VOLUMES
+                    .iter()
+                    .any(|name| c.exists("volume", &format!("{}_{name}", c.project())));
+            c.place.remember(|memory| {
+                memory["under_way"] = Value::Null;
+                // For `doctor`, which names them later.
+                if replaced && memory["old_services"].is_null() {
+                    memory["old_services"] =
+                        json!({ "since": now_unix(), "events_left": options.leave_queue });
+                }
+            })?;
         }
         self.closing_words(made_now);
         Ok(json!({
@@ -1266,6 +1305,8 @@ impl Deploy<'_> {
                 memory["under_way"] = Value::Null;
                 memory["before"] = Value::Null;
                 memory["reach"] = Value::Null;
+                // That version may use the old volumes again.
+                memory["old_services"] = Value::Null;
                 memory["version"] = json!(version);
             })?;
         }
@@ -1360,7 +1401,14 @@ impl Deploy<'_> {
         };
         let Some(from) = from else {
             return Err(failed("the program does not know which version ran before; it was installed in another way")
-                .next("Name it: universus rollback --version COMMIT. `git reflog` shows the last ones"));
+                .next(match git.before_the_last_change() {
+                    Some(last) => format!(
+                        "Before the last change of this checkout it was {}. If that one ran: universus rollback --version {}. Otherwise `git reflog` shows more",
+                        git.describe(&last),
+                        &last[..last.len().min(12)]
+                    ),
+                    None => "Name it: universus rollback --version COMMIT. `git reflog` shows the last ones".to_string(),
+                }));
         };
         // What is noted about the database belongs to the version before. Another one has
         // to fit the database that is there afterwards.
@@ -1393,7 +1441,10 @@ impl Deploy<'_> {
                     Code::NotConfirmed,
                     format!("the update changed the database, and people may have played since {since}. The version before cannot work with the new database"),
                 )
-                .next("To put the old database back and lose everything that happened in the game since then: universus rollback --with-database"));
+                .next(format!(
+                    "To put the old database back and lose everything that happened in the game since then: universus rollback --with-database{}",
+                    version.map(|name| format!(" --version {name}")).unwrap_or_default()
+                )));
             }
             screen.say(format!("Database:  as it was before the update. Everything that players did since {since} is LOST;"));
             screen.say(
@@ -1412,6 +1463,9 @@ impl Deploy<'_> {
         screen.confirm("Go back now?")?;
         self.go_back(Some(&from), change, identity, &config)?;
         screen.step("The version before runs again");
+        if !self.dry() && !c.place.root.join("universus").is_file() {
+            screen.say("NOTE: that version does not have this command. Until the next update use: bash scripts/deploy/deploy.sh");
+        }
         Ok(json!({ "ok": true, "dryRun": self.dry(), "version": from, "database": change.name() }))
     }
 
@@ -1674,6 +1728,20 @@ mod tests {
             assert_eq!(Change::read(log), change, "{log}");
             assert_eq!(Change::named(&json!(change.name())), change);
         }
+    }
+
+    #[test]
+    fn the_closed_page_speaks_every_language_of_the_game() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut count = 0;
+        for entry in std::fs::read_dir(root.join("../app-web-frontend/locales")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if let Some((language, _)) = name.split_once('-') {
+                assert!(CLOSED_PAGE.contains(&format!("        {language}) title=")));
+                count += 1;
+            }
+        }
+        assert!(count >= 6);
     }
 
     #[test]

@@ -37,6 +37,13 @@ impl<'a> Git<'a> {
         ])
     }
 
+    /// What was checked out before the last pull or checkout. Only a hint for a person:
+    /// nobody knows whether it was ever installed.
+    pub fn before_the_last_change(&self) -> Option<String> {
+        self.commit("HEAD@{1}")
+            .filter(|commit| Some(commit) != self.head().as_ref())
+    }
+
     /// "1a2b3c4d docs: ... (2026-12-24)"
     pub fn describe(&self, commit: &str) -> String {
         self.line(&["show", "--no-patch", "--format=%h %s (%cs)", commit, "--"])
@@ -186,8 +193,10 @@ mod tests {
         git(&here, &["init", "--quiet", "--initial-branch=main"]);
         commit(&here, "one");
         let first = checkout.head().unwrap();
+        assert_eq!(checkout.before_the_last_change(), None);
         commit(&here, "two");
         let second = checkout.head().unwrap();
+        assert_eq!(checkout.before_the_last_change(), Some(first.clone()));
         assert!(checkout.same_database(&first, &second));
 
         let steps = here.root.join("database/sql/steps");

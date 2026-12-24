@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::backup;
 use crate::compose::Compose;
-use crate::deploy::{answers, token_days, Deploy};
+use crate::deploy::{answers, token_days, Deploy, OLD_VOLUMES};
 use crate::engine::{Engine, Kind, Service};
 use crate::failure::{Code, Failure, Result};
 use crate::git::Git;
@@ -223,6 +223,64 @@ impl<'a> Report<'a> {
             json!({ "ok": bad == 0, "checks": list }),
             if bad == 0 { 0 } else { Code::Problems as i32 },
         )
+    }
+}
+
+/// Days that the new cache and broker have to run before the old volumes are named.
+const OLD_VOLUMES_AFTER: i64 = 7;
+
+/// What to say about the volumes of the old Redis and RabbitMQ, and how to delete them.
+/// `there`: name and size of those that exist.
+fn old_volumes(memory: &Value, there: &[(String, String)], now: i64) -> Option<(String, String)> {
+    let days = (now - memory["old_services"]["since"].as_i64()?) / 86_400;
+    if days < OLD_VOLUMES_AFTER || there.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = there
+        .iter()
+        .map(|(name, size)| format!("{name} ({size})"))
+        .collect();
+    let names: Vec<&str> = there.iter().map(|(name, _)| name.as_str()).collect();
+    let mut text = format!(
+        "{} are left from the old Redis and RabbitMQ. Nothing has used them for {days} days",
+        list.join(" and ")
+    );
+    if memory["old_services"]["events_left"] == true {
+        text.push_str("\nYou left usage events behind in the one of RabbitMQ; they go with it");
+    }
+    Some((
+        text,
+        format!(
+            "If you will not go back to a version from before: docker volume rm {}",
+            names.join(" ")
+        ),
+    ))
+}
+
+fn check_old_volumes(report: &mut Report, compose: &Compose, memory: &Value) {
+    if memory["old_services"].is_null() {
+        return;
+    }
+    let sizes: Vec<Value> = compose
+        .look(&["system", "df", "--verbose", "--format", "{{json .Volumes}}"])
+        .ok()
+        .and_then(|output| serde_json::from_str(output.text.trim()).ok())
+        .unwrap_or_default();
+    let there: Vec<(String, String)> = OLD_VOLUMES
+        .iter()
+        .map(|name| format!("{}_{name}", compose.project()))
+        .filter(|name| compose.exists("volume", name))
+        .map(|name| {
+            let size = sizes
+                .iter()
+                .find(|volume| volume["Name"] == name.as_str())
+                .and_then(|volume| volume["Size"].as_str())
+                .unwrap_or("size unknown");
+            (name, size.to_string())
+        })
+        .collect();
+    if let Some((text, cure)) = old_volumes(memory, &there, now_unix()) {
+        report.add(Finding::Warn, "volumes", text, cure);
     }
 }
 
@@ -587,6 +645,7 @@ pub fn doctor(compose: &Compose) -> Result<(Value, i32)> {
             "universus backup clean, within 30 days",
         );
     }
+    check_old_volumes(&mut report, compose, &memory);
     let running = env.is_some()
         && compose.services().is_ok_and(|all| {
             all.iter()
@@ -671,6 +730,24 @@ mod tests {
             answer["checks"][2],
             json!({"check": "site", "state": "bad", "text": "silent", "next": "look"})
         );
+    }
+
+    #[test]
+    fn old_volumes_are_named_after_a_week_and_only_while_they_exist() {
+        let day = 86_400;
+        let there = [("game_redis_data".to_string(), "2MB".to_string())];
+        let memory = json!({"old_services": {"since": day, "events_left": false}});
+        assert_eq!(old_volumes(&memory, &there, 8 * day - 1), None);
+        assert_eq!(old_volumes(&memory, &[], 9 * day), None);
+        assert_eq!(old_volumes(&json!({}), &there, 9 * day), None);
+        let (text, cure) = old_volumes(&memory, &there, 8 * day).unwrap();
+        assert!(text.contains("game_redis_data (2MB)") && !text.contains("events"));
+        assert!(cure.ends_with("docker volume rm game_redis_data"));
+        let left = json!({"old_services": {"since": 0, "events_left": true}});
+        assert!(old_volumes(&left, &there, 8 * day)
+            .unwrap()
+            .0
+            .contains("usage events"));
     }
 
     #[test]

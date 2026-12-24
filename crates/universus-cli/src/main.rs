@@ -53,7 +53,9 @@ fn main() {
     };
     let screen = Screen::new(
         json,
-        call.as_ref().is_ok_and(|call| call.has("--yes")),
+        // Whoever wants to see the steps only is not asked about them.
+        call.as_ref()
+            .is_ok_and(|call| call.has("--yes") || call.has("--dry-run")),
         arguments.iter().any(|argument| argument == "--no-color"),
     );
     let code = match call.and_then(|call| dispatch(&call, &screen)) {
