@@ -44,6 +44,28 @@ impl<'a> Git<'a> {
             .filter(|commit| Some(commit) != self.head().as_ref())
     }
 
+    /// What was checked out at that time, as git noted it on this machine. Nothing if
+    /// the checkout is younger.
+    pub fn checked_out_at(&self, unix: i64) -> Option<String> {
+        let output = self
+            .look(&["reflog", "show", "--date=unix", "--format=%H %gd", "HEAD"])
+            .ok()?;
+        entry_at(&output.text, unix)
+    }
+
+    /// Changed files, or commits that are nowhere else. Going back must not take them.
+    pub fn has_own_work(&self) -> bool {
+        let known = self.line(&[
+            "for-each-ref",
+            "--count=1",
+            "--contains=HEAD",
+            "--format=%(refname)",
+            "refs/remotes",
+            "refs/tags",
+        ]);
+        self.must_be_clean().is_err() || known.is_none_or(|name| name.is_empty())
+    }
+
     /// "1a2b3c4d docs: ... (2026-12-24)"
     pub fn describe(&self, commit: &str) -> String {
         self.line(&["show", "--no-patch", "--format=%h %s (%cs)", commit, "--"])
@@ -147,6 +169,15 @@ impl<'a> Git<'a> {
     }
 }
 
+/// One line per change, the newest first: `hash HEAD@{1766588400}`.
+fn entry_at(log: &str, unix: i64) -> Option<String> {
+    log.lines().find_map(|line| {
+        let (commit, time) = line.split_once(" HEAD@{")?;
+        let time: i64 = time.strip_suffix('}')?.parse().ok()?;
+        (time <= unix).then(|| commit.to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +263,12 @@ mod tests {
         checkout.must_be_clean().unwrap();
         checkout.forward_to(&new).unwrap();
         assert_eq!(checkout.head().unwrap(), new);
+        assert!(!checkout.has_own_work());
+        assert_eq!(checkout.checked_out_at(i64::MAX).unwrap(), new);
+        assert_eq!(checkout.checked_out_at(0), None);
+        let log = "c HEAD@{300}\nb HEAD@{200}\na HEAD@{100}\n";
+        assert_eq!(entry_at(log, 299).as_deref(), Some("b"));
+        assert_eq!(entry_at(log, 99), None);
 
         // A private file is no reason to stop, a changed one is.
         std::fs::write(here.root.join(".env"), "x").unwrap();
@@ -242,6 +279,7 @@ mod tests {
             .unwrap_err()
             .message
             .contains("file"));
+        assert!(checkout.has_own_work());
         assert!(checkout.back_to(&old).is_err());
         assert_eq!(
             std::fs::read_to_string(here.root.join("file")).unwrap(),
@@ -253,6 +291,7 @@ mod tests {
 
         // Commits of one's own stop an update.
         commit(&here, "own");
+        assert!(checkout.has_own_work(), "a commit that nobody else has");
         assert!(checkout
             .forward_to(&new)
             .unwrap_err()

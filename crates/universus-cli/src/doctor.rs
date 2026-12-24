@@ -15,8 +15,19 @@ use crate::place::Place;
 use crate::screen::{duration, now_unix, utc, Colour, Screen};
 use crate::settings::{EnvFile, Site};
 
+/// Whether a run stopped after it had stopped the game.
+fn is_closed(memory: &Value) -> bool {
+    memory["restore"].is_object() || memory["under_way"]["step"] == "start"
+}
+
 /// The message about a run that did not come to its end.
 fn unfinished(memory: &Value) -> Option<String> {
+    if let Some(since) = memory["restore"]["since"].as_i64() {
+        return Some(format!(
+            "`universus backup restore` of {} did not come to its end; the site is closed. `universus backup restore --continue` goes on; if it left the databases unchanged, `universus start` opens the game as it was",
+            utc(since)
+        ));
+    }
     let run = &memory["under_way"];
     let command = run["command"].as_str()?;
     let since = run["since"].as_i64().map(utc).unwrap_or_default();
@@ -64,10 +75,11 @@ pub fn status(
         .head()
         .filter(|head| memory["version"].is_string() && memory["version"] != head.as_str())
     {
-        screen.say(format!(
-            "Checked out   {}; `universus deploy` installs it",
-            git.describe(&head)
-        ));
+        let next = match memory["under_way"]["command"].as_str() {
+            Some("rollback") => "`universus rollback` goes on with it",
+            _ => "`universus deploy` installs it",
+        };
+        screen.say(format!("Checked out   {}; {next}", git.describe(&head)));
     }
     if let Some(what) = unfinished(&memory) {
         screen.say(screen.paint(&format!("Unfinished    {what}"), Colour::Bad));
@@ -83,7 +95,12 @@ pub fn status(
         screen.say(format!("Last backup   {backup}"));
     }
     if services.is_empty() {
-        screen.say("The game does not run. Next: universus deploy");
+        // Of a run that stopped, the line above says how it goes on.
+        screen.say(if unfinished(&memory).is_some() {
+            "The game does not run."
+        } else {
+            "The game does not run. Next: universus deploy"
+        });
     } else {
         screen.say("");
         let rows: Vec<Vec<String>> = services
@@ -98,6 +115,7 @@ pub fn status(
             .collect();
         screen.table(&["SERVICE", "STATE", "SINCE"], &rows);
     }
+    let closed = is_closed(&memory);
     let bad: Vec<&str> = services
         .iter()
         .filter(|one| !one.is_well())
@@ -105,14 +123,20 @@ pub fn status(
         .collect();
     if !services.is_empty() {
         screen.say("");
-        if bad.is_empty() {
+        if bad.is_empty() && closed {
+            // What is left of a stopped run may be healthy and still be no game.
+            screen.say(screen.paint(
+                "The site is closed; the line \"Unfinished\" says how it goes on.",
+                Colour::Bad,
+            ));
+        } else if bad.is_empty() {
             screen.say(screen.paint("Everything runs.", Colour::Good));
         } else {
             screen.say(screen.paint(&format!("Not well: {}", bad.join(", ")), Colour::Bad));
             screen.say(format!("Next: universus logs {}", bad[0]));
         }
     }
-    let well = bad.is_empty() && !services.is_empty();
+    let well = bad.is_empty() && !services.is_empty() && !closed;
     let answer = json!({
         "ok": well,
         "project": project,
@@ -634,14 +658,18 @@ pub fn doctor(compose: &Compose) -> Result<(Value, i32)> {
             Finding::Bad,
             "last run",
             what,
-            "universus deploy goes on, universus rollback goes back",
+            if memory["restore"].is_object() {
+                ""
+            } else {
+                "universus deploy goes on, universus rollback goes back"
+            },
         );
     }
     if memory["old_database_kept"] == true {
         report.add(
             Finding::Warn,
             "last run",
-            "the database from before the rollback is still kept; it holds personal data",
+            "the database from before the last rollback or restore is still kept; it holds personal data",
             "universus backup clean, within 30 days",
         );
     }
@@ -768,5 +796,11 @@ mod tests {
             unfinished(&json!({"under_way": {"command": "update", "step": "start", "since": 0}}))
                 .unwrap();
         assert!(text.contains("universus update") && text.contains("data is safe"));
+        let text = unfinished(&json!({"restore": {"to": "newest", "since": 0}})).unwrap();
+        assert!(text.contains("restore --continue") && text.contains("universus start"));
+        assert!(is_closed(&json!({"restore": {"since": 0}})));
+        assert!(is_closed(&json!({"under_way": {"step": "start"}})));
+        assert!(!is_closed(&json!({"under_way": {"step": "build"}})));
+        assert!(!is_closed(&json!({})));
     }
 }

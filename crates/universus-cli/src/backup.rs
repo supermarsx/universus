@@ -54,7 +54,26 @@ fn moment(name: &str) -> String {
     )
 }
 
-fn list(compose: &Compose) -> Result<Value> {
+/// When, which server, what kind, and bytes; the oldest first.
+type Backup = (String, String, String, u64);
+
+/// The first moment that every one of these servers can go back to.
+fn earliest(found: &[Backup], only: Option<&str>) -> Option<String> {
+    let mut first: Vec<(&str, &str)> = Vec::new();
+    for (time, server, kind, _) in found {
+        let wanted = only.is_none_or(|only| only.split(',').any(|name| name == server));
+        if kind == "whole" && wanted && !first.iter().any(|(known, _)| known == server) {
+            first.push((server, time));
+        }
+    }
+    first
+        .iter()
+        .map(|(_, time)| *time)
+        .max()
+        .map(str::to_string)
+}
+
+fn stored(compose: &Compose) -> Result<Vec<Backup>> {
     let output = in_container(compose, &["sh", "-c", LIST])?;
     if !output.worked {
         return Err(failed(format!(
@@ -62,7 +81,7 @@ fn list(compose: &Compose) -> Result<Value> {
             output.why()
         )));
     }
-    let mut found: Vec<(String, String, String, u64)> = output
+    let mut found: Vec<Backup> = output
         .text
         .lines()
         .filter_map(|line| {
@@ -77,6 +96,11 @@ fn list(compose: &Compose) -> Result<Value> {
         })
         .collect();
     found.sort();
+    Ok(found)
+}
+
+fn list(compose: &Compose) -> Result<Value> {
+    let found = stored(compose)?;
     let screen = &compose.runner.screen;
     if found.is_empty() {
         screen.say("There is no backup yet. The first one is made soon after the first start, or now with: universus backup now");
@@ -219,6 +243,22 @@ fn restore(compose: &Compose, call: &Call) -> Result<Value> {
         if !crate::compose::is_filled(Path::new(identity)) {
             return Err(usage(format!("{identity} is not there, or empty")));
         }
+        if to != "newest" {
+            // Times of one length, so the order of the text is that of the time.
+            if to > utc(now_unix()).as_str() {
+                return Err(usage("--to is in the future; it is a time in UTC"));
+            }
+            // On a new machine nothing runs yet that could be asked; the script checks it.
+            let first = stored(compose)
+                .ok()
+                .and_then(|found| earliest(&found, call.value("--only")));
+            if let Some(first) = first.filter(|first| to < first.as_str()) {
+                return Err(failed(format!(
+                    "there is no whole backup from before {to}. Nothing was touched"
+                ))
+                .next(format!("The first moment to go back to is {first}")));
+            }
+        }
         let identity =
             std::fs::canonicalize(identity).map_or(identity.to_string(), |path| shown(&path));
         screen.say(format!(
@@ -232,10 +272,17 @@ fn restore(compose: &Compose, call: &Call) -> Result<Value> {
         screen.say("What players did after that moment is lost. Payments, sent mail and erased accounts are carried over.");
         screen.say("The databases of now are kept until: universus backup clean");
         screen.confirm("Restore now?")?;
+        if !compose.runner.dry {
+            compose.place.make_private()?;
+            compose
+                .place
+                .remember(|memory| memory["restore"] = json!({ "to": to, "since": now_unix() }))?;
+        }
+        deploy.close()?;
         let mut arguments = vec!["restore", "--to", to, "--identity", &identity];
         arguments.extend(&only);
         deploy.recover(&arguments).map_err(|failure| {
-            failure.next("The messages above say in what state the databases are. The same command can be run again")
+            failure.next("The messages above say in what state the databases are. The same command can be run again. If they are unchanged, universus start opens the game as it was")
         })?;
     }
     for step in ["settle", "release"] {
@@ -253,7 +300,12 @@ fn restore(compose: &Compose, call: &Call) -> Result<Value> {
             ..failure
         })?;
     }
-    crate::engine::Engine::start(compose, &[])?;
+    if !compose.runner.dry {
+        compose
+            .place
+            .remember(|memory| memory["old_database_kept"] = json!(true))?;
+    }
+    deploy.start_and_open()?;
     screen.step("The game runs on the restored database");
     screen.say("Read \"todo\" above. Then take the private key off this machine, and within 30 days run: universus backup clean");
     Ok(json!({ "ok": true, "dryRun": compose.runner.dry, "to": to }))
@@ -331,5 +383,27 @@ mod tests {
         }
         assert_eq!(moment("20261224T033000Z"), "2026-12-24T03:30:00Z");
         assert_eq!(moment("odd"), "odd");
+    }
+
+    #[test]
+    fn the_first_moment_is_one_that_every_server_has() {
+        let one = |time: &str, server: &str, kind: &str| {
+            (time.to_string(), server.to_string(), kind.to_string(), 1)
+        };
+        let found = [
+            one("2026-12-20T00:00:00Z", "main", "before-update"),
+            one("2026-12-21T00:00:00Z", "main", "whole"),
+            one("2026-12-22T00:00:00Z", "shard-2", "whole"),
+            one("2026-12-23T00:00:00Z", "main", "whole"),
+        ];
+        assert_eq!(
+            earliest(&found, None).as_deref(),
+            Some("2026-12-22T00:00:00Z")
+        );
+        assert_eq!(
+            earliest(&found, Some("main")).as_deref(),
+            Some("2026-12-21T00:00:00Z")
+        );
+        assert_eq!(earliest(&found[..1], None), None);
     }
 }

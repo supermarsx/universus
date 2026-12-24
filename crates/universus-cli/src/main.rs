@@ -66,7 +66,23 @@ fn main() {
             }
             code
         }
-        Err(failure) => {
+        Err(mut failure) => {
+            if let (Some(next), Ok(program), Ok(place)) = (
+                failure.next.as_mut(),
+                std::env::current_exe(),
+                Place::find(),
+            ) {
+                // Going back may have stopped in a version from before this command.
+                if place.root.join(".deploy.local").is_dir()
+                    && !place.root.join("universus").is_file()
+                {
+                    next.push_str(&format!(
+                        ". The version that is checked out has no ./universus, so call it as {} in {}",
+                        run::shown(&program),
+                        run::shown(&place.root)
+                    ));
+                }
+            }
             screen.failure(&failure);
             failure.code as i32
         }
@@ -256,6 +272,7 @@ fn with_compose(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
                 from: std::env::var(UPDATE_FROM)
                     .ok()
                     .filter(|from| !from.is_empty()),
+                by_update: std::env::var(UPDATE_FROM).is_ok_and(|from| !from.is_empty()),
                 ask_reach: std::env::var(UPDATE_ASK).is_ok_and(|ask| ask == "yes"),
             })?
         }
@@ -355,12 +372,12 @@ fn update(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
         .head()
         .ok_or_else(|| failed("git does not know which version this is"))?;
     let new = git.newer(call.value("--to"))?;
-    // After a stopped build the checkout is ahead of what runs.
+    // After a stopped build, or a git pull by hand, the checkout is ahead of what runs.
+    let runs = memory["version"].as_str().unwrap_or(&old);
     let from = memory["under_way"]["from"]
         .as_str()
-        .unwrap_or(&old)
+        .unwrap_or(runs)
         .to_string();
-    let runs = memory["version"].as_str().unwrap_or(&old);
     if new == old && runs == new && memory["under_way"].is_null() {
         screen.step("This is the newest version already");
         return Ok((json!({ "ok": true, "version": new, "changed": false }), 0));
@@ -377,6 +394,7 @@ fn update(compose: &Compose, call: &Call) -> Result<(Value, i32)> {
         let options = Options {
             leave_queue: call.has("--leave-queue-behind"),
             from: Some(from),
+            by_update: true,
             ..Options::default()
         };
         return Ok((Deploy { compose }.deploy(&options)?, 0));

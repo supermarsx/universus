@@ -734,6 +734,11 @@ impl Engine for Compose {
 
     fn start(&self, services: &[String]) -> Result<()> {
         self.must_be_here()?;
+        let deploy = crate::deploy::Deploy { compose: self };
+        let stopped_restore = self.place.memory()["restore"].is_object();
+        if services.is_empty() && (stopped_restore || deploy.is_closed()) {
+            return deploy.start_and_open();
+        }
         let mut arguments = vec!["up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"];
         arguments.extend(services.iter().map(String::as_str));
         self.compose_act("starting", &arguments)
