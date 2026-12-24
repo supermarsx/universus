@@ -33,6 +33,7 @@ fn browser_script_tests_pass() {
             "tooltip.test.mjs",
             "forecast.test.mjs",
             "answers.test.mjs",
+            "homeworld.test.mjs",
         ])
         .current_dir(folder)
         .output()

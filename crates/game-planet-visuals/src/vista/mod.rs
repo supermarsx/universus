@@ -14,6 +14,7 @@
 //! the same world. As with the globe, threads never change a pixel.
 
 mod deck;
+mod drift;
 mod land;
 mod orbit;
 mod paint;
@@ -26,19 +27,18 @@ use crate::globe::det::Det;
 use crate::globe::noise::{exp_fast, Lod};
 use crate::globe::rings::Rings;
 use crate::globe::{
-    parallel_rows, portrait, resolve, tone_map, GlobeFamily, GlobePhase, Rolls, MAX_DEVELOPMENT,
+    parallel_rows, resolve, tone_map, GlobeFamily, GlobePhase, Rolls, MAX_DEVELOPMENT,
 };
 use crate::math::{clamp01, smoothstep, Vec3};
-use crate::{
-    PlanetVisualProfile, ProfileSeedInput, RenderExecutionMode, RenderSize, TerrainDiagnosticAov,
-};
+use crate::{PlanetVisualProfile, RenderExecutionMode, RenderSize, TerrainDiagnosticAov};
+pub use drift::render_cloud_strip;
 use image::RgbaImage;
-use land::Ground;
-pub(crate) use orbit::orbital_view_beside;
-pub use orbit::render_orbital_view;
+use land::{Ground, Town};
+pub use orbit::{orbital_disc, render_orbital_view, OrbitScene, OrbitalDisc};
 use paint::Paint;
 use scenes::Scene;
-use sky::{Air, Body, RingArch, Sky};
+use sky::{Air, RingArch, Sky};
+use std::f32::consts::TAU;
 use town::{Block, Blocks};
 
 /// What a surface view shows besides the landscape itself.
@@ -62,19 +62,11 @@ const FINE_ROWS: usize = 4;
 const FINE_COLUMNS: [f32; 2] = [-0.25, 0.25];
 
 /// Draws the landscape of a planet. The image is opaque.
+///
+/// The sky holds no moon and no parent planet: the page lays the picture of
+/// the one that exists over it.
 pub fn render_surface_view(
     profile: &PlanetVisualProfile,
-    size: RenderSize,
-    scene: SurfaceScene,
-    execution_mode: RenderExecutionMode,
-) -> RgbaImage {
-    surface_view_beside(profile, None, size, scene, execution_mode)
-}
-
-/// With the archetype of the planet that a moon circles.
-pub(crate) fn surface_view_beside(
-    profile: &PlanetVisualProfile,
-    parent: Option<&str>,
     size: RenderSize,
     scene: SurfaceScene,
     execution_mode: RenderExecutionMode,
@@ -83,7 +75,7 @@ pub(crate) fn surface_view_beside(
         return RgbaImage::new(size.width, size.height);
     }
     let threads = execution_mode.resolved_worker_threads();
-    Vista::new(profile, parent, size, scene, threads).render()
+    Vista::new(profile, size, scene, threads).render()
 }
 
 /// Draws one intermediate layer of the landscape, for finding faults.
@@ -98,7 +90,7 @@ pub fn render_surface_layer(
         return RgbaImage::new(size.width, size.height);
     }
     let threads = execution_mode.resolved_worker_threads();
-    let vista = Vista::new(profile, None, size, scene, threads);
+    let vista = Vista::new(profile, size, scene, threads);
     let cells = vista.light(&vista.heights());
     RgbaImage::from_fn(size.width, size.height, |x, y| {
         let cell = &cells[x as usize * vista.camera.height + y as usize];
@@ -266,17 +258,16 @@ const EMPTY: Cell = Cell {
 impl Vista {
     fn new(
         profile: &PlanetVisualProfile,
-        parent: Option<&str>,
         size: RenderSize,
         wanted: SurfaceScene,
         threads: usize,
     ) -> Self {
         let family = GlobeFamily::of(profile);
         let spec = family.spec(profile, GlobePhase::Day.sun());
-        let development = wanted.development.min(MAX_DEVELOPMENT);
-        let mut scene = scenes::of(profile, &spec, development);
+        let mut scene = scenes::of(profile, &spec);
         let mut camera = Camera::new(size, scene.shape.deck);
         compose(profile, &mut scene, &mut camera);
+        scene.build_up(wanted.development.min(MAX_DEVELOPMENT));
         camera.nearest = (scene.eye / -camera.bottom() * 0.45).max(0.012);
 
         let mut air = Air::of(&spec.air, scene.cover.haze).with_hue(scene.cover.hue);
@@ -286,11 +277,13 @@ impl Vista {
             air = air.above_the_clouds(haze * (1.0 / strongest));
         }
         let (side_s, side_c) = scene.sun_side.to_radians().sin_cos_det();
-        let (lift_s, lift_c) = scene.sun_lift.to_radians().sin_cos_det();
+        // At night the faint light of the whole sky, from high above: from low
+        // down it would light the clouds like a moon that nobody has.
+        let lift = if wanted.night { 58.0 } else { scene.sun_lift };
+        let (lift_s, lift_c) = lift.to_radians().sin_cos_det();
         let sun = Vec3::new(side_s * lift_c, lift_s, side_c * lift_c);
         let strength = if wanted.night { 0.030 } else { 1.0 };
         let seed = scene.shape.seed;
-        let bodies = bodies(profile, parent, family, &camera, sun, threads);
         let arch = profile.ringed.then(|| {
             let mut rolls = Rolls::new(profile.seed, 0xA2C4);
             let tilt = rolls.range(0.20, 0.34);
@@ -302,16 +295,7 @@ impl Vista {
                 light: strength,
             }
         });
-        let sky = Sky::new(
-            air,
-            sun,
-            strength,
-            scene.weather,
-            bodies,
-            arch,
-            seed,
-            threads,
-        );
+        let sky = Sky::new(air, sun, strength, scene.weather, arch, seed, threads);
         let blocks = Blocks::new(
             &scene.shape,
             camera.width as f32 * 0.5 * camera.pixel,
@@ -804,7 +788,7 @@ impl Vista {
             let share = (0.10 + 0.90 * rim.sq().sq() * rim) * paint.gloss;
             let mirrored = Vec3::new(up.x, up.y.abs() + 0.05, up.z).normalize();
             colour += sky.glow(mirrored) * (share * (0.35 + 0.65 * street));
-            colour += sky.sunlight * (clamp01(up.dot(sky.sun)).pow_det(90.0) * 1.4 * share * sunny);
+            colour += sky.glint * (clamp01(up.dot(sky.sun)).pow_det(90.0) * 1.4 * share * sunny);
         }
         let mut out = Cell {
             light: colour,
@@ -877,7 +861,7 @@ impl Vista {
             let half = (sky.sun - view).normalize();
             let power = paint.rough;
             let lobe = (1.0 + power) * 0.12 * clamp01(normal.dot(half)).pow_det(power);
-            light += sky.sunlight * (lobe * shadow * cloud * paint.gloss);
+            light += sky.glint * (lobe * shadow * cloud * paint.gloss);
             let up = view - normal * (2.0 * view.dot(normal));
             let rim = 0.04 + 0.96 * (1.0 - clamp01(-view.dot(normal))).sq().sq();
             light += sky.glow(Vec3::new(up.x, up.y.abs(), up.z)) * (rim * paint.gloss * hollow);
@@ -921,7 +905,7 @@ impl Vista {
         let d = nh * nh * (a2 - 1.0) + 1.0;
         let lobe = a2 / (std::f32::consts::PI * d * d);
         let shine = (lobe * fresnel / (4.0 * facing.max(0.12))).min(14.0);
-        colour += sky.sunlight * (shine * shadow * if cover.waves > 0.0 { 1.0 } else { 0.4 });
+        colour += sky.glint * (shine * shadow * if cover.waves > 0.0 { 1.0 } else { 0.4 });
         colour = colour * (1.0 - fresnel * 0.6);
         Cell {
             light: colour,
@@ -983,7 +967,7 @@ impl Vista {
             last = distance;
             distance *= 1.11;
         }
-        self.sky.view(d, camera.pixel * 3.0, 0.5)
+        self.sky.mirrored(d, camera.pixel)
     }
 
     /// Darkens hollows and lifts crests, from the heights close by.
@@ -1194,7 +1178,7 @@ fn ln_fast(x: f32) -> f32 {
 /// Tries several places and keeps the one with the best outline: a clear
 /// foreground, a varied skyline that is not too high, and the wanted water.
 fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera) {
-    const TRIES: usize = 14;
+    const TRIES: usize = 28;
     const COLUMNS: usize = 36;
     const ROWS: usize = 110;
     let mut rolls = Rolls::new(profile.seed, 0x51E7);
@@ -1207,10 +1191,18 @@ fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera
         let mut shape = scene.shape;
         shape.origin = (rolls.range(-400.0, 400.0), rolls.range(-400.0, 400.0));
         let level = shape.water.unwrap_or(-9.0);
+        let mut uneven = 0.0_f32;
         if let Some(mut town) = shape.town {
             shape.town = None;
             let site = shape.at(town.x, town.z, lod).h;
             town.level = site.max(level + 0.012);
+            if !town.is_endless() {
+                for step in 0..12 {
+                    let (s, c) = (step as f32 / 12.0 * TAU).sin_cos_det();
+                    let (x, z) = (town.x + s * town.radius, town.z + c * town.radius);
+                    uneven = uneven.max((shape.at(x, z, lod).h - town.level).abs());
+                }
+            }
             shape.town = Some(town);
         }
         let mut stand = shape.at(0.0, 0.02, lod).h.max(level);
@@ -1220,7 +1212,10 @@ fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera
                 stand = stand.max(shape.at(x * z, z, lod).h);
             }
         }
-        let eye = stand + scene.eye;
+        // A settlement is seen from a little above, or it is only a line.
+        let over = |town: Town| town.level + town.z * 0.035;
+        let site = shape.town.filter(|town| !town.is_endless());
+        let eye = (stand + scene.eye).max(site.map_or(f32::MIN, over));
         let (mut sum, mut squares, mut wet, mut seen, mut near, mut buried) =
             (0.0, 0.0, 0.0, 0.0, 0.0_f32, 0.0_f32);
         for column in 0..COLUMNS {
@@ -1261,6 +1256,8 @@ fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera
         let spread = (squares / count - mean * mean).max(0.0).sqrt();
         let mut fault = (mean - 0.075).abs() * 6.0 + (0.045 - spread).max(0.0) * 14.0;
         fault += (near + 0.03).max(0.0) * 9.0 + buried * 12.0;
+        // Ground that would have to be cut or raised far for a settlement.
+        fault += (uneven - 0.05).max(0.0) * 9.0;
         if let Some(town) = &shape.town {
             let site = shape.at(town.x, town.z, lod).h;
             if site < level + 0.004 && town.radius < 50.0 {
@@ -1278,78 +1275,56 @@ fn compose(profile: &PlanetVisualProfile, scene: &mut Scene, camera: &mut Camera
     camera.eye = best.2;
 }
 
-/// Moons, or the planet that a moon circles.
-fn bodies(
-    profile: &PlanetVisualProfile,
-    parent: Option<&str>,
-    family: GlobeFamily,
-    camera: &Camera,
-    sun: Vec3,
-    threads: usize,
-) -> Vec<Body> {
-    let mut rolls = Rolls::new(profile.seed, 0xB0D1);
-    let giant = matches!(family, GlobeFamily::GasGiant | GlobeFamily::IceGiant);
-    let mut wanted: Vec<(&str, f32)> = Vec::new();
-    if family == GlobeFamily::Moon {
-        let parents = [
-            "gas-giant",
-            "neptune-like-storm-giant",
-            "saturn-like",
-            "ice-giant",
-            "cold-jupiter",
-        ];
-        let some = parents[rolls.pick(5)];
-        wanted.push((parent.unwrap_or(some), rolls.range(0.085, 0.15)));
-    } else {
-        let moons = [
-            "captured-moon",
-            "exomoon",
-            "europa-like-ice-ocean",
-            "mars-like",
-        ];
-        let count = [0, 1, 1, 2, 0][rolls.pick(5)] + usize::from(giant);
-        for index in 0..count {
-            let size = rolls.range(0.010, 0.030) / (1.0 + index as f32 * 0.6);
-            wanted.push((moons[rolls.pick(4)], size));
-        }
-    }
-    let half = camera.pixel * camera.width as f32 * 0.5;
-    let top = camera.slope(0.0);
-    let mut out = Vec::new();
-    for (key, reach) in wanted {
-        let mut across = rolls.range(-0.82, 0.82) * half;
-        // Not in front of the sun.
-        if sun.z > 0.0 && (across - sun.x / sun.z).abs() < reach + 0.14 {
-            across = -across;
-        }
-        let up = rolls.range(0.48, 0.80) * top.min(0.40);
-        let centre = Vec3::new(across, up, 1.0).normalize();
-        let right = Vec3::Y.cross(centre).normalize();
-        let over = centre.cross(right);
-        let light = Vec3::new(sun.dot(right), sun.dot(over), -sun.dot(centre));
-        let body = PlanetVisualProfile::from_seed_input(
-            ProfileSeedInput::new(profile.seed ^ 0xB0D1 ^ u64::from(rolls.pick(1 << 20) as u32))
-                .with_archetype_key(format!("catalog.archetype.{key}")),
-        );
-        let body = PlanetVisualProfile {
-            ringed: body.ringed && family == GlobeFamily::Moon,
-            ..body
-        };
-        let share = crate::globe::disc_share(&body);
-        let reach = reach / (share * 2.0);
-        let side = (2.0 * reach / camera.pixel * 1.1) as u32;
-        out.push(Body {
-            picture: portrait(&body, side.clamp(24, 900), light, threads),
-            centre,
-            reach,
-        });
-    }
-    out
+/// Where the far end of the ground stands in a landscape, from the top.
+pub(crate) fn horizon_share(size: RenderSize, deck: bool) -> f32 {
+    Camera::new(size, deck).horizon / size.height as f32
+}
+
+/// Whether the sun over the landscape stands to the right of the viewer. What
+/// a page lays over the picture is mirrored then.
+pub fn surface_sun_is_right(profile: &PlanetVisualProfile) -> bool {
+    let spec = GlobeFamily::of(profile).spec(profile, GlobePhase::Day.sun());
+    scenes::of(profile, &spec).sun_side > 0.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ProfileSeedInput;
+
+    #[test]
+    fn construction_moves_neither_the_land_nor_the_sun() {
+        let size = RenderSize {
+            width: 128,
+            height: 48,
+        };
+        let mut right = 0;
+        for key in ["earth-like", "mars-like", "exomoon", "venus-like"] {
+            for seed in 0..10 {
+                let planet = planet(key, seed);
+                let view = |development| {
+                    let scene = SurfaceScene {
+                        night: false,
+                        development,
+                    };
+                    Vista::new(&planet, size, scene, 1)
+                };
+                let wild = view(0);
+                assert!(wild.scene.shape.town.is_none() && wild.blocks.is_empty());
+                for stage in [1, 3, MAX_DEVELOPMENT] {
+                    let built = view(stage);
+                    assert!(built.scene.shape.town.is_some(), "{key} {seed} {stage}");
+                    assert_eq!(built.scene.shape.origin, wild.scene.shape.origin);
+                    assert_eq!(built.camera.eye, wild.camera.eye, "{key} {seed} {stage}");
+                    let (a, b) = (built.sky.sun, wild.sky.sun);
+                    assert_eq!((a.x, a.y, a.z), (b.x, b.y, b.z), "{key} {seed} {stage}");
+                }
+                assert_eq!(wild.sky.sun.x > 0.0, surface_sun_is_right(&planet));
+                right += usize::from(wild.sky.sun.x > 0.0);
+            }
+        }
+        assert!((8..=32).contains(&right), "{right} of 40 on the right");
+    }
 
     fn planet(key: &str, seed: u64) -> PlanetVisualProfile {
         PlanetVisualProfile::from_seed_input(
