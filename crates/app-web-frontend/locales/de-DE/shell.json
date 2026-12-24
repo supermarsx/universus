@@ -68,6 +68,10 @@
   "shell.universe_closed.title": "Dieses Universum ist geschlossen",
   "shell.universe_closed.text": "Das Spiel in diesem Universum ist vorbei. Dein Konto und deine Daten erreichst du weiterhin.",
   "shell.notice.dismiss": "Meldung schließen",
+  "shell.notice.more": {
+    "one": "{count} weitere Meldung",
+    "other": "{count} weitere Meldungen"
+  },
   "shell.view.failed": "Das konnte nicht geladen werden",
   "shell.view.retry": "Erneut versuchen",
   "shell.view.changed": "Während du das Formular ausgefüllt hast, hat sich etwas geändert.",
