@@ -45,8 +45,12 @@ SET client_min_messages = warning;
 SELECT pg_advisory_xact_lock(hashtext('universus_service')) \g /dev/null
 SELECT format('CREATE ROLE %I', :'role')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
-ALTER ROLE :"role" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
-    PASSWORD :'password';
+-- Without a superuser PostgreSQL refuses even to name these rights. So they are only
+-- named if the role has one; whoever may not take it away then fails here.
+SELECT format('ALTER ROLE %I NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS', rolname)
+FROM pg_roles
+WHERE rolname = :'role' AND (rolsuper OR rolcreatedb OR rolreplication OR rolbypassrls) \gexec
+ALTER ROLE :"role" LOGIN NOCREATEROLE INHERIT PASSWORD :'password';
 GRANT universus_app TO :"role";
 COMMIT;
 SQL
