@@ -10,6 +10,8 @@
   "public.home.alliance": "Join an alliance",
   "public.home.alliance_text": "Trade, plan and defend together with other players.",
   "public.needs_script": "Universus needs JavaScript. Turn it on in your browser and reload the page.",
+  "public.sky.pause": "Pause animation",
+  "public.sky.play": "Play animation",
   "public.still_loading": "The page is still loading, so forms cannot be sent yet. What you type stays. If this does not go away, check your connection and reload the page.",
   "public.back_to_login": "Back to login",
   "public.field.email": "Email",

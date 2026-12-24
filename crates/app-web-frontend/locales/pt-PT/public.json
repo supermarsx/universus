@@ -10,6 +10,8 @@
   "public.home.alliance": "Entra numa aliança",
   "public.home.alliance_text": "Negoceia, planeia e defende em conjunto com outros jogadores.",
   "public.needs_script": "O Universus precisa de JavaScript. Ativa-o no navegador e recarrega a página.",
+  "public.sky.pause": "Parar animação",
+  "public.sky.play": "Retomar animação",
   "public.still_loading": "A página ainda está a carregar, por isso ainda não é possível enviar formulários. O que escreveres mantém-se. Se esta mensagem não desaparecer, verifica a ligação e recarrega a página.",
   "public.back_to_login": "Voltar ao início de sessão",
   "public.field.email": "E-mail",

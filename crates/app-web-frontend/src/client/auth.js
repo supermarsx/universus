@@ -277,11 +277,24 @@
     };
   }
 
+  /**
+   * Goes to a page of the game. It is loading already while form and picture
+   * fade, so the fade takes no time of its own.
+   */
+  function leaveFor(address) {
+    const back = () => document.body.classList.remove('is-leaving');
+    document.body.classList.add('is-leaving');
+    // Shown again by the way back, or because the page does not come.
+    window.addEventListener('pageshow', back, { once: true });
+    window.setTimeout(back, 4000);
+    window.location.assign(address);
+  }
+
   /** Opens the game, or the privacy page if the account can do nothing else. */
   async function enterGame(next) {
     // The answer to a login does not say whether the account is restricted.
     const session = await captureApi('/api/auth/session');
-    window.location.assign(session.value?.restricted ? '/account/privacy' : next || '/overview');
+    leaveFor(session.value?.restricted ? '/account/privacy' : next || '/overview');
   }
 
   /** Shows a wrong code at its field. */
@@ -416,7 +429,7 @@
           throw error;
         }
         feedback(form, t('public.register.done'));
-        window.location.assign('/overview');
+        leaveFor('/overview');
       });
     });
   }
@@ -530,7 +543,7 @@
         return;
       }
       const { termsRequired, verificationRequired } = answer.value;
-      if (!termsRequired && !verificationRequired) return window.location.assign(next);
+      if (!termsRequired && !verificationRequired) return leaveFor(next);
       form.hidden = !termsRequired;
       verification.hidden = termsRequired;
       lead.textContent = t(termsRequired ? 'public.conditions.terms_lead' : 'public.conditions.verify_lead');

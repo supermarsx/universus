@@ -58,6 +58,8 @@
     startView();
     // Last: it waits until the view has its contents.
     languageChange.start();
+    // Only pages without a session have it.
+    if (typeof startSky === 'function') startSky();
   }
 
   start();

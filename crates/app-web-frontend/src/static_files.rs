@@ -78,6 +78,11 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "fonts/archivo.woff2" => "archivo.woff2",
         "art/horizon.webp" => "horizon.webp",
         "art/horizon-small.webp" => "horizon-small.webp",
+        "art/sky-surface.webp" => "sky-surface.webp",
+        "art/sky-band.webp" => "sky-band.webp",
+        "art/sky-moon.webp" => "sky-moon.webp",
+        "art/sky-still.webp" => "sky-still.webp",
+        "art/sky-still-globe.webp" => "sky-still-globe.webp",
         "art/world-0.webp" => "world-0.webp",
         "art/world-1.webp" => "world-1.webp",
         "art/world-2.webp" => "world-2.webp",
@@ -127,6 +132,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "public.js",
         objects::filled(&client::PUBLIC_JS).into_bytes(),
     );
+    files.add("sky.js", client::SKY_JS.as_bytes());
     #[cfg(debug_assertions)]
     files.add(
         "gallery.js",

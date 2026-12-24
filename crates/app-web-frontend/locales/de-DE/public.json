@@ -10,6 +10,8 @@
   "public.home.alliance": "Einer Allianz beitreten",
   "public.home.alliance_text": "Handle, plane und verteidige dich gemeinsam mit anderen Spielern.",
   "public.needs_script": "Universus braucht JavaScript. Schalte es in deinem Browser ein und lade die Seite neu.",
+  "public.sky.pause": "Animation anhalten",
+  "public.sky.play": "Animation abspielen",
   "public.still_loading": "Die Seite lädt noch, deshalb lassen sich Formulare noch nicht absenden. Was du eingibst, bleibt erhalten. Wenn dieser Hinweis nicht verschwindet, prüfe deine Verbindung und lade die Seite neu.",
   "public.back_to_login": "Zurück zur Anmeldung",
   "public.field.email": "E-Mail-Adresse",

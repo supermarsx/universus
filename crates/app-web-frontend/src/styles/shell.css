@@ -353,7 +353,7 @@ body { padding-block-end: var(--notice-room, 0px); }
 .public-header nav { display: flex; align-items: center; gap: 1.1rem; }
 .public-header nav a:not(.button) { color: var(--text); }
 /* The planet, with shade above for the links and below for the page. */
-.landing-page, .auth-page {
+.landing-page {
   --art: url(static:horizon.webp);
   --art-height: max(36rem, 86vh);
   --art-place: 72%;
@@ -363,6 +363,39 @@ body { padding-block-end: var(--notice-room, 0px); }
     var(--art) var(--art-place) 0 / auto var(--art-height) no-repeat,
     var(--void);
 }
+/* The still picture: stars, and the planet in the same place as in `layout` of
+   `sky.js`. Its square is 1.12 times as wide as the planet. */
+.auth-page {
+  --globe: 124vh;
+  --globe-x: calc(max(80vw, clamp(1rem, 9vw, 11rem) + 28.875rem + var(--globe) / 2) - var(--globe) * .56);
+  --globe-y: calc(76vh - var(--globe) * .56);
+}
+.auth-page::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    url(static:sky-still-globe.webp) var(--globe-x) var(--globe-y) / calc(var(--globe) * 1.12) auto no-repeat,
+    url(static:sky-still.webp) 50% 0 / cover no-repeat;
+}
+@media (max-width: 47.99rem) {
+  .auth-page { --globe: 154vw; --globe-x: calc(70vw - var(--globe) * .56); --globe-y: calc(76.5vh - var(--globe) * .06); }
+}
+/* What moves lies over the still picture and fades in; see `sky.js`. */
+.sky { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.5s ease-in-out; pointer-events: none; }
+.sky.is-live { opacity: 1; }
+/* Into the game: form and picture give way to the ground of every page. */
+.auth-page::after { content: ""; position: fixed; z-index: -1; inset: 0; background: var(--void); opacity: 0; pointer-events: none; }
+.auth-page.is-leaving::after { opacity: 1; }
+.auth-page.is-leaving .public-page { opacity: 0; translate: 0 -.35rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .auth-page::after, .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
+}
+/* Stars pass behind these words, which stand on no card. */
+.auth-page .public-header { background: linear-gradient(color-mix(in srgb, var(--void) 88%, transparent) 45%, transparent); }
+.auth-page .site-footer > * { --ground: color-mix(in srgb, var(--void) 85%, transparent); border-radius: var(--radius); background: var(--ground); box-shadow: 0 0 .9rem .45rem var(--ground); }
 .public .site-footer { margin-block-start: 1.5rem; background: none; border: 0; padding-inline: clamp(1rem, 4vw, 3rem); }
 .landing { padding: clamp(2rem, 11vh, 8rem) clamp(1rem, 4vw, 3rem) 3rem; }
 .landing-hero { max-width: 31rem; }
@@ -449,7 +482,7 @@ body { padding-block-end: var(--notice-room, 0px); }
   .tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tab-bar .nav-link { width: 100%; flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.5rem; padding: .3rem .1rem; font-size: .6875rem; font-stretch: var(--narrow); border-radius: 0; }
   .tab-bar .nav-link.active { background: none; box-shadow: inset 0 2px var(--sun); }
-  .landing-page, .auth-page { --art: url(static:horizon-small.webp); --art-height: 23rem; --art-place: 62%; }
+  .landing-page { --art: url(static:horizon-small.webp); --art-height: 23rem; --art-place: 62%; }
   .landing { padding-block-start: 15rem; }
   .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
   .worlds { margin-block-start: 2.5rem; justify-content: space-between; }

@@ -64,6 +64,7 @@ pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
         include_str!("shell.js"),
         include_str!("auth.js"),
         account::PUBLIC,
+        include_str!("sky_start.js"),
         include_str!("status.js"),
         include_str!("staff_view.js"),
         include_str!("language.js"),
@@ -80,6 +81,8 @@ pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
 /// together by `install.rs`, the other belongs to the page without a connection.
 pub(crate) const WORKER_JS: &str = include_str!("worker.js");
 pub(crate) const OFFLINE_JS: &str = include_str!("offline.js");
+/// The living sky behind the pages for signing in, loaded by `sky_start.js`.
+pub(crate) const SKY_JS: &str = include_str!("sky.js");
 
 /// The script with the component gallery, for development. Not in a release build.
 #[cfg(debug_assertions)]
@@ -107,7 +110,7 @@ mod tests {
         use std::io::Write;
         use std::process::{Command, Stdio};
         assert!(PUBLIC_JS.len() * 2 < CLIENT_JS.len());
-        for script in [&*CLIENT_JS, &*PUBLIC_JS, &*GALLERY_JS] {
+        for script in [&*CLIENT_JS, &*PUBLIC_JS, &*GALLERY_JS, SKY_JS] {
             let mut node = Command::new("node")
                 .args(["--check", "-"])
                 .stdin(Stdio::piped())

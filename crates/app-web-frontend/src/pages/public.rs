@@ -543,6 +543,20 @@ pub(crate) fn render_public_page(
     public_document(state, locale, path, "auth-page", &body)
 }
 
+/// Pages for signing in and up, and for getting back in: the sky behind them
+/// moves (UIX-040). Pages to read stay still.
+const LIVING_SKY: &[&str] = &[
+    "/login",
+    "/register",
+    "/forgot-password",
+    "/reset-password",
+    "/verify-email",
+    "/confirm-email",
+    "/undo-email",
+    "/oauth/register",
+    "/oauth/second-factor",
+];
+
 /// Header, contents and footer of a page without a session.
 fn public_document(
     state: &AppState,
@@ -573,14 +587,24 @@ fn public_document(
         locale.render(template),
         foot_line(locale, path, &install),
     );
+    let mut meta = if is_app {
+        crate::install::head(state, locale)
+    } else {
+        String::new()
+    };
+    if LIVING_SKY.contains(&path) {
+        meta.push_str(&format!(
+            "\n  <meta name=\"sky\" content=\"{}\" data-surface=\"{}\" data-band=\"{}\" data-moon=\"{}\">",
+            url("sky.js"),
+            url("sky-surface.webp"),
+            url("sky-band.webp"),
+            url("sky-moon.webp"),
+        ));
+    }
     Document {
         locale,
         title: locale.page_title(path),
-        meta: &if is_app {
-            crate::install::head(state, locale)
-        } else {
-            String::new()
-        },
+        meta: &meta,
         attributes: &format!(r#"class="public {class}""#),
         body: &body,
         script: "public.js",
@@ -714,6 +738,20 @@ mod tests {
         }
         let (_, html) = page(Request::get("/oauth/register")).await;
         assert!(!html.contains(r#"type="password""#));
+    }
+
+    /// The sky moves where somebody signs in, and nowhere else (UIX-040).
+    #[tokio::test]
+    async fn only_the_pages_for_signing_in_have_a_moving_sky() {
+        for path in LIVING_SKY {
+            let (_, html) = page(Request::get(*path)).await;
+            assert!(html.contains(r#"<meta name="sky" content="#), "{path}");
+            assert!(html.contains(r#"class="public auth-page""#), "{path}");
+        }
+        for path in ["/", "/conditions", "/help"] {
+            let (_, html) = page(Request::get(path)).await;
+            assert!(!html.contains(r#"<meta name="sky""#), "{path}");
+        }
     }
 
     /// The script needs these to offer a universe.

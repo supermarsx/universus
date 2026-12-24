@@ -10,6 +10,8 @@
   "public.home.alliance": "Rejoignez une alliance",
   "public.home.alliance_text": "Commercez, planifiez et défendez-vous avec d’autres joueurs.",
   "public.needs_script": "Universus a besoin de JavaScript. Activez-le dans votre navigateur et rechargez la page.",
+  "public.sky.pause": "Arrêter l’animation",
+  "public.sky.play": "Relancer l’animation",
   "public.still_loading": "La page est encore en cours de chargement, les formulaires ne peuvent donc pas encore être envoyés. Ce que vous saisissez est conservé. Si ce message ne disparaît pas, vérifiez votre connexion et rechargez la page.",
   "public.back_to_login": "Retour à la connexion",
   "public.field.email": "E-mail",
