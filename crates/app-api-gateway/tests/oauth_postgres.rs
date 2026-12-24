@@ -728,9 +728,14 @@ async fn a_directory_failure_after_the_provider_is_a_503_and_not_a_new_account()
 async fn a_challenge_comes_after_failures_and_cannot_be_used_twice() {
     let site = Site::open().await;
     site.password_account("Alice", 1).await;
-    for _ in 0..3 {
+    for attempt in 0..3 {
         let wrong = site.password_login("Alice", "WrongHorse1").await;
-        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            wrong.status,
+            StatusCode::UNAUTHORIZED,
+            "{attempt}: {}",
+            wrong.body
+        );
     }
     // The right password as well, and somebody unknown just the same.
     let asked = site.password_login("Alice", PASSWORD).await;
@@ -746,10 +751,10 @@ async fn a_challenge_comes_after_failures_and_cannot_be_used_twice() {
         let answer = site.send("POST", "/api/auth/login", &[], body).await;
         (answer.status, answer.body)
     };
-    let (status, _) = platform_testkit::solving_challenges(wrong.clone(), login).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = platform_testkit::solving_challenges(wrong.clone(), login).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     let used = answered.lock().unwrap().clone();
-    assert!(used["token"].is_string());
+    assert!(used["token"].is_string(), "{used}");
 
     // The same answer again, for another form or from another place: no.
     let mut again = json!({"email": "alice@example.test", "password": PASSWORD});
@@ -759,7 +764,8 @@ async fn a_challenge_comes_after_failures_and_cannot_be_used_twice() {
         .await;
     replayed.refused(403, "challenge_required");
     // One more failure means more work.
-    assert!(replayed.body["challenge"]["difficulty"].as_u64().unwrap() > bits);
+    let harder = replayed.body["challenge"]["difficulty"].as_u64();
+    assert!(harder > Some(bits), "{bits} before, now {}", replayed.body);
     let elsewhere = [198, 18, 5, 5];
     let fresh = site.password_login("Alice", PASSWORD).await.body["challenge"].clone();
     assert_ne!(fresh["token"], used["token"]);
