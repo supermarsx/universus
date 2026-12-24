@@ -32,6 +32,9 @@ async function staff(name, universe, on) {
     /** Password and code, when the site asks for them. */
     async prove() {
       if (!await page.js("!!document.querySelector('#step-up-title')")) return false;
+      // The site asks only after a 403 that says so. That one was no refusal.
+      const asked = page.statuses.findLastIndex(([status]) => status === 403);
+      if (asked >= 0) page.statuses.splice(asked, 1);
       await page.set('#step-up-password', PASSWORD);
       await page.set('#step-up-code', await totp(secret));
       await page.click('dialog:has(#step-up-title) button[type=submit]');
@@ -296,32 +299,6 @@ await part('privacy', async () => {
   await second.act('approve');
   await second.send({ code: 'request_valid' });
   check('privacy: two approve it', ['approved', 'queued', 'processing', 'completed'].includes(await state()), [await state(), await second.dialog(), await second.text()]);
-});
-
-await part('bot removals', async () => {
-  // A bot on each, with a request of the same number.
-  const number = 1 + Math.max(...await Promise.all([sql, there].map(async (on) => Number((await on('SELECT COALESCE(MAX(id), 0) FROM gdpr_requests'))[0][0]))));
-  for (const [on, universe, name] of [[sql, 1, 'Heretic'], [there, far.id, 'Farabot']]) {
-    await on(`INSERT INTO users (username, email, password_hash, universe_id, is_bot) VALUES ('${name}${RUN}', '${name}${RUN}@example.test', '!none!', ${universe}, TRUE);
-      SELECT setval(pg_get_serial_sequence('gdpr_requests', 'id'), ${number - 1});
-      INSERT INTO gdpr_requests (user_id, universe_id, request_type, status, idempotency_key, request_source, cooling_off_until)
-      SELECT id, universe_id, 'erasure', 'cooling_off', 'browser-' || id, 'bot_removal', now() - INTERVAL '1 minute' FROM users WHERE username = '${name}${RUN}'`);
-  }
-  const state = async (on) => (await on(`SELECT status FROM gdpr_requests WHERE id = ${number}`))[0]?.[0];
-  check('bot removals: both have one number', await state(sql) === 'cooling_off' && await state(there) === 'cooling_off');
-  const shown = (name) => boss.until(`document.querySelector('[data-removals] table')?.innerText.includes('${name}${RUN}')`);
-  await boss.show('privacy');
-  check('bot removals: the first server is shown first', await shown('Heretic') && !(await boss.text()).includes(`Farabot${RUN} `), await boss.text());
-  check('bot removals: and says that there are two', await boss.js("[...document.querySelector('#removals-server').options].map(o=>o.value).join()") === 'shard-1,shard-2');
-  await boss.set('#removals-server', 'shard-2');
-  check('bot removals: the other one has its own list', await shown('Farabot') && !await boss.js(`document.querySelector('[data-removals]').innerText.includes('Heretic${RUN}')`), await boss.text());
-  await boss.look('bot-removals-on-shard-2');
-  await boss.act('approve-removals');
-  const dialog = await boss.dialog();
-  check('bot removals: the dialog names the server and the bot', dialog.includes('shard-2') && dialog.includes(`Farabot${RUN}`) && !dialog.includes(`Heretic${RUN}`), dialog);
-  await boss.send({ code: 'bots_not_needed' });
-  check('bot removals: approved there', await boss.until("!!document.querySelector('[data-outcome]')") && !['cooling_off', 'in_review'].includes(await state(there)), [await state(there), await boss.text()]);
-  check('bot removals: and nothing on the first server', await state(sql) === 'cooling_off' && await one(`SELECT COUNT(*) FROM privacy_admin_decisions WHERE request_id = ${number}`) === '0', await state(sql));
 });
 
 await part('statistics', async () => {
@@ -589,6 +566,33 @@ await part('move', async () => {
   const mail = await play('Cleo', 'GET', '/api/messages?box=inbox');
   const subjects = mail.body.data.map(({ subject }) => subject).filter((subject) => ['one', 'two', 'three'].includes(subject));
   check('move: the newest mail is first', subjects.join() === 'three,two,one', subjects);
+});
+
+// After the move: two requests with one number are in the way of one.
+await part('bot removals', async () => {
+  // A bot on each, with a request of the same number. Each database hands out
+  // numbers of its own, so this one is given by hand and lies ahead of both.
+  const number = 500 + Math.max(...await Promise.all([sql, there].map(async (on) => Number((await on('SELECT COALESCE(MAX(id), 0) FROM gdpr_requests'))[0][0]))));
+  for (const [on, universe, name] of [[sql, 1, 'Heretic'], [there, far.id, 'Farabot']]) {
+    await on(`INSERT INTO users (username, email, password_hash, universe_id, is_bot) VALUES ('${name}${RUN} [BOT]', '${name}${RUN}@example.test', '!none!', ${universe}, TRUE);
+      INSERT INTO gdpr_requests (id, user_id, universe_id, request_type, status, idempotency_key, request_source, cooling_off_until)
+      SELECT ${number}, id, universe_id, 'erasure', 'cooling_off', 'browser-' || id, 'bot_removal', now() - INTERVAL '1 minute' FROM users WHERE username = '${name}${RUN} [BOT]'`);
+  }
+  const state = async (on) => (await on(`SELECT status FROM gdpr_requests WHERE id = ${number}`))[0]?.[0];
+  check('bot removals: both have one number', await state(sql) === 'cooling_off' && await state(there) === 'cooling_off');
+  const shown = (name) => boss.until(`document.querySelector('[data-removals] table')?.innerText.includes('${name}${RUN}')`);
+  await boss.show('privacy');
+  check('bot removals: the first server is shown first', await shown('Heretic') && !(await boss.text()).includes(`Farabot${RUN} `), await boss.text());
+  check('bot removals: and says that there are two', await boss.js("[...document.querySelector('#removals-server').options].map(o=>o.value).join()") === 'shard-1,shard-2');
+  await boss.set('#removals-server', 'shard-2');
+  check('bot removals: the other one has its own list', await shown('Farabot') && !await boss.js(`document.querySelector('[data-removals]').innerText.includes('Heretic${RUN}')`), await boss.text());
+  await boss.look('bot-removals-on-shard-2');
+  await boss.act('approve-removals');
+  const dialog = await boss.dialog();
+  check('bot removals: the dialog names the server and the bot', dialog.includes('shard-2') && dialog.includes(`Farabot${RUN}`) && !dialog.includes(`Heretic${RUN}`), dialog);
+  await boss.send({ code: 'bots_not_needed' });
+  check('bot removals: approved there', await boss.until("!!document.querySelector('[data-outcome]')") && !['cooling_off', 'in_review'].includes(await state(there)), [await state(there), await boss.text()]);
+  check('bot removals: and nothing on the first server', await state(sql) === 'cooling_off' && await one(`SELECT COUNT(*) FROM privacy_admin_decisions WHERE request_id = ${number}`) === '0', await state(sql));
 });
 
 await second.profile.close();
