@@ -116,6 +116,10 @@ pub const SERVER: Plan = Plan {
             "Running it",
             &[
                 (
+                    "docs/server-admin/command.md",
+                    "One command for installing, updating, going back and the daily work.",
+                ),
+                (
                     "docs/server-admin/staff.md",
                     "The address of the admin site, roles, and staff who are locked out.",
                 ),
@@ -266,6 +270,7 @@ embedded!(
     "docs/server-admin/providers.md"
     "docs/server-admin/backups.md"
     "docs/before-launch.md"
+    "docs/server-admin/command.md"
     "docs/server-admin/staff.md"
     "docs/server-admin/universes.md"
     "docs/server-admin/monitoring.md"

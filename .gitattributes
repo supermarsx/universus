@@ -5,6 +5,7 @@
 # unstartable, so check them out with LF on every platform.
 *.sh text eol=lf
 *.pl text eol=lf
+/universus text eol=lf
 cache/valkey.conf text eol=lf
 message-broker/lavinmq.ini text eol=lf
 

@@ -168,6 +168,11 @@ services:
     <<: *limits
     container_name: !reset null
     ports: !reset []
+    # The site has no figures here, see METRICS_PORT above. Without this the alert
+    # ServiceDown would be on for ever.
+    volumes:
+      - ./deploy/behind-proxy/no-site-metrics.yml:/etc/prometheus/rules/site-alerts.yml:ro
+      - ./deploy/behind-proxy/no-site-metrics.yml:/etc/prometheus/scrape/site-metrics.yml:ro
 
   grafana:
     <<: *limits

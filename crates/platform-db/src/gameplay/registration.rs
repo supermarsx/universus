@@ -7,7 +7,7 @@ use tokio_postgres::Transaction;
 use super::settings::load_starting_stock;
 use super::settle::{map_planet_row, planet_select_sql};
 use super::types::{map_write_db_error, parse_id, GameplayPlanetRow, GameplayWriteError};
-use crate::auth::{insert_terms_acceptance, mark_address_verified};
+use crate::auth::{insert_terms_acceptance, mark_address_verified, BY_LINK};
 use crate::config::load_balance_settings;
 use crate::oauth::insert_provider_identity;
 use crate::{
@@ -313,9 +313,16 @@ async fn add_details(
             .as_deref()
             .is_some_and(|checked| normalize_account_email(checked) == email);
     if checked {
-        mark_address_verified(transaction, universe_id, account_id, email, evidence)
-            .await
-            .map_err(|error| AccountCreateError::Database(format!("{error:?}")))?;
+        mark_address_verified(
+            transaction,
+            universe_id,
+            account_id,
+            email,
+            evidence,
+            BY_LINK,
+        )
+        .await
+        .map_err(|error| AccountCreateError::Database(format!("{error:?}")))?;
     }
     Ok(())
 }

@@ -11,6 +11,10 @@ global:
 rule_files:
   - /etc/prometheus/rules/*.yml
 
+# The site for players: site-metrics.yml, or nothing behind a proxy in a container.
+scrape_config_files:
+  - /etc/prometheus/scrape/*.yml
+
 alerting:
   alertmanagers:
     - static_configs:
@@ -24,7 +28,6 @@ scrape_configs:
         port: 9464
         names:
           - rust-api-gateway
-          - rust-web-frontend
           - rust-admin-web
           - rust-admin-api
           - rust-mcp-gateway

@@ -1,0 +1,16 @@
+# The figures of the site for players. In a file of their own, because behind a proxy in a
+# container they are switched off: everybody on the network of the proxy could read them.
+# deploy/behind-proxy/compose.yml then puts an empty file here and at site-alerts.yml.
+scrape_configs:
+  - job_name: site
+    dns_sd_configs:
+      - refresh_interval: 10s
+        type: A
+        port: 9464
+        names: [rust-web-frontend]
+    # As in prometheus.yml, which says why.
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: job
+      - source_labels: [__meta_dns_name]
+        target_label: __param_service

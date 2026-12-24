@@ -66,6 +66,15 @@ pub struct UniverseActor {
     pub universe_id: Option<i64>,
 }
 
+impl UniverseActor {
+    /// Somebody with a shell on the server, who need not have an account. The
+    /// history then names nobody.
+    pub const HOST: Self = Self {
+        user_id: 0,
+        universe_id: None,
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UniverseChange {
     /// Only before the universe has planets.
@@ -653,7 +662,7 @@ async fn record_change(
             &[
                 &universe_id,
                 &action,
-                &actor.user_id,
+                &Some(actor.user_id).filter(|id| *id != UniverseActor::HOST.user_id),
                 &actor.universe_id,
                 &before.map(Json),
                 &after.map(Json),
