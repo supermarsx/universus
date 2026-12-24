@@ -158,12 +158,14 @@ impl ShardRouter {
 }
 
 impl crate::Database {
-    /// The file name of the newest step that this database has.
+    /// The file name of the step that was applied last. It need not have the
+    /// highest number: a missing lower one is applied when it arrives.
     pub async fn last_applied_migration(&self) -> crate::DbResult<Option<String>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query_opt(
-                "SELECT filename FROM universus_schema_migrations ORDER BY version DESC LIMIT 1",
+                "SELECT filename FROM universus_schema_migrations
+                 ORDER BY applied_at DESC, version DESC LIMIT 1",
                 &[],
             )
             .await

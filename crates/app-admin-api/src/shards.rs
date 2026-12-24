@@ -97,9 +97,10 @@ fn shard_json(shard: &ShardOverview, open: Option<&ShardMigrationRun>) -> Value 
     let report = &shard.report;
     let applied = report["applied"].as_array().map_or(0, Vec::len);
     let pending = report["pending"].as_array().map_or(0, Vec::len);
+    // Applied last, and of one second the highest. They are listed by number.
     let newest = report["applied"]
         .as_array()
-        .and_then(|steps| steps.last())
+        .and_then(|steps| steps.iter().max_by_key(|step| step["appliedAt"].as_i64()))
         .map(|step| step["name"].clone());
     json!({
         "shardId": shard.shard_id,
@@ -293,5 +294,35 @@ pub async fn takes_universes(state: &AppState) -> Result<(), StaffError> {
         Ok(false) => Ok(()),
         Ok(true) => Err(StaffError::Conflict("shard_draining")),
         Err(cause) => Err(StaffError::Database(cause.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_names_the_step_that_was_applied_last() {
+        let name = |applied: Value| {
+            let shard = ShardOverview {
+                shard_id: "shard-1".to_string(),
+                ordinal: 1,
+                first: true,
+                draining: false,
+                answering: true,
+                latency_ms: None,
+                report: json!({ "applied": applied }),
+                measured_at_unix: None,
+            };
+            shard_json(&shard, None)["migration"]["name"].clone()
+        };
+        let step = |name: &str, at: i64| json!({ "name": name, "appliedAt": at });
+        assert_eq!(
+            name(json!([step("1_a", 5), step("2_late", 9), step("3_b", 5)])),
+            "2_late"
+        );
+        // One run applies many in a second, in the order of their numbers.
+        assert_eq!(name(json!([step("1_a", 5), step("2_b", 5)])), "2_b");
+        assert_eq!(name(Value::Null), Value::Null);
     }
 }

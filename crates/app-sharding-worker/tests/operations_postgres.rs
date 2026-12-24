@@ -59,6 +59,13 @@ async fn a_failed_migration_on_one_shard_leaves_the_other_serving() {
     shards
         .until(0, SOON, answering, "shard-1 true 1, shard-2 true 0")
         .await;
+
+    // A step with a lower number may come later, and is the last one then.
+    shards.write_step(1, "9000_late.sql", "SELECT 1;\n");
+    directory.execute(order, &[]).await.unwrap();
+    let last = "SELECT state || ' ' || COALESCE(last_applied, '')
+                FROM shard_migration_runs ORDER BY id DESC LIMIT 1";
+    shards.until(0, SOON, last, "done 9000_late.sql").await;
     let runs = "SELECT COUNT(*)::TEXT FROM universus_schema_migration_runs WHERE host <> ''";
     let on_first = shards.text(0, runs).await;
     let on_second = shards.text(1, runs).await;
