@@ -76,9 +76,8 @@ export async function guides() {
         await page.go(url);
         await page.key('/');
         await page.type('<xqzzy qqwx>');
-        await sleep(600);
         const nothing = await page.js("document.querySelector('[data-guide]').dataset.nothing");
-        check(`${name} ${size}: nothing found is said, with three pages that come closest`, (await hits(page)).length === 3 && await count(page) === nothing, await count(page));
+        check(`${name} ${size}: nothing found is said, with three pages that come closest`, await page.until(`document.querySelector('.guide-count').textContent===${JSON.stringify(nothing)}`) && (await hits(page)).length === 3, await count(page));
         await page.key('Escape');
         check(`${name} ${size}: Escape leads back`, await page.until("!document.querySelector('dialog[open]')&&document.activeElement?.matches('[data-guide-find]')"));
       }

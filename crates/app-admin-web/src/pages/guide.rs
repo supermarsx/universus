@@ -158,7 +158,7 @@ mod tests {
             assert_eq!(open(path, &finance).0, status(for_finance), "{path}");
             let list = open("/guide", &finance).1;
             assert_eq!(list.contains(&format!("/slug{path}\"")), for_finance);
-            assert_eq!(list.contains("guide-moderator.js"), false);
+            assert!(!list.contains("guide-moderator.js"));
         }
         for path in ["/guide/nothing", "/guides", "/guide/"] {
             assert_eq!(open(path, &superadmin).0, StatusCode::NOT_FOUND, "{path}");
