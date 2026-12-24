@@ -90,7 +90,12 @@ pub fn status(
         screen.say(format!("Last backup   {backup}"));
     }
     if services.is_empty() {
-        screen.say("The game does not run. Next: universus deploy");
+        // Of a run that stopped, the line above says how it goes on.
+        screen.say(if unfinished(&memory).is_some() {
+            "The game does not run."
+        } else {
+            "The game does not run. Next: universus deploy"
+        });
     } else {
         screen.say("");
         let rows: Vec<Vec<String>> = services

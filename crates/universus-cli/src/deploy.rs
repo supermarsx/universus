@@ -909,6 +909,10 @@ impl Deploy<'_> {
         self.say("Checking the machine");
         self.check_machine()?;
         c.place.make_private()?;
+        if c.place.memory()["restore"].is_object() {
+            return Err(failed("a restore did not come to its end")
+                .next("universus backup restore --continue goes on. If it left the databases unchanged, universus start opens the game as it was"));
+        }
         let mut made_now = false;
         match EnvFile::read(&c.place.env())? {
             Some(env) => {
@@ -929,10 +933,6 @@ impl Deploy<'_> {
                 .screen
                 .say("   would then build, start and check every service");
             return Ok(json!({ "ok": true, "dryRun": true }));
-        }
-        if c.place.memory()["restore"].is_object() {
-            return Err(failed("a restore did not come to its end")
-                .next("universus backup restore --continue goes on. If it left the databases unchanged, universus start opens the game as it was"));
         }
         c.check_config()?;
         let config = c.config()?;
