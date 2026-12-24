@@ -1,31 +1,3 @@
-/* Behind every signed-in page: a few stars and the lit edge of a planet. */
-body.app {
-  background:
-    radial-gradient(1px 1px at 12% 18%, var(--star), transparent),
-    radial-gradient(1px 1px at 71% 9%, var(--star), transparent),
-    radial-gradient(1.5px 1.5px at 38% 62%, var(--star), transparent),
-    radial-gradient(1px 1px at 88% 44%, var(--star), transparent),
-    radial-gradient(1px 1px at 55% 83%, var(--star), transparent),
-    radial-gradient(1.5px 1.5px at 24% 91%, var(--star), transparent),
-    var(--void);
-  background-size: 31rem 27rem;
-}
-body.app::before {
-  content: "";
-  position: fixed;
-  z-index: -1;
-  inset-block-start: 4.75rem;
-  inset-inline-end: -40rem;
-  width: 90rem;
-  height: 90rem;
-  border-radius: 50%;
-  background: radial-gradient(circle at 34% 8%, var(--glow), transparent 38%), var(--void);
-  box-shadow: inset 0 1.5px 0 var(--limb), inset 0 1.5rem 4rem -1.5rem var(--limb), 0 -.5rem 4rem -1rem var(--glow);
-  -webkit-mask: linear-gradient(black 8%, transparent 34%);
-  mask: linear-gradient(black 8%, transparent 34%);
-  pointer-events: none;
-}
-
 .brand {
   display: inline-flex;
   align-items: center;
@@ -89,6 +61,8 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 .colony-text { display: grid; min-width: 0; line-height: 1.25; }
 /* A name in another script starts where the others do. */
 .colony-text strong { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.colony-short { display: inline-flex; align-items: center; gap: .25rem; font-size: var(--text-xs); color: var(--warn); }
+.colony-short .icon { width: .85rem; height: .85rem; }
 .colony-panel { width: 19rem; }
 .colony-choice {
   display: grid;
@@ -189,6 +163,20 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 }
 .resource.is-full strong, .resource.is-full small { color: var(--warn); }
 .resource.is-short strong, .resource.is-short small { color: var(--danger); }
+/* The whole cell leads to the ways out, and has the tooltip. */
+.resource:has(.energy-way) { position: relative; }
+@media (min-width: 48rem) { .resource-bar:has(.energy-way) { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr) minmax(0, .75fr); } }
+/* Everything else in a cell lets the pointer through to its button. */
+.energy-way { color: inherit; text-decoration: none; pointer-events: auto; }
+.energy-way::after { content: ""; position: absolute; inset: 0; }
+.energy-way .icon { display: inline-block; width: .8rem; height: .8rem; margin-inline-end: .2rem; vertical-align: -.1rem; color: inherit; }
+.energy-way:hover { text-decoration: underline; }
+/* The words do not fit into a narrow bar. They stay for screen readers. */
+.way-short { display: none; }
+@media (max-width: 79.9rem) {
+  .way-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .way-short { display: inline; }
+}
 .resource-bar.is-stale strong { color: var(--muted); font-style: italic; }
 .short-amount, .is-long .full-amount { display: none; }
 .is-long .short-amount { display: inline; }
@@ -284,9 +272,10 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 main { flex: 1; min-width: 0; width: 100%; }
 .app main { padding: clamp(.9rem, 2vw, 1.75rem); max-width: 90rem; margin-inline: auto; }
 /* The title sits on a horizon: light that fades along the edge of a planet. */
-.app main > h1 { display: flex; align-items: center; gap: var(--space-4); margin-block-end: var(--space-4); }
-.app main > h1::after { content: ""; flex: 1; height: 1px; background: linear-gradient(to right, var(--limb), transparent 85%); }
-.app main > h1:dir(rtl)::after { background: linear-gradient(to left, var(--limb), transparent 85%); }
+.app main > h1 { margin-block-end: var(--space-4); }
+:is(.app main > h1, .page-head[data-head="quiet"] h1) { display: flex; align-items: center; gap: var(--space-4); }
+:is(.app main > h1, .page-head[data-head="quiet"] h1)::after { content: ""; flex: 1; height: 1px; background: linear-gradient(to right, var(--limb), transparent 85%); }
+:is(.app main > h1, .page-head[data-head="quiet"] h1):dir(rtl)::after { background: linear-gradient(to left, var(--limb), transparent 85%); }
 
 .notices { display: grid; gap: .5rem; }
 .notices:not(:empty) { margin-block-end: 1rem; }
@@ -414,7 +403,6 @@ main { flex: 1; min-width: 0; width: 100%; }
 @media (max-width: 47.9rem) {
   html { scroll-padding-block: 7rem 5rem; }
   body.app { padding-block-end: calc(3.6rem + env(safe-area-inset-bottom)); }
-  body.app::before { inset-block-start: 7rem; inset-inline-end: -66rem; }
   .deck { flex-wrap: wrap; gap: 0; padding: 0; }
   .deck > .brand { display: none; }
   .deck:has(.colony-switcher[hidden]) > .brand span { position: static; width: auto; height: auto; clip-path: none; }
@@ -450,8 +438,8 @@ main { flex: 1; min-width: 0; width: 100%; }
   /* The shade behind it, which closes it. */
   .languages details[open]::before { content: ""; position: fixed; z-index: 41; inset: 0; background: var(--shade); }
 }
-@media (max-width: 47.9rem) and (prefers-reduced-motion: no-preference) {
-  .languages details[open] .language-list { animation: slide .2s ease-out; }
+@media (max-width: 47.9rem) {
+  :root[data-motion="full"] .languages details[open] .language-list { animation: slide .2s ease-out; }
 }
 
 @media (max-width: 24rem) {

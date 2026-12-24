@@ -76,6 +76,8 @@
     return `<li class="order-card${locked ? ' is-locked' : ''}"${key ? ` data-card="${escapeHtml(key)}"` : ''}><span class="order-icon">${icon(symbol)}</span><div class="order-head"><h3>${escapeHtml(title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay">${costList(cost, stock)}${seconds || (stock && !locked) ? `<div class="order-line">${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}${stock && !locked ? priceLine(cost, stock, units, key) : ''}</div>` : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
+  /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */
+  const levelFact = (nodes, key) => nodes.has(key) && [`b-${key}`, buildingName(key), t('gameplay.level', { level: numeric(nodes.get(key).level) })];
   const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;
   const affordable = (cost, stock) => ['metal', 'crystal', 'deuterium'].every((name) => numeric(cost[name]) <= numeric(stock[name]));
   /** Amounts to compare a price with. Energy is not paid from a stock. A moon is not in the bar at the top. */

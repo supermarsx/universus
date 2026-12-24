@@ -102,6 +102,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ECO-010 | `dbsrc/gameplay/settle::the_cases_for_the_forecast_of_the_pages_are_up_to_date`, `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` |
 | ECO-011 | `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` |
 | ECO-012 | `crates/app-web-frontend/tests/client/forecast.test.mjs`, `tests/a11y/forecast.mjs` (part: one planet) |
+| ECO-013 | `gw/gameplay_routes::a_shortage_of_energy_is_explained_with_its_ways_out`, `crates/app-web-frontend/tests/client/energy.test.mjs`, `crates/app-web-frontend/tests/client/tooltip.test.mjs` |
+| ECO-014 | `gw/gameplay_routes::a_shortage_of_energy_is_explained_with_its_ways_out`, `crates/app-web-frontend/tests/client/energy.test.mjs` |
+| ECO-015 | `gw/gameplay_routes::a_shortage_of_energy_is_explained_with_its_ways_out`, `dbsrc/gameplay/outlook::a_mine_too_many_lowers_the_output`, `crates/app-web-frontend/tests/client/energy.test.mjs` |
+| ECO-016 | `gw/gameplay_routes::a_shortage_of_energy_is_explained_with_its_ways_out`, `dbsrc/gameplay/outlook::the_smallest_order_that_covers_the_demand_is_found`, `dbsrc/gameplay/outlook::a_reactor_that_burns_the_stock_empty_is_no_way_out` |
+| ECO-017 | `crates/app-web-frontend/tests/client/energy.test.mjs` |
 
 ## Buildings, research, units
 
@@ -499,6 +504,11 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-032 | `crates/game-guide/tests/search.test.mjs`, `site/look::the_light_guides_can_be_read`, `tests/a11y/guides.mjs` |
 | UIX-033 | `crates/app-admin-web/src/pages/guide.rs::everybody_reads_the_guides_of_their_work`, `db/guide::the_moderator_guide_shows_the_rights_of_the_roles` |
 | UIX-034 | `crates/game-guide/tests/static_site.rs::the_guides_stand_on_their_own`, `crates/game-guide/src/books.rs::every_guide_can_be_read_and_every_link_leads_somewhere` |
+| UIX-024 | `crates/app-web-frontend/tests/client/page_head.test.mjs`, `tests/a11y/looks.mjs` |
+| UIX-025 | `site/nav::main_pages_have_a_picture_and_pages_to_read_are_quiet`, `crates/app-web-frontend/tests/client/page_head.test.mjs` |
+| UIX-026 | `gw/themes::a_theme_is_free_or_owned`, `site/look::the_choices_of_a_player_are_in_the_sheet`, `tests/a11y/looks.mjs` |
+| UIX-027 | `gw/themes::a_theme_is_free_or_owned`, `site/look::the_choices_of_a_player_are_in_the_sheet`, `crates/app-web-frontend/tests/client/motion.test.mjs`, `tests/a11y/looks.mjs` |
+| UIX-028 | `site/look::text_can_be_read_on_the_clouds_of_every_theme`, `site/look::the_choices_of_a_player_are_in_the_sheet`, `tests/a11y/looks.mjs` |
 | I18-001 | `site/i18n::no_text_is_missing_in_any_language`, `crates/app-admin-web/src/locale.rs::every_language_has_every_text_with_its_placeholders_and_plural_forms`, `crates/platform-messages/src/catalogue.rs::no_message_text_is_missing_in_any_language` |
 | I18-002 | `site/i18n::no_page_has_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` |
 | I18-003 | `site/i18n::keys_belong_to_their_area_and_appear_once` |

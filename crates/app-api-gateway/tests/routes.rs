@@ -190,6 +190,7 @@ async fn personal_gameplay_routes_require_signed_authentication() {
         ("GET", "/api/planets/p-001", None),
         ("GET", "/api/planets/p-001/resources", None),
         ("GET", "/api/planets/p-001/buildings", None),
+        ("GET", "/api/planets/p-001/energy", None),
         ("GET", "/api/planets/p-001/build-queue", None),
         (
             "POST",

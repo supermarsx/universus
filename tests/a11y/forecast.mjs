@@ -86,7 +86,10 @@ export async function forecast() {
     await scene('it runs on by itself, asks nothing and is announced to nobody', async () => {
       await open('/buildings');
       // A planet that was just made has its picture drawn first, which the page asks for.
-      must('the pictures are there', await page.until("!document.querySelector('img[data-waiting]')", 40000));
+      // Of a picture with two sizes only the one that is shown is ever fetched, and
+      // the mark of the other stays.
+      const undrawn = "[...document.querySelectorAll('img[data-waiting]')].filter(i=>!i.currentSrc||i.dataset.waiting.split(' ').includes(i.currentSrc.split('?')[0].split('/').pop()))";
+      must('the pictures are there', await page.until(`!${undrawn}.length`, 40000), await page.js(`${undrawn}.map(i=>[i.currentSrc,i.dataset.waiting])`));
       await sleep(500);
       const asked = page.requests.length;
       const before = await text('shipyard');

@@ -18,6 +18,7 @@
   "tooltips.enough": "Recursos suficientes",
   "tooltips.done_at": "Pronto se for pedido agora",
   "tooltips.lost": "Perda por hora",
+  "tooltips.lost_to_energy": "Perdido por falta de energia",
   "tooltips.free_fields": "Livres",
   "tooltips.temperature": "Num planeta frio, o sintetizador produz mais deutério. Num planeta quente, um satélite solar dá mais energia.",
   "tooltips.unit_short": "Não há recursos para uma unidade.",

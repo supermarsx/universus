@@ -1,0 +1,461 @@
+// The header of the pages, space behind them, the choices for both, and what a
+// page says about missing energy (UIX-024 to UIX-028, ECO-013 to ECO-017),
+// against the real server. `run.mjs` tells how to start it. SHOTS names a
+// directory for pictures of every theme.
+import fs from 'node:fs';
+import path from 'node:path';
+import { browser, check, one, register, sleep, sql, GAME } from '../admin-configuration/driver.mjs';
+import { SIZES, axe, badBreaks, bare, layout, loading, none } from './checks.mjs';
+import { RUN, comeIn } from './world.mjs';
+
+const { SHOTS } = process.env;
+const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/alliance', '/marketplace', '/achievements', '/leaderboard', '/shop', '/matrix-shop'];
+const QUIET = ['/overview', '/messages', '/account/settings'];
+const THEMES = ['command', 'polar', 'ember', 'verdant', 'matrix-complete', 'architect-theme'];
+const LAPTOP = [1366, 768, false];
+
+export async function looks() {
+  const name = `Look${RUN}`;
+  const player = await register(name);
+  const planet = Number(await one(`SELECT MIN(id) FROM planets WHERE user_id = ${player}`));
+  const LEVELS = 'metal_mine = 12, crystal_mine = 10, deuterium_synthesizer = 6, robotics_factory = 2, shipyard = 2, research_lab = 1, metal_storage = 4, crystal_storage = 4, metal = 9000, crystal = 6000, deuterium = 900';
+  const set = (what) => sql(`UPDATE planets SET ${what}, last_resource_update = now() WHERE id = ${planet}`);
+  await set(`${LEVELS}, solar_plant = 18`);
+  const look = (change) => sql(`INSERT INTO theme_preferences (user_id) VALUES (${player}) ON CONFLICT DO NOTHING; UPDATE theme_preferences SET ${change} WHERE user_id = ${player}`);
+
+  const chrome = await browser();
+  const page = await chrome.tab();
+  const scene = async (what, run) => {
+    let problem = '';
+    // A scene that has failed leaves nothing behind for the next one.
+    await usual();
+    page.errors.length = 0;
+    try { await run(); } catch (error) { problem = error.stack; }
+    check(`looks: ${what}`, !problem && !page.errors.length, problem || page.errors);
+  };
+  const must = (what, holds, detail = '') => { if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`); };
+  const shot = async (title) => {
+    if (!SHOTS) return;
+    const { data } = await page.cdp('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(SHOTS, `${title}.png`), Buffer.from(data, 'base64'));
+  };
+  const open = async (address) => { await page.go(GAME + address); await page.until("!document.querySelector('[data-view]')||document.querySelector('[data-view]').dataset.loaded==='true'"); await sleep(400); };
+  const box = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return null;const r=n.getBoundingClientRect();return{top:r.top,height:r.height}})()`);
+  // These scenes go through both answers of a device by themselves, whatever
+  // MOTION and TRANSPARENCY say.
+  const device = (wishes = {}, media = '') => page.device({ 'prefers-reduced-motion': 'no-preference', 'prefers-reduced-transparency': 'no-preference', ...wishes }, media);
+  const usual = async () => {
+    await device();
+    await page.cdp('Network.setExtraHTTPHeaders', { headers: {} });
+    await page.size(...LAPTOP);
+    await look("page_header = 'large', backdrop = 'auto', motion = 'auto', motion_asked = TRUE, reduce_motion = FALSE, high_contrast = FALSE");
+  };
+  const CLEAR = { 'prefers-reduced-transparency': 'reduce' };
+  const STILL = { 'prefers-reduced-motion': 'reduce' };
+  /** All of its three layers, or none of them. */
+  const hasSpace = async () => {
+    const there = await page.js("[[document.documentElement,'::before'],[document.body,'::before'],[document.body,'::after']].filter(([n,side])=>getComputedStyle(n,side).content==='\"\"').length");
+    must('the space is whole or not there', [0, 3].includes(there), there);
+    return there === 3;
+  };
+  const hasPicture = () => page.js("getComputedStyle(document.querySelector('.page-picture')).display!=='none'");
+  const layer = (side) => page.js(`(()=>{const s=getComputedStyle(document.body,'::${side}');return{content:s.content,opacity:Number(s.opacity),position:s.position,animation:s.animationName,image:s.maskImage,mode:s.maskMode}})()`);
+
+  try {
+    await device();
+    await comeIn(page, name);
+
+    for (const [size, format, height] of [['laptop', LAPTOP, [200, 240]], ['phone', SIZES.phone, [120, 145]], ['narrow', SIZES.narrow, [120, 145]]]) {
+      await scene(`every main page has its header, ${size}`, async () => {
+        await page.size(...format);
+        for (const address of PICTURED) {
+          await open(address);
+          const head = await box('.page-head');
+          must(`${address}: height`, head.height >= height[0] && head.height <= height[1], head);
+          const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')}})()");
+          must(`${address}: contents`, said.h1 === 1 && said.title && /\[\d+:\d+:\d+\]/.test(said.place) && said.facts >= 2 && said.facts <= 4 && said.picture, said);
+          const cut = await page.js("[...document.querySelectorAll('.page-facts dt,.page-facts dd')].filter(n=>n.getClientRects().length&&n.scrollWidth>n.clientWidth+1).map(n=>n.innerText)");
+          must(`${address}: no words are cut`, !cut.length, cut);
+          const covered = await page.js(`(()=>{const head=document.querySelector('.page-head'),link=head.querySelector('#page-help a');if(!link)return[];
+            const a=link.getBoundingClientRect(),h=head.getBoundingClientRect(),over=(r)=>r.left<a.right&&a.left<r.right&&r.top<a.bottom&&a.top<r.bottom;
+            const words=[...head.querySelectorAll('h1,.page-place,dt,dd,.page-action a')].filter(n=>{const range=document.createRange();range.selectNodeContents(n);return[...range.getClientRects()].some(over)}).map(n=>n.innerText);
+            return a.top<h.top||a.bottom>h.bottom||a.left<h.left||a.right>h.right?['it sticks out',...words]:words})()`);
+          must(`${address}: the way to the guide covers nothing`, !covered.length, covered);
+          const { jump, most } = await loading(page);
+          must(`${address}: nothing jumps`, jump < 0.05, { jump, most });
+        }
+        await open('/buildings');
+        const card = await box('.order-card');
+        must('the first card is in sight', card.top < format[1] - 40, card);
+        for (const address of QUIET) {
+          await open(address);
+          must(`${address} is quiet`, await page.js("document.querySelector('.page-head').dataset.head==='quiet'&&!document.querySelector('.page-head img')"));
+        }
+      });
+    }
+
+    await scene('a page that changes in place brings its header with it', async () => {
+      await open('/buildings');
+      await page.js('(window.sameDocument=true,1)');
+      const headNow = () => page.js("(()=>{const n=document.querySelector('.page-head'),i=n.querySelector('img');return{head:n.dataset.head,title:n.querySelector('h1').innerText,facts:n.querySelectorAll('.page-facts>div').length,place:n.querySelector('.page-place').innerText,picture:i&&new URL(i.currentSrc||i.src).pathname,help:n.querySelector('#page-help a')?.getAttribute('href'),same:window.sameDocument===true}})()");
+      const first = await headNow();
+      const follow = async (address, head) => {
+        await page.js(`(document.querySelector('.rail a[href="${address}"]').click(),1)`);
+        must(`to ${address}`, await page.until(`location.pathname==='${address}'&&document.querySelector('.page-head').dataset.head==='${head}'&&document.querySelector('[data-view]')?.dataset.loaded==='true'`, 15000), await headNow());
+        await sleep(400);
+        return headNow();
+      };
+      const fleet = await follow('/fleet', 'fleet');
+      must('the planet is seen from orbit', fleet.same && fleet.picture && fleet.picture !== first.picture && fleet.title !== first.title && fleet.facts >= 2 && fleet.place === first.place && fleet.help !== first.help, [first, fleet]);
+      const quiet = await follow('/messages', 'quiet');
+      must('nothing is left on a quiet page', quiet.same && !quiet.picture && !quiet.facts && !quiet.place, quiet);
+      const back = await follow('/buildings', 'buildings');
+      must('and it comes again', back.same && back.picture === first.picture && back.facts === first.facts, [first, back]);
+    });
+
+    const speak = async (tag) => {
+      await page.js(`(document.querySelector('.languages button[lang="${tag}"]').click(),1)`);
+      must(`in ${tag}`, await page.until(`document.documentElement.lang==='${tag}'&&document.readyState==='complete'`, 20000));
+      await page.ready();
+    };
+
+    await scene('a phone cuts no word of the header and breaks none badly, in any language', async () => {
+      const wrong = [];
+      try {
+        await open('/buildings');
+        // Room for five letters of seven.
+        await page.js(`(()=>{const n=document.createElement('div');n.textContent='Planted';Object.assign(n.style,{width:'20rem',overflowWrap:'anywhere'});document.querySelector('main').append(n);
+          const five=document.createRange();five.setStart(n.firstChild,0);five.setEnd(n.firstChild,5);n.style.width=five.getBoundingClientRect().width+2+'px';return 1})()`);
+        const planted = await badBreaks(page);
+        must('a planted bad break is found', planted.some((said) => said.startsWith('Planted (5+2')), planted);
+        const all = await page.js("[...new Set([...document.querySelectorAll('.rail a[href^=\"/\"],#menu-dialog a[href^=\"/\"]')].map(a=>a.getAttribute('href')))]");
+        must('many pages', all.length > 25 && PICTURED.every((address) => all.includes(address)), all);
+        for (const tag of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
+          await open('/buildings');
+          if (tag !== 'en-US') await speak(tag);
+          for (const address of all) {
+            await open(address);
+            for (const [size, format] of [['phone', SIZES.phone], ['narrow', SIZES.narrow]]) {
+              await page.size(...format);
+              const said = await page.js(`(()=>{const head=document.querySelector('.page-head').getBoundingClientRect(),words=document.querySelector('.page-words');
+                return{height:head.height,out:words.getBoundingClientRect().top<head.top-.5,cut:[...words.querySelectorAll('h1,dt,dd')].filter(n=>n.getClientRects().length&&(n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().right>head.right-8)).map(n=>n.innerText)}})()`);
+              if (PICTURED.includes(address) && (said.out || said.cut.length || said.height < 120 || said.height > 145)) wrong.push([tag, size, address, said]);
+              const broken = await badBreaks(page);
+              if (broken.length) wrong.push([tag, size, address, broken]);
+            }
+          }
+          await page.size(...LAPTOP);
+        }
+      } finally {
+        await page.size(...LAPTOP);
+        await open('/buildings');
+        if (await page.js("document.documentElement.lang!=='en-US'")) await speak('en-US');
+      }
+      wrong.forEach((one) => console.log(`     ${JSON.stringify(one)}`));
+      must('all whole', !wrong.length, wrong.length);
+    });
+
+    await scene('an order with a long name is in the header, with its level and its end', async () => {
+      await sql(`INSERT INTO construction_queue (planet_id, location_type, building_type, level, start_time, end_time, metal_cost, crystal_cost, deuterium_cost, status, paid)
+        VALUES (${planet}, 'planet', 'deuterium_synthesizer', 7, now(), now() + INTERVAL '27 hours', 2562, 854, 0, 'queued', TRUE)`);
+      try {
+        for (const [tag, words] of [['en-US', 'Deuterium synthesizer to level 7'], ['pt-PT', 'Sintetizador de deutério para o nível 7']]) {
+          await open('/buildings');
+          if (tag !== 'en-US') await speak(tag);
+          for (const [size, format, highest] of [['laptop', LAPTOP, 240], ['phone', SIZES.phone, 145]]) {
+            await page.size(...format);
+            await open('/buildings');
+            const said = await page.js(`(()=>{const w=document.querySelector('.page-facts .is-running'),h=document.querySelector('.page-head').getBoundingClientRect(),d=w?.querySelector('dt'),r=w?.getBoundingClientRect();
+              return w&&{words:d.innerText,ends:w.querySelector('time').innerText,cut:d.scrollWidth>d.clientWidth+1,inside:r.bottom<=h.bottom&&w.closest('.page-words').getBoundingClientRect().top>=h.top,height:h.height}})()`);
+            must(`${tag} ${size}`, said && said.words === words && /^1\D+2\D/.test(said.ends) &&!said.cut && said.inside && said.height <= highest, said);
+            await shot(`order-buildings-${tag}-${size}`);
+          }
+          none(`looks: layout with an order, ${tag}`, await layout(page));
+          await page.size(...LAPTOP);
+        }
+      } finally {
+        await sql(`DELETE FROM construction_queue WHERE planet_id = ${planet}`);
+        await open('/buildings');
+        if (await page.js("document.documentElement.lang!=='en-US'")) await speak('en-US');
+      }
+    });
+
+    await scene('the galaxy counts one planet as one', async () => {
+      await open('/galaxy');
+      const said = await page.js("document.querySelector('#galaxy-status').innerText");
+      must('no "1 planets"', /planet/.test(said) && !/\b1 (?:planets|players)\b/.test(said), said);
+    });
+
+    await scene('small and no picture', async () => {
+      await page.size(...LAPTOP);
+      await look("page_header = 'small'");
+      await open('/buildings');
+      must('small', Math.abs((await box('.page-head')).height - 112) < 30, await box('.page-head'));
+      await look("page_header = 'off'");
+      await open('/buildings');
+      must('without', await page.js("getComputedStyle(document.querySelector('.page-picture')).display==='none'"));
+      none('looks: layout without a picture', await layout(page));
+      await look("page_header = 'large'");
+    });
+
+    await scene('a device that asks for less transparency, and what the player has chosen', async () => {
+      for (const [header, backdrop, wishes, picture, space] of [
+        ['large', 'auto', {}, true, true],
+        ['large', 'normal', CLEAR, true, true], ['small', 'weak', CLEAR, true, true],
+        ['off', 'normal', CLEAR, false, true], ['large', 'off', {}, true, false], ['large', 'auto', CLEAR, true, false]
+      ]) {
+        const what = [header, backdrop, wishes];
+        await device({ ...wishes, ...STILL });
+        await look(`page_header = '${header}', backdrop = '${backdrop}'`);
+        await open('/buildings');
+        must('the picture of the header', await hasPicture() === picture, what);
+        must('the space', await hasSpace() === space, what);
+        must('it never makes anything move', (await layer('after')).animation === 'none', what);
+      }
+      for (const [size, format] of [['laptop', LAPTOP], ['phone', SIZES.phone]]) {
+        await page.size(...format);
+        await look("page_header = 'large', backdrop = 'auto'");
+        await device(CLEAR);
+        await open('/buildings');
+        none(`looks: layout of a plain page, ${size}`, await layout(page));
+        await shot(`plain-buildings-command-${size}`);
+        await device();
+        await open('/buildings');
+        await shot(`space-buildings-command-${size}`);
+      }
+      await page.size(...LAPTOP);
+      await open('/account/appearance');
+      must('nothing is said without a reason', await page.js("document.querySelector('#look-backdrop-device').hidden"));
+      await device(CLEAR);
+      must('said at once', await page.until("!document.querySelector('#look-backdrop-device').hidden", 3000));
+      must('in words', /Your device asks for less transparency, so the background is plain\./.test(await page.text()));
+      await page.js("(document.querySelector('#look-backdrop').scrollIntoView({block:'center'}),1)");
+      await shot('choices-plain-laptop');
+      none('looks: axe on the reason', await axe(page, LAPTOP));
+      await page.js("(()=>{const s=document.querySelector('#look-backdrop');s.value='normal';s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
+      must('gone with a choice', await page.until("document.querySelector('#look-backdrop-device').hidden", 5000));
+      must('the space is there at once', await page.until("getComputedStyle(document.body,'::before').content==='\"\"'", 5000));
+      await look("backdrop = 'auto'");
+      await device();
+    });
+
+    await scene('words of a header can be read at the brightest place behind them', async () => {
+      for (const [size, format] of [['laptop', LAPTOP], ['phone', SIZES.phone]]) {
+        await page.size(...format);
+        for (const wishes of [{}, CLEAR]) {
+          await device(wishes);
+          for (const address of ['/buildings', '/fleet']) {
+            await open(address);
+            must('the picture is there', await page.until("(()=>{const i=document.querySelector('.page-picture img');return i?.complete&&i.naturalWidth>0})()", 20000), address);
+            const { clip, colours } = await page.js(`(()=>{const n=document.querySelector('.page-words'),r=n.getBoundingClientRect();
+              const colours=[...new Set([...n.querySelectorAll('h1,.page-place,.page-place a,dt,dd')].filter(e=>e.getClientRects().length).map(e=>getComputedStyle(e).color))];
+              n.style.visibility='hidden';return{clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1},colours}})()`);
+            const { data } = await page.cdp('Page.captureScreenshot', { format: 'png', clip });
+            const { worst, grounds, most } = await page.js(`(async()=>{
+              const image=await createImageBitmap(new Blob([Uint8Array.from(atob('${data}'),c=>c.charCodeAt(0))],{type:'image/png'}));
+              const canvas=new OffscreenCanvas(image.width,image.height),pen=canvas.getContext('2d');pen.drawImage(image,0,0);
+              const {data}=pen.getImageData(0,0,image.width,image.height);
+              const light=(rgb)=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+              let brightest=0;const seen=new Map();
+              for(let i=0;i<data.length;i+=4){const key=data[i]<<16|data[i+1]<<8|data[i+2];seen.set(key,(seen.get(key)||0)+1);if(seen.get(key)>1)continue;brightest=Math.max(brightest,light([data[i],data[i+1],data[i+2]]))}
+              const contrasts=${JSON.stringify(colours)}.map(c=>(light(c.match(/[\\d.]+/g).slice(0,3).map(Number))+.05)/(brightest+.05));
+              return{worst:Math.min(...contrasts),grounds:seen.size,most:Math.max(...seen.values())*4/data.length}})()`);
+            console.log(`     ${address} ${size} ${wishes === CLEAR ? 'solid' : 'usual'}: ${worst.toFixed(1)} to 1, ${grounds} colours behind the words`);
+            must('at least 4.5 to 1', worst >= 4.5, { address, size, wishes, worst });
+            // The rounded corner of the header has a few points of its own.
+            if (wishes === CLEAR) must('one solid colour', most > 0.999, { address, size, grounds, most });
+          }
+        }
+      }
+      await page.size(...LAPTOP);
+      await device();
+    });
+
+    await scene('a browser that saves data gets no pictures for show', async () => {
+      await open('/buildings');
+      must('there is a picture otherwise', await page.until("!!document.querySelector('.page-picture img')?.currentSrc", 20000));
+      const usual = await page.js("(()=>{const i=document.querySelector('.page-picture img');return[i.src,...i.srcset.split(',').map(s=>new URL(s.trim().split(' ')[0],location.href).href)]})()");
+      await page.cdp('Network.setExtraHTTPHeaders', { headers: { 'Save-Data': 'on' } });
+      page.requests.length = 0;
+      await open('/buildings');
+      const asked = page.requests.map(({ url }) => url).filter((url) => /space-/.test(url) || usual.includes(url));
+      must('nothing is fetched', !asked.length, asked);
+      must('and nothing is shown', !await hasPicture() && !await hasSpace());
+      await page.cdp('Network.setExtraHTTPHeaders', { headers: {} });
+    });
+
+    await scene('text on space has a dark ground', async () => {
+      await open('/overview');
+      const all = await page.js("[...new Set([...document.querySelectorAll('.rail a[href^=\"/\"],#menu-dialog a[href^=\"/\"]')].map(a=>a.getAttribute('href')))]");
+      must('many pages', all.length > 25, all);
+      const found = {};
+      for (const address of [...all, '/marketplace?tab=sell', '/messages?to=OdoKray']) {
+        await open(address);
+        const some = await bare(page);
+        if (some.length) found[address] = some;
+      }
+      // A notice comes and goes, so it may not be there on any of these pages.
+      await page.js(`(document.querySelector('#notices').insertAdjacentHTML('beforeend','<div class="notice warn"><span></span><div><strong>Test</strong><p>Test</p></div></div>'),1)`);
+      const noticed = await bare(page);
+      if (noticed.length) found['a notice'] = noticed;
+      if (Object.keys(found).length) console.log(JSON.stringify(found, null, 1));
+      must('none without', !Object.keys(found).length, found);
+    });
+
+    await scene('space stays where it is, in layers that nothing can touch', async () => {
+      page.requests.length = 0;
+      await open('/buildings');
+      for (const side of ['before', 'after']) {
+        const now = await layer(side);
+        must(side, now.content === '""' && now.position === 'fixed' && now.mode.startsWith('luminance') && now.animation === 'none', now);
+      }
+      const asked = page.requests.map(({ url }) => url).filter((url) => /space-/.test(url));
+      must('few pictures, once each', asked.length <= 4 && new Set(asked).size === asked.length, asked);
+      // `look.rs` works out the contrast of text with this brightness.
+      const brightest = await page.js(`(async()=>{const rules=[...document.styleSheets].map(s=>s.href);const css=(await Promise.all(rules.map(u=>fetch(u).then(r=>r.text())))).join('');
+        const names=[...new Set(css.match(/[^("']*space-(?:nebula|veil)-[^)"']*/g))],found=[];
+        for(const name of names){const image=await createImageBitmap(await (await fetch(name)).blob());const pen=new OffscreenCanvas(image.width,image.height).getContext('2d');pen.drawImage(image,0,0);
+          const {data}=pen.getImageData(0,0,image.width,image.height);let most=0;for(let i=0;i<data.length;i+=4)most=Math.max(most,.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]);found.push(most/255)}
+        return found})()`);
+      must('the clouds are no brighter than was reckoned with', brightest.length >= 4 && brightest.every((most) => most > 0.1 && most <= 0.803), brightest);
+      const clouds = (await layer('before')).opacity;
+      await look("backdrop = 'weak'");
+      await open('/buildings');
+      must('weaker', Math.abs((await layer('before')).opacity - clouds / 2) < 0.01, clouds);
+      page.requests.length = 0;
+      await look("backdrop = 'off'");
+      await open('/buildings');
+      // Before `layer` asks for the style, which alone makes Chrome fetch what is in it.
+      const fetched = page.requests.map(({ url }) => url).filter((url) => /space-/.test(url));
+      must('nothing is fetched for it', !fetched.length, fetched);
+      must('off', (await layer('before')).content === 'none' && (await layer('after')).content === 'none');
+      await look("backdrop = 'normal'");
+      for (const [what, wanted] of [
+        ['more contrast', [{ 'prefers-contrast': 'more' }]], ['forced colours', [{ 'forced-colors': 'active' }]], ['print', [{}, 'print']]
+      ]) {
+        // Whatever the player has chosen.
+        await look("page_header = 'large'");
+        await device(...wanted);
+        await open('/buildings');
+        must(what, (await layer('before')).content === 'none' && !await hasPicture(), await layer('before'));
+      }
+      await device();
+      await look('high_contrast = TRUE');
+      await open('/buildings');
+      must('high contrast of the player', (await layer('before')).content === 'none' && !await hasPicture());
+      await look("high_contrast = FALSE, page_header = 'large', backdrop = 'auto'");
+    });
+
+    const kept = () => one(`SELECT motion || ' ' || motion_asked || ' ' || COALESCE(reduce_motion, FALSE) FROM theme_preferences WHERE user_id = ${player}`);
+    const motionNow = () => page.js("document.documentElement.dataset.motion");
+    const remembered = () => page.js("(/(?:^|; )universus_motion=(\\w*)/.exec(document.cookie)||[])[1]||''");
+    const choose = (key, value) => page.js(`(()=>{const s=document.querySelector('#look-${key}');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`);
+    const HINT = "document.querySelector('[data-motion-hint]')";
+
+    await scene('one choice for everything that moves goes before the device', async () => {
+      await look("motion = 'auto', motion_asked = TRUE, reduce_motion = FALSE");
+      await open('/buildings');
+      must('as the device: it moves', await motionNow() === 'full' && (await layer('after')).animation === 'space-drift', await layer('after'));
+      await device(STILL);
+      must('the device changes its mind', await page.until("document.documentElement.dataset.motion==='reduced'", 2000), await motionNow());
+      must('it rests', (await layer('after')).animation === 'none', await layer('after'));
+      await open('/account/appearance');
+      await choose('motion', 'always');
+      must('always, at once', await page.until("document.documentElement.dataset.motion==='full'", 5000), await motionNow());
+      must('kept', await kept() === 'always true false' && await remembered() === 'always', [await kept(), await remembered()]);
+      await open('/buildings');
+      must('it moves on a device without animations', await motionNow() === 'full' && (await layer('after')).animation === 'space-drift', await layer('after'));
+      await device();
+      await open('/account/appearance');
+      await choose('motion', 'reduced');
+      must('reduced, at once', await page.until("document.documentElement.dataset.motion==='reduced'", 5000), await motionNow());
+      must('kept as well', await kept() === 'reduced true true' && await remembered() === 'still', [await kept(), await remembered()]);
+      await choose('motion', 'auto');
+      must('the device again', await page.until("document.documentElement.dataset.motion==='full'", 5000) && await remembered() === '', [await motionNow(), await remembered()]);
+      await choose('header', 'small');
+      await sleep(800);
+      must('both kept', await one(`SELECT motion || page_header FROM theme_preferences WHERE user_id = ${player}`) === 'autosmall');
+      none('looks: axe on the choices', await axe(page, LAPTOP));
+    });
+
+    await scene('a device without animations is asked about them once', async () => {
+      const unasked = () => look("motion = 'auto', motion_asked = FALSE, reduce_motion = FALSE");
+      await unasked();
+      for (const address of ['/overview', '/account/appearance']) {
+        await device();
+        await open(address);
+        must(`${address}: no question where animations are on`, !await page.js(`!!${HINT}`));
+        await device(STILL);
+        await open(address);
+        must(`${address}: asked`, await page.js(`!!${HINT}`));
+      }
+      none('looks: axe on the question', await axe(page, LAPTOP));
+      await page.size(...SIZES.phone);
+      await open('/overview');
+      none('looks: layout with the question', await layout(page));
+      await shot('motion-question-phone');
+      await page.size(...LAPTOP);
+      await open('/overview');
+      await shot('motion-question');
+      await page.js("(document.querySelector('[data-motion-answer=\"auto\"]').click(),1)");
+      must('the question goes', await page.until(`!${HINT}`, 5000));
+      must('no: the device decides', await kept() === 'auto true false' && await motionNow() === 'reduced' && await remembered() === '', [await kept(), await motionNow()]);
+      must('the keyboard is not lost', await page.js("document.activeElement!==document.body"));
+      for (const address of ['/overview', '/account/appearance']) {
+        await open(address);
+        must(`${address}: not asked again`, !await page.js(`!!${HINT}`));
+      }
+      await unasked();
+      await open('/overview');
+      await page.js("(document.querySelector('[data-motion-answer=\"always\"]').click(),1)");
+      must('yes: it moves', await page.until(`!${HINT}&&document.documentElement.dataset.motion==='full'`, 5000), await motionNow());
+      must('kept as always', await kept() === 'always true false' && await remembered() === 'always', [await kept(), await remembered()]);
+    });
+
+    await scene('missing energy is said, with ways out that lead there', async () => {
+      await set(`${LEVELS}, solar_plant = 9`);
+      await open('/overview');
+      const strip = await page.js("document.querySelector('#energy')?.innerText||''");
+      must('the strip', /mines work at \d+%/.test(strip) && /You lose [\d,]+ metal/.test(strip), strip);
+      must('the bar', /−\d+% production/.test(await page.js("document.querySelector('[data-resource=energy]').innerText")));
+      must('the list of planets', /Too little energy/.test(await page.js("document.querySelector('.colony-list').innerText")));
+      await shot('energy-overview-laptop');
+      await page.click('.energy-way');
+      must('the bar leads to the ways', await page.until("document.activeElement?.id==='energy'&&document.querySelectorAll('.energy-ways>li').length>0", 15000), await page.js("[location.href,document.activeElement?.outerHTML.slice(0,200),document.querySelector('#energy')?.innerText]"));
+      await shot('energy-buildings-laptop');
+      const cards = await page.js("document.querySelector('[data-card=metal_mine]').innerText");
+      must('the mine', /an hour instead of/.test(cards) && /Energy falls to/.test(cards), cards);
+      none('looks: axe with a shortage', await axe(page, LAPTOP));
+      await page.size(...SIZES.narrow);
+      none('looks: layout with a shortage, narrow', await layout(page));
+      await page.size(...SIZES.phone);
+      await open('/buildings');
+      must('the bar of a phone has the figure in full', await page.js("(()=>{const n=document.querySelector('.way-short'),r=n.getBoundingClientRect(),c=n.closest('small').getBoundingClientRect();return /^−\\d+%$/.test(n.innerText)&&r.width>0&&r.right<=c.right+.5})()"));
+      await shot('energy-buildings-phone');
+      await open('/overview');
+      await shot('energy-overview-phone');
+      await page.size(...LAPTOP);
+      await set(`${LEVELS}, solar_plant = 18`);
+      await open('/overview');
+      must('and nothing without a shortage', await page.js("!document.querySelector('#energy,.energy-way,.colony-short')"));
+    });
+
+    if (SHOTS) {
+      await usual();
+      for (const [size, format] of [['desktop', SIZES.desktop], ['phone', SIZES.phone]]) {
+        await page.size(...format);
+        await sql(`INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source) VALUES (${player}, 'matrix-complete', 'theme', 'purchase'), (${player}, 'architect-theme', 'theme', 'matrix') ON CONFLICT DO NOTHING`);
+        for (const theme of THEMES) {
+          // Two steps: never two worn at once.
+          await sql(`UPDATE player_cosmetics SET worn = FALSE WHERE user_id = ${player}; UPDATE player_cosmetics SET worn = TRUE WHERE user_id = ${player} AND cosmetic_code = '${theme}'`);
+          await look(`theme_key = '${THEMES.indexOf(theme) < 4 ? theme : 'command'}'`);
+          for (const address of theme === 'command' ? ['/overview', ...PICTURED] : ['/overview', '/buildings', '/galaxy']) {
+            await open(address);
+            await sleep(600);
+            await shot(`${address.slice(1)}-${theme}-${size}`);
+          }
+        }
+      }
+    }
+  } finally { await chrome.close(); }
+}

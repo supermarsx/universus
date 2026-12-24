@@ -71,6 +71,7 @@
         chosenPlanet(root), api('/api/users/me'), api(address), api('/api/marketplace/my-listings'), api(`/api/marketplace/my-history?limit=${MARKET_PAGE}`)
       ]);
       const open = mine.listings;
+      pageHead.fill({ place: planet, facts: [['market', t('social.market.offers'), formatNumber(found.total)], ['fleet', t('social.market.mine'), formatNumber(open.length)]] });
       const seen = new Set(open.map((listing) => listing.id));
       const trades = [...open, ...past.transactions.filter((listing) => !seen.has(listing.id))];
       const underWay = trades.filter((listing) => [listing.goodsDelivery, listing.paymentDelivery].some((delivery) => delivery && delivery.delivered === null));

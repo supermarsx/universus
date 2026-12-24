@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setDevice } from '../support/device.mjs';
 
 const { base: BASE, pages: PAGES } = JSON.parse(process.env.SETUP);
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -63,6 +64,7 @@ async function connect() {
   for (const domain of ['Page', 'Runtime', 'Network']) await cdp(`${domain}.enable`);
   // The service worker would give the page the very script that is held back here.
   await cdp('Network.setBypassServiceWorker', { bypass: true });
+  await setDevice(cdp);
   await cdp('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Script' }] });
   page.js = async (expression) => {
     const answer = await cdp('Runtime.evaluate', { expression: `(()=>(${expression}))()`, returnByValue: true });

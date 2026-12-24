@@ -17,6 +17,15 @@
       const [buildings, builds, units, unitQueue, scans] = await Promise.all([
         api(`${at}/buildings`), api(`${at}/build-queue`), api(`${at}/units`), api(`${at}/unit-queue`), api(`${at}/phalanx/scans`).catch(hiddenFromStaff)
       ]);
+      const running = builds.find(isRunning);
+      pageHead.fill({
+        place: moon,
+        running: running && { symbol: 'buildings', text: t('gameplay.to_level', { name: buildingName(running.itemType), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
+        facts: [
+          ['moons', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(moon.diameter) })],
+          ['fleet', t('gameplay.overview.stationed'), formatNumber(sum(moon.ships) + sum(moon.defences))]
+        ]
+      });
       const phalanx = numeric(moon.buildings.sensorPhalanx);
       const tabs = [['buildings', t('page.buildings')], ['units', t('gameplay.moons.units')], ['phalanx', t('gameplay.moons.phalanx')], ['gate', t('gameplay.moons.gate')]];
       const chosen = root.dataset.tab || (tabs.some(([name]) => name === wanted.get('tab')) ? wanted.get('tab') : 'buildings');

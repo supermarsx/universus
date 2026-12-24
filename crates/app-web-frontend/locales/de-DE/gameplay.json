@@ -303,16 +303,16 @@
   "gameplay.kind.empty_coordinate": "Freie Position",
   "gameplay.kind.expedition_slot": "Tiefer Weltraum",
   "gameplay.mission.transport": "Transport",
-  "gameplay.mission.deploy": "Stationierung",
+  "gameplay.mission.deploy": "Statio\u00adnierung",
   "gameplay.mission.attack": "Angriff",
   "gameplay.mission.espionage": "Spionage",
   "gameplay.mission.harvest": "Recycling",
-  "gameplay.mission.colonize": "Kolonisierung",
+  "gameplay.mission.colonize": "Koloni\u00adsierung",
   "gameplay.mission.expedition": "Expedition",
-  "gameplay.mission.destroy": "Mondzerstörung",
+  "gameplay.mission.destroy": "Mond\u00adzerstörung",
   "gameplay.mission.acs_attack": "Gemeinsamer Angriff",
   "gameplay.mission.acs_join": "Gemeinsamer Angriff",
-  "gameplay.mission.acs_defend": "Verteidigungshilfe",
+  "gameplay.mission.acs_defend": "Verteidigungs\u00adhilfe",
   "gameplay.mission.trade": "Handel",
   "gameplay.mission.treasury": "Allianzkasse",
   "gameplay.mission_about.transport": "Liefert die Fracht ab. Die Schiffe kommen zurück.",
@@ -353,7 +353,15 @@
     "one": "{count} Planet in diesem System.",
     "other": "{count} Planeten in diesem System."
   },
-  "gameplay.galaxy.about": "In dieser Galaxie: {planets} Planeten, {players} Spieler.",
+  "gameplay.galaxy.about": "In dieser Galaxie: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} Planet",
+    "other": "{count} Planeten"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} Spieler",
+    "other": "{count} Spieler"
+  },
   "gameplay.galaxy.debris_caption": "Trümmerfelder der Galaxie {galaxy}",
   "gameplay.galaxy.no_debris": "In dieser Galaxie gibt es keine Trümmer.",
   "gameplay.galaxy.place": "Ort",

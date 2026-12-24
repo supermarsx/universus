@@ -18,6 +18,7 @@
   "tooltips.enough": "Ressources suffisantes",
   "tooltips.done_at": "Prêt si vous commandez maintenant",
   "tooltips.lost": "Perte par heure",
+  "tooltips.lost_to_energy": "Perte due au manque d’énergie",
   "tooltips.free_fields": "Libres",
   "tooltips.temperature": "Sur une planète froide, le synthétiseur produit plus de deutérium. Sur une planète chaude, un satellite solaire fournit plus d’énergie.",
   "tooltips.unit_short": "Pas assez de ressources pour une unité.",

@@ -41,6 +41,8 @@
       if (base) card.rows.push([t('tooltips.base_income'), signed(base)]);
       if (fuel) card.rows.push([buildingName('fusion_reactor'), signed(-fuel), 'warn']);
       card.rows.push([t('gameplay.production.per_hour'), signed(rate), 'total']);
+      const missed = shortageOf(projection)?.lost[name];
+      if (missed) card.rows.push([t('tooltips.lost_to_energy'), signed(-missed), 'danger']);
       if (stock.lost) {
         card.text = t('tooltips.storage_full');
         card.rows.push([t('tooltips.lost'), signed(-stock.lost), 'warn']);

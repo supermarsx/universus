@@ -361,7 +361,17 @@
     "many": "{count} de planetas en este sistema.",
     "other": "{count} planetas en este sistema."
   },
-  "gameplay.galaxy.about": "En esta galaxia: {planets} planetas, {players} jugadores.",
+  "gameplay.galaxy.about": "En esta galaxia: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} planeta",
+    "many": "{count} de planetas",
+    "other": "{count} planetas"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} jugador",
+    "many": "{count} de jugadores",
+    "other": "{count} jugadores"
+  },
   "gameplay.galaxy.debris_caption": "Campos de escombros de la galaxia {galaxy}",
   "gameplay.galaxy.no_debris": "No hay escombros en esta galaxia.",
   "gameplay.galaxy.place": "Lugar",

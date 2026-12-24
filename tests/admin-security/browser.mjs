@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { setDevice } from '../support/device.mjs';
 
 const GAME = process.env.GAME_URL || 'http://localhost:8080';
 const ADMIN = process.env.ADMIN_URL || 'http://localhost:4305';
@@ -120,6 +121,7 @@ async function connect(address) {
     socket.send(JSON.stringify({ id: last, method, params }));
   });
   for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${domain}.enable`);
+  await setDevice(cdp);
   const js = page.js = async (expression) => {
     const answer = await cdp('Runtime.evaluate', { expression: `(async()=>(${expression}))()`, awaitPromise: true, returnByValue: true });
     if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception?.description);

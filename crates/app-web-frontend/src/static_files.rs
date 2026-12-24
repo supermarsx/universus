@@ -87,6 +87,17 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "app/apple-180.png" => "apple-180.png",
         "app/overview-wide.webp" => "overview-wide.webp",
         "app/overview-narrow.webp" => "overview-narrow.webp",
+        // Brightness only, for masks in the colours of a theme.
+        "space/space-nebula-960.webp" => "space-nebula-960.webp",
+        "space/space-nebula-1920.webp" => "space-nebula-1920.webp",
+        "space/space-veil-960.webp" => "space-veil-960.webp",
+        "space/space-veil-1920.webp" => "space-veil-1920.webp",
+        "space/space-stars-960.webp" => "space-stars-960.webp",
+        "space/space-stars-1920.webp" => "space-stars-1920.webp",
+        "space/space-stars-2880.webp" => "space-stars-2880.webp",
+        "space/space-stars-warm-960.webp" => "space-stars-warm-960.webp",
+        "space/space-stars-warm-1920.webp" => "space-stars-warm-1920.webp",
+        "space/space-stars-warm-2880.webp" => "space-stars-warm-2880.webp",
     );
     files.add("offline.js", client::OFFLINE_JS.as_bytes());
     let css = styles::style_sheet(|name| files.urls[name].clone());

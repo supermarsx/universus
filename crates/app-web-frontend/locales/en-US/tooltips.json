@@ -18,6 +18,7 @@
   "tooltips.enough": "Enough resources",
   "tooltips.done_at": "Ready if ordered now",
   "tooltips.lost": "Lost per hour",
+  "tooltips.lost_to_energy": "Lost to missing energy",
   "tooltips.free_fields": "Free",
   "tooltips.temperature": "On a cold planet the synthesizer makes more deuterium. On a warm one a solar satellite gives more energy.",
   "tooltips.unit_short": "Not enough resources for one.",

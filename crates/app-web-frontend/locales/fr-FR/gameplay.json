@@ -310,7 +310,7 @@
   "gameplay.kind.empty_coordinate": "Position libre",
   "gameplay.kind.expedition_slot": "Espace lointain",
   "gameplay.mission.transport": "Transport",
-  "gameplay.mission.deploy": "Stationnement",
+  "gameplay.mission.deploy": "Station\u00adnement",
   "gameplay.mission.attack": "Attaque",
   "gameplay.mission.espionage": "Espionnage",
   "gameplay.mission.harvest": "Recyclage",
@@ -361,7 +361,17 @@
     "many": "{count} de planètes dans ce système.",
     "other": "{count} planètes dans ce système."
   },
-  "gameplay.galaxy.about": "Dans cette galaxie\u00a0: {planets} planètes, {players} joueurs.",
+  "gameplay.galaxy.about": "Dans cette galaxie\u00a0: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} planète",
+    "many": "{count} de planètes",
+    "other": "{count} planètes"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} joueur",
+    "many": "{count} de joueurs",
+    "other": "{count} joueurs"
+  },
   "gameplay.galaxy.debris_caption": "Champs de débris de la galaxie {galaxy}",
   "gameplay.galaxy.no_debris": "Il n’y a pas de débris dans cette galaxie.",
   "gameplay.galaxy.place": "Lieu",

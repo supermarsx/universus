@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use game_economy::{Unit, UnitClass};
+use game_economy::{Building, Unit, UnitClass};
 
 use super::buildings::building_columns;
 use super::effects::{
@@ -282,8 +282,8 @@ pub(crate) const ON_VACATION: &str = "This is not possible in vacation mode";
 
 /// What the settings make of production: the first applies to everything a
 /// planet earns, the others to the mine of one resource.
-#[derive(Debug, Clone, Copy)]
-struct ProductionSettings {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ProductionSettings {
     all: f64,
     metal: f64,
     crystal: f64,
@@ -301,8 +301,8 @@ impl From<&EconomySettings> for ProductionSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ResourceAccrualSnapshot {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ResourceAccrualSnapshot {
     elapsed_seconds: f64,
     metal: i64,
     crystal: i64,
@@ -310,17 +310,17 @@ struct ResourceAccrualSnapshot {
     metal_remainder: f64,
     crystal_remainder: f64,
     deuterium_remainder: f64,
-    metal_mine: i32,
-    crystal_mine: i32,
-    deuterium_synthesizer: i32,
+    pub(super) metal_mine: i32,
+    pub(super) crystal_mine: i32,
+    pub(super) deuterium_synthesizer: i32,
     solar_plant: i32,
     fusion_reactor: i32,
     metal_storage: i32,
     crystal_storage: i32,
     deuterium_tank: i32,
-    solar_satellites: i64,
-    max_temperature: i32,
-    energy_technology: i32,
+    pub(super) solar_satellites: i64,
+    pub(super) max_temperature: i32,
+    pub(super) energy_technology: i32,
     universe_speed: i32,
     settings: ProductionSettings,
     bonuses: ProductionBonuses,
@@ -341,6 +341,10 @@ pub(crate) struct ResourceMaterialization {
     pub(crate) fusion_hours: f64,
     pub(crate) solar_only_hours: f64,
     pub(crate) production_factor: f64,
+    /// The mines alone, with enough energy.
+    pub(crate) full_per_hour: ExactResources,
+    /// The planet at the end of the interval, to look ahead from.
+    pub(crate) settled: ResourceAccrualSnapshot,
     pub(crate) base_metal_per_hour: f64,
     pub(crate) base_crystal_per_hour: f64,
     pub(crate) metal_per_hour: f64,
@@ -367,6 +371,20 @@ impl ResourceAccrualSnapshot {
             ProductionRate::Crystal => self.settings.crystal = value,
             ProductionRate::Deuterium => self.settings.deuterium = value,
         }
+    }
+
+    /// The same planet with one building at another level.
+    pub(super) fn with_level(mut self, building: Building, level: i32) -> Self {
+        match building {
+            Building::MetalMine => self.metal_mine = level,
+            Building::CrystalMine => self.crystal_mine = level,
+            Building::DeuteriumSynthesizer => self.deuterium_synthesizer = level,
+            Building::SolarPlant => self.solar_plant = level,
+            Building::FusionReactor => self.fusion_reactor = level,
+            // Nothing else changes what is made in an hour.
+            _ => {}
+        }
+        self
     }
 }
 
@@ -443,7 +461,7 @@ fn accrue(
     calculate_resource_materialization(snapshot)
 }
 
-fn calculate_resource_materialization(
+pub(super) fn calculate_resource_materialization(
     snapshot: ResourceAccrualSnapshot,
 ) -> Result<ResourceMaterialization, String> {
     if !snapshot.elapsed_seconds.is_finite() || snapshot.elapsed_seconds < 0.0 {
@@ -600,15 +618,36 @@ fn calculate_resource_materialization(
     let current_fuel_rate = fusion_share * fusion_fuel_rate;
     let runs_down = has_reactor && fusion_net_deuterium_rate < 0.0;
     let drained_factor = empty_share * fusion_factor + (1.0 - empty_share) * solar_factor;
+    let (metal, crystal, deuterium_left) = (
+        split_resource(metal)?,
+        split_resource(crystal)?,
+        split_resource(deuterium)?,
+    );
+    let settled = ResourceAccrualSnapshot {
+        elapsed_seconds: 0.0,
+        metal: metal.units,
+        metal_remainder: metal.remainder,
+        crystal: crystal.units,
+        crystal_remainder: crystal.remainder,
+        deuterium: deuterium_left.units,
+        deuterium_remainder: deuterium_left.remainder,
+        ..snapshot
+    };
 
     Ok(ResourceMaterialization {
-        metal: split_resource(metal)?,
-        crystal: split_resource(crystal)?,
-        deuterium: split_resource(deuterium)?,
+        metal,
+        crystal,
+        deuterium: deuterium_left,
         energy: available_energy,
         fusion_hours,
         solar_only_hours,
         production_factor: current_factor,
+        full_per_hour: ExactResources {
+            metal: metal_rate,
+            crystal: crystal_rate,
+            deuterium: deuterium_rate,
+        },
+        settled,
         base_metal_per_hour: base_metal_rate,
         base_crystal_per_hour: base_crystal_rate,
         metal_per_hour: base_metal_rate + metal_rate * current_factor,
@@ -648,8 +687,24 @@ impl ResourceMaterialization {
         ] {
             *rate = 0.0;
         }
+        self.full_per_hour = ExactResources {
+            metal: 0.0,
+            crystal: 0.0,
+            deuterium: 0.0,
+        };
         self.fusion_online = false;
         self.drained_per_hour = None;
+    }
+
+    /// What the mines would make more with enough energy. The base income needs
+    /// none, and the reactor burns as much in both cases.
+    fn lost_to_energy(&self) -> ExactResources {
+        let idle = 1.0 - self.production_factor;
+        ExactResources {
+            metal: self.full_per_hour.metal * idle,
+            crystal: self.full_per_hour.crystal * idle,
+            deuterium: self.full_per_hour.deuterium * idle,
+        }
     }
 
     fn forecast(&self) -> ResourceForecast {
@@ -747,7 +802,7 @@ fn split_resource(value: f64) -> Result<MaterializedAmount, String> {
     Ok(MaterializedAmount { units, remainder })
 }
 
-fn finite_floor_to_i64(value: f64) -> Result<i64, String> {
+pub(super) fn finite_floor_to_i64(value: f64) -> Result<i64, String> {
     if !value.is_finite() {
         return Err("gameplay projection is not finite".to_string());
     }
@@ -779,6 +834,7 @@ fn resource_projection_row(
         energy_demand: finite_floor_to_i64(materialized.energy_demand)?,
         energy_net: finite_floor_to_i64(materialized.energy_supply - materialized.energy_demand)?,
         production_factor: materialized.production_factor,
+        lost_to_energy: materialized.lost_to_energy(),
         fusion_online: materialized.fusion_online,
         on_vacation,
         loot_fraction: None,
@@ -1157,13 +1213,13 @@ pub(crate) fn map_planet_row(row: &tokio_postgres::Row) -> GameplayPlanetRow {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use serde_json::{json, Value};
 
     use super::super::effects::{ModifierEffect, RateChange};
     use super::*;
 
-    fn accrual_snapshot() -> ResourceAccrualSnapshot {
+    pub(in super::super) fn accrual_snapshot() -> ResourceAccrualSnapshot {
         ResourceAccrualSnapshot {
             elapsed_seconds: 3600.0,
             metal: 1_000,

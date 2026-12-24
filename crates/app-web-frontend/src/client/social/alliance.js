@@ -91,6 +91,7 @@
   async function showOwnAlliance(root, alliance, reload) {
     const [members, me] = await Promise.all([api('/api/alliance/members'), api('/api/users/me')]);
     const isFounder = alliance.myRank === 'founder';
+    pageHead.fill({ facts: [['alliance', t('social.members'), formatNumber(members.length)], ['ranking', t('social.points'), formatNumber(alliance.score)]] });
     root.innerHTML = `${allianceHead(alliance, `<a class="button secondary" href="/chat?channel=alliance">${escapeHtml(t('page.chat'))}</a>${isFounder ? '' : `<button type="button" class="danger" data-leave>${escapeHtml(t('social.alliance.leave'))}</button>`}`)}
       <div class="play-columns"><div class="play-main"><section class="panel">${panelHead(t('social.members'), members.length)}${dataTable({
         caption: t('social.alliance.members_caption'), rows: members, empty: t('social.alliance.no_members'), isOwn: (member) => String(member.userId) === String(me.id), columns: [

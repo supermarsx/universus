@@ -177,13 +177,13 @@ export async function tooltips() {
 
     await scene('no movement for those who do not want it', async () => {
       await page.size(...SIZES.desktop);
-      await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await page.device({ 'prefers-reduced-motion': 'reduce' });
       await page.go(`${GAME}/overview`);
       await move(await spot(metal));
       must('it opens', await page.until(isOpen, 2000));
       const moves = await page.js("(()=>{const s=getComputedStyle(document.querySelector('#tip'));return [s.animationName,parseFloat(s.transitionDuration)]})()");
       must('nothing moves', moves[0] === 'none' && !(moves[1] > 0.001), moves);
-      await page.cdp('Emulation.setEmulatedMedia', { features: [] });
+      await page.device();
     });
 
     await scene('a table of 5,000 rows is not slowed down', async () => {

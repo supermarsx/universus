@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "Cette notification ne peut pas être désactivée.",
   "refusals.too_many_badges": "Choisissez jusqu’à trois insignes différents.",
   "refusals.badge_not_earned": "Vous n’avez pas obtenu cet insigne.",
+  "refusals.unknown_choice": "Ce choix n’existe pas.",
   "refusals.theme_name_missing": "Le thème a besoin d’un nom.",
   "refusals.theme_too_large": "Le thème est trop volumineux.",
   "refusals.internal_error": "Une erreur s’est produite de notre côté. Réessayez dans un instant.",

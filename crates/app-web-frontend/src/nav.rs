@@ -293,6 +293,7 @@ impl Shell<'_> {
             .replace("@icon-alerts", &icon("alerts"))
             .replace("@icon-user", &icon("account"))
             .replace("@route", &escape(self.path))
+            .replace("@head", head_of(self.path))
             .replace("@title", &escape(self.title))
             .replace("@help", &pages::help::link(locale, self.path))
             // Last, so that nothing in it is mistaken for a marker.
@@ -459,6 +460,38 @@ const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switche
     <div class="popover colony-panel" id="colony-panel" hidden><h2>{{shell.colony.list}}</h2><ul data-colonies></ul></div>
   </div>"#;
 
+/// What the header of a page shows (UIX-025): the name of a page with a picture
+/// of the planet, or `quiet` where reading comes first. The overview has the
+/// large picture of the planet in its own contents.
+pub(crate) fn head_of(path: &str) -> &'static str {
+    const PICTURED: [&str; 15] = [
+        "buildings",
+        "research",
+        "shipyard",
+        "defences",
+        "missiles",
+        "fleet",
+        "galaxy",
+        "moons",
+        "reports",
+        "simulator",
+        "alliance",
+        "marketplace",
+        "achievements",
+        "leaderboard",
+        "shop",
+    ];
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    let page = match first.trim_end_matches(".html") {
+        "matrix-shop" => "shop",
+        page => page,
+    };
+    PICTURED
+        .into_iter()
+        .find(|known| *known == page)
+        .unwrap_or("quiet")
+}
+
 const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
 <header class="deck">
   @back
@@ -483,7 +516,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
     <div id="notices" class="notices" aria-live="polite"></div>
     <p id="incident-notice" class="callout" role="status" hidden></p>
     <noscript><p class="callout">{{public.needs_script}}</p></noscript>
-    <h1>@title</h1><span id="page-help">@help</span>
+    <div class="page-head" data-head="@head"><div class="page-picture"></div><div class="page-words"><h1>@title</h1><p class="page-place"></p><dl class="page-facts"></dl></div><div class="page-action"></div><span id="page-help">@help</span></div>
     <div id="content" data-route="@route" tabindex="-1">
       @body
     </div>
@@ -598,6 +631,33 @@ mod tests {
         assert!(html.contains("<title>Research - Universus</title>"));
         assert!(html.contains(r#"href="/app/manifest/en-US.webmanifest""#));
         assert!(html.contains(r#"name="service-worker" content="on""#));
+    }
+
+    /// UIX-025. Every page is in one of the two lists.
+    #[test]
+    fn main_pages_have_a_picture_and_pages_to_read_are_quiet() {
+        let quiet: Vec<_> = pages::routes()
+            .iter()
+            .filter(|entry| entry.access == pages::AccessLevel::Authenticated)
+            .map(|entry| entry.path)
+            .filter(|path| !path.ends_with(".html") && !path.starts_with("/account/"))
+            .filter(|path| head_of(path) == "quiet")
+            .collect();
+        assert_eq!(
+            quiet,
+            [
+                "/overview",
+                "/messages",
+                "/notifications",
+                "/chat",
+                "/vacation",
+                "/players"
+            ]
+        );
+        assert_eq!(head_of("/fleet.html"), "fleet");
+        assert_eq!(head_of("/alliance/wars"), "alliance");
+        assert_eq!(head_of("/matrix-shop"), "shop");
+        assert_eq!(head_of("/account/2fa"), "quiet");
     }
 
     #[test]

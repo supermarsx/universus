@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "Questa notifica non si può disattivare.",
   "refusals.too_many_badges": "Scegli fino a tre distintivi diversi.",
   "refusals.badge_not_earned": "Non hai ottenuto questo distintivo.",
+  "refusals.unknown_choice": "Questa scelta non esiste.",
   "refusals.theme_name_missing": "Il tema ha bisogno di un nome.",
   "refusals.theme_too_large": "Il tema è troppo grande.",
   "refusals.internal_error": "Qualcosa è andato storto da parte nostra. Riprova tra poco.",

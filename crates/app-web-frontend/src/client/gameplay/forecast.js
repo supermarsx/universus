@@ -19,7 +19,7 @@
     return {
       planet, at, onVacation: Boolean(onVacation), cap: all(storageCap), energy: Math.max(0, numeric(energy?.net)),
       stock: all(forecast ? forecast.stock : planet), rate: all(forecast ? forecast.perHour : resources.productionPerHour),
-      drained: forecast?.drainedPerHour ? all(forecast.drainedPerHour) : null
+      drained: forecast?.drainedPerHour ? all(forecast.drainedPerHour) : null, short: shortageOf(resources)
     };
   }
 
@@ -364,7 +364,7 @@
     const rows = [...known].sort((a, b) => (order.get(a) === order.get(b) ? 0 : order.get(a) - order.get(b)));
     return `<section class="panel"><h2>${escapeHtml(t('forecast.colonies'))}</h2>${dataTable({
       caption: t('forecast.colonies_caption'), rows, empty: '', columns: [
-        { label: t('forecast.colony'), html: (planet) => `<span dir="auto">${escapeHtml(planet.name)}</span> ${place(planet)}` },
+        { label: t('forecast.colony'), html: (planet) => `<span dir="auto">${escapeHtml(planet.name)}</span> ${place(planet)} ${energyMark(planet)}` },
         ...STOCKS.map((name) => ({ label: RESOURCE_LABELS[name](), html: (planet) => storageLine(planet.id, name) }))
       ]
     })}<p class="field-hint">${escapeHtml(t('forecast.current_rate'))}</p></section>`;

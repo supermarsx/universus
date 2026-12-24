@@ -68,6 +68,8 @@ struct PlanetResources {
     storage_cap: ResourceTriplet,
     energy: EnergyBreakdown,
     production_factor: f64,
+    /// An hour, for want of energy. Whole numbers.
+    lost_to_energy: ResourceTriplet,
     fusion_online: bool,
     on_vacation: bool,
     /// One attack takes at most this share of each resource, in percent.
@@ -225,6 +227,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/planets/:planet_id/rename",
         ActorPolicy::Player
     ),
+    rule!("GET", "/api/planets/:planet_id/energy", ActorPolicy::Player),
     rule!(
         "GET",
         "/api/planets/:planet_id/resources",
@@ -254,6 +257,7 @@ pub fn router() -> Router {
             "/api/planets/:planet_id/buildings",
             get(get_building_catalog_handler),
         )
+        .route("/api/planets/:planet_id/energy", get(get_energy_handler))
         .route(
             "/api/planets/:planet_id/build-quote",
             post(get_building_quote_handler),
@@ -360,6 +364,11 @@ async fn get_planet_resources_handler(
             net: projection.energy_net,
         },
         production_factor: projection.production_factor,
+        lost_to_energy: ResourceTriplet {
+            metal: projection.lost_to_energy.metal.round() as i64,
+            crystal: projection.lost_to_energy.crystal.round() as i64,
+            deuterium: projection.lost_to_energy.deuterium.round() as i64,
+        },
         fusion_online: projection.fusion_online,
         on_vacation: projection.on_vacation,
         raid_percent: projection.loot_fraction.map(|share| share * 100.0),
@@ -434,6 +443,29 @@ async fn get_building_catalog_handler(
         })
         .collect::<Vec<_>>();
     success(catalog)
+}
+
+/// What missing energy costs, what the next levels change, and the ways out.
+async fn get_energy_handler(
+    Path(planet_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let context = match building_state(&database, &user.user_id, &planet_id).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    match database
+        .gameplay_energy_outlook(&user.user_id, &context)
+        .await
+    {
+        Ok(Some(outlook)) => success(outlook),
+        Ok(None) => not_found("Planet not found"),
+        Err(_) => repository_unavailable(),
+    }
 }
 
 async fn get_building_quote_handler(

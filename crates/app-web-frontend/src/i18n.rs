@@ -632,7 +632,9 @@ mod tests {
             seen += 1;
             for (source, (texts, name)) in SOURCES.iter().zip(texts.iter().zip(&cells[1..])) {
                 let text = texts.get(cells[0]);
-                if text != Some(&Message::Text((*name).to_string())) {
+                // A soft hyphen says where a name may be broken and is no part of it.
+                let is_same = matches!(text, Some(Message::Text(text)) if text.replace('\u{ad}', "") == *name);
+                if !is_same {
                     wrong.push(format!("{} {}: {name} or {text:?}", source.tag, cells[0]));
                 }
             }

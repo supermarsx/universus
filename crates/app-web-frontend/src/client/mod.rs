@@ -15,6 +15,8 @@ mod social;
 fn script(gallery: &str) -> String {
     [
         include_str!("core.js"),
+        include_str!("motion_choice.js"),
+        include_str!("motion_setting.js"),
         include_str!("answers.js"),
         include_str!("pictures.js"),
         include_str!("components.js"),
@@ -22,6 +24,7 @@ fn script(gallery: &str) -> String {
         gameplay::SHARED,
         include_str!("realtime.js"),
         include_str!("shell.js"),
+        include_str!("page_head.js"),
         include_str!("auth.js"),
         gameplay::VIEWS,
         social::STANDINGS_AND_MESSAGES,
@@ -50,6 +53,8 @@ pub(crate) static CLIENT_JS: LazyLock<String> = LazyLock::new(|| script(""));
 pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
     [
         include_str!("core.js"),
+        include_str!("motion_choice.js"),
+        include_str!("motion_setting.js"),
         include_str!("answers.js"),
         include_str!("pictures.js"),
         include_str!("components.js"),

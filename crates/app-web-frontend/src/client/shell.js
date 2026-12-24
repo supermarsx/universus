@@ -101,7 +101,7 @@
       $('.colony-button [data-globe]', switcher).outerHTML = globe(planet);
       const choices = $('[data-colonies]', switcher);
       const focused = document.activeElement?.dataset?.colony;
-      choices.innerHTML = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small></span></button></li>`).join('');
+      choices.innerHTML = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small>${energyMark(item)}</span></button></li>`).join('');
       if (focused) $$('[data-colony]', choices).find((button) => button.dataset.colony === focused)?.focus();
     }
 
@@ -122,9 +122,21 @@
       });
       const energy = snapshot.projection.energy || {};
       const energyCell = $('[data-resource="energy"]', bar);
-      write(energyCell, numeric(energy.net), numeric(energy.net) < 0 ? t('shell.resource.energy_short') : t('shell.resource.energy_of', { supply: formatCompact(energy.supply) }));
+      const short = shortageOf(snapshot.projection);
+      write(energyCell, numeric(energy.net), short ? null : numeric(energy.net) < 0 ? t('shell.resource.energy_short') : t('shell.resource.energy_of', { supply: formatCompact(energy.supply) }));
+      drawShortage(energyCell, short);
       energyCell.classList.toggle('is-short', numeric(energy.net) < 0);
       if (snapshot.darkMatter !== null) write($('[data-resource="darkMatter"]', bar), snapshot.darkMatter, '');
+    }
+
+    /** What missing energy costs, as a link to the ways out. It has the tooltip then, in place of the button. */
+    function drawShortage(cell, short) {
+      $('.resource-more', cell).hidden = Boolean(short);
+      const note = $('[data-rate]', cell);
+      const words = short ? t('forecast.short.bar', { percent: 100 - short.percent }) : '';
+      if ((note.dataset.short || '') === words) return;
+      note.dataset.short = words;
+      if (short) note.innerHTML = `<a class="energy-way" href="${ENERGY_PAGE}"${tipLive('resource', 'energy')}>${icon('warning')}<span class="way-words">${escapeHtml(words)}</span><span class="way-short" aria-hidden="true">−${escapeHtml(percentText(100 - short.percent))}</span></a>`;
     }
 
     /** Beside the amount: how full, a sign from 90 % on, and the time that is left. A phone shows the sign alone. */
@@ -150,7 +162,7 @@
         strong.innerHTML = `<span class="full-amount">${formatNumber(amount)}</span><span class="short-amount">${formatCompact(amount)}</span>`;
       }
       const small = $('[data-rate]', cell);
-      if (small.textContent !== note) small.textContent = note;
+      if (note !== null && small.textContent !== note) small.textContent = note;
     }
 
     /** Asks for the current state. Calls that overlap share one answer. */
@@ -168,13 +180,13 @@
       try {
         const [planets, account] = await Promise.all([api('/api/planets', now), captureApi('/api/account/resources', now)]);
         colony.update(planets);
+        learnColonies(planets);
         drawColonies();
         const planet = colony.current;
         if (planet) {
-          learnColonies(planets);
           // The list has the figures of every colony; a gateway before that is asked for one.
           const projection = planet.resources ?? await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`, now);
-          if (!planet.resources) learnColony(planet, projection);
+          if (!planet.resources) { learnColony(planet, projection); drawColonies(); }
           snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
           drawResources();
           drawForecasts();

@@ -183,6 +183,8 @@ struct Page {
     nav: &'static str,
     /// The link to its chapter of the guide, as HTML.
     help: String,
+    /// What its header shows, as in `data-head`.
+    head: &'static str,
     body: String,
     /// The player's own CSS applies.
     skin: bool,
@@ -212,6 +214,7 @@ pub(crate) fn script(locale: &'static Locale) -> String {
                 section,
                 nav: nav::current_link(entry.path),
                 help: pages::help::link(locale, entry.path),
+                head: nav::head_of(entry.path),
                 body: look::skin(section, &body),
                 skin: look::has_skin(section),
                 ads: pages::ads::ad_page(entry.path).is_some(),
@@ -482,11 +485,9 @@ mod tests {
             let text = |name: &str| page[name].as_str().unwrap();
             for part in [
                 format!("<title>{} - Universus</title>", escape(text("title"))),
-                format!(
-                    r#"<h1>{}</h1><span id="page-help">{}</span>"#,
-                    escape(text("title")),
-                    text("help")
-                ),
+                format!("<h1>{}</h1>", escape(text("title"))),
+                format!(r#"<span id="page-help">{}</span>"#, text("help")),
+                format!(r#"<div class="page-head" data-head="{}">"#, text("head")),
                 format!(r#"name="route-title" content="{}""#, text("view")),
                 format!(r#"name="nav-section" content="{}""#, text("section")),
                 format!(

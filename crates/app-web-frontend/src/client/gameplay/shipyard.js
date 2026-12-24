@@ -3,7 +3,8 @@
 
   const loadShipyard = (root) => loadUnits(root, {
     show: [...FLYING, 'solar_satellite'], held: (planet) => planet.ships,
-    title: () => t('gameplay.shipyard.ships'), empty: () => t('gameplay.shipyard.queue_empty')
+    title: () => t('gameplay.shipyard.ships'), empty: () => t('gameplay.shipyard.queue_empty'),
+    action: () => ({ path: '/fleet', label: t('gameplay.overview.send_fleet') })
   });
   const loadDefences = (root) => loadUnits(root, {
     show: DEFENCES, held: (planet) => planet.defences,
@@ -24,6 +25,13 @@
       const held = new Map(presentUnits(view.held(planet)));
       const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
+      const running = queue.find(isRunning);
+      pageHead.fill({
+        place: planet,
+        running: running && { symbol: 'shipyard', text: t('gameplay.count_of', { amount: numeric(running.count), name: unitName(running.shipType) }), endsIn: running.completesInSeconds },
+        facts: [levelFact(nodes, 'shipyard'), ['fleet', t('gameplay.overview.stationed'), formatNumber(sum(view.held(planet)))]].filter(Boolean),
+        action: view.action?.()
+      });
       const ready = view.show.filter((key) => byKey.get(key)?.available);
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       root.innerHTML = `

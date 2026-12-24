@@ -93,7 +93,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .75rem; }
 .panel-heading:last-child { margin-block-end: 0; }
 .eyebrow { display: block; color: var(--muted); font-size: .8125rem; }
-.callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: var(--tint); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
+.callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: color-mix(in srgb, var(--ice) 8%, var(--deck)); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
 .incidents { display: grid; gap: var(--gap); }
 .incidents > .panel { margin: 0; }
 .incidents h3 { overflow-wrap: anywhere; min-width: 0; }
@@ -198,10 +198,8 @@ tr.is-own { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
 dialog { box-shadow: 0 0 5rem -1rem var(--glow), 0 1.5rem 4rem var(--shade); margin: auto; width: min(30rem, 100% - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-top-color: var(--sun); border-radius: var(--radius); }
 dialog::backdrop { background: var(--shade); }
 dialog > h2 { margin-block-end: var(--space-2); }
-@media (prefers-reduced-motion: no-preference) {
-  dialog[open] { animation: rise .16s ease-out; }
-  dialog.sheet[open] { animation: slide .2s ease-out; }
-}
+:root[data-motion="full"] dialog[open] { animation: rise .16s ease-out; }
+:root[data-motion="full"] dialog.sheet[open] { animation: slide .2s ease-out; }
 @keyframes rise { from { opacity: 0; translate: 0 .5rem; } }
 @keyframes slide { from { translate: 0 4rem; opacity: 0; } }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: .6rem; }

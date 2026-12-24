@@ -22,6 +22,8 @@
     wireAuthentication();
     shell.start();
     if ($('#resource-bar')) startForecasts();
+    // The short script of the pages without a session has none.
+    if ($('.page-head')) pageHead.start();
     if (document.body.classList.contains('app') && !meta('staff-view')) {
       watchSession(sessionEnd, { label: t('shell.session.again'), run: logInAgain });
       watchPlayer();

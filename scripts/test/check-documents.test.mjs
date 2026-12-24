@@ -101,6 +101,13 @@ test('every requirement needs a test or a reason', () => {
   assert.match(wrong[2], /ABC-009 is no requirement/);
 });
 
+test('what only the tests of a program ask for is no setting', () => {
+  for (const mod of ['mod tests', 'pub(super) mod tests', 'pub(crate) mod samples']) {
+    const source = `var("SITE_URL");\n#[cfg(test)]\n${mod} {\n  var("ONLY_TEST")\n}`;
+    assert.deepEqual([...programSettings(source)], ['SITE_URL'], mod);
+  }
+});
+
 test('the table of settings and what is read must agree in both directions', () => {
   const real = {
     compose: composeSettings([

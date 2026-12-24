@@ -2143,8 +2143,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["theme_key"]),
-    table("live_events", "What open pages are told at once.")
+        .codes(&["theme_key", "page_header", "motion", "backdrop"]),
+    table("live_events","What open pages are told at once.")
         .people(&["user_id"])
         .personal(&["payload"])
         .not_exported("Copies of what the export already has, for some minutes.")

@@ -1,0 +1,97 @@
+/* The header of a page (UIX-024). Its height is the same with and without the
+   picture and the figures, so nothing below it ever moves. `/look/page.css`
+   sets the size a player has chosen. */
+:root { --head-height: 13.5rem; --head-picture: block; --head-ground: var(--deck); --head-edge: 1px; --head-pad: var(--pad); }
+.page-head { position: relative; isolation: isolate; overflow: hidden; display: grid; min-height: var(--head-height); margin-block-end: var(--space-4); border: var(--head-edge) solid var(--edge); border-radius: var(--radius); background: var(--head-ground); }
+.page-picture { display: var(--head-picture); position: absolute; inset: 0; z-index: -1; }
+.page-picture img { width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
+/* What matters in a picture is in its middle, which the words would cover. So it
+   stands further to their other side; what it leaves free is solid ground. */
+.page-head { --head-shift: 14%; --head-dark: var(--head-words, 40%); }
+.page-head:is([data-head="buildings"], [data-head="research"], [data-head="shipyard"], [data-head="defences"], [data-head="missiles"]) { --head-shift: 20%; }
+.page-picture img { transform: translateX(var(--head-shift)); }
+.page-picture:dir(rtl) img { transform: translateX(calc(-1 * var(--head-shift))); }
+/* A page with a scene of its own has one line for it, which gives its
+   .page-head[data-head] the pictures `--scene` (960 wide) and `--scene-large`
+   (1920 wide). Both also need their line in static_files.rs. The script then draws no planet, and nothing is fetched where no picture is
+   shown. A scene is three times as wide as high. The header shows all of it on
+   a phone and a band from its middle on a wide window, so what matters lies
+   between 68 and 95% of its width and 33 and 67% of its height; the left half
+   is calm, for the words. */
+.page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) 50% 50% / cover no-repeat; }
+.page-picture:dir(rtl)::before { scale: -1 1; }
+@media (min-width: 60rem), (min-resolution: 1.5dppx) { .page-picture::before { background-image: var(--scene-large, var(--scene, none)); } }
+/* The words have a dark ground of their own on every picture, day and night. It
+   ends in one soft curve, so that no edge is seen in the picture. */
+.page-picture::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, var(--shade)); }
+.page-picture:dir(rtl)::after { background: linear-gradient(to left, var(--shade)); }
+.page-picture {
+  --shade: var(--void) calc(var(--head-dark) - 18%), color-mix(in srgb, var(--void) 94%, transparent) calc(var(--head-dark) - 7%), color-mix(in srgb, var(--void) 82%, transparent) var(--head-dark),
+    color-mix(in srgb, var(--void) 62%, transparent) calc(var(--head-dark) + 5%), color-mix(in srgb, var(--void) 38%, transparent) calc(var(--head-dark) + 10%), color-mix(in srgb, var(--void) 18%, transparent) calc(var(--head-dark) + 15%), color-mix(in srgb, var(--void) 5%, transparent) calc(var(--head-dark) + 20%), transparent calc(var(--head-dark) + 25%);
+}
+.page-words { align-self: end; display: grid; grid-template-columns: var(--head-columns, minmax(0, 1fr)); gap: var(--space-2) var(--space-5); min-width: 0; max-width: var(--head-dark); padding: var(--head-pad); }
+.page-place { min-height: 1.5em; }
+/* In the small header the figures stand beside the title. */
+.page-facts { grid-area: var(--head-facts, auto); align-self: end; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); min-height: 2.6rem; }
+.page-facts > div { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-2); align-items: center; }
+.page-facts .icon { grid-row: 1 / 3; color: var(--sun); }
+.page-facts dt { font-size: var(--text-xs); color: var(--muted); }
+.page-facts dd { font-weight: 600; line-height: 1.2; }
+.page-facts .is-running dt { color: var(--text); }
+.page-action:empty { display: none; }
+.page-action { position: absolute; inset-block-end: var(--pad); inset-inline-end: var(--pad); }
+/* The way to the chapter of the guide stands on the picture, on solid ground. */
+.page-head:not([data-head="quiet"]) #page-help { position: absolute; inset-block-start: var(--head-pad); inset-inline-end: var(--head-pad); }
+.page-head:not([data-head="quiet"]) #page-help a { display: inline-flex; align-items: center; min-height: 1.75rem; padding-inline: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--deck); font-size: var(--text-s); }
+
+/* Where reading comes first: the title and nothing else. */
+.page-head[data-head="quiet"] { display: block; min-height: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+.page-head[data-head="quiet"] .page-words { display: block; max-width: none; padding: 0; }
+.page-head[data-head="quiet"] :is(.page-picture, .page-place, .page-facts, .page-action) { display: none; }
+
+@media (max-width: 47.9rem) {
+  :root { --head-height: 8.25rem; --head-pad: var(--space-3); }
+  .page-head { --head-dark: 64%; --head-shift: 28%; margin-block-end: var(--space-3); }
+  .page-head:is([data-head="buildings"], [data-head="research"], [data-head="shipyard"], [data-head="defences"], [data-head="missiles"]) { --head-shift: 38%; }
+  .page-words { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .page-head:not([data-head="quiet"]) h1 { font-size: 1.35rem; }
+  .page-place { font-size: var(--text-s); }
+  /* A long label takes two lines; the figures stay on one. */
+  .page-facts { grid-area: auto; flex-wrap: nowrap; align-items: end; gap: var(--space-4); }
+  /* Never narrower than a word. */
+  .page-facts > div { grid-template-columns: minmax(min-content, 1fr); }
+  .page-facts dt { line-height: 1.2; }
+  /* The words need the room. */
+  .page-facts .icon { display: none; }
+  /* Two figures fit; the page below has all of them. */
+  .page-facts > div:nth-child(n + 3) { display: none; }
+  /* An order has a long name and its level at the end: it has the line alone. */
+  .page-facts > .is-running ~ div { display: none; }
+  .page-action { display: none; }
+  /* No room for its words. They stay for screen readers. */
+  .page-head:not([data-head="quiet"]) #page-help { inset-block-start: var(--space-1); inset-inline-end: var(--space-1); }
+  .page-head:not([data-head="quiet"]) #page-help a { justify-content: center; min-width: 2.75rem; min-height: 2.75rem; padding: 0; border-radius: 50%; font-size: 0; text-decoration: none; }
+  .page-head:not([data-head="quiet"]) #page-help a::before { content: "?"; font-size: 1.1rem; font-weight: 600; }
+}
+
+/* Very narrow: two labels beside each other need most of it. */
+@media (max-width: 22rem) {
+  .page-head { --head-dark: 82%; }
+  /* Beside the way to the guide. */
+  .page-head:not([data-head="quiet"]) h1 { padding-inline-end: 1.5rem; }
+}
+
+/* The picture is no see-through surface and stays, but the words stand on one
+   solid colour that ends beside them. */
+@media (prefers-reduced-transparency: reduce) {
+  .page-picture { --shade: var(--void) calc(var(--head-dark) + 2%), transparent calc(var(--head-dark) + 2%); }
+}
+
+/* Always the title and the figures alone, whatever a player has chosen. The
+   script reads --head-picture and then fetches no picture. `look.rs` does the
+   same for a browser that saves data. */
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  :root { --head-picture: none; }
+  .page-head { min-height: 0; border: 0; background: none; }
+  .page-head .page-words { padding: 0; }
+}

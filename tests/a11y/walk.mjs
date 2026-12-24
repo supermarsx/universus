@@ -6,14 +6,12 @@
 //   WHO     public, rich, empty, admin, view (staff in a game), by commas; all without it
 //   SHOTS   a directory for pictures; none are made without it
 //   QUICK   leaves out themes and Tab, to look at pictures
-//   MOTION  reduce or no-preference; without it the system decides, and Windows
-//           says "reduce" or not by the kind of session
+// MOTION and TRANSPARENCY, as in `support/device.mjs`: run it both ways.
 import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
-import { SIZES, axe, contrast, layout, loading, mirror, none, shot, tabThrough, themesOf } from './checks.mjs';
+import { ADMIN_LIGHT, SIZES, axe, bare, contrast, layout, loading, mirror, none, shot, tabThrough, themesOf } from './checks.mjs';
 import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 
-const { PAGES, WHO, QUICK, MOTION } = process.env;
-const motion = (page, value) => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+const { PAGES, WHO, QUICK } = process.env;
 const who = (name) => !WHO || WHO.split(',').includes(name);
 
 const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/status', '/appeal','/nothing-here'];
@@ -22,7 +20,7 @@ const MORE = ['/messages?to=OdoKray', '/account/2fa', '/account/password', '/acc
 /** What the gateway keeps from staff: texts of others, purchases, and what has no route for them. */
 const HIDDEN = ['/reports', '/messages', '/notifications', '/chat', '/shop', '/matrix-shop', '/achievements', '/alliance/', '/alliance-', '/leaderboard', '/players'];
 /** Buttons that show something else or fill in a form nobody can send, by their data and id. */
-const HARMLESS = /^(details|pick|node|load|moon|page|filter|open|channel|fill|add|play|step|show|more|section|mine|own) |^#(fleet-(all|none)|galaxy-(prev|next)) |^ $/;
+const HARMLESS = /^(details|pick|node|load|moon|page|filter|open|channel|fill|add|play|step|show|more|section|mine|own|dismiss) |^#(fleet-(all|none)|galaxy-(prev|next)) |^ $/;
 const nameOf =(address) => address === '/' ? 'home' : address.slice(1).replace(/[/?=]+/g, '-');
 
 export async function walk(world) {
@@ -34,6 +32,7 @@ export async function walk(world) {
       await page.size(...format);
       await sleep(120);
       none(`${label} ${size}: layout`, await layout(page));
+      if (['desktop', 'phone'].includes(size)) none(`${label} ${size}: text on space has a ground`, await bare(page));
       none(`${label} ${size}: axe`, await axe(page, format));
       await shot(page, `${person}-${name}-${size}`, { size: format });
       if (QUICK || !['desktop', 'narrow', 'zoom-200'].includes(size)) continue;
@@ -44,9 +43,10 @@ export async function walk(world) {
       none(`${label} ${size}: layout from right to left`, await layout(page));
       await shot(page, `${person}-${name}-${size}-rtl`, { size: format });
       await mirror(page, false);
-      const chosen = person === 'admin' ? themes.slice(0, 1) : size === 'narrow' ? themes.filter(([theme]) => theme.startsWith('command')) : themes;
-      for (const [theme, tokens] of chosen) {
-        const { bad, unsure, judged } = await contrast(page, tokens);
+      // The admin site has the colours of one theme, on a plain ground and with a faint light.
+      const chosen = person === 'admin' ? [themes[0], [`${themes[0][0]} with its light`, themes[0][1], ADMIN_LIGHT]] : size === 'narrow' ? themes.filter(([theme]) => theme.startsWith('command')) : themes;
+      for (const [theme, tokens, more] of chosen) {
+        const { bad, unsure, judged } = await contrast(page, tokens, more);
         none(`${label} ${size}: contrast in ${theme}`, bad);
         if (!judged && !bad.length) check(`${label} ${size}: contrast in ${theme} was judged`, false, unsure.slice(0, 5));
       }
@@ -97,7 +97,7 @@ export async function walk(world) {
   const player = [...new Set([...await named(start), ...MORE])];
   check('the game has its pages', player.length > 35, player);
   // A transition, however short, would leave every size as it was until the next frame.
-  await motion(start, 'reduce');
+  await start.device({ 'prefers-reduced-motion': 'reduce' });
   for (const address of ['/overview', '/fleet']) {
     await start.size(...SIZES.desktop);
     await start.go(GAME + address);
@@ -113,7 +113,6 @@ export async function walk(world) {
   await Promise.all(Object.entries(people).filter(([name]) => who(name)).map(async ([, run]) => {
     const chrome = await browser();
     const page = await chrome.tab();
-    if (MOTION) await motion(page, MOTION);
     try { await run(page); } finally { await chrome.close(); }
   }));
 

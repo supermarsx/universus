@@ -12,14 +12,27 @@
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
-      const [catalog, queue, tree] = await Promise.all([
-        api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
+      const [catalog, queue, tree, about] = await Promise.all([
+        api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), captureApi(`${at}/energy`)
       ]);
+      // The page is of use without it, too.
+      const energy = about.ok ? about.value : null;
+      const running = queue.find(isRunning);
+      pageHead.fill({
+        place: planet,
+        running: running && { symbol: 'buildings', text: t('gameplay.to_level', { name: buildingName(running.buildingType), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
+        facts: [
+          // The fields have a card of their own below.
+          ...(running ? [] : [['buildings', t('gameplay.buildings.queue'), t('gameplay.idle')]]),
+          ...(energy ? [['energy', RESOURCE_LABELS.energy(), signed(energy.net)]] : [])
+        ]
+      });
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const stock = stockOf(planet);
       const listed = BUILDING_GROUPS[0][1];
       const full = numeric(planet.fieldsUsed) >= numeric(planet.fieldsMax);
       root.innerHTML = `
+        ${energy ? energyStrip(shortageIn(energy), energyWays(energy.ways, stock)) : ''}
         <div class="play-top">${queuePanel({
           title: t('gameplay.buildings.queue'), empty: t('gameplay.buildings.queue_empty'),
           items: queue.map((order) => ({
@@ -30,7 +43,7 @@
           }))
         })}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
-        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, nodes)).join('')}</ul></section>`).join('')}`;
+        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, nodes, energy)).join('')}</ul></section>`).join('')}`;
       wireOrder(root, '[data-build]', async (button) => {
         const answer = await sendOnce(`${at}/build`, { buildingType: button.dataset.build }, button.getAttribute('aria-label'));
         const values = { name: buildingName(answer.buildingType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) };
@@ -41,11 +54,12 @@
       startCountdowns(root, soon(reloadView));
       finish(root);
       showWanted(root);
+      showEnergy(root);
     } catch (error) { failure(root, error, reload); }
   }
 
-  /** Works for planets and moons. */
-  function buildingCard(item, stock, nodes) {
+  /** Works for planets and moons. A moon has no `energy`. */
+  function buildingCard(item, stock, nodes, energy = null) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
     const node = nodes?.get(key);
@@ -59,7 +73,7 @@
     const cost = priceOf(item.quote);
     const enough = affordable(cost, stock);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds,
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, body: energyLines(key, energy),
       action: `<button type="button" class="${enough ? '' : 'secondary'}" data-build="${escapeHtml(item.buildingType)}" aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>`
     });
   }

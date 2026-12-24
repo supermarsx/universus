@@ -57,9 +57,7 @@
 .tip .words dt { color: var(--text); font-weight: 600; }
 .tip .words dd { color: var(--muted); font-weight: inherit; text-align: start; }
 .tip-note { color: var(--muted); }
-@media (prefers-reduced-motion: no-preference) {
-  .tip { animation: tip .12s ease-out; }
-}
+:root[data-motion="full"] .tip { animation: tip .12s ease-out; }
 @keyframes tip { from { opacity: 0; } }
 
 /* Text that explains itself, and the small sign beside something. They are as

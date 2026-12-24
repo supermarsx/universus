@@ -54,10 +54,12 @@ export async function axe(page, [width, height, mobile]) {
  */
 const FLAT = `*,*::before,*::after{background-image:none!important;transition:none!important}
   :root{--surface:color-mix(in srgb,var(--flat-surface),white 3.5%)!important}`;
-export async function contrast(page, tokens) {
+/** The light behind the admin site where it is brightest, everywhere: the 30 % of `body.app` in admin.css. */
+export const ADMIN_LIGHT = 'body.app.admin{background-color:color-mix(in srgb,var(--line) 30%,var(--void))!important}';
+export async function contrast(page, tokens, more = '') {
   await useAxe(page);
   const surface = tokens.match(/--surface:\s*(#[0-9a-f]+)/gi).at(-1).split(':')[1].trim();
-  await page.js(`(()=>{const s=globalThis.__theme||=new CSSStyleSheet();s.replaceSync(${JSON.stringify(`html:root:root{${tokens};--flat-surface:${surface}}${FLAT}`)});document.adoptedStyleSheets=[s];return 1})()`);
+  await page.js(`(()=>{const s=globalThis.__theme||=new CSSStyleSheet();s.replaceSync(${JSON.stringify(`html:root:root{${tokens};--flat-surface:${surface}}${FLAT}${more}`)});document.adoptedStyleSheets=[s];return 1})()`);
   const found = await page.js("axe.run(document,{runOnly:['color-contrast','link-in-text-block'],resultTypes:['violations','incomplete']}).then(r=>({bad:r.violations.flatMap(v=>v.nodes.slice(0,5).map(n=>n.target.join(' ')+' '+(n.any[0]?.message||n.failureSummary).slice(0,190))),unsure:r.incomplete.flatMap(v=>v.nodes.map(n=>n.target.join(' ')+' '+(n.any[0]?.data?.messageKey||''))),judged:r.passes.length}))");
   await page.js('(document.adoptedStyleSheets=[],1)');
   return found;
@@ -99,6 +101,68 @@ function inLayout() {
   return [...new Set(found)].slice(0, 8);
 }
 export const layout = (page) => page.js(`(${inLayout})()`);
+
+/**
+ * Words broken with fewer than three letters on one side. Names with digits or
+ * signs in them, and addresses, may break anywhere.
+ */
+function inBadBreaks() {
+  const found = new Set();
+  const isSqueezed = (node) => node && node !== document.body && ((node.offsetWidth <= 1 && getComputedStyle(node).overflow === 'hidden') || isSqueezed(node.parentElement));
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  while (texts.nextNode()) {
+    const node = texts.currentNode;
+    const holder = node.parentElement;
+    if (holder.closest('script,style,template,noscript,.sr-only,svg') || !holder.checkVisibility({ visibilityProperty: true })) continue;
+    // Squeezed to a point on small windows: only a screen reader has it.
+    if (isSqueezed(holder)) continue;
+    for (const { 0: word, index } of node.data.matchAll(/(?<![\p{L}\p{N}@_./\u00ad])\p{L}[\p{L}\u00ad]{3,}(?![\p{N}@_/])/gu)) {
+      // The line each letter is on. A soft hyphen is no letter.
+      const lines = [...word].flatMap((letter, at) => {
+        if (letter === '\u00ad') return [];
+        range.setStart(node, index + at);
+        range.setEnd(node, index + at + 1);
+        // The first letter after a hyphen has two boxes, and the last one is its own.
+        const box = [...range.getClientRects()].at(-1);
+        return box?.height ? [Math.round(box.top + box.height / 2)] : [];
+      });
+      const breaks = lines.flatMap((line, at) => (at && Math.abs(line - lines[at - 1]) > 4 ? [at] : []));
+      const parts = [0, ...breaks, lines.length];
+      if (breaks.length && parts.slice(1).some((end, at) => end - parts[at] < 3)) found.add(`${word} (${parts.slice(1).map((end, at) => end - parts[at]).join('+')} letters) in ${[holder.parentElement, holder].map((n) => [n.tagName.toLowerCase(), ...n.classList].join('.')).join(' > ')}`);
+    }
+  }
+  return [...found].slice(0, 12);
+}
+export const badBreaks = (page) => page.js(`(${inBadBreaks})()`);
+
+/** Text of the game that stands on space without a dark ground of its own (UIX-028). A title has one that fades out. */
+function onSpace() {
+  // The admin site has no space, only a faint light from one corner. `walk.mjs`
+  // has axe judge the contrast of every admin page with that light where it is
+  // brightest (ADMIN_LIGHT), and on the plain ground of "more contrast".
+  if (!document.body.classList.contains('app') || document.body.classList.contains('admin')) return [];
+  const alpha = (colour) => { const share = colour.match(/\/\s*([\d.]+)\)$|^rgba\(.*,\s*([\d.]+)\)$/); return share ? Number(share[1] ?? share[2]) : 1; };
+  const found = new Set();
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const holder = texts.currentNode.parentElement;
+    if (!texts.currentNode.data.trim() || holder.closest('script,style,template,noscript,.sr-only,h1') || !holder.checkVisibility({ visibilityProperty: true }) || !holder.getClientRects().length) continue;
+    let at = holder;
+    while (at !== document.body && alpha(getComputedStyle(at).backgroundColor) < 0.7) at = at.parentElement;
+    if (at === document.body) found.add(`${[holder.parentElement, holder].map((n) => [n.tagName.toLowerCase(), ...n.classList].join('.')).join(' > ')} "${texts.currentNode.data.trim().slice(0, 30)}"`);
+  }
+  // The other way round: on something solid the ground would be a dark patch.
+  for (const node of document.querySelectorAll('main *')) {
+    const { backgroundColor, boxShadow } = getComputedStyle(node);
+    if (boxShadow === 'none' || Math.abs(alpha(backgroundColor) - 0.75) > 0.01 || !node.checkVisibility({ visibilityProperty: true })) continue;
+    let under = node.parentElement;
+    while (under !== document.body && alpha(getComputedStyle(under).backgroundColor) < 0.9) under = under.parentElement;
+    if (under !== document.body) found.add(`a dark patch in ${[under, node].map((n) => [n.tagName.toLowerCase(), ...n.classList].join('.')).join(' > ')}`);
+  }
+  return [...found].slice(0, 12);
+}
+export const bare = (page) => page.js(`(${onSpace})()`);
 /** Turns the page for languages that run from right to left, or back. */
 export const mirror = (page, on) => page.js(`(document.documentElement.toggleAttribute('dir',false),${on}&&(document.documentElement.dir='rtl'),1)`);
 

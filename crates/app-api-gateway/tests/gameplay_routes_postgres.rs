@@ -139,6 +139,11 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
             None,
         ),
         (
+            "GET",
+            format!("/api/planets/{}/energy", first_planet.id),
+            None,
+        ),
+        (
             "POST",
             format!("/api/planets/{}/build-quote", first_planet.id),
             Some(json!({"buildingType": "metalMine"})),
@@ -1047,6 +1052,79 @@ async fn the_tech_tree_agrees_with_the_order_check() {
         .send("GET", "/api/research/tech-tree?planetId=999", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// ECO-013 to ECO-017: a way out that is followed does end the shortage, for the
+/// price and at the output that were promised.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shortage_of_energy_is_explained_with_its_ways_out() {
+    let api = Api::create().await;
+    api.client
+        .batch_execute(
+            "UPDATE planets SET metal_mine = 12, crystal_mine = 10, deuterium_synthesizer = 8,
+                solar_plant = 8, fusion_reactor = 0, solar_satellite = 0, robotics_factory = 4,
+                shipyard = 0, metal = 900000, crystal = 900000, deuterium = 900000,
+                last_resource_update = clock_timestamp()",
+        )
+        .await
+        .unwrap();
+    let energy = "/api/planets/:planet/energy";
+    let resources = "/api/planets/:planet/resources";
+    let before = api.data("GET", resources, None).await;
+    assert!(number(&before["energy"], "net") < 0);
+    let factor = before["productionFactor"].as_f64().unwrap();
+    let outlook = api.data("GET", energy, None).await;
+    assert_eq!(outlook["net"], before["energy"]["net"]);
+    // Real output and loss together are the full output.
+    for (index, name) in ["metal", "crystal", "deuterium"].iter().enumerate() {
+        let mine = &outlook["mines"][index];
+        let (now, full) = (
+            mine["perHour"].as_f64().unwrap(),
+            mine["fullPerHour"].as_f64().unwrap(),
+        );
+        assert!((now - full * factor).abs() < 1e-6, "{mine}");
+        assert_eq!(
+            number(&before["lostToEnergy"], name),
+            (full - now).round() as i64
+        );
+    }
+    // Neither a shipyard nor the technology for a reactor is there.
+    let ways = outlook["ways"].as_array().unwrap();
+    assert_eq!(ways.len(), 1, "{ways:?}");
+    assert_eq!(ways[0]["item"], "solar_plant");
+    let level = number(&ways[0], "level") as i32;
+    for (built, enough) in [(level - 1, false), (level, true)] {
+        api.client
+            .execute("UPDATE planets SET solar_plant = $1", &[&built])
+            .await
+            .unwrap();
+        let after = api.data("GET", resources, None).await;
+        assert_eq!(number(&after["energy"], "net") >= 0, enough, "{built}");
+    }
+    let outlook = api.data("GET", energy, None).await;
+    assert_eq!(outlook["ways"], json!([]));
+
+    // The next level of a mine brings what was said.
+    let mine = &outlook["nextLevels"][0];
+    assert_eq!(
+        (&mine["building"], &mine["level"]),
+        (&json!("metal_mine"), &json!(13))
+    );
+    let per_hour = |answer: &Value| answer["forecast"]["perHour"]["metal"].as_f64().unwrap();
+    let before = api.data("GET", resources, None).await;
+    api.client
+        .batch_execute("UPDATE planets SET metal_mine = 13")
+        .await
+        .unwrap();
+    let after = api.data("GET", resources, None).await;
+    assert_eq!(after["energy"]["net"], mine["net"]);
+    let gain = per_hour(&after) - per_hour(&before);
+    assert!((gain - mine["gain"].as_f64().unwrap()).abs() < 1e-6);
+
+    api.send("POST", "/api/account/vacation/start", None).await;
+    let outlook = api.data("GET", energy, None).await;
+    assert_eq!(outlook["ways"], json!([]));
+    assert_eq!(outlook["nextLevels"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

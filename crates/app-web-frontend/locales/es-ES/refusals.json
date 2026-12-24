@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "Esta notificación no se puede desactivar.",
   "refusals.too_many_badges": "Elige hasta tres insignias distintas.",
   "refusals.badge_not_earned": "No has ganado esta insignia.",
+  "refusals.unknown_choice": "Esta opción no existe.",
   "refusals.theme_name_missing": "El tema necesita un nombre.",
   "refusals.theme_too_large": "El tema es demasiado grande.",
   "refusals.internal_error": "Algo ha fallado por nuestra parte. Inténtalo de nuevo en un momento.",

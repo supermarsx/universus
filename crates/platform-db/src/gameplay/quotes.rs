@@ -90,7 +90,25 @@ pub fn building_quote(
     let target_level = context
         .next_building_level(building)
         .ok_or(CatalogError::Overflow)?;
-    let cost = building.cost(target_level)?;
+    let (cost, seconds) = level_price(context, building, target_level)?;
+    Ok(queue_input(
+        user_id,
+        &context.planet,
+        building.key(),
+        Some(target_level),
+        None,
+        cost,
+        seconds,
+    ))
+}
+
+/// Price and seconds of one level, whether it can be ordered now or not.
+pub(super) fn level_price(
+    context: &GameplayOrderContext,
+    building: Building,
+    level: i32,
+) -> Result<(Cost, i64), CatalogError> {
+    let cost = building.cost(level)?;
     let duration = context.building_seconds(building_construction_time(
         cost.metal as f64,
         cost.crystal as f64,
@@ -98,17 +116,7 @@ pub fn building_quote(
         context.building_level(Building::NaniteFactory),
         context.universe_speed,
     ));
-    let planet = &context.planet;
-    let cost = context.building_price(cost);
-    Ok(queue_input(
-        user_id,
-        planet,
-        building.key(),
-        Some(target_level),
-        None,
-        cost,
-        whole_seconds(duration)?,
-    ))
+    Ok((context.building_price(cost), whole_seconds(duration)?))
 }
 
 pub fn research_quote(

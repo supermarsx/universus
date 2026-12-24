@@ -58,12 +58,17 @@ a:hover { color: var(--sun-bright); }
 }
 .skip-link:focus { inset-block-start: .5rem; }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    scroll-behavior: auto !important;
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    /* Not a very short one: every size would still have its old value for a frame. */
-    transition: none !important;
-  }
+/* Movement (UIX-027). `motion_setting.js` joins the choice of the player with
+   what the device asks for and writes the result here. Ask for
+   `:root[data-motion="full"]` before an animation, never for the wish of the
+   device, which "always" goes before. Without the script nothing moves. */
+:root:not([data-motion="full"]),
+:root:not([data-motion="full"]) *,
+:root:not([data-motion="full"]) *::before,
+:root:not([data-motion="full"]) *::after {
+  scroll-behavior: auto !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  /* Not a very short one: every size would still have its old value for a frame. */
+  transition: none !important;
 }

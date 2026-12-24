@@ -62,6 +62,7 @@
         api(`/api/achievements/user/${id(me.id)}/achievements`), api(`/api/achievements/user/${id(me.id)}/badges`), api('/api/achievements/ladders'), api('/api/achievements/hall-of-fame')
       ]);
       const earned = list.filter((item) => item.unlocked);
+      pageHead.fill({ facts: [['trophy', t('page.achievements'), t('gameplay.of', { amount: earned.length, total: list.length })], ['ranking', t('social.points'), formatNumber(earned.reduce((total, item) => total + numeric(item.points), 0))]] });
       const tabs = [['goals', t('page.achievements')], ['badges', t('social.badges'), badges.length], ['seasons', t('social.seasons')], ['fame', t('social.fame')]];
       const chosen = wantedTab(root, tabs);
       // A secret one does not tell its group; those come last.

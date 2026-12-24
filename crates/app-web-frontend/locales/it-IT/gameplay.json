@@ -310,11 +310,11 @@
   "gameplay.kind.empty_coordinate": "Posizione libera",
   "gameplay.kind.expedition_slot": "Spazio profondo",
   "gameplay.mission.transport": "Trasporto",
-  "gameplay.mission.deploy": "Schieramento",
+  "gameplay.mission.deploy": "Schiera\u00admento",
   "gameplay.mission.attack": "Attacco",
   "gameplay.mission.espionage": "Spionaggio",
   "gameplay.mission.harvest": "Riciclaggio",
-  "gameplay.mission.colonize": "Colonizzazione",
+  "gameplay.mission.colonize": "Colonizza\u00adzione",
   "gameplay.mission.expedition": "Spedizione",
   "gameplay.mission.destroy": "Distruzione di luna",
   "gameplay.mission.acs_attack": "Attacco congiunto",
@@ -361,7 +361,17 @@
     "many": "{count} di pianeti in questo sistema.",
     "other": "{count} pianeti in questo sistema."
   },
-  "gameplay.galaxy.about": "In questa galassia: pianeti {planets}, giocatori {players}.",
+  "gameplay.galaxy.about": "In questa galassia: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} pianeta",
+    "many": "{count} di pianeti",
+    "other": "{count} pianeti"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} giocatore",
+    "many": "{count} di giocatori",
+    "other": "{count} giocatori"
+  },
   "gameplay.galaxy.debris_caption": "Campi di detriti della galassia {galaxy}",
   "gameplay.galaxy.no_debris": "In questa galassia non ci sono detriti.",
   "gameplay.galaxy.place": "Luogo",

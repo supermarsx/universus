@@ -18,6 +18,7 @@
       presentUnits(planet.missiles).forEach(([key, count]) => { held[key] = count; });
       const used = MISSILES.reduce((total, key) => total + held[key] * SILO_SLOTS[key], 0);
       const slots = level * SILO_SLOTS.perLevel;
+      pageHead.fill({ place: planet, facts: [['b-missile_silo', buildingName('missile_silo'), t('gameplay.level', { level })], ['missiles', t('gameplay.overview.stationed'), formatNumber(sum(held))]] });
       const ordered = queue.reduce((total, order) => total + Math.max(0, numeric(order.count) - numeric(order.delivered)) * (SILO_SLOTS[ruleKey(order.shipType)] || 0), 0);
       const space = (key) => Math.max(0, Math.floor((slots - used - ordered) / SILO_SLOTS[key]));
       const stock = stockOf(planet);

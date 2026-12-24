@@ -29,7 +29,7 @@ function scripts(given = {}) {
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
   };
   const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard'];
-  return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
+  return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/energy.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
 test('a hostile name stays text, in the attribute and in the bubble (A11-024)', () => {
@@ -98,6 +98,15 @@ test('the parts of a production add up to what the bar shows', () => {
   assert.equal(fuel['Deuterium synthesizer'], '+6');
   assert.equal(fuel['Fusion reactor'], '−10');
   assert.ok(texts['tooltips.empty'] in fuel && !(texts['shell.resource.full'] in fuel));
+});
+
+test('the tooltip of a resource says what missing energy costs (ECO-013)', () => {
+  const { resourceCard } = scripts();
+  const short = { energy: { supply: 60, demand: 100, net: -40 }, productionFactor: 0.6, lostToEnergy: { metal: 67, crystal: 0, deuterium: 0 } };
+  const row = texts['tooltips.lost_to_energy'];
+  assert.equal(rowsOf(resourceCard('metal', { projection: projection(short), stock: stock() }))[row], '−67');
+  assert.ok(!(row in rowsOf(resourceCard('crystal', { projection: projection(short), stock: stock() }))));
+  assert.ok(!(row in rowsOf(resourceCard('metal', { projection: projection(), stock: stock() }))));
 });
 
 test('nothing is guessed: what the server does not say is not there', () => {

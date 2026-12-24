@@ -30,5 +30,18 @@
   "forecast.colony": "Colonia",
   "forecast.colonies": "Depositi di tutte le colonie",
   "forecast.colonies_caption": "Quanto sono pieni i depositi di ogni colonia. Il prossimo a riempirsi viene per primo.",
-  "forecast.current_rate": "Al ritmo attuale. Ordini in attesa, miniere completate e potenziamenti lo cambiano."
+  "forecast.current_rate": "Al ritmo attuale. Ordini in attesa, miniere completate e potenziamenti lo cambiano.",
+  "forecast.short.bar": "−{percent}% di produzione",
+  "forecast.short.title": "Energia insufficiente: le miniere lavorano al {percent}%.",
+  "forecast.short.lost": "Perdi {amounts} all’ora.",
+  "forecast.short.colony": "Energia insufficiente",
+  "forecast.short.show_ways": "Mostra le soluzioni",
+  "forecast.short.ways": "Ognuno di questi ordini basta",
+  "forecast.short.no_way": "Nessun ordine basta da solo. Più energia aiuta comunque, un passo alla volta.",
+  "forecast.short.ordered": "Già in coda",
+  "forecast.short.help": "Come funziona l’energia",
+  "forecast.mine.now": "{full} all’ora. Usa {energy} di energia.",
+  "forecast.mine.short": "{now} all’ora invece di {full}: {lost}. Servono {energy} di energia per il pieno ritmo.",
+  "forecast.next.short": "L’energia scende a {net}: dopo tutte le miniere lavorano al {percent}%. {name}: {gain} all’ora invece di {full}.",
+  "forecast.next.falls": "Tutte le miniere insieme producono allora meno di adesso."
 }

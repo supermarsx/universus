@@ -179,7 +179,7 @@
 .sale-note { font-size: var(--text-s); color: var(--muted); }
 .money-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .money-list strong { font-size: var(--text-l); }
-.test-mode { border-inline-start-color: var(--warn); background: var(--warn-tint); }
+.test-mode { border-inline-start-color: var(--warn); background: color-mix(in srgb, var(--warn) 11%, var(--deck)); }
 .checkout-facts { display: grid; margin-block: var(--space-3); }
 .checkout-facts > div { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); gap: var(--space-3); padding: .5rem 0; border-block-end: 1px solid var(--line); }
 .checkout-facts dt { color: var(--muted); }

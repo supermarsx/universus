@@ -29,5 +29,18 @@
   "forecast.colony": "Kolonie",
   "forecast.colonies": "Lager aller Kolonien",
   "forecast.colonies_caption": "So voll sind die Lager jeder Kolonie. Das Lager, das als Nächstes voll ist, steht oben.",
-  "forecast.current_rate": "Beim jetzigen Tempo. Wartende Aufträge, fertige Minen und Booster ändern es."
+  "forecast.current_rate": "Beim jetzigen Tempo. Wartende Aufträge, fertige Minen und Booster ändern es.",
+  "forecast.short.bar": "−{percent}\u00a0% Produktion",
+  "forecast.short.title": "Zu wenig Energie: Die Minen arbeiten mit {percent}\u00a0%.",
+  "forecast.short.lost": "Du verlierst pro Stunde {amounts}.",
+  "forecast.short.colony": "Zu wenig Energie",
+  "forecast.short.show_ways": "Auswege zeigen",
+  "forecast.short.ways": "Jeder dieser Aufträge beendet das",
+  "forecast.short.no_way": "Kein einzelner Auftrag beendet das. Mehr Energie hilft trotzdem, Schritt für Schritt.",
+  "forecast.short.ordered": "Schon in der Warteschlange",
+  "forecast.short.help": "So funktioniert Energie",
+  "forecast.mine.now": "{full} pro Stunde. Verbraucht {energy} Energie.",
+  "forecast.mine.short": "{now} pro Stunde statt {full}: {lost}. Braucht {energy} Energie für volle Leistung.",
+  "forecast.next.short": "Die Energie fällt auf {net}: Danach arbeiten alle Minen mit {percent}\u00a0%. {name}: {gain} pro Stunde statt {full}.",
+  "forecast.next.falls": "Alle Minen zusammen fördern dann weniger als jetzt."
 }

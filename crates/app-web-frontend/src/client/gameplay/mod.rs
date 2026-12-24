@@ -3,6 +3,7 @@
 pub(super) const SHARED: &str = concat!(
     include_str!("shared.js"),
     include_str!("forecast.js"),
+    include_str!("energy.js"),
     include_str!("tips.js"),
 );
 

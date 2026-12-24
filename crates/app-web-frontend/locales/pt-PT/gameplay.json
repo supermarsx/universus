@@ -310,7 +310,7 @@
   "gameplay.kind.empty_coordinate": "Posição livre",
   "gameplay.kind.expedition_slot": "Espaço profundo",
   "gameplay.mission.transport": "Transporte",
-  "gameplay.mission.deploy": "Estacionamento",
+  "gameplay.mission.deploy": "Estaciona\u00admento",
   "gameplay.mission.attack": "Ataque",
   "gameplay.mission.espionage": "Espionagem",
   "gameplay.mission.harvest": "Reciclagem",
@@ -361,7 +361,17 @@
     "many": "{count} de planetas neste sistema.",
     "other": "{count} planetas neste sistema."
   },
-  "gameplay.galaxy.about": "Nesta galáxia: {planets} planetas, {players} jogadores.",
+  "gameplay.galaxy.about": "Nesta galáxia: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} planeta",
+    "many": "{count} de planetas",
+    "other": "{count} planetas"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} jogador",
+    "many": "{count} de jogadores",
+    "other": "{count} jogadores"
+  },
   "gameplay.galaxy.debris_caption": "Campos de destroços da galáxia {galaxy}",
   "gameplay.galaxy.no_debris": "Não há destroços nesta galáxia.",
   "gameplay.galaxy.place": "Local",

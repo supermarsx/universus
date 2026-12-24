@@ -161,10 +161,20 @@ const HIGH_CONTRAST: &str = "--void:#000000;--deck:#000000;--surface:#000000;--r
 --hover:#22222c;--line:#8f8f9c;--line-strong:#ffffff;--text:#ffffff;--muted:#dedee6;--ice:#cfd8ff;\
 --edge:#ffffff80;--tint:#ffffff1a;--lit:none;--danger:#ffb3ab;--warn:#ffdc8a;--good:#a8f0c6;";
 
-/// `--calm` tells the scripts, which draw the maps, the same.
-const CALM: &str = "html:root{--calm:1}\n*,*::before,*::after{scroll-behavior:auto!important;\
-animation-duration:.01ms!important;animation-iteration-count:1!important;\
-transition:none!important}\n";
+/// No space behind the pages, and no picture fetched for it (UIX-028): Chrome
+/// fetches the picture of a layer without contents, too.
+const NO_SPACE: &str = "html:root{--sky:none}\n\
+html:root:has(>body.app)::before,html body.app::before,html body.app::after\
+{content:none;mask-image:none}\n";
+/// Shorter, with its picture (UIX-026).
+const SMALL_HEADER: &str = "--head-height:7rem;--head-pad:.75rem 1.25rem;\
+--head-words:52%;--head-columns:auto minmax(0,1fr);--head-facts:1/2/3/3;";
+/// The title and the figures alone.
+const NO_HEADER: &str = "--head-height:0rem;--head-picture:none;--head-ground:none;\
+--head-edge:0;--head-pad:0rem;";
+/// Only for a space left to the device. A player who has chosen it sees it
+/// whatever the device asks for (UIX-028).
+const LESS_TRANSPARENCY: &str = "@media (prefers-reduced-transparency:reduce)";
 
 impl Theme {
     fn find(style: &str) -> Option<&'static Self> {
@@ -192,7 +202,7 @@ impl Theme {
             "--void:{void};--deck:{deck};--surface:{surface};--raised:{raised};--hover:{hover};\
              --line:{line};--line-strong:{strong};--text:{text};--muted:{muted};--sun:{sun};\
              --sun-bright:{bright};--on-sun:{on_sun};--ice:{ice};--limb:{sun}66;--glow:{sun}1f;\
-             --star:{text}59;--tint:{ice}14;--edge:{ice}2e;--more:{ice}38;"
+             --tint:{ice}14;--edge:{ice}2e;--more:{ice}38;"
         )
     }
 }
@@ -308,12 +318,24 @@ struct Answer {
 struct Look {
     style: String,
     high_contrast: bool,
+    /// Empty from a gateway of the version before, while a new one is rolled out.
+    #[serde(default)]
+    motion: String,
+    #[serde(default)]
+    motion_asked: bool,
+    /// What such a gateway knows of it instead.
+    #[serde(default)]
     reduce_motion: bool,
+    #[serde(default)]
+    page_header: String,
+    #[serde(default)]
+    backdrop: String,
     custom_css: String,
 }
 
 impl Look {
-    fn css(&self, with_own: bool) -> String {
+    /// `saves_data`: the browser asks for little to be sent.
+    fn css(&self, with_own: bool, saves_data: bool) -> String {
         let mut css = String::new();
         // More weight than `:root` in the site's own sheet.
         let mut root = |tokens: &str| {
@@ -325,8 +347,30 @@ impl Look {
         if self.high_contrast {
             root(HIGH_CONTRAST);
         }
-        if self.reduce_motion {
-            css.push_str(CALM);
+        match self.page_header.as_str() {
+            _ if self.high_contrast || saves_data => root(NO_HEADER),
+            "small" => root(SMALL_HEADER),
+            "off" => root(NO_HEADER),
+            _ => {}
+        }
+        // Only `motion_setting.js` reads it, which joins it with what the device
+        // asks for. Its being there also says that this is a player's account.
+        root(match self.motion.as_str() {
+            "always" => "--motion:always;",
+            "reduced" => "--motion:reduced;",
+            "" if self.reduce_motion => "--motion:reduced;",
+            "auto" if !self.motion_asked => "--motion:auto;--motion-ask:1;",
+            _ => "--motion:auto;",
+        });
+        if self.backdrop == "weak" {
+            root("--space:.5;");
+        }
+        // Left to the device, or a word this version does not know.
+        let is_left = !matches!(self.backdrop.as_str(), "normal" | "weak" | "off");
+        if self.backdrop == "off" || self.high_contrast || is_left && saves_data {
+            css.push_str(NO_SPACE);
+        } else if is_left {
+            let _ = writeln!(css, "{LESS_TRANSPARENCY}{{{NO_SPACE}}}");
         }
         if with_own && !self.custom_css.trim().is_empty() && is_filtered(&self.custom_css) {
             css.push_str(&self.custom_css);
@@ -388,8 +432,11 @@ pub(crate) async fn style_sheet(
         Ok(look) => look.json::<Answer>().await,
         Err(error) => Err(error),
     };
+    let saves_data = headers
+        .get("save-data")
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"on"));
     match look {
-        Ok(look) => answer(StatusCode::OK, look.data.css(with_own)),
+        Ok(look) => answer(StatusCode::OK, look.data.css(with_own, saves_data)),
         Err(error) => {
             tracing::warn!(error = %error.without_url(), "a page is shown in the usual look");
             answer(StatusCode::SERVICE_UNAVAILABLE, String::new())
@@ -521,6 +568,167 @@ mod tests {
         }
     }
 
+    fn mix(over: &str, under: &str, share: f64) -> String {
+        let part = |colour: &str, at: usize| {
+            f64::from(u8::from_str_radix(&colour[at..at + 2], 16).unwrap())
+        };
+        [1, 3, 5].iter().fold("#".to_string(), |mixed, at| {
+            let value = part(over, *at) * share + part(under, *at) * (1.0 - share);
+            format!("{mixed}{:02x}", value.round() as u8)
+        })
+    }
+
+    /// UIX-028: text that stands on the page itself, where the clouds are
+    /// brightest, in every theme. The stars are points and are left out.
+    #[test]
+    fn text_can_be_read_on_the_clouds_of_every_theme() {
+        // Git may give the file the line ends of Windows.
+        let css = include_str!("styles/space.css").replace('\r', "");
+        let share_after = |start: &str| -> f64 {
+            let rest = css.split(start).nth(1).unwrap();
+            let number: String = rest
+                .chars()
+                .take_while(|sign| sign.is_ascii_digit() || *sign == '.')
+                .collect();
+            number.parse().unwrap()
+        };
+        assert!(css.contains("/* Clouds */"), "the first opacity is theirs");
+        // `looks.mjs` checks that no point of the pictures is brighter than
+        // this, and that all text on space has the dark ground.
+        const BRIGHTEST: f64 = 0.8;
+        let clouds = share_after("/* Clouds */\n    opacity: calc(") * BRIGHTEST;
+        let band = share_after("/* A distant band */\n    opacity: calc(") * BRIGHTEST;
+        let dark = share_after("--ground: color-mix(in srgb, var(--void) ") / 100.0;
+        let sky = share_after("color-mix(in srgb, var(--line) ") / 100.0;
+        let site = read(
+            include_str!("styles/tokens.css")
+                .split(":root {")
+                .nth(1)
+                .unwrap()
+                .split("/* Type")
+                .next()
+                .unwrap(),
+        );
+        for theme in &THEMES {
+            let mut tokens = site.clone();
+            tokens.extend(read(&theme.tokens()));
+            let ground = mix(theme.line, theme.void, sky);
+            let colours = [theme.ice, theme.strong, theme.sun];
+            for (far, near) in colours
+                .iter()
+                .flat_map(|far| colours.map(|near| (*far, near)))
+            {
+                let space = mix(near, &mix(far, &ground, band), clouds);
+                // The map of the galaxy has the colour of the deck there.
+                for dark_colour in [theme.void, theme.deck] {
+                    let ground = mix(dark_colour, &space, dark);
+                    for text in ["text", "muted", "sun", "ice", "good", "warn", "danger"] {
+                        let ratio = contrast(&tokens[&format!("--{text}")], &ground);
+                        assert!(ratio >= 4.5, "{} {text} on {near}: {ratio}", theme.style);
+                    }
+                }
+                // Headings are large and may stand on space itself.
+                let ratio = contrast(theme.text, &space);
+                assert!(ratio >= 3.0, "{} heading on {near}: {ratio}", theme.style);
+            }
+        }
+    }
+
+    /// UIX-024: even on a picture that is all white, in every theme. The words
+    /// end where the dark ground still has this share. With less transparency
+    /// the ground is solid as far as the words go.
+    #[test]
+    fn words_can_be_read_on_every_picture_of_a_header() {
+        let css = include_str!("styles/page_head.css");
+        for part in [
+            "max-width: var(--head-dark)",
+            "var(--void) 82%, transparent) var(--head-dark)",
+            "--shade: var(--void) calc(var(--head-dark) + 2%), transparent",
+        ] {
+            assert!(css.contains(part), "{part}");
+        }
+        for theme in &THEMES {
+            let ground = mix(theme.void, "#ffffff", 0.82);
+            for text in [theme.text, theme.muted, theme.sun, theme.ice] {
+                let ratio = contrast(text, &ground);
+                assert!(ratio >= 4.5, "{} {text}: {ratio}", theme.style);
+            }
+        }
+    }
+
+    /// UIX-026 to UIX-028 and what the scripts read.
+    #[test]
+    fn the_choices_of_a_player_are_in_the_sheet() {
+        let look = |header: &str, motion: &str, backdrop: &str, asked: bool, high: bool| Look {
+            style: "polar".into(),
+            high_contrast: high,
+            motion: motion.into(),
+            motion_asked: asked,
+            reduce_motion: false,
+            page_header: header.into(),
+            backdrop: backdrop.into(),
+            custom_css: String::new(),
+        };
+        let css = |header: &str, motion: &str, backdrop: &str, high: bool| {
+            look(header, motion, backdrop, true, high).css(false, false)
+        };
+        let plain = css("large", "auto", "normal", false);
+        for word in ["--head", "--space", "--sky", "animation"] {
+            assert!(!plain.contains(word), "{word}");
+        }
+        // Left to the device: plain where it asks for less transparency, and only there.
+        // The picture of the header is not see-through and stays.
+        let left = css("large", "auto", "auto", false);
+        assert_eq!(
+            left.strip_prefix(&plain).unwrap(),
+            format!("{LESS_TRANSPARENCY}{{{NO_SPACE}}}\n")
+        );
+        // A browser that saves data gets no picture, and no space unless it was chosen.
+        for (space, has_none) in [("auto", true), ("normal", false), ("weak", false)] {
+            let sheet = look("large", "auto", space, true, false).css(false, true);
+            assert!(sheet.contains(NO_HEADER), "{space}");
+            assert_eq!(sheet.contains(NO_SPACE), has_none, "{space}");
+        }
+        assert_eq!(left, css("", "", "", false));
+        // What a player has chosen holds whatever the device asks for.
+        for header in ["large", "small"] {
+            for space in ["normal", "weak"] {
+                let chosen = css(header, "auto", space, false);
+                assert!(!chosen.contains(LESS_TRANSPARENCY), "{header} {space}");
+                // It is no wish for movement.
+                assert!(chosen.contains("--motion:auto;"), "{header} {space}");
+            }
+        }
+        // High contrast has no picture, either.
+        assert!(css("large", "auto", "normal", true).contains(NO_HEADER));
+        assert!(css("small", "auto", "weak", false).contains("--space:.5;"));
+        assert!(css("off", "auto", "normal", false).contains("--head-picture:none"));
+        // High contrast has a plain ground whatever else was chosen.
+        for sheet in [
+            css("large", "always", "normal", true),
+            css("large", "always", "off", false),
+        ] {
+            assert!(sheet.contains(NO_SPACE));
+        }
+        // One word for everything that moves (UIX-027), and whether to ask.
+        let asks = |motion: &str, asked: bool| {
+            let sheet = look("large", motion, "normal", asked, false).css(false, false);
+            (sheet.contains("--motion-ask"), sheet)
+        };
+        for chosen in ["always", "reduced"] {
+            let (asks, sheet) = asks(chosen, false);
+            assert!(!asks && sheet.contains(&format!("--motion:{chosen};")));
+        }
+        assert!(asks("auto", false).0 && !asks("auto", true).0);
+        // A gateway of the version before cannot keep an answer.
+        assert!(!asks("", false).0);
+        let mut before = look("large", "", "normal", false, false);
+        before.reduce_motion = true;
+        assert!(before.css(false, false).contains("--motion:reduced;"));
+        // Nothing but the known words reaches a page.
+        assert_eq!(left, css("}x{", "}x{", "}x{", false));
+    }
+
     #[test]
     fn the_first_theme_is_the_look_of_the_site() {
         let site = include_str!("styles/tokens.css");
@@ -581,7 +789,7 @@ mod tests {
         assert_eq!(headers[CACHE_CONTROL], "private, no-store");
         assert_eq!(headers[CONTENT_TYPE], "text/css; charset=utf-8");
         assert!(page.contains("--sun:#ffa36b") && page.contains("--void:#000000"));
-        assert!(page.contains("animation-duration") && !page.contains(SKIN));
+        assert!(page.contains("--motion:reduced;") && !page.contains(SKIN));
         let (_, _, game) = open(&site, "/look/game.css", true).await;
         assert_eq!(game, format!("{page}{OWN}{SHOW_OFF_BUTTON}"));
         // Nobody's look without a session, and no other names.

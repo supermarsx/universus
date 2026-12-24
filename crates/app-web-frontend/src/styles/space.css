@@ -1,0 +1,82 @@
+/* Space behind every signed-in page (UIX-028). The pictures in `static/space`
+   hold brightness only; the colours are those of the theme, so each theme has a
+   space of its own. Three fixed layers, a distant band, clouds and stars, stay
+   where they are while the page scrolls. The gradient is there before them, and alone where a
+   browser cannot read brightness as a mask: without that the colour would
+   cover everything. `look.rs` proves the contrast of text on the clouds, and
+   its sheet makes the space weaker or takes it away. */
+:root { --space: 1; --sky: radial-gradient(120vmax 90vmax at 82% -10%, color-mix(in srgb, var(--line) 40%, transparent), transparent 70%) fixed; --ground: color-mix(in srgb, var(--void) 75%, transparent); }
+body.app { background: var(--sky), var(--void); }
+
+/* Text that stands on space itself has a soft dark ground of its own. Cards and
+   everything else with a colour are solid. `looks.mjs` finds text without. */
+body.app main :is(h2, h3, p, label, legend, .tabs, .field, .empty-state, .loading-state, .pager, .button-row, .tree-list, .moon-choice > li):not(:is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .map-frame, dialog, form.toolbar), :is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .map-frame, dialog, form.toolbar) *, .sr-only) {
+  border-radius: var(--radius);
+  background-color: var(--ground);
+  box-shadow: 0 0 .5rem .3rem var(--ground);
+}
+body.app main :is(.order-section, #content, [data-view]) > :is(h2, h3, p) { width: fit-content; max-width: 100%; }
+/* Tabs are only as wide as their words, and so is the ground, with its soft end. */
+body.app main .tabs:not(:is(.panel, .notice-card, .order-card, dialog) *) { flex-grow: 0; width: fit-content; max-width: 100%; }
+/* A title has a line that fades out behind it, and so does its ground. */
+body.app main .page-head[data-head="quiet"] h1 { background: linear-gradient(to right, var(--ground) 40%, transparent 80%); }
+body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gradient(to left, var(--ground) 40%, transparent 80%); }
+
+@supports (mask-mode: luminance) {
+  html:has(> body.app)::before, body.app::before, body.app::after {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    inset: 0;
+    contain: strict;
+    pointer-events: none;
+    mask-mode: luminance;
+    mask-position: 50% 0;
+    mask-size: cover;
+    mask-repeat: no-repeat;
+  }
+  html:has(> body.app)::before {
+    /* A distant band */
+    opacity: calc(.35 * var(--space));
+    background: linear-gradient(100deg, var(--sun), var(--line-strong) 55%, var(--sun));
+    mask-image: url(static:space-veil-1920.webp);
+  }
+  body.app::before {
+    /* Clouds */
+    opacity: calc(.5 * var(--space));
+    background: linear-gradient(115deg, var(--ice), var(--line-strong) 45%, var(--sun));
+    mask-image: url(static:space-nebula-1920.webp);
+  }
+  /* The far galaxy is among the warm stars. */
+  body.app::after {
+    opacity: calc(1 * var(--space));
+    background: linear-gradient(to top right, var(--text) 55%, var(--sun-bright));
+    mask-image: url(static:space-stars-1920.webp), url(static:space-stars-warm-1920.webp);
+    mask-composite: add;
+  }
+  /* Clouds are soft and may be stretched on a wide window, stars may not. */
+  @media (min-width: 125rem), (min-width: 62rem) and (min-resolution: 1.5dppx) {
+    body.app::after { mask-image: url(static:space-stars-2880.webp), url(static:space-stars-warm-2880.webp); }
+  }
+  @media (max-width: 47.9rem) and (orientation: portrait) {
+    html:has(> body.app)::before { mask-image: url(static:space-veil-960.webp); }
+    body.app::before { mask-image: url(static:space-nebula-960.webp); }
+    body.app::after { mask-image: url(static:space-stars-960.webp), url(static:space-stars-warm-960.webp); }
+  }
+}
+
+/* Always. For a device that asks for less transparency `look.rs` does the same,
+   unless the player has chosen the space. */
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  :root { --sky: none; }
+  html:has(> body.app)::before, body.app::before, body.app::after { content: none; mask-image: none; }
+}
+
+/* The near stars drift, a small step each second: too slow to be seen as steps,
+   and between them a computer without a graphics card has nothing to draw. The
+   layer is a little larger, so that no edge comes in sight. */
+:root[data-motion="full"] body.app::after { animation: space-drift 240s steps(240, end) infinite alternate; }
+@keyframes space-drift {
+  from { transform: scale(1.06) translate(-1.5%, -1%); }
+  to { transform: scale(1.06) translate(1.5%, 1%); }
+}

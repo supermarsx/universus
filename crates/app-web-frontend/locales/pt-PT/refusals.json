@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "Esta notificação não pode ser desligada.",
   "refusals.too_many_badges": "Escolhe até três insígnias diferentes.",
   "refusals.badge_not_earned": "Ainda não ganhaste esta insígnia.",
+  "refusals.unknown_choice": "Esta opção não existe.",
   "refusals.theme_name_missing": "O tema precisa de um nome.",
   "refusals.theme_too_large": "O tema é demasiado grande.",
   "refusals.internal_error": "Algo correu mal do nosso lado. Tenta de novo daqui a pouco.",

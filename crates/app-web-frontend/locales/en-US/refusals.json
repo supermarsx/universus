@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "This notification cannot be switched off.",
   "refusals.too_many_badges": "Choose up to three different badges.",
   "refusals.badge_not_earned": "You have not earned this badge.",
+  "refusals.unknown_choice": "This choice does not exist.",
   "refusals.theme_name_missing": "The theme needs a name.",
   "refusals.theme_too_large": "The theme is too large.",
   "refusals.internal_error": "Something went wrong on our side. Try again in a moment.",

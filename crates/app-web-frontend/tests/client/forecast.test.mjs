@@ -27,7 +27,7 @@ function script(given = {}) {
     placeKey: (at) => `${at.galaxy}:${at.system}:${at.position}`, ...given
   };
   const names = ['outlookOf', 'stockAt', 'secondsUntil', 'capacityOf', 'levelFor', 'waitFor', 'storageState', 'storageText', 'noWaitText', 'dayTime', 'waitText', 'learnColonies', 'learnColony', 'outlooks', 'shortcuts', 'priceLine'];
-  return new Function(...Object.keys(known), `${read('src/client/gameplay/forecast.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
+  return new Function(...Object.keys(known), `${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/energy.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
 const HOUR = 3600000;

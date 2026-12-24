@@ -30,5 +30,18 @@
   "forecast.colony": "Colonie",
   "forecast.colonies": "Stockage de toutes les colonies",
   "forecast.colonies_caption": "Remplissage du stockage de chaque colonie. Le prochain à être plein vient en premier.",
-  "forecast.current_rate": "Au rythme actuel. Les ordres en attente, les mines terminées et les boosters le modifient."
+  "forecast.current_rate": "Au rythme actuel. Les ordres en attente, les mines terminées et les boosters le modifient.",
+  "forecast.short.bar": "−{percent}\u00a0% de production",
+  "forecast.short.title": "Énergie insuffisante\u00a0: les mines tournent à {percent}\u00a0%.",
+  "forecast.short.lost": "Vous perdez {amounts} par heure.",
+  "forecast.short.colony": "Énergie insuffisante",
+  "forecast.short.show_ways": "Voir les solutions",
+  "forecast.short.ways": "Chacun de ces ordres y met fin",
+  "forecast.short.no_way": "Aucun ordre n’y met fin à lui seul. Plus d’énergie aide quand même, pas à pas.",
+  "forecast.short.ordered": "Déjà dans la file",
+  "forecast.short.help": "Comment fonctionne l’énergie",
+  "forecast.mine.now": "{full} par heure. Utilise {energy} d’énergie.",
+  "forecast.mine.short": "{now} par heure au lieu de {full}\u00a0: {lost}. Il faut {energy} d’énergie pour le plein régime.",
+  "forecast.next.short": "L’énergie tombe à {net}\u00a0: toutes les mines tournent ensuite à {percent}\u00a0%. {name}\u00a0: {gain} par heure au lieu de {full}.",
+  "forecast.next.falls": "Toutes les mines ensemble produiront alors moins qu’à présent."
 }

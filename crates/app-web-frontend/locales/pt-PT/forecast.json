@@ -30,5 +30,18 @@
   "forecast.colony": "Colónia",
   "forecast.colonies": "Armazéns de todas as colónias",
   "forecast.colonies_caption": "Quão cheios estão os armazéns de cada colónia. O próximo a encher vem primeiro.",
-  "forecast.current_rate": "Ao ritmo atual. Ordens em espera, minas concluídas e potenciadores alteram-no."
+  "forecast.current_rate": "Ao ritmo atual. Ordens em espera, minas concluídas e potenciadores alteram-no.",
+  "forecast.short.bar": "−{percent}% de produção",
+  "forecast.short.title": "Energia insuficiente: as minas trabalham a {percent}%.",
+  "forecast.short.lost": "Perdes {amounts} por hora.",
+  "forecast.short.colony": "Energia insuficiente",
+  "forecast.short.show_ways": "Ver as soluções",
+  "forecast.short.ways": "Qualquer uma destas resolve",
+  "forecast.short.no_way": "Nenhuma ordem resolve sozinha. Mesmo assim, mais energia ajuda, passo a passo.",
+  "forecast.short.ordered": "Já está na fila",
+  "forecast.short.help": "Como funciona a energia",
+  "forecast.mine.now": "{full} por hora. Usa {energy} de energia.",
+  "forecast.mine.short": "{now} por hora em vez de {full}: {lost}. Precisa de {energy} de energia para render ao máximo.",
+  "forecast.next.short": "A energia desce para {net}: depois todas as minas trabalham a {percent}%. {name}: {gain} por hora em vez de {full}.",
+  "forecast.next.falls": "Todas as minas juntas produzem então menos do que agora."
 }

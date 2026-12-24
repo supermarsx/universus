@@ -55,6 +55,11 @@ fn failed(error: PremiumShopError) -> Rejection {
             "You do not have this theme",
         ),
         PremiumShopError::NotFound(_) => not_found("Player not found"),
+        PremiumShopError::Invalid("look") => refusal(
+            StatusCode::BAD_REQUEST,
+            "unknown_choice",
+            "There is no such choice",
+        ),
         PremiumShopError::Invalid(_) => refusal(
             StatusCode::BAD_REQUEST,
             "custom_css_too_large",
@@ -103,7 +108,12 @@ async fn current_theme_handler(
     Ok(success(json!({
         "style": look.style,
         "highContrast": look.high_contrast,
-        "reduceMotion": look.reduce_motion,
+        "motion": look.motion,
+        "motionAsked": look.motion_asked,
+        // For a site of the version before, while a new one is rolled out.
+        "reduceMotion": look.motion == "reduced",
+        "pageHeader": look.page_header,
+        "backdrop": look.backdrop,
         "customCss": css,
     })))
 }
@@ -122,8 +132,13 @@ async fn preferences(database: &platform_db::Database, user_id: i32, look: Playe
     }));
     Ok(success(json!({
         "themeKey": look.theme,
-        "reduceMotion": look.reduce_motion,
+        "motion": look.motion,
+        "motionAsked": look.motion_asked,
+        // For a page of the version before that is still open.
+        "reduceMotion": look.motion == "reduced",
         "highContrast": look.high_contrast,
+        "pageHeader": look.page_header,
+        "backdrop": look.backdrop,
         "themes": themes,
     })))
 }
@@ -138,8 +153,12 @@ async fn get_preferences_handler(AuthUser(user): AuthUser, Extension(db): Db) ->
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
+    motion: Option<String>,
+    /// From a page of the version before that is still open.
     reduce_motion: Option<bool>,
     high_contrast: Option<bool>,
+    page_header: Option<String>,
+    backdrop: Option<String>,
 }
 
 async fn update_preferences_handler(
@@ -154,8 +173,13 @@ async fn update_preferences_handler(
             user_id,
             &LookChange {
                 theme: input.theme_key,
-                reduce_motion: input.reduce_motion,
+                motion: input.motion.or_else(|| {
+                    let reduced = input.reduce_motion?;
+                    Some(if reduced { "reduced" } else { "auto" }.to_string())
+                }),
                 high_contrast: input.high_contrast,
+                page_header: input.page_header,
+                backdrop: input.backdrop,
             },
         )
         .await

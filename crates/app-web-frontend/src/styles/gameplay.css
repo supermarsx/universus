@@ -42,6 +42,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .hero-moon .icon { width: 1rem; height: 1rem; }
 .hero-overlay a { display: inline-block; min-height: 1.5rem; }
 .panel-heading > a { flex: none; }
+.motion-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--muted); font-size: var(--text-s); }
 .hero-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
 .hero-facts > div { display: grid; grid-template-columns: auto auto; column-gap: var(--space-2); align-items: center; }
 .hero-facts .icon { grid-row: 1 / 3; color: var(--sun); }
@@ -122,6 +123,21 @@ td .storage-name span { position: absolute; width: 1px; height: 1px; overflow: h
 td .storage-line { min-width: 6.5rem; }
 .order-reason { display: flex; gap: var(--space-2); align-items: start; font-size: var(--text-s); color: var(--warn); }
 .order-reason .icon { width: 1rem; height: 1rem; margin-block-start: .15rem; }
+
+/* Too little energy: what it costs, and the ways out. */
+.energy-strip { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); border-inline-start-color: var(--danger); }
+.energy-strip h2 { font-size: var(--text-m); }
+.energy-strip h3 { margin-block: var(--space-3) var(--space-1); font-size: var(--text-s); }
+.energy-strip p + p { margin-block-start: var(--space-2); }
+.energy-sign .icon { width: 1.5rem; height: 1.5rem; color: var(--danger); }
+.energy-ways { display: grid; gap: var(--space-1); font-size: var(--text-s); }
+.energy-ways > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); }
+.energy-ways a { display: inline-flex; align-items: center; gap: .4rem; min-height: 1.75rem; }
+.energy-ways a .icon { width: 1.25rem; height: 1.25rem; }
+.mine-line { display: flex; gap: var(--space-2); align-items: start; font-size: var(--text-s); color: var(--muted); }
+.mine-line .icon { width: 1rem; height: 1rem; margin-block-start: .15rem; }
+.mine-line.is-short { color: var(--warn); }
+.order-reason.is-falling { color: var(--danger); }
 .order-card.is-locked { background: var(--deck); border-style: dashed; }
 .order-card.is-locked .order-icon { color: var(--muted); box-shadow: none; }
 .requirements { display: grid; align-content: start; gap: .2rem; font-size: var(--text-s); }
@@ -265,7 +281,7 @@ td .storage-line { min-width: 6.5rem; }
 .turn-on { rotate: -90deg; }
 .turn-back:dir(rtl) { rotate: -90deg; }
 .turn-on:dir(rtl) { rotate: 90deg; }
-.map-frame { overflow: hidden; margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); background: radial-gradient(1px 1px at 18% 22%, var(--star), transparent), radial-gradient(1px 1px at 63% 71%, var(--star), transparent), radial-gradient(1.5px 1.5px at 84% 18%, var(--star), transparent), radial-gradient(1px 1px at 37% 84%, var(--star), transparent), var(--deck); background-size: 17rem 13rem; }
+.map-frame { overflow: hidden; margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); background: color-mix(in srgb, var(--deck) 75%, transparent); }
 .map-frame canvas { display: block; width: 100%; }
 .slot-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-block-end: var(--gap); border-color: var(--sun); }
 .slot-card .globe { width: 3.5rem; height: 3.5rem; }
@@ -332,9 +348,7 @@ td .storage-line { min-width: 6.5rem; }
 .replay-side li .icon { color: var(--sun); }
 .replay-side li.is-gone { color: var(--muted); text-decoration: line-through; }
 .replay-side li.is-gone .icon { color: var(--muted); }
-@media (prefers-reduced-motion: no-preference) {
-  .replay-side progress::-webkit-progress-value { transition: inline-size .6s ease-out; }
-}
+:root[data-motion="full"] .replay-side progress::-webkit-progress-value { transition: inline-size .6s ease-out; }
 .tech-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin-block-end: var(--space-3); font-size: var(--text-s); }
 .tech-line li, .unit-name { display: inline-flex; align-items: center; gap: .35rem; }
 .tech-line .icon, .unit-name .icon { width: 1.1rem; height: 1.1rem; color: var(--ice); }

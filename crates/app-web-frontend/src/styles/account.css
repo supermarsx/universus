@@ -17,6 +17,8 @@ form.panel > *:not(button), .panel > form:not(.stacked-form) > :is(.field, .fiel
 [data-view="security"] dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
 [data-view="security"] .button-row { margin-block-start: var(--space-4); }
 [data-sessions] .stack td:empty { display: none; }
+/* Its button has long words, and in a stack the whole line is free. */
+[data-sessions] .stack td:has(button) { grid-column: 1 / -1; }
 fieldset .field-check + .field-check { margin-block-start: var(--space-2); }
 
 .plain-list { display: grid; }

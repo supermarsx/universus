@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { setDevice } from '../support/device.mjs';
 import { findsPlanted, plantFaults, textFaults } from '../support/text-layout.mjs';
 
 const { mode: MODE, base: BASE, game: GAME, password: PASSWORD, people: PEOPLE } = JSON.parse(process.env.SETUP);
@@ -123,6 +124,7 @@ async function connect(address, isRoot = false) {
   });
   if (isRoot) return page;
   for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${domain}.enable`);
+  await setDevice(cdp);
   const js = page.js = async (expression) => {
     const answer = await cdp('Runtime.evaluate', { expression: `(async()=>(${expression}))()`, awaitPromise: true, returnByValue: true });
     if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception?.description);

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setDevice } from '../support/device.mjs';
 
 const { AXE, SHOTS, CONTROL_URL } = process.env;
 export const API = process.env.API_URL;
@@ -179,6 +180,9 @@ async function connect(address) {
     return socket.send(JSON.stringify({ id: last, method, params }));
   });
   for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${domain}.enable`);
+  /** What the device asks for from now on; without wishes the usual again. */
+  page.device = (wishes, media) => setDevice(cdp, wishes, media);
+  await page.device();
   const js = page.js = async (expression) => {
     const answer = await cdp('Runtime.evaluate', { expression: `(async()=>(${expression}))()`, awaitPromise: true, returnByValue: true });
     if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception?.description);

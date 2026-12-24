@@ -33,6 +33,8 @@ pub struct GameplayResourceProjectionRow {
     /// Signed surplus (positive) or deficit (negative).
     pub energy_net: i64,
     pub production_factor: f64,
+    /// What the mines would make more with enough energy (ECO-013), unrounded.
+    pub lost_to_energy: ExactResources,
     pub fusion_online: bool,
     /// Nothing is produced or consumed; every rate is 0.
     pub on_vacation: bool,

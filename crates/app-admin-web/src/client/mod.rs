@@ -18,6 +18,8 @@ const AUTH: &str = include_str!("../../../app-web-frontend/src/client/auth.js");
 pub(crate) fn script() -> String {
     [
         include_str!("../../../app-web-frontend/src/client/core.js"),
+        include_str!("../../../app-web-frontend/src/client/motion_choice.js"),
+        include_str!("../../../app-web-frontend/src/client/motion_setting.js"),
         include_str!("../../../app-web-frontend/src/client/components.js"),
         include_str!("../../../app-web-frontend/src/client/tooltip.js"),
         include_str!("../../../app-web-frontend/src/client/language_menu.js"),

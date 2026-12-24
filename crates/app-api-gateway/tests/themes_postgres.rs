@@ -39,6 +39,10 @@ async fn a_theme_is_free_or_owned() {
     let first = get(&app, &player, CHOICE).await;
     assert_eq!(first["themeKey"], "command");
     assert_eq!(first["themes"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        (&first["motion"], &first["motionAsked"]),
+        (&json!("auto"), &json!(false))
+    );
 
     for unknown in ["matrix-complete", "solstice", "", "polar; "] {
         let answer = put(&app, &player, CHOICE, json!({"themeKey": unknown})).await;
@@ -58,8 +62,36 @@ async fn a_theme_is_free_or_owned() {
     let look = get(&app, &player, CURRENT).await;
     assert_eq!(
         look,
-        json!({"style": "ember", "highContrast": true, "reduceMotion": true, "customCss": ""})
+        json!({"style": "ember", "highContrast": true, "motion": "reduced", "motionAsked": true,
+               "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": ""})
     );
+    // UIX-027: "as my device" is an answer, too, and nobody asks again.
+    let (_, answer) = put(&app, &player, CHOICE, json!({"motion": "auto"})).await;
+    assert_eq!(
+        (
+            &answer["motion"],
+            &answer["motionAsked"],
+            &answer["reduceMotion"]
+        ),
+        (&json!("auto"), &json!(true), &json!(false))
+    );
+    // UIX-026 to UIX-028: each is chosen alone, and only what there is.
+    for (name, chosen) in [
+        ("pageHeader", "small"),
+        ("motion", "always"),
+        ("backdrop", "weak"),
+    ] {
+        let (status, answer) = put(&app, &player, CHOICE, json!({name: chosen})).await;
+        assert_eq!((status, &answer[name]), (200, &json!(chosen)));
+        let answer = put(&app, &player, CHOICE, json!({name: "huge"})).await;
+        assert_eq!(answer, (400, json!("unknown_choice")), "{name}");
+    }
+    let look = get(&app, &player, CURRENT).await;
+    assert_eq!(
+        (&look["pageHeader"], &look["motion"], &look["backdrop"]),
+        (&json!("small"), &json!("always"), &json!("weak"))
+    );
+    assert_eq!(look["style"], "ember");
 
     sql.execute(
         "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source)

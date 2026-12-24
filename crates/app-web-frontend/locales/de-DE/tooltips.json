@@ -18,6 +18,7 @@
   "tooltips.enough": "Genug Rohstoffe",
   "tooltips.done_at": "Fertig bei Auftrag jetzt",
   "tooltips.lost": "Verlust pro Stunde",
+  "tooltips.lost_to_energy": "Verlust durch fehlende Energie",
   "tooltips.free_fields": "Frei",
   "tooltips.temperature": "Auf einem kalten Planeten gewinnt der Synthesizer mehr Deuterium. Auf einem warmen liefert ein Solarsatellit mehr Energie.",
   "tooltips.unit_short": "Die Rohstoffe reichen nicht für ein Stück.",

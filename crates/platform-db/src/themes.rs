@@ -14,14 +14,30 @@ pub const FREE_THEMES: [&str; 4] = ["command", "polar", "ember", "verdant"];
 
 pub const MAX_CUSTOM_CSS_BYTES: usize = 32 * 1024;
 
+/// The choices of the player besides the theme. The first is what an account
+/// starts with; `auto` follows the device, and the others hold whatever the
+/// device asks for. The database allows the same words.
+pub const PAGE_HEADERS: [&str; 3] = ["large", "small", "off"];
+/// Everything that moves on the pages.
+pub const MOTIONS: [&str; 3] = ["auto", "always", "reduced"];
+/// Space behind the pages.
+pub const BACKDROPS: [&str; 4] = ["auto", "normal", "weak", "off"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerLook {
     /// One of [`FREE_THEMES`], or the code of a cosmetic.
     pub theme: String,
     /// Which palette of the site that is.
     pub style: String,
-    pub reduce_motion: bool,
+    /// One of [`MOTIONS`].
+    pub motion: String,
+    /// The player has chosen it, or said that it stays as it is.
+    pub motion_asked: bool,
     pub high_contrast: bool,
+    /// One of [`PAGE_HEADERS`].
+    pub page_header: String,
+    /// One of [`BACKDROPS`].
+    pub backdrop: String,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
     pub custom_css_enabled: bool,
@@ -40,8 +56,11 @@ pub struct OwnedTheme {
 #[derive(Debug, Clone, Default)]
 pub struct LookChange {
     pub theme: Option<String>,
-    pub reduce_motion: Option<bool>,
+    /// Any value answers the question of [`PlayerLook::motion_asked`] as well.
+    pub motion: Option<String>,
     pub high_contrast: Option<bool>,
+    pub page_header: Option<String>,
+    pub backdrop: Option<String>,
 }
 
 fn read(row: Option<Row>) -> PlayerLook {
@@ -49,8 +68,11 @@ fn read(row: Option<Row>) -> PlayerLook {
         return PlayerLook {
             theme: FREE_THEMES[0].to_string(),
             style: FREE_THEMES[0].to_string(),
-            reduce_motion: false,
+            motion: MOTIONS[0].to_string(),
+            motion_asked: false,
             high_contrast: false,
+            page_header: PAGE_HEADERS[0].to_string(),
+            backdrop: BACKDROPS[0].to_string(),
             custom_css: String::new(),
             custom_css_enabled: false,
         };
@@ -64,8 +86,11 @@ fn read(row: Option<Row>) -> PlayerLook {
             .get::<_, Option<String>>("worn")
             .unwrap_or_else(|| free.clone()),
         style: row.get::<_, Option<String>>("style").unwrap_or(free),
-        reduce_motion: row.get("reduce_motion"),
+        motion: row.get("motion"),
+        motion_asked: row.get("motion_asked"),
         high_contrast: row.get("high_contrast"),
+        page_header: row.get("page_header"),
+        backdrop: row.get("backdrop"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
     }
@@ -78,8 +103,11 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT look.theme_key, cosmetics.code AS worn, cosmetics.style,
-                        COALESCE(look.reduce_motion, FALSE) AS reduce_motion,
+                        COALESCE(look.motion, 'auto') AS motion,
+                        COALESCE(look.motion_asked, FALSE) AS motion_asked,
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
+                        COALESCE(look.page_header, 'large') AS page_header,
+                        COALESCE(look.backdrop, 'auto') AS backdrop,
                         COALESCE(look.custom_css, '') AS custom_css,
                         COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
                  FROM users
@@ -117,12 +145,24 @@ impl Database {
             .collect())
     }
 
-    /// Refuses a theme that is neither free nor owned.
+    /// Refuses a theme that is neither free nor owned, and an unknown choice.
     pub async fn change_look(
         &self,
         user_id: i32,
         change: &LookChange,
     ) -> Result<PlayerLook, PremiumShopError> {
+        for (chosen, known) in [
+            (&change.page_header, PAGE_HEADERS.as_slice()),
+            (&change.motion, MOTIONS.as_slice()),
+            (&change.backdrop, BACKDROPS.as_slice()),
+        ] {
+            if chosen
+                .as_deref()
+                .is_some_and(|chosen| !known.contains(&chosen))
+            {
+                return Err(PremiumShopError::Invalid("look"));
+            }
+        }
         let mut client = self.cosmetic_client().await?;
         let transaction = client.transaction().await?;
         lock_player(&transaction, user_id).await?;
@@ -159,18 +199,30 @@ impl Database {
         }
         transaction
             .execute(
-                "INSERT INTO theme_preferences (user_id, theme_key, reduce_motion, high_contrast)
-                 VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::BOOLEAN, FALSE),
-                         COALESCE($4::BOOLEAN, FALSE))
+                // `reduce_motion` is what a program of the version before reads.
+                "INSERT INTO theme_preferences
+                    (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
+                     page_header, backdrop)
+                 VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
+                         $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
+                         COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
+                         COALESCE($6::TEXT, 'auto'))
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
-                    reduce_motion = COALESCE($3::BOOLEAN, theme_preferences.reduce_motion),
-                    high_contrast = COALESCE($4::BOOLEAN, theme_preferences.high_contrast)",
+                    motion = COALESCE($3::TEXT, theme_preferences.motion),
+                    motion_asked = theme_preferences.motion_asked OR $3::TEXT IS NOT NULL,
+                    reduce_motion = COALESCE($3::TEXT = 'reduced',
+                                             theme_preferences.reduce_motion),
+                    high_contrast = COALESCE($4::BOOLEAN, theme_preferences.high_contrast),
+                    page_header = COALESCE($5::TEXT, theme_preferences.page_header),
+                    backdrop = COALESCE($6::TEXT, theme_preferences.backdrop)",
                 &[
                     &user_id,
                     &free,
-                    &change.reduce_motion,
+                    &change.motion,
                     &change.high_contrast,
+                    &change.page_header,
+                    &change.backdrop,
                 ],
             )
             .await?;

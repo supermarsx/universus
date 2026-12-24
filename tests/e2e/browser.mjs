@@ -5,6 +5,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setDevice } from '../support/device.mjs';
 import { PORTS, sleep } from './stack.mjs';
 
 const PLACES = [
@@ -94,6 +95,7 @@ async function openPage(address) {
   });
   page.cdp = cdp;
   for (const domain of ['Page', 'Runtime', 'Network']) await cdp(`${domain}.enable`);
+  await setDevice(cdp);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
 

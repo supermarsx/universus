@@ -353,7 +353,15 @@
     "one": "{count} planet in this system.",
     "other": "{count} planets in this system."
   },
-  "gameplay.galaxy.about": "In this galaxy: {planets} planets, {players} players.",
+  "gameplay.galaxy.about": "In this galaxy: {planets}, {players}.",
+  "gameplay.galaxy.planets": {
+    "one": "{count} planet",
+    "other": "{count} planets"
+  },
+  "gameplay.galaxy.players": {
+    "one": "{count} player",
+    "other": "{count} players"
+  },
   "gameplay.galaxy.debris_caption": "Debris fields of galaxy {galaxy}",
   "gameplay.galaxy.no_debris": "There is no debris in this galaxy.",
   "gameplay.galaxy.place": "Place",

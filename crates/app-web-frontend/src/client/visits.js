@@ -272,6 +272,7 @@
       if (barrier && before) barrier.href = barrier.getAttribute('href').replaceAll(encodeURIComponent(before), encodeURIComponent(url.pathname));
       $('h1').textContent = entry.title;
       $('#page-help').innerHTML = entry.help;
+      pageHead.show(entry.head);
       installed.drawBack();
     }
 

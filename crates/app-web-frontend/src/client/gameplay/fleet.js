@@ -222,7 +222,13 @@
       const target = parsePlace(wanted.get('to'));
       const from = places.find((item) => item.key === wanted.get('from')) || places.find((item) => item.key === `planet-${root.dataset.selectedPlanet}`) || places[0];
       const system = await api(`/api/galaxy/${numeric(from.galaxy)}/${numeric(from.system)}`);
-      const mission = MISSIONS[wanted.get('mission')] ? wanted.get('mission') : 'transport';
+      const own = places.find((item) => item.key === `planet-${from.planetId}`);
+      pageHead.fill({
+        place: own,
+        facts: [['fleet', t('gameplay.fleet.under_way'), formatNumber(movements.fleets.filter(isFlying).length)], ['shipyard', t('gameplay.overview.stationed'), formatNumber(sum(own.ships))]],
+        action: { path: '/galaxy', label: t('page.galaxy') }
+      });
+      const mission =MISSIONS[wanted.get('mission')] ? wanted.get('mission') : 'transport';
       const targets = places.map((item) => `<option value="${placeKey(item)}|${item.kind}" dir="auto">${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('');
       const number = (name, label, value, extra = '') => `<div class="field"><label for="fleet-${name}">${escapeHtml(label)}</label><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${escapeHtml(value)}" ${extra}></div>`;
       root.innerHTML = `

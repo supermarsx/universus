@@ -67,6 +67,7 @@ const READABLE: &[&str] = &[
     "/api/planets/:planet_id",
     "/api/planets/:planet_id/buildings",
     "/api/planets/:planet_id/build-queue",
+    "/api/planets/:planet_id/energy",
     "/api/planets/:planet_id/resources",
     "/api/planets/:planet_id/space-dock",
     "/api/moons",

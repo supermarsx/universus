@@ -29,5 +29,18 @@
   "forecast.colony": "Colony",
   "forecast.colonies": "Storage of all colonies",
   "forecast.colonies_caption": "How full the storage of each colony is. The next one to fill up comes first.",
-  "forecast.current_rate": "At the current rate. Waiting orders, finished mines and boosters change it."
+  "forecast.current_rate": "At the current rate. Waiting orders, finished mines and boosters change it.",
+  "forecast.short.bar": "−{percent}% production",
+  "forecast.short.title": "Too little energy: mines work at {percent}%.",
+  "forecast.short.lost": "You lose {amounts} an hour.",
+  "forecast.short.colony": "Too little energy",
+  "forecast.short.show_ways": "Show the ways out",
+  "forecast.short.ways": "Each of these ends it",
+  "forecast.short.no_way": "No single order ends it. More energy still helps, one step at a time.",
+  "forecast.short.ordered": "Already in the queue",
+  "forecast.short.help": "How energy works",
+  "forecast.mine.now": "{full} an hour. Uses {energy} energy.",
+  "forecast.mine.short": "{now} an hour instead of {full}: {lost}. Needs {energy} energy for full output.",
+  "forecast.next.short": "Energy falls to {net}: all mines work at {percent}% afterwards. {name}: {gain} an hour instead of {full}.",
+  "forecast.next.falls": "All mines together then make less than now."
 }

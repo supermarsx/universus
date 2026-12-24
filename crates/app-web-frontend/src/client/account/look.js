@@ -6,9 +6,38 @@
     $$('link[href^="/look/"]').forEach((sheet) => {
       const fresh = sheet.cloneNode();
       fresh.href = `${sheet.getAttribute('href').split('?')[0]}?${Date.now()}`;
-      fresh.addEventListener('load', () => { fresh.media = sheet.media; sheet.remove(); }, { once: true });
+      fresh.addEventListener('load', () => {
+        fresh.media = sheet.media;
+        sheet.remove();
+        // What is drawn by a script reads its colours and choices again.
+        document.dispatchEvent(new CustomEvent('lookchange'));
+      }, { once: true });
       sheet.after(fresh);
     });
+  }
+
+  /** Choices of movement, pictures and background, each with what there is, the usual first (UIX-026 to UIX-028). */
+  const LOOK_CHOICES = {
+    motion: ['motion', ['auto', 'always', 'reduced']],
+    pageHeader: ['header', ['large', 'small', 'off']],
+    backdrop: ['backdrop', ['auto', 'normal', 'weak', 'off']]
+  };
+
+  /** A quiet question where a device has animations switched off, until it is answered. */
+  const motionHint = () => (asksMotion() ? `<p class="motion-hint" data-motion-hint>${escapeHtml(t('account.look.motion_ask'))} <button type="button" class="link-button" data-motion-answer="always">${escapeHtml(t('account.look.motion_yes'))}</button> <button type="button" class="link-button" data-motion-answer="auto">${escapeHtml(t('account.look.motion_no'))}</button></p>` : '');
+
+  /** `answered` gets the new choices. "No" leaves it to the device, and is kept so that nobody asks again. */
+  function wireMotionHint(root, answered = () => {}) {
+    $$('[data-motion-answer]', root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
+      try {
+        const look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ motion: button.dataset.motionAnswer }) });
+        refreshLook();
+        button.closest('[data-motion-hint]').remove();
+        ($('#look-motion') || $('#content')).focus({ preventScroll: true });
+        answered(look);
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) { notify({ tone: 'danger', id: 'account', text: error.message }); }
+    })));
   }
 
   async function loadAppearance(root) {
@@ -20,8 +49,19 @@
     const text = (key, values) => escapeHtml(t(key, values));
     const nameOf = (theme) => texts[`account.look.theme.${theme.style}`] || theme.name || theme.key;
     const card = (theme, index) => `<label class="theme-card swatch-${escapeHtml(/^[a-z0-9-]+$/.test(theme.style) ? theme.style : 'command')}"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${theme.key === look.themeKey ? ' checked' : ''}><span class="theme-picture" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="theme-${index}">${escapeHtml(nameOf(theme))}</span>${theme.owned ? `<small>${text('account.look.owned')}</small>` : ''}</label>`;
+    /** What is said below a choice. */
+    const under = {
+      motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
+      backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
+    };
+    const choice = (name) => {
+      const [key, values] = LOOK_CHOICES[name];
+      return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === look[name] ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
+    };
+    const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
     root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend><div class="theme-grid">${look.themes.map(card).join('')}</div></fieldset><p class="field-hint">${text('account.look.more')} <a href="/shop">${text('page.shop')}</a></p></form>
-      <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}${switchRow({ label: t('account.look.motion'), detail: t('account.look.motion_text'), checked: look.reduceMotion, data: { flag: 'reduceMotion' } })}</section>
+      <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
+      <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
         ${switchRow({ label: t('account.look.css_on'), checked: own.enabled, data: { css: 'enabled' } })}
@@ -40,8 +80,25 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       refreshLook();
+      showDevice();
+      if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
+    /** Said where the device is the reason for the plain background. High contrast is the player's own wish. */
+    const showDevice = () => { $('#look-backdrop-text', root).hidden = look.highContrast || look.backdrop !== 'auto' || !lessTransparency.matches; };
+    showDevice();
+    lessTransparency.addEventListener('change', showDevice);
+    wireMotionHint(root, (answer) => { look = answer; $('#look-motion', root).value = look.motion; });
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
+    $$('[data-choice]', root).forEach((select) => select.addEventListener('change', async () => {
+      const name = select.dataset.choice;
+      try {
+        await saveLook({ [name]: select.value });
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) {
+        select.value = look[name];
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      }
+    }));
     $('[data-look]', root).addEventListener('change', async (event) => {
       try {
         await saveLook({ themeKey: event.target.value });

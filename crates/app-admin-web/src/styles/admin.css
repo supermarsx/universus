@@ -1,5 +1,11 @@
 /* What only the admin site has. Everything else is the design system of the
    player site; use its classes first. */
+/* Tables and figures stand here, so there is light from one corner and no space
+   with stars behind them. */
+body.app { background: radial-gradient(120vmax 90vmax at 82% -10%, color-mix(in srgb, var(--line) 30%, transparent), transparent 70%) fixed, var(--void); }
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  body.app { background: var(--void); }
+}
 .brand small { font-size: var(--text-s); font-stretch: 100%; font-weight: 500; color: var(--muted); }
 .admin .deck > .brand { width: auto; }
 .admin .deck > .brand span { position: static; width: auto; height: auto; clip-path: none; }

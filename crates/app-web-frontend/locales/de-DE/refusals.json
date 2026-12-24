@@ -226,6 +226,7 @@
   "refusals.mandatory_notification": "Diese Benachrichtigung kann nicht ausgeschaltet werden.",
   "refusals.too_many_badges": "Wähle bis zu drei verschiedene Abzeichen.",
   "refusals.badge_not_earned": "Dieses Abzeichen hast du noch nicht verdient.",
+  "refusals.unknown_choice": "Diese Auswahl gibt es nicht.",
   "refusals.theme_name_missing": "Das Design braucht einen Namen.",
   "refusals.theme_too_large": "Das Design ist zu groß.",
   "refusals.internal_error": "Bei uns ist etwas schiefgegangen. Versuche es gleich noch einmal.",

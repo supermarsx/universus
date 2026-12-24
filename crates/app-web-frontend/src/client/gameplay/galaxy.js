@@ -25,6 +25,10 @@
     try {
       const { planet, planets } = await chosenPlanet(root);
       const [galaxies, moons] = await Promise.all([api('/api/galaxy'), api('/api/moons')]);
+      pageHead.fill({
+        place: planet, action: { path: '/fleet', label: t('gameplay.overview.send_fleet') },
+        facts: [['planet', t('gameplay.overview.colonies'), formatNumber(planets.length)], ['moons', t('page.moons'), formatNumber(moons.length)]]
+      });
       const wanted = query();
       const asked = parsePlace(wanted.get('at')) || (numeric(wanted.get('galaxy')) && numeric(wanted.get('system')) ? { galaxy: numeric(wanted.get('galaxy')), system: numeric(wanted.get('system')), position: 0 } : null);
       const here = root._place || asked || { galaxy: planet.galaxy, system: planet.system, position: 0 };
@@ -125,7 +129,7 @@
       root._place = here;
       window.history.replaceState(null, '', `/galaxy?at=${here.galaxy}:${here.system}:${here.position || 1}`);
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
-      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: numeric(about?.planets), players: numeric(about?.players) })}`;
+      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: t('gameplay.galaxy.planets', { count: numeric(about?.planets) }), players: t('gameplay.galaxy.players', { count: numeric(about?.players) }) })}`;
       systemMap.draw(view, moved);
       starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system });
       drawList();
@@ -190,8 +194,6 @@
     context.strokeText(text, x, y);
     context.fillText(text, x, y);
   }
-  /** The wish of the device, or the one in the player's settings (`look.rs`). */
-  const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || colour('calm') === '1';
 
   /** A canvas as wide as its frame, sharp on every screen, with places to click. */
   function mapCanvas(canvas, heightFor, paint, onPick) {
@@ -268,7 +270,7 @@
       const sun = { x: -along * .05, y: across / 2 };
       const first = along * .1;
       const gap = (along - first - along * .045) / view.positions;
-      const opening = calmMotion() ? 1 : Math.min(1, (performance.now() - begun) / 450);
+      const opening = moves() ? Math.min(1, (performance.now() - begun) / 450) : 1;
       const ease = 1 - (1 - opening) ** 3;
       const spots = [];
       const line = colour('line-strong');

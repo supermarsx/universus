@@ -17,6 +17,7 @@
       const waiting = gifts.filter((gift) => !gift.isOwn && gift.state === 'sent');
       const tabs = [['items', t('commerce.tab.items')], ['buy', t('commerce.tab.buy')], ['gifts', t('commerce.tab.gifts'), waiting.length], ['history', t('commerce.tab.history')]];
       const chosen = wantedTab(root, tabs);
+      pageHead.fill({ facts: [['darkMatter', t('commerce.balance'), formatNumber(shop.balance)], ['clock', t('commerce.active'), formatNumber(shop.effects.length)]] });
       const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
       root.innerHTML = `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
         ${tabStrip(t('page.shop'), tabs, chosen)}

@@ -156,7 +156,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | --- | --- | --- |
 | Universes and map | UNI-001 to UNI-012 | G3, SH2 |
 | Planets and vacation | PLN-001 to PLN-010, VAC-001 to VAC-006 | G2 |
-| Economy, building, research, units | ECO-001 to ECO-012, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
+| Economy, building, research, units | ECO-001 to ECO-017, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
 | Settings | SET-001 to SET-008 | R1, W5b |
 | Fleets, expeditions, espionage, debris | FLT-001 to FLT-027, EXP-001 to EXP-006, ESP-001 to ESP-007, DEB-001 to DEB-005 | R3, G1 |
 | Combat and joint attacks | CMB-001 to CMB-021, ACS-001 to ACS-012 | R7, G5 |
@@ -164,7 +164,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Alliances | ALL-001 to ALL-014 | S1 |
 | Messages, chat, notifications | MSG-001 to MSG-009, CHT-001 to CHT-010, NOT-001 to NOT-008 | S2, S3, R2 |
 | Rankings, profile, premium | RNK-001 to RNK-010, PRM-001 to PRM-009 | S4, C2 |
-| Pages and themes | UIX-001 to UIX-023 | W1, W2, W3, W6, W7 |
+| Pages and themes | UIX-001 to UIX-028 | W1, W2, W3, W6, W7 |
 | Live updates, analytics | RTM-001 to RTM-010, ANA-001 to ANA-004 | S3, R2 |
 | Accessibility | A11-001 to A11-024 | W1, L2, TT1 |
 | Routes and test evidence | API-001 to API-003, TST-001 to TST-007 | O2, Z1 |

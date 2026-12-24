@@ -273,7 +273,7 @@ export function composeSettings(texts) {
 /** Names that a program asks its environment for. These calls take other words. */
 const NO_SETTINGS = new Set(['refused', 'Some', 'Ok', 'Err', 'format', 'env']);
 export function programSettings(source) {
-  const body = source.replaceAll('\r', '').replace(/\n#\[cfg\(test\)\]\nmod \w+ \{[\s\S]*$/, '');
+  const body = source.replaceAll('\r', '').replace(/\n#\[cfg\(test\)\]\n(?:pub(?:\([\w:]+\))? )?mod \w+ \{[\s\S]*$/, '');
   const word = '"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"';
   const names = new Set();
   for (const [, call, name] of body.matchAll(new RegExp(`(\\w+)!?\\(\\s*(?:&?\\w+,\\s*)?${word}`, 'g'))) {

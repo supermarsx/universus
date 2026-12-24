@@ -19,6 +19,15 @@
         api('/api/research'), api('/api/research/queue'), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), api('/api/research/costs')
       ]);
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
+      const running = queue.find(isRunning);
+      pageHead.fill({
+        place: planet,
+        running: running && { symbol: 'research', text: t('gameplay.to_level', { name: techName(running.techId), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
+        facts: [
+          levelFact(nodes, 'research_lab'),
+          ['research', t('page.research'), t('gameplay.of', { amount: levels.filter((tech) => numeric(tech.level) > 0).length, total: levels.length })]
+        ].filter(Boolean)
+      });
       const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
       const quotes = new Map(costs.map((cost) => [ruleKey(cost.techId), cost]));
       const wanted = query().get('for');
